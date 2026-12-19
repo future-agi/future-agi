@@ -492,6 +492,45 @@ def test_compare_mode_units_are_pinned(fakes):
     assert out["answer"]["tone"] == "bad"
 
 
+def test_previous_30_days_starts_from_its_own_baseline(fakes, monkeypatch):
+    # A seed whose sessions start a week before the window gives the same
+    # start on prev7 and prev30; with 30 days of their own the start anchor
+    # is theirs.
+    month = (WEEK[0] - timedelta(days=30), WEEK[0])
+    fakes.rows[month] = [
+        row("a", 3000, 0.95, name="Refund status"),
+        row("b", 4400, 0.70, name="Track an order"),
+        other(600, 0.8),
+    ]
+
+    def compare_window(project, window, compare):
+        start, end = month if compare == "prev30" else PRIOR
+        return {
+            "mode": compare,
+            "label": "Last 30 days" if compare == "prev30" else "Previous 7 days",
+            "start": start,
+            "end": end,
+            "marker": None,
+            "scale": 7 / 30 if compare == "prev30" else 1,
+        }
+
+    monkeypatch.setattr(
+        moved,
+        "analytics",
+        SimpleNamespace(compare_window=compare_window, topic_rows=lambda *a, **k: []),
+    )
+    week = run(compare="prev7")["items"][0]
+    thirty = run(compare="prev30")["items"][0]
+
+    assert [g["window"] for g in fakes.gathered] == [WEEK, PRIOR, WEEK, month]
+    assert (week["kind"], week["name"]) == ("start", "Last week")
+    assert (thirty["kind"], thirty["name"]) == ("start", "Last 30 days")
+    # (3000 * 0.95 + 4400 * 0.70 + 600 * 0.8) / 8000 against last week's
+    # (600 * 0.90 + 1100 * 0.86 + 150 * 0.8) / 1850.
+    assert thirty["value"] == pytest.approx(0.801, abs=1e-9)
+    assert week["value"] == pytest.approx(0.868, abs=1e-9)
+
+
 def test_why_lookup_failure_leaves_why_empty(fakes):
     fakes.why_error = ImportError("why is not installed")
     out = run()

@@ -305,8 +305,8 @@ Pill.propTypes = {
 
 // The column names above a list of rows. Each label is text, or
 // {text, align, tip}.
-function ColumnHeads({ columns, labels }) {
-  return (
+function ColumnHeads({ columns, labels, trailing }) {
+  const heads = (
     <Box
       sx={{
         display: { xs: "none", md: "grid" },
@@ -316,6 +316,7 @@ function ColumnHeads({ columns, labels }) {
         pb: 0.5,
         typography: "s2",
         color: "text.secondary",
+        ...(trailing ? { flex: 1, minWidth: 0 } : {}),
       }}
     >
       {labels.map((label, i) => (
@@ -329,10 +330,24 @@ function ColumnHeads({ columns, labels }) {
       ))}
     </Box>
   );
+  if (!trailing) return heads;
+  // Rows with an action column beside their grid: the heads keep the same
+  // room, so each head sits over its own column.
+  return (
+    <Box
+      data-testid="column-heads"
+      sx={{ display: { xs: "none", md: "flex" }, gap: 1 }}
+    >
+      {heads}
+      <Box aria-hidden="true" sx={trailing} />
+    </Box>
+  );
 }
 ColumnHeads.propTypes = {
   columns: PropTypes.string.isRequired,
   labels: PropTypes.array.isRequired,
+  // The style of the column the rows keep after their grid (an action).
+  trailing: PropTypes.object,
 };
 
 function NameCell({ name, detail, chips = [] }) {
@@ -1250,7 +1265,7 @@ const cellButton = {
   justifyContent: "flex-end",
   "&.Mui-focusVisible": { outline: "2px solid", outlineColor: "border.focus" },
 };
-function PairsGrid({ grid, open, onCell }) {
+function PairsGrid({ grid, open, onCell, linkOf }) {
   const theme = useTheme();
   const ratio = grid.mode === "ratio";
   const columns = grid.columns ?? [];
@@ -1267,6 +1282,14 @@ function PairsGrid({ grid, open, onCell }) {
       : groupSlice(column.key, column.v, types[column.key]);
   const openCell = (topic, column) =>
     onCell ? onCell(topic, cellSlice(column)) : open(topic);
+  // Where a cell's click goes, as the ranked rows say it: its group's
+  // sessions when the list can show them, else the topic.
+  const cellGo = (topic, column) => {
+    const slice = onCell ? cellSlice(column) : null;
+    return slice && linkOf?.(topic, slice)
+      ? "Click to see these sessions"
+      : openGo(topic.name);
+  };
   const rows = (grid.rows ?? []).filter((topic) => !topic.quiet);
   if (!columns.length || !rows.length)
     return (
@@ -1289,7 +1312,7 @@ function PairsGrid({ grid, open, onCell }) {
           `${topic.name} · ${column.key_label} · ${column.label}`,
           `${ratio ? pct1(cell.value) : formatPercent(cell.value)} vs ${ratio ? pct1(cell.rest) : formatPercent(cell.rest)} for the rest`,
           `${formatCount(cell.sessions)} sessions`,
-          openGo(topic.name),
+          cellGo(topic, column),
         ].join(" · ");
   const allTop = Math.max(0.0001, ...rows.map((t) => t.all ?? 0));
   return (
@@ -1406,9 +1429,11 @@ PairsGrid.propTypes = {
   open: PropTypes.func.isRequired,
   // Opens a cell's group: (topic, slice or null).
   onCell: PropTypes.func,
+  // (topic, slice) => the address of the group's sessions, or null.
+  linkOf: PropTypes.func,
 };
 
-function PairsPanel({ query, open, onCell }) {
+function PairsPanel({ query, open, onCell, linkOf }) {
   if (query.isLoading)
     return <Skeleton aria-label="Loading every pair" height={120} />;
   if (query.isError || failedView(query.data))
@@ -1427,12 +1452,13 @@ function PairsPanel({ query, open, onCell }) {
         No shared grid for these attributes.
       </Typography>
     );
-  return <PairsGrid grid={grid} open={open} onCell={onCell} />;
+  return <PairsGrid grid={grid} open={open} onCell={onCell} linkOf={linkOf} />;
 }
 PairsPanel.propTypes = {
   query: PropTypes.object.isRequired,
   open: PropTypes.func.isRequired,
   onCell: PropTypes.func,
+  linkOf: PropTypes.func,
 };
 
 // The group a row is about: the server's own words ("Prompt v2.4"), else
@@ -1685,7 +1711,12 @@ function HurtView({ data, items, open, pairs, explain, sessionsOf, units }) {
         </Button>
       )}
       {pairs?.open && (
-        <PairsPanel query={pairs.query} open={open} onCell={openGroup} />
+        <PairsPanel
+          query={pairs.query}
+          open={open}
+          onCell={openGroup}
+          linkOf={groupLink}
+        />
       )}
     </>
   );
@@ -1830,7 +1861,7 @@ function FixRow({ item, peak, worse, open, ask, sessionsOf, units }) {
       >
         <ButtonBase
           onClick={go}
-          aria-label={`${item.name}: ${formatCount(item.lost)} lost, ${formatPercent(item.running_share)} of everything lost so far`}
+          aria-label={`${item.name}: ${formatCount(item.lost)} unresolved, ${formatPercent(item.running_share)} of everything unresolved so far`}
           sx={{ ...rowStyle(FIX_COLUMNS), flex: 1, minWidth: 0 }}
         >
           <NameCell name={item.name} chips={fixChips(item)} />
@@ -1935,15 +1966,18 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
           },
         ]}
       />
+      {/* The bars' column has no head (explore.js:770): the legend and the
+          note under the rows say what they count. */}
       <ColumnHeads
         columns={FIX_COLUMNS}
+        trailing={actionColumn}
         labels={[
           "",
-          { text: "Lost", tip: extra.lost_note },
+          "",
           {
             text: "Cumulative",
             align: "right",
-            tip: "Share of everything lost, adding up from the top",
+            tip: "Running total: this row and every row above it, as a share of everything unresolved",
           },
         ]}
       />
@@ -1961,7 +1995,7 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
             />
             {i === ruleK - 1 && shown.length > ruleK && (
               <Box sx={rowDivider}>
-                Top {ruleK} · {formatPercent(ruleShare)} of everything lost
+                {`Top ${ruleK} · ${formatPercent(ruleShare)} of everything unresolved`}
               </Box>
             )}
           </React.Fragment>
@@ -1971,7 +2005,7 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
             <RowTip
               lines={[
                 `Others (${formatCount(hiddenCount)})`,
-                `${formatCount(hiddenLost)} lost, added up across hidden topics`,
+                `${formatCount(hiddenLost)} unresolved, added up across hidden topics`,
               ]}
               go={
                 onSort
@@ -1982,7 +2016,7 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
               <ButtonBase
                 onClick={onSort}
                 disabled={!onSort}
-                aria-label={`Others (${formatCount(hiddenCount)}): ${formatCount(hiddenLost)} lost in hidden topics`}
+                aria-label={`Others (${formatCount(hiddenCount)}): ${formatCount(hiddenLost)} unresolved in hidden topics`}
                 sx={{ ...rowStyle(FIX_COLUMNS), flex: 1, minWidth: 0 }}
               >
                 <NameCell name={`Others (${formatCount(hiddenCount)})`} />
@@ -2034,7 +2068,7 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
             {notRankedNote}
           </Typography>
           <Tooltip
-            title="Handing these to a person is expected, so they are not counted as lost."
+            title="Handing these to a person is expected, so they are not counted as unresolved."
             arrow
           >
             <Box
@@ -2708,22 +2742,35 @@ function EvalLines({
   step = null,
 }) {
   const theme = useTheme();
+  // The day under the pointer (the full chart's hover read-out), or null.
+  const [hover, setHover] = useState(null);
   const W = mini ? 160 : 600;
   const [lo, hi] = evalRange(series);
   const span = Math.max(1, series.length - 1);
   const x = (i) => (Math.min(i, span) / span) * W;
   const y = (v) => (1 - (v * 100 - lo) / (hi - lo)) * height;
+  const runs = (key) => dayRuns(series, (day) => Number.isFinite(day[key]));
   const path = (key) =>
-    dayRuns(series, (day) => Number.isFinite(day[key]))
+    runs(key)
       .map((run) =>
         run
           .map((i, k) => `${k ? "L" : "M"}${x(i)},${y(series[i][key])}`)
           .join(""),
       )
       .join("");
+  // A day with no reading on either side draws no line, so it gets a dot:
+  // under a filter only a few days may have one.
+  const users = seriesColor(theme, 0);
+  const dots = [
+    ["outcome", muted ? alpha(users, 0.4) : users],
+    ["eval", theme.palette.text.secondary],
+  ].flatMap(([key, stroke]) =>
+    runs(key)
+      .filter((run) => run.length === 1)
+      .map(([i]) => ({ key, i, stroke })),
+  );
   const wedges = missed ? missedRuns(series, step) : [];
   const ticks = mini ? [] : [lo, (lo + hi) / 2, hi];
-  const users = seriesColor(theme, 0);
   const labels = mini ? [] : labelRows(marks, span);
   const labelRoom = labels.length
     ? (Math.max(...labels.map((item) => item.row)) + 1) * LABEL_ROW
@@ -2810,26 +2857,31 @@ function EvalLines({
         opacity={handoff ? 0.45 : 1}
         vectorEffect="non-scaling-stroke"
       />
-      {!mini &&
-        series.map((day, i) => (
-          <rect
-            key={day.date ?? i}
-            x={x(i) - W / span / 2}
-            y={0}
-            width={W / span}
-            height={height}
-            fill="transparent"
-          >
-            <title>
-              {[
-                shortDay(day.date),
-                ...marksOnDay(marks, i),
-                `Resolved ${formatPercent(day.outcome)}`,
-                `${label} ${formatPercent(day.eval)}`,
-              ].join(" · ")}
-            </title>
-          </rect>
-        ))}
+      {/* A zero-length round-capped stroke draws a round dot whatever the
+          chart's stretch. */}
+      {dots.map((dot) => (
+        <path
+          key={`${dot.key}-${dot.i}`}
+          data-testid="eval-day-dot"
+          d={`M${x(dot.i)},${y(series[dot.i][dot.key])}h0.01`}
+          fill="none"
+          stroke={dot.stroke}
+          strokeWidth={mini ? 4 : 6}
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
+      {!mini && hover !== null && (
+        <line
+          data-testid="eval-day-guide"
+          x1={x(hover)}
+          x2={x(hover)}
+          y1={0}
+          y2={height}
+          stroke={theme.palette.text.disabled}
+          vectorEffect="non-scaling-stroke"
+        />
+      )}
     </svg>
   );
   if (mini) return svg;
@@ -2837,6 +2889,34 @@ function EvalLines({
   const dayMarks = days.length
     ? [days[0], days[Math.floor((days.length - 1) / 2)], days.at(-1)]
     : [];
+  // The hover read-out (explore.js:1411-1420), in the theme's tooltip at
+  // the pointer: the day, its releases, and users' and the eval's numbers,
+  // with a guide line at the day.
+  const onMove = (event) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    if (!box.width) return;
+    const at = Math.round(((event.clientX - box.left) / box.width) * span);
+    setHover(Math.max(0, Math.min(series.length - 1, at)));
+  };
+  const day = hover !== null ? series[hover] : null;
+  const readout = day ? (
+    <Box data-testid="eval-day-readout">
+      <Box sx={{ fontWeight: 500 }}>{shortDay(day.date)}</Box>
+      {marksOnDay(marks, hover).map((name) => (
+        <Box key={name}>{name}</Box>
+      ))}
+      <Stack direction="row" alignItems="center" gap={0.75}>
+        <Swatch color={users} variant="line" />
+        {`Resolved ${formatPercent(day.outcome)}`}
+      </Stack>
+      <Stack direction="row" alignItems="center" gap={0.75}>
+        <Swatch color="currentColor" variant="dashed" />
+        {`${label ?? "Eval"} ${formatPercent(day.eval)}`}
+      </Stack>
+    </Box>
+  ) : (
+    ""
+  );
   return (
     <Box sx={{ display: "flex", gap: 1, pt: `${labelRoom}px` }}>
       <Box
@@ -2867,42 +2947,56 @@ function EvalLines({
           </Box>
         ))}
       </Box>
-      <Box sx={{ flex: 1, minWidth: 0, position: "relative" }}>
-        {labels.map(({ mark, left, row }) => (
-          <Box
-            key={mark.key}
-            component="span"
-            data-testid="eval-mark-label"
-            aria-hidden="true"
-            sx={{
-              position: "absolute",
-              top: -labelRoom + row * LABEL_ROW,
-              // A label past the middle ends at its line instead.
-              ...(left > 0.5
-                ? { right: `calc(${(1 - left) * 100}% + 4px)` }
-                : { left: `calc(${left * 100}% + 4px)` }),
-              typography: "s3",
-              lineHeight: `${LABEL_ROW}px`,
-              whiteSpace: "nowrap",
-              color: mark.kind === "eval" ? "text.primary" : "text.tertiary",
-              fontWeight: mark.kind === "eval" ? 500 : 400,
-            }}
-          >
-            {markLabel(mark)}
-          </Box>
-        ))}
-        {svg}
-        <Stack
-          direction="row"
-          justifyContent="space-between"
-          aria-hidden="true"
-          sx={{ mt: 0.5, typography: "s3", color: "text.secondary" }}
+      <Tooltip
+        open={Boolean(day)}
+        title={readout}
+        followCursor
+        disableInteractive
+        describeChild
+        placement="top"
+      >
+        <Box
+          data-testid="eval-lines-chart"
+          onMouseMove={onMove}
+          onMouseLeave={() => setHover(null)}
+          sx={{ flex: 1, minWidth: 0, position: "relative" }}
         >
-          {dayMarks.map((date, i) => (
-            <span key={`${date}-${i}`}>{shortDay(date)}</span>
+          {labels.map(({ mark, left, row }) => (
+            <Box
+              key={mark.key}
+              component="span"
+              data-testid="eval-mark-label"
+              aria-hidden="true"
+              sx={{
+                position: "absolute",
+                top: -labelRoom + row * LABEL_ROW,
+                // A label past the middle ends at its line instead.
+                ...(left > 0.5
+                  ? { right: `calc(${(1 - left) * 100}% + 4px)` }
+                  : { left: `calc(${left * 100}% + 4px)` }),
+                typography: "s3",
+                lineHeight: `${LABEL_ROW}px`,
+                whiteSpace: "nowrap",
+                color: mark.kind === "eval" ? "text.primary" : "text.tertiary",
+                fontWeight: mark.kind === "eval" ? 500 : 400,
+              }}
+            >
+              {markLabel(mark)}
+            </Box>
           ))}
-        </Stack>
-      </Box>
+          {svg}
+          <Stack
+            direction="row"
+            justifyContent="space-between"
+            aria-hidden="true"
+            sx={{ mt: 0.5, typography: "s3", color: "text.secondary" }}
+          >
+            {dayMarks.map((date, i) => (
+              <span key={`${date}-${i}`}>{shortDay(date)}</span>
+            ))}
+          </Stack>
+        </Box>
+      </Tooltip>
     </Box>
   );
 }
@@ -2976,8 +3070,10 @@ function EvalsView({ data, items, open, projectId }) {
   const folded = rest.length - shown.length;
   // One tile keeps its colour: the widest gap left that is not a hand-off.
   const marked = shown.find((item) => item.chip !== "handoff_expected");
-  const numbers = (item, name = label) =>
-    `Resolved ${formatPercent(item.outcome_rate)} · ${name} ${formatPercent(item.eval_rate)}`;
+  // The lead and every tile name the eval the same way ("Task completion
+  // 77%"), never a bare "Eval".
+  const numbers = (item) =>
+    `Resolved ${formatPercent(item.outcome_rate)} · ${label} ${formatPercent(item.eval_rate)}`;
   const wedge = alpha(theme.palette.status.danger.solid, 0.16);
   return (
     <>
@@ -3117,7 +3213,7 @@ function EvalsView({ data, items, open, projectId }) {
                     color={on ? "text.primary" : "text.secondary"}
                     sx={{ fontVariantNumeric: "tabular-nums" }}
                   >
-                    {numbers(item, "Eval")}
+                    {numbers(item)}
                   </Typography>
                 </ButtonBase>
               </RowTip>

@@ -260,6 +260,19 @@ def _cannot_draw(base: dict) -> dict:
     return {**base, "state": "cannot_draw"}
 
 
+def no_match_note(project, params: dict | None) -> str:
+    """What a card says when the hub filters keep no unit: calls on a voice
+    project, runs on other trace projects, else sessions (C2)."""
+    unit = (params or {}).get("unit") or "sessions"
+    if getattr(project, "source", None) == "simulator":
+        many = "calls"
+    elif unit == "traces":
+        many = "runs"
+    else:
+        many = "sessions"
+    return f"No {many} match these filters"
+
+
 @pg_memory.parallel_fallback()
 def run(
     view: str,
@@ -291,6 +304,10 @@ def run(
             return {**base, "state": "cannot_draw", "note": BRIDGE_NOTES.get(view)}
     elif lens_sorting(project, lens):
         return {**base, "state": "sorting"}
+    # Hub filters that keep no unit leave nothing to read: every card says
+    # so (F150), instead of reading an empty set it may not be able to draw.
+    if unit_ids is not None and not unit_ids:
+        return {**base, "note": no_match_note(project, params)}
 
     try:
         module = importlib.import_module(f"{__name__}.{view}")

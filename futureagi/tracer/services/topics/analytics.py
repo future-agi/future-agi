@@ -670,7 +670,8 @@ def _users_by_topic(qs, project, window) -> dict:
     joined row with all of its columns. Here the facts are scoped as the
     store reads a window's facts (the project, live, the window), so both
     sides read their narrow covering indexes alone, and each topic's
-    (topic, user) pairs are hashed once, then counted."""
+    (topic, user) pairs are hashed once, then counted. Assignments that can
+    match nothing (hub filters that keep no unit) have no users."""
     from django.db import connections
 
     store = _store()
