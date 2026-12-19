@@ -136,8 +136,7 @@ describe("Check it", () => {
       expect.stringContaining("/tracer/why/compare/"),
       body,
     );
-    const answer =
-      "With it 60% vs without 61%, same days, 240 vs 980 traces.";
+    const answer = "With it 60% vs without 61%, same days, 240 vs 980 traces.";
     expect(
       await within(popover).findByTestId("why-check-it-result"),
     ).toHaveTextContent(answer);
