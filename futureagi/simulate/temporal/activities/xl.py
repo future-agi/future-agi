@@ -1109,7 +1109,10 @@ def _run_single_evaluation(
     from model_hub.tasks.user_evaluation import trigger_error_localization_for_simulate
     from model_hub.views.utils.evals import failed_evaluation_reason, run_eval_func
     from simulate.models import Scenarios
-    from simulate.models.scenarios import run_test_scenario_scope
+    from simulate.models.scenarios import (
+        run_test_column_scope,
+        run_test_scenario_scope,
+    )
 
     try:
         close_old_connections()
@@ -1207,7 +1210,9 @@ def _run_single_evaluation(
         columns_by_id = {}
         if mismatch_column_ids:
             for col in Column.objects.select_related("dataset").filter(
-                id__in=mismatch_column_ids, deleted=False
+                run_test_column_scope(call_execution.test_execution.run_test),
+                id__in=mismatch_column_ids,
+                deleted=False,
             ):
                 columns_by_id[str(col.id)] = col
 
