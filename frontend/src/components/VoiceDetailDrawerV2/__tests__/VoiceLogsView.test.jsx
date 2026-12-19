@@ -131,4 +131,49 @@ describe("VoiceLogsView", () => {
       screen.queryByText("Collecting logs from provider"),
     ).not.toBeInTheDocument();
   });
+
+  it("shows an error alert when provider log ingestion failed instead of an empty log", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        count: 0,
+        results: {
+          source: "customer",
+          ingestion_pending: false,
+          ingestion_error:
+            "Provider rejected credentials while fetching call logs (HTTP 401).",
+          results: [],
+        },
+      },
+    });
+
+    renderWithQueryClient(
+      <VoiceLogsView module="simulate" callLogId="call-err-1" />,
+    );
+
+    expect(
+      await screen.findByText("Could not fetch provider logs"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Provider rejected credentials while fetching call logs (HTTP 401).",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No logs match the filters")).not.toBeInTheDocument();
+  });
+
+  it("shows an error alert when the call logs request fails", async () => {
+    axios.get.mockRejectedValueOnce(new Error("Provider unavailable"));
+
+    renderWithQueryClient(
+      <VoiceLogsView module="simulate" callLogId="call-err-2" />,
+    );
+
+    expect(
+      await screen.findByText("Could not fetch provider logs"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Failed to fetch call logs from provider."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No logs match the filters")).not.toBeInTheDocument();
+  });
 });

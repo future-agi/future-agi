@@ -547,6 +547,19 @@ const VoiceLogsView = ({ callLogId, vapiId, module, callLogs }) => {
   const ingestionPending =
     !useClientSide &&
     (serverQuery.data?.pages || []).some((p) => p?.results?.ingestion_pending);
+  const ingestionError = useMemo(() => {
+    if (useClientSide) return null;
+    const pages = serverQuery.data?.pages || [];
+    for (const p of pages) {
+      if (p?.results?.ingestion_error) {
+        return p.results.ingestion_error;
+      }
+    }
+    if (serverQuery.isError) {
+      return "Failed to fetch call logs from provider.";
+    }
+    return null;
+  }, [useClientSide, serverQuery.data, serverQuery.isError]);
 
   const handleToggle = (id) => {
     setExpanded((prev) => {
@@ -737,6 +750,32 @@ const VoiceLogsView = ({ callLogId, vapiId, module, callLogs }) => {
             </Typography>
             <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
               This usually takes a few seconds
+            </Typography>
+          </Box>
+        ) : ingestionError && allRows.length === 0 ? (
+          <Box
+            role="alert"
+            sx={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              minHeight: 160,
+              p: 2,
+              gap: 0.75,
+              textAlign: "center",
+            }}
+          >
+            <Iconify
+              icon="solar:danger-triangle-linear"
+              width={18}
+              sx={{ color: "error.main" }}
+            />
+            <Typography sx={{ fontSize: 12, color: "error.main", fontWeight: 500 }}>
+              Could not fetch provider logs
+            </Typography>
+            <Typography sx={{ fontSize: 12, color: "text.secondary", maxWidth: 360 }}>
+              {ingestionError}
             </Typography>
           </Box>
         ) : allRows.length === 0 ? (
