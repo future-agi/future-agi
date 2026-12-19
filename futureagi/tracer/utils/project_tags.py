@@ -74,9 +74,22 @@ def tag_validation_error(tags):
 
 def _tags_equal(left: object, right: object) -> bool:
     """JSON-aware equality that does not conflate booleans with numbers (True != 1)."""
-    if isinstance(left, bool) != isinstance(right, bool):
-        return False
-    return bool(left == right)
+    pending: list[tuple[object, object]] = [(left, right)]
+    while pending:
+        a, b = pending.pop()
+        if isinstance(a, bool) != isinstance(b, bool):
+            return False
+        if isinstance(a, list) and isinstance(b, list):
+            if len(a) != len(b):
+                return False
+            pending.extend(zip(a, b, strict=True))
+        elif isinstance(a, dict) and isinstance(b, dict):
+            if a.keys() != b.keys():
+                return False
+            pending.extend((a[k], b[k]) for k in a)
+        elif a != b:
+            return False
+    return True
 
 
 def _contains_tag(items: list[object], target: object) -> bool:

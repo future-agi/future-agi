@@ -59,12 +59,15 @@ def test_apply_project_tag_ops_preserves_order_removes_and_deduplicates() -> Non
 
 def test_apply_project_tag_ops_distinguishes_booleans_from_numbers() -> None:
     result = apply_project_tag_ops(
-        [1, True, 0, False],
-        add=[1, 0],
-        remove=[True],
+        [1, True, 0, False, {"a": 1}, {"a": True}, [1], [True]],
+        add=[1, 0, {"a": 1}, [1]],
+        remove=[True, {"a": True}, [True]],
     )
-    assert result == [1, 0, False]
-    assert apply_project_tag_ops([1, 0], add=[True, False]) == [1, 0, True, False]
+    assert result == [1, 0, False, {"a": 1}, [1]]
+    assert apply_project_tag_ops(
+        [1, 0, {"a": 1}, [1]],
+        add=[True, False, {"a": True}, [True]],
+    ) == [1, 0, {"a": 1}, [1], True, False, {"a": True}, [True]]
 
 
 def test_apply_project_tag_ops_rejects_non_list_existing_tags() -> None:
@@ -130,6 +133,8 @@ def test_patch_tags_add_rejects_non_list_stored_tags_without_overwriting(
         content_type="application/json",
     )
     assert resp.status_code == 400
-    assert EXISTING_TAGS_NOT_LIST in resp.json()["detail"]
+    body = resp.json()
+    assert EXISTING_TAGS_NOT_LIST in body["message"]
+    assert EXISTING_TAGS_NOT_LIST in body["detail"]
     project.refresh_from_db()
     assert project.tags == {"env": "prod"}
