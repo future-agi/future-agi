@@ -366,9 +366,23 @@ class TopicHiddenItemSerializer(serializers.Serializer):
     name = serializers.CharField()
 
 
+class TopicFirstListSerializer(serializers.Serializer):
+    """The lens's first topic list, the one Topics made when it was set up:
+    the history's first entry."""
+
+    version = serializers.IntegerField()
+    at = serializers.DateTimeField(allow_null=True)
+    # The topics it found, and the units it read them in ("sessions").
+    topics = serializers.IntegerField()
+    units = serializers.CharField()
+
+
 class TopicEditsSerializer(serializers.Serializer):
     # The lens's newest taxonomy version; 0 before the first.
     version = serializers.IntegerField()
+    # When the newest version was made (null when unknown).
+    current_at = serializers.DateTimeField(allow_null=True, required=False)
+    first = TopicFirstListSerializer(allow_null=True, required=False)
     edits = TopicEditItemSerializer(many=True)
     # The lens's hidden topics, by name, so Edit topics can show them again.
     hidden = TopicHiddenItemSerializer(many=True, required=False)

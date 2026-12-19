@@ -222,37 +222,72 @@ export function changeLine(edit, byId = null) {
   }
 }
 
+/** "First topic list: 9 topics found in runs from the last 30 days". */
+export function firstListLine(first) {
+  const n = Number(first?.topics) || 0;
+  const topics = `${formatCount(n)} topic${n === 1 ? "" : "s"}`;
+  return `First topic list: ${topics} found in ${first?.units || "sessions"} from the last 30 days`;
+}
+
+const timeOf = (at) => (at ? Date.parse(at) : NaN);
+
 /**
  * The versions of a topic list, newest first: each with when it was made,
- * who made it (`You` for `userId`) and what changed. Changes that keep the
+ * who made it (`You` for `userId`) and what changed. Edits come newest
+ * first, and each run of one version is one entry, so the list stays in
+ * time order even where a number was used twice. Changes that keep the
  * version (a new order) join the version they were made on. The current
- * version leads, even when the nightly run made it.
+ * version leads, even when the nightly run made it; the first list Topics
+ * made (`history.first`) ends it. Changes older than that first list were
+ * made on a list Topics has since made again, so they are left out.
  */
 export function historyVersions(history, userId = null) {
-  const edits = history?.edits ?? [];
+  const first = history?.first ?? null;
+  const since = timeOf(first?.at);
+  const kept = (edit) => !(timeOf(edit.at) < since);
+  const edits = (history?.edits ?? []).filter(kept);
   const byId = new Map(edits.map((edit) => [String(edit.id), edit]));
-  const groups = new Map();
+  const versions = [];
   edits.forEach((edit) => {
     const v = Number.isFinite(edit.taxonomy_version)
       ? edit.taxonomy_version
       : 0;
-    if (!groups.has(v)) groups.set(v, { version: v, at: edit.at, who: [] });
-    const group = groups.get(v);
+    let group = versions.at(-1);
+    if (!group || group.version !== v) {
+      group = { version: v, at: edit.at, who: [], changes: [] };
+      versions.push(group);
+    }
     const who =
       edit.actor && userId && String(edit.actor.id) === String(userId)
         ? "You"
         : edit.actor?.name || "Someone";
     if (!group.who.includes(who)) group.who.push(who);
-    group.changes = [...(group.changes ?? []), changeLine(edit, byId)];
+    group.changes.push(changeLine(edit, byId));
   });
-  const versions = [...groups.values()].sort((a, b) => b.version - a.version);
   const current = history?.version ?? 0;
-  if (current > 0 && !groups.has(current))
+  const firstLine = first ? firstListLine(first) : null;
+  // Whether the current version is the first list itself.
+  const made = Boolean(first) && first.version === current;
+  if (current > 0 && versions[0]?.version !== current)
     versions.unshift({
       version: current,
-      at: null,
+      at: history?.current_at ?? (made ? first.at : null),
       who: ["Topics"],
-      changes: ["Updated by the nightly run"],
+      changes: [made ? firstLine : "Updated by the nightly run"],
     });
-  return versions.map((v) => ({ ...v, current: v.version === current }));
+  if (first && !versions.some((v) => v.changes.includes(firstLine))) {
+    const own = versions.filter((v) => v.version === first.version).at(-1);
+    if (own) {
+      own.changes.push(firstLine);
+      if (!own.who.includes("Topics")) own.who.push("Topics");
+    } else {
+      versions.push({
+        version: first.version,
+        at: first.at ?? null,
+        who: ["Topics"],
+        changes: [firstLine],
+      });
+    }
+  }
+  return versions.map((v, i) => ({ ...v, current: i === 0 }));
 }

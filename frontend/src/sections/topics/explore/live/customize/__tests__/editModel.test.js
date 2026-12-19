@@ -3,6 +3,7 @@ import {
   POSITION_SORT,
   changeLine,
   doneText,
+  firstListLine,
   hiddenText,
   historyVersions,
   isOther,
@@ -224,5 +225,71 @@ describe("topic list history", () => {
       who: ["Topics"],
     });
     expect(versions[1]).toMatchObject({ version: 4, who: ["Priya"] });
+  });
+  it("ends with the first list Topics made, with its date", () => {
+    const versions = historyVersions({
+      version: 2,
+      current_at: "2026-12-10T10:00:00Z",
+      first: {
+        version: 1,
+        at: "2026-11-02T09:00:00Z",
+        topics: 9,
+        units: "runs",
+      },
+      edits: [edit("rename", 2, { from: "A", name: "B" })],
+    });
+    expect(versions.map((v) => v.version)).toEqual([2, 1]);
+    expect(versions[1]).toMatchObject({
+      current: false,
+      at: "2026-11-02T09:00:00Z",
+      who: ["Topics"],
+      changes: [
+        "First topic list: 9 topics found in runs from the last 30 days",
+      ],
+    });
+    expect(firstListLine({ topics: 1, units: "calls" })).toBe(
+      "First topic list: 1 topic found in calls from the last 30 days",
+    );
+  });
+  it("leads with a list Topics made again, leaving out the old list's changes", () => {
+    // Set up again after these edits: version 1 is the newest, and the
+    // edits numbered 7 and 6 were made on the list it replaced.
+    const versions = historyVersions({
+      version: 1,
+      current_at: "2026-12-18T22:00:00Z",
+      first: {
+        version: 1,
+        at: "2026-12-18T22:00:00Z",
+        topics: 4,
+        units: "runs",
+      },
+      edits: [
+        edit("rename", 7, { from: "A", name: "B" }),
+        edit("hide", 6, {}),
+      ],
+    });
+    expect(versions).toHaveLength(1);
+    expect(versions[0]).toMatchObject({
+      version: 1,
+      current: true,
+      at: "2026-12-18T22:00:00Z",
+      changes: [
+        "First topic list: 4 topics found in runs from the last 30 days",
+      ],
+    });
+  });
+  it("keeps time order where a version number comes back", () => {
+    const at = (op, version, time) => ({
+      ...edit(op, version, { from: "A", name: op }),
+      id: `${op}-${time}`,
+      at: `2026-12-1${time}T10:00:00Z`,
+    });
+    const versions = historyVersions({
+      version: 3,
+      edits: [at("c", 3, 5), at("b", 2, 4), at("a", 3, 3)],
+    });
+    expect(versions.map((v) => v.version)).toEqual([3, 2, 3]);
+    expect(versions.map((v) => v.current)).toEqual([true, false, false]);
+    expect(versions[0].changes).toEqual(["Renamed “A” to “c”"]);
   });
 });

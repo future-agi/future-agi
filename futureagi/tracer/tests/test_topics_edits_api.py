@@ -10,8 +10,10 @@ the edits but can't make them, and topics of other projects are not found.
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 
 import pytest
+from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.organization import Organization
@@ -115,7 +117,49 @@ def test_a_rename_makes_the_next_version_and_records_one_edit(
     assert body["edits"][0]["actor"] == {"id": str(user.pk), "name": user.name}
     # Another lens has its own versions and edits.
     other_lens = read(auth_client, observe_project, lens="short").json()["result"]
-    assert other_lens == {"version": 0, "edits": [], "hidden": []}
+    assert other_lens == {
+        "version": 0,
+        "current_at": None,
+        "first": None,
+        "edits": [],
+        "hidden": [],
+    }
+
+
+def test_the_history_names_the_first_topic_list(auth_client, observe_project):
+    """The history's first entry is the list Topics made at setup: when, and
+    how many topics it found (not ones found later, added by a person, or
+    Other). The newest version says when it was made."""
+    setup_at = timezone.now() - timedelta(days=20)
+    TopicTaxonomyVersion.objects.create(
+        project=observe_project,
+        lens="want",
+        version=1,
+        source=TopicTaxonomySource.SETUP,
+        frozen_at=setup_at,
+    )
+    edited_at = timezone.now() - timedelta(days=2)
+    TopicTaxonomyVersion.objects.create(
+        project=observe_project,
+        lens="want",
+        version=2,
+        source=TopicTaxonomySource.HUMAN,
+        frozen_at=edited_at,
+    )
+    for name in ("Refunds", "Track an order"):
+        topic(observe_project, name, first_seen_at=setup_at)
+    topic(observe_project, "Price match", first_seen_at=edited_at)
+    topic(observe_project, "Other", first_seen_at=setup_at)
+    topic(observe_project, "Mine", origin="user", first_seen_at=setup_at)
+
+    body = read(auth_client, observe_project).json()["result"]
+
+    assert body["version"] == 2
+    assert body["first"]["version"] == 1
+    assert body["first"]["topics"] == 2
+    assert body["first"]["units"] == "sessions"
+    assert body["first"]["at"][:10] == setup_at.date().isoformat()
+    assert body["current_at"][:10] == edited_at.date().isoformat()
 
 
 def test_the_history_lists_the_lens_hidden_topics(auth_client, observe_project):

@@ -47,10 +47,11 @@ export default function TopicHistory({ projectId, lens, onClose }) {
   else
     body = (
       <Stack component="ol" gap={2} sx={{ m: 0, p: 0, listStyle: "none" }}>
-        {versions.map((v) => (
+        {versions.map((v, i) => (
           <Stack
             component="li"
-            key={v.version}
+            // A version number can come back after Topics is set up again.
+            key={`${v.version}-${i}`}
             direction="row"
             gap={1.5}
             aria-label={`Version ${v.version}`}
