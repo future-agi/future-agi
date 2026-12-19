@@ -39399,6 +39399,79 @@
                 }
             ]
         },
+        "/model-hub/datasets/{dataset_id}/experiment-runs/promote-preview/": {
+            "post": {
+                "operationId": "dataset_preview_promote_experiment_run",
+                "description": "Promote a local dataset preview evaluation into a persisted, leaderboard-rankable ExperimentRun on the dataset. Snapshots or reuses a DatasetVersion, pins the evaluator template version, runs server-side evaluation across dataset rows (never copying local preview scores), and finalizes the run so GET /model-hub/leaderboards/ ranks it.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DatasetPreviewPromoteRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetPreviewPromoteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/datasets/{dataset_id}/experiment-trend/": {
             "get": {
                 "operationId": "dataset_experiment_trend",
@@ -212617,6 +212690,204 @@
                 },
                 "result": {
                     "$ref": "#/definitions/DatasetRunsResult"
+                }
+            }
+        },
+        "DatasetPreviewPromoteRequest": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 255
+                },
+                "eval_template_id": {
+                    "title": "Eval template id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "custom_eval_config_id": {
+                    "title": "Custom eval config id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "dataset_version_id": {
+                    "title": "Dataset version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "column_mapping": {
+                    "title": "Column mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "default": {}
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 500,
+                    "x-nullable": true
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            },
+            "additionalProperties": false
+        },
+        "DatasetPreviewPromoteProgress": {
+            "required": [
+                "status",
+                "total_rows",
+                "scored_rows",
+                "failed_rows",
+                "pending_rows",
+                "percent_complete"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "total_rows": {
+                    "title": "Total rows",
+                    "type": "integer"
+                },
+                "scored_rows": {
+                    "title": "Scored rows",
+                    "type": "integer"
+                },
+                "failed_rows": {
+                    "title": "Failed rows",
+                    "type": "integer"
+                },
+                "pending_rows": {
+                    "title": "Pending rows",
+                    "type": "integer"
+                },
+                "percent_complete": {
+                    "title": "Percent complete",
+                    "type": "number"
+                }
+            }
+        },
+        "DatasetPreviewPromoteResult": {
+            "required": [
+                "id",
+                "run_id",
+                "ordinal",
+                "label",
+                "name",
+                "status",
+                "dataset_id",
+                "dataset_version_id",
+                "evaluator_metric_id",
+                "evaluator_version_id",
+                "metric_key",
+                "app_url",
+                "persisted_score",
+                "progress"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "ordinal": {
+                    "title": "Ordinal",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "dataset_version_id": {
+                    "title": "Dataset version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "evaluator_metric_id": {
+                    "title": "Evaluator metric id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "evaluator_version_id": {
+                    "title": "Evaluator version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "metric_key": {
+                    "title": "Metric key",
+                    "type": "string"
+                },
+                "app_url": {
+                    "title": "App url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "persisted_score": {
+                    "title": "Persisted score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "progress": {
+                    "$ref": "#/definitions/DatasetPreviewPromoteProgress"
+                }
+            }
+        },
+        "DatasetPreviewPromoteResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetPreviewPromoteResult"
                 }
             }
         },

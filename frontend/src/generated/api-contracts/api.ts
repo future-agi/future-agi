@@ -626,6 +626,8 @@ import type {
   DatasetOptimizationApi,
   DatasetOptimizationCreateApi,
   DatasetOptimizationDetailApiResponseApi,
+  DatasetPreviewPromoteRequestApi,
+  DatasetPreviewPromoteResponseApi,
   DatasetQueryResponseApi,
   DatasetResultColumnValuesParams,
   DatasetResultsAnalysisParams,
@@ -48415,6 +48417,83 @@ export const datasetExperimentRunsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type datasetPreviewPromoteExperimentRunResponse200 = {
+  data: DatasetPreviewPromoteResponseApi;
+  status: 200;
+};
+
+export type datasetPreviewPromoteExperimentRunResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetPreviewPromoteExperimentRunResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetPreviewPromoteExperimentRunResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetPreviewPromoteExperimentRunResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetPreviewPromoteExperimentRunResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetPreviewPromoteExperimentRunResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetPreviewPromoteExperimentRunResponseSuccess =
+  datasetPreviewPromoteExperimentRunResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetPreviewPromoteExperimentRunResponseError = (
+  | datasetPreviewPromoteExperimentRunResponse400
+  | datasetPreviewPromoteExperimentRunResponse403
+  | datasetPreviewPromoteExperimentRunResponse404
+  | datasetPreviewPromoteExperimentRunResponse409
+  | datasetPreviewPromoteExperimentRunResponse500
+  | datasetPreviewPromoteExperimentRunResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetPreviewPromoteExperimentRunResponse =
+  | datasetPreviewPromoteExperimentRunResponseSuccess
+  | datasetPreviewPromoteExperimentRunResponseError;
+
+export const getDatasetPreviewPromoteExperimentRunUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/experiment-runs/promote-preview/`;
+};
+
+/**
+ * Promote a local dataset preview evaluation into a persisted, leaderboard-rankable ExperimentRun on the dataset. Snapshots or reuses a DatasetVersion, pins the evaluator template version, runs server-side evaluation across dataset rows (never copying local preview scores), and finalizes the run so GET /model-hub/leaderboards/ ranks it.
+ */
+export const datasetPreviewPromoteExperimentRun = async (
+  datasetId: string,
+  datasetPreviewPromoteRequestApi: DatasetPreviewPromoteRequestApi,
+  options?: RequestInit,
+): Promise<datasetPreviewPromoteExperimentRunResponse> => {
+  return apiMutator<datasetPreviewPromoteExperimentRunResponse>(
+    getDatasetPreviewPromoteExperimentRunUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetPreviewPromoteRequestApi),
     },
   );
 };

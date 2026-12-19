@@ -29801,6 +29801,72 @@ export const DatasetExperimentRunsListResponse = zod.object({
 });
 
 /**
+ * Promote a local dataset preview evaluation into a persisted, leaderboard-rankable ExperimentRun on the dataset. Snapshots or reuses a DatasetVersion, pins the evaluator template version, runs server-side evaluation across dataset rows (never copying local preview scores), and finalizes the run so GET /model-hub/leaderboards/ ranks it.
+ */
+export const DatasetPreviewPromoteExperimentRunParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const datasetPreviewPromoteExperimentRunBodyNameDefault = ``;
+export const datasetPreviewPromoteExperimentRunBodyNameMax = 255;
+
+export const datasetPreviewPromoteExperimentRunBodyColumnMappingMaxOne = 255;
+
+export const datasetPreviewPromoteExperimentRunBodyColumnMappingDefault = {};
+export const datasetPreviewPromoteExperimentRunBodyRowIdsMax = 500;
+
+export const DatasetPreviewPromoteExperimentRunBody = zod.object({
+  name: zod
+    .string()
+    .max(datasetPreviewPromoteExperimentRunBodyNameMax)
+    .default(datasetPreviewPromoteExperimentRunBodyNameDefault),
+  eval_template_id: zod.guid().optional(),
+  custom_eval_config_id: zod.guid().optional(),
+  dataset_version_id: zod.guid().optional(),
+  column_mapping: zod
+    .record(
+      zod.string(),
+      zod
+        .string()
+        .min(1)
+        .max(datasetPreviewPromoteExperimentRunBodyColumnMappingMaxOne),
+    )
+    .default(datasetPreviewPromoteExperimentRunBodyColumnMappingDefault),
+  row_ids: zod
+    .array(zod.guid())
+    .max(datasetPreviewPromoteExperimentRunBodyRowIdsMax)
+    .optional(),
+  run_id: zod.guid().optional(),
+});
+
+export const DatasetPreviewPromoteExperimentRunResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    run_id: zod.guid(),
+    ordinal: zod.number(),
+    label: zod.string().min(1),
+    name: zod.string().min(1),
+    status: zod.string().min(1),
+    dataset_id: zod.guid(),
+    dataset_version_id: zod.guid(),
+    evaluator_metric_id: zod.guid(),
+    evaluator_version_id: zod.guid(),
+    metric_key: zod.string(),
+    app_url: zod.string().min(1),
+    persisted_score: zod.number(),
+    progress: zod.object({
+      status: zod.string().min(1),
+      total_rows: zod.number(),
+      scored_rows: zod.number(),
+      failed_rows: zod.number(),
+      pending_rows: zod.number(),
+      percent_complete: zod.number(),
+    }),
+  }),
+});
+
+/**
  * Each evaluator's score across a dataset's finished runs, from the stored run summaries: the mean for a numeric evaluator, the pass rate for a pass/fail one, one point per finished run, oldest first. Covers at most the newest 200 runs (truncated says whether older ones were left out). Quick tests and runs the lists hide are excluded; the baseline run is marked. A dataset outside the caller's organization or workspace, or deleted, is a 404. Nothing is re-scored; no writes.
  */
 export const DatasetExperimentTrendParams = zod.object({
