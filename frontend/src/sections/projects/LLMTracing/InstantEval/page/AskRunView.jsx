@@ -250,6 +250,10 @@ function sampleWords(run) {
   )}`;
 }
 
+// Answers a run lands before it says how long it has left (fewer on a run
+// of fewer than 50 rows: a tenth of them).
+const ETA_AFTER_ROWS = 5;
+
 // What a run cost: the credits its answers used once it finished, else the
 // estimate; null where nothing is billed.
 function runCredits(run, finished = run.status === "done") {
@@ -268,6 +272,10 @@ function StatusLine({ run, unit, creating }) {
   const rowNoun = (n) =>
     unit === "users" ? (n === 1 ? "session" : "sessions") : noun(n);
   const settled = run.answered + run.failed;
+  // The time left waits for a few answers: from the first one alone it is
+  // a guess ("about 8 min" for a run that took 13 s).
+  const etaReady =
+    settled >= Math.min(ETA_AFTER_ROWS, Math.ceil(run.total / 10));
   const answersSaved = savedAnswerCount(run.summary?.counts);
   const questions = run.questions?.length || 1;
   const nothing = answeredNothing(run);
@@ -320,7 +328,7 @@ function StatusLine({ run, unit, creating }) {
         ? `Answering · ${settled.toLocaleString()} of ${run.total.toLocaleString()} ${noun(run.total)} ${doneWords(questions)}`
         : `Answering ${settled.toLocaleString()} of ${run.total.toLocaleString()}`,
       run.rate ? rateWords(run.rate) : null,
-      run.eta ? etaWords(run.eta) : null,
+      run.eta && etaReady ? etaWords(run.eta) : null,
       runTime(run, "running ") || null,
     ]
       .filter(Boolean)

@@ -1625,6 +1625,20 @@ describe("the Ask page", () => {
     expect(fakes.control).toHaveBeenCalledWith("retry_failed", {});
   });
 
+  it("says how long a run has left only once a few answers are in", () => {
+    fakes.askRuns["task-sessions"] = runOf({
+      status: "running",
+      total: 46,
+      answered: 1,
+      records: null,
+    });
+    renderAt(
+      `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`,
+    );
+    const status = screen.getByText(/^Answering 1 of 46 · 152 \/ min/);
+    expect(status.textContent).not.toMatch(/left/);
+  });
+
   it("pauses a live run and retries the rows that failed", async () => {
     fakes.askRuns["task-sessions"] = runOf({
       status: "running",
