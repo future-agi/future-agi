@@ -1,6 +1,7 @@
 """Claim-only issuance, deterministic redaction, and transactional revocation."""
 
 from functools import partial
+from typing import Any
 
 import redis
 import structlog
@@ -87,10 +88,11 @@ def publish_grant_revocation(jti):
 
 
 def revoke_grants(rows, *, reason, using="default"):
+    batch_job_model: Any
     try:
-        from agentcc.models.batch_job import AgentccBatchJob
+        from agentcc.models.batch_job import AgentccBatchJob as batch_job_model
     except ImportError:
-        AgentccBatchJob = None
+        batch_job_model = None
 
     now = timezone.now()
     with transaction.atomic(using=using):
@@ -108,10 +110,10 @@ def revoke_grants(rows, *, reason, using="default"):
                 _revoke_run_grants(row, now=now, reason=reason, using=using)
             if row.kind == "batch":
                 job = (
-                    AgentccBatchJob.objects.using(using)
+                    batch_job_model.objects.using(using)
                     .filter(pk=row.batch_ref)
                     .first()
-                    if AgentccBatchJob is not None
+                    if batch_job_model is not None
                     else None
                 )
                 BatchCancellationIntent.objects.using(using).get_or_create(

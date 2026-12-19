@@ -546,6 +546,11 @@
       "pattern": "futureagi/accounts/lifecycle/capture_sql.py",
       "reason": "Inspected PostgreSQL PL/pgSQL trigger functions for workspace and organization deletion into accounts_host_event_outbox; installed only through host_events.capture_sql.install_triggers (Django schema_editor, postgresql vendor only) from accounts migration 0049. Never sent to ClickHouse.",
       "sha256": "f7febded0f4311ab447c372c8008468d28799d8356b6f96c7bd7cd7c646b5575"
+    },
+    {
+      "pattern": "futureagi/accounts/services/envelope_store.py",
+      "reason": "Inspected added blob: DurableNonceStore._prune_expired executes bounded DELETE FROM accounts_envelope_nonce (exp < now-300, LIMIT 500) via connections[default].copy(alias=envelope_nonce_primary).cursor(); tfc.settings.settings._pg_config fixes the default alias ENGINE to django.db.backends.postgresql. All queries run against PostgreSQL only, never against ClickHouse. No prior blob or removed operation.",
+      "sha256": "56ae2b5d0fde5cdad9b5106f924a55415650716b06795cf4afcfb3fb186e38b6"
     }
   ]
 }

@@ -344,7 +344,7 @@ class TestServiceGrantsAndEnvelopes:
                 console_run_signer.sign_console_run(sign_req, now=now)
             assert exc_info.value.status == 401
 
-    def test_durable_nonce_store_prunes_expired_nonces_via_orm(self, monkeypatch):
+    def test_durable_nonce_store_prunes_expired_nonces(self, monkeypatch):
         from accounts.models.envelope_nonce import EnvelopeNonce
         from accounts.services import envelope_store as envelope_store_mod
 
@@ -379,7 +379,7 @@ class TestServiceGrantsAndEnvelopes:
                 assert expired_id not in remaining
                 assert fresh_id in remaining
                 assert trigger_id in remaining
-                store._prune_expired(conn, cursor, now + 10_000)
+                store._prune_expired(cursor, now + 10_000)
         finally:
             conn.close()
         assert EnvelopeNonce._meta.db_table == "accounts_envelope_nonce"

@@ -269,3 +269,70 @@ class TestOffboardingAndHardErase:
         assert deleted_count >= 1
         assert not Organization.objects.filter(pk=org_id).exists()
         assert ServiceGrant.objects.get(pk=grant.pk).revoked_at is not None
+
+    @override_settings(
+        API_SECRET_PEPPER=TEST_SECRET,
+        AGENTCC_ADMIN_TOKEN=TEST_SECRET,
+        SERVICE_ENVELOPE_KID="k1",
+    )
+    def test_hard_erase_member_evicts_captured_pk_and_token_cache_keys(
+        self, django_capture_on_commit_callbacks
+    ):
+        from django.core.cache import cache
+
+        org = Organization.objects.create(name="Erase Cache Org")
+        owner = User.objects.create(
+            email=f"owner-cache-{uuid.uuid4().hex[:8]}@example.com",
+            organization=org,
+            organization_role=OrganizationRoles.OWNER,
+            is_active=True,
+        )
+        OrganizationMembership.objects.create(
+            user=owner,
+            organization=org,
+            role=OrganizationRoles.OWNER,
+            level=Level.OWNER,
+            is_active=True,
+        )
+        member = User.objects.create(
+            email=f"member-cache-{uuid.uuid4().hex[:8]}@example.com",
+            organization=org,
+            organization_role=OrganizationRoles.MEMBER,
+            is_active=True,
+        )
+        OrganizationMembership.objects.create(
+            user=member,
+            organization=org,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+        access_tok = AuthToken.objects.create(
+            user=member,
+            auth_type=AuthTokenType.ACCESS,
+            is_active=True,
+        )
+        refresh_tok = AuthToken.objects.create(
+            user=member,
+            auth_type=AuthTokenType.REFRESH,
+            is_active=True,
+        )
+        member_id = member.pk
+        user_cache_key = f"user_auth_cache:{member_id}"
+        none_cache_key = "user_auth_cache:None"
+        access_cache_key = f"access_token_{access_tok.pk}"
+        refresh_cache_key = f"refresh_token_{refresh_tok.pk}"
+        cache.set(user_cache_key, "cached-user", 60)
+        cache.set(none_cache_key, "sentinel", 60)
+        cache.set(access_cache_key, "cached-access", 60)
+        cache.set(refresh_cache_key, "cached-refresh", 60)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            hard_erase_member(member)
+
+        assert member.pk is None
+        assert cache.get(user_cache_key) is None
+        assert cache.get(access_cache_key) is None
+        assert cache.get(refresh_cache_key) is None
+        assert cache.get(none_cache_key) == "sentinel"
+        cache.delete(none_cache_key)

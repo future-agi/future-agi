@@ -507,15 +507,21 @@ def hard_erase_member(
         else frozenset(member_org_ids)
     )
 
+    member_pk = user.pk
     with transaction.atomic(using=using):
         # Revoke all tenant credentials and active sessions before row erasure.
-        revoke_personal_keys(user.pk, organization_id=None, using=using)
+        revoke_personal_keys(member_pk, organization_id=None, using=using)
         for org_id in sorted(member_org_ids):
-            revoke_personal_keys(user.pk, organization_id=org_id, using=using)
+            revoke_personal_keys(member_pk, organization_id=org_id, using=using)
 
-        AuthToken._base_manager.using(using).filter(user_id=user.pk).update(
-            is_active=False,
-        )
+        auth_tokens = AuthToken._base_manager.using(using).filter(user_id=member_pk)
+        token_cache_keys = [
+            f"{kind}_token_{pk}"
+            for pk, kind in auth_tokens.filter(
+                auth_type__in=(AuthTokenType.ACCESS, AuthTokenType.REFRESH),
+            ).values_list("pk", "auth_type")
+        ]
+        auth_tokens.update(is_active=False)
         OrganizationInvite._base_manager.using(using).filter(
             target_email__iexact=user.email,
             status=InviteStatus.PENDING,
@@ -527,10 +533,16 @@ def hard_erase_member(
                 user.pk = None
 
         transaction.on_commit(
-            partial(cache.delete, f"user_auth_cache:{user.id}"),
+            partial(cache.delete, f"user_auth_cache:{member_pk}"),
             using=using,
             robust=True,
         )
+        if token_cache_keys:
+            transaction.on_commit(
+                partial(cache.delete_many, token_cache_keys),
+                using=using,
+                robust=True,
+            )
     return deleted_count, deleted_map
 
 

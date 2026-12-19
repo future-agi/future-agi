@@ -53,6 +53,7 @@ class APIKeyRetired(AuthenticationFailed):
 
 # Surfaces that never admit legacy organization-level keys even during the
 # upgrade grace window (before ENFORCE_ORG_KEY_RETIREMENT=true).
+# Prefix matches the omega-hub URL mount in tfc/urls.py.
 _STRICT_RETIREMENT_PATH_PREFIXES = ("/omega-hub/",)
 
 
@@ -117,6 +118,7 @@ def membership_role(membership: OrganizationMembership) -> str:
         Level.OWNER: OrganizationRoles.OWNER,
         Level.ADMIN: OrganizationRoles.ADMIN,
         Level.MEMBER: OrganizationRoles.MEMBER,
+        Level.OPERATOR: OrganizationRoles.OPERATOR,
         Level.VIEWER: OrganizationRoles.MEMBER_VIEW_ONLY,
     }.get(membership.level, OrganizationRoles.MEMBER_VIEW_ONLY)
 

@@ -340,3 +340,12 @@ class TestOrgApiKeyScopeAndRetirement:
         assert other_key.enabled is True
         assert target_grant.revoked_at is not None
         assert ServiceGrant.objects.get(pk=target_grant.pk).revoked_at is not None
+
+    def test_membership_role_preserves_operator_role(self):
+        from accounts.api_key_policy import membership_role
+
+        membership = OrganizationMembership(
+            role=OrganizationRoles.OPERATOR,
+            level=Level.OPERATOR,
+        )
+        assert membership_role(membership) == OrganizationRoles.OPERATOR
