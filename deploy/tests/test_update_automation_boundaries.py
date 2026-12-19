@@ -1243,10 +1243,9 @@ class HostRuntimeProgressTests(unittest.TestCase):
             return observer.progress({'app': {'Id': 'a' * 64}, 'postgres': {'Id': 'b' * 64}})
 
     def test_an_app_that_has_not_written_its_status_yet_is_starting_not_stalled(self):
-        # The first sample follows `docker start` by about a second; the image's start
-        # script empties /run/futureagi and writes status.json only after its own
-        # checks, ~10 s into the boot. Dev run 50220167266 refused that gap as
-        # migration_stalled at automatic_runtime.py:75 in both legs (KS-232).
+        # The first sample follows `docker start` closely, and the image's start script
+        # writes status.json only after its own checks. A file that is not there yet is
+        # a boot that has not reported, not a refused migration.
         from types import SimpleNamespace as NS
         phase, migration, pg = self._progress_with_status(NS(returncode=1, stdout='',
             stderr='cat: /run/futureagi/status.json: No such file or directory\n'))

@@ -74,15 +74,14 @@ class HostRuntimeObserver:
         from .docker_host import bounded_installation
         from .compatibility import decode_document
         inst = bounded_installation(self.installation, self.timeout)
-        result = inst.docker_run('exec', roster['app']['Id'], 'cat', STATUS_FILE, check=False)
+        result = inst.docker_run('exec', '-e', 'LC_ALL=C', roster['app']['Id'], 'cat', STATUS_FILE, check=False)
         # The image's start script empties /run/futureagi and writes this file only
         # after its own checks, so the first sample after `docker start` finds no file
-        # yet. That is a boot that has not reported, not a stalled migration: sample()
-        # already proved the container is running and has not restarted, and the
-        # no-change stall rule in readiness.py bounds how long it may stay silent.
-        # Every other failed read (no container, not running, denied, other path)
-        # still refuses.
-        if (result.returncode == 1 and getattr(result, 'stderr', '').strip() ==
+        # yet. That is a boot that has not reported, not a stalled migration. The
+        # readiness wait still fails a container that stops running or restarts, and
+        # bounds a silent boot by the stall rule (or by the startup deadline when no
+        # migration is planned). Every other failed read still refuses.
+        if (result.returncode == 1 and (getattr(result, 'stderr', None) or '').strip() ==
                 f'cat: {STATUS_FILE}: No such file or directory'):
             status = {'phase': 'starting'}
         else:
