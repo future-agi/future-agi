@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("model_hub", "0144_datasets_experiments_v2_triggers"),
+        ("model_hub", "0145_automation_rule_destinations_and_receipts"),
     ]
 
     operations = [
