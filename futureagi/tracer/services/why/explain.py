@@ -73,8 +73,9 @@ FIT_BEFORE = timedelta(days=3)
 STEP = {"hour": timedelta(hours=1), "day": timedelta(days=1)}
 # Unchecked changes on different lanes less than this apart landed together.
 TOGETHER = timedelta(hours=1)
-# Lanes left out of that grouping: nothing compares agent releases yet, and
-# tool changes and new kinds of requests are never compared, so they fit by
+# Lanes left out of that grouping: a release is compared only when the spans
+# name it (a marker alone has no traces to split), and tool changes and new
+# kinds of requests are never compared, so without a comparison they fit by
 # timing only. A new kind of request is not something sessions ran with or
 # without, so "no sessions ran with one and not the other" never holds for
 # it. Eval changes join them when the caller says what the metric is

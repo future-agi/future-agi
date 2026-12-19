@@ -708,11 +708,29 @@ def _fits(event: dict, onset: datetime, bucket: str) -> bool:
     return onset - explain.FIT_BEFORE <= at < explain.bucket_end(onset, bucket)
 
 
+def span_release(event: dict) -> str | None:
+    """The name the spans give a release that rolled out on them (it has a
+    ramp): a release read from the spans by its name, a marked one by the
+    name the spans matched it on. None for anything else, a release no span
+    names among them."""
+    if event["kind"] != "agent" or not event.get("ramp"):
+        return None
+    if event.get("origin") == agent_lane.FROM_SPANS:
+        name = str(event.get("ref") or "").strip()
+    elif event.get("origin") == agent_lane.FROM_MARKERS:
+        name = str(event.get("label") or "").strip()
+    else:
+        return None
+    return name or None
+
+
 def _comparable(event: dict) -> bool:
     """A change the reads can split traces by: a prompt version Prompts
-    knows, or a model, that ramped up on spans. A label move or a version no
-    span ran yet has no ramp, and "removed from" read as "with" would be
-    backwards."""
+    knows, a model, or a release, that ramped up on spans. A label move or a
+    version no span ran yet has no ramp, and "removed from" read as "with"
+    would be backwards."""
+    if span_release(event) is not None:
+        return True
     if event["kind"] not in COMPARED_KINDS or not event.get("ref"):
         return False
     if not event.get("ramp"):
@@ -900,6 +918,10 @@ def compare_candidates(explanation_id: str) -> None:
         found = _events_back(explanation.result.get("events") or [])
         for event in candidates(found, at, bucket):
             kind, value = event["kind"], str(event["ref"])
+            released = span_release(event)
+            if released is not None:
+                # A release splits traces by the name their spans carry.
+                kind, value = module.why_compare.RELEASE, released
             candidate: dict = {"kind": kind, "value": value}
             if kind == "prompt":
                 peers = module.prompt_peers(explanation.project, value)

@@ -66,6 +66,7 @@ CREATE TABLE spans (
     prompt_tokens Nullable(Int32),
     total_tokens Nullable(Int32),
     attrs_string Map(String, String),
+    release LowCardinality(String) DEFAULT '',
     is_deleted UInt8 DEFAULT 0,
     _version UInt64 DEFAULT 1
 ) ENGINE = ReplacingMergeTree(_version, is_deleted)
@@ -669,3 +670,38 @@ def test_comparison_reads_only_usage_attributes_on_a_wide_window(ch_runs):
         1: (32768, 98304.0),
         0: (32768, 98304.0),
     }
+
+
+def test_a_release_splits_traces_by_the_release_their_spans_name(ch_runs):
+    project = uuid.UUID(int=703)
+    # Two traces on the new release (on two models), one on the release
+    # before, and one whose spans name no release.
+    spans = []
+    for trace, release, model in (
+        ("r1", "agent-1.9", "gpt-5"),
+        ("r2", "agent-1.9", "gpt-4o"),
+        ("r3", "agent-1.8", "gpt-4o"),
+        ("r4", "", "gpt-4o"),
+    ):
+        spans.append((project, "agent", H0, trace, "a", "", "", release))
+        spans.append((project, "llm", H0, trace, "b", model, "openai", release))
+    ch_runs.execute(
+        "INSERT INTO spans (project_id, observation_type, start_time, trace_id,"
+        " id, model, provider, release) VALUES",
+        spans,
+    )
+    candidate = {"kind": why_compare.RELEASE, "value": "agent-1.9"}
+    query = why_compare.compare_query(
+        project, ERROR_RATE, *WINDOW, candidate, [why_compare.MODEL]
+    )
+    rows = run(ch_runs, query)
+    traces: dict[tuple[int, int], int] = {}
+    for row in rows:
+        key = (row["member"], row["had"])
+        traces[key] = traces.get(key, 0) + row["traces"]
+    # A trace with no release is in neither group.
+    assert traces == {(1, 1): 2, (1, 0): 1, (0, 0): 1}
+    assert own_lane(rows) == [(0, "agent-1.8", 1), (1, "agent-1.9", 2)]
+    # Balanced on the model the traces' LLM spans ran.
+    models = {row["model_set"] for row in rows if row["member"] and row["had"]}
+    assert models == {"openai/gpt-5", "openai/gpt-4o"}
