@@ -513,14 +513,23 @@ function WhereSection({ model, explanation, projectId }) {
   }
   // Whether the fork chart draws the leading change's comparison.
   const drawn = (forkChartModel(explanation?.result)?.forkLines ?? []).length;
-  // The key Auto draws: the saved one, when its saved split has rows.
-  const drawnKey = model.rows.length > 0 ? model.key : null;
+  // The key Auto stands for, listed once, as Auto: the saved one.
+  const drawnKey = model.key ?? null;
+  const rowless = model.rows.length === 0;
   const choose = (key) => {
     // The saved key is Auto only when its saved split has rows to show.
-    const saved = key === model.key && model.rows.length > 0;
-    // Picking the split already drawn says so, as the topic's picker does.
+    const saved = key === model.key && !rowless;
     const shown = pick ?? model.key;
-    if ((key ?? model.key) === shown && (pick !== null || drawnKey)) {
+    const again = (key ?? model.key) === shown;
+    if (again && pick === null && rowless) {
+      // Auto again on a saved split with no rows: one that had no values
+      // says so, as nothing can redraw; one that could not be read is
+      // read again.
+      if (model.reason === "no_segments") {
+        enqueueSnackbar(model.answer, { variant: "info" });
+      } else setPick(model.key);
+    } else if (again) {
+      // Picking the split already drawn says so, as the topic's picker does.
       enqueueSnackbar(`Already split by ${segmentWord(shown) || shown}`, {
         variant: "info",
       });

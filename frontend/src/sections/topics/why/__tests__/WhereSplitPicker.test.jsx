@@ -467,7 +467,7 @@ describe("Split by", () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 
-  it("reads the saved key when its saved split has no rows", async () => {
+  it("reads the saved key again from Auto when its saved split could not be read", async () => {
     state.query = loaded(
       breakdownExplanation({
         result: {
@@ -477,13 +477,49 @@ describe("Split by", () => {
     );
     renderPage();
     expect(answer()).toHaveTextContent("Could not be read for this window");
-    pick("service");
+    // The service is listed once, as Auto, which reads it again.
+    const items = within(openMenu()).getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Autoservice",
+      "plan",
+      "gen_ai.prompt.template.version",
+    ]);
+    fireEvent.click(items[0]);
     expect(await screen.findByText(PLAN_ANSWER)).toBeInTheDocument();
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0][1]).toMatchObject({
       segment_key: "service_name",
     });
     expect(picker()).toHaveAccessibleName("Split by: service");
+  });
+
+  it("lists the service once and says why Auto redraws nothing when it had no values", () => {
+    // A whole-project run whose split by service had no values: the menu
+    // listed "Auto · service" and "service", and picking either did nothing.
+    state.query = loaded(
+      breakdownExplanation({
+        result: {
+          decompose: serviceSplit({ segments: [] }, { reason: "no_segments" }),
+        },
+      }),
+    );
+    renderPage();
+    expect(answer()).toHaveTextContent(
+      "No values to split by in these windows",
+    );
+    const menu = openMenu();
+    expect(
+      within(menu).queryByRole("menuitem", { name: "service" }),
+    ).toBeNull();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /^Auto/ }));
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "No values to split by in these windows",
+      { variant: "info" },
+    );
+    expect(post).not.toHaveBeenCalled();
+    // Another key still reads.
+    pick("plan");
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it("shows rows loading while the picked split is read", async () => {

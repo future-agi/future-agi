@@ -1360,6 +1360,49 @@ describe("howChecks", () => {
     ).toEqual([]);
   });
 
+  it("writes the normal-range row's range as the tile does, never below zero for a cost or a count", () => {
+    const noiseOn = (unit, lo, hi, text) =>
+      howChecks({
+        verdict: { kind: "noise" },
+        series: { unit },
+        change: { is_noise: true, normal_band: { lo, hi } },
+        checks: [
+          {
+            id: "timing",
+            label: "Outside the normal range",
+            state: "fail",
+            text,
+          },
+        ],
+      })[0].text;
+    // The server's sentence prints the raw band, its low end below zero.
+    expect(
+      noiseOn(
+        "USD",
+        -20.34,
+        22.69,
+        "It stays within its normal range, -20.34 to 22.69.",
+      ),
+    ).toBe("It stays within its normal range, $0–$22.69.");
+    expect(
+      noiseOn(
+        "spans",
+        -4667.8,
+        5207,
+        "The last point is outside its normal range, -4,668 to 5,207, but no lasting change stands out.",
+      ),
+    ).toBe(
+      "The last point is outside its normal range, 0–5,207, but no lasting change stands out.",
+    );
+    expect(
+      noiseOn("%", 85, 87, "It stays within its normal range, 85 to 87."),
+    ).toBe("It stays within its normal range, 85%–87%.");
+    // As the engine's own number writer prints it: no commas.
+    expect(
+      noiseOn("spans", -4667.8, 5207, "Its normal range, -4668 to 5207."),
+    ).toBe("Its normal range, 0–5,207.");
+  });
+
   it("checks a new kind of request by new against same requests", () => {
     const rows = howChecks({
       verdict: { kind: "mix" },

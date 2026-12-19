@@ -437,11 +437,31 @@ export function howChecks(result) {
       id: check.id,
       label: checkName(check),
       state: ["pass", "fail"].includes(check.state) ? check.state : "not_run",
-      text: isText(check.text) ? check.text : "",
+      text: isText(check.text) ? heldCheckText(check.text, result) : "",
     }));
   if (!mix) return rows;
   const at = rows.findIndex((row) => row.id === "timing") + 1;
   return [...rows.slice(0, at), mix, ...rows.slice(at)];
+}
+
+// The server writes a noise check's normal range as two bare numbers
+// ("-20.34 to 22.69"), from the band before it is held to what the unit
+// can read.
+const BARE_RANGE = /[-−]?\d[\d,]*(?:\.\d+)? to [-−]?\d[\d,]*(?:\.\d+)?/;
+
+// A normal-ups-and-downs check's text with its range as the tile and the
+// band read it: held to what the unit can read and in the unit ("$0–
+// $22.69", "85%–87%"), never a negative cost or count. Any other text is
+// kept as the server wrote it.
+function heldCheckText(text, result) {
+  const band = result?.change?.normal_band;
+  if (result?.verdict?.kind !== "noise") return text;
+  if (!isNumber(band?.lo) || !isNumber(band?.hi) || !BARE_RANGE.test(text)) {
+    return text;
+  }
+  const unit = unitOf(result);
+  const held = heldRange(band.lo, band.hi, unit);
+  return text.replace(BARE_RANGE, rangeText(held.lo, held.hi, unit));
 }
 
 // The check of a number over every topic that moved with who was asking,
@@ -3250,7 +3270,16 @@ export function whereModel(result, saved = result?.decompose) {
   if (!values || segments.length < 2) {
     const reason = values === 0 ? SPLIT_REASONS[saved.reason] : null;
     return reason
-      ? { title, key, by, answer: reason, rows: [], even: null, unit }
+      ? {
+          title,
+          key,
+          by,
+          answer: reason,
+          rows: [],
+          even: null,
+          unit,
+          reason: saved.reason,
+        }
       : null;
   }
   const digits = Number.isInteger(split.digits)

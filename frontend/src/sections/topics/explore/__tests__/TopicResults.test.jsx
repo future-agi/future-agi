@@ -391,6 +391,27 @@ describe("live topics table", () => {
     expect(names()[0]).toBe("Refund status");
   });
 
+  it("draws the measure a day and its release on a row's Trend", () => {
+    // What the live read brings with the measure a day: each day's measure
+    // and the release the topic is clearly worse on.
+    const days = ["2026-11-29", "2026-11-30", "2026-12-01"];
+    const refund = row("refund", "Refund status", 12500, 0.61, 0.92, {
+      sparkline: days.map((date) => ({ date, value: 1700 })),
+      measure_daily: days.map((date, i) => ({
+        date,
+        value: i < 2 ? 0.92 : 0.61,
+      })),
+      release: { id: "r1", name: "Prompt v2.4", at: "2026-11-30T23:59:00Z" },
+    });
+    renderTable({ source: "live" }, [refund], "table");
+    const table = screen.getByRole("table", { name: "Topics" });
+    const trend = within(table).getByTestId("topic-trend");
+    expect(trend).toHaveAttribute("data-measure", "true");
+    expect(within(table).getByTestId("topic-trend-release")).toHaveTextContent(
+      "Prompt v2.4 · Nov 30",
+    );
+  });
+
   it("says New where a new topic's change would be", () => {
     renderTable(
       { source: "live" },
