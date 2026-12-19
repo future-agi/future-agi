@@ -54,9 +54,13 @@ def _snapshot_cache_key(snapshot_name: str) -> str:
     return f"daytona:dockerfile_snapshot:{snapshot_name}"
 
 
+_DAYTONA_MAX_EGRESS_DOMAINS = 20
+
+
 def _validate_daytona_allowed_domains(domains: tuple[str, ...]) -> tuple[str, ...]:
-    """Validate egress domain entries before comma-joining for Daytona."""
+    """Validate, deduplicate, and bound egress domains before comma-joining for Daytona."""
     validated: list[str] = []
+    seen: set[str] = set()
     for raw in domains:
         domain = raw.strip().lower().rstrip(".")
         if not domain or "," in raw or domain != raw.lower().rstrip("."):
@@ -75,7 +79,9 @@ def _validate_daytona_allowed_domains(domains: tuple[str, ...]) -> tuple[str, ..
                 raise SandboxProviderConfigurationError(
                     f"invalid Daytona egress domain {raw!r}"
                 )
-            validated.append(domain)
+            if domain not in seen:
+                seen.add(domain)
+                validated.append(domain)
             continue
         if (
             len(host) > 253
@@ -85,7 +91,25 @@ def _validate_daytona_allowed_domains(domains: tuple[str, ...]) -> tuple[str, ..
             raise SandboxProviderConfigurationError(
                 f"invalid Daytona egress domain {raw!r}"
             )
-        validated.append(domain)
+        if domain not in seen:
+            seen.add(domain)
+            validated.append(domain)
+
+    wildcard_suffixes = tuple(
+        entry[1:] for entry in validated if entry.startswith("*.")
+    )
+    if wildcard_suffixes:
+        validated = [
+            entry
+            for entry in validated
+            if entry.startswith("*.") or not entry.endswith(wildcard_suffixes)
+        ]
+
+    if len(validated) > _DAYTONA_MAX_EGRESS_DOMAINS:
+        raise SandboxProviderConfigurationError(
+            f"Daytona supports at most {_DAYTONA_MAX_EGRESS_DOMAINS} egress domains, "
+            f"got {len(validated)}; reduce security.allowed_egress_domains or browser.allowed_sites"
+        )
     return tuple(validated)
 
 
