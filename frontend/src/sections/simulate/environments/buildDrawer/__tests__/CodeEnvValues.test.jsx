@@ -341,4 +341,32 @@ describe("CodeEnvValues", () => {
     expect(screen.getByTestId("env-row-LIVEKIT_URL")).toBeInTheDocument();
     expect(screen.queryByTestId("env-livekit-note")).toBeNull();
   });
+
+  it("shows file-origin labels for detected keys without exposing committed values", () => {
+    renderEnv({
+      names: ["DEV_SERVICE_TOKEN", "EXAMPLE_WEBHOOK_URL", "LOG_LEVEL"],
+      requiredNames: ["DEV_SERVICE_TOKEN", "EXAMPLE_WEBHOOK_URL"],
+      envSources: {
+        DEV_SERVICE_TOKEN: [".env.dev"],
+        EXAMPLE_WEBHOOK_URL: [".env.example", ".env.sample", "agent/config.py"],
+      },
+    });
+
+    const devOrigin = screen.getByTestId("env-source-DEV_SERVICE_TOKEN");
+    expect(devOrigin).toHaveTextContent("From .env.dev");
+    expect(devOrigin).toHaveAttribute("title", ".env.dev");
+
+    const exampleOrigin = screen.getByTestId("env-source-EXAMPLE_WEBHOOK_URL");
+    expect(exampleOrigin).toHaveTextContent(
+      "From .env.example, .env.sample +1 more",
+    );
+    expect(exampleOrigin).toHaveAttribute(
+      "title",
+      ".env.example, .env.sample, agent/config.py",
+    );
+
+    expect(screen.queryByTestId("env-source-LOG_LEVEL")).toBeNull();
+    expect(screen.getByTestId("env-value-DEV_SERVICE_TOKEN")).toHaveValue("");
+    expect(screen.getByTestId("env-value-EXAMPLE_WEBHOOK_URL")).toHaveValue("");
+  });
 });

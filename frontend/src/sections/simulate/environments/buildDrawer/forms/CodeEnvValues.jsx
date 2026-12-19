@@ -42,6 +42,19 @@ const monoInputSx = {
   "& .MuiInputBase-input": { typography: "s2", fontFamily: MONO },
 };
 
+const sourceFilesFor = (envSources, name) => {
+  const raw = envSources?.[name];
+  const list = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [];
+  return [
+    ...new Set(list.map((path) => String(path ?? "").trim()).filter(Boolean)),
+  ];
+};
+
+const formatEnvSources = (files) => {
+  if (files.length <= 2) return `From ${files.join(", ")}`;
+  return `From ${files.slice(0, 2).join(", ")} +${files.length - 2} more`;
+};
+
 export default function CodeEnvValues({
   names,
   requiredNames = [],
@@ -58,6 +71,7 @@ export default function CodeEnvValues({
   secretFiles,
   onSecretFiles,
   credentialFileMissing = false,
+  envSources = {},
 }) {
   const [pasting, setPasting] = useState(false);
   const [text, setText] = useState("");
@@ -339,6 +353,7 @@ export default function CodeEnvValues({
                 ? rowGroup
                 : null;
             const rowError = rowMissing || rowRejected || Boolean(rowChoice);
+            const sources = sourceFilesFor(envSources, name);
             return (
               <Box
                 key={name}
@@ -356,35 +371,49 @@ export default function CodeEnvValues({
                   spacing={{ xs: 0.5, sm: 1.5 }}
                 >
                   <Stack
-                    direction="row"
-                    alignItems="center"
-                    spacing={0.5}
                     sx={{ width: { sm: KEY_W }, flexShrink: 0, minWidth: 0 }}
                   >
-                    <Typography
-                      noWrap
-                      sx={{
-                        typography: "s2",
-                        fontWeight: 600,
-                        fontFamily: MONO,
-                        minWidth: 0,
-                      }}
-                    >
-                      {name}
-                    </Typography>
-                    {required && (
-                      <Box
-                        component="span"
-                        aria-hidden="true"
-                        data-testid="required-mark"
+                    <Stack direction="row" alignItems="center" spacing={0.5}>
+                      <Typography
+                        noWrap
                         sx={{
-                          color: "status.danger.fg",
                           typography: "s2",
-                          flexShrink: 0,
+                          fontWeight: 600,
+                          fontFamily: MONO,
+                          minWidth: 0,
                         }}
                       >
-                        *
-                      </Box>
+                        {name}
+                      </Typography>
+                      {required && (
+                        <Box
+                          component="span"
+                          aria-hidden="true"
+                          data-testid="required-mark"
+                          sx={{
+                            color: "status.danger.fg",
+                            typography: "s2",
+                            flexShrink: 0,
+                          }}
+                        >
+                          *
+                        </Box>
+                      )}
+                    </Stack>
+                    {sources.length > 0 && (
+                      <Typography
+                        noWrap
+                        title={sources.join(", ")}
+                        data-testid={`env-source-${name}`}
+                        sx={{
+                          ...T12,
+                          color: "text.secondary",
+                          fontFamily: MONO,
+                          minWidth: 0,
+                        }}
+                      >
+                        {formatEnvSources(sources)}
+                      </Typography>
                     )}
                   </Stack>
                   <Box flex={1} minWidth={0}>
@@ -601,4 +630,7 @@ CodeEnvValues.propTypes = {
   secretFiles: PropTypes.array,
   onSecretFiles: PropTypes.func,
   credentialFileMissing: PropTypes.bool,
+  envSources: PropTypes.objectOf(
+    PropTypes.oneOfType([PropTypes.string, PropTypes.arrayOf(PropTypes.string)]),
+  ),
 };

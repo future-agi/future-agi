@@ -2039,6 +2039,25 @@ def _key_requirement(name, *, required, status):
     }
 
 
+def _attach_requirement_source_files(
+    requirements: list[dict[str, Any]],
+    env_reads: Mapping[str, Sequence[tuple[str, int]]] | None,
+) -> None:
+    """Attach deduplicated relative source file paths (never values) to matching requirements."""
+    if not env_reads:
+        return
+    for item in requirements:
+        name = item.get("environment_name")
+        if not isinstance(name, str) or not name:
+            continue
+        locs = env_reads.get(name)
+        if not locs:
+            continue
+        files = list(dict.fromkeys(path for path, _line in locs if path))
+        if files:
+            item["source_files"] = files
+
+
 class _SourceAnalysis(tuple):
     prebuild_gate: dict[str, Any] | None
     gate_required_envs: list[str]
@@ -3945,6 +3964,10 @@ def run_preflight_checks(
     )
     if source_inspection is not None:
         secret_readiness["source_inspection"] = source_inspection
+        _attach_requirement_source_files(
+            secret_readiness["report"]["requirements"],
+            source_inspection.env_reads,
+        )
     secret_probe = _preflight_credential_probe(secret_payload)
     secret_readiness["report"]["probe"] = secret_probe
     picked_entry = _picked_entry_text(secret_payload)
