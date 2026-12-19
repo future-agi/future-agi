@@ -8,7 +8,14 @@ import math
 import pytest
 
 from tracer.services.why import rescore_results
-from tracer.tests.test_why_rescore import billed, rescored, started, tone  # noqa: F401
+from tracer.tests.test_why_rescore import (  # noqa: F401
+    billed,
+    jev_key_saved,
+    rescored,
+    retained_sources,
+    started,
+    tone,
+)
 
 
 @pytest.mark.django_db
