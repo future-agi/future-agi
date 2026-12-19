@@ -513,10 +513,18 @@ function WhereSection({ model, explanation, projectId }) {
   }
   // Whether the fork chart draws the leading change's comparison.
   const drawn = (forkChartModel(explanation?.result)?.forkLines ?? []).length;
+  // The key Auto draws: the saved one, when its saved split has rows.
+  const drawnKey = model.rows.length > 0 ? model.key : null;
   const choose = (key) => {
     // The saved key is Auto only when its saved split has rows to show.
     const saved = key === model.key && model.rows.length > 0;
-    if (key === null || saved) setPick(null);
+    // Picking the split already drawn says so, as the topic's picker does.
+    const shown = pick ?? model.key;
+    if ((key ?? model.key) === shown && (pick !== null || drawnKey)) {
+      enqueueSnackbar(`Already split by ${segmentWord(shown) || shown}`, {
+        variant: "info",
+      });
+    } else if (key === null || saved) setPick(null);
     else if (ownSplitKeys(explanation?.result).includes(key)) {
       // A split by the change's own attribute would only draw the change
       // again: the chart already does, when it draws its comparison.
@@ -531,6 +539,7 @@ function WhereSection({ model, explanation, projectId }) {
         projectId={projectId}
         value={pick}
         autoWord={model.by}
+        drawnKey={drawnKey}
         onPick={choose}
         onRefused={catalogRefused}
       />

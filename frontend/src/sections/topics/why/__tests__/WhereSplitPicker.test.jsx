@@ -217,14 +217,14 @@ describe("Split by", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("lists Auto, the service and the project's attributes", () => {
+  it("lists Auto, which names the service it draws, and the project's attributes", () => {
     renderPage();
     const menu = openMenu();
     expect(menu).toHaveAccessibleName("Split by: Auto");
     const items = within(menu).getAllByRole("menuitem");
+    // The split Auto draws is listed once, as Auto, not again as "service".
     expect(items.map((item) => item.textContent)).toEqual([
       "Autoservice",
-      "service",
       "plan",
       "gen_ai.prompt.template.version",
     ]);
@@ -250,7 +250,6 @@ describe("Split by", () => {
     const items = within(openMenu()).getAllByRole("menuitem");
     expect(items.map((item) => item.textContent)).toEqual([
       "Autoservice",
-      "service",
       "plan",
     ]);
   });
@@ -268,11 +267,14 @@ describe("Split by", () => {
       await screen.findByText(PLAN_ANSWER);
       expect(post.mock.calls[0][1].segment_key).toBe(`attr:${name}`);
       expect(picker()).toHaveAccessibleName(`Split by: ${label}`);
-      // The built-in service is still its own item.
+      // The built-in service is still its own item: Auto, which draws it.
       const menu = openMenu();
       expect(
-        within(menu).getByRole("menuitem", { name: "service" }),
-      ).toBeInTheDocument();
+        within(menu).getByRole("menuitem", { name: /^Auto/ }),
+      ).toHaveTextContent(/^Autoservice$/);
+      expect(
+        within(menu).queryByRole("menuitem", { name: "service" }),
+      ).toBeNull();
     },
   );
 
@@ -443,12 +445,26 @@ describe("Split by", () => {
     }
   });
 
-  it("treats the saved key as Auto, with no read", () => {
+  it("says the saved split is already drawn when Auto is picked again, with no read", () => {
     renderPage();
-    pick("service");
+    pick(/^Auto/);
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Already split by service", {
+      variant: "info",
+    });
     expect(post).not.toHaveBeenCalled();
     expect(picker()).toHaveAccessibleName("Split by: Auto");
     expect(answer()).toHaveTextContent(SAVED_ANSWER);
+  });
+
+  it("says a picked split is already drawn when it is picked again", async () => {
+    renderPage();
+    pick("plan");
+    await screen.findByText(PLAN_ANSWER);
+    pick("plan");
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Already split by plan", {
+      variant: "info",
+    });
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it("reads the saved key when its saved split has no rows", async () => {
@@ -605,8 +621,8 @@ describe("The picker's list", () => {
     const loading = within(menu).getByTestId("why-where-split-loading");
     expect(loading).toHaveTextContent("Loading attributes");
     expect(loading).toHaveAttribute("aria-disabled", "true");
-    // Auto and the service can be picked meanwhile.
-    expect(within(menu).getAllByRole("menuitem")).toHaveLength(3);
+    // Auto, which draws the service, can be picked meanwhile.
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(2);
   });
 
   it("offers a retry when the attributes could not load", () => {

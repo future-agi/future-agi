@@ -16,7 +16,8 @@ import { isAccessRefusal, segmentWord, splitOptions } from "./whyApi";
 
 // "Split by: Auto ▾" on Where it dropped. Auto is the split the explanation
 // saved; the menu lists the service and the project's span attributes from
-// the property catalog, a page at a time.
+// the property catalog, a page at a time. The key Auto draws is listed once,
+// as Auto, not again under its own name.
 
 const AUTO = "Auto";
 const primary = { variant: "s1", noWrap: true };
@@ -31,6 +32,7 @@ function SplitMenu({
   projectId,
   value,
   autoWord,
+  drawnKey,
   onPick,
   onRefused,
   onClose,
@@ -47,10 +49,10 @@ function SplitMenu({
   useEffect(() => {
     if (refused) onRefused(catalog.catalogKey);
   }, [refused, onRefused, catalog.catalogKey]);
-  const options = useMemo(
-    () => splitOptions(catalog.metrics),
-    [catalog.metrics],
-  );
+  const options = useMemo(() => {
+    const all = splitOptions(catalog.metrics);
+    return all.filter((option) => option.key !== drawnKey);
+  }, [catalog.metrics, drawnKey]);
   const choose = (key) => {
     onClose();
     onPick(key);
@@ -142,6 +144,7 @@ SplitMenu.propTypes = {
   projectId: PropTypes.string.isRequired,
   value: PropTypes.string,
   autoWord: PropTypes.string,
+  drawnKey: PropTypes.string,
   onPick: PropTypes.func.isRequired,
   onRefused: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
@@ -153,6 +156,7 @@ export default function SplitPicker({
   projectId,
   value = null,
   autoWord = "",
+  drawnKey = null,
   onPick,
   onRefused = IGNORE_REFUSAL,
 }) {
@@ -242,6 +246,7 @@ export default function SplitPicker({
           projectId={projectId}
           value={value}
           autoWord={autoWord}
+          drawnKey={drawnKey}
           onPick={onPick}
           onRefused={onRefused}
           onClose={closeMenu}
@@ -258,6 +263,8 @@ SplitPicker.propTypes = {
   value: PropTypes.string,
   /** The saved split's key in words, e.g. "service". */
   autoWord: PropTypes.string,
+  /** The key Auto draws, left out of the list: Auto already names it. */
+  drawnKey: PropTypes.string,
   /** Called with the key picked, or null for Auto. */
   onPick: PropTypes.func.isRequired,
   /**
