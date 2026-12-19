@@ -1152,8 +1152,8 @@ class ProcessPromptV2Workflow(ControlledRun):
         )
 
         for batch_start in range(input.row_offset, total_rows, batch_size):
-            if input.native_context is not None and not await self.control_checkpoint():
-                break
+            if input.native_context is not None:
+                await self.control_checkpoint(eval_handles)
             batch_end = min(batch_start + batch_size, total_rows)
             batch_row_ids = row_ids[batch_start:batch_end]
 

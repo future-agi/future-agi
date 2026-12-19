@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from temporalio import activity, workflow
 from temporalio.api.enums.v1 import EventType
-from temporalio.client import WorkflowHistory
+from temporalio.client import WorkflowFailureError, WorkflowHistory
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
@@ -1630,3 +1630,209 @@ async def test_agent_new_history_settles_prep_failure_and_replays(
 
     replay = await _replay(wf.ProcessAgentWorkflow, history)
     assert replay.replay_failure is None
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_prompt_v2_plan_bound_native_run_dispatches_all_rows_and_replays(
+    temporal_test_server_options: dict[str, str],
+) -> None:
+    admitted_rows = ["row-a", "row-b"]
+    native_context = _plan_native_runs()["epc-1"]
+    result, history, _last_run = await _record(
+        temporal_test_server_options,
+        wf.ProcessPromptV2Workflow,
+        ProcessPromptV2WorkflowInput(
+            experiment_id="exp-native-prompt",
+            dataset_id="ds-1",
+            experiment_prompt_config_id="epc-1",
+            max_concurrent_rows=2,
+            task_queue=TASK_QUEUE,
+            native_context=native_context,
+            native_run_id="run-1",
+            native_execution_id="exec-1",
+        ),
+        activities=[
+            *_prompt_v2_activities(admitted_rows),
+            _reply("bind_experiment_run_activity", status="BOUND"),
+            _reply("persist_experiment_run_state_activity", status="OK"),
+        ],
+        workflow_id="prompt-v2-plan-bound-native-new",
+    )
+
+    assert result.status == "COMPLETED"
+    assert result.total_rows == 2
+    assert result.completed_rows == 2
+    assert result.failed_rows == 0
+    process_calls = _inputs(history, "process_row_activity")
+    assert sorted(call["row_id"] for call in process_calls) == admitted_rows
+    assert all(call["native_context"] == native_context for call in process_calls)
+    assert _scheduled(history) == [
+        "bind_experiment_run_activity",
+        "setup_prompt_v2_activity",
+        "process_row_activity",
+        "process_row_activity",
+        "check_column_status_activity",
+        "check_experiment_dataset_status_activity",
+        "persist_experiment_run_state_activity",
+    ]
+    replay = await _replay(wf.ProcessPromptV2Workflow, history)
+    assert replay.replay_failure is None
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_rerun_cells_v2_plan_bound_prompt_dispatches_all_rows_and_replays(
+    temporal_test_server_options: dict[str, str],
+) -> None:
+    admitted_rows = ["row-a", "row-b"]
+    dispatched_rows: list[str] = []
+
+    @activity.defn(name="process_row_activity")
+    async def record_process_row(arg: dict[str, Any]) -> dict[str, Any]:
+        dispatched_rows.append(arg["row_id"])
+        return {
+            "row_id": arg["row_id"],
+            "column_id": arg["column_id"],
+            "status": "COMPLETED",
+        }
+
+    result, history, _last_run = await _record(
+        temporal_test_server_options,
+        wf.RerunCellsV2Workflow,
+        RerunCellsV2WorkflowInput(
+            experiment_id="exp-rerun-native-prompt",
+            dataset_id="ds-1",
+            prompt_config_ids=["epc-1"],
+            row_ids=admitted_rows,
+            task_queue=TASK_QUEUE,
+            native_runs=_plan_native_runs(),
+        ),
+        activities=[
+            *_rerun_activities(),
+            _setup("setup_prompt_v2_activity", admitted_rows),
+            record_process_row,
+            _reply("check_column_status_activity", status="COMPLETED"),
+            _reply("check_experiment_dataset_status_activity", status="COMPLETED"),
+            _reply("bind_experiment_run_activity", status="BOUND"),
+            _reply("persist_experiment_run_state_activity", status="OK"),
+        ],
+        workflow_id="rerun-cells-v2-plan-bound-prompt-new",
+        children=(wf.ProcessPromptV2Workflow,),
+    )
+
+    assert result.status == "COMPLETED"
+    assert result.total_rows_processed == 2
+    assert result.failed_rows == 0
+    assert sorted(dispatched_rows) == admitted_rows
+    replay = await _replay(wf.RerunCellsV2Workflow, history)
+    assert replay.replay_failure is None
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_prompt_v2_plan_bound_native_run_pause_resume_and_cancel(
+    temporal_test_server_options: dict[str, str],
+) -> None:
+    admitted_rows = ["row-a", "row-b"]
+    native_context = _plan_native_runs()["epc-1"]
+
+    async def _run_paused_scenario(*, resume: bool) -> tuple[list[str], list[str], Any]:
+        dispatched_rows: list[str] = []
+        persisted_phases: list[str] = []
+        row_a_started = asyncio.Event()
+        release_row_a = asyncio.Event()
+        stopped_persisted = asyncio.Event()
+
+        @activity.defn(name="process_row_activity")
+        async def gated_process_row(arg: dict[str, Any]) -> dict[str, Any]:
+            dispatched_rows.append(arg["row_id"])
+            if arg["row_id"] == "row-a":
+                row_a_started.set()
+                await asyncio.wait_for(release_row_a.wait(), timeout=15)
+            return {
+                "row_id": arg["row_id"],
+                "column_id": arg["column_id"],
+                "status": "COMPLETED",
+            }
+
+        @activity.defn(name="persist_experiment_run_state_activity")
+        async def record_persist_state(arg: dict[str, Any]) -> dict[str, Any]:
+            persisted_phases.append(arg["phase"])
+            if arg["phase"] == "STOPPED":
+                stopped_persisted.set()
+            return {"status": "OK"}
+
+        activities: list[Callable[..., Awaitable[Any]]] = [
+            _setup("setup_prompt_v2_activity", admitted_rows),
+            gated_process_row,
+            _reply("check_column_status_activity", status="COMPLETED"),
+            _reply("check_experiment_dataset_status_activity", status="COMPLETED"),
+            _reply("bind_experiment_run_activity", status="BOUND"),
+            record_persist_state,
+        ]
+        workflow_id = (
+            "prompt-v2-native-pause-resume"
+            if resume
+            else "prompt-v2-native-pause-cancel"
+        )
+        async with await WorkflowEnvironment.start_time_skipping(
+            **temporal_test_server_options
+        ) as env:
+            async with Worker(
+                env.client,
+                task_queue=TASK_QUEUE,
+                workflows=[wf.ProcessPromptV2Workflow],
+                activities=activities,
+                workflow_runner=UnsandboxedWorkflowRunner(),
+            ):
+                handle = await env.client.start_workflow(
+                    wf.ProcessPromptV2Workflow.run,
+                    ProcessPromptV2WorkflowInput(
+                        experiment_id="exp-native-control",
+                        dataset_id="ds-1",
+                        experiment_prompt_config_id="epc-1",
+                        max_concurrent_rows=1,
+                        task_queue=TASK_QUEUE,
+                        native_context=native_context,
+                        native_run_id="run-1",
+                        native_execution_id="exec-1",
+                    ),
+                    id=workflow_id,
+                    task_queue=TASK_QUEUE,
+                )
+                await asyncio.wait_for(row_a_started.wait(), timeout=15)
+                await handle.signal("set_run_stopped", True)
+                release_row_a.set()
+                await asyncio.wait_for(stopped_persisted.wait(), timeout=15)
+
+                control_state: dict[str, Any] = {}
+                for _ in range(40):
+                    control_state = await handle.query("run_control")
+                    if control_state.get("status") == "STOPPED":
+                        break
+                    await asyncio.sleep(0.05)
+                assert control_state["status"] == "STOPPED"
+                assert dispatched_rows == ["row-a"]
+
+                if resume:
+                    await handle.signal("set_run_stopped", False)
+                    result = await asyncio.wait_for(handle.result(), timeout=30)
+                    return dispatched_rows, persisted_phases, result
+
+                await handle.cancel()
+                with pytest.raises(WorkflowFailureError):
+                    await asyncio.wait_for(handle.result(), timeout=30)
+                return dispatched_rows, persisted_phases, None
+
+    resumed_rows, resumed_phases, resumed_result = await _run_paused_scenario(
+        resume=True
+    )
+    assert resumed_result.status == "COMPLETED"
+    assert resumed_result.completed_rows == 2
+    assert resumed_rows == admitted_rows
+    assert resumed_phases == ["STOPPED", "RUNNING", "COMPLETED"]
+
+    cancelled_rows, cancelled_phases, _ = await _run_paused_scenario(resume=False)
+    assert cancelled_rows == ["row-a"]
+    assert cancelled_phases == ["STOPPED"]
