@@ -220,9 +220,11 @@ export function askCheck({ name, lens, rootCause = null, one = "session" }) {
       trackNames: own ? named : FOUND_NAMES,
     };
   }
+  // A voice project's person is the caller (ask.js questionFor).
+  const person = one === "call" ? "caller" : "user";
   if (lens === "want")
     return {
-      question: `Did the user get “${name}” done?`,
+      question: `Did the ${person} get “${name}” done?`,
       problem: "No",
       writtenFrom: "resolution",
       trackNames: DONE_NAMES,
@@ -230,7 +232,7 @@ export function askCheck({ name, lens, rootCause = null, one = "session" }) {
   if (lens === "feel")
     return {
       // A feeling can be good or bad: no answer is the problem one.
-      question: `Was the user ${String(name).toLowerCase()} by the end?`,
+      question: `Was the ${person} ${String(name).toLowerCase()} by the end?`,
       problem: null,
       writtenFrom: null,
       trackNames: FOUND_NAMES,

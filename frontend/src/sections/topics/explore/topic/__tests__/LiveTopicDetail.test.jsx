@@ -888,6 +888,8 @@ describe("live topic page header", () => {
     expect(seed).not.toHaveProperty("topic");
     // Every filtered session went, so the label names only the topic.
     expect(seed.label).toBe("Refund status");
+    // Track as topic names the answers as the whole topic's hand-off does.
+    expect(seed.trackNames).toEqual(["done", "not done"]);
   });
 
   it("says how many of a filtered topic go to Ask when only the newest do", async () => {

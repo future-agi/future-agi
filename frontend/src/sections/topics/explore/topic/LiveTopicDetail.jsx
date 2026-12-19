@@ -1085,6 +1085,8 @@ function ScopedTopic({
             questions: askQuestions,
             writtenFrom,
             problem,
+            // The same Track as topic names as the whole topic's hand-off.
+            trackNames: check.trackNames,
           },
           { target: "hub" },
         ),
