@@ -217,8 +217,10 @@ class Plan:
     end_users: dict[str, EndUser] = field(default_factory=dict)
     runs: list[datetime] = field(default_factory=list)
     # Written by ``Every``: ``units`` are this week's units of every unit
-    # written, and the rows themselves are already in ClickHouse.
+    # written, ``earlier`` the week before's, and the rows themselves are
+    # already in ClickHouse.
     every: bool = False
+    earlier: list[SpanUnit] = field(default_factory=list)
 
     def window(self) -> tuple[datetime, datetime] | None:
         """The first span's start and a microsecond past the last's."""
@@ -981,6 +983,55 @@ PURGE_TRACES = "DELETE FROM traces WHERE project_id = {project:UUID}"
 PURGE_SETTINGS = {"max_threads": 1, "max_memory_usage": SEED_MEMORY}
 
 
+@dataclass(frozen=True)
+class Budget:
+    """How hard the seed's own statements may press the ClickHouse at hand
+    (``budget_for``): rows in one insert, rows one burial statement takes,
+    the memory one statement may use, and the seconds between span
+    inserts."""
+
+    insert: int
+    bury: int
+    memory: int
+    pause: float
+
+
+# A small ClickHouse (the e2e stack gives it 3 GiB): small statements, with a
+# breath between inserts for the merges.
+SMALL_BUDGET = Budget(
+    insert=EVERY_INSERT, bury=BURY_ROWS, memory=SEED_MEMORY, pause=EVERY_PAUSE
+)
+# A ClickHouse allowed at least ROOMY_MEMORY (the live stack's 30 GiB) takes
+# inserts of ROOMY_INSERT spans, about 1 GB on the way in, and burials of
+# ROOMY_BURY rows, which stream in small blocks, with no pause. One statement
+# still uses at most a STATEMENT_SHARE of the server's memory, and never more
+# than STATEMENT_MEMORY, so the reads it serves meanwhile keep theirs.
+ROOMY_MEMORY = 8 * 2**30
+ROOMY_INSERT = 20_000
+ROOMY_BURY = 200_000
+STATEMENT_SHARE = 8
+STATEMENT_MEMORY = 4 * 2**30
+SERVER_MEMORY = (
+    "SELECT value FROM system.server_settings "
+    "WHERE name = 'max_server_memory_usage'"
+)
+
+
+def budget_for(client) -> Budget:
+    """The budget for the server ``client`` talks to, from the memory it is
+    allowed (``max_server_memory_usage``): the small one when that is below
+    ROOMY_MEMORY, unset (0) or cannot be read."""
+    try:
+        rows = client.query(SERVER_MEMORY).result_rows
+        limit = int(rows[0][0])
+    except Exception:  # noqa: BLE001 - an unread limit takes the small budget
+        return SMALL_BUDGET
+    if limit < ROOMY_MEMORY:
+        return SMALL_BUDGET
+    memory = min(limit // STATEMENT_SHARE, STATEMENT_MEMORY)
+    return Budget(insert=ROOMY_INSERT, bury=ROOMY_BURY, memory=memory, pause=0.0)
+
+
 def _bury_sql(table: str, columns: tuple[str, ...]) -> str:
     """One INSERT ... SELECT that writes the not-deleted rows of a project
     in ``table`` begun in one slice of time again with ``is_deleted = 1``
@@ -1011,11 +1062,13 @@ def _bury_sql(table: str, columns: tuple[str, ...]) -> str:
     )
 
 
-def _bury_windows(client, table: str, project_id: str) -> list[tuple]:
+def _bury_windows(
+    client, table: str, project_id: str, most: int = BURY_ROWS
+) -> list[tuple]:
     """``[(start, end)]``: the project's not-deleted rows of ``table`` in
-    windows of whole ten-minute buckets of about ``BURY_ROWS`` rows each,
-    from one count a bucket (no FINAL). A bucket larger than that is a
-    window of its own."""
+    windows of whole ten-minute buckets of about ``most`` rows each, from
+    one count a bucket (no FINAL). A bucket larger than that is a window of
+    its own."""
     since = BURY_SLICES[table]
     buckets = client.query(
         f"SELECT toUnixTimestamp(toStartOfTenMinutes({since})) AS bucket, count() "
@@ -1028,7 +1081,7 @@ def _bury_windows(client, table: str, project_id: str) -> list[tuple]:
     rows = 0
     for bucket, count in buckets:
         start = datetime.fromtimestamp(int(bucket), UTC)
-        if low is not None and rows + int(count) > BURY_ROWS:
+        if low is not None and rows + int(count) > most:
             windows.append((low, high))
             low, rows = None, 0
         if low is None:
@@ -1040,12 +1093,13 @@ def _bury_windows(client, table: str, project_id: str) -> list[tuple]:
     return windows
 
 
-def bury_project(client, project_id: str) -> int:
+def bury_project(client, project_id: str, budget: Budget = SMALL_BUDGET) -> int:
     """Writes every live span, session and end user of the seeded project
     again deleted, in ClickHouse itself: an INSERT ... SELECT for each
-    window of about ``BURY_ROWS`` rows a table holds (``_bury_windows``),
-    scoped to the project, so each statement stays small; then removes the
-    project's traces (``PURGE_TRACES``). Returns the spans buried."""
+    window of about ``budget.bury`` rows a table holds (``_bury_windows``),
+    scoped to the project, so each statement stays within the budget; then
+    removes the project's traces (``PURGE_TRACES``). Returns the spans
+    buried."""
     from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
     from tracer.services.clickhouse.v2.curated_writer import (
         _END_USER_COLUMNS,
@@ -1063,9 +1117,10 @@ def bury_project(client, project_id: str) -> int:
         ("trace_sessions", _TRACE_SESSION_COLUMNS),
         ("end_users", _END_USER_COLUMNS),
     )
+    settings = {**BURY_SETTINGS, "max_memory_usage": budget.memory}
     for table, columns in tables:
         sql = _bury_sql(table, columns)
-        for low, high in _bury_windows(client, table, project_id):
+        for low, high in _bury_windows(client, table, project_id, budget.bury):
             client.command(
                 sql,
                 parameters={
@@ -1075,10 +1130,12 @@ def bury_project(client, project_id: str) -> int:
                     "lo": _micros(low),
                     "hi": _micros(high),
                 },
-                settings=BURY_SETTINGS,
+                settings=settings,
             )
     client.command(
-        PURGE_TRACES, parameters={"project": project_id}, settings=PURGE_SETTINGS
+        PURGE_TRACES,
+        parameters={"project": project_id},
+        settings={**PURGE_SETTINGS, "max_memory_usage": budget.memory},
     )
     return int(found[0][0]) if found else 0
 
@@ -1109,6 +1166,7 @@ class Every:
         self.types: dict | None = None
         self.version = 0
         self.buried = 0
+        self.budget = SMALL_BUDGET
 
     def start(self) -> None:
         """Refuses a --end whose rows are live already, as writing them again
@@ -1118,15 +1176,20 @@ class Every:
 
     def offer(self, entry: dict) -> None:
         self.entries.append(entry)
+        unit = SpanUnit(entry, self.project, self.spec)
         if int(entry.get("day", seed.WEEK)) >= seed.WEEK:
-            self.plan.units.append(SpanUnit(entry, self.project, self.spec))
+            self.plan.units.append(unit)
+        else:
+            self.plan.earlier.append(unit)
 
     def write(self, client) -> Published:
         """Buries what earlier runs left live, writes every kept unit's rows
         and every end user, records this run as the project's one live run,
         and says what went in. Raises what ClickHouse raises."""
         self.client = client
-        self.buried = bury_project(client, str(self.project.id))
+        # Statements sized for the server at hand (``budget_for``).
+        self.budget = budget_for(client)
+        self.buried = bury_project(client, str(self.project.id), self.budget)
         self.version = time.time_ns()
         end = self.timeline.end
         for entry in self.entries:
@@ -1165,7 +1228,7 @@ class Every:
             _trace_to_row,
         )
 
-        plan, client = self.plan, self.client
+        plan, client, budget = self.plan, self.client, self.budget
         if plan.spans:
             starts = [span["start_time"] for span in plan.spans]
             low, high = min(starts), max(starts)
@@ -1180,18 +1243,18 @@ class Every:
                 CH_INSERT_COLUMNS,
                 self.version,
                 types=self.types,
-                batch=EVERY_INSERT,
-                settings=EVERY_INSERT_SETTINGS,
-                pause=EVERY_PAUSE,
+                batch=budget.insert,
+                settings={**EVERY_INSERT_SETTINGS, "max_memory_usage": budget.memory},
+                pause=budget.pause,
             )
             self.counts["spans"] += len(rows)
-        settings = {"async_insert": 0, "max_memory_usage": SEED_MEMORY}
-        for start in range(0, len(plan.traces), EVERY_INSERT):
+        settings = {"async_insert": 0, "max_memory_usage": budget.memory}
+        for start in range(0, len(plan.traces), budget.insert):
             client.insert(
                 "traces",
                 [
                     _trace_to_row(trace)
-                    for trace in plan.traces[start : start + EVERY_INSERT]
+                    for trace in plan.traces[start : start + budget.insert]
                 ],
                 column_names=list(_TRACE_COLUMNS),
                 settings=settings,
@@ -1214,12 +1277,13 @@ class Every:
         )
 
         users = list(self.plan.end_users.values())
-        for start in range(0, len(users), EVERY_INSERT):
+        step = self.budget.insert
+        for start in range(0, len(users), step):
             self.client.insert(
                 "end_users",
-                [end_user_to_row(user) for user in users[start : start + EVERY_INSERT]],
+                [end_user_to_row(user) for user in users[start : start + step]],
                 column_names=list(_END_USER_COLUMNS),
-                settings={"async_insert": 0, "max_memory_usage": SEED_MEMORY},
+                settings={"async_insert": 0, "max_memory_usage": self.budget.memory},
             )
         self.counts["end_users"] = len(users)
 
@@ -1265,7 +1329,7 @@ def publish(plans: list[Plan], timeline: seed.Timeline) -> list[Published]:
             published = []
             for plan in plans:
                 if (plan.project.metadata or {}).get(EVERY_KEY):
-                    bury_project(client, str(plan.project.id))
+                    bury_project(client, str(plan.project.id), budget_for(client))
                     plan.runs = []
                 published.append(_publish(client, plan, look_window(plan.runs, end)))
     except Exception as exc:

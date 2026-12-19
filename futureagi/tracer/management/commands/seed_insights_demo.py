@@ -293,6 +293,25 @@ LANGUAGE_CODES = {"English": "en", "Spanish": "es", "German": "de", "Hindi": "hi
 # are flagged no tool.
 NO_TOOL_SHORTS = frozenset({"no-tool"})
 
+# The question a topic's root cause gives "Ask about it", and what Track as
+# topic names its Yes and No sessions (the design's TOPIC_Q and TOPIC_TRACK,
+# ask.js): ``{(project key, want topic key): (question, (yes, no))}``. Each
+# is asked so that Yes is the problem.
+ROOT_CAUSE_ASKS = {
+    ("support", "refund-status"): (
+        "Did the agent say a refund was done while the tool said pending?",
+        ("said done while pending", "status reported correctly"),
+    ),
+    ("support", "cancel-sub"): (
+        "Did the agent offer a discount instead of cancelling?",
+        ("discount instead of cancel", "cancelled as asked"),
+    ),
+    ("support", "change-address"): (
+        "Did the agent say it could not change the address?",
+        ("could not change address", "address changed"),
+    ),
+}
+
 REPORT_SAMPLE = 1000
 REPORT_QUESTION = "What do customers need help with?"
 REPORT_ATTRIBUTES = [
@@ -2154,12 +2173,17 @@ MAP_PLACES = {
 
 
 def map_place(project_key: str, lens: str, group: str) -> tuple[float, float, float]:
-    """Where ``group`` of ``lens`` sits in the design, in map units."""
+    """Where ``group`` of ``lens`` sits in the design, in map units.
+    ``MAP_PLACES`` are the design's (mapdata.js), whose camera draws a
+    larger y higher up; the app's map draws a stored y downwards
+    (conversationLayout.makeProjection), so y is stored negated and every
+    grouping reads as the design does: loops at the top of "What the AI
+    did", Change delivery address top left of "What users want"."""
     table = MAP_PLACES.get(project_key, {}).get(lens, {})
     place = table.get(group) or table.get("other") or (0.0, 0.0, 0.0)
     return (
         place[0] * MAP_SCALE[0],
-        place[1] * MAP_SCALE[1],
+        -place[1] * MAP_SCALE[1],
         place[2] * MAP_SCALE[2],
     )
 
@@ -3283,6 +3307,11 @@ class ProjectSeed:
                 evidence.append({"quote": found["reply"], "unit_id": found["unit_id"]})
             pk = self.topic_ids[("want", topic.key)]
             cause = {"text": text, "evidence": evidence, "fix": fix, "as_of": as_of}
+            # The yes/no question "Ask about it" asks every session, and
+            # what Track as topic names the Yes and the No sessions.
+            asked = ROOT_CAUSE_ASKS.get((self.spec.key, topic.key))
+            if asked is not None:
+                cause["question"], cause["track"] = asked[0], list(asked[1])
             Topic.no_workspace_objects.filter(pk=pk).update(root_cause=cause)
 
     def _marker(self) -> None:
@@ -3702,6 +3731,29 @@ def read_explanation_live(
         result=explanation.result
     )
     return explanation
+
+
+def relane_saved(project: Project) -> list[str]:
+    """Reads the lanes of the seeded snapshots again once the spans are
+    written, with the explainer's own re-read (``explanations.relane``): the
+    snapshots were built before ClickHouse had the spans, so the model, tool
+    and other span lanes read as not connected until then. A line for each
+    snapshot; one whose re-read fails keeps what it said."""
+    from tracer.services.why import explanations
+
+    lines = []
+    for name, pk in (
+        ("release", explanation_id(project.id)),
+        ("steady", steady_explanation_id(project.id)),
+    ):
+        try:
+            changed = explanations.relane(str(pk))
+        except Exception as exc:  # noqa: BLE001 - the snapshot stands without it
+            lines.append(f"Why lanes ({name}): not read again ({type(exc).__name__}).")
+            continue
+        said = "changed" if changed else "unchanged"
+        lines.append(f"Why lanes ({name}): read again ({said}).")
+    return lines
 
 
 def topic_points(seed: ProjectSeed, key: str) -> list[dict]:
@@ -4571,13 +4623,15 @@ class Command(BaseCommand):
             "--span-units",
             dest="span_units",
             type=int,
-            default=DEFAULT_SPAN_UNITS,
+            default=None,
             help=(
-                "Support-agent sessions to write to ClickHouse, the newest of "
-                "each topic this week; coding-agent gets a quarter as many "
-                "traces. The units the root causes, the report and each "
-                "topic's example cards show come on top. 0 writes none "
-                f"(default {DEFAULT_SPAN_UNITS:,}, at most {MAX_SPAN_UNITS:,})."
+                "Instead of every unit, write only this many support-agent "
+                "sessions to ClickHouse, the newest of each topic this week; "
+                "coding-agent gets a quarter as many traces. The units the "
+                "root causes, the report and each topic's example cards show "
+                "come on top. 0 writes none (at most "
+                f"{MAX_SPAN_UNITS:,}). Observe, the filters and Ask then read "
+                "fewer units than Topics counts."
             ),
         )
         parser.add_argument(
@@ -4585,10 +4639,10 @@ class Command(BaseCommand):
             dest="every_unit",
             action="store_true",
             help=(
-                "Write every unit Topics counts to ClickHouse instead (each "
+                "Write every unit Topics counts to ClickHouse (each "
                 "support-agent session and coding-agent trace of both weeks), "
-                "so every view reads the same population. About ten spans a "
-                "session: pick --scale for the ClickHouse at hand."
+                "so every view reads the same population. The default unless "
+                "--span-units is given. About ten spans a session."
             ),
         )
         parser.add_argument(
@@ -4615,15 +4669,17 @@ class Command(BaseCommand):
         batch = int(options.get("batch_size") or DEFAULT_BATCH)
         if batch < MIN_BATCH:
             raise CommandError(f"--batch-size must be at least {MIN_BATCH}.")
-        span_units = options.get("span_units")
-        span_units = DEFAULT_SPAN_UNITS if span_units is None else int(span_units)
+        # Every unit's ClickHouse rows, kept with the Topics rows and written
+        # after the commit (``_insights_demo_spans.Every``), unless a number
+        # of the newest units is asked for instead: then Topics counts more
+        # units than Observe, the filters and Ask read.
+        given = options.get("span_units")
+        every = bool(options.get("every_unit")) or given is None
+        span_units = DEFAULT_SPAN_UNITS if given is None else int(given)
         if not 0 <= span_units <= MAX_SPAN_UNITS:
             raise CommandError(
                 f"--span-units must be from 0 to {MAX_SPAN_UNITS:,} (0 writes none)."
             )
-        # Every unit's ClickHouse rows, kept with the Topics rows and written
-        # after the commit (``_insights_demo_spans.Every``).
-        every = bool(options.get("every_unit"))
         map_units = options.get("map_units")
         map_units = DEFAULT_MAP_UNITS if map_units is None else int(map_units)
         if not 0 <= map_units <= MAX_MAP_UNITS:
@@ -4733,6 +4789,9 @@ class Command(BaseCommand):
         note = align_cause(support.project, prompt)
         if note:
             self.stdout.write(note)
+        # The snapshots' span lanes, read again now the spans are there.
+        for line in relane_saved(support.project):
+            self.stdout.write(line)
         # The evals' results on the spanned traces, which the eval filters
         # and Observe read (``scenarios.write_eval_results``).
         with transaction.atomic():

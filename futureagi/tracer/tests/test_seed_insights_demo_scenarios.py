@@ -195,7 +195,12 @@ def test_a_storys_room_comes_on_top_of_other(key, scale):
 def test_the_stories_ask_about_seeded_topics_and_measures():
     for story in scenarios.STORIES:
         spec = next(spec for spec in seed.PROJECTS if spec.key == story.project)
-        assert story.topic in {topic.key for topic in spec.want}
+        wants = {topic.key: topic for topic in spec.want}
+        # No topic: the measure over every topic (story C).
+        assert not story.topic or story.topic in wants
+        if story.split_new:
+            # Read across the day a new kind of request was first seen.
+            assert wants[story.split_new].new_since is not None
         if story.measure.startswith("eval:"):
             keys = {e.key for e in scenarios.EVALS[story.project]}
             assert story.measure.removeprefix("eval:") in keys

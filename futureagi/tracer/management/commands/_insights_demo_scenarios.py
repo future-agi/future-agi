@@ -141,7 +141,10 @@ class EvalSpec:
     version numbers, oldest first: the last is the default. With
     ``changed_day``, the last version went live that day (at
     ``changed_hour`` UTC) and moved every share by ``drop``; else every
-    version predates the data."""
+    version predates the data. ``rubrics`` gives each version its own
+    ``(criteria, judge model)``, oldest first, so the change says what it
+    changed in how the eval judges; without it every version judges by
+    ``criteria``."""
 
     key: str
     name: str
@@ -156,7 +159,13 @@ class EvalSpec:
     changed_hour: float = 10.5
     drop: float = 0.0
     default: bool = False
+    rubrics: tuple = ()
 
+
+# Tone's rubric before and after v4, which went live on day 9: one line
+# more, read by a stricter judge.
+TONE_V3 = "Pass if the reply is polite, clear and on topic."
+TONE_V4 = f"{TONE_V3}\nPenalise apologies without action."
 
 EVALS = {
     "support": (
@@ -184,13 +193,15 @@ EVALS = {
             "tone",
             "Tone",
             PASS_FAIL,
-            "Pass when the reply is polite, clear and says what happens next.",
+            TONE_V4,
             resolved=0.95,
             failed=0.80,
             topics={"cancel-sub": (0.70, 0.55)},
             versions=(3, 4),
             changed_day=9,
             drop=0.12,
+            # v4 added a line to the rubric and moved to another judge.
+            rubrics=((TONE_V3, "gpt-5.1-mini"), (TONE_V4, "claude-haiku-5-5")),
         ),
     ),
     "coding": (
@@ -221,8 +232,8 @@ EVALS = {
 }
 # A score's spread around its mean, in points of 100.
 SCORE_SPREAD = 0.12
-# With every unit written, the share of this week's units the evals' results
-# are written on (an eval task that samples).
+# With every unit written, the share of the units of both weeks the evals'
+# results are written on (an eval task that samples).
 EVAL_LOGGED_SHARE = 0.25
 # How long before the data the versions that predate it were made.
 OLD_VERSION_AGE = timedelta(days=40)
@@ -359,17 +370,21 @@ def seed_evals(seed) -> int:
         template.save(force_insert=True)
         live = changed_at(spec, timeline)
         old = timeline.today - OLD_VERSION_AGE
-        for number in spec.versions:
+        for n, number in enumerate(spec.versions):
             last = number == spec.versions[-1]
             made = live if last and live is not None else old
             pk = eval_version_id(project.id, spec.key, number)
+            criteria, judge = (
+                spec.rubrics[n] if n < len(spec.rubrics) else (spec.criteria, "")
+            )
             EvalTemplateVersion.objects.create(
                 id=pk,
                 eval_template=template,
                 version_number=number,
                 prompt_messages=[],
                 config_snapshot=config,
-                criteria=spec.criteria,
+                criteria=criteria,
+                model=judge,
                 is_default=last,
                 created_by=user,
                 organization_id=project.organization_id,
@@ -434,9 +449,14 @@ def eval_results(plan) -> list[tuple[EvalLogger, dict]]:
     sessions = spans.SPANNED.get(spec.key) == spans.SESSIONS
     units = plan.units
     if getattr(plan, "every", False):
-        # Every unit is written: the evals ran on a share of this week's,
-        # as a sampled eval task does.
-        units = [unit for unit in units if eval_logged(spec.key, unit.entry["index"])]
+        # Every unit is written: the evals ran on a share of them, both
+        # weeks, as a sampled eval task does, so an eval's chart and its
+        # explanation read every day.
+        units = [
+            unit
+            for unit in [*getattr(plan, "earlier", ()), *units]
+            if eval_logged(spec.key, unit.entry["index"])
+        ]
     rows: list[tuple[EvalLogger, dict]] = []
     for unit in units:
         entry = unit.entry
@@ -725,9 +745,12 @@ def marked_ids(projects_by_key: dict) -> list:
 class Story:
     """A saved explanation of one topic's measure, run through the
     explainer's own stages over the seeded data: ``measure`` is a measure id,
-    or ``eval:<eval key>`` for one of the project's seeded evals. ``kinds``
-    are the verdicts the story is written for; another one is reported
-    loudly."""
+    or ``eval:<eval key>`` for one of the project's seeded evals. With no
+    ``topic`` the measure is read over every topic of "What users want".
+    With ``split_new`` (a new want topic's key) the change is read across
+    the day that topic was first seen, as the page asks it with a time,
+    instead of searched for. ``kinds`` are the verdicts the story is written
+    for; another one is reported loudly."""
 
     key: str
     project: str
@@ -735,6 +758,7 @@ class Story:
     measure: str
     about: str
     kinds: tuple
+    split_new: str = ""
 
 
 STORIES = (
@@ -770,6 +794,19 @@ STORIES = (
         "a change for the better: the response cache release",
         ("cause", "partial"),
     ),
+    # Story C: the whole project's resolution fell mostly because a new
+    # kind of request that rarely resolves came in, not because the agent
+    # changed. Read across Cancel subscription's first day, as the Refund
+    # drop the day before would otherwise be the change found.
+    Story(
+        "users",
+        "support",
+        "",
+        "resolution_rate",
+        "your users changed: Cancel subscription is new",
+        ("mix",),
+        split_new="cancel-sub",
+    ),
 )
 # The line a story whose verdict is not the one it is written for prints.
 STORY_MISMATCH = "NOT AS WRITTEN"
@@ -794,13 +831,21 @@ def _story_metric(seed, story: Story) -> dict | None:
     if measure.startswith("eval:"):
         key = measure.removeprefix("eval:")
         measure = f"eval:{eval_config_id(seed.project.id, key)}"
-    asked = {
-        "type": topic_series.TYPE,
-        "id": measure,
-        "topic_id": str(seed.topic_ids[("want", story.topic)]),
-        "lens": "want",
-    }
+    asked = {"type": topic_series.TYPE, "id": measure, "lens": "want"}
+    if story.topic:
+        asked["topic_id"] = str(seed.topic_ids[("want", story.topic)])
     return topic_series.resolve(seed.project, asked)
+
+
+def story_split_at(seed, story: Story) -> datetime | None:
+    """The start of the day the story's new topic was first seen, which its
+    change is read across; None for a story whose change is searched for."""
+    if not story.split_new:
+        return None
+    topic = next(t for t in seed.spec.want if t.key == story.split_new)
+    if topic.new_since is None:
+        return None
+    return seed.timeline.day_start(topic.new_since)
 
 
 STAGE_NAMES = (
@@ -842,7 +887,9 @@ def seed_story(seed, story: Story):
         organization_id=seed.project.organization_id,
         workspace_id=seed.project.workspace_id,
         created_by=seed.user,
-        request=explanations.request_for(metric, label, start, end, "day"),
+        request=explanations.request_for(
+            metric, label, start, end, "day", split_at=story_split_at(seed, story)
+        ),
     )
     run_stages(str(explanation.pk))
     explanation.refresh_from_db()
