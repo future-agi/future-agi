@@ -7,9 +7,18 @@ spans, traces, trace sessions and end users, shaped as collector ingest
 writes them. No Postgres trace or span row is written, as the collector
 writes none either, so nothing reaches ClickHouse twice through CDC.
 
-Which units: for each want topic, this week's newest, as many as its share of
-``--span-units`` (at least ``FLOOR``, or the topic's whole week when that is
-fewer), so a topic's list opens real conversations from the top. On top come
+With ``--every-unit`` (``Every``), every unit the Topics rows count gets its
+rows instead, both weeks, so every view reads the population Topics counts.
+The units are kept while the Topics rows are made and written after the
+commit, the project's earlier rows buried first in ClickHouse itself, in
+small statements: a span costs ClickHouse about 50 KB while it goes in, and
+each trace about 2 KB of the trace dictionary it then holds in memory, so
+pick ``--scale`` for the ClickHouse at hand.
+
+Which units otherwise: for each want topic, this week's newest, as many as
+its share of ``--span-units`` (at least ``FLOOR``, or the topic's whole week
+when that is fewer), so a topic's list opens real conversations from the
+top. On top come
 the units the root causes and the report cite, and the three each topic's
 example cards show, picked by the topic page's own rule from the same newest
 units it reads (``views.topics.sessions.pick_examples``). support-agent writes
