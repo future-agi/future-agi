@@ -643,6 +643,28 @@ class TestExperimentV2DetailResultsProjection:
         del_resp = auth_client.get(f"/model-hub/experiments/v2/{exp.id}/stats/")
         assert del_resp.status_code == status.HTTP_404_NOT_FOUND
 
+        # Cross-workspace experiment (same org, different non-default workspace) returns 404
+        other_workspace = Workspace.objects.create(
+            name=f"Stats Other WS {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            is_default=False,
+            created_by=user,
+        )
+        WorkspaceMembership.objects.create(
+            user=user,
+            workspace=other_workspace,
+            role="admin",
+            is_active=True,
+        )
+        other_ws_ds, _ = _make_dataset_and_version(
+            organization, other_workspace, user, name_prefix="stats-other-ws"
+        )
+        other_ws_exp, _ = _make_experiment_with_snapshot(
+            other_ws_ds, user, name_prefix="stats-other-ws-exp"
+        )
+        ws_resp = auth_client.get(f"/model-hub/experiments/v2/{other_ws_exp.id}/stats/")
+        assert ws_resp.status_code == status.HTTP_404_NOT_FOUND
+
         # Foreign organization experiment returns 404
         other_org = Organization.objects.create(
             name=f"Stats Foreign Org {uuid.uuid4().hex[:6]}"

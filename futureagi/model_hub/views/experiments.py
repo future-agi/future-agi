@@ -2527,9 +2527,8 @@ class ExperimentStatsV2View(APIView):
             return self._gm.not_found("Experiment not found")
         try:
             experiment = (
-                ExperimentsTable.objects.select_related(
-                    "column", "dataset", "snapshot_dataset"
-                )
+                _scoped_experiment_queryset(request, organization)
+                .select_related("column", "dataset", "snapshot_dataset")
                 .prefetch_related(
                     "experiment_datasets",
                     "experiment_datasets__columns",
