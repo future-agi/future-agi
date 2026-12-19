@@ -961,12 +961,19 @@ function ReadyDashboard({
   // background, so switching Group by finds them read rather than paying a
   // cold read of several seconds (How users feel's cards on a large
   // project); the server keeps its copy for the next viewer too. Only the
-  // unfiltered scope, read once per scope.
+  // landing's own scope (Past 7D against the previous 7 days, no filters),
+  // read once per window, so other periods add no reads.
   const settled =
     Boolean(source) && !overview.isFetching && !changes.isFetching;
+  const landingScope =
+    periods.id === "7" &&
+    compare.id === "prev7" &&
+    filters.length === 0 &&
+    !cohort &&
+    !basic &&
+    !map;
   useEffect(() => {
-    if (!settled || map || filters.length > 0 || cohort || basic)
-      return undefined;
+    if (!settled || !landingScope) return undefined;
     let gone = false;
     lenses
       .filter((other) => other.id !== lensId && BUILT_IN.has(other.id))
