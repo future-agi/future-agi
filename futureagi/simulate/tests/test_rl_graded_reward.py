@@ -149,6 +149,7 @@ def test_episode_stamps_scored_reward_definition_for_v2_receipt(monkeypatch):
     execution = SimpleNamespace(
         call_execution_id="exec-1",
         trial_index=0,
+        source_scenario=SimpleNamespace(scenario_key="s1"),
         call_execution=None,
         receipt=SimpleNamespace(
             status="errored",
@@ -163,7 +164,7 @@ def test_episode_stamps_scored_reward_definition_for_v2_receipt(monkeypatch):
         ),
     )
 
-    episode = rl_runs._episode_from_execution(run, execution, task={"scenario": "s1"})
+    episode = rl_runs._episode(run, execution)
 
     assert episode["reward"] == 0.0
     assert episode["grading"]["reward_definition"] == rl_runs.REWARD_DEFINITION
