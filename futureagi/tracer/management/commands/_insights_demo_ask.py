@@ -202,7 +202,30 @@ TESTS = Question(
     project="coding",
     unit=TRACES,
 )
-MORE_QUESTIONS = (REFUND_CHECK, TESTS)
+# "Was it resolved?" asked of the rows in view, the release topic's sessions
+# this week, every one of them (not a sample): its menu then offers the same
+# question on a random 1,000.
+RESOLVE_REFUND = Question(
+    "resolve-refund",
+    "Was the customer's refund status request resolved?",
+    YES_NO,
+    ("Yes", "No"),
+    1000,
+    timedelta(minutes=45),
+    topic=seed.SUPPORT.release.topic,
+)
+MORE_QUESTIONS = (REFUND_CHECK, TESTS, RESOLVE_REFUND)
+# Questions that check what Topics measures as resolution, by key.
+RESOLUTION_CHECKS = frozenset({"resolve", RESOLVE_REFUND.key})
+# The live question: "Did the assistant resolve the customer's issue?" kept
+# answering every new session for the last ``LIVE_FOR`` (``seed_live``).
+LIVE_KEY = "resolve-live"
+LIVE_FROM = "resolve"
+LIVE_FOR = timedelta(days=3)
+# How long after a session's last turn the live question answered it.
+LIVE_DELAY = timedelta(minutes=3)
+# The prefix the Ask page names a live task with (useInstantEval.js).
+LIVE_TASK_PREFIX = f"{INSTANT_TASK_PREFIX} (live)"
 
 
 # ── Answers ─────────────────────────────────────────────────────────────────
@@ -275,7 +298,7 @@ def ask_origin(question: Question, project_pk=None) -> dict | None:
     explanation (``why_origin``). The rest check nothing Topics measures."""
     if question.key == REFUND_CHECK.key and project_pk is not None:
         return why_origin(project_pk)
-    if question.key != "resolve":
+    if question.key not in RESOLUTION_CHECKS:
         return None
     return {"kind": "ask", "check": "resolution"}
 
@@ -434,6 +457,7 @@ def seed_asks(plans: list[Plan], timeline: seed.Timeline, user) -> list[str]:
             lines = [
                 _seed_run(plan, question, timeline, user) for question in QUESTIONS
             ]
+            lines.append(seed_live(plan, timeline, user))
             return lines + seed_more_asks(plans, timeline, user)
     except CommandError as exc:
         raise CommandError(
@@ -463,6 +487,68 @@ def seed_more_asks(plans: list[Plan], timeline: seed.Timeline, user) -> list[str
             continue
         lines.append(_seed_run(plan, question, timeline, user))
     return lines
+
+
+def seed_live(plan: Plan, timeline: seed.Timeline, user) -> str:
+    """The resolution question kept answering, as the Ask page's Keep
+    answering saves it: a live task of the same question (its config), with
+    no window, that has answered every spanned session of the last
+    ``LIVE_FOR`` a few minutes after its last turn. Every such session has
+    its answer, so the live answerer finds none waiting. Returns a line for
+    the command's output."""
+    project = plan.project
+    question = next(q for q in QUESTIONS if q.key == LIVE_FROM)
+    asked = seed.ask_id(project.id, LIVE_FROM, "config")
+    config = CustomEvalConfig.objects.get(id=asked)
+    end = timeline.end
+    since = end - LIVE_FOR
+    task = EvalTask.objects.create(
+        id=seed.ask_id(project.id, LIVE_KEY, "task"),
+        project=project,
+        name=f"{LIVE_TASK_PREFIX} · {question.text}"[:255],
+        filters={},
+        sampling_rate=100,
+        run_type=RunType.CONTINUOUS,
+        row_type=rows_service.ROW_TYPE[question.unit],
+        status=EvalTaskStatus.RUNNING,
+        start_time=since,
+        last_run=end,
+        continuous_cursor=end,
+    )
+    task.evals.set([config])
+    entries = sorted(
+        (unit.entry for unit in plan.units if unit.entry["last_seen"] >= since),
+        key=lambda entry: (entry["last_seen"], entry["index"]),
+    )
+    loggers = []
+    by_time: dict[datetime, list] = defaultdict(list)
+    for entry in entries:
+        row = entry["unit_id"]
+        label, score, reason = answer(question, entry)
+        logger = EvalLogger(
+            id=seed.seed_id(project.id, "ask", LIVE_KEY, "answer", row),
+            **_target(project, question, row),
+            eval_task_id=str(task.id),
+            custom_eval_config=config,
+            eval_id=str(config.eval_template_id),
+            eval_type_id=EVALUATOR,
+            status="completed",
+            output_str_list=[label],
+            output_metadata={"jev": {"confidence": score}},
+            eval_explanation=reason,
+            results_explanation={"reason": reason},
+        )
+        loggers.append(logger)
+        by_time[min(entry["last_seen"] + LIVE_DELAY, end)].append(logger.pk)
+    EvalLogger.objects.bulk_create(loggers, batch_size=1000)
+    for at, pks in by_time.items():
+        EvalLogger._base_manager.filter(pk__in=pks).update(created_at=at, updated_at=at)
+    EvalTask._base_manager.filter(pk=task.pk).update(created_at=since, updated_at=end)
+    yes = sum(1 for logger in loggers if logger.output_str_list == ["Yes"])
+    return (
+        f'{plan.spec.name}: live question "{question.text}" answered '
+        f"{len(loggers):,} sessions in the last {LIVE_FOR.days} days (Yes {yes:,})."
+    )
 
 
 def topic_ref(project_pk, spec: seed.ProjectSpec, key: str) -> dict:

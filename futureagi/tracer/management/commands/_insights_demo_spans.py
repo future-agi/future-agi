@@ -72,6 +72,9 @@ SPANNED = {"support": SESSIONS, "coding": TRACES}
 CODING_SHARE = 4
 # The fewest units a topic gets, or its whole week when that is fewer.
 FLOOR = 60
+# The release topic's sessions spanned on each day of the week, about, on top
+# of its newest (``picker_for``).
+SPREAD_PER_DAY = 40
 INSERT_BATCH = 5000
 # Ids per tombstone call and per read of rows by id: a statement binds each
 # id, and ClickHouse parses at most 256 KiB of one.
@@ -297,15 +300,28 @@ def _kept(entry: dict) -> Kept:
 class Picker:
     """Keeps this week's units of each want topic that get spans: its newest,
     as many as its quota, and the units its example cards show, which the
-    topic page picks from its newest ``pool``. Offers draw nothing at
+    topic page picks from its newest ``pool``. With ``spread`` (a topic's
+    key and a stride), every stride-th unit of that topic this week is kept
+    too, so its units reach back over the whole week. Offers draw nothing at
     random."""
 
-    def __init__(self, quotas: dict[str, int], pool: int | None = None):
+    def __init__(
+        self,
+        quotas: dict[str, int],
+        pool: int | None = None,
+        spread: tuple[str, int] | None = None,
+    ):
         self.quotas = quotas
         self.pool = _example_rule()[0] if pool is None else pool
         self.kept: dict[str, list[Kept]] = {key: [] for key in quotas}
+        self.spread = spread
+        self.spread_kept: list[dict] = []
 
     def offer(self, entry: dict) -> None:
+        if self.spread is not None:
+            key, stride = self.spread
+            if entry["topic"] == key and entry["index"] % stride == 0:
+                self.spread_kept.append(entry)
         kept = self.kept.get(entry["topic"])
         if kept is None:
             return
@@ -324,14 +340,15 @@ class Picker:
         return [item[3] for item in heapq.nlargest(count, self.kept[key])]
 
     def chosen(self, extra: Iterable[dict] = ()) -> list[dict]:
-        """Each topic's newest units, as many as its quota, and ``extra``
-        (once each), oldest first."""
+        """Each topic's newest units, as many as its quota, the spread
+        topic's units over the week, and ``extra`` (once each), oldest
+        first."""
         found = {
             entry["unit_id"]: entry
             for key, quota in self.quotas.items()
             for entry in self.newest(key, quota)
         }
-        for entry in extra:
+        for entry in [*self.spread_kept, *extra]:
             found.setdefault(entry["unit_id"], entry)
         return sorted(found.values(), key=lambda entry: (entry["time"], entry["index"]))
 
@@ -376,7 +393,16 @@ def picker_for(project_seed: seed.ProjectSeed, span_units: int) -> Picker | None
     units = span_units if unit == SESSIONS else span_units // CODING_SHARE
     if units <= 0:
         return None
-    return Picker(quotas(project_seed.spec, project_seed.volumes, units))
+    spec = project_seed.spec
+    spread = None
+    if unit == SESSIONS and spec.release is not None:
+        # The release topic's sessions over the whole week, about
+        # ``SPREAD_PER_DAY`` a day: its Ask run then reads every day of the
+        # rollout.
+        key = spec.release.topic
+        week = sum(project_seed.volumes[key][seed.WEEK :])
+        spread = (key, max(1, week // (SPREAD_PER_DAY * seed.WEEK)))
+    return Picker(quotas(spec, project_seed.volumes, units), spread=spread)
 
 
 # ── Rows ────────────────────────────────────────────────────────────────────

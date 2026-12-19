@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from model_hub.models.ai_model import AIModel
 from model_hub.models.run_prompt import PromptVersion
+from tracer.management.commands import _insights_demo_scenarios as scenarios
 from tracer.management.commands import seed_insights_demo as seed
 from tracer.models.insights import InsightRun, InsightUnit
 from tracer.models.project import Project
@@ -161,8 +162,9 @@ def test_refund_outcomes_split_by_version():
     assert resolved(after) == pytest.approx(0.61, abs=0.001)
     assert resolved(before) == pytest.approx(0.92, abs=0.001)
     assert resolved(off_release) == pytest.approx(0.92, abs=0.002)
-    assert resolved(on_release) == pytest.approx(0.555, abs=0.005)
-    assert len(on_release) / len(after) == pytest.approx(0.85, abs=0.002)
+    # The release ramps up over the week (``scenarios.RAMP``): 75% of it.
+    assert resolved(on_release) == pytest.approx(0.507, abs=0.005)
+    assert len(on_release) / len(after) == pytest.approx(0.75, abs=0.002)
     assert not any(on for _, on in before)
 
 
@@ -349,7 +351,8 @@ def test_the_prompt_release_is_found_on_the_units_by_its_prompt_version(
     facts = TopicSessionFact.no_workspace_objects.filter(project=project)
     assert not facts.filter(attrs__has_key="service_version").exists()
     assert facts.filter(attrs__prompt_version="v2.4").exists()
-    marker = ChangeMarker.no_workspace_objects.get(project=project)
+    # The project's release; the changes marked by hand are not releases.
+    marker = ChangeMarker.no_workspace_objects.get(project=project, kind="release")
     assert marker.metadata["version"] == "v2.4"
     window = (end - timedelta(days=7), end)
     found = release_attribution.markers_in(project, window)
@@ -464,7 +467,7 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
     )
     assert refs["refund"]["explanation_id"] == str(explanation.pk)
 
-    marker = ChangeMarker.no_workspace_objects.get(project=project)
+    marker = ChangeMarker.no_workspace_objects.get(project=project, kind="release")
     assert (marker.kind, marker.name) == ("release", "Prompt v2.4")
     assert end - timedelta(days=7) <= marker.at < end
 
@@ -677,9 +680,12 @@ def test_reset_rebuilds_the_same_rows_and_leaves_the_rest(organization, workspac
     counts = _counts(organization, workspace)
     assert counts["projects"] == 3
     assert counts["configs"] == 3
-    assert counts["markers"] == 2
-    # The release topic's drop, and a topic whose rate held.
-    assert counts["explanations"] == 2
+    # Both releases, and the changes the scenarios marked by hand.
+    assert counts["markers"] == 2 + len(scenarios.MARKED)
+    # The release topic's drop, a topic whose rate held, and support's Why
+    # stories (``scenarios.STORIES``).
+    stories = [story for story in scenarios.STORIES if story.project == "support"]
+    assert counts["explanations"] == 2 + len(stories)
     assert counts["runs"] == 1
     assert counts["prompt_versions"] == 2
     assert counts["facts"] > 0 and counts["units"] > 0

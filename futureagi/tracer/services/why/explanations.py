@@ -56,7 +56,11 @@ from tracer.services.why import (
     series,
     topic_series,
 )
+from tracer.services.why.collectors import agent as agent_lane
 from tracer.services.why.collectors import eval as eval_lane
+
+# A topic measure that is one of the project's evals (``eval:<config id>``).
+EVAL_MEASURE = "eval:"
 
 SERIES = "series"
 EVENTS = "events"
@@ -733,7 +737,8 @@ def topic_candidates(found: list[dict], onset: datetime, bucket: str) -> list[di
     sessions keep what they ran themselves, so a version the sampled spans
     never named can still be compared over them; a version no session ran
     leaves the with group empty, and so stays unchecked. A label moved onto
-    a version is not a new version, so it is never compared."""
+    a version is not a new version, so it is never compared. A named release
+    is compared too: a topic's sessions keep the release they ran."""
     near = sorted(
         (event for event in found if _fits(event, onset, bucket)),
         key=lambda event: (abs(lanes.utc(event["at"]) - onset), event["id"]),
@@ -742,11 +747,23 @@ def topic_candidates(found: list[dict], onset: datetime, bucket: str) -> list[di
     seen: set[tuple[str, str]] = set()
     for event in near:
         key = (event["kind"], str(event.get("ref")))
-        if key in seen or not _named_version(event):
+        if key in seen or not (_named_version(event) or _named_release(event)):
             continue
         seen.add(key)
         picked.append(event)
     return picked[:MAX_COMPARED]
+
+
+def _named_release(event: dict) -> bool:
+    """A release with a name, as its marker or the spans name it: a topic's
+    sessions keep the release they ran under that name. A note marked by
+    hand is not a release."""
+    if event["kind"] != "agent" or not str(event.get("label") or "").strip():
+        return False
+    return event.get("origin") in (
+        agent_lane.FROM_MARKERS,
+        agent_lane.FROM_SPANS,
+    )
 
 
 def _named_version(event: dict) -> bool:
@@ -1040,6 +1057,11 @@ def decide(explanation_id: str) -> None:
     # unless the compare stage kept why it was not.
     topic_compared = is_topic and "compare_reason" in result
     topic_compared = topic_compared and result.get("compare_reason") is None
+    # The eval the number is, for the eval lane: the whole project's eval,
+    # or a topic's sessions read by one of the project's evals.
+    eval_config_id = str(metric["id"]) if is_eval else ""
+    if is_topic and str(metric.get("id") or "").startswith(EVAL_MEASURE):
+        eval_config_id = str(metric["id"]).removeprefix(EVAL_MEASURE)
     found = explain.explain(
         _change_back(result.get("change") or {}),
         result.get("lanes") or [],
@@ -1048,7 +1070,7 @@ def decide(explanation_id: str) -> None:
         bucket=bucket,
         metric=metric_phrase(metric, explanation.request.get("label") or ""),
         latest=points[-1]["value"] if points else None,
-        eval_config_id=str(metric["id"]) if is_eval else "",
+        eval_config_id=eval_config_id,
         # Any other scoped question reads no same-days comparison.
         compared=not scoped or topic_compared,
         # The groups' levels read in the series' unit ("56%"), as the page
