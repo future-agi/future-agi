@@ -1109,9 +1109,12 @@ class _RecalculateLeftNoResult(Exception):
 
     @property
     def message(self) -> str:
+        base = _LEFT_NO_RESULT_MESSAGES[self.outcome]
         if self._detail:
-            return self._detail
-        return _LEFT_NO_RESULT_MESSAGES[self.outcome]
+            if self.outcome == RESTORED:
+                return self._detail
+            return f"{base} ({self._detail})"
+        return base
 
 
 def _usage_limit_refusal_message(entry) -> str | None:

@@ -1089,8 +1089,8 @@ def _restore_missing_keys(client, org, gateway_key_ids):
     if not payload_by_pk:
         return 0
 
-    # Re-check live IDs immediately before import_keys so a key deleted or
-    # revoked while building payloads is never restored onto the gateway.
+    # Re-check live IDs immediately before import_keys to narrow the race
+    # window where a key deleted or revoked while building payloads is restored.
     still_live_pks = set(
         gateway_loadable_keys(org)
         .filter(pk__in=[pk for pk, _ in payload_by_pk])

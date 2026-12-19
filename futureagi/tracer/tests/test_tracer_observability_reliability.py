@@ -66,6 +66,15 @@ def test_recompute_task_result_keeps_generic_message_for_non_usage_failures(
     assert exc_info.value.outcome == RESTORED
     assert exc_info.value.message == obs_views._LEFT_NO_RESULT_MESSAGES[RESTORED]
 
+    retired_exc = obs_views._RecalculateLeftNoResult(
+        obs_views.LEFT_RETIRED, detail="Monthly evaluation quota exhausted."
+    )
+    assert (
+        obs_views._LEFT_NO_RESULT_MESSAGES[obs_views.LEFT_RETIRED]
+        in retired_exc.message
+    )
+    assert "Monthly evaluation quota exhausted." in retired_exc.message
+
 
 def test_retrieve_loading_returns_404_and_warns_without_exception_on_missing_span() -> (
     None
@@ -174,8 +183,8 @@ def test_kb_task_status_saves_pass_update_fields_preserving_null_workspace() -> 
         )
 
     assert len(saved_calls) == 2
-    assert saved_calls[0].get("update_fields") == ["status"]
-    assert saved_calls[1].get("update_fields") == ["status", "last_error"]
+    assert saved_calls[0].get("update_fields") == ["status", "updated_at"]
+    assert saved_calls[1].get("update_fields") == ["status", "last_error", "updated_at"]
     assert kb.workspace is None
     assert kb.workspace_id is None
 

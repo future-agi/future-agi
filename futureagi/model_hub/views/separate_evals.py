@@ -9522,6 +9522,7 @@ class EvalPlayGroundAPIView(APIView):
                 from tracer.utils.eval import (
                     SessionMappingLimitExceeded,
                     _process_session_mapping,
+                    session_mapping_limits,
                 )
 
                 # Resolve the session identity from CH (Slice D, DESIGN §5 /
@@ -9587,7 +9588,7 @@ class EvalPlayGroundAPIView(APIView):
                     # trace id path above decides its trace context; the
                     # trace row's own fields are served as they are. A failed
                     # evidence read hands nothing over.
-                    with span_recordings_withheld(org):
+                    with span_recordings_withheld(org), session_mapping_limits():
                         resolved_session_mapping = _process_session_mapping(
                             dict(mapping_paths),
                             _ss_for_mapping,
