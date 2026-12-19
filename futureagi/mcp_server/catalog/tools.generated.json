@@ -7144,9 +7144,8 @@
           },
           "limit": {
             "type": "integer",
-            "default": 500,
             "minimum": 1,
-            "maximum": 500
+            "maximum": 100
           },
           "offset": {
             "type": "integer",

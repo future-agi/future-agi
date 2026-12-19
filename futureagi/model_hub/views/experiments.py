@@ -76,7 +76,6 @@ from model_hub.serializers.experiment_contracts import (
     ExperimentV2DetailResponseSerializer,
     ExperimentWorkflowResponseSerializer,
 )
-from model_hub.serializers.results_runs import ExperimentDetailV2QuerySerializer
 from model_hub.serializers.experiments import (
     ExperimentCarryOverPreviewSerializer,
     ExperimentCreateV2Serializer,
@@ -89,6 +88,7 @@ from model_hub.serializers.experiments import (
     ExperimentsTableUpdateSerializer,
     ExperimentUpdateV2Serializer,
 )
+from model_hub.serializers.results_runs import ExperimentDetailV2QuerySerializer
 from model_hub.services import eval_template_audit
 from model_hub.services.bounded_dataset_read import (
     DATASET_ROW_ADJACENCY_MAX_ROWS,
@@ -4225,7 +4225,7 @@ class ExperimentsTableV2View(APIView):
             projection = detail_results_projection(
                 request,
                 experiment,
-                limit=query["limit"],
+                limit=query.get("limit", 500),
                 offset=query["offset"],
             )
             serializer = ExperimentDetailV2Serializer(

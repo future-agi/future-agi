@@ -126,7 +126,7 @@ class CanonicalRunSerializer(serializers.Serializer):
 
 
 class ExperimentDetailV2QuerySerializer(StrictQuerySerializer):
-    limit = serializers.IntegerField(default=500, min_value=1, max_value=500)
+    limit = serializers.IntegerField(required=False, min_value=1, max_value=500)
     offset = serializers.IntegerField(default=0, min_value=0, max_value=1000000)
 
 

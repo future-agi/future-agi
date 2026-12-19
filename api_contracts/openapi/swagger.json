@@ -54029,7 +54029,6 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
-                        "default": 500,
                         "maximum": 500,
                         "minimum": 1
                     },

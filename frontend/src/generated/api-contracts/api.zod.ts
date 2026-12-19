@@ -43036,7 +43036,6 @@ export const ModelHubExperimentsV2ReadParams = zod.object({
   experiment_id: zod.string(),
 });
 
-export const modelHubExperimentsV2ReadQueryLimitDefault = 500;
 export const modelHubExperimentsV2ReadQueryLimitMax = 500;
 
 export const modelHubExperimentsV2ReadQueryOffsetDefault = 0;
@@ -43048,7 +43047,7 @@ export const ModelHubExperimentsV2ReadQueryParams = zod.object({
     .number()
     .min(1)
     .max(modelHubExperimentsV2ReadQueryLimitMax)
-    .default(modelHubExperimentsV2ReadQueryLimitDefault),
+    .optional(),
   offset: zod
     .number()
     .min(modelHubExperimentsV2ReadQueryOffsetMin)
