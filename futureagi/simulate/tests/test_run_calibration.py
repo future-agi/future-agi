@@ -531,7 +531,9 @@ class TestRegrade:
 
         assert agreement_resp.status_code == status.HTTP_200_OK
         assert agreement_resp.json()["graders"][0]["regradable"] is False
-        assert regrade_resp.status_code == status.HTTP_409_CONFLICT, regrade_resp.content
+        assert regrade_resp.status_code == status.HTTP_409_CONFLICT, (
+            regrade_resp.content
+        )
         assert regrade_resp.json()["code"] == "harness_result_column"
         grade.assert_not_called()
         assert (

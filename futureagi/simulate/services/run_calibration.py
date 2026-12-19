@@ -238,9 +238,7 @@ def run_agreement(
             if harness_run is None:
                 harness_run = is_harness_run_test(test_execution.run_test_id)
             regradable = (
-                harness_column_refusal(
-                    config, harness_run=harness_run, bare_rerun=True
-                )
+                harness_column_refusal(config, harness_run=harness_run, bare_rerun=True)
                 is None
             )
         report.append(
