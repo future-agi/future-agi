@@ -1916,6 +1916,49 @@ describe("the headline", () => {
     ).toBe("Prompt v2.4 · explains 100%");
   });
 
+  it("names a new kind of request that moved every topic's number", () => {
+    const mix = {
+      family: "users",
+      ...verdict("mix", "Cancel subscription · 2.5 of 4.4 points"),
+    };
+    expect(headlineOf(mix)).toEqual({
+      text: "New request: Cancel subscription · explains 57%",
+      points: "2.5 of 4.4 points",
+    });
+  });
+
+  it("draws a split by kind of request per topic, its rest as Other topics", () => {
+    const model = waterfallModel({
+      cause_event_id: "traffic:t9",
+      family: "users",
+      verdict: { kind: "mix" },
+      waterfall: [
+        { kind: "anchor", label: "Before", value: 75.1 },
+        {
+          kind: "step",
+          label: "Cancel subscription",
+          d: -2.5,
+          event_id: "traffic:t9",
+          topic_id: "t9",
+          new: true,
+        },
+        { kind: "step", label: "Refund status", d: -2.1, event_id: null },
+        { kind: "rest", label: "Other topics", d: 0.2, leads: null },
+        { kind: "anchor", label: "After", value: 70.7 },
+      ],
+    });
+    const columns = model.columns.map((column) => [column.label, column.kind]);
+    expect(columns).toEqual([
+      ["Before", "anchor"],
+      ["Cancel subscription", "step"],
+      ["Refund status", "step"],
+      ["Other topics", "rest"],
+      ["After", "anchor"],
+    ]);
+    expect(model.columns[1].cause).toBe(true);
+    expect(model.columns[2].cause).toBe(false);
+  });
+
   it("words normal ups and downs as the design does, when the run read a range", () => {
     const band = { normal_band: { lo: 80, hi: 95, method: "before_change" } };
     const none = { normal_band: { lo: null, hi: null, method: "none" } };

@@ -1395,7 +1395,8 @@ export const familyWord = (result) => FAMILY_WORD[result?.family] ?? "";
 
 // The numbers the server ends a cause or part-cause headline with.
 const POINTS_TAIL = /^(.+?) · ([\d.,]+) of ([\d.,]+) points$/;
-const SHARE_VERDICTS = new Set(["cause", "partial"]);
+// "mix": a new kind of request carried most of a number over every topic.
+const SHARE_VERDICTS = new Set(["cause", "partial", "mix"]);
 const toNumber = (text) => Number(String(text).replace(/,/g, ""));
 
 // The server's headline for normal ups and downs, which the page words as
@@ -1889,7 +1890,8 @@ export function waterfallModel(result) {
     columns.push({
       key: "rest",
       kind: "rest",
-      label: "Not explained",
+      // A split by kind of request names its rest "Other topics".
+      label: isText(restRow?.label) ? restRow.label : "Not explained",
       d: restD,
       shown: rest,
       leads: leadsOf(restRow?.leads),
@@ -5000,12 +5002,13 @@ export const MARKER_DEPLOYMENT_KINDS = Object.freeze([
 
 /**
  * The toast once a change is marked: the lane it shows in, as the Checked
- * strip names it, and when it is checked.
+ * strip names it. The saved explanations whose window holds it read their
+ * recorded lanes again when it is added (and removed).
  */
 export function markerAddedMessage(name, kind) {
   const lane = MARKER_DEPLOYMENT_KINDS.includes(kind) ? "agent" : kind;
   const where = LANE_LABEL[lane] ? ` to the ${LANE_LABEL[lane]} lane` : "";
-  return `Marker "${name}" added${where}. Charts show it now, and explanations started from now on check it.`;
+  return `Marker "${name}" added${where}. Explanations re-check it within a minute.`;
 }
 
 /**

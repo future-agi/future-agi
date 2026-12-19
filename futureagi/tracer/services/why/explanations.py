@@ -58,6 +58,7 @@ from tracer.services.why import (
 )
 from tracer.services.why.collectors import agent as agent_lane
 from tracer.services.why.collectors import eval as eval_lane
+from tracer.services.why.collectors import model as model_lane
 
 # A topic measure that is one of the project's evals (``eval:<config id>``).
 EVAL_MEASURE = "eval:"
@@ -693,6 +694,9 @@ def collect_events(explanation_id: str) -> None:
         )
     else:
         found = events.collect(explanation.project, since, until)
+    if since > start:
+        earlier = events.recorded(explanation.project, start, since)
+        found = _with_recorded(found, earlier)
     _keep(
         explanation,
         EVENTS,
@@ -703,19 +707,60 @@ def collect_events(explanation_id: str) -> None:
     )
 
 
+def _with_recorded(found: dict, earlier: dict) -> dict:
+    """``found`` with the changes Postgres holds earlier in the window
+    (``events.recorded``): each one not already read, and the lanes they
+    connect. A lane read as connected or unavailable keeps its state."""
+    seen = {event["id"] for event in found["events"]}
+    added = [event for event in earlier["events"] if event["id"] not in seen]
+    connected = {
+        row["source"]: row["origin"]
+        for row in earlier["sources"]
+        if row["state"] == lanes.CONNECTED
+    }
+    sources = []
+    for row in found["sources"]:
+        origin = connected.get(row["source"])
+        if row["state"] == lanes.NOT_CONNECTED and origin:
+            row = {**row, "state": lanes.CONNECTED, "origin": origin}
+        sources.append(row)
+    merged = sorted([*added, *found["events"]], key=lambda event: event["at"])
+    return {**found, "sources": sources, "events": merged}
+
+
 def _fits(event: dict, onset: datetime, bucket: str) -> bool:
     at: datetime = lanes.utc(event["at"])
     return onset - explain.FIT_BEFORE <= at < explain.bucket_end(onset, bucket)
 
 
+def span_release(event: dict) -> str | None:
+    """The name the spans give a release that rolled out on them (it has a
+    ramp): a release read from the spans by its name, a marked one by the
+    name the spans matched it on. None for anything else, a release no span
+    names among them."""
+    if event["kind"] != "agent" or not event.get("ramp"):
+        return None
+    if event.get("origin") == agent_lane.FROM_SPANS:
+        name = str(event.get("ref") or "").strip()
+    elif event.get("origin") == agent_lane.FROM_MARKERS:
+        # The spans' own name, as the agent lane kept it with the ramp.
+        name = str(event.get(agent_lane.SPAN_NAME) or "").strip()
+    else:
+        return None
+    return name or None
+
+
 def _comparable(event: dict) -> bool:
     """A change the reads can split traces by: a prompt version Prompts
-    knows, or a model, that ramped up on spans. A label move or a version no
-    span ran yet has no ramp, and "removed from" read as "with" would be
-    backwards."""
+    knows, a model, or a release, that ramped up on spans. A label move or a
+    version no span ran yet has no ramp, and "removed from" read as "with"
+    would be backwards. A speech model is no trace's LLM model, so it is not
+    split by."""
+    if span_release(event) is not None:
+        return True
     if event["kind"] not in COMPARED_KINDS or not event.get("ref"):
         return False
-    if not event.get("ramp"):
+    if not event.get("ramp") or model_lane.is_speech(event):
         return False
     if event["kind"] == "prompt":
         try:
@@ -781,10 +826,11 @@ def _named_release(event: dict) -> bool:
 
 def _named_version(event: dict) -> bool:
     """A prompt version Prompts knows by its id, or a model: what a topic's
-    sessions record they ran. A label moved onto a version is not one."""
+    sessions record they ran. A label moved onto a version is not one, and
+    neither is a speech model."""
     if event["kind"] not in COMPARED_KINDS or not event.get("ref"):
         return False
-    if str(event["id"]).startswith("prompt:label-"):
+    if str(event["id"]).startswith("prompt:label-") or model_lane.is_speech(event):
         return False
     if event["kind"] == "prompt":
         try:
@@ -820,10 +866,22 @@ def _topic_comparisons(
         return comparisons, skipped, NO_CHANGE
     if not topic_compare.supported(metric):
         return comparisons, skipped, METRIC_NOT_SUPPORTED
-    start, end = window
     at = lanes.utc(onset["t"])
     found = _events_back(explanation.result.get("events") or [])
-    for event in topic_candidates(found, at, bucket):
+    picked = topic_candidates(found, at, bucket)
+    comparisons, skipped = _topic_reads(explanation, metric, picked, at, window)
+    return comparisons, skipped, None
+
+
+def _topic_reads(explanation, metric, picked, at, window):
+    """``(comparisons, skipped)``: each picked change's same-days comparison
+    over the topic's own sessions, or why it has none."""
+    from tracer.services.why import topic_compare
+
+    comparisons: dict[str, dict] = {}
+    skipped: dict[str, str] = {}
+    start, end = window
+    for event in picked:
         peers: list[str] | None = []
         if event["kind"] == "prompt":
             peers = _compare().prompt_peers(explanation.project, str(event["ref"]))
@@ -848,7 +906,45 @@ def _topic_comparisons(
             skipped[event["id"]] = NOT_FOUND
         else:
             comparisons[event["id"]] = read
-    return comparisons, skipped, None
+    return comparisons, skipped
+
+
+def _project_reads(explanation, metric, module, picked, at, window):
+    """``(comparisons, skipped)``: each picked change's same-days comparison
+    over the project's traces, or why it has none."""
+    comparisons: dict[str, dict] = {}
+    skipped: dict[str, str] = {}
+    start, end = window
+    for event in picked:
+        kind, value = event["kind"], str(event["ref"])
+        released = span_release(event)
+        if released is not None:
+            # A release splits traces by the name their spans carry.
+            kind, value = module.why_compare.RELEASE, released
+        candidate: dict = {"kind": kind, "value": value}
+        if kind == "prompt":
+            peers = module.prompt_peers(explanation.project, value)
+            if peers is None:
+                skipped[event["id"]] = NOT_FOUND
+                continue
+            candidate["peers"] = peers
+        since, until = _compare_window(event, at, start, end)
+        try:
+            comparisons[event["id"]] = module.compare(
+                explanation.project,
+                metric,
+                since,
+                until,
+                candidate,
+                module.default_balance(kind),
+            )
+        except module.SessionsOnly:
+            skipped[event["id"]] = SESSIONS_ONLY
+        except Exception as exc:
+            if not _unavailable(exc):
+                raise
+            skipped[event["id"]] = UNAVAILABLE
+    return comparisons, skipped
 
 
 def compare_candidates(explanation_id: str) -> None:
@@ -898,31 +994,10 @@ def compare_candidates(explanation_id: str) -> None:
     else:
         at = lanes.utc(onset["t"])
         found = _events_back(explanation.result.get("events") or [])
-        for event in candidates(found, at, bucket):
-            kind, value = event["kind"], str(event["ref"])
-            candidate: dict = {"kind": kind, "value": value}
-            if kind == "prompt":
-                peers = module.prompt_peers(explanation.project, value)
-                if peers is None:
-                    skipped[event["id"]] = NOT_FOUND
-                    continue
-                candidate["peers"] = peers
-            since, until = _compare_window(event, at, start, end)
-            try:
-                comparisons[event["id"]] = module.compare(
-                    explanation.project,
-                    metric,
-                    since,
-                    until,
-                    candidate,
-                    module.default_balance(kind),
-                )
-            except module.SessionsOnly:
-                skipped[event["id"]] = SESSIONS_ONLY
-            except Exception as exc:
-                if not _unavailable(exc):
-                    raise
-                skipped[event["id"]] = UNAVAILABLE
+        picked = candidates(found, at, bucket)
+        comparisons, skipped = _project_reads(
+            explanation, metric, module, picked, at, (start, end)
+        )
     _keep(
         explanation,
         COMPARE,
@@ -1043,6 +1118,14 @@ def _topic_split(explanation, metric, change, onset, bucket) -> dict:
             skip |= topic_compare.OWN_KEYS.get(event["kind"], frozenset())
     topic = _topic_metric(explanation, metric)
     try:
+        if topic_series.is_all_topics(metric):
+            # Every topic's number moves with who is asking as well as with
+            # how the agent answers: split by the lens's topics, as Explore's
+            # "What moved" does.
+            from tracer.services.why import topic_mix
+
+            mixed: dict = topic_mix.split(explanation.project, topic, before, after)
+            return mixed
         found = topic_compare.auto_split(
             explanation.project, topic, before, after, frozenset(skip)
         )
@@ -1064,10 +1147,47 @@ def _topic_split(explanation, metric, change, onset, bucket) -> dict:
         return {**empty, "reason": UNAVAILABLE}
 
 
-def decide(explanation_id: str) -> None:
-    """The family, verdict, confidence, lane states, waterfall and checks."""
-    explanation = _begin(explanation_id, EXPLAIN)
-    result = explanation.result
+# A topic step of a users verdict links to that topic's own explanation of
+# the same measure from this long before at most.
+LINKED_SINCE = timedelta(days=30)
+
+
+def _link_topic_steps(explanation: WhyExplanation, waterfall: list[dict]) -> None:
+    """Gives each topic step of a split by kind of request the newest saved
+    explanation of that topic's same measure (``explanation_id``), so the
+    rest of the change opens its own explanation. One read for every step."""
+    wanted = {
+        str(step["topic_id"])
+        for step in waterfall
+        if step.get("kind") == "step" and step.get("topic_id")
+    }
+    if not wanted:
+        return
+    measure = str((explanation.request.get("metric") or {}).get("id") or "")
+    since = (explanation.created_at or timezone.now()) - LINKED_SINCE
+    rows = (
+        WhyExplanation.no_workspace_objects.filter(
+            project_id=explanation.project_id,
+            status=COMPLETED,
+            created_at__gte=since,
+            request__metric__id=measure,
+            request__metric__topic_id__in=sorted(wanted),
+        )
+        .exclude(pk=explanation.pk)
+        .order_by("-created_at")
+        .values_list("id", "request__metric__topic_id")[: 4 * len(wanted)]
+    )
+    linked: dict[str, str] = {}
+    for found, topic_id in rows:
+        linked.setdefault(str(topic_id), str(found))
+    for step in waterfall:
+        if step.get("kind") == "step" and step.get("topic_id"):
+            step["explanation_id"] = linked.get(str(step["topic_id"]))
+
+
+def _explained(explanation: WhyExplanation, result: dict) -> dict:
+    """``explain.explain`` over what ``result`` kept: its change, lanes,
+    events and comparisons, read as the question asked."""
     _, _, bucket = _window(explanation)
     kept = result.get("series") or {}
     points = kept.get("points") or []
@@ -1079,12 +1199,20 @@ def decide(explanation_id: str) -> None:
     # unless the compare stage kept why it was not.
     topic_compared = is_topic and "compare_reason" in result
     topic_compared = topic_compared and result.get("compare_reason") is None
+    # A snapshot built without the compare stage says it compared by holding
+    # its comparisons.
+    if is_topic and "compare_reason" not in result:
+        topic_compared = bool(result.get("comparisons"))
     # The eval the number is, for the eval lane: the whole project's eval,
     # or a topic's sessions read by one of the project's evals.
     eval_config_id = str(metric["id"]) if is_eval else ""
     if is_topic and str(metric.get("id") or "").startswith(EVAL_MEASURE):
         eval_config_id = str(metric["id"]).removeprefix(EVAL_MEASURE)
-    found = explain.explain(
+    # A number over every topic, split by kind of request (``topic_mix``).
+    mix = None
+    if is_topic and topic_series.is_all_topics(metric):
+        mix = (result.get("decompose") or {}).get("mix")
+    found: dict = explain.explain(
         _change_back(result.get("change") or {}),
         result.get("lanes") or [],
         _events_back(result.get("events") or []),
@@ -1098,7 +1226,23 @@ def decide(explanation_id: str) -> None:
         # The groups' levels read in the series' unit ("56%"), as the page
         # writes them.
         unit=str(kept.get("unit") or ""),
+        mix=mix,
     )
+    return found
+
+
+def decide(explanation_id: str) -> None:
+    """The family, verdict, confidence, lane states, waterfall and checks."""
+    explanation = _begin(explanation_id, EXPLAIN)
+    result = explanation.result
+    _, _, bucket = _window(explanation)
+    kept = result.get("series") or {}
+    points = kept.get("points") or []
+    scoped = bool(scope_filters(explanation.request))
+    scoped = scoped or explanation.request["metric"].get("type") == topic_series.TYPE
+    found = _explained(explanation, result)
+    if (found.get("verdict") or {}).get("kind") == explain.MIX:
+        _link_topic_steps(explanation, found.get("waterfall") or [])
     compare = explanation.request.get("compare")
     if compare:
         change = result.get("change") or {}
@@ -1748,3 +1892,225 @@ def settle_lost_runs(now: datetime | None = None) -> int:
                 stage=explanation.stage,
             )
     return settled
+
+
+# ── Lanes read again ─────────────────────────────────────────────────────────
+# Where a change someone recorded was read: a release marker, or a change
+# marked by hand.
+RECORDED_ORIGINS = frozenset({agent_lane.FROM_MARKERS, events.MARKED})
+# When a saved explanation's lanes were last read again.
+LANES_READ_AT = "lanes_read_at"
+# The saved explanations a recorded change re-checks, the newest first.
+MAX_RELANED = 20
+# What a lane read again may change on a saved explanation; with a new
+# verdict kind or cause, its words, checks and waterfall too.
+LANE_PARTS = ("confidence", "confidence_capped_by")
+VERDICT_PARTS = ("family", "verdict", "cause_event_id", "odds", "checks", "waterfall")
+
+
+def _by_time(found: list[dict]) -> list[dict]:
+    return sorted(found, key=lambda event: lanes.utc(event["at"]))
+
+
+def _gained_lanes(rows, saved, live) -> tuple[list[dict], list[dict], list[dict]]:
+    """``(rows, events, added)``: each lane the snapshot read as not connected
+    or unavailable that the live read connects takes the read's row and its
+    changes; every other lane keeps the snapshot's."""
+    fresh = {row["source"]: row for row in live["sources"]}
+    gained, kept = set(), []
+    for row in rows:
+        now = fresh.get(row.get("source"))
+        if row.get("state") != lanes.CONNECTED and now:
+            if now["state"] == lanes.CONNECTED:
+                gained.add(row["source"])
+                row = now
+        kept.append(row)
+    seen = {event["id"] for event in saved}
+    added = [
+        event
+        for event in live["events"]
+        if event["kind"] in gained and event["id"] not in seen
+    ]
+    return kept, _by_time([*saved, *added]), added
+
+
+def _recorded_lanes(rows, saved, live) -> tuple[list[dict], list[dict], list[dict]]:
+    """``(rows, events, [])``: the snapshot's recorded changes (release
+    markers, changes marked by hand) brought up to the live read's: each one
+    still recorded kept as the snapshot holds it (a release keeps the
+    rollout the spans showed), each one added since joining, each one
+    removed since leaving; and each lane only they connected following them.
+    Recorded changes have no rollout to compare."""
+    recorded = [e for e in live["events"] if e.get("origin") in RECORDED_ORIGINS]
+    live_ids = {event["id"] for event in recorded}
+    held = {event["id"] for event in saved}
+    kept_events = [
+        event
+        for event in saved
+        if event.get("origin") not in RECORDED_ORIGINS or event["id"] in live_ids
+    ]
+    fresh_events = [event for event in recorded if event["id"] not in held]
+    fresh = {row["source"]: row for row in live["sources"]}
+    kept = []
+    for row in rows:
+        now = fresh.get(row.get("source")) or {}
+        recorded = row.get("origin") in RECORDED_ORIGINS
+        by_records = row.get("state") == lanes.CONNECTED and recorded
+        if by_records or row.get("state") == lanes.NOT_CONNECTED:
+            joined = now.get("origin") in RECORDED_ORIGINS
+            if now.get("state") == lanes.CONNECTED and joined:
+                row = {**row, "state": lanes.CONNECTED, "origin": now["origin"]}
+            elif by_records:
+                row = {**row, "state": lanes.NOT_CONNECTED, "origin": ""}
+        kept.append(row)
+    return kept, _by_time([*kept_events, *fresh_events]), []
+
+
+def _compare_added(explanation, change: dict, added: list[dict]) -> dict:
+    """The same-days comparison of each change a lane read again added that
+    fits by timing and can be split, as the compare stage reads one."""
+    onset = _onset(change)
+    metric = explanation.request.get("metric") or {}
+    if onset is None or not added:
+        return {}
+    start, end, bucket = _window(explanation)
+    at = lanes.utc(onset["t"])
+    if metric.get("type") == topic_series.TYPE:
+        from tracer.services.why import topic_compare
+
+        topic = _topic_metric(explanation, metric)
+        if metric.get("run_id") or not topic_compare.supported(topic):
+            return {}
+        picked = topic_candidates(added, at, bucket)
+        found, _ = _topic_reads(explanation, topic, picked, at, (start, end))
+        return found
+    if scope_filters(explanation.request) or metric.get("type") == series.ASK_ANSWER:
+        return {}
+    module = _compare()
+    if not _per_item(metric, module.why_compare.SYSTEM_METRICS):
+        return {}
+    picked = candidates(added, at, bucket)
+    found, _ = _project_reads(explanation, metric, module, picked, at, (start, end))
+    return found
+
+
+def relane(explanation_id: str, *, spans: bool = True, now=None) -> bool:
+    """Reads a saved explanation's lanes again and decides again what they
+    change, keeping what it said otherwise. Returns whether it changed.
+
+    With ``spans`` (for a snapshot built before its spans were written),
+    every lane is read again over the explanation's events window, with
+    Postgres's recorded changes before it (``events.recorded``): a lane the
+    snapshot read as not connected or unavailable that answers now takes the
+    read's state and changes, and each of those changes that fits by timing
+    and can be split is compared on the same days. Without ``spans`` (after
+    someone records or removes a change), only the recorded changes are read
+    again, over the whole window, and replace the snapshot's own; a lane
+    only they connected follows them.
+
+    The verdict is decided again from the same change and comparisons, with
+    these lanes. When it names the same kind and cause, its words, checks
+    and waterfall stay as saved and only the lane rows, the confidence and
+    what caps it change; otherwise they are replaced. A verdict the question
+    itself set (around a release, or an Ask answer's share) keeps its words
+    and confidence, and only its lane rows change. With more recorded
+    changes than one read carries, nothing changes. ``lanes_read_at``
+    records when. Only a completed explanation is read again, written
+    through the base manager as the seed's own reads do (a completed
+    snapshot is otherwise final); an open run reads its lanes itself."""
+    found = (
+        WhyExplanation._base_manager.filter(pk=explanation_id, status=COMPLETED)
+        .select_related("project")
+        .first()
+    )
+    if found is None or found.project.deleted:
+        return False
+    result = dict(found.result or {})
+    metric = found.request.get("metric") or {}
+    points = (result.get("series") or {}).get("points") or []
+    if not points and metric.get("id") not in series.ZERO_WHEN_EMPTY:
+        return False
+    change = _change_back(result.get("change") or {})
+    start, end, _ = _window(found)
+    kept = result.get("events_window") or {}
+    anchor = _anchor(change) or end
+    since = _at(kept["start"]) if kept.get("start") else None
+    since = since or max(start, anchor - explain.FIT_BEFORE)
+    until = _at(kept["end"]) if kept.get("end") else None
+    until = until or min(end, since + EVENTS_SPAN)
+    saved = _events_back(result.get("events") or [])
+    rows = list(result.get("lanes") or [])
+    if spans:
+        live = events.collect(found.project, since, until)
+        if since > start:
+            live = _with_recorded(live, events.recorded(found.project, start, since))
+        rows, merged, added = _gained_lanes(rows, saved, live)
+    else:
+        live = events.recorded(found.project, start, end)
+        # More recorded changes than one answer carries: nothing to go on.
+        if any(row["state"] == lanes.UNAVAILABLE for row in live["sources"]):
+            return False
+        rows, merged, added = _recorded_lanes(rows, saved, live)
+        merged = events.fold_releases(merged, events._marker_metadata(found.project))
+    comparisons = {**(result.get("comparisons") or {})}
+    comparisons.update(_compare_added(found, change, added))
+    fresh = {
+        **result,
+        "lanes": plain(rows),
+        "events": plain(merged),
+        "comparisons": plain(comparisons),
+    }
+    answer = _explained(found, fresh)
+    told = result.get("verdict") or {}
+    said = (told.get("kind"), result.get("cause_event_id"))
+    same = (answer["verdict"]["kind"], answer["cause_event_id"]) == said
+    # A verdict the question itself set (around a release, or an Ask
+    # answer's share) keeps its words and confidence: only its lanes change.
+    asked = found.request.get("compare") or metric.get("type") == series.ASK_ANSWER
+    parts: tuple[str, ...] = ()
+    if not asked:
+        parts = LANE_PARTS if same else LANE_PARTS + VERDICT_PARTS
+    for part in parts:
+        fresh[part] = answer[part]
+    # The rows the saved strip added past the eight lanes (a baseline) stay.
+    extra = [
+        row
+        for row in result.get("sources") or []
+        if row.get("source") not in lanes.LANES
+    ]
+    fresh["sources"] = [*answer["sources"], *extra]
+    fresh = plain(fresh)
+    changed = {**fresh, LANES_READ_AT: None} != {**result, LANES_READ_AT: None}
+    fresh[LANES_READ_AT] = plain(now or timezone.now())
+    WhyExplanation._base_manager.filter(pk=found.pk, status=COMPLETED).update(
+        result=fresh
+    )
+    return changed
+
+
+def recheck_recorded(project, at) -> int:
+    """After a change is recorded or removed at ``at``, reads the recorded
+    lanes of the project's saved explanations whose window holds ``at``
+    again (``relane`` without spans), the newest MAX_RELANED of the last
+    30 days. Returns how many changed."""
+    since = timezone.now() - RECHECK_FOR
+    saved = (
+        WhyExplanation.no_workspace_objects.filter(
+            project_id=project.pk, status=COMPLETED, created_at__gte=since
+        )
+        .order_by("-created_at")
+        .values_list("id", "request")[: 5 * MAX_RELANED]
+    )
+    changed = 0
+    taken = 0
+    for explanation_id, asked in saved:
+        window = (asked or {}).get("window") or {}
+        start, end = _at(window.get("start")), _at(window.get("end"))
+        if start is None or end is None or not start <= lanes.utc(at) < end:
+            continue
+        taken += 1
+        if relane(str(explanation_id), spans=False):
+            changed += 1
+        if taken >= MAX_RELANED:
+            break
+    return changed

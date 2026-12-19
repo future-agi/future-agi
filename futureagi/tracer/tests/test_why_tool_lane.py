@@ -193,6 +193,35 @@ def test_a_step_seen_only_in_hours_with_few_calls_is_not_read(tool_on):
     assert [(e["label"], e["at"]) for e in found] == [("search slower", STEP_AT)]
 
 
+def test_a_tool_called_too_rarely_to_read_by_the_hour_is_read_by_day(tool_on):
+    end = START + 4 * DAY
+    slower = tool_rows(latency=step_up(STEP_AT, 1200.0, 3100.0), end=end)
+    # Two calls an hour: no hour can be read, every day can.
+    rows = [{**row, "n": 2} for row in slower]
+    _, found = tool.collect(Project(), START, end, Reads(rows))
+    assert [(e["label"], e["at"]) for e in found] == [("search slower", STEP_AT)]
+    diff = found[0]["diff"]
+    assert diff["bucket"] == tool.BY_DAY
+    assert diff["before"]["p95_ms"] == pytest.approx(1200.0, abs=25)
+    assert diff["after"]["p95_ms"] == pytest.approx(3100.0, abs=25)
+    assert {point["n"] for point in diff["series"]} == {48}
+    # A tool read by the hour says so.
+    _, hourly = tool.collect(Project(), START, end, Reads(slower))
+    assert hourly[0]["diff"]["bucket"] == tool.BY_HOUR
+
+
+def test_a_day_reads_the_calls_weighted_median_of_its_hours():
+    hours = [
+        {"t": STEP_AT + HOUR * i, "n": n, "errors": 1, "p95_ms": p95}
+        for i, (n, p95) in enumerate(((1, 9000.0), (3, 1000.0), (2, 1100.0)))
+    ]
+    assert tool.by_day(hours)
+    # Half the calls sit at or under 1,000 ms; the one slow call does not move it.
+    assert tool.days_of(hours) == [
+        {"t": STEP_AT, "n": 6, "errors": 3, "p95_ms": 1000.0}
+    ]
+
+
 def test_every_step_of_one_tool_becomes_its_own_event(tool_on):
     again = STEP_AT + 12 * HOUR
 

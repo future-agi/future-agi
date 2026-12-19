@@ -843,13 +843,37 @@ class WhyDecomposeCandidateSerializer(serializers.Serializer):
         return _segment_key(value)
 
 
+TOPIC_SPLIT_ONLY = (
+    "A topic measure over every topic splits by topic, and only a topic "
+    "measure over every topic of a lens splits by topic."
+)
+
+
+class WhyDecomposeMetricSerializer(WhyMetricSerializer):
+    """A span or eval metric, or a topic measure over every topic of a lens
+    (All topics: a lens and no topic), which splits by topic."""
+
+    type = serializers.ChoiceField(choices=(*series.METRIC_TYPES, topic_series.TYPE))
+    lens = serializers.CharField(max_length=64, required=False)
+
+    def validate(self, data):
+        if data["type"] != topic_series.TYPE:
+            if "lens" in data:
+                raise serializers.ValidationError("Choose a topic measure first.")
+            return super().validate(data)
+        if not data.get("id") or not data.get("lens"):
+            raise serializers.ValidationError("A lens and a measure are required.")
+        return {"type": topic_series.TYPE, "id": data["id"], "lens": data["lens"]}
+
+
 class WhyDecomposeRequestSerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
-    metric = WhyMetricSerializer()
+    metric = WhyDecomposeMetricSerializer()
     before = WhyWindowSerializer()
     after = WhyWindowSerializer()
-    # "service_name" or "attr:<key>"; keys are opaque, so never trimmed.
-    # Cost splits into factors, not segments, so it needs none.
+    # "service_name", "attr:<key>", or "topic" for a topic measure over every
+    # topic; keys are opaque, so never trimmed. Cost splits into factors, not
+    # segments, so it needs none.
     segment_key = serializers.CharField(
         required=False, trim_whitespace=False, max_length=MAX_SEGMENT_KEY
     )
@@ -857,6 +881,8 @@ class WhyDecomposeRequestSerializer(serializers.Serializer):
     top = serializers.IntegerField(min_value=1, max_value=10, default=decompose.TOP)
 
     def validate_metric(self, value):
+        if value["type"] == topic_series.TYPE:
+            return value
         if value["type"] == series.ASK_ANSWER:
             raise serializers.ValidationError(
                 "An Ask answer does not split into segments."
@@ -869,7 +895,8 @@ class WhyDecomposeRequestSerializer(serializers.Serializer):
         return value
 
     def validate_segment_key(self, value):
-        return _segment_key(value)
+        # A split by topic is checked against the metric below.
+        return value if value == decompose.TOPIC else _segment_key(value)
 
     def validate(self, data):
         before, after = data["before"], data["after"]
@@ -880,6 +907,11 @@ class WhyDecomposeRequestSerializer(serializers.Serializer):
         if after["end"] - before["start"] > MAX_SERIES_WINDOW:
             raise serializers.ValidationError({"before": "The windows are too long."})
         metric = data["metric"]
+        topic = metric["type"] == topic_series.TYPE
+        if topic or data.get("segment_key") == decompose.TOPIC:
+            if not topic or data.get("segment_key") != decompose.TOPIC:
+                raise serializers.ValidationError({"segment_key": TOPIC_SPLIT_ONLY})
+            return data
         if metric["type"] == series.SYSTEM_METRIC and metric["id"] == COST_METRIC:
             # Cost reads no segment, so its key, if sent, is ignored.
             data["segment_key"] = None
@@ -976,6 +1008,12 @@ class WhyDecomposeResultSerializer(serializers.Serializer):
     # Cost only: the traces read on each side, so cost per trace times traces
     # gives each side's total cost. Null for other metrics.
     traces = WhyDecomposeTracesSerializer(allow_null=True)
+    # A split by topic only: ``{before, after, delta, new_part, same_part,
+    # counterfactual, new_topics, shares, steps, rest, rest_display,
+    # delta_display}``, what topics new after the change and the topics
+    # already asked carry (``topic_mix``). Its rows also carry ``topic_id``
+    # and ``new``. Absent for every other split.
+    mix = serializers.JSONField(required=False, allow_null=True)
 
 
 class WhyDecomposeResponseSerializer(serializers.Serializer):
@@ -1022,12 +1060,14 @@ class WhyDecomposeView(InsightsLicenseRequired, APIView):
             return self._gm.custom_error_response(
                 status.HTTP_404_NOT_FOUND, "Project not found", code="project_not_found"
             )
+        before, after = data["before"], data["after"]
+        if data["metric"]["type"] == topic_series.TYPE:
+            return self._by_topic(request, project, data["metric"], before, after)
         metric, refused = _with_eval_output(
             self._gm, project, data["metric"], missing_code="eval_not_found"
         )
         if refused is not None:
             return refused
-        before, after = data["before"], data["after"]
         try:
             return _read(
                 self._gm,
@@ -1042,6 +1082,36 @@ class WhyDecomposeView(InsightsLicenseRequired, APIView):
             )
         except decompose.TooManySegments as exc:
             return self._gm.bad_request(str(exc))
+
+    def _by_topic(self, request, project, asked, before, after):
+        """A topic measure over every topic of a lens, split by its topics
+        (``topic_mix``): the split as every split reads, with ``mix``, what
+        new topics and the topics already asked carry. Topics' own Postgres
+        rows; no span is read."""
+        from tracer.services.topics.gate import topics_enabled
+        from tracer.services.why import topic_mix
+
+        if not topics_enabled(request):
+            return self._gm.not_found("Topic not found")
+        metric = topic_series.resolve(project, asked)
+        if metric is None:
+            return self._gm.not_found("Topic or measure not found")
+        try:
+            found = topic_mix.split(
+                project,
+                metric,
+                (before["start"], before["end"]),
+                (after["start"], after["end"]),
+            )
+        except decompose.TooManySegments as exc:
+            return self._gm.bad_request(str(exc))
+        split = found["split"] or {
+            **decompose._empty(),
+            "unit": topic_series.unit_of(metric),
+        }
+        return self._gm.success_response(
+            {**split, "factors": None, "traces": None, "mix": found["mix"]}
+        )
 
 
 class WhyBehaviourCandidateSerializer(serializers.Serializer):
@@ -1377,6 +1447,15 @@ class WhyExplanationMetricSerializer(WhyMetricSerializer):
             if any(key in data for key in ("topic_id", "run_id", "lens")):
                 raise serializers.ValidationError("Choose a topic measure first.")
             return super().validate(data)
+        # A lens with no topic asks about every topic of it (All topics).
+        every = not data.get("topic_id") and not data.get("run_id")
+        if every and data.get("lens") and data.get("id"):
+            if any(key in data for key in ASK_FIELDS):
+                raise serializers.ValidationError(
+                    "A topic cannot use Ask answer fields."
+                )
+            data.pop("topic_id", None)
+            return data
         if not data.get("topic_id") or not data.get("id"):
             raise serializers.ValidationError("A topic and measure are required.")
         if any(key in data for key in ASK_FIELDS):
@@ -2072,6 +2151,17 @@ def _marker(marker: ChangeMarker) -> dict:
     }
 
 
+def _recheck_saved(project, at) -> None:
+    """Reads the recorded lanes of the project's saved explanations whose
+    window holds ``at`` again, so they show a change recorded or removed
+    there (``explanations.recheck_recorded``). A read that fails never fails
+    the request: the change is recorded either way."""
+    try:
+        explanations.recheck_recorded(project, at)
+    except Exception:  # noqa: BLE001 - the marker stands without the recheck
+        logger.exception("why_marker_recheck_failed", project_id=str(project.id))
+
+
 # Not read-only: recording a release writes, so Viewers get the workspace
 # write check's 403 on POST.
 class WhyMarkersView(InsightsLicenseRequired, APIView):
@@ -2131,6 +2221,7 @@ class WhyMarkersView(InsightsLicenseRequired, APIView):
             if found is None:
                 raise
             return self._gm.success_response(_marker(found))
+        _recheck_saved(project, marker.at)
         return self._gm.create_response(_marker(marker))
 
     @why_gated
@@ -2182,9 +2273,12 @@ class WhyMarkerDetailView(InsightsLicenseRequired, APIView):
         marker = ChangeMarker.no_workspace_objects.filter(
             id=marker_id, project__in=project_queryset_for_request(request)
         ).first()
-        if marker is None or _project(request, marker.project_id) is None:
+        project = None if marker is None else _project(request, marker.project_id)
+        if marker is None or project is None:
             return self._gm.not_found("Marker not found")
         marker.delete()
+        if marker.kind != EXPECTED:
+            _recheck_saved(project, marker.at)
         return self._gm.success_response({"id": marker.id})
 
 

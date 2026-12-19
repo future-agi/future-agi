@@ -184,7 +184,8 @@ def _scoped(asked: dict) -> bool:
         return False
     nested = scope.get("topic")
     topic = nested if isinstance(nested, dict) else scope
-    return bool(topic.get("topic_id"))
+    # Every topic of a lens (All topics) reads Topics' sessions, not spans.
+    return bool(topic.get("topic_id") or topic.get("lens"))
 
 
 def _explanation(request, explanation_id):

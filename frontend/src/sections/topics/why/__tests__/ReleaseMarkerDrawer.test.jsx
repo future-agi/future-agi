@@ -293,21 +293,21 @@ describe("The release marker drawer", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Added v1.4.2.",
     );
-    // A toast says where it shows and when it is checked.
+    // A toast says where it shows and that saved explanations re-check it.
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      'Marker "v1.4.2" added to the Agent versions lane. Charts show it now, and explanations started from now on check it.',
+      'Marker "v1.4.2" added to the Agent versions lane. Explanations re-check it within a minute.',
       { variant: "success" },
     );
   });
 
   it("names the lane of each kind of change in its toast", () => {
     expect(addedMessage("Shipping FAQ", "kb")).toBe(
-      'Marker "Shipping FAQ" added to the Knowledge base lane. Charts show it now, and explanations started from now on check it.',
+      'Marker "Shipping FAQ" added to the Knowledge base lane. Explanations re-check it within a minute.',
     );
     expect(addedMessage("v9", "config")).toContain("Agent versions lane");
     // Another kind of change has no lane of its own.
     expect(addedMessage("Outage", "other")).toBe(
-      'Marker "Outage" added. Charts show it now, and explanations started from now on check it.',
+      'Marker "Outage" added. Explanations re-check it within a minute.',
     );
   });
 

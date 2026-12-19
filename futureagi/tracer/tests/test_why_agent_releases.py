@@ -80,6 +80,8 @@ def test_a_marker_of_the_same_name_close_by_is_that_release(observe_project):
     assert found[0]["ref"] == str(recorded.id)
     assert found[0]["origin"] == agent.FROM_MARKERS
     assert [point["share"] for point in found[0]["ramp"]] == [0.25, 0.75]
+    # The name the spans give it, which a comparison splits traces by.
+    assert found[0][agent.SPAN_NAME] == "1.9"
 
 
 @pytest.mark.django_db

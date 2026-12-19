@@ -29,7 +29,12 @@ from typing import TypedDict
 
 from model_hub.models.run_prompt import PromptVersion
 from tracer.services.clickhouse.v2.query_builders import why_compare
-from tracer.services.clickhouse.v2.query_builders.why_compare import DAY, MODEL, PROMPT
+from tracer.services.clickhouse.v2.query_builders.why_compare import (
+    DAY,
+    MODEL,
+    PROMPT,
+    RELEASE,
+)
 from tracer.services.why import events, series
 from tracer.services.why.collectors.prompt import _template_scope
 from tracer.services.why.lanes import utc
@@ -107,8 +112,10 @@ class SessionsOnly(Exception):
 
 
 def other_lane(kind) -> str:
-    """The lane a candidate of ``kind`` is not on."""
-    return MODEL if kind == PROMPT else PROMPT
+    """The lane a candidate of ``kind`` is balanced on: the model for a
+    prompt version or a release (a release can ship a prompt version, so
+    balancing on that would hide the release), else the prompt version."""
+    return MODEL if kind in (PROMPT, RELEASE) else PROMPT
 
 
 def default_balance(kind) -> list[str]:

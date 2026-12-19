@@ -116,7 +116,9 @@ def test_prompt_events_come_from_prompts_and_the_span_attribute(
     by_ref = {event["ref"]: event for event in found}
     moved = by_ref[str(v2.id)]
     assert moved["at"] == H1.replace(tzinfo=UTC)
-    assert moved["label"] == "Support v2" and moved["origin"] == "from Prompts"
+    # Named as the page names a version; the template's name stays with it.
+    assert moved["label"] == "Prompt v2" and moved["origin"] == "from Prompts"
+    assert moved["prompt_label"] == "Support v2"
     assert [point["share"] for point in moved["ramp"]] == [0.5, 0.5714]
     fallback = next(event for event in found if event["ref"] == "")
     assert fallback["label"] == "Billing@eu 3"
@@ -189,6 +191,27 @@ def test_a_version_diff_lists_only_changed_lines_and_stays_short():
     [wide] = prompt.version_diff(snapshot("a"), snapshot("x" * 5000))[1:]
     assert len(wide["text"]) == prompt.LINE_CHARS
     assert wide["text"].endswith("…")
+
+
+@pytest.mark.django_db
+def test_versions_of_two_templates_that_would_read_alike_keep_their_names(
+    observe_project, user, workspace
+):
+    versions = {}
+    for name in ("Support", "Billing"):
+        template = PromptTemplate.objects.create(
+            name=name,
+            organization=observe_project.organization,
+            workspace=workspace,
+            created_by=user,
+        )
+        versions[name] = PromptVersion.objects.create(
+            original_template=template, template_version="v2"
+        )
+    rows = [prow(H0, 4, str(versions["Support"].id))]
+    rows.append(prow(H0, 4, str(versions["Billing"].id)))
+    _, found = prompt.collect(observe_project, *window(), prompt_reads(rows))
+    assert sorted(event["label"] for event in found) == ["Billing v2", "Support v2"]
 
 
 @pytest.mark.django_db
@@ -430,6 +453,88 @@ def test_a_new_model_is_an_event_with_its_hourly_share():
     ]
 
 
+def srow(hour, n, stt="", tts=""):
+    """A row of the voice calls' speech-model read."""
+    return {
+        "hour": hour,
+        "stt": stt,
+        "stt_provider": "deepgram" if stt else "",
+        "tts": tts,
+        "tts_provider": "",
+        "n": n,
+    }
+
+
+def speech_reads(llm, speech):
+    """Answers the LLM models' read with ``llm``, the speech read with
+    ``speech``."""
+
+    def run(query, _params):
+        return speech if "gen_ai" in str(_params.get("stt_model", "")) else llm
+
+    return run
+
+
+def test_a_new_speech_to_text_model_is_a_model_event():
+    llm = [mrow(H0, "gpt-4o", "openai", 10), mrow(H1, "gpt-4o", "openai", 10)]
+    speech = [
+        srow(EARLIER, 10, stt="nova-3", tts="aura-2"),
+        srow(H0, 10, stt="nova-3", tts="aura-2"),
+        srow(H1, 6, stt="nova-3", tts="aura-2"),
+        srow(H1, 4, stt="nova-3-medical", tts="aura-2"),
+    ]
+    origin, found = model.collect(Project(), *window(), speech_reads(llm, speech))
+    # The LLM spans name the lane's origin; the speech model keeps its own.
+    assert origin == model.FROM_SPANS
+    assert [(e["label"], e["ramp"][0]["share"], e["origin"]) for e in found] == [
+        ("nova-3-medical", 0.4, model.FROM_STT)
+    ]
+    event = found[0]
+    assert event["ref"] == "deepgram/nova-3-medical"
+    assert event["diff"]["part"] == model.STT
+    assert model.is_speech(event)
+    # A speech model is no trace's LLM model: it is never compared.
+    from tracer.services.why import explanations
+
+    assert not explanations._comparable(event)
+    assert not explanations._named_version(event)
+
+
+def test_voice_calls_alone_connect_the_model_lane():
+    speech = [srow(EARLIER, 5, tts="aura-2"), srow(H1, 5, tts="aura-2")]
+    origin, found = model.collect(Project(), *window(), speech_reads([], speech))
+    assert (origin, found) == (model.FROM_TTS, [])
+
+
+def test_a_speech_read_over_budget_leaves_the_llm_models():
+    rows = [mrow(H0, "gpt-4o", "openai", 10), mrow(H1, "claude-x", "anthropic", 4)]
+
+    def run(query, params):
+        if "stt_model" in params:
+            raise ReadDeadlineExceeded("speech read")
+        return rows
+
+    origin, found = model.collect(Project(), *window(), run)
+    assert origin == model.FROM_SPANS
+    assert [e["label"] for e in found] == ["anthropic/claude-x"]
+
+
+def test_the_speech_read_is_bounded_and_binds_its_attribute_names():
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    query, params = sql.speech_ramp_query("p1", start, start + timedelta(days=7))
+    for bound in (
+        "project_id = %(project_id)s",
+        "< %(end)s",
+        "has(attrs_string.keys, %(stt_model)s)",
+        "max_bytes_to_read = %(read_bytes)s",
+        "result_overflow_mode = 'throw'",
+    ):
+        assert bound in query
+    assert params["stt_model"] == "gen_ai.voice.stt.model"
+    assert params["tts_model"] == "gen_ai.voice.tts.model"
+    assert "gen_ai.voice" not in query
+
+
 def test_a_model_that_ran_in_the_lookback_is_not_new():
     reads = []
 
@@ -449,7 +554,8 @@ def test_a_model_that_ran_in_the_lookback_is_not_new():
         mrow(H1, "claude-x", "anthropic", 1),
     ]
     assert model.collect(Project(), *window(), run(seen_before))[1] == []
-    assert reads == [H0 - lanes.LOOKBACK]
+    # The LLM models' ramp and the voice calls' speech models' ramp.
+    assert reads == [H0 - lanes.LOOKBACK] * 2
     # With earlier spans that never named it, a model new in the window's
     # first hour is a change.
     new_at_start = [

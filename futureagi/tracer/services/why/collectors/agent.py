@@ -26,6 +26,9 @@ logger = structlog.get_logger(__name__)
 
 FROM_MARKERS = "from release markers"
 FROM_SPANS = "from span attribute service.version"
+# A marked release the spans showed rolling out keeps their name for it
+# here, which is what a comparison splits traces by.
+SPAN_NAME = "span_release"
 # A marker and a spans' release of the same name this close are one release.
 SAME_RELEASE = timedelta(hours=2)
 
@@ -137,8 +140,10 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
             None,
         )
         if same is not None:
-            # The marker's release, rolled out as the spans show it.
+            # The marker's release, rolled out as the spans show it, under
+            # the name the spans give it (the match ignores case and spaces).
             same["ramp"] = ramp
+            same[SPAN_NAME] = name
             continue
         events.append(
             lanes.event("agent", f"version:{name}", first, name, FROM_SPANS, name, ramp)

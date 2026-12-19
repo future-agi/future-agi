@@ -211,6 +211,9 @@ def cause_word(result: dict) -> str | None:
         return OVERLAP_WORD
     if kind == explain.EVAL_CHANGED:
         return _clip(headline) or None
+    if kind == explain.MIX:
+        # A new kind of request carried most of a number over every topic.
+        return NEW_REQUEST
     if family == explain.USERS:
         return NEW_REQUEST if NEW_REQUEST.lower() in headline.lower() else USERS_WORD
     if kind in (explain.CAUSE, explain.PARTIAL):
