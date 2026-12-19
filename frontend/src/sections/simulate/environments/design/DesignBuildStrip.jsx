@@ -125,7 +125,7 @@ export default function DesignBuildStrip({
             )}
             <UiOnlyFlag feature="designBuild" />
             {working && onCancel && (
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() => setConfirm(true)}

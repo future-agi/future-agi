@@ -158,6 +158,54 @@ def test_names_to_remove_belong_to_a_values_change_only(auth_client, agent, prod
     assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
+@pytest.mark.parametrize(
+    "body, field",
+    [
+        (
+            {"kind": "credentials", "secret_values": {"DB_URL": "pg://x"}},
+            "from_version_id",
+        ),
+        ({"kind": "sync"}, "source_version_id"),
+    ],
+)
+def test_a_change_from_a_named_version_takes_only_a_values_changes_fields(
+    auth_client, agent, production, body, field
+):
+    named = str(production.id)
+    extra = {"from_version_id": named} if field == "from_version_id" else {}
+
+    response = _change(auth_client, agent, source_version_id=named, **body, **extra)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert field in response.json()["details"]
+    assert AgentVersion.objects.filter(agent_definition=agent).count() == 1
+
+
+def test_a_change_from_another_agents_version_is_not_found(
+    auth_client, organization, workspace, agent, production
+):
+    other = AgentDefinition.objects.create(
+        agent_name="billing",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=organization,
+        workspace=workspace,
+    )
+    theirs = _connect(other)
+
+    response = _change(
+        auth_client,
+        agent,
+        kind="credentials",
+        source_version_id=str(theirs.id),
+        secret_values={"DB_URL": "pg://x"},
+    )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+    assert response.json()["code"] == "version_not_found"
+    assert AgentVersion.objects.filter(agent_definition=agent).count() == 1
+
+
 def _retargeted(version, connector, kind=None):
     runtime = HarnessAgentVersionRuntime.objects.get(agent_version=version)
     runtime.agent_payload = {**(runtime.agent_payload or {}), "connector": connector}

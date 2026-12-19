@@ -95,6 +95,10 @@ flows/gateway/key-guardrail-policy.spec.ts	factory gateway=request	1	gateway →
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.get '/-/orgs/configs'	2	reviewed first-hop expression
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/chat/completions'	2	reviewed first-hop expression
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/responses'	1	reviewed first-hop expression
+flows/gateway/notification-channel-edit-and-test.spec.ts	factory accounts=request	1	ApiClient
+flows/gateway/notification-channel-edit-and-test.spec.ts	factory context=browser	1	browser; not an API context
+flows/gateway/notification-channel-edit-and-test.spec.ts	factory gateway=request	1	gateway admin config read
+flows/gateway/notification-channel-edit-and-test.spec.ts	send gateway.get '/-/orgs/configs'	1	reviewed first-hop expression
 flows/gateway/org-fail-open.spec.ts	factory accounts=request	1	ApiClient
 flows/gateway/org-fail-open.spec.ts	factory context=browser	1	browser; not an API context
 flows/gateway/org-fail-open.spec.ts	factory gateway=request	1	gateway → mock-LLM
@@ -177,6 +181,9 @@ flows/settings/audit-logs-list.spec.ts	factory req=pwRequest	1	ApiClient
 flows/settings/api-key-expiry.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/settings/api-key-expiry.spec.ts	send request.get `${E2E.apiUrl}${HEALTH}`	3	reviewed first-hop expression
 flows/settings/api-key-expiry.spec.ts	send request.post `${E2E.collectorUrl}/v1/traces`	1	reviewed first-hop expression
+flows/settings/api-key-scope.spec.ts	binding actor,probe,request	1	backendRequestContext
+flows/settings/api-key-scope.spec.ts	send request.get `${E2E.apiUrl}${OBSERVE_READ_PROJECTS}`	1	reviewed first-hop expression
+flows/settings/api-key-scope.spec.ts	send request.post `${E2E.apiUrl}${CREATE_KEY}`	1	reviewed first-hop expression
 flows/settings/client-libraries.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/settings/client-libraries.spec.ts	send request.get `${E2E.apiUrl}${USER_INFO}`	1	reviewed first-hop expression
 flows/settings/early-access-request.spec.ts	binding actor,probe,request	1	backendRequestContext

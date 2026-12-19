@@ -13,6 +13,7 @@ import Radio from "@mui/material/Radio";
 import RadioGroup from "@mui/material/RadioGroup";
 import Select from "@mui/material/Select";
 import Tab from "@mui/material/Tab";
+import TextField from "@mui/material/TextField";
 import { CustomTabs } from "src/components/tabs/tabs";
 import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
@@ -25,7 +26,9 @@ import { isPlaceholderGatewayUrl } from "../../mcp/connect/clientInstalls";
 import {
   buildMcpEndpointUrl,
   buildUniversalClientSnippet,
+  omegaOAuthEndpoints,
   resolveEffectiveMcpEndpoint,
+  validOmegaClientId,
 } from "./universalMcpExposure";
 
 const CLIENT_TABS = [
@@ -51,6 +54,8 @@ export default function UniversalMcpModal({
   mcpConfigLoading = false,
   mcpConfigError = false,
   clientOAuthEnabled = undefined,
+  oauthMetadata = null,
+  oauthMetadataLoading = false,
   gatewayKeys = [],
   connectedApps = [],
   virtualServersEnabled = true,
@@ -65,6 +70,7 @@ export default function UniversalMcpModal({
   const [selectedKeyId, setSelectedKeyId] = useState("");
   const [selectedVirtualSlug, setSelectedVirtualSlug] = useState("");
   const [copiedKey, setCopiedKey] = useState(null);
+  const [omegaClientId, setOmegaClientId] = useState("");
 
   const hasExposureProps =
     mcpConfig !== undefined || mcpConfigLoading || mcpConfigError;
@@ -174,9 +180,27 @@ export default function UniversalMcpModal({
         clientId: clientTab,
         mcpUrl,
         authMode: effectiveAuthMode,
+        oauth: {
+          metadata: oauthMetadata,
+          clientId: omegaClientId,
+          loading: oauthMetadataLoading,
+        },
       }),
-    [clientTab, mcpUrl, effectiveAuthMode],
+    [
+      clientTab,
+      mcpUrl,
+      effectiveAuthMode,
+      oauthMetadata,
+      omegaClientId,
+      oauthMetadataLoading,
+    ],
   );
+  const showOmegaClientId =
+    clientTab === "omega-cli" &&
+    effectiveAuthMode === "oauth" &&
+    Boolean(omegaOAuthEndpoints({ metadata: oauthMetadata }));
+  const omegaClientIdInvalid =
+    omegaClientId.trim() !== "" && !validOmegaClientId(omegaClientId);
 
   const copyText = async (key, text) => {
     try {
@@ -727,6 +751,24 @@ export default function UniversalMcpModal({
             </Button>
           </Box>
 
+          {showOmegaClientId && (
+            <Box sx={{ px: 1.75, pt: 1.5 }}>
+              <TextField
+                size="small"
+                fullWidth
+                label="OAuth client ID"
+                value={omegaClientId}
+                onChange={(event) => setOmegaClientId(event.target.value)}
+                error={omegaClientIdInvalid}
+                helperText={
+                  omegaClientIdInvalid
+                    ? "Client IDs cannot contain spaces, quotes, !, $, ` or \\."
+                    : "The client ID registered with this gateway's OAuth server for Omega CLI."
+                }
+                inputProps={{ "data-testid": "universal-mcp-omega-client-id" }}
+              />
+            </Box>
+          )}
           <Box
             component="pre"
             data-testid="universal-mcp-snippet"
@@ -770,6 +812,12 @@ UniversalMcpModal.propTypes = {
   mcpConfigLoading: PropTypes.bool,
   mcpConfigError: PropTypes.bool,
   clientOAuthEnabled: PropTypes.bool,
+  oauthMetadata: PropTypes.shape({
+    authorization_endpoint: PropTypes.string,
+    token_endpoint: PropTypes.string,
+    registration_endpoint: PropTypes.string,
+  }),
+  oauthMetadataLoading: PropTypes.bool,
   gatewayKeys: PropTypes.arrayOf(PropTypes.object),
   connectedApps: PropTypes.arrayOf(PropTypes.object),
   virtualServersEnabled: PropTypes.bool,

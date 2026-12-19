@@ -163,6 +163,36 @@ describe("typed capture companion reaches actual list cells", () => {
     }
   });
 
+  it.each([
+    ["cost_status", { cost_status: "unknown", price_known: false }],
+    ["price_known", { price_known: false }],
+  ])(
+    "dispatches a reported unknown price through the actual grid selector (%s)",
+    (_, signal) => {
+      const colDef = getTraceListColumnDefs({
+        id: "cost",
+        name: "Total Cost",
+        isVisible: true,
+      });
+      const data = parseTraceObserveListResponse(
+        body([
+          {
+            project_id: "project",
+            trace_id: "unpriced",
+            cost: null,
+            ...signal,
+          },
+        ]),
+      ).table.map(boundObserveListRow)[0];
+      const params = { colDef, value: null, data };
+      const selected = colDef.cellRendererSelector(params);
+      expect(selected?.component).toBe(CustomTraceRenderer);
+      const Renderer = selected.component;
+      const { container } = render(<Renderer {...params} />);
+      expect(container.textContent).toBe("Unknown");
+    },
+  );
+
   it("explains the literal observed count, not an inferred complete turn", async () => {
     render(<CostCell value={0} data={traceRow(0, 0, 0)} />);
     fireEvent.mouseOver(screen.getByText("$0.00*"));

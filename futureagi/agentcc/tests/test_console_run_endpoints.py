@@ -15,7 +15,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from agentcc.services import console_run_auth, console_run_signer
 from agentcc.services.console_run_signer_keys import add_key, revoke_key
 from agentcc.views.console_run import ConsoleRunAuthorizationsView, ConsoleRunSignView
@@ -230,6 +230,9 @@ def org_user_workspace():
     OrganizationMembership.no_workspace_objects.create(
         user=user, organization=org, is_active=True, deleted=False
     )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user, workspace=workspace, is_active=True, deleted=False
+    )
     return org, user, workspace
 
 
@@ -362,10 +365,19 @@ def test_authorizations_fails_closed_when_unconfigured_or_grants_unavailable(
     assert resp.data["code"] == "console_run_not_configured"
 
     _register_signer()
-    with patch.object(
-        console_run_auth,
-        "list_console_models",
-        return_value={"models": [{"model": "gpt-4o-mini"}]},
+    with (
+        patch.object(
+            console_run_auth,
+            "list_console_models",
+            return_value={"models": [{"model": "gpt-4o-mini"}]},
+        ),
+        patch.object(
+            console_run_auth,
+            "issue_person_grant",
+            side_effect=console_run_auth.DelegationUnavailable(
+                "Service grants unavailable"
+            ),
+        ),
     ):
         resp = _post_authorizations(
             {"models": ["gpt-4o-mini"]}, user=user, org=org, workspace=workspace
@@ -525,6 +537,9 @@ def test_sign_refuses_missing_assertion_and_fails_closed_without_registry():
         HTTP_X_OMEGA_EE_ASSERTION=assertion,
     )
     with (
+        patch.object(
+            console_run_signer, "ServiceGrant", type("_NoReg", (), {"objects": None})
+        ),
         patch.object(console_run_signer, "DurableNonceStore", return_value=nonce_store),
         patch.object(console_run_signer.time, "time", return_value=NOW + 5),
     ):

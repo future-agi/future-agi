@@ -508,7 +508,7 @@ export default function BuildEnvironmentDrawer({
           )}
         </Box>
         {isTop && item && hasChanges(item.id) && (
-          <Button
+          <Button variant="outlined"
             size="small"
             color="inherit"
             disabled={busy}

@@ -89,7 +89,7 @@ export function InlineResolve({ toolName, onPick }) {
         </Button>
         <Button
           size="small"
-          variant="text"
+          variant="outlined"
           color="inherit"
         >
           {MAP_COPY.resolve.secondary}

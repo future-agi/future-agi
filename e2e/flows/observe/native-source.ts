@@ -63,7 +63,11 @@ export interface CaptureCoverage {
 }
 export interface TracePage {
   result: {
-    table: { trace_id: string; total_tokens: number; cost: number | null }[];
+    table: {
+      trace_id: string; total_tokens: number; cost: number | null;
+      // Price availability, apart from the amount.
+      cost_status?: 'known' | 'unknown'; price_known?: boolean;
+    }[];
     trace_capture_coverage?: Record<string, Record<string, CaptureCoverage>>;
     metadata: { total_rows: number; total_rows_is_lower_bound?: boolean };
   };

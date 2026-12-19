@@ -952,7 +952,7 @@ describe("RunsSummary compare", () => {
     closeFilterPanel();
 
     expect(
-      await screen.findByText("No runs match these filters."),
+      await screen.findByText("No runs match these filters"),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     await waitFor(() => {
@@ -1085,7 +1085,7 @@ describe("RunsSummary compare", () => {
     });
     expect(screen.getByText(/^Run 12/)).toBeInTheDocument();
     expect(screen.getByText(/^Run 3/)).toBeInTheDocument();
-    expect(screen.queryByText("No runs match these filters.")).toBeNull();
+    expect(screen.queryByText("No runs match these filters")).toBeNull();
   });
 
   it("shows an inline retry error in the Filter popover when the filter index fails", async () => {

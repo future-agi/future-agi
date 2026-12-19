@@ -1,8 +1,10 @@
 """Read-only path aggregates from persisted attempts and authorized span trees."""
 
+import hashlib
 from collections import Counter
 from math import floor, isfinite
 from time import monotonic
+from typing import NoReturn
 
 from model_hub.models.experiments import ExperimentRunItem
 from model_hub.services.experiment_run_traces import _attributes, store_trace_id
@@ -16,10 +18,133 @@ from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailReadUnav
 MAX_SPANS = 100000
 READ_SECONDS = 15
 START, END = "__start__", "__end__"
+RECORDED_TRACE_METADATA_KEY = "recorded_trace"
+DEFAULT_RECORDED_SPAN_NAME = "native.prompt.trial"
 
 
-def _unavailable():
+def _unavailable() -> NoReturn:
     raise TraceDetailReadUnavailable("run_paths_incomplete")
+
+
+def _is_otel_enabled() -> bool:
+    """Return whether OpenTelemetry tracing is currently enabled.
+
+    Respects an explicit Django ``settings.OTEL_ENABLED`` setting/override
+    first, then falls back to ``tfc.telemetry.config.OTEL_ENABLED``.
+    """
+    from django.conf import settings
+
+    sentinel = object()
+    configured = getattr(settings, "OTEL_ENABLED", sentinel)
+    if configured is not sentinel:
+        return bool(configured)
+    try:
+        from tfc.telemetry import config as telemetry_config
+
+        return bool(getattr(telemetry_config, "OTEL_ENABLED", False))
+    except ImportError:
+        return False
+
+
+def _recorded_trace_for_item(item, *, run_id: str, trace_id: str):
+    meta = item.metadata if isinstance(item.metadata, dict) else {}
+    recorded = meta.get(RECORDED_TRACE_METADATA_KEY)
+    if not isinstance(recorded, dict):
+        return None
+    recorded_run_id = recorded.get("run_id")
+    if recorded_run_id is not None and str(recorded_run_id) != run_id:
+        return None
+    recorded_tid = recorded.get("trace_id")
+    if recorded_tid is not None and store_trace_id(str(recorded_tid)) != trace_id:
+        return None
+    recorded_example_id = recorded.get("example_id")
+    if recorded_example_id is not None and str(recorded_example_id) != str(
+        item.example_id
+    ):
+        return None
+    recorded_trial = recorded.get("trial_number")
+    if (
+        recorded_trial is not None
+        and recorded_trial != item.trial_number
+        and str(recorded_trial) != str(item.trial_number)
+    ):
+        return None
+    return recorded
+
+
+def _recorded_trace_spans(item):
+    """Build span-store-compatible span dicts from ``metadata['recorded_trace']``."""
+    if not item.trace_id:
+        return None
+    canonical_tid = store_trace_id(item.trace_id)
+    recorded = _recorded_trace_for_item(
+        item, run_id=str(item.run_id), trace_id=canonical_tid
+    )
+    if recorded is None:
+        return None
+
+    recorded_spans = recorded.get("spans")
+    if isinstance(recorded_spans, list) and recorded_spans:
+        normalized = []
+        for raw_span in recorded_spans:
+            if not isinstance(raw_span, dict) or not raw_span.get("id"):
+                return None
+            span = dict(raw_span)
+            raw_obs = span.get("observation_type")
+            if isinstance(raw_obs, str) and raw_obs.strip():
+                span["observation_type"] = raw_obs.strip().lower()
+            normalized.append(span)
+        return normalized
+
+    raw_sid = recorded.get("root_span_id") or item.root_span_id
+    if raw_sid:
+        root_span_id = str(raw_sid).strip()
+    else:
+        seed = f"{item.run_id}:{item.example_id}:{int(item.trial_number)}"
+        root_span_id = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
+
+    root_span_name = str(recorded.get("root_span_name") or DEFAULT_RECORDED_SPAN_NAME)
+    start_time = recorded.get("start_time")
+    if start_time is None:
+        start_time = getattr(item, "created_at", None)
+    start_iso = (
+        start_time.isoformat()
+        if hasattr(start_time, "isoformat")
+        else (str(start_time) if start_time is not None else "")
+    )
+    raw_obs_type = recorded.get("observation_type")
+    obs_type = (
+        str(raw_obs_type).strip().lower()
+        if isinstance(raw_obs_type, str) and raw_obs_type.strip()
+        else "llm"
+    )
+    latency_ms = (
+        recorded.get("latency_ms")
+        if recorded.get("latency_ms") is not None
+        else item.latency_ms
+    )
+    total_tokens = recorded.get("total_tokens")
+    if total_tokens is None and isinstance(item.token_usage, dict):
+        total_tokens = item.token_usage.get("total_tokens")
+    cost = recorded.get("cost") if recorded.get("cost") is not None else item.cost
+    raw_attrs = recorded.get("attributes")
+    span_attrs = dict(raw_attrs) if isinstance(raw_attrs, dict) else {}
+    span_attrs.setdefault("fi.experiment.run_id", str(item.run_id))
+    span_attrs.setdefault("fi.experiment.example_id", str(item.example_id))
+    span_attrs.setdefault("fi.experiment.trial", item.trial_number)
+    return [
+        {
+            "id": root_span_id,
+            "parent_span_id": None,
+            "name": root_span_name,
+            "observation_type": obs_type,
+            "start_time": start_iso,
+            "latency_ms": latency_ms,
+            "total_tokens": total_tokens,
+            "cost": cost,
+            "span_attributes": span_attrs,
+        }
+    ]
 
 
 def _number(value):
@@ -90,7 +215,7 @@ def _trace_steps(item, spans):
     )
     if root is None:
         _unavailable()
-    attrs = _attributes(root)  # type: ignore[arg-type]
+    attrs = _attributes(root)
     if str(attrs.get("fi.experiment.run_id")) != str(item.run_id):
         _unavailable()
     for key, wanted in (
@@ -100,7 +225,7 @@ def _trace_steps(item, spans):
         value = attrs.get(key)
         if value is not None and value != wanted and str(value) != str(wanted):
             _unavailable()
-    root_id = str(root["id"])  # type: ignore[index]
+    root_id = str(root["id"])
 
     def belongs(span):
         seen = set()
@@ -142,7 +267,7 @@ def _trace_steps(item, spans):
             }
         )
     top = [s["id"] for s in tree if s["parent"] == root_id]
-    if not top and root.get("name") != "experiment.trial":  # type: ignore[union-attr]
+    if not top and root.get("name") != "experiment.trial":
         top = [root_id]
     return tree, top
 
@@ -351,16 +476,23 @@ def run_paths(run, *, project_ids, deadline=None):
             "root_span_id",
             "error",
             "score_refs",
+            "latency_ms",
+            "token_usage",
+            "cost",
+            "metadata",
+            "created_at",
         )
         .order_by("example_id", "trial_number", "id"),
-        ("error", "score_refs"),
+        ("error", "score_refs", "metadata", "token_usage"),
     )
     try:
         bindings = _bindings(run)
     except RunWriteError as exc:
         raise ResultsReadError("Stored evaluator bindings are malformed") from exc
+    otel_enabled = _is_otel_enabled()
     attempts, scored, total_spans = [], 0, 0
     read = None
+    reader_unavailable = False
     for item in items:
         if monotonic() >= deadline:
             _unavailable()
@@ -370,9 +502,31 @@ def run_paths(run, *, project_ids, deadline=None):
         scored += 1
         if not item.trace_id:
             continue
-        if read is None:
-            read = _reader(project_ids, deadline)
-        spans = read(store_trace_id(item.trace_id))
+        recorded_spans = _recorded_trace_spans(item)
+        spans = None
+        if not otel_enabled and recorded_spans is not None:
+            spans = recorded_spans
+        else:
+            if not reader_unavailable and read is None:
+                try:
+                    read = _reader(project_ids, deadline)
+                except TraceDetailReadUnavailable:
+                    if recorded_spans is not None:
+                        reader_unavailable = True
+                    else:
+                        raise
+            if read is not None:
+                try:
+                    spans = read(store_trace_id(item.trace_id))
+                except TraceDetailReadUnavailable:
+                    if recorded_spans is not None:
+                        spans = recorded_spans
+                    else:
+                        raise
+            elif recorded_spans is not None:
+                spans = recorded_spans
+            else:
+                _unavailable()
         total_spans += len(spans)
         if total_spans > MAX_SPANS:
             _unavailable()

@@ -15,6 +15,7 @@ import {
 } from "@mui/material";
 import LoadingButton from "@mui/lab/LoadingButton";
 import ContentSkeleton from "src/components/content-skeleton";
+import Iconify from "src/components/iconify";
 import ErrorState from "src/components/error-state";
 import Section from "src/components/section";
 import StatusBadge from "src/components/status-badge";
@@ -490,7 +491,7 @@ export default function DraftDetail({
           </Typography>
         </Box>
         {removable && !rejecting ? (
-          <Button
+          <Button variant="outlined"
             size="small"
             sx={{ color: "text.secondary" }}
             onClick={() => setRejecting(true)}
@@ -553,19 +554,21 @@ export default function DraftDetail({
           sx={{ mt: 1.5 }}
           action={
             !TRANSIENT_BLOCK_CODES.has(row.reason_code) ? (
-              <Button
-                size="small"
+              <Link
                 color="inherit"
-                component="a"
                 href={paths.dashboard.simulate.environments.workspaceTab(
                   envId,
                   "world",
                 )}
                 target="_blank"
                 rel="noopener noreferrer"
+                underline="always"
+                typography="s2"
+                sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
               >
                 {REVIEW_COPY.updateEnvironment}
-              </Button>
+                <Iconify icon="solar:arrow-right-up-linear" width={14} />
+              </Link>
             ) : undefined
           }
         >

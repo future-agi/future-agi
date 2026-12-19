@@ -315,10 +315,10 @@ _HARNESS_PUBLIC_CODES = frozenset(
     "dependency_exited dependency_install_failed design_unfinished "
     "design_waiting egress_blocked entrypoint_ambiguous env_var_missing "
     "internal_error language_unsupported lockfile_out_of_sync "
-    "python_extra_missing python_version_unsupported question_unanswered "
-    "secret_in_repo source_folder_unusable source_schema_unsupported "
-    "source_unreachable surface_mismatch tool_not_bound "
-    "voice_transport_unsupported".split()
+    "provider_endpoint_invalid python_extra_missing python_version_unsupported "
+    "question_unanswered secret_in_repo source_folder_unusable "
+    "source_schema_unsupported source_unreachable surface_mismatch "
+    "tool_not_bound voice_transport_unsupported".split()
 )
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _INCIDENT_REF = re.compile(r"HX-[0-9A-HJKMNP-TV-Z]{8}")

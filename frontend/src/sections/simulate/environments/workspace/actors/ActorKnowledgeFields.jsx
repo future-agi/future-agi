@@ -72,6 +72,7 @@ KnowChip.propTypes = {
 function AddButton({ icon = "solar:add-circle-linear", children, ...rest }) {
   return (
     <Button
+      variant="outlined"
       size="small"
       startIcon={<Iconify icon={icon} width={14} />}
       sx={{ color: "text.secondary" }}
@@ -253,7 +254,7 @@ export default function ActorKnowledgeFields({
       </Stack>
       <Stack
         direction="row"
-        sx={{ flexWrap: "wrap", gap: 0.25, mt: 0.75, ml: -1 }}
+        sx={{ flexWrap: "wrap", gap: 1, mt: 0.75 }}
       >
         <AddButton onClick={() => setFactDraft("")}>{F.addFact}</AddButton>
         <AddButton

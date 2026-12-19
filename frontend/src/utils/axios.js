@@ -2925,11 +2925,20 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/set-budget/", { id: id }),
     removeBudget: (id) =>
       apiPath("/agentcc/gateways/{id}/remove-budget/", { id: id }),
+    updateAlertChannel: (id) =>
+      apiPath("/agentcc/gateways/{id}/update-alert-channel/", { id: id }),
+    testAlertChannel: (id) =>
+      apiPath("/agentcc/gateways/{id}/test-alert-channel/", { id: id }),
     mcpStatus: (id) =>
       apiPath("/agentcc/gateways/{id}/mcp-status/", { id: id }),
     mcpTools: (id) => apiPath("/agentcc/gateways/{id}/mcp-tools/", { id: id }),
     mcpServedTools: (id) =>
       uncontractedApiPath("/agentcc/gateways/{id}/mcp-served-tools/", { id }),
+    // Public RFC 8414 metadata of the MCP client OAuth server; the Universal
+    // MCP dialog reads its authorize and token URLs for the Omega CLI command.
+    mcpOAuthServerMetadata: uncontractedApiPath(
+      "/agentcc/mcp-oauth/.well-known/openid-configuration",
+    ),
     updateMcpServer: (id) =>
       apiPath("/agentcc/gateways/{id}/update-mcp-server/", { id: id }),
     removeMcpServer: (id) =>

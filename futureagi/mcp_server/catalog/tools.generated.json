@@ -9601,6 +9601,11 @@
               "move"
             ]
           },
+          "source_version_id": {
+            "title": "Source version id",
+            "type": "string",
+            "format": "uuid"
+          },
           "archive_artifact_id": {
             "title": "Archive artifact id",
             "type": "string",
@@ -9800,6 +9805,7 @@
           "query": [],
           "body": [
             "kind",
+            "source_version_id",
             "archive_artifact_id",
             "prompt",
             "settings",
@@ -14947,6 +14953,40 @@
             "type": "string",
             "description": "Absent or empty: the environment's default."
           },
+          "tags": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Tag is one of these values."
+          },
+          "tags_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Tag is not one of these values."
+          },
           "name": {
             "anyOf": [
               {
@@ -14980,6 +15020,57 @@
               }
             ],
             "description": "Only scenarios whose Scenario is not one of these values."
+          },
+          "name__contains": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Scenario contains one of these values."
+          },
+          "name__not_contains": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Scenario not contains one of these values."
+          },
+          "name__starts_with": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Scenario starts with one of these values."
           },
           "use_case": {
             "anyOf": [
@@ -15048,6 +15139,57 @@
               }
             ],
             "description": "Only scenarios whose Situation is not one of these values."
+          },
+          "instruction__contains": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Situation contains one of these values."
+          },
+          "instruction__not_contains": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Situation not contains one of these values."
+          },
+          "instruction__starts_with": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Situation starts with one of these values."
           },
           "persona.name": {
             "anyOf": [
@@ -15625,12 +15767,20 @@
             "agent_version_id",
             "environment_version_id",
             "suite_version_id",
+            "tags",
+            "tags_not",
             "name",
             "name_not",
+            "name__contains",
+            "name__not_contains",
+            "name__starts_with",
             "use_case",
             "use_case_not",
             "instruction",
             "instruction_not",
+            "instruction__contains",
+            "instruction__not_contains",
+            "instruction__starts_with",
             "persona.name",
             "persona.name_not",
             "persona.accent",

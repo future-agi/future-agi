@@ -19,7 +19,7 @@ import { VERSIONS_COPY, WORKSPACE_COPY } from "../workspace.constants";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { PreflightBadge } from "../agents/PreflightStatus";
-import { named } from "../agents/agentVersionStatus";
+import { named, numbered } from "../agents/agentVersionStatus";
 import MakeDefaultConfirm from "./MakeDefaultConfirm";
 import { VersionBadge } from "./VersionBadge";
 import VersionDetail from "./VersionDetail";
@@ -239,7 +239,7 @@ export default function HistoryEntry({
               }}
             >
               {rollsBack
-                ? rollBack.action(rollBack.pieces[piece], named(version))
+                ? rollBack.action(rollBack.pieces[piece], numbered(version))
                 : VERSIONS_COPY.makeDefault.action}
             </MenuItem>
           </ViewerLock>

@@ -204,6 +204,7 @@ _CONFIG_OWNER_CODES = frozenset(
     {
         "credential_unavailable",
         "provider_credentials_invalid",
+        "provider_endpoint_invalid",
         "livekit_agent_name_missing",
         "phone_number_invalid",
         "agent_prompt_missing",

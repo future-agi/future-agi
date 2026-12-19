@@ -6,12 +6,14 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import InputAdornment from "@mui/material/InputAdornment";
+import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
+import Iconify from "src/components/iconify";
 import GatewayEmptyState from "../../components/GatewayEmptyState";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import { useGatewayContext } from "../../context/useGatewayContext";
@@ -67,7 +69,7 @@ export default function ConnectTab({ gatewayId }) {
     return <Typography typography="s2">Loading virtual servers…</Typography>;
   if (isError)
     return (
-      <Alert severity="error" action={<Button onClick={refetch}>Try again</Button>}>
+      <Alert severity="error" action={<Button variant="outlined" onClick={refetch}>Try again</Button>}>
         Could not load this organization&apos;s gateway configuration.
       </Alert>
     );
@@ -193,7 +195,9 @@ export default function ConnectTab({ gatewayId }) {
           ),
         }}
       />
-      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+      <Box
+        sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}
+      >
         {row.deepLink && (
           <Button
             component="a"
@@ -205,21 +209,23 @@ export default function ConnectTab({ gatewayId }) {
           </Button>
         )}
         {canCreateKey ? (
-          <Button
+          <Link
             component={RouterLink}
             to={`${paths.dashboard.gateway.keys}?create=1`}
-            variant="outlined"
+            underline="always"
+            typography="s1"
           >
             Create key
-          </Button>
+          </Link>
         ) : (
-          <Button
+          <Link
             component={RouterLink}
             to={paths.dashboard.gateway.keys}
-            variant="outlined"
+            underline="always"
+            typography="s1"
           >
             View existing keys
-          </Button>
+          </Link>
         )}
         <Button
           component={RouterLink}
@@ -228,22 +234,26 @@ export default function ConnectTab({ gatewayId }) {
         >
           Try a tool
         </Button>
-        <Button
+        <Link
           component={RouterLink}
           to={paths.dashboard.skills}
-          variant="text"
+          underline="always"
+          typography="s1"
         >
           Use in Agent Skills
-        </Button>
+        </Link>
         {row.docs && (
-          <Button
-            component="a"
+          <Link
             href={row.docs}
             target="_blank"
             rel="noopener noreferrer"
+            underline="always"
+            typography="s1"
+            sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
           >
             Client documentation
-          </Button>
+            <Iconify icon="solar:arrow-right-up-linear" width={14} />
+          </Link>
         )}
       </Box>
       {!canCreateKey && (
