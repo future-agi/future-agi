@@ -390,3 +390,223 @@ def test_sweep_pending_workspace_outdates_bounds_attempts_and_gives_up_on_missin
 
     assert retried == 0
     assert cleared == [exhausted_run.id, missing_env_run.id]
+
+
+@pytest.mark.unit
+def test_stop_writing_still_retires_chat_runtime_when_already_outdated_and_not_running() -> (
+    None
+):
+    conv_id = uuid.uuid4()
+    env = SimpleNamespace(id=uuid.uuid4(), payload={})
+    conv = SimpleNamespace(id=conv_id)
+    fix_run = SimpleNamespace(
+        id=uuid.uuid4(),
+        suite_version_id=None,
+        environment_id=env.id,
+        environment=env,
+        engine_notes={
+            "variations_workspace_outdated": True,
+            "variations_workspace_token": "tok-1",
+        },
+    )
+    command = SimpleNamespace(
+        id=uuid.uuid4(),
+        state="queued",
+        conversation_id=conv_id,
+        conversation=conv,
+    )
+    msg_qs = MagicMock()
+    msg_qs.select_related.return_value.filter.return_value.first.return_value = command
+    on_commit_callbacks: list = []
+
+    with (
+        patch(
+            "simulate.services.agent_fix_variations.HostedHarnessConversationMessage",
+            SimpleNamespace(
+                no_workspace_objects=msg_qs,
+                State=SimpleNamespace(
+                    QUEUED="queued", DELIVERED="delivered", FAILED="failed"
+                ),
+            ),
+        ),
+        patch.object(variations, "_outdate_workspace") as mock_outdate,
+        patch(
+            "simulate.services.agent_fix_variations.transaction.on_commit",
+            side_effect=on_commit_callbacks.append,
+        ),
+        patch(
+            "simulate.services.agent_fix_variations.drafts.retire_chat_runtime"
+        ) as mock_retire,
+    ):
+        variations.stop_writing(fix_run)
+        for callback in on_commit_callbacks:
+            callback()
+
+    mock_outdate.assert_not_called()
+    mock_retire.assert_called_once_with(env, conv)
+
+
+@pytest.mark.unit
+def test_stop_writing_captures_live_token_and_never_enqueues_unfenced_outdate() -> None:
+    conv_id = uuid.uuid4()
+    conv = SimpleNamespace(id=conv_id)
+
+    # Case 1: no stored token in engine_notes, live token present on environment -> captured & fenced.
+    env_with_token = SimpleNamespace(
+        id=uuid.uuid4(),
+        payload={
+            "metadata": {
+                "conversation_checkpoints": {
+                    str(conv_id): {"draft_basis": {"token": "live-tok-1"}}
+                }
+            }
+        },
+    )
+    fix_run_live = SimpleNamespace(
+        id=uuid.uuid4(),
+        suite_version_id=None,
+        environment_id=env_with_token.id,
+        environment=env_with_token,
+        engine_notes={},
+    )
+    command_live = SimpleNamespace(
+        id=uuid.uuid4(),
+        state="queued",
+        conversation_id=conv_id,
+        conversation=conv,
+    )
+    msg_qs_live = MagicMock()
+    msg_qs_live.select_related.return_value.filter.return_value.first.return_value = (
+        command_live
+    )
+    recorded_pending: list[dict] = []
+
+    with (
+        patch(
+            "simulate.services.agent_fix_variations.HostedHarnessConversationMessage",
+            SimpleNamespace(
+                no_workspace_objects=msg_qs_live,
+                State=SimpleNamespace(
+                    QUEUED="queued", DELIVERED="delivered", FAILED="failed"
+                ),
+            ),
+        ),
+        patch.object(
+            variations, "_outdate_workspace", side_effect=RuntimeError("db blip")
+        ) as mock_outdate_live,
+        patch.object(
+            variations,
+            "_record_pending_workspace_outdate",
+            side_effect=lambda _fr, entry: recorded_pending.append(entry),
+        ),
+    ):
+        variations.stop_writing(fix_run_live)
+
+    mock_outdate_live.assert_called_once_with(
+        env_with_token, conv, expected_token="live-tok-1", retire=True
+    )
+    assert recorded_pending == [
+        {
+            "conversation_id": str(conv_id),
+            "expected_token": "live-tok-1",
+            "retire": True,
+        }
+    ]
+
+    # Case 2: neither engine_notes nor live environment has a token -> no unfenced rotate/enqueue.
+    env_no_token = SimpleNamespace(id=uuid.uuid4(), payload={})
+    fix_run_none = SimpleNamespace(
+        id=uuid.uuid4(),
+        suite_version_id=None,
+        environment_id=env_no_token.id,
+        environment=env_no_token,
+        engine_notes={},
+    )
+    command_none = SimpleNamespace(
+        id=uuid.uuid4(),
+        state="queued",
+        conversation_id=conv_id,
+        conversation=conv,
+    )
+    msg_qs_none = MagicMock()
+    msg_qs_none.select_related.return_value.filter.return_value.first.return_value = (
+        command_none
+    )
+    on_commit_callbacks: list = []
+
+    with (
+        patch(
+            "simulate.services.agent_fix_variations.HostedHarnessConversationMessage",
+            SimpleNamespace(
+                no_workspace_objects=msg_qs_none,
+                State=SimpleNamespace(
+                    QUEUED="queued", DELIVERED="delivered", FAILED="failed"
+                ),
+            ),
+        ),
+        patch.object(variations, "_outdate_workspace") as mock_outdate_none,
+        patch.object(
+            variations, "_record_pending_workspace_outdate"
+        ) as mock_record_none,
+        patch(
+            "simulate.services.agent_fix_variations.transaction.on_commit",
+            side_effect=on_commit_callbacks.append,
+        ),
+        patch(
+            "simulate.services.agent_fix_variations.drafts.retire_chat_runtime"
+        ) as mock_retire_none,
+    ):
+        variations.stop_writing(fix_run_none)
+        for callback in on_commit_callbacks:
+            callback()
+
+    mock_outdate_none.assert_not_called()
+    mock_record_none.assert_not_called()
+    mock_retire_none.assert_called_once_with(env_no_token, conv)
+
+
+@pytest.mark.unit
+def test_sweep_pending_workspace_outdates_clears_unfenced_entry_without_rotating() -> (
+    None
+):
+    conv = SimpleNamespace(id=uuid.uuid4())
+    unfenced_run = SimpleNamespace(
+        id=uuid.uuid4(),
+        environment=SimpleNamespace(id=uuid.uuid4()),
+        engine_notes={
+            "pending_workspace_outdate": {
+                "conversation_id": str(conv.id),
+                "expected_token": None,
+                "attempts": 0,
+            }
+        },
+    )
+    fix_qs = MagicMock()
+    (
+        fix_qs.filter.return_value.order_by.return_value.select_related.return_value.__getitem__.return_value
+    ) = [unfenced_run]
+    conv_qs = MagicMock()
+    conv_qs.filter.return_value.first.return_value = conv
+    cleared: list[uuid.UUID] = []
+
+    with (
+        patch(
+            "simulate.services.agent_fix_variations.AgentFixRun",
+            SimpleNamespace(no_workspace_objects=fix_qs),
+        ),
+        patch(
+            "simulate.services.agent_fix_variations.HostedHarnessConversation",
+            SimpleNamespace(no_workspace_objects=conv_qs),
+        ),
+        patch.object(variations, "_outdate_workspace") as mock_outdate,
+        patch.object(
+            variations,
+            "_clear_pending_workspace_outdate",
+            side_effect=lambda fr: cleared.append(fr.id),
+        ),
+    ):
+        retried = variations.sweep_pending_workspace_outdates()
+
+    assert retried == 0
+    mock_outdate.assert_not_called()
+    assert cleared == [unfenced_run.id]

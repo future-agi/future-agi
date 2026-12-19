@@ -915,19 +915,6 @@ def _update_engine_notes(
         fix_run.engine_notes = locked.engine_notes
 
 
-def _record_workspace_token(fix_run: AgentFixRun, token: str) -> None:
-    try:
-        _update_engine_notes(
-            fix_run,
-            lambda notes: {**notes, "variations_workspace_token": token},
-        )
-    except Exception:  # noqa: BLE001 - best-effort token recording
-        logger.exception(
-            "agent_fix_variations_workspace_token_not_recorded",
-            fix_run=str(fix_run.id),
-        )
-
-
 _MAX_PENDING_OUTDATE_ATTEMPTS = 10
 _MAX_PENDING_OUTDATE_AGE = timedelta(hours=24)
 
@@ -1173,26 +1160,45 @@ def stop_writing(fix_run: AgentFixRun) -> None:
             updated_at=timezone.now(),
         )
         if not already_outdated:
-            expected_token = _expected_workspace_token(fix_run)
-            try:
-                rotated, new_token = _outdate_workspace(
+            expected_token = _expected_workspace_token(fix_run) or _workspace_token(
+                fix_run.environment, command.conversation
+            )
+            if expected_token is not None:
+                try:
+                    rotated, new_token = _outdate_workspace(
+                        fix_run.environment,
+                        command.conversation,
+                        expected_token=expected_token,
+                        retire=not running,
+                    )
+                except Exception:
+                    _record_pending_workspace_outdate(
+                        fix_run,
+                        {
+                            "conversation_id": str(command.conversation_id),
+                            "expected_token": expected_token,
+                            "retire": not running,
+                        },
+                    )
+                    raise
+                if rotated:
+                    _mark_workspace_outdated(fix_run, new_token=new_token)
+            elif not running:
+                transaction.on_commit(
+                    partial(
+                        drafts.retire_chat_runtime,
+                        fix_run.environment,
+                        command.conversation,
+                    )
+                )
+        elif not running:
+            transaction.on_commit(
+                partial(
+                    drafts.retire_chat_runtime,
                     fix_run.environment,
                     command.conversation,
-                    expected_token=expected_token,
-                    retire=not running,
                 )
-            except Exception:
-                _record_pending_workspace_outdate(
-                    fix_run,
-                    {
-                        "conversation_id": str(command.conversation_id),
-                        "expected_token": expected_token,
-                        "retire": not running,
-                    },
-                )
-                raise
-            if rotated:
-                _mark_workspace_outdated(fix_run, new_token=new_token)
+            )
         if running:
             transaction.on_commit(partial(_hand_back, str(fix_run.environment_id)))
     except Exception:
@@ -1253,12 +1259,15 @@ def sweep_pending_workspace_outdates(limit: int = 100) -> int:
             _clear_pending_workspace_outdate(fix_run)
             continue
         expected_token = pending.get("expected_token")
+        if not isinstance(expected_token, str) or not expected_token:
+            _clear_pending_workspace_outdate(fix_run)
+            continue
         retire = bool(pending.get("retire", True))
         try:
             rotated, new_token = _outdate_workspace(
                 fix_run.environment,
                 conversation,
-                expected_token=str(expected_token) if expected_token else None,
+                expected_token=expected_token,
                 retire=retire,
             )
             if rotated:
