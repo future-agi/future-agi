@@ -244,7 +244,7 @@ def _decryption_keys() -> MultiFernet:
     A local install that reached migration 0027 without INTEGRATION_ENCRYPTION_KEY
     sealed its system keys under the key derived from SECRET_KEY; ``./bin/install``
     fills the variable on existing installs later (bin/lib/secrets.sh), and those
-    keys must still decrypt. ``manage.py api_secrets backfill`` then moves them
+    keys must still decrypt. ``manage.py seal_org_api_keys`` then moves them
     under the configured key (``reencrypt_under_configured_key``).
     """
     configured = _configured_fernet()
