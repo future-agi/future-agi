@@ -2689,6 +2689,7 @@ export function PropertyPicker({
     PROPERTY_PICKER_RENDER_BATCH_SIZE,
   );
   const hasCategorySidebar = categories && categories.length > 0;
+  const splitPicker = Boolean(splitMode);
   const trimmedSearch = search.trim();
   const debouncedCatalogSearch = useDebounce(
     trimmedSearch,
@@ -2810,8 +2811,10 @@ export function PropertyPicker({
         : nativeProperties,
       search: "",
     });
-    // The designed picker counts and lists each system field once.
-    return designed ? designedPickerProperties(merged) : merged;
+    // The designed picker, and Split by's (the same picker), count and list
+    // each system field once: the catalog names some from traces and from
+    // spans.
+    return designed || splitPicker ? designedPickerProperties(merged) : merged;
   }, [
     systemCatalog.metrics,
     isSimulator,
@@ -2819,6 +2822,7 @@ export function PropertyPicker({
     properties,
     propertyFilter,
     designed,
+    splitPicker,
   ]);
   const searchedCatalogProperties = useMemo(() => {
     const catalogProperties = buildTraceFilterProperties(
@@ -3156,8 +3160,9 @@ export function PropertyPicker({
           : [],
     });
     // A search's catalog rows can bring back a field the designed picker
-    // lists once ("Session" beside "Session ID"): the list is read again.
-    return designed ? designedPickerProperties(listed) : listed;
+    // (and Split by's) lists once ("Session" beside "Session ID"; Model
+    // from traces and from spans): the list is read again.
+    return designed || splitPicker ? designedPickerProperties(listed) : listed;
   }, [
     propertiesWithExactAttribute,
     category,
@@ -3167,6 +3172,7 @@ export function PropertyPicker({
     searchedCatalogProperties,
     trimmedSearch,
     designed,
+    splitPicker,
   ]);
 
   // The recovered rows belong to the search, not to the selected category.
@@ -4381,9 +4387,13 @@ export function PropertyPicker({
                     onClick={() => setShowUnavailable((shown) => !shown)}
                     sx={{ px: 0, minWidth: 0 }}
                   >
+                    {/* The count once the catalog is read whole: while
+                        pages remain it would grow as they load. */}
                     {showUnavailable
                       ? "Show less"
-                      : `Show ${splitMode.unavailable.length} more`}
+                      : hasNextCatalogPage || catalogLoading
+                        ? "Show more"
+                        : `Show ${splitMode.unavailable.length} more`}
                   </Button>
                 </Box>
               )}

@@ -521,6 +521,37 @@ describe("PropertyPicker for Split by", () => {
     expect(screen.queryByText("Trace ID")).toBeNull();
   });
 
+  it("counts what can't split only once the catalog is read whole", () => {
+    renderPicker({ splitMode: splitMode(), hasNextCatalogPage: true });
+    expect(screen.getByRole("button", { name: "Show more" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Show \d+ more$/ })).toBeNull();
+  });
+
+  it("lists each System field once when the catalog names it twice", () => {
+    const system = (name, source) => ({
+      name,
+      display_name: "Model",
+      type: "string",
+      category: "system_metric",
+      source,
+      property_id: `system_attribute:${source}:${name}`,
+    });
+    propertyCatalogMock.mockReturnValue({
+      ...settledCatalog,
+      metrics: [system("model", "traces"), system("llm_model", "spans")],
+      queryProvenance: "current_property_catalog",
+    });
+    renderPicker({
+      splitMode: splitMode(),
+      properties: [
+        { id: "model", name: "Model", category: "system", type: "string" },
+      ],
+      unifiedCatalogActive: true,
+      catalogQueryProvenance: "current_property_catalog",
+    });
+    expect(screen.getAllByText("Model")).toHaveLength(1);
+  });
+
   it("picks None from the keys too", () => {
     const mode = splitMode();
     renderPicker({ splitMode: mode });
