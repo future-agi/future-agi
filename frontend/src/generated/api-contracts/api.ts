@@ -153029,19 +153029,32 @@ export type tracerObservationSpanRetrieveLoadingResponse200 = {
   status: 200;
 };
 
+export type tracerObservationSpanRetrieveLoadingResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerObservationSpanRetrieveLoadingResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
 export type tracerObservationSpanRetrieveLoadingResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404>;
 };
 
 export type tracerObservationSpanRetrieveLoadingResponseSuccess =
   tracerObservationSpanRetrieveLoadingResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type tracerObservationSpanRetrieveLoadingResponseError =
-  tracerObservationSpanRetrieveLoadingResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerObservationSpanRetrieveLoadingResponseError = (
+  | tracerObservationSpanRetrieveLoadingResponse400
+  | tracerObservationSpanRetrieveLoadingResponse404
+  | tracerObservationSpanRetrieveLoadingResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type tracerObservationSpanRetrieveLoadingResponse =
   | tracerObservationSpanRetrieveLoadingResponseSuccess
