@@ -1242,7 +1242,9 @@ def test_a_dot_with_no_drawn_map_stands_for_itself(live_project, no_map_lobes):
     refunds = topic(live_project, "Refund status")
     scattered(live_project, "want", refunds, 12, prefix="r")
 
-    stood = map_read.represented_units(live_project, "want", ["r-001", "r-002"], end=NOW)
+    stood = map_read.represented_units(
+        live_project, "want", ["r-001", "r-002"], end=NOW
+    )
 
     # No layout yet: nothing is drawn, so only the units named move.
     assert stood == ["r-001", "r-002"]

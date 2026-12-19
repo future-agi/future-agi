@@ -33,6 +33,7 @@ import {
   attributePicks,
   createdText,
   groupingName,
+  groupingPicks,
   previewGroups,
 } from "./lensModel";
 
@@ -168,7 +169,7 @@ export default function NewGroupingDrawer({
   const preview = useSetupPreview(previewId);
   const pricing = useLiveRead("pricing", { project_id: projectId });
   const split = useLiveRead("suggestions", { project_id: projectId });
-  const picks = [...GROUPING_PICKS, ...attributePicks(split.data)];
+  const picks = [...groupingPicks(split.data), ...attributePicks(split.data)];
   const asked = question.trim();
   const listEmpty = mode === "list" && !chips.length;
   const ready = Boolean(asked) && !listEmpty;

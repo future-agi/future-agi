@@ -17,6 +17,7 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+import structlog
 from django.core.cache import cache
 from django.utils import timezone
 from rest_framework import status
@@ -42,6 +43,8 @@ from tracer.services.topics import split as split_service
 from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import ERROR_RESPONSES, scoped_project
+
+logger = structlog.get_logger(__name__)
 
 DEFAULT_DAYS = 7
 SUGGEST_CACHE_S = 600
@@ -171,6 +174,21 @@ def _minute(value: datetime) -> str:
     return value.astimezone(UTC).replace(second=0, microsecond=0).isoformat()
 
 
+def _groupings(scope: _Scope) -> list[dict]:
+    """New grouping's picks found in live Topics' own data, with how many
+    groups each makes (``setup_preview.found_groupings``); none for a report
+    run, or when they can't be read."""
+    from tracer.services.topics import setup_preview
+
+    if scope.source != split_service.LIVE:
+        return []
+    try:
+        return setup_preview.found_groupings(scope.project, scope.unit, scope.window)
+    except Exception:  # noqa: BLE001 - the picks show without their counts
+        logger.warning("topics_groupings_unread", exc_info=True)
+        return []
+
+
 def suggest_cache_key(scope: _Scope, topic_id) -> str:
     """One cache entry per scope: the window rounded to the minute, so a
     picker reopened within the minute reads the same entry."""
@@ -259,7 +277,9 @@ class TopicSplitSuggestView(TopicsLicenseRequired, APIView):
         key = suggest_cache_key(scope, topic_id)
         cached = cache.get(key)
         if cached is not None:
-            return self._gm.success_response({"suggested": cached})
+            return self._gm.success_response(
+                {"suggested": cached, "groupings": _groupings(scope)}
+            )
         refused = _narrow(self._gm, request, scope)
         if refused is not None:
             return refused
@@ -274,4 +294,6 @@ class TopicSplitSuggestView(TopicsLicenseRequired, APIView):
             topic_id=topic_id,
         )
         cache.set(key, suggested, timeout=SUGGEST_CACHE_S)
-        return self._gm.success_response({"suggested": suggested})
+        return self._gm.success_response(
+            {"suggested": suggested, "groupings": _groupings(scope)}
+        )

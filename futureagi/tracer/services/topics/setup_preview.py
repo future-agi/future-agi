@@ -99,6 +99,8 @@ def models_refused(config) -> bool:
     except Exception:  # noqa: BLE001 - the worker finds out instead
         logger.warning("topics_preview_model_check_failed", exc_info=True)
         return False
+
+
 SHOWN_KEYS = ("lens", "name", "sessions", "outcomes")
 
 
@@ -124,11 +126,14 @@ def start(
     kind: str = SETUP,
     recent_key: str | None = None,
     sessions_per_month: int | None = None,
+    question: str = "",
 ) -> str:
     """Records a new running preview of the project; returns its id. A
     setup preview fills its units per day on its first read (``daily``); a
-    grouping preview never does. With ``recent_key`` the preview is found
-    again by ``recent`` for RECENT_TTL_S."""
+    grouping preview never does, and keeps its ``question`` so what it finds
+    is noted for New grouping's picks (``found_groupings``). With
+    ``recent_key`` the preview is found again by ``recent`` for
+    RECENT_TTL_S."""
     preview_id = str(uuid.uuid4())
     entry = {
         "status": RUNNING,
@@ -144,11 +149,117 @@ def start(
         "daily": [],
         "daily_state": "pending" if kind == SETUP else "skip",
         "error_code": "",
+        "question": str(question or "")[:QUESTION_CHARS],
     }
     cache.set(_key(preview_id), entry, TTL_S)
     if recent_key:
         cache.set(_recent_key(project_id, recent_key), preview_id, RECENT_TTL_S)
     return preview_id
+
+
+# ─── Picks for a new grouping ────────────────────────────────────────────────
+# A grouping preview's question is kept at most this long.
+QUESTION_CHARS = 500
+# What the groupings previewed lately found, per project, is kept this long.
+FOUND_TTL_S = 7 * 24 * 3600
+# A language read in at least this share of the units (and this many) is a
+# group of its own.
+LANGUAGE_MIN_SHARE = 0.01
+LANGUAGE_MIN_UNITS = 3
+LANGUAGES_TTL_S = 600
+# Where a pick's groups were found: the units' own readings, or a preview.
+READINGS = "readings"
+PREVIEWED = "preview"
+
+
+def _found_key(project_id) -> str:
+    return f"topics-setup-preview:found:{project_id}"
+
+
+def question_key(question) -> str:
+    """A grouping's question as picks are matched by it: single spaces, no
+    closing question mark, any case."""
+    return " ".join(str(question or "").split()).rstrip("?").strip().casefold()
+
+
+def _note_found(entry: dict) -> None:
+    """Keeps how many groups a finished grouping preview found (Other left
+    out), under its question, for New grouping's picks."""
+    question = question_key(entry.get("question"))
+    if entry.get("kind") != LENS or not question:
+        return
+    groups = sum(
+        1
+        for topic in entry.get("topics") or []
+        if str(topic.get("name") or "").strip().casefold() != OTHER.casefold()
+    )
+    key = _found_key(entry.get("project_id"))
+    try:
+        found = cache.get(key) or {}
+        found[question] = {"groups": groups, "at": _now().isoformat()}
+        cache.set(key, found, FOUND_TTL_S)
+    except Exception:  # noqa: BLE001 - only the pick's count is lost
+        logger.warning("topics_grouping_found_unkept", exc_info=True)
+
+
+def _languages(project, unit: str, window) -> int:
+    """How many languages the units in ``window`` were read in, each with at
+    least LANGUAGE_MIN_SHARE of the units that have one (and
+    LANGUAGE_MIN_UNITS); one grouped read, kept LANGUAGES_TTL_S per project,
+    unit and day."""
+    from django.db.models import Count
+
+    from tracer.services.topics import store
+
+    key = f"topics-setup-preview:languages:{project.id}:{unit}:{window[1]:%Y-%m-%d}"
+    kept = cache.get(key)
+    if isinstance(kept, int):
+        return kept
+    rows = (
+        store.facts(project, unit=unit, window=window)
+        .exclude(language="")
+        .order_by()
+        .values("language")
+        .annotate(n=Count("id"))
+    )
+    counts = [int(row["n"]) for row in rows]
+    least = max(LANGUAGE_MIN_UNITS, LANGUAGE_MIN_SHARE * sum(counts))
+    languages = sum(1 for n in counts if n >= least)
+    cache.set(key, languages, LANGUAGES_TTL_S)
+    return languages
+
+
+def found_groupings(project, unit: str, window) -> list[dict]:
+    """New grouping's picks found in the project's own data, each with how
+    many groups it makes, ``[{key, question, groups, source}]``:
+
+    - ``language``: the languages users wrote in, from the readings of the
+      units in ``window`` (one with at least 1% of the units that have a
+      language, and 3 of them, is a group); none when no unit has one;
+    - each grouping previewed in the last week, by its question, with the
+      groups its sample found."""
+    picks: list[dict] = []
+    languages = _languages(project, unit, window)
+    if languages:
+        picks.append(
+            {
+                "key": "language",
+                "question": "",
+                "groups": languages,
+                "source": READINGS,
+            }
+        )
+    found = cache.get(_found_key(project.id)) or {}
+    for question, item in sorted(found.items()):
+        picks.append(
+            {
+                "key": "",
+                "question": question,
+                "groups": int((item or {}).get("groups") or 0),
+                "source": PREVIEWED,
+            }
+        )
+    return picks
 
 
 def recent(project_id, key: str) -> str | None:
@@ -300,6 +411,7 @@ def finish(preview_id, found: dict, *, sessions_per_month: int | None) -> None:
         topics=topics,
     )
     cache.set(_key(preview_id), entry, TTL_S)
+    _note_found(entry)
 
 
 def fail(preview_id, code: str) -> None:

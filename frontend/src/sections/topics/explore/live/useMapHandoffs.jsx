@@ -354,8 +354,7 @@ export function useMapHandoffs({
   const whole = Boolean(range?.end) && !range?.filters?.length;
   const movedText = (moved, sent, points, name) => {
     const n = Number.isFinite(moved) ? moved : sent;
-    const note =
-      firstOf(points.length) || (n > sent ? "" : ofAbout(n, points));
+    const note = firstOf(points.length) || (n > sent ? "" : ofAbout(n, points));
     return `Moved ${formatCount(n)} ${many}${note} to “${name}”. Their dots move on the map in about 10 minutes.`;
   };
   const addTo = async (points, target) => {

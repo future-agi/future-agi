@@ -409,6 +409,7 @@ class TopicLensGroupsPreviewView(TopicsLicenseRequired, APIView):
                 scope_filters=scope,
                 kind=setup_preview.LENS,
                 sessions_per_month=month,
+                question=data["question"],
             )
         except Exception:
             logger.exception("topics_lens_groups_not_recorded")

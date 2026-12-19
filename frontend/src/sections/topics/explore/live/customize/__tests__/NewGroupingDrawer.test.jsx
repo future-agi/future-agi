@@ -33,11 +33,14 @@ import LensSorting from "../LensSorting";
 import { lensOptions } from "../../liveModel";
 import {
   ADD_GROUPING,
+  GROUPING_PICKS,
   attributePicks,
   failedText,
   groupByOptions,
   groupingName,
+  groupingPicks,
   previewGroups,
+  questionKey,
   readyText,
   sortingPct,
 } from "../lensModel";
@@ -264,6 +267,56 @@ describe("lensModel", () => {
     expect(screen.getByText(failedText("Language"))).toBeVisible();
     expect(screen.getByRole("button", { name: "Settings" })).toBeVisible();
   });
+  // The design's picks found in what users asked carry their group count
+  // when the project's own data gives one: the languages its units were
+  // read in, or what a preview of the same question found.
+  it("counts a pick's groups when the project's own data finds them", () => {
+    const picks = groupingPicks({
+      groupings: [
+        { key: "language", question: "", groups: 4, source: "readings" },
+        {
+          key: "",
+          question: "which product area is it about",
+          groups: 7,
+          source: "preview",
+        },
+        {
+          key: "",
+          question: "how urgent is what the user needs",
+          groups: 0,
+          source: "preview",
+        },
+      ],
+    });
+    expect(picks.map((pick) => pick.meta ?? null)).toEqual([
+      "7 groups",
+      "4 groups",
+      null,
+    ]);
+    expect(picks[0].tip).toBe("Found in what users asked · 7 groups");
+    expect(groupingPicks(undefined)).toEqual(GROUPING_PICKS);
+    expect(questionKey("  Which product  area is it about? ")).toBe(
+      "which product area is it about",
+    );
+  });
+
+  it("shows a pick's group count in the drawer", () => {
+    h.pricing = {
+      data: {
+        groupings: [
+          { key: "language", question: "", groups: 4, source: "readings" },
+        ],
+      },
+    };
+    setup();
+    const language = screen.getByRole("button", { name: /Language/ });
+    expect(language).toHaveTextContent("· 4 groups");
+    expect(language).toHaveAttribute(
+      "title",
+      "Found in what users asked · 4 groups",
+    );
+  });
+
   it("offers the project's own attributes as picks, with their values", () => {
     const picks = attributePicks({
       suggested: [

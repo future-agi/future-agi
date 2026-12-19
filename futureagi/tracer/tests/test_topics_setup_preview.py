@@ -353,6 +353,57 @@ def test_models_that_refuse_this_install_end_the_preview_without_a_retry(
     assert raised.value.non_retryable is True
 
 
+# ─── New grouping's picks ────────────────────────────────────────────────────
+def test_new_grouping_picks_count_the_languages_and_what_previews_found(
+    observe_project, organization
+):
+    """The languages users wrote in (one with 1% of the units and 3 of them
+    is a group), and each grouping previewed lately, by its question, with
+    the groups (not Other) its sample found."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from tracer.tests.test_topics_map_1_read import fact
+
+    now = timezone.now()
+    for i, language in enumerate(["en"] * 10 + ["de"] * 5 + ["es"] + [""] * 3):
+        fact(observe_project, f"u{i}", now - timedelta(days=1), language=language)
+    window = (now - timedelta(days=7), now)
+
+    picks = setup_preview.found_groupings(observe_project, "sessions", window)
+
+    assert picks == [
+        {"key": "language", "question": "", "groups": 2, "source": "readings"}
+    ]
+    preview_id = setup_preview.start(
+        organization_id=organization.id,
+        project_id=observe_project.id,
+        kind=setup_preview.LENS,
+        question="Which  product area is it about?",
+    )
+    found = {
+        "population": 100,
+        "sampled": 50,
+        "topics": [
+            {"lens": "preview", "name": name, "sessions": 10}
+            for name in ("Billing", "Shipping", "Other")
+        ],
+    }
+    setup_preview.finish(preview_id, found, sessions_per_month=None)
+
+    picks = setup_preview.found_groupings(observe_project, "sessions", window)
+
+    assert picks[1:] == [
+        {
+            "key": "",
+            "question": "which product area is it about",
+            "groups": 2,
+            "source": "preview",
+        }
+    ]
+
+
 def test_an_unknown_code_reads_as_a_failed_preview(auth_client, observe_project):
     preview_id = start(auth_client, observe_project).json()["result"]["preview_id"]
     setup_preview.fail(preview_id, "Traceback: secret")

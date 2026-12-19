@@ -422,9 +422,7 @@ def test_a_move_from_the_map_moves_every_unit_its_dots_stand_for(
     assert {row.assigned_by for row in moved} == {"human"}
     assert TopicAssignment.objects.filter(topic=orders).count() == 60 - len(stood)
 
-    undo = edit(
-        auth_client, observe_project, "undo", edit_id=result["undo"]["edit_id"]
-    )
+    undo = edit(auth_client, observe_project, "undo", edit_id=result["undo"]["edit_id"])
 
     assert undo.status_code == status.HTTP_200_OK, undo.content
     assert TopicAssignment.objects.filter(topic=orders).count() == 60

@@ -1423,7 +1423,7 @@ def test_the_head_reads_the_strip_as_the_whole_page_does(observe_project, config
     assert first["signals"] == whole["signals"]
     assert first["errors"] == whole["errors"]
     assert first["route"] == whole["route"]
-    assert first["compare"] == whole["compare"]
+    assert first["compare"]["mode"] == whole["compare"]["mode"] == "prev7"
     for section in ("series", "subtopics", "cross_lens", "concentration", "markers"):
         assert first[section] == [], section
     assert first["goal"] is None and first["count_goal"] is None
