@@ -5,7 +5,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import SnapshotsTab, {
   selectSnapshotsToPrune,
 } from "../detail/SnapshotsTab";
-import { renderSandboxes } from "./helpers";
+import { renderSandboxes, sandboxView } from "./helpers";
 
 function makeSnapshot(id, createdAt) {
   return {
@@ -50,7 +50,7 @@ describe("SnapshotsTab delete and retention policy controls", () => {
       .mockResolvedValue([]);
 
     renderSandboxes(
-      <SnapshotsTab sandbox={{ id: "sbx-1", name: "dev-box", state: "active" }} />,
+      <SnapshotsTab sandbox={sandboxView({ id: "sbx-1", name: "dev-box", state: "active" })} />,
       { api: { snapshots, deleteSnapshot } },
     );
 
@@ -63,18 +63,22 @@ describe("SnapshotsTab delete and retention policy controls", () => {
     await waitFor(() => {
       expect(deleteSnapshot).toHaveBeenCalledWith("sbx-1", "snap-1");
     });
+    await waitFor(() => {
+      expect(snapshots.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
   });
 
-  it("prunes excess snapshots when keep-last-N retention policy is applied", async () => {
+  it("requires explicit confirmation showing the count before bulk pruning", async () => {
     const snaps = [
       makeSnapshot("snap-newest", "2026-12-18T11:00:00Z"),
       makeSnapshot("snap-older", "2026-12-10T11:00:00Z"),
+      makeSnapshot("snap-oldest", "2026-12-01T11:00:00Z"),
     ];
     const deleteSnapshot = vi.fn().mockResolvedValue({ deleted: true });
     const snapshots = vi.fn().mockResolvedValue(snaps);
 
     renderSandboxes(
-      <SnapshotsTab sandbox={{ id: "sbx-1", name: "dev-box", state: "active" }} />,
+      <SnapshotsTab sandbox={sandboxView({ id: "sbx-1", name: "dev-box", state: "active" })} />,
       { api: { snapshots, deleteSnapshot } },
     );
 
@@ -87,9 +91,75 @@ describe("SnapshotsTab delete and retention policy controls", () => {
     expect(applyBtn).not.toBeDisabled();
     fireEvent.click(applyBtn);
 
+    // Must open confirmation dialog first without calling deleteSnapshot yet.
+    const dialog = await screen.findByTestId("snapshot-prune-dialog");
+    expect(dialog).toHaveTextContent(/2 snapshots/i);
+    expect(deleteSnapshot).not.toHaveBeenCalled();
+
+    // Confirming executes the deletions and refetches.
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
     await waitFor(() => {
-      expect(deleteSnapshot).toHaveBeenCalledTimes(1);
-      expect(deleteSnapshot).toHaveBeenCalledWith("sbx-1", "snap-older");
+      expect(deleteSnapshot).toHaveBeenCalledTimes(2);
+      expect(deleteSnapshot).toHaveBeenNthCalledWith(1, "sbx-1", "snap-older");
+      expect(deleteSnapshot).toHaveBeenNthCalledWith(2, "sbx-1", "snap-oldest");
     });
+  });
+
+  it("always refetches snapshots when bulk prune fails partway", async () => {
+    const snaps = [
+      makeSnapshot("snap-newest", "2026-12-18T11:00:00Z"),
+      makeSnapshot("snap-older", "2026-12-10T11:00:00Z"),
+      makeSnapshot("snap-oldest", "2026-12-01T11:00:00Z"),
+    ];
+    const deleteSnapshot = vi
+      .fn()
+      .mockResolvedValueOnce({ deleted: true })
+      .mockRejectedValueOnce(new Error("Upstream failure on second delete"));
+    const snapshots = vi
+      .fn()
+      .mockResolvedValueOnce(snaps)
+      .mockResolvedValue([snaps[0], snaps[2]]);
+
+    renderSandboxes(
+      <SnapshotsTab sandbox={sandboxView({ id: "sbx-1", name: "dev-box", state: "active" })} />,
+      { api: { snapshots, deleteSnapshot } },
+    );
+
+    await screen.findByTestId("snapshots-list");
+    fireEvent.change(screen.getByTestId("snapshot-retention-keep"), {
+      target: { value: "1" },
+    });
+    fireEvent.click(screen.getByTestId("snapshot-retention-apply"));
+    fireEvent.click(await screen.findByTestId("snapshot-prune-confirm"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("snapshot-prune-error")).toHaveTextContent(
+        /Upstream failure on second delete/i,
+      );
+    });
+    await waitFor(() => {
+      expect(snapshots.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  it("preserves the read-only guard for agent-run sandboxes without fetching or showing controls", () => {
+    const snapshots = vi.fn().mockResolvedValue([]);
+    renderSandboxes(
+      <SnapshotsTab
+        sandbox={sandboxView({
+          id: "sbx-run",
+          name: "run-box",
+          readOnly: true,
+          origin: "agent_run",
+        })}
+      />,
+      { api: { snapshots } },
+    );
+
+    expect(screen.getByText("Snapshots belong to the run")).toBeInTheDocument();
+    expect(screen.queryByTestId("snapshot-take")).toBeNull();
+    expect(screen.queryByTestId("snapshot-retention-panel")).toBeNull();
+    expect(screen.queryByTestId("snapshot-delete")).toBeNull();
+    expect(snapshots).not.toHaveBeenCalled();
   });
 });

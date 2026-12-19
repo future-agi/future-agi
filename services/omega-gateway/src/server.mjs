@@ -78,7 +78,7 @@ import {
 } from "./ratelimit.mjs";
 import { createRedisStore } from "./ratelimit-redis.mjs";
 import { decideIdentity, decidePreflight, decideRoute } from "./routes.mjs";
-import { attachSandboxChannelUpgrade } from "./sandbox-channel-ws.mjs";
+import { attachConsoleUpgradeRefusal, attachSandboxChannelUpgrade } from "./sandbox-channel-ws.mjs";
 import {
   createManifestSource,
   staticManifestSource,
@@ -546,7 +546,10 @@ export function createGateway({
     server.on("clientError", (error, socket) =>
       answerClientError(error, socket, refusalLog),
     );
-    attachSandboxChannelUpgrade(server, { config, lifecycle, refusalLog });
+  }
+  attachSandboxChannelUpgrade(app, deps);
+  if (consoleServer) {
+    attachConsoleUpgradeRefusal(consoleServer, { config, refusalLog });
   }
   const gateway = {
     config,
