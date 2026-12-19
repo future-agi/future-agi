@@ -2129,16 +2129,16 @@ class ExperimentStatsView(APIView):
             getattr(request, "organization", None) or request.user.organization
         )
         try:
-            experiment = ExperimentsTable.objects.prefetch_related(
-                "experiments_datasets",
-                "experiments_datasets__columns",
-                "user_eval_template_ids",
-                "dataset",
-            ).get(id=experiment_id)
-
-            # Enforce organization isolation
-            if experiment.dataset.organization_id != organization.id:
-                return self._gm.not_found("Experiment not found")
+            experiment = (
+                _scoped_experiment_queryset(request, organization)
+                .prefetch_related(
+                    "experiments_datasets",
+                    "experiments_datasets__columns",
+                    "user_eval_template_ids",
+                    "dataset",
+                )
+                .get(id=experiment_id)
+            )
 
             # Initialize response structure
             column_config = []
@@ -2503,7 +2503,7 @@ class ExperimentStatsView(APIView):
             )
 
         except ExperimentsTable.DoesNotExist:
-            return self._gm.bad_request(get_error_message("EXPERIMENT_NOT_FOUND"))
+            return self._gm.not_found("Experiment not found")
         except Exception as e:
             logger.exception(f"Error in fetching experiment's details: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_GET_EXP_DATA"))
@@ -2524,17 +2524,17 @@ class ExperimentStatsV2View(APIView):
             getattr(request, "organization", None) or request.user.organization
         )
         try:
-            experiment = ExperimentsTable.objects.prefetch_related(
-                "experiment_datasets",
-                "experiment_datasets__columns",
-                "user_eval_template_ids",
-                "dataset",
-                "snapshot_dataset",
-            ).get(id=experiment_id)
-
-            # Enforce organization isolation
-            if experiment.dataset.organization_id != organization.id:
-                return self._gm.not_found("Experiment not found")
+            experiment = (
+                _scoped_experiment_queryset(request, organization)
+                .prefetch_related(
+                    "experiment_datasets",
+                    "experiment_datasets__columns",
+                    "user_eval_template_ids",
+                    "dataset",
+                    "snapshot_dataset",
+                )
+                .get(id=experiment_id)
+            )
 
             if not experiment.snapshot_dataset_id:
                 return self._gm.bad_request(
@@ -2859,7 +2859,7 @@ class ExperimentStatsV2View(APIView):
             )
 
         except ExperimentsTable.DoesNotExist:
-            return self._gm.bad_request(get_error_message("EXPERIMENT_NOT_FOUND"))
+            return self._gm.not_found("Experiment not found")
         except Exception as e:
             logger.exception(f"Error in fetching v2 experiment stats: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_GET_EXP_DATA"))
@@ -2881,17 +2881,14 @@ class ExperimentEvaluationStatsView(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             experiment = (
-                ExperimentsTable.objects.prefetch_related(
+                _scoped_experiment_queryset(request, organization)
+                .prefetch_related(
                     "experiments_datasets__columns",
                     "experiment_datasets__columns",
                     "user_eval_template_ids",
                 )
                 .select_related("dataset")
-                .get(
-                    id=experiment_id,
-                    dataset__organization=organization,
-                    deleted=False,
-                )
+                .get(id=experiment_id)
             )
             evaluation_model = UserEvalMetric.objects.select_related("template").get(
                 id=evaluation_id,
@@ -6334,12 +6331,10 @@ class ExperimentJsonSchemaView(APIView):
             organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
-            experiment = ExperimentsTable.objects.select_related(
-                "dataset", "snapshot_dataset"
-            ).get(
-                id=experiment_id,
-                dataset__organization=organization,
-                deleted=False,
+            experiment = (
+                _scoped_experiment_queryset(request, organization)
+                .select_related("dataset", "snapshot_dataset")
+                .get(id=experiment_id)
             )
             dataset = get_working_dataset(experiment)
             result = get_json_column_schemas(dataset)
@@ -6380,12 +6375,10 @@ class ExperimentDerivedVariablesView(APIView):
             organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
-            experiment = ExperimentsTable.objects.select_related(
-                "dataset", "snapshot_dataset"
-            ).get(
-                id=experiment_id,
-                dataset__organization=organization,
-                deleted=False,
+            experiment = (
+                _scoped_experiment_queryset(request, organization)
+                .select_related("dataset", "snapshot_dataset")
+                .get(id=experiment_id)
             )
             dataset = get_working_dataset(experiment)
             result = get_dataset_derived_variables(str(dataset.id), organization)

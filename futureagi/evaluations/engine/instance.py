@@ -1168,6 +1168,10 @@ def create_eval_instance(
         kb_id=kb_id,
         is_futureagi=is_futureagi,
     )
+    has_authorized_org = isinstance(config, dict) and "organization_id" in config
+    has_authorized_ws = isinstance(config, dict) and "workspace_id" in config
+    authorized_org_id = config.get("organization_id") if has_authorized_org else None
+    authorized_ws_id = config.get("workspace_id") if has_authorized_ws else None
 
     if pinned_run:
         # A pinned version's prompt overrides; its model was chosen above.
@@ -1226,7 +1230,12 @@ def create_eval_instance(
         and not has_function_params_schema(_template_config)
         and eval_type_id_check != "CustomCodeEval"
     ):
-        config = _template_config.get("config")
+        raw_func_config = _template_config.get("config")
+        config = (
+            dict(raw_func_config)
+            if isinstance(raw_func_config, dict)
+            else raw_func_config
+        )
 
     # Add knowledge base if provided
     if kb_id and config:
@@ -1260,8 +1269,17 @@ def create_eval_instance(
         config.pop("user_id", None)
     elif config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):
         # A user id in a stored or request-supplied configuration never names
-        # the member an evaluator acts as.
+        # the member an evaluator acts as, and a template's function_eval config
+        # must not replace the run's authorized organization or workspace.
         config.pop("user_id", None)
+        if has_authorized_org:
+            config["organization_id"] = authorized_org_id
+        else:
+            config.pop("organization_id", None)
+        if has_authorized_ws:
+            config["workspace_id"] = authorized_ws_id
+        else:
+            config.pop("workspace_id", None)
         if eval_type_id == "AgentEvaluator" and actor_user_id is not None:
             config["user_id"] = str(actor_user_id)
 
