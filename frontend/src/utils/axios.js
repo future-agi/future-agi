@@ -374,6 +374,7 @@ axiosInstance.interceptors.response.use(
         resetPostHogUser();
         clearTokens();
         window.location.href = "/auth/jwt/login";
+        return Promise.reject(error);
       }
 
       originalRequest._retry = true;
