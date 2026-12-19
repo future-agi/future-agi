@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import types
 from datetime import UTC, datetime
 from unittest import mock
 
@@ -514,6 +515,18 @@ def test_policy_mode_needs_cloud_retention_and_control_plane(settings):
 CONTRACT_DAYS = (
     "ee.usage.services.retention_policy._resolve_active_contract_retention_days"
 )
+PLAN_CONFIG = "ee.usage.services.retention_policy._resolve_plan_config_for_org_id"
+_UNSET = object()
+
+
+def _plan_config_for(plan: str | None):
+    from ee.usage.services.retention_policy import (
+        PLAN_RETENTION_CONFIGS,
+        PLAN_TO_RETENTION_TIER,
+    )
+
+    tier = PLAN_TO_RETENTION_TIER.get(plan or "")
+    return PLAN_RETENTION_CONFIGS[tier] if tier is not None else None
 
 
 @pytest.mark.parametrize(
@@ -527,6 +540,7 @@ def test_policy_window_is_a_strict_plan_read(limit, expected):
     with (
         mock.patch.dict("sys.modules", {"ee.usage.services.entitlements": module}),
         mock.patch(CONTRACT_DAYS, return_value=None),
+        mock.patch(PLAN_CONFIG, return_value=_plan_config_for("free")),
         mock.patch.object(retention, "subscription_plan", return_value="free"),
     ):
         assert retention.policy_window("org") == expected
@@ -553,14 +567,16 @@ def test_policy_window_keeps_the_longer_of_plan_and_contract(plan, contract, exp
     with (
         mock.patch.dict("sys.modules", {"ee.usage.services.entitlements": module}),
         mock.patch(CONTRACT_DAYS, return_value=contract) as contract_days,
+        mock.patch(PLAN_CONFIG, return_value=_plan_config_for("free")) as plan_cfg,
         mock.patch.object(retention, "subscription_plan", return_value="free"),
     ):
         assert retention.policy_window("org") == expected
     if plan > 0:
+        plan_cfg.assert_called_once_with("org", strict=True)
         contract_days.assert_called_once_with("org", "traces", strict=True)
 
 
-def _window(*, plan="free", limit=30, contract=None):
+def _window(*, plan="free", limit=30, contract=None, plan_config=_UNSET):
     entitlements = mock.Mock()
     entitlements.get_limit.return_value = limit
     module = mock.Mock(Entitlements=entitlements)
@@ -569,9 +585,16 @@ def _window(*, plan="free", limit=30, contract=None):
         if isinstance(contract, Exception)
         else mock.patch(CONTRACT_DAYS, return_value=contract)
     )
+    resolved_cfg = _plan_config_for(plan) if plan_config is _UNSET else plan_config
+    plan_config_mock = (
+        mock.patch(PLAN_CONFIG, side_effect=resolved_cfg)
+        if isinstance(resolved_cfg, Exception)
+        else mock.patch(PLAN_CONFIG, return_value=resolved_cfg)
+    )
     with (
         mock.patch.dict("sys.modules", {"ee.usage.services.entitlements": module}),
         contract_mock,
+        plan_config_mock,
         mock.patch.object(retention, "subscription_plan", return_value=plan),
     ):
         return retention.policy_window("org")
@@ -582,6 +605,75 @@ def test_a_grandfathered_row_never_beats_a_longer_plan_window():
     assert _window(plan="free", limit=30) == 30
     assert _window(plan="business", limit=30) == 90
     assert _window(plan="business", limit=30, contract=365) == 365
+
+
+@pytest.mark.django_db
+def test_cloud_v2_business_org_with_legacy_payg_keeps_business_floor():
+    from accounts.models.organization import Organization
+    from ee.usage.models.usage import (
+        OrganizationSubscription,
+        PlanChoices,
+        SubscriptionTier,
+    )
+
+    org = Organization.objects.create(name="Cloud V2 Business Retention Org")
+    tier, _ = SubscriptionTier.objects.get_or_create(name="payg")
+    OrganizationSubscription.objects.create(
+        organization=org,
+        subscription_tier=tier,
+        plan=PlanChoices.PAYG,
+        status="active",
+    )
+    entitlements = mock.Mock()
+    entitlements.get_limit.return_value = 30
+    entitlements_mod = mock.Mock(Entitlements=entitlements)
+
+    billing_v2 = types.ModuleType("ee.cloud.billing.billing_v2_views")
+    billing_v2._subscription = lambda organization: object()  # type: ignore[attr-defined]
+    billing_v2.catalog = lambda: {}  # type: ignore[attr-defined]
+    billing_v2.state_for = lambda organization, sub, cat: {"plan": "business"}  # type: ignore[attr-defined]
+    billing_pkg = types.ModuleType("ee.cloud.billing")
+    billing_pkg.billing_v2_views = billing_v2  # type: ignore[attr-defined]
+
+    with mock.patch.dict(
+        "sys.modules",
+        {
+            "ee.usage.services.entitlements": entitlements_mod,
+            "ee.cloud.billing": billing_pkg,
+            "ee.cloud.billing.billing_v2_views": billing_v2,
+        },
+    ):
+        window = retention.policy_window(str(org.id))
+        assert window == 90
+
+        # A partition past 30 + 90 days (120d) but inside 90 + 90 days (180d) is kept;
+        # a partition older than 90 + 90 days is planned.
+        ch = FakeCH(
+            partitions={"spans": [("20260720", 100), ("20260601", 100)]},
+            projects={
+                ("spans", "20260720"): ["p1"],
+                ("spans", "20260601"): ["p1"],
+            },
+        )
+        plan = Planner(
+            ch,
+            mode="policy",
+            now=NOW,
+            grace_days=90,
+            fixed_days=0,
+            resolver=retention.policy_window,
+            project_orgs=lambda ids: {"p1": str(org.id)},
+        )
+        actions = plan.plan(SPANS)
+        assert [a.partition_id for a in actions] == ["20260601"]
+        assert actions[0].windows == ((str(org.id), 90, "2026-06-18 12:00:00.000000"),)
+
+
+def test_missing_or_failed_plan_config_is_unresolved():
+    with pytest.raises(retention.RetentionUnresolved):
+        _window(plan="payg", plan_config=None)
+    with pytest.raises(RuntimeError):
+        _window(plan="payg", plan_config=RuntimeError("billing v2 down"))
 
 
 @pytest.mark.parametrize("plan", [None, "", "no-such-plan"])

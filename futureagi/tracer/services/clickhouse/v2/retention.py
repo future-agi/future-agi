@@ -142,23 +142,25 @@ def policy_window(org_id: str) -> int | None:
     from ee.usage.models.retention_policy import RetentionDataTypeChoices
     from ee.usage.services.entitlements import Entitlements
     from ee.usage.services.retention_policy import (
-        PLAN_RETENTION_CONFIGS,
         PLAN_TO_RETENTION_TIER,
         _resolve_active_contract_retention_days,
+        _resolve_plan_config_for_org_id,
     )
 
     plan = subscription_plan(org_id)
     if not plan:
         raise RetentionUnresolved("no subscription")
-    tier = PLAN_TO_RETENTION_TIER.get(plan)
-    if tier is None:
+    if PLAN_TO_RETENTION_TIER.get(plan) is None:
         raise RetentionUnresolved("unknown plan")
     days = Entitlements.get_limit(org_id, "retention_traces_days", use_cache=False)
     if type(days) is not int or days == 0 or days < UNLIMITED:
         return None
     if days == UNLIMITED:
         return days
-    windows = [days, PLAN_RETENTION_CONFIGS[tier].included_days]
+    plan_config = _resolve_plan_config_for_org_id(org_id, strict=True)
+    if plan_config is None:
+        raise RetentionUnresolved("unknown plan")
+    windows = [days, plan_config.included_days]
     contract = _resolve_active_contract_retention_days(
         org_id, RetentionDataTypeChoices.TRACES, strict=True
     )
