@@ -1,7 +1,10 @@
-import json
-
 from rest_framework import serializers
 
+from simulate.serializers.requests.query_params import (
+    MAX_JSON_ARRAY_QUERY_ITEMS,
+    parse_json_array_query_param,
+    parse_uuid_query_item,
+)
 from tracer.serializers.filters import (
     StrictInputSerializer,
     json_object_field,
@@ -171,18 +174,23 @@ class EvalSummaryComparisonFilterSerializer(StrictInputSerializer):
     )
 
     def validate_execution_ids(self, value):
-        """Parse JSON string and validate the resulting list is non-empty."""
-        try:
-            parsed = json.loads(value)
-        except (json.JSONDecodeError, TypeError) as exc:
-            raise serializers.ValidationError(
-                "execution_ids must be valid JSON"
-            ) from exc
-        if not isinstance(parsed, list):
-            raise serializers.ValidationError("execution_ids must be a JSON array")
-        if not parsed:
-            raise serializers.ValidationError("execution_ids list is required")
-        return parsed
+        """Parse JSON string and validate a bounded, non-empty list of UUIDs."""
+        return parse_json_array_query_param(
+            value,
+            allow_empty=False,
+            max_items=MAX_JSON_ARRAY_QUERY_ITEMS,
+            item_validator=lambda item: str(
+                parse_uuid_query_item(
+                    item, invalid_message="Invalid UUID in execution_ids: {item}"
+                )
+            ),
+            invalid_json_message="execution_ids must be valid JSON",
+            not_array_message="execution_ids must be a JSON array",
+            empty_message="execution_ids list is required",
+            too_many_message=(
+                f"execution_ids cannot contain more than {MAX_JSON_ARRAY_QUERY_ITEMS} items"
+            ),
+        )
 
 
 class RunNewEvalsOnTestExecutionSerializer(serializers.Serializer):
