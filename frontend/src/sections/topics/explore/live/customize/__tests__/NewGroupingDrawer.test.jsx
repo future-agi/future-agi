@@ -1,5 +1,11 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
@@ -43,6 +49,7 @@ import {
   questionKey,
   readyText,
   sortingPct,
+  useLensReady,
 } from "../lensModel";
 
 const theme = createTheme({ palette: palette("light"), typography });
@@ -369,5 +376,51 @@ describe("lensModel", () => {
       "“Plan” is ready: 4 topics. Pick it in Group by.",
     );
     expect(readyText("Plan")).toBe("“Plan” is ready. Pick it in Group by.");
+  });
+});
+
+// The building state ends in one message: ready with Show it, or failed.
+describe("useLensReady", () => {
+  const lens = (more) => ({ id: "plan", name: "Plan", ...more });
+  const SORTING = { lenses: [lens({ sorting: { done: 10, total: 40 } })] };
+  const renderReady = (config, onShow) =>
+    renderHook((props) => useLensReady(props.config, onShow), {
+      initialProps: { config },
+    });
+
+  beforeEach(() => {
+    h.snack.mockClear();
+  });
+
+  it("says a grouping is ready once its first sort ends, with Show it", () => {
+    const onShow = vi.fn();
+    const { rerender } = renderReady(SORTING, onShow);
+    expect(h.snack).not.toHaveBeenCalled();
+    rerender({ config: { lenses: [lens()], topics_per_lens: { plan: 4 } } });
+    expect(h.snack).toHaveBeenCalledTimes(1);
+    const [message, options] = h.snack.mock.calls[0];
+    expect(message).toBe(readyText("Plan", 4));
+    expect(options.variant).toBe("success");
+    const toast = render(options.action("k1"));
+    fireEvent.click(toast.getByRole("button", { name: "Show it" }));
+    expect(onShow).toHaveBeenCalledWith("plan");
+  });
+
+  it("says a grouping's sort failed, and nothing for one turned off", () => {
+    const { rerender } = renderReady(SORTING);
+    rerender({ config: { lenses: [lens({ failed: true })] } });
+    expect(h.snack).toHaveBeenCalledWith(failedText("Plan"), {
+      variant: "error",
+    });
+    h.snack.mockClear();
+    rerender({ config: SORTING });
+    rerender({ config: { lenses: [lens({ enabled: false })] } });
+    expect(h.snack).not.toHaveBeenCalled();
+  });
+
+  it("says nothing while a grouping that was sorting still sorts", () => {
+    const { rerender } = renderReady(SORTING);
+    rerender({ config: { ...SORTING } });
+    expect(h.snack).not.toHaveBeenCalled();
   });
 });
