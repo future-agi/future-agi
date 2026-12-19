@@ -146,8 +146,8 @@ def test_ingest_event_batch_applies_local_limits_and_maps_lock_timeout_to_503() 
             _fake_local_limits,
         ),
         patch(
-            "simulate.services.hosted_harness_ingestion.HostedHarnessAttempt.no_workspace_objects",
-            attempt_qs,
+            "simulate.services.hosted_harness_ingestion.HostedHarnessAttempt",
+            SimpleNamespace(no_workspace_objects=attempt_qs),
         ),
         pytest.raises(HostedHarnessError) as exc_info,
     ):
@@ -214,8 +214,8 @@ def test_ingest_result_receipt_maps_statement_timeout_to_503_retry_after() -> No
             return_value={},
         ),
         patch(
-            "simulate.services.hosted_harness_ingestion.HostedHarnessAttempt.no_workspace_objects",
-            attempt_qs,
+            "simulate.services.hosted_harness_ingestion.HostedHarnessAttempt",
+            SimpleNamespace(no_workspace_objects=attempt_qs),
         ),
         pytest.raises(HostedHarnessError) as exc_info,
     ):
@@ -259,8 +259,8 @@ def test_ingest_artifact_and_manifest_map_lock_timeout_to_503_retry_after() -> N
             _fake_local_limits,
         ),
         patch(
-            "simulate.services.hosted_harness_ingestion.HostedHarnessJob.no_workspace_objects",
-            job_qs,
+            "simulate.services.hosted_harness_ingestion.HostedHarnessJob",
+            SimpleNamespace(no_workspace_objects=job_qs),
         ),
         pytest.raises(HostedHarnessError) as art_exc,
     ):
@@ -303,8 +303,8 @@ def test_ingest_artifact_and_manifest_map_lock_timeout_to_503_retry_after() -> N
             _fake_local_limits,
         ),
         patch(
-            "simulate.services.hosted_harness_ingestion.HostedHarnessAttempt.no_workspace_objects",
-            attempt_qs,
+            "simulate.services.hosted_harness_ingestion.HostedHarnessAttempt",
+            SimpleNamespace(no_workspace_objects=attempt_qs),
         ),
         pytest.raises(HostedHarnessError) as manifest_exc,
     ):
@@ -438,24 +438,24 @@ def test_ingest_result_receipt_prefetches_transcript_outside_row_lock() -> None:
             return_value=storage_client,
         ),
         patch(
-            "simulate.services.hosted_harness_ingestion.HostedHarnessArtifact.no_workspace_objects",
-            artifact_qs,
+            "simulate.services.hosted_harness_ingestion.HostedHarnessArtifact",
+            SimpleNamespace(no_workspace_objects=artifact_qs),
         ),
         patch(
-            "simulate.services.hosted_harness_ingestion.HostedHarnessAttempt.no_workspace_objects",
-            attempt_qs,
+            "simulate.services.hosted_harness_ingestion.HostedHarnessAttempt",
+            SimpleNamespace(no_workspace_objects=attempt_qs),
         ),
         patch(
-            "simulate.services.hosted_harness_ingestion.HostedHarnessExecution.no_workspace_objects",
-            exec_qs,
+            "simulate.services.hosted_harness_ingestion.HostedHarnessExecution",
+            SimpleNamespace(no_workspace_objects=exec_qs),
         ),
         patch(
-            "simulate.services.hosted_harness_ingestion.HostedHarnessScenario.no_workspace_objects",
-            scenario_qs,
+            "simulate.services.hosted_harness_ingestion.HostedHarnessScenario",
+            SimpleNamespace(no_workspace_objects=scenario_qs),
         ),
         patch(
-            "simulate.services.hosted_harness_ingestion.HostedHarnessReceipt.no_workspace_objects",
-            receipt_qs,
+            "simulate.services.hosted_harness_ingestion.HostedHarnessReceipt",
+            SimpleNamespace(no_workspace_objects=receipt_qs),
         ),
         patch("simulate.services.hosted_harness_ingestion._assert_current_attempt"),
         patch("simulate.services.hosted_harness_ingestion._assert_receipt_artifacts"),
@@ -545,20 +545,20 @@ def test_ingest_result_receipt_skips_storage_prefetch_on_same_digest_retry() -> 
             "simulate.services.hosted_harness_ingestion.get_storage_client"
         ) as get_storage,
         patch(
-            "simulate.services.hosted_harness_ingestion.HostedHarnessAttempt.no_workspace_objects",
-            attempt_qs,
+            "simulate.services.hosted_harness_ingestion.HostedHarnessAttempt",
+            SimpleNamespace(no_workspace_objects=attempt_qs),
         ),
         patch(
-            "simulate.services.hosted_harness_ingestion.HostedHarnessExecution.no_workspace_objects",
-            exec_qs,
+            "simulate.services.hosted_harness_ingestion.HostedHarnessExecution",
+            SimpleNamespace(no_workspace_objects=exec_qs),
         ),
         patch(
-            "simulate.services.hosted_harness_ingestion.HostedHarnessScenario.no_workspace_objects",
-            scenario_qs,
+            "simulate.services.hosted_harness_ingestion.HostedHarnessScenario",
+            SimpleNamespace(no_workspace_objects=scenario_qs),
         ),
         patch(
-            "simulate.services.hosted_harness_ingestion.HostedHarnessReceipt.no_workspace_objects",
-            receipt_qs,
+            "simulate.services.hosted_harness_ingestion.HostedHarnessReceipt",
+            SimpleNamespace(no_workspace_objects=receipt_qs),
         ),
         patch("simulate.services.hosted_harness_ingestion._assert_current_attempt"),
         patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"),
