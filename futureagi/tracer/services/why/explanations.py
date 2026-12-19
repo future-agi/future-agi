@@ -485,6 +485,17 @@ def _closed(
     )
 
 
+def _readings(points: list[dict]) -> list[dict]:
+    """The points that read something: a bucket that says it held no rows
+    (``n`` 0) writes 0 or $0 for its value, which is no evidence that the
+    number came back, so it is left out of the recovery check."""
+    return [
+        point
+        for point in points
+        if "n" not in point or point["n"] is None or int(point["n"]) > 0
+    ]
+
+
 def _whole_buckets(
     start: datetime, end: datetime, bucket: str
 ) -> tuple[datetime, datetime]:
@@ -1428,7 +1439,7 @@ def judge(
         return UNKNOWN, None
     delta = float(onset["delta"])
     halfway = float(change["segments"][0]["mean"]) + delta / 2
-    closed = _closed(points, onset["t"], now, bucket)
+    closed = _readings(_closed(points, onset["t"], now, bucket))
     back = [(float(point["value"]) - halfway) * delta < 0 for point in closed]
     if len(back) < RECOVERED_RUN or not all(back[-RECOVERED_RUN:]):
         return STILL_TRUE, None
@@ -1479,7 +1490,7 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
             metric = explanation.request["metric"]
             read = _series(explanation, metric, since, now, bucket, now)
             points = read["points"]
-        if len(_closed(points, onset_at, now, bucket)) < RECOVERED_RUN:
+        if len(_readings(_closed(points, onset_at, now, bucket))) < RECOVERED_RUN:
             return str(explanation.truth_status)
     known = explanation.recovered_at if explanation.truth_status == RECOVERED else None
     status, recovered_at = judge(
