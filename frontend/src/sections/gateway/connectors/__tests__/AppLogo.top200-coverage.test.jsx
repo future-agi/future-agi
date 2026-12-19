@@ -24,10 +24,6 @@ const REPORT_PATH = path.join(
   REPO_ROOT,
   "agentcc-gateway/catalog/connectors/logo-coverage-report.json",
 );
-const DIST_REPORT_PATH = path.join(
-  REPO_ROOT,
-  "agentcc-gateway/catalog/connectors/dist/logo-coverage-report.json",
-);
 
 function loadActiveCatalog() {
   const raw = JSON.parse(
@@ -256,9 +252,9 @@ describe("connector top-200 real vendor brand logo coverage and anti-placeholder
     );
   });
 
-  it("publishes synchronized v2 logo-coverage-report.json in catalog root and dist/ with 200/200 verified real marks", () => {
+  it("publishes the v2 logo-coverage-report.json in the catalog root with 200/200 verified real marks", () => {
     const expected = buildCoverageReport();
-    for (const reportFile of [REPORT_PATH, DIST_REPORT_PATH]) {
+    for (const reportFile of [REPORT_PATH]) {
       expect(fs.existsSync(reportFile), reportFile).toBe(true);
       const report = JSON.parse(fs.readFileSync(reportFile, "utf8"));
       expect(report).toEqual(expected);

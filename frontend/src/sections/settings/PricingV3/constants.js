@@ -392,7 +392,7 @@ export const PLATFORM_RATE_CARD_ROWS = Object.freeze([
     surface: "RL Environments & Simulate",
     rate: "Active sandbox compute + model credits + Evals",
     allowance: "Active sandbox compute rates",
-    rule: "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits ($0 model fee on BYOK) + Evals",
+    rule: "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals",
   }),
   Object.freeze({
     key: "voice_simulation",
