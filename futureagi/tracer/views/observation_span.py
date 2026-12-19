@@ -189,6 +189,7 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
     is_read_budget_error,
 )
+from tracer.services.clickhouse.v2 import span_writer
 from tracer.services.clickhouse.v2 import trajectory_hydration as _trajectory_hydration
 from tracer.services.clickhouse.v2.physical_span_detail_reads import (
     PhysicalSpanDetailError,
@@ -254,6 +255,7 @@ from tracer.utils.create_otel_span import (
     SpanIdCollisionError,
     admitted_otel_spans,
     insert_changed_span,
+    mirrored_otel_spans,
     prepare_otel_span,
     scrub_pii_in_otel_spans,
     scrub_pii_in_span_rows,
@@ -2422,6 +2424,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     ids.append(span.pk)
                 if ordinary:
                     ObservationSpan.objects.bulk_create(ordinary)
+                span_writer.mirror_stored_spans_on_commit(ids)
             if not ids:
                 return self._gm.bad_request(ID_REFUSAL)
             result: dict[str, object] = {"Observation Span IDs": ids}
@@ -2486,7 +2489,19 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         if "project" not in row:
             row["project"] = serializer.instance.project
         scrub_pii_in_span_rows([row])
-        return serializer.save(**row)
+        # An update that moves the span to another project, trace, type or
+        # hour retires its old ClickHouse key with this stored pre-image.
+        previous: list[dict[str, Any]] | None = []
+        if serializer.instance is not None and span_writer.span_dual_write_enabled():
+            previous = span_writer.stored_span_rows([serializer.instance.pk])
+        span = serializer.save(**row)
+        # A pre-image that could not be read cannot retire the old key, so
+        # nothing is sent (stored_span_rows logged it).
+        if previous is not None:
+            span_writer.mirror_stored_spans_on_commit(
+                [span.pk], previous_spans=previous
+            )
+        return span
 
     def perform_update(self, serializer):
         try:
@@ -2500,6 +2515,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         except Exception as exc:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("span_update_failed", error_type=type(exc).__name__)
             raise APIException("The span could not be updated.") from None
+
+    def perform_destroy(self, instance):
+        # The delete is a soft delete that saves the row, so the stored row
+        # carries the deletion and its newer updated_at to ClickHouse.
+        super().perform_destroy(instance)
+        span_writer.mirror_stored_spans_on_commit([instance.pk])
 
     def create(self, request, *args, **kwargs):
         try:
@@ -2592,7 +2613,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 data_arr, organization_id, workspace_id, pricing_models=pricing_models
             )
 
-            with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+            # The pool is shut down first, so every stored span has added its
+            # row before the request's spans are mirrored in one insert.
+            with (
+                mirrored_otel_spans() as span_rows,
+                concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor,
+            ):
                 # Every span is converted and scrubbed before the first is
                 # stored: when conversion or the scrub fails for any of them,
                 # none is stored. Multi-span requests carrying a changed primary
@@ -2633,11 +2659,15 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 if len(admitted) > 1 and any(p.get("changed_pk") for p in admitted):
                     with transaction.atomic(using="default"):
                         for parsed in admitted:
-                            observation_span = store_otel_span(parsed, organization_id)
+                            observation_span = store_otel_span(
+                                parsed, organization_id, span_rows
+                            )
                             created_span_ids.append(observation_span.id)
                 else:
                     stored = [
-                        executor.submit(store_otel_span, parsed, organization_id)
+                        executor.submit(
+                            store_otel_span, parsed, organization_id, span_rows
+                        )
                         for parsed in admitted
                     ]
 
@@ -3002,7 +3032,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             row = {"project": span.project, "tags": tags}
             scrub_pii_in_span_rows([row])
             span.tags = row["tags"]
-            span.save(update_fields=["tags"])
+            # updated_at versions the ClickHouse copy of the edit.
+            span.save(update_fields=["tags", "updated_at"])
+            span_writer.mirror_stored_spans_on_commit([span.pk])
             return self._gm.success_response({"id": str(span.id), "tags": span.tags})
         except ObservationSpan.DoesNotExist:
             return self._gm.bad_request("Observation span not found")
