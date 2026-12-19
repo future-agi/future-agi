@@ -835,3 +835,143 @@ def clear_call_for_rerun(
             recording_urls=urls,
         )
         call_execution.save()
+
+
+_RERUN_RESET_BATCH_SIZE = 200
+
+_CALL_RERUN_BULK_UPDATE_FIELDS = (
+    "monitor_call_data",
+    "provider_call_data",
+    "error_message",
+    "logs_ingested_at",
+    "logs_summary",
+    "customer_logs_summary",
+    "customer_log_url",
+    "service_provider_call_id",
+    "customer_call_id",
+    "status",
+    "started_at",
+    "completed_at",
+    "ended_at",
+    "duration_seconds",
+    "recording_url",
+    "stereo_recording_url",
+    "cost_cents",
+    "customer_cost_cents",
+    "customer_cost_breakdown",
+    "customer_latency_metrics",
+    "stt_cost_cents",
+    "llm_cost_cents",
+    "tts_cost_cents",
+    "storage_cost_cents",
+    "vapi_cost_cents",
+    "call_summary",
+    "ended_reason",
+    "overall_score",
+    "response_time_ms",
+    "assistant_id",
+    "customer_number",
+    "call_type",
+    "analysis_data",
+    "evaluation_data",
+    "message_count",
+    "transcript_available",
+    "recording_available",
+    "eval_outputs",
+    "tool_outputs",
+    "avg_agent_latency_ms",
+    "user_interruption_count",
+    "user_interruption_rate",
+    "user_wpm",
+    "bot_wpm",
+    "talk_ratio",
+    "ai_interruption_count",
+    "ai_interruption_rate",
+    "avg_stop_time_after_interruption_ms",
+    "conversation_metrics_data",
+    "surface_measurement_status",
+    "call_metadata",
+    "updated_at",
+)
+
+
+def clear_calls_for_rerun_batch(
+    call_executions: Sequence[CallExecution],
+    *,
+    keep_metadata_keys: tuple[str, ...] = (),
+    clear_metadata: bool = True,
+    chunk_size: int = _RERUN_RESET_BATCH_SIZE,
+) -> int:
+    """Snapshot and reset many call executions in bounded chunks.
+
+    Preserves identical per-call snapshot, transcript/chat/investigation/log
+    cleanup, and ``closed_attempt_metadata`` semantics to ``clear_call_for_rerun``,
+    using set-based locks, ``bulk_create``, set-based deletes, and ``bulk_update``
+    so large reruns execute in O(N / chunk_size) queries instead of O(N).
+    """
+    calls = list(call_executions)
+    if not calls:
+        return 0
+    step = max(1, int(chunk_size))
+    recordings_memo: dict[Any, Any] = {}
+    from simulate.models.test_execution import CallTranscript
+    from tracer.services.simulation_investigation import retire_call_investigations
+
+    with transaction.atomic():
+        for start in range(0, len(calls), step):
+            chunk = calls[start : start + step]
+            # Lock in deterministic PK order to avoid deadlocks with concurrent writers.
+            chunk_sorted = sorted(chunk, key=lambda c: str(c.pk))
+            chunk_ids = [c.pk for c in chunk_sorted]
+            locked_meta = dict(
+                CallExecution.objects.select_for_update()
+                .filter(pk__in=chunk_ids)
+                .order_by("pk")
+                .values_list("pk", "call_metadata")
+            )
+
+            snapshots: list[CallExecutionSnapshot] = []
+            per_call_ctx: list[
+                tuple[CallExecution, Any, Any, bool, frozenset[str]]
+            ] = []
+            for call in chunk_sorted:
+                fresh_meta = locked_meta.get(call.pk, call.call_metadata)
+                call.call_metadata = fresh_meta
+                ending = attempt_end(call)
+                strip_recordings, urls = _strip_recordings_if_needed(
+                    call, recordings_memo
+                )
+                snapshot = _build_call_snapshot(
+                    call,
+                    strip_recordings=strip_recordings,
+                    recording_urls=urls,
+                )
+                snapshots.append(snapshot)
+                per_call_ctx.append((call, fresh_meta, ending, strip_recordings, urls))
+
+            created_snapshots = CallExecutionSnapshot.objects.bulk_create(snapshots)
+            CallTranscript.objects.filter(call_execution_id__in=chunk_ids).delete()
+            SDKPromptChatSend.objects.filter(call_execution_id__in=chunk_ids).delete()
+            retire_call_investigations(chunk_ids)
+            hide_earlier_call_logs(chunk_ids)
+
+            now = timezone.now()
+            for (call, fresh_meta, ending, strip_recordings, urls), snap in zip(
+                per_call_ctx, created_snapshots, strict=True
+            ):
+                call.reset_to_default(save=False)
+                call.call_metadata = closed_attempt_metadata(
+                    fresh_meta,
+                    call_id=call.id,
+                    snapshot_id=snap.id,
+                    ending=ending,
+                    keep_metadata_keys=keep_metadata_keys,
+                    clear_metadata=clear_metadata,
+                    strip_recordings=strip_recordings,
+                    recording_urls=urls,
+                )
+                call.updated_at = now
+            CallExecution.objects.bulk_update(
+                chunk_sorted, _CALL_RERUN_BULK_UPDATE_FIELDS
+            )
+    return len(calls)

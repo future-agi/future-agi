@@ -178,6 +178,11 @@ WRITERS = {
         RESETS_THE_CALL,
         "a call rerun replaces the evidence itself; its snapshot keeps the call",
     ),
+    "simulate/services/call_rerun.py::clear_calls_for_rerun_batch": Filed(
+        RESETS_THE_CALL,
+        "batch call rerun: snapshots each call before resetting and bulk-updating "
+        "its fields (including eval_outputs)",
+    ),
 }
 
 # ---------------------------------------------------------------------------
