@@ -867,6 +867,7 @@ function observedSeries(model, recoveredAt) {
   ];
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const COUNTERFACTUAL_NAME = "Same requests";
 
 /**

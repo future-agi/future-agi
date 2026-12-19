@@ -39,11 +39,13 @@ import {
 // Topics as the page opens, for someone who can start one, so the menu
 // lists them at once.
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const SCOPE_MENU_TITLE = "Explain another topic";
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 
 /** The topic a topic's explanation is about, as its Scope names it. */
+// eslint-disable-next-line react-refresh/only-export-components
 export function topicScopeValue(explanation) {
   const metric = explanation?.request?.metric;
   if (isAllTopicsMetric(metric)) return ALL_TOPICS;

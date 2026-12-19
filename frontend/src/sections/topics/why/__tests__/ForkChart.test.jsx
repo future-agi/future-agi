@@ -1994,8 +1994,9 @@ describe("A users verdict's what-if", () => {
     expect(chartLabel(model)).toContain("had last week's kinds of requests");
     renderChart(mixed());
     const { series, options } = state.apex.at(-1);
-    const index = series.findIndex((s) => s.role === "counterfactual");
-    expect(series[index].name).toBe("Same requests");
+    // The chart is handed each line's name, type and points only.
+    const index = series.findIndex((s) => s.name === "Same requests");
+    expect(index).toBeGreaterThan(0);
     const drawn = series[index].data.filter((point) => point.y !== null);
     expect(drawn.length).toBeGreaterThan(0);
     expect(drawn.every((p) => p.y === 73.2 && p.x >= ONSET)).toBe(true);
