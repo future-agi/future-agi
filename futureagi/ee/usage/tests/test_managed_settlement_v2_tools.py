@@ -522,14 +522,16 @@ def test_a_young_shallow_dead_letter_stream_raises_no_alarm(rds, make_org):
 
 
 @pytest.mark.parametrize(
-    "reply, expected",
+    "reply, expected, should_raise",
     [
-        ({"maxmemory-policy": "allkeys-lru"}, ["allkeys-lru"]),
-        ({"maxmemory-policy": "noeviction"}, []),
-        (None, []),  # an unreadable policy has its own event (r2)
+        ({"maxmemory-policy": "allkeys-lru"}, ["allkeys-lru"], True),
+        ({"maxmemory-policy": "noeviction"}, [], False),
+        (None, [], False),  # an unreadable policy has its own event (r2)
     ],
 )
-def test_an_evictable_redis_is_warned_about_once_per_run(rds, reply, expected):
+def test_an_evictable_redis_is_refused_before_draining(
+    rds, reply, expected, should_raise
+):
     import redis
 
     config = (
@@ -540,13 +542,17 @@ def test_an_evictable_redis_is_warned_about_once_per_run(rds, reply, expected):
         )
     )
     with config, capture_logs() as logs:
-        ms.drain_managed_settlements(rds)
+        if should_raise:
+            with pytest.raises(ms.BillingRedisEvictableError):
+                ms.drain_managed_settlements(rds)
+        else:
+            ms.drain_managed_settlements(rds)
 
-    warned = _named(logs, "managed_settlement_redis_evictable")
-    assert [w["maxmemory_policy"] for w in warned] == expected
+    refused = _named(logs, "managed_settlement_redis_evictable")
+    assert [w["maxmemory_policy"] for w in refused] == expected
     unknown = _named(logs, "managed_settlement_redis_policy_unknown")
     assert len(unknown) == (1 if reply is None else 0)
-    assert all(w["log_level"] == "warning" for w in warned)
+    assert all(w["log_level"] == "error" for w in refused)
 
 
 # --- booked keys (the usage view) -------------------------------------------------------

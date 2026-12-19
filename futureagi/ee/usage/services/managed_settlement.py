@@ -264,15 +264,40 @@ class DrainCounts:
     push_unknown_org: int = 0
 
 
+class BillingRedisConfigError(RuntimeError):
+    """Raised when the managed-settlement billing Redis is unset or misconfigured."""
+
+
+class BillingRedisEvictableError(BillingRedisConfigError):
+    """Raised when the billing Redis uses an evicting maxmemory-policy."""
+
+
+def billing_redis_url() -> str:
+    """Return the dedicated billing Redis URL or refuse to start."""
+    url = (getattr(settings, "AGENTCC_BILLING_REDIS_URL", "") or "").strip()
+    if not url:
+        logger.error("managed_settlement_billing_redis_unconfigured")
+        raise BillingRedisConfigError(
+            "AGENTCC_BILLING_REDIS_URL must be configured for managed settlement."
+        )
+    shared = (getattr(settings, "REDIS_URL", "") or "").strip()
+    allow_shared = bool(getattr(settings, "AGENTCC_BILLING_REDIS_ALLOW_SHARED", False))
+    if shared and url == shared and not allow_shared:
+        logger.error("managed_settlement_billing_redis_shared")
+        raise BillingRedisConfigError(
+            "AGENTCC_BILLING_REDIS_URL must not point to Django's shared REDIS_URL."
+        )
+    return url
+
+
 def drain_managed_settlements(
     client: redis.Redis | None = None, *, deadline_s: float = RUN_DEADLINE_S
 ) -> dict[str, int]:
     """Run the drain once; return what it did.
 
-    ``client`` defaults to Django's Redis (``REDIS_URL``), which must be the
-    gateway's billing Redis. It needs ``decode_responses=True``. An org's pass
-    stops reading at ``deadline_s`` after its first batch; orgs not reached are
-    drained by the next run.
+    ``client`` defaults to the dedicated billing Redis (``AGENTCC_BILLING_REDIS_URL``).
+    It needs ``decode_responses=True``. An org's pass stops reading at ``deadline_s``
+    after its first batch; orgs not reached are drained by the next run.
     """
     # Each entry commits in a durable block before it is acknowledged; inside a
     # caller's transaction that block raises, so check before reading anything.
@@ -280,7 +305,7 @@ def drain_managed_settlements(
         pass
     own_client = client is None
     active_client = (
-        redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+        redis.Redis.from_url(billing_redis_url(), decode_responses=True)
         if client is None
         else client
     )
@@ -327,11 +352,10 @@ class _Run:
                     error_class=type(exc).__name__,
                 )
             return
-        if policy != "noeviction" and self._alarm_due(
-            f"{OUTBOX_ORGS}:alarm:redis_evictable"
-        ):
-            logger.warning(
-                "managed_settlement_redis_evictable", maxmemory_policy=policy
+        if policy != "noeviction":
+            logger.error("managed_settlement_redis_evictable", maxmemory_policy=policy)
+            raise BillingRedisEvictableError(
+                f"billing Redis maxmemory-policy must be 'noeviction', got {policy!r}"
             )
 
     def check_alarms(self) -> None:
@@ -813,7 +837,7 @@ def retry_managed_dead_letter(org_id: str, entry_id: str, *, client=None) -> boo
         raise ValueError("invalid dead-letter stream id")
     own_client = client is None
     if own_client:
-        client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+        client = redis.Redis.from_url(billing_redis_url(), decode_responses=True)
     try:
         records = client.xrange(dead_key(org_id), min=entry_id, max=entry_id, count=1)
         if not records:
@@ -849,7 +873,7 @@ _DEAD_SUM_CACHE_MAX = 1024
 
 
 def _dead_read_client():
-    url = settings.REDIS_URL
+    url = billing_redis_url()
     pool = _DEAD_POOLS.get(url)
     if pool is None:
         pool = redis.ConnectionPool.from_url(
