@@ -458,10 +458,13 @@ def ingest_request_logs(logs):
         return 0
 
     tool_calls = []
+    mcp_usage_events = []
     request_logs = []
     for entry in logs:
         if isinstance(entry, dict) and entry.get("kind") == "tool_call":
             tool_calls.append(entry)
+        elif isinstance(entry, dict) and entry.get("kind") == "mcp_call":
+            mcp_usage_events.append(entry)
         else:
             request_logs.append(entry)
 
@@ -484,6 +487,11 @@ def ingest_request_logs(logs):
         from agentcc.services.mcp_tool_call_ingestion import ingest as ingest_tool_calls
 
         ingested += ingest_tool_calls(tool_calls)
+
+    if mcp_usage_events:
+        from agentcc.services.mcp_usage_ingestion import ingest_mcp_call_usage
+
+        ingested += ingest_mcp_call_usage(mcp_usage_events)
 
     return ingested
 
