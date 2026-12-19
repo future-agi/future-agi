@@ -1571,6 +1571,10 @@ def test_14_migration_class_metadata_and_safety():
     assert op.atomic is False
     assert op.code is migration.move_composite_default_mark
     assert op.reverse_code is migrations.RunPython.noop
+    assert set(migration.UPDATE_SAFETY["tables"]) == {
+        f"postgres:{model._meta.db_table}"
+        for model in (EvalTemplate, EvalTemplateVersion, CompositeEvalChild)
+    }
 
 
 @pytest.mark.django_db

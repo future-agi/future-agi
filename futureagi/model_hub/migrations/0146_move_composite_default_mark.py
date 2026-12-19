@@ -286,7 +286,7 @@ UPDATE_SAFETY = {
     "schema_version": 1,
     "risk_classes": ["data_migration"],
     "tables": [
-        "postgres:eval_settings",
+        "postgres:model_hub_evaltemplate",
         "postgres:model_hub_eval_template_version",
         "postgres:model_hub_composite_eval_child",
     ],
