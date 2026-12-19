@@ -40,8 +40,11 @@ const ASK_A_QUESTION = /Ask a question/;
 const ASK = 'Ask';
 const ADD_QUESTION = 'Add another question';
 // page/AskComposer.jsx ConfirmDrawer: past the confirm size the hub restates the read in a side
-// drawer, titled with every row it reads, whose one contained primary starts it.
-const DRAWER_TITLE = `Read all ${TRACES} traces?`;
+// drawer, titled with every row it reads, whose one contained primary starts it. The hub words a
+// project's traces as its units: traces with no sessions make an agent project
+// (tracer/services/project_kind.py), whose units are runs (insights-hub/insightsHubLinks.js
+// projectUnitWord, InstantEval/instantEvalUnits.js hubUnitMeta).
+const DRAWER_TITLE = `Read all ${TRACES} runs?`;
 const READ_ALL = `Read all ${TRACES}`;
 // Two more questions, typed into the boxes Add another question adds.
 const MORE_QUESTIONS = [
@@ -85,7 +88,7 @@ test('OBS-E2E-064: Ask about a project\'s traces from Traces with three question
     browserChecks: [
       'Ask a question opens /dashboard/insights/:id/ask, which says it came from Traces',
       'Add another question adds Question 2 and Question 3, and Ask stays on the page',
-      'Ask opens a side drawer "Read all 4 traces?" whose only contained primary button is Read all 4, and no start request is sent',
+      'Ask opens a side drawer "Read all 4 runs?" (the hub\'s word for an agent project\'s traces) whose only contained primary button is Read all 4, and no start request is sent',
       'Close shuts the drawer and gives Ask focus again',
       'Read all 4 opens the run in the hub, at /dashboard/insights/:id/ask?run=<task_id>',
     ],
