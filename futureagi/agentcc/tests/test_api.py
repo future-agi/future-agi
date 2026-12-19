@@ -6,8 +6,9 @@ Includes Phase 5.2 tests for advanced filters, search, sessions, and export.
 """
 
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
 import pytest
@@ -987,26 +988,66 @@ class TestAgentccGuardrailPolicyAPI:
 class TestAgentccAPIKeyAPI:
     """Tests for /agentcc/api-keys/ endpoints."""
 
-    @pytest.mark.parametrize("with_key", [False, True])
-    def test_list_api_keys_authenticated(
-        self, auth_client, organization, workspace, with_key
-    ):
-        if with_key:
-            AgentccAPIKey.objects.create(
-                gateway_key_id="gw-list",
-                name="gateway-key",
-                organization=organization,
-                workspace=workspace,
-            )
+    def test_list_api_keys_authenticated(self, auth_client):
         response = auth_client.get("/agentcc/api-keys/")
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
-        assert set(data) == {"status", "result"}
         assert data["status"] is True
-        assert isinstance(data["result"], list)
-        assert [key["name"] for key in data["result"]] == (
-            ["gateway-key"] if with_key else []
+        assert data["result"] == []
+        assert set(data) == {"status", "result"}
+
+    @pytest.mark.parametrize("scope", ["organization", "workspace"])
+    def test_list_api_keys_matches_client_fixture(
+        self, auth_client, organization, workspace, user, scope
+    ):
+        fields = {}
+        if scope == "workspace":
+            project = AgentccProject.no_workspace_objects.create(
+                name="list-test", organization=organization, workspace=workspace
+            )
+            fields = {
+                "workspace": workspace,
+                "project": project,
+                "user": user,
+                "owner": "test",
+                "key_prefix": "gw-test",
+                "allowed_models": ["model-a", "model-b"],
+                "allowed_providers": ["provider-a"],
+                "metadata": {"team": "test"},
+                "last_used_at": datetime(2025, 1, 1, tzinfo=UTC),
+                "expires_at": datetime(2099, 1, 1, tzinfo=UTC),
+            }
+        key = AgentccAPIKey.no_workspace_objects.create(
+            name="gateway-key",
+            gateway_key_id="gw-list",
+            organization=organization,
+            **fields,
         )
+        if scope == "organization":
+            # Creation assigns the default workspace, even for an unscoped key.
+            AgentccAPIKey.no_workspace_objects.filter(pk=key.pk).update(workspace=None)
+
+        response = auth_client.get("/agentcc/api-keys/")
+        assert response.status_code == status.HTTP_200_OK
+        # Share the complete wire payload with the generated Zod test.
+        path = Path(__file__).with_name("api_key_list_payloads.json")
+        expected = json.loads(path.read_text())[scope]
+        item = expected["result"][0]
+        item.update(
+            id=str(key.pk),
+            organization=str(organization.pk),
+            created_at=key.created_at.isoformat().replace("+00:00", "Z"),
+            updated_at=key.updated_at.isoformat().replace("+00:00", "Z"),
+        )
+        if scope == "workspace":
+            item.update(
+                workspace=str(workspace.pk),
+                project=str(key.project_id),
+                user=str(user.pk),
+            )
+        data = response.json()
+        assert data["status"] is True
+        assert data == expected
 
     def test_list_api_keys_unauthenticated(self, api_client):
         response = api_client.get("/agentcc/api-keys/")

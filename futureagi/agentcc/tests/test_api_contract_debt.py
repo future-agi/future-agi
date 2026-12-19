@@ -125,8 +125,22 @@ def test_api_key_list_response_is_an_unpaginated_success_envelope():
     assert schema["properties"]["status"]["type"] == "boolean"
     assert schema["properties"]["result"] == {
         "type": "array",
-        "items": {"$ref": "#/definitions/AgentccAPIKey"},
+        "items": {"$ref": "#/definitions/AgentccAPIKeyListItem"},
     }
+    item = spec["definitions"]["AgentccAPIKeyListItem"]
+    properties = item["properties"]
+    assert set(item["required"]) == set(properties)
+    assert {k for k, v in properties.items() if v.get("x-nullable")} == {
+        "project",
+        "user",
+        "workspace",
+        "last_used_at",
+        "expires_at",
+    }
+    assert properties["key_prefix"].get("minLength", 0) == 0
+    for name in ("allowed_models", "allowed_providers"):
+        assert properties[name]["type"] == "array"
+        assert properties[name]["items"]["type"] == "string"
 
 
 def test_agentcc_gateway_and_webhook_endpoints_have_response_contracts():
