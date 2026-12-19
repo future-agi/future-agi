@@ -119,7 +119,9 @@ describe("Gateway providers, connectors, guardrails, and logs DS alignment", () 
       ),
       "utf8",
     );
-    expect(popularSrc).not.toMatch(/tone\s*:\s*["'](?:primary|info|secondary)["']/);
+    expect(popularSrc).not.toMatch(
+      /tone\s*:\s*["'](?:primary|info|secondary)["']/,
+    );
     expect(popularSrc).not.toMatch(/\balpha\(/);
     expect(popularSrc).not.toMatch(/\b(?:gap|p|px)\s*:\s*(?:0\.625|1\.125)\b/);
     expect(popularSrc).not.toMatch(/color:\s*["']primary\.main["']/);
