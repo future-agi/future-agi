@@ -255,14 +255,16 @@ def _explore(world, view, unit_ids, *, grid=False):
     ids=[*explore.VIEWS, "hurt-grid"],
 )
 def test_each_explore_view_draws_no_unit(world, nothing_matches, view, grid):
-    """A view that draws the whole week draws the filtered one too: its
-    items empty, never "could not be drawn"."""
+    """A view that draws the whole week answers the filtered one too, with
+    no item: drawn, or saying why there is nothing to draw ("No cost
+    recorded for these sessions"), never failing ("could not be drawn" has
+    no answer)."""
     drawn = _explore(world, view, None, grid=grid)
     cache.clear()
     result = _explore(world, view, NO_UNIT, grid=grid)
 
     if drawn["state"] != "cannot_draw":
-        assert result["state"] != "cannot_draw", result
+        assert result["state"] != "cannot_draw" or result["answer"], result
     assert result["items"] == []
 
 
