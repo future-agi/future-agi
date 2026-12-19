@@ -1,4 +1,5 @@
-"""The topic filter on the Sessions and Trace lists (CONTRACT §2.2.11, E58).
+"""The topic filter on the Sessions and Trace lists (CONTRACT §2.2.11, E58),
+and on a voice project's call list, which its Trace tab shows.
 
 A list request may carry ``topic=<lens>:<topic_uuid>``. The topic does not
 travel inside ``filters``: the list views validate filter columns strictly.
@@ -294,11 +295,15 @@ def _narrowed(assignments, narrowing: dict):
 
 def attach_topic_meta(response, meta: dict):
     """Puts ``meta["topic_filter"]`` into ``result.metadata`` of a 200 list
-    response; any other response is left as it is."""
+    response (into ``metadata`` of a page sent without a ``result``, as the
+    voice call list sends its page); any other response is left as it
+    is."""
     if not meta or getattr(response, "status_code", None) != 200:
         return response
     data = getattr(response, "data", None)
     result = data.get("result") if isinstance(data, dict) else None
+    if result is None and isinstance(data, dict) and "results" in data:
+        result = data
     if not isinstance(result, dict):
         return response
     metadata = result.setdefault("metadata", {})
