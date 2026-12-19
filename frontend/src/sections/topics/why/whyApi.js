@@ -1049,6 +1049,29 @@ export function doseModel(
     maxX,
     bracket,
     unit,
+    ends: sign === 0 ? null : doseEnds(name, a, a + b, unit),
+  };
+}
+
+// Units the dose axis writes as a word, once, on its top tick: the line's
+// end labels leave them out, as the ticks do.
+const WORD_UNITS = new Set(["ms", "spans", "count", "score"]);
+
+/**
+ * The fitted line's two ends as the design labels them, within the card's
+ * word cap: at 0% the level of the runs on other versions ("Others 91%"),
+ * at 100% everything on the change ("All on v2.4 55%"). A fit that runs
+ * past what the metric can be reads at the edge it can reach: 0, or 100 for
+ * a percentage. A flat line has no ends to name.
+ */
+function doseEnds(name, start, end, unit) {
+  const possible = (value) =>
+    unit === "%" ? Math.min(100, Math.max(0, value)) : Math.max(0, value);
+  const write = (value) =>
+    formatValue(possible(value), WORD_UNITS.has(unit) ? "" : unit);
+  return {
+    start: `Others ${write(start)}`,
+    end: `All on ${name || "it"} ${write(end)}`,
   };
 }
 
@@ -3032,8 +3055,13 @@ export const COST_FACTORS = [
 
 const PER_MILLION = 1e6;
 
+// A topic's cost per session splits into the same two factors, read over
+// its own sessions.
+const TOPIC_COST = "cost_per_session";
+
 function isCostMetric(explanation) {
   const metric = explanation?.request?.metric ?? explanation?.metric;
+  if (metric?.type === "topic_measure") return metric?.id === TOPIC_COST;
   return metric?.type !== "eval_metric" && metric?.id === COST_METRIC;
 }
 
@@ -3090,7 +3118,11 @@ export function costFactorsModel(explanation) {
   if (result?.verdict?.kind !== OVERLAP || !isCostMetric(explanation)) {
     return null;
   }
-  const split = isRow(result?.decompose?.split) ? result.decompose.split : null;
+  // The whole project's cost keeps its factors as its split; a topic's,
+  // beside its split by attribute (`decompose.factors`).
+  const saved = result?.decompose;
+  let split = isRow(saved?.split) ? saved.split : null;
+  if (isRow(saved?.factors)) split = saved.factors;
   const factors = isRow(split?.factors) ? split.factors : null;
   if (!factors) return null;
   const read = COST_FACTORS.map((item) => ({
@@ -3300,6 +3332,16 @@ const onsetDay = (result) =>
 // Suggestions at most.
 const ASK_CHIPS = 3;
 
+// A change's name as a chip writes it, short enough that two chips naming
+// it still read apart: a prompt version by its version alone ("Prompt
+// v2.4", not "support-agent system prompt v2.4"); any other by its label.
+const PROMPT_VERSION = /\s(v[\w.-]+)$/i;
+function askName(event) {
+  const name = isText(event?.label) ? event.label.trim() : "";
+  const version = event?.kind === "prompt" ? PROMPT_VERSION.exec(name) : null;
+  return version ? `Prompt ${version[1]}` : name;
+}
+
 // The question the explanation's family asks of each trace first: whether
 // it was scored correctly when the way it is measured changed, whether it
 // is a new kind of request when the users changed, and otherwise whether
@@ -3316,8 +3358,7 @@ function familyQuestion(explanation) {
   if (family === "users") {
     return { key: "requests", question: "Is this a new kind of request?" };
   }
-  const event = eventById(result, leadEventId(result));
-  const name = isText(event?.label) ? event.label.trim() : "";
+  const name = askName(eventById(result, leadEventId(result)));
   if (!name) return null;
   const worse =
     changeIsWorse(explanation?.request, changeOf(result)?.delta) === true;
@@ -3336,12 +3377,19 @@ function whereQuestion(explanation) {
   if (!worst) return null;
   const result = explanation?.result;
   const worse = changeIsWorse(explanation?.request, changeOf(result)?.delta);
+  // A service reads by its name ("in checkout"); an attribute's value
+  // names its attribute too ("for plan_tier plus"), or it reads as nothing.
+  // The attribute keeps its own spelling: one word, within the chip's six.
+  const key = result?.decompose?.segment_key;
+  const attribute =
+    isText(key) && key.startsWith(ATTRIBUTE_PREFIX) ? segmentWord(key) : "";
+  const where = attribute
+    ? `for ${attribute} ${worst.label}`
+    : `in ${worst.label}`;
   return {
     key: "where",
     question:
-      worse === true
-        ? `What went wrong in ${worst.label}?`
-        : `What changed in ${worst.label}?`,
+      worse === true ? `What went wrong ${where}?` : `What changed ${where}?`,
   };
 }
 
@@ -3352,8 +3400,7 @@ function failuresQuestion(explanation) {
   const result = explanation?.result;
   const family = result?.family ?? explanation?.family;
   if (family && family !== "agent") return null;
-  const event = eventById(result, leadEventId(result));
-  const name = isText(event?.label) ? event.label.trim() : "";
+  const name = askName(eventById(result, leadEventId(result)));
   const worse =
     changeIsWorse(explanation?.request, changeOf(result)?.delta) === true;
   if (!name || !worse) return null;
@@ -4389,24 +4436,64 @@ export function isScopedRequest(request) {
   return isText(topic?.topic_id);
 }
 
+// The releases a topic's sessions keep by name: from a marker or the spans.
+const RELEASE_ORIGINS = [
+  "from release markers",
+  "from span attribute service.version",
+];
+
+// Whether a topic's sessions record the change, so a guard can save the
+// topic's own failing sessions with it: a prompt version Prompts knows (not
+// a label moved onto one), a model, or a named release.
+function topicGuardLead(lead) {
+  if (lead.kind === "agent") {
+    return isText(lead.label) && RELEASE_ORIGINS.includes(lead.origin);
+  }
+  if (!GUARDED_KINDS.includes(lead.kind) || !isText(lead.ref)) return false;
+  if (lead.kind === "model") return true;
+  return (
+    UUID_TEXT.test(lead.ref.trim()) &&
+    !String(lead.id ?? "").startsWith("prompt:label-")
+  );
+}
+
 /**
  * "Guard next version": the failing runs of the change that leads are saved
  * as a dataset (and a Simulate scenario when the project has an agent), so
  * the next version is tested on them before release. Offered only where the
  * server can save them: a whole-project answer whose leading change is a
- * prompt version Prompts knows, or a model, that ramped up on the spans.
- * `{ label, tip, lead }`, or null.
+ * prompt version Prompts knows, or a model, that ramped up on the spans; or
+ * a topic's answer (with no scope filters, not a saved report) whose
+ * leading change its sessions record, when the topic's own failing sessions
+ * are saved. `{ label, tip, lead }`, or null.
  */
 export function guardOffer(explanation) {
   if (explanation?.status !== "completed") return null;
-  if (isScopedRequest(explanation?.request)) return null;
+  const request = explanation?.request;
   const result = explanation?.result;
   const lead = eventById(result, leadEventId(result));
-  if (!lead || !GUARDED_KINDS.includes(lead.kind)) return null;
-  if (!isText(lead.ref) || !Array.isArray(lead.ramp) || !lead.ramp.length) {
-    return null;
+  if (!lead) return null;
+  if (request?.metric?.type === "topic_measure") {
+    const filters = request?.scope?.filters;
+    if (Array.isArray(filters) && filters.length > 0) return null;
+    if (isText(request?.metric?.run_id) || !topicGuardLead(lead)) return null;
+    // Only a change for the worse whose pairs went worse leaves failing
+    // sessions to save: a change for the better, or a measure with no
+    // failing session (a cost), offers nothing the server could keep.
+    const worse = changeIsWorse(request, changeOf(result)?.delta) === true;
+    const failed = Number(result?.behaviour?.summary?.flips?.worse);
+    if (!worse || !(failed > 0)) return null;
+  } else {
+    if (isScopedRequest(request) || !GUARDED_KINDS.includes(lead.kind)) {
+      return null;
+    }
+    if (!isText(lead.ref) || !Array.isArray(lead.ramp) || !lead.ramp.length) {
+      return null;
+    }
+    if (lead.kind === "prompt" && !UUID_TEXT.test(lead.ref.trim())) {
+      return null;
+    }
   }
-  if (lead.kind === "prompt" && !UUID_TEXT.test(lead.ref.trim())) return null;
   const name = isText(lead.label) ? lead.label.trim() : lead.ref;
   return {
     label: "Guard next version",

@@ -336,6 +336,15 @@ export function behaviourOf(result) {
   };
   const rows = rowsOf(summary?.rows);
   const path = pathOf(summary?.path);
+  // A topic's release is read from its own sessions only: its part holds
+  // matched pairs and no rows or path, and no reason for them is owed.
+  const pairsOnly =
+    !rows.length &&
+    !path &&
+    !summary?.reason &&
+    !behaviour.reason &&
+    (isObject(summary?.flips) || isObject(summary?.example_pair));
+  if (pairsOnly) return null;
   const why =
     REASON_TEXT[summary?.reason] ??
     REASON_TEXT[behaviour.reason] ??
@@ -473,13 +482,20 @@ export const ROLE_WORD = {
 // Turns shown per side of the example.
 export const MAX_TURNS = 6;
 
-function exampleSide(side) {
+// A turn's speaker. `userWord` names the person in the project's words
+// ("Customer", "Caller", "Developer") when the pair says who they are.
+function roleWord(role, userWord) {
+  if (role === "user" && userWord) return userWord;
+  return ROLE_WORD[role] ?? "";
+}
+
+function exampleSide(side, userWord = "") {
   if (!isObject(side) || !Array.isArray(side.turns)) return null;
   const turns = side.turns
     .filter((turn) => isObject(turn) && isText(turn.text))
     .slice(0, MAX_TURNS)
     .map((turn) => ({
-      role: ROLE_WORD[turn.role] ?? "",
+      role: roleWord(turn.role, userWord),
       text: turn.text,
       differs: turn.differs === true,
     }));
@@ -496,13 +512,15 @@ function exampleSide(side) {
  * `result.example_pair`) `= { before: { label, trace_id, turns: [{ role,
  * text, differs }] }, after: {…} }`: `{ before, after }`, each `{ label,
  * traceId, turns }`, or null unless both sides have a turn with text. The
- * pair is one that went worse, so `after` is the run that failed.
+ * pair is one that went worse, so `after` is the run that failed. A topic's
+ * pair names its person (`user_word`), which the user's turns read as.
  */
 export function examplePairOf(result) {
   const pair = pairsPart(result, "example_pair");
   if (!isObject(pair)) return null;
-  const before = exampleSide(pair.before);
-  const after = exampleSide(pair.after);
+  const userWord = isText(pair.user_word) ? pair.user_word.trim() : "";
+  const before = exampleSide(pair.before, userWord);
+  const after = exampleSide(pair.after, userWord);
   return before && after ? { before, after } : null;
 }
 
@@ -511,10 +529,37 @@ export function examplePairOf(result) {
 /** Spans read from each trace of the pair, and rows the trace view shows. */
 export const MAX_TRACE_SPANS = 200;
 export const MAX_TRACE_ROWS = 8;
-// What two lined-up spans are compared on, and how many differences a row
-// shows.
-const TRACE_ATTRS = ["model"];
+// What two lined-up spans are compared on, each named as a row shows it and
+// read from the span's own field or the first of its attributes that holds
+// a value: the model, the prompt version, the release, and a voice agent's
+// speech models. A row shows at most MAX_DIFFS differences.
+const TRACE_ATTRS = [
+  { key: "model", field: "model" },
+  {
+    key: "prompt_version",
+    attributes: ["llm.prompt_template.version", "prompt_version"],
+  },
+  { key: "agent.version", attributes: ["service.version", "agent.version"] },
+  { key: "stt.model", attributes: ["gen_ai.voice.stt.model", "stt.model"] },
+  { key: "tts.model", attributes: ["gen_ai.voice.tts.model", "tts.model"] },
+];
 const MAX_DIFFS = 2;
+
+const attrText = (value) =>
+  isText(value) || isNumber(value) ? String(value).trim() : null;
+
+// A span's value of one compared attribute, or null when it has none.
+function traceAttr(span, { field, attributes = [] }) {
+  if (field) return attrText(span[field]);
+  const sources = [span.span_attributes, span.resource_attributes];
+  for (const key of attributes) {
+    for (const source of sources) {
+      const value = isObject(source) ? attrText(source[key]) : null;
+      if (value) return value;
+    }
+  }
+  return null;
+}
 // Two lined-up spans, one of which took over this many times as long as the
 // other, never fold away, so the shared time scale still shows the gap.
 const SAME_TIME_RATIO = 2;
@@ -522,8 +567,9 @@ const SAME_TIME_RATIO = 2;
 function traceSpan(span, depth, index) {
   const ms = [span.latency_ms, span.latency].find(isNumber);
   const attrs = {};
-  TRACE_ATTRS.forEach((key) => {
-    if (isText(span[key])) attrs[key] = span[key];
+  TRACE_ATTRS.forEach((attr) => {
+    const value = traceAttr(span, attr);
+    if (value) attrs[attr.key] = value;
   });
   return {
     id: isText(span.id) ? span.id : `span-${index}`,
@@ -734,6 +780,10 @@ export function failingQuestion(explanation) {
  * version. Null without a window to ask about.
  */
 export function seeAllSeed(explanation) {
+  // A topic's pairs are its own sessions, scored by its own measure: every
+  // trace of the project asked about an error flag is not what they count,
+  // so "See all" is not offered there.
+  if (explanation?.request?.metric?.type === "topic_measure") return null;
   const windows = changeWindowsOf(explanation);
   if (!windows) return null;
   const window = windows.after ?? windows.whole;

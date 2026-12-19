@@ -257,7 +257,23 @@ const columns = {
   typography: "s1",
   py: 1,
 };
-function Changes({ items, quality }) {
+// Whether the explanation names its cause from a same-days comparison: the
+// cause's sessions against those without it, on the same days, apart. The
+// journey's own record counts then add nothing to the cause, and its
+// caveats about timing would contradict the verdict.
+function comparedCause(result) {
+  if (result?.verdict?.kind !== "cause") return false;
+  const checks = Array.isArray(result?.checks) ? result.checks : [];
+  return checks.some(
+    (check) => check?.id === "same_days" && check?.state === "pass",
+  );
+}
+
+const COMPARED_NOTE =
+  "The cause above was compared with the sessions on the same days that did not have it.";
+
+function Changes({ items, quality, compared = false }) {
+  if (!items.length && compared) return null;
   if (!items.length)
     return (
       <Typography variant="s1" color="text.secondary">
@@ -308,6 +324,7 @@ function Changes({ items, quality }) {
 Changes.propTypes = {
   items: PropTypes.array.isRequired,
   quality: PropTypes.string,
+  compared: PropTypes.bool,
 };
 
 export default function ChangeJourney({
@@ -352,6 +369,13 @@ export default function ChangeJourney({
     last && !updated && explanation.truth_status === "still_true";
   const tool = changes.find((c) => c.key === "tool_name");
   const concurrent = changes.find((c) => c.overlap);
+  // The cause was compared on the same days: the journey says that rather
+  // than doubt the verdict, and with no version shift of its own to show it
+  // is titled for that comparison.
+  // Only the failing step: at recovery the caveat is about which edit fixed
+  // it, which the comparison does not say.
+  const sameDays = selected === 0 && comparedCause(explanation.result);
+  const compared = !changes.length && sameDays;
   const title =
     tool &&
     tool.after.n === tool.after.total &&
@@ -365,15 +389,19 @@ export default function ChangeJourney({
         ? changes.length === 1
           ? dimensions[changes[0].key] + " changed"
           : changes.length + " changes observed together"
-        : notes.length
-          ? "Recorded near the change"
-          : "No verified version difference";
+        : compared
+          ? "Compared on the same days"
+          : notes.length
+            ? "Recorded near the change"
+            : "No verified version difference";
   const note =
     changes.length > 1 && !concurrent
       ? "These changes coincided. Their individual effects are unresolved."
       : concurrent
         ? "Matched on time and other recorded versions. Unmeasured differences may remain."
-        : "Timing and release notes alone cannot establish cause.";
+        : sameDays
+          ? COMPARED_NOTE
+          : "Timing and release notes alone cannot establish cause.";
   const firstTone = bad
     ? "status.danger.fg"
     : improved
@@ -536,7 +564,7 @@ export default function ChangeJourney({
           )}
           <Box sx={small}>{note}</Box>
         </Stack>
-        <Changes items={changes} quality={step.quality} />
+        <Changes items={changes} quality={step.quality} compared={compared} />
       </Box>
       <Stack {...inline}>
         <Box

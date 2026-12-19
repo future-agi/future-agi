@@ -124,6 +124,16 @@ describe("The behaviour rows", () => {
     );
   });
 
+  it("says a topic's pairs are its own sessions", () => {
+    state.query = withResult({
+      behaviour: behaviour({ across: "project", pairs_across: "topic" }),
+    });
+    renderPage();
+    expect(section()).toHaveTextContent(
+      "Rows across every topic's runs; pairs from this topic",
+    );
+  });
+
   it("colours only the row with the largest standardised change", () => {
     // Out of order: the page finds the largest change itself.
     state.query = withResult({

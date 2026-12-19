@@ -279,6 +279,35 @@ describe("doseModel", () => {
     expect(symmetric.b).toBe(0);
   });
 
+  it("names the line's two ends as the design does", () => {
+    // 91% with none on v2.4, 91 − 24 = 67% with all on it.
+    const model = modelOf(doseExplanation());
+    expect(model.ends).toEqual({
+      start: "Others 91%",
+      end: "All on v2.4 67%",
+    });
+    // A fit that runs below what a rate can be reads at 0%.
+    const steep = modelOf(doseWith({ points: daily([40, 20, 0]) }));
+    expect(steep.ends.end).toBe("All on v2.4 0%");
+    // A unit written as a word is left to the axis; a flat line has no ends.
+    const slower = modelOf(
+      doseWith({ unit: "ms", points: daily([1240, 1600, 1960]) }),
+    );
+    // 1,000 ms with none on it, 1,000 + 1,200 with all on it.
+    expect(slower.ends).toEqual({
+      start: "Others 1,000",
+      end: "All on v2.4 2,200",
+    });
+    expect(modelOf(doseWith({ points: daily([80, 80, 80]) })).ends).toBeNull();
+    renderDose(model);
+    expect(screen.getByTestId("why-dose-end-start")).toHaveTextContent(
+      /^Others 91%$/,
+    );
+    expect(screen.getByTestId("why-dose-end-end")).toHaveTextContent(
+      /^All on v2\.4 67%$/,
+    );
+  });
+
   it("brackets the waterfall's part not explained, from Before", () => {
     const model = modelOf(doseExplanation());
     expect(model.bracket.from).toBe(92);
@@ -579,9 +608,11 @@ describe("The dose chart on the page", () => {
     expect(within(dose()).getByTestId("why-dose-answer")).toHaveTextContent(
       /^Each 10% on v2\.4 · −2\.4 points$/,
     );
-    // The x axis is each day's mean hourly rollout, said once under it.
-    expect(within(dose()).getByTestId("why-dose-x-caption")).toHaveTextContent(
-      /^Mean hourly rollout$/,
+    // The x axis is each day's mean hourly rollout, said in the chart's
+    // label and ⓘ; the line's ends are named on the chart instead.
+    expect(within(dose()).queryByTestId("why-dose-x-caption")).toBeNull();
+    expect(within(dose()).getByTestId("why-dose-end-end")).toHaveTextContent(
+      /^All on v2\.4 67%$/,
     );
     expect(within(dose()).getAllByTestId("why-dose-dot")).toHaveLength(3);
     // Screen readers hear the days seen, and which ends are projections.

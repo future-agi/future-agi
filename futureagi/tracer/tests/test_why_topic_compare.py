@@ -16,6 +16,7 @@ from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessi
 from tracer.models.why import WhyExplanation
 from tracer.services.why import (
     change_points,
+    events,
     explanations,
     lanes,
     topic_compare,
@@ -323,18 +324,32 @@ def test_a_topic_cause_reads_how_the_agent_behaves_across_every_topics_runs(
         summarise=summarise,
     )
     monkeypatch.setattr(explanations, "_behaviour", lambda: module)
+
+    def no_cluster(*_):
+        raise events.NotConnected
+
+    monkeypatch.setattr(events, "connected_rows", no_cluster)
     explanations.summarise_behaviour(str(explanation.id))
     explanation.refresh_from_db()
     part = explanation.result["behaviour"]
     assert read == [{"kind": "prompt", "value": str(story["new"].id)}]
     assert part["event_id"] == event["id"]
     assert part["reason"] is None
-    # The runs keep their version, not their topic: the part says so.
+    # The runs keep their version, not their topic: the rows say so, and
+    # the pairs say they are the topic's own.
     assert part["across"] == explanations.PROJECT_RUNS
-    # Single conversations may be another topic's: no pairs, no example.
+    assert part["pairs_across"] == explanations.TOPIC_SESSIONS
+    # The matched pairs are the topic's own sessions, never another topic's:
+    # on days 7 to 13 each model pairs its v1 sessions with as many on v2
+    # (4 on one model, 6 on the other), 70 pairs in all.
     summary = part["summary"]
-    assert summary["flips"] is None and summary["example_pair"] is None
-    assert summary["pairs_reason"] == explanations.SCOPE_NOT_SUPPORTED
+    assert summary["pairs_reason"] is None
+    flips = summary["flips"]
+    assert flips["worse"] + flips["better"] + flips["same"] == 70
+    assert flips["worse"] > flips["better"]
+    assert flips["matched_on"] == "same day, topic and model"
+    # With no cluster to read the transcripts, there is no example.
+    assert summary["example_pair"] is None
 
 
 def test_a_percentile_keeps_why_it_was_not_compared(story):

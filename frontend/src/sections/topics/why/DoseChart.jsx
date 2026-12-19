@@ -15,9 +15,12 @@ import { formatValue, niceTicks } from "./whyApi";
 // Whether the number followed the change's rollout: one dot per day the
 // change ran, its share of that day across and the number that day up, with
 // the line fitted through them. The line is solid over the shares seen and
-// dashed out to 0% and 100%. Beside its start, a bracket from Before marks
-// the part the waterfall leaves not explained. A replay of the change, once
-// one is available, sits on the title row.
+// dashed out to 0% and 100%, and its two ends are named as the design names
+// them ("Others 91%", "All on v2.4 55%"). Beside its start, a bracket from
+// Before marks the part the waterfall leaves not explained. What the x axis
+// reads, each day's mean hourly rollout, is in the ⓘ and the chart's label:
+// the end labels take the words a caption would, within the card's cap. A
+// replay of the change, once one is available, sits on the title row.
 
 const PLOT = 180;
 const GUTTER = 48;
@@ -100,9 +103,13 @@ export default function DoseChart({ model, worse = null, eventId = null }) {
   const theme = useTheme();
   const Replay = useWhyAction(REPLAY_ACTION);
   const { title, slopeText, points, a, b, minX, maxX, bracket, unit } = model;
+  const { ends } = model;
   const { ticks, at } = scaleOf(model);
   const labels = tickLabels(ticks, unit);
   const color = lineColor(theme, worse);
+  let endColor = "text.primary";
+  if (worse === true) endColor = "status.danger.fg";
+  else if (worse === false) endColor = "status.success.fg";
   // In the plot's own box, 0–100 both ways, y down.
   const px = (x) => x * 100;
   const py = (value) => 100 - at(value);
@@ -141,6 +148,8 @@ export default function DoseChart({ model, worse = null, eventId = null }) {
   const outside = outsideBands(ticks[0], top, unit);
   const bracketLow = bracket ? Math.min(bracket.from, bracket.to) : 0;
   const bracketHigh = bracket ? Math.max(bracket.from, bracket.to) : 0;
+  // The start's name sits above the line's start, and above the bracket.
+  const startLevel = bracket ? Math.max(a, bracketHigh) : a;
   return (
     <Box
       data-testid="why-dose"
@@ -285,6 +294,42 @@ export default function DoseChart({ model, worse = null, eventId = null }) {
                 }}
               />
             ))}
+            {ends && (
+              <>
+                {/* The line's ends named as the design does: the other
+                    versions at 0%, everything on the change at 100%. */}
+                <Typography
+                  variant="s3"
+                  data-testid="why-dose-end-start"
+                  sx={{
+                    position: "absolute",
+                    left: bracket ? 36 : 10,
+                    bottom: `calc(${at(startLevel)}% + 6px)`,
+                    color: "text.secondary",
+                    fontWeight: 500,
+                    fontVariantNumeric: "tabular-nums",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {ends.start}
+                </Typography>
+                <Typography
+                  variant="s3"
+                  data-testid="why-dose-end-end"
+                  sx={{
+                    position: "absolute",
+                    right: 0,
+                    bottom: `calc(${at(a + b)}% + 6px)`,
+                    color: endColor,
+                    fontWeight: 600,
+                    fontVariantNumeric: "tabular-nums",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {ends.end}
+                </Typography>
+              </>
+            )}
             {bracket && (
               <>
                 <Box
@@ -348,18 +393,11 @@ export default function DoseChart({ model, worse = null, eventId = null }) {
         <Stack
           direction="row"
           alignItems="baseline"
-          justifyContent="space-between"
+          justifyContent="flex-end"
           flexWrap="wrap"
           gap={1}
           sx={{ ml: `${GUTTER}px`, mt: 0.5 }}
         >
-          <Typography
-            variant="s3"
-            data-testid="why-dose-x-caption"
-            sx={{ color: "text.tertiary" }}
-          >
-            {DOSE_AXIS}
-          </Typography>
           <Typography
             variant="s1"
             data-testid="why-dose-answer"
@@ -396,6 +434,11 @@ DoseChart.propTypes = {
       text: PropTypes.string.isRequired,
     }),
     unit: PropTypes.string,
+    /** The line's two ends, named: `{ start, end }`. */
+    ends: PropTypes.shape({
+      start: PropTypes.string.isRequired,
+      end: PropTypes.string.isRequired,
+    }),
   }).isRequired,
   /** true for a line for the worse, false for the better, null if neither. */
   worse: PropTypes.bool,

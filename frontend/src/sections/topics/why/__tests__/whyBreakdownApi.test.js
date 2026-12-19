@@ -1759,6 +1759,29 @@ describe("the hand-off seeds", () => {
     ]);
   });
 
+  it("names an attribute's value with its attribute, and a prompt by its version", () => {
+    const base = breakdownExplanation();
+    const byPlan = breakdownExplanation({
+      result: {
+        decompose: { ...base.result.decompose, segment_key: "attr:plan_tier" },
+        events: base.result.events.map((event) =>
+          event.kind === "prompt"
+            ? { ...event, label: "support-agent system prompt v2.4" }
+            : event,
+        ),
+      },
+    });
+    const asked = askQuestions(byPlan).map((item) => item.question);
+    expect(asked).toEqual([
+      "Did replies change after Prompt v2.4?",
+      "Which Prompt v2.4 traces went wrong?",
+      "What went wrong for plan_tier checkout?",
+    ]);
+    asked.forEach((question) =>
+      expect(countWords(question)).toBeLessThanOrEqual(6),
+    );
+  });
+
   it("asks what the family asks first", () => {
     const of = (family) =>
       askQuestions(explanation({ result: { family } })).map(
