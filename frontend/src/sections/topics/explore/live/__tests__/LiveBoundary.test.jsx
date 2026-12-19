@@ -110,11 +110,25 @@ describe("Topics first visit", () => {
       screen.queryByRole("button", { name: "Open saved reports" }),
     ).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(await screen.findByText("Saved report data")).toBeVisible();
+    // Not set up: the first-time page, as the design opens Topics.
+    expect(
+      await screen.findByText("What users want, where your AI falls short."),
+    ).toBeVisible();
   });
-  it("offers setup, and no saved-reports switch, beside an existing report", async () => {
+  // Changed with the design: a project that is not set up opens on the
+  // setup page even when it has a saved report (reports live under
+  // Reports); before, it kept the report's view.
+  it("opens a project that is not set up on setup, though it has a report", async () => {
     state.reports = [{ unit: "sessions", lens: "usage" }];
     setup();
+    expect(
+      await screen.findByRole("button", { name: "Set up Topics" }),
+    ).toBeVisible();
+    expect(screen.queryByText("Saved report data")).toBeNull();
+  });
+  it("keeps a report's view for a link that names its grouping", async () => {
+    state.reports = [{ unit: "sessions", lens: "usage" }];
+    setup("/?lens=usage");
     expect(await screen.findByText("Saved report data")).toBeVisible();
     expect(
       screen.getByRole("button", { name: "Set up live Topics" }),
@@ -124,10 +138,14 @@ describe("Topics first visit", () => {
       screen.queryByRole("button", { name: "View live Topics" }),
     ).toBeNull();
   });
-  it("shows a viewer the existing report with no setup button", async () => {
+  it("shows a viewer the setup page's note, and a report's view no setup button", async () => {
     state.canWrite = false;
     state.reports = [{ unit: "sessions", lens: "usage" }];
-    setup();
+    const view = setup();
+    expect(await screen.findByText(/Ask an admin/)).toBeVisible();
+    expect(screen.queryByText("Saved report data")).toBeNull();
+    view.unmount();
+    setup("/?lens=usage");
     expect(await screen.findByText("Saved report data")).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Set up live Topics" }),
@@ -171,7 +189,7 @@ describe("Topics first visit", () => {
   });
   it("preserves an existing report and requires an explicit assisted model choice", async () => {
     state.reports = [{ unit: "sessions", lens: "usage" }];
-    setup();
+    setup("/?lens=usage");
     expect(await screen.findByText("Saved report data")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Set up live Topics" }));
     fireEvent.click(screen.getByRole("radio", { name: "AI-assisted" }));
@@ -260,10 +278,10 @@ describe("Topics first visit", () => {
   it("ignores ?settings=1 for a viewer", async () => {
     state.canWrite = false;
     state.reports = [{ unit: "sessions", lens: "usage" }];
-    setup("/?settings=1");
+    setup("/?lens=usage&settings=1");
     expect(await screen.findByText("Saved report data")).toBeVisible();
     expect(screen.queryByRole("dialog", { name: "Live Topics" })).toBeNull();
-    expect(location()).toBe("/?settings=1");
+    expect(location()).toBe("/?lens=usage&settings=1");
   });
   it("serializes filters once and routes Explore and Split through generated contracts", async () => {
     const filters = [{ column_id: "provider" }];
