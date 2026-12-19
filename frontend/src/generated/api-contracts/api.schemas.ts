@@ -15996,6 +15996,144 @@ export interface VectorDBColumnRequestApi {
   vector_length?: number;
 }
 
+export interface AssignmentPersonApi {
+  id: string;
+  name: string;
+}
+
+export type AssignmentApiStatus =
+  (typeof AssignmentApiStatus)[keyof typeof AssignmentApiStatus];
+
+export const AssignmentApiStatus = {
+  open: "open",
+  done: "done",
+} as const;
+
+export interface AssignmentApi {
+  id: string;
+  dataset_id: string;
+  row_id: string;
+  example_id: string;
+  run_id: string;
+  assignee: AssignmentPersonApi;
+  assigned_by: AssignmentPersonApi;
+  note: string;
+  due_at: string;
+  status: AssignmentApiStatus;
+  /** @minLength 1 */
+  batch_id: string;
+  created_at: string;
+  updated_at: string;
+  done_at: string;
+  done_by: AssignmentPersonApi;
+}
+
+export interface AssignmentCountsApi {
+  open: number;
+  overdue: number;
+  done: number;
+  unassigned: number;
+}
+
+export interface AssignmentPersonCountApi {
+  id: string;
+  name: string;
+  open: number;
+  rows: number;
+}
+
+export interface AssignmentLimitsApi {
+  max_rows: number;
+}
+
+export interface AssignmentMemberApi {
+  id: string;
+  name: string;
+  /** @minLength 1 */
+  email: string;
+  can_view: boolean;
+}
+
+export interface AssignmentPermissionsApi {
+  view: boolean;
+  edit: boolean;
+}
+
+export interface AssignmentMeApi {
+  id: string;
+  name: string;
+  perms: AssignmentPermissionsApi;
+}
+
+export interface AssignmentListResultApi {
+  assignments: AssignmentApi[];
+  row_ids: string[];
+  counts: AssignmentCountsApi;
+  open_rows: number;
+  people: AssignmentPersonCountApi[];
+  limits: AssignmentLimitsApi;
+  members: AssignmentMemberApi[];
+  me: AssignmentMeApi;
+}
+
+export interface AssignmentListResponseApi {
+  status: boolean;
+  result: AssignmentListResultApi;
+}
+
+export interface AssignmentCreateApi {
+  row_ids: string[];
+  assignee_id: string;
+  run_id?: string;
+  note?: string;
+  due_at?: string;
+}
+
+export interface AssignmentMovedApi {
+  row_id: string;
+  from: AssignmentPersonApi;
+}
+
+export interface AssignmentCreateResultApi {
+  created: number;
+  moved: AssignmentMovedApi[];
+  assignments: AssignmentApi[];
+  /** @minLength 1 */
+  batch_id: string;
+}
+
+export interface AssignmentCreateResponseApi {
+  status: boolean;
+  result: AssignmentCreateResultApi;
+}
+
+export type AssignmentPatchApiStatus =
+  (typeof AssignmentPatchApiStatus)[keyof typeof AssignmentPatchApiStatus];
+
+export const AssignmentPatchApiStatus = {
+  open: "open",
+  done: "done",
+} as const;
+
+export interface AssignmentPatchApi {
+  status?: AssignmentPatchApiStatus;
+  assignee_id?: string;
+  due_at?: string;
+  unassign?: boolean;
+}
+
+export interface AssignmentPatchResultApi {
+  assignment: AssignmentApi;
+  reassigned?: AssignmentMemberApi;
+  unassigned?: boolean;
+  removed?: AssignmentApi;
+}
+
+export interface AssignmentPatchResponseApi {
+  status: boolean;
+  result: AssignmentPatchResultApi;
+}
+
 export interface DatasetBaselineApi {
   baseline_run_id: string;
   /** @minLength 1 */
@@ -93213,6 +93351,20 @@ export type ModelHubDatasetsQueryListParams = {
    */
   group_by?: string;
   starred_first?: boolean;
+};
+
+export type DatasetAssignmentsListParams = {
+  /**
+   * @minLength 1
+   */
+  assignee?: string;
+  status?: string;
+  run_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  timezone?: string;
 };
 
 export type DatasetBestOfReadParams = {

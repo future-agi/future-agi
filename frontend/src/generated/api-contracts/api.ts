@@ -351,6 +351,11 @@ import type {
   AskLaunchResponseApi,
   AskListResponseApi,
   AssignItemsApi,
+  AssignmentCreateApi,
+  AssignmentCreateResponseApi,
+  AssignmentListResponseApi,
+  AssignmentPatchApi,
+  AssignmentPatchResponseApi,
   AttachmentBootstrapRequestApi,
   AttachmentBootstrapResponseApi,
   AttachmentCompleteRequestApi,
@@ -589,6 +594,7 @@ import type {
   DatasetAddEmptyRowsRequestApi,
   DatasetAddRowsFromExistingRequestApi,
   DatasetAddRowsRequestApi,
+  DatasetAssignmentsListParams,
   DatasetAuditListParams,
   DatasetAuditResponseApi,
   DatasetBaselinePinRequestApi,
@@ -47117,6 +47123,249 @@ export const modelHubDatasetsAddVectorDbColumnCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(vectorDBColumnRequestApi),
+    },
+  );
+};
+
+export type datasetAssignmentsListResponse200 = {
+  data: AssignmentListResponseApi;
+  status: 200;
+};
+
+export type datasetAssignmentsListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetAssignmentsListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetAssignmentsListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetAssignmentsListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetAssignmentsListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetAssignmentsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetAssignmentsListResponseSuccess =
+  datasetAssignmentsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetAssignmentsListResponseError = (
+  | datasetAssignmentsListResponse400
+  | datasetAssignmentsListResponse403
+  | datasetAssignmentsListResponse404
+  | datasetAssignmentsListResponse409
+  | datasetAssignmentsListResponse500
+  | datasetAssignmentsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetAssignmentsListResponse =
+  | datasetAssignmentsListResponseSuccess
+  | datasetAssignmentsListResponseError;
+
+export const getDatasetAssignmentsListUrl = (
+  datasetId: string,
+  params?: DatasetAssignmentsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/assignments/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/assignments/`;
+};
+
+export const datasetAssignmentsList = async (
+  datasetId: string,
+  params?: DatasetAssignmentsListParams,
+  options?: RequestInit,
+): Promise<datasetAssignmentsListResponse> => {
+  return apiMutator<datasetAssignmentsListResponse>(
+    getDatasetAssignmentsListUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetAssignmentsCreateResponse201 = {
+  data: AssignmentCreateResponseApi;
+  status: 201;
+};
+
+export type datasetAssignmentsCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetAssignmentsCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetAssignmentsCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetAssignmentsCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetAssignmentsCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetAssignmentsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetAssignmentsCreateResponseSuccess =
+  datasetAssignmentsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetAssignmentsCreateResponseError = (
+  | datasetAssignmentsCreateResponse400
+  | datasetAssignmentsCreateResponse403
+  | datasetAssignmentsCreateResponse404
+  | datasetAssignmentsCreateResponse409
+  | datasetAssignmentsCreateResponse500
+  | datasetAssignmentsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetAssignmentsCreateResponse =
+  | datasetAssignmentsCreateResponseSuccess
+  | datasetAssignmentsCreateResponseError;
+
+export const getDatasetAssignmentsCreateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/assignments/`;
+};
+
+export const datasetAssignmentsCreate = async (
+  datasetId: string,
+  assignmentCreateApi: AssignmentCreateApi,
+  options?: RequestInit,
+): Promise<datasetAssignmentsCreateResponse> => {
+  return apiMutator<datasetAssignmentsCreateResponse>(
+    getDatasetAssignmentsCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(assignmentCreateApi),
+    },
+  );
+};
+
+export type datasetAssignmentPatchResponse200 = {
+  data: AssignmentPatchResponseApi;
+  status: 200;
+};
+
+export type datasetAssignmentPatchResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetAssignmentPatchResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetAssignmentPatchResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetAssignmentPatchResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetAssignmentPatchResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetAssignmentPatchResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetAssignmentPatchResponseSuccess =
+  datasetAssignmentPatchResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetAssignmentPatchResponseError = (
+  | datasetAssignmentPatchResponse400
+  | datasetAssignmentPatchResponse403
+  | datasetAssignmentPatchResponse404
+  | datasetAssignmentPatchResponse409
+  | datasetAssignmentPatchResponse500
+  | datasetAssignmentPatchResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetAssignmentPatchResponse =
+  | datasetAssignmentPatchResponseSuccess
+  | datasetAssignmentPatchResponseError;
+
+export const getDatasetAssignmentPatchUrl = (
+  datasetId: string,
+  assignmentId: string,
+) => {
+  return `/model-hub/datasets/${datasetId}/assignments/${assignmentId}/`;
+};
+
+export const datasetAssignmentPatch = async (
+  datasetId: string,
+  assignmentId: string,
+  assignmentPatchApi: AssignmentPatchApi,
+  options?: RequestInit,
+): Promise<datasetAssignmentPatchResponse> => {
+  return apiMutator<datasetAssignmentPatchResponse>(
+    getDatasetAssignmentPatchUrl(datasetId, assignmentId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(assignmentPatchApi),
     },
   );
 };
