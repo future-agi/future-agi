@@ -40,7 +40,9 @@ Counter contract (all byte counters are bytes):
 A fixed, read-only native host reader is run as the current user. Only if that
 reader reports a permissions failure may this module retry it with the fixed
 `sudo -n python -I <this-file> --native-reader` entry point, and only on the
-native amd64 GitHub runner. The helper accepts bounded JSON data, not commands;
+native amd64 GitHub runner. Once a read of a run has needed it, the later reads
+of that run go straight to it; a new run tries the unprivileged read first
+again. The helper accepts bounded JSON data, not commands;
 volume paths are re-derived from exact inspected volume names, while writable
 layer and local-log paths are validated beneath the fixed /var/lib/docker layout
 against exact inspected container identities. Every helper process has a hard

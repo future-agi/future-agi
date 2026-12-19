@@ -677,21 +677,29 @@ class ResourceEnvelopeTests(unittest.TestCase):
         counters = {key: SAMPLES[0][key] for key in ("disk_bytes", "wal_bytes", "temp_bytes", "memory_bytes")}
 
         class ReaderProcess:
-            def __init__(self):
-                self.returncode = None
+            def __init__(self, code):
+                self.code, self.returncode = code, None
                 self.stdin, self.stdout, self.stderr = io.BytesIO(), io.BytesIO(), io.BytesIO()
 
             def communicate(self, payload, timeout):
-                self.returncode = 0
+                self.returncode = self.code
                 return resources.canonical_json(counters), b""
 
             def poll(self):
                 return self.returncode
 
-        with patch.object(resources.subprocess, "Popen", side_effect=lambda *a, **k: ReaderProcess()) as popen:
-            FixedSampler()._fixed_reader({})
-            FixedSampler()._fixed_reader({})
-        self.assertEqual([call.args[0][0] for call in popen.call_args_list], [resources.sys.executable] * 2)
+        # The first sampler needs sudo; a second, fresh one must not inherit that.
+        first, second = FixedSampler(), FixedSampler()
+        processes = [ReaderProcess(code) for code in (3, 0, 0)]
+        with patch.object(resources.subprocess, "Popen", side_effect=processes) as popen, \
+                patch.object(resources.Path, "is_file", return_value=True), \
+                patch.object(resources.os, "access", return_value=True):
+            first._fixed_reader({})
+            second._fixed_reader({})
+        self.assertEqual([call.args[0][0] for call in popen.call_args_list],
+                         [resources.sys.executable, "/usr/bin/sudo", resources.sys.executable])
+        self.assertTrue(first._reader_fallback_used)
+        self.assertFalse(second._reader_fallback_used)
 
     def test_a_reader_that_never_needed_sudo_does_not_use_it(self):
         counters = {key: SAMPLES[0][key] for key in ("disk_bytes", "wal_bytes", "temp_bytes", "memory_bytes")}
