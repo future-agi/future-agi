@@ -342,7 +342,7 @@ def _fallback_status_reason_from_fields(
     recorded_reason: Any,
     native_budget: Any,
 ) -> UnfinishedReason | None:
-    recorded = _RUN_STATUS_REASON_VALUES.get(recorded_reason)  # type: ignore[arg-type]
+    recorded = _RUN_STATUS_REASON_VALUES.get(recorded_reason)
     if recorded is not None:
         return recorded
     if isinstance(native_budget, dict):
