@@ -184,5 +184,7 @@ urlpatterns = [
     *account_pools_urlpatterns,
     *siem_urlpatterns,
     path("", include("agentcc.urls_billing")),
+    # Settled-entry stream for enterprise billing service credentials.
+    path("", include("agentcc.urls_settled_entries")),
     *router.urls,
 ]

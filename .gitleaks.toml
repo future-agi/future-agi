@@ -106,6 +106,7 @@ description = "Synthetic JWT fixtures in secret-redaction tests"
 paths = [
     '''^agentcc-gateway/internal/providers/openai/base_url_origin_test\.go$''',
     '''^futureagi/ee/falcon_ai/tests/test_unknown_slash_command_logging\.py$''',
+    '''^futureagi/simulate/tests/test_rl_ui_call_log_redaction\.py$''',
 ]
 
 [[rules]]
