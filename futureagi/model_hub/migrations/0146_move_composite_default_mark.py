@@ -282,6 +282,30 @@ def move_composite_default_mark(apps, schema_editor):
     return result
 
 
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["data_migration"],
+    "tables": [
+        "postgres:eval_settings",
+        "postgres:model_hub_eval_template_version",
+        "postgres:model_hub_composite_eval_child",
+    ],
+    "mitigation": (
+        "Non-atomic migration (atomic=False) iterating user composite templates "
+        "in PK order with one short transaction.atomic() per composite, "
+        "SET LOCAL lock_timeout='20s', and select_for_update(no_key=True) on "
+        "the parent row before flipping is_default; strictly idempotent, "
+        "fails closed on malformed snapshots, propagates 55P03 lock timeout, "
+        "and uses a no-op reverse to preserve live writes."
+    ),
+    "reviewer": "khushalsonawat",
+    "review": (
+        "https://github.com/future-agi/future-agi/pull/12414#discussion_r4986738424"
+    ),
+    "large_volume_rehearsal": True,
+}
+
+
 class Migration(migrations.Migration):
     atomic = False
 
