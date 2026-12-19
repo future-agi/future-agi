@@ -1,5 +1,5 @@
 import axios from "src/utils/axios";
-import { apiPath, uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 
 import { isEmbedDoc } from "./protocol";
 
@@ -32,11 +32,8 @@ import { isEmbedDoc } from "./protocol";
 // omega-embed-1.additions.json.
 export const EMBED_MODELS_MESSAGE = "embed.models";
 export const EMBED_MODELS_REQUEST_MESSAGE = "embed.models.request";
-// The models route is in the generated Swagger surface. The run
-// authorizations route is still pending backend work, so it stays registered
-// in api-contract-exceptions.js until the server serves it.
 export const CONSOLE_MODELS_PATH = apiPath("/agentcc/console-models/");
-export const RUN_AUTHORIZATIONS_PATH = uncontractedApiPath(
+export const RUN_AUTHORIZATIONS_PATH = apiPath(
   "/agentcc/console-run/authorizations/",
 );
 // A listed model id is at most 200 characters.

@@ -1,0 +1,509 @@
+"""Declared pilot connector OAuth helpers for catalog connectors.
+
+Handles runtime URL validation, URL variable rendering, endpoint reachability
+checks, and client registration summaries without depending on unmerged
+per-user OAuth session modules.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import os
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from urllib.parse import quote, urlsplit
+
+import structlog  # noqa: E402
+from django.conf import settings
+
+from agentcc.services import connector_catalog_oauth as catalog
+from agentcc.services import connector_oauth_clients as clients  # noqa: E402
+from agentcc.services import mcp_safe_fetch
+
+logger = structlog.get_logger(__name__)
+
+RUNTIME_URL_ENV = "AGENTCC_CONNECTORS_RUNTIME_URL"
+REST_RUNTIME_URL_ENV = "AGENTCC_REST_CONNECTORS_RUNTIME_URL"
+_TEMPLATE_VAR_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]{0,31})\}")
+_URL_VAR_VALUE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_FORBIDDEN_AUTHORIZE_PARAMS = frozenset(
+    {
+        "client_id",
+        "redirect_uri",
+        "response_type",
+        "scope",
+        "state",
+        "code_challenge",
+        "code_challenge_method",
+    }
+)
+
+
+@dataclass(frozen=True)
+class Pilot:
+    """Resolved OAuth sign-in specification for a declared catalog connector."""
+
+    app_id: str
+    client_group: str
+    issuer: str
+    authorize_url: str
+    token_url: str
+    revocation_url: str
+    scopes: tuple[str, ...]
+    authorize_params: tuple[tuple[str, str], ...]
+
+
+def runtime_url() -> str | None:
+    """Return the configured connectors runtime base URL if valid, else None."""
+    raw = getattr(settings, RUNTIME_URL_ENV, None) or os.environ.get(
+        RUNTIME_URL_ENV, ""
+    )
+    return _normalize_base_url(raw)
+
+
+def rest_runtime_url() -> str | None:
+    """Return the configured REST connectors runtime base URL if valid, else None."""
+    raw = (
+        getattr(settings, REST_RUNTIME_URL_ENV, None)
+        or os.environ.get(REST_RUNTIME_URL_ENV, "")
+        or runtime_url()
+        or ""
+    )
+    return _normalize_base_url(raw)
+
+
+def _normalize_base_url(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip().rstrip("/")
+    if not cleaned:
+        return None
+    parts = urlsplit(cleaned)
+    if parts.scheme not in ("https", "http") or not parts.netloc:
+        return None
+    if parts.scheme == "http" and not _is_allowed_http_host(parts.hostname or ""):
+        return None
+    return cleaned
+
+
+def _is_allowed_http_host(host: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host in ("localhost",)
+    return ip.is_loopback
+
+
+def extract_variables(
+    entry: Mapping[str, object], declared: Mapping[str, object]
+) -> dict[str, str] | None:
+    """Validate URL variables carried by a server entry against declared."""
+    raw_values = entry.get("url_variables")
+    supplied = raw_values if isinstance(raw_values, Mapping) else {}
+    if not declared:
+        return {}
+    result: dict[str, str] = {}
+    for name, spec in declared.items():
+        default = spec.get("default") if isinstance(spec, Mapping) else None
+        pattern = spec.get("pattern") if isinstance(spec, Mapping) else None
+        value = supplied.get(name, default)
+        if not isinstance(value, str) or not _URL_VAR_VALUE.fullmatch(value):
+            return None
+        if isinstance(pattern, str) and pattern:
+            try:
+                if re.fullmatch(pattern, value) is None:
+                    return None
+            except re.error:
+                return None
+        result[name] = value
+    return result
+
+
+def render_endpoint(template: object, values: Mapping[str, str]) -> str | None:
+    """Substitute validated URL variables into an OAuth endpoint template."""
+    if not isinstance(template, str) or not template:
+        return None
+    scheme, sep, rest = template.partition("://")
+    if not sep or scheme not in ("https", "http"):
+        return None
+    cut = min(
+        (idx for idx in (rest.find("/"), rest.find("?")) if idx >= 0),
+        default=len(rest),
+    )
+    host_part = rest[:cut]
+    tail_part = rest[cut:]
+    needed = set(_TEMPLATE_VAR_RE.findall(template))
+    if not needed.issubset(values.keys()):
+        return None
+    rendered_host = _TEMPLATE_VAR_RE.sub(lambda m: values[m.group(1)], host_part)
+    rendered_tail = _TEMPLATE_VAR_RE.sub(
+        lambda m: quote(values[m.group(1)], safe=""), tail_part
+    )
+    return f"{scheme}://{rendered_host}{rendered_tail}"
+
+
+def is_reachable_endpoint(url: object) -> bool:
+    """Return True when url is a valid HTTPS (or allow-listed) non-private endpoint."""
+    if not isinstance(url, str) or not url:
+        return False
+    parts = urlsplit(url)
+    if parts.scheme not in ("https", "http") or not parts.hostname:
+        return False
+    host = parts.hostname.lower()
+    allow = mcp_safe_fetch.private_allow()
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        if parts.scheme == "http":
+            return any(entry.host == host for entry in allow)
+        return True
+    if mcp_safe_fetch.classify(ip) != "public":
+        return any(
+            entry.matches(
+                host, ip, parts.port or (443 if parts.scheme == "https" else 80)
+            )
+            for entry in allow
+        )
+    return parts.scheme == "https"
+
+
+def authorize_params(
+    declared: Mapping[str, object],
+) -> tuple[tuple[str, str], ...] | None:
+    """Validate extra static OAuth authorize query parameters from a manifest."""
+    params: list[tuple[str, str]] = []
+    for key, value in sorted(declared.items()):
+        if not isinstance(key, str) or not key or key in _FORBIDDEN_AUTHORIZE_PARAMS:
+            return None
+        if not isinstance(value, str):
+            return None
+        params.append((key, value))
+    return tuple(params)
+
+
+def pilot(
+    entry: Mapping[str, object], *, provider: Mapping[str, object] | None = None
+) -> Pilot | None:
+    """Extract a Pilot OAuth spec from entry / provider, or None."""
+    record = provider if provider is not None else catalog.provider_record(entry)
+    if not isinstance(record, Mapping):
+        return None
+    app_id = record.get("app")
+    if not isinstance(app_id, str) or clients.is_excluded_oauth_name(app_id):
+        return None
+    auth = record.get("auth")
+    if not isinstance(auth, Mapping) or auth.get("kind") != "oauth2":
+        return None
+    oauth2 = auth.get("oauth2")
+    if not isinstance(oauth2, Mapping):
+        return None
+    raw_vars = oauth2.get("urlVariables")
+    values = extract_variables(entry, raw_vars if isinstance(raw_vars, Mapping) else {})
+    if values is None:
+        return None
+    authorize = render_endpoint(oauth2.get("authorizeUrl"), values)
+    token = render_endpoint(oauth2.get("tokenUrl"), values)
+    revocation = oauth2.get("revocation")
+    revoke = ""
+    if isinstance(revocation, Mapping):
+        rendered_revoke = render_endpoint(revocation.get("url"), values)
+        if rendered_revoke is None:
+            return None
+        revoke = rendered_revoke
+    if not (is_reachable_endpoint(authorize) and is_reachable_endpoint(token)):
+        return None
+    if revoke and not is_reachable_endpoint(revoke):
+        return None
+    raw_params = oauth2.get("extraAuthorizeParams")
+    params = authorize_params(raw_params if isinstance(raw_params, Mapping) else {})
+    raw_scopes = oauth2.get("scopes")
+    scopes_list = raw_scopes if isinstance(raw_scopes, list) else []
+    if params is None or not all(isinstance(s, str) and s for s in scopes_list):
+        return None
+    assert authorize is not None and token is not None
+    parts = urlsplit(authorize)
+    group = oauth2.get("clientGroup")
+    client_group = group if isinstance(group, str) and group else app_id
+    if clients.is_excluded_oauth_name(client_group):
+        return None
+    return Pilot(
+        app_id=app_id,
+        client_group=client_group,
+        issuer=f"{parts.scheme}://{parts.netloc}",
+        authorize_url=authorize,
+        token_url=token,
+        revocation_url=revoke,
+        scopes=tuple(str(s) for s in scopes_list),
+        authorize_params=params,
+    )
+
+
+def required_message(app_id: str, group: str) -> str:
+    """Return an admin-facing message explaining org OAuth client registration."""
+    try:
+        app = catalog.load_bundle().apps.get(app_id)
+    except catalog.ConnectorCatalogError:
+        app = None
+    name = (
+        str(app.get("name")) if isinstance(app, Mapping) and app.get("name") else app_id
+    )
+    return (
+        f"{name} requires an OAuth client for group '{group}'. "
+        "Register your organization's OAuth client under Connectors -> OAuth Clients."
+    )
+
+
+import structlog  # noqa: E402
+
+from agentcc.serializers.org_config import has_catalog_ref_key  # noqa: E402
+from agentcc.services import connector_catalog  # noqa: E402
+from agentcc.services import mcp_connect_clients as connect_clients  # noqa: E402
+from agentcc.services import microsoft_connect_gate as microsoft  # noqa: E402
+
+logger = structlog.get_logger(__name__)
+
+PILOT_GROUPS = {
+    "google_drive": "google",
+    "gmail": "google",
+    "google_calendar": "google",
+    "google_docs": "google",
+    "google_sheets": "google",
+    "microsoft_teams": "microsoft",
+    "microsoft_outlook": "microsoft",
+    "microsoft_onedrive": "microsoft",
+    "microsoft_sharepoint": "microsoft",
+}
+VENDOR_NAMES = {"google": "Google", "microsoft": "Microsoft"}
+PROVIDER_ID = "futureagi-rest"
+PER_USER = "per_user"
+ORG_CLIENT_REQUIRED = clients.OrgClientRequired.code
+GATEWAY_CLIENT_SOURCE = "org"
+_CLIENT_SOURCES = frozenset({"org", "platform"})
+_GATEWAY_OPERATIONS = frozenset({"connect", "list_tools", "invoke"})
+COMING_SOON = microsoft.CODE
+COMING_SOON_MESSAGE = "Connections to this app are not available in this release."
+SIGN_IN_NOT_SERVED = "sign_in_not_served"
+REGISTERED = "registered"
+PLATFORM_CLIENT = "platform"
+UNREADABLE = "unreadable"
+MISSING = "missing"
+
+
+def pilot_provider(entry) -> bool:
+    """Whether a server was added from FutureAGI's own provider of a pilot app,
+    whatever the runtime's state."""
+    if not isinstance(entry, Mapping):
+        return False
+    record = connector_catalog.provider_record(entry)
+    return (
+        isinstance(record, Mapping)
+        and record.get("id") == PROVIDER_ID
+        and record.get("app") in PILOT_GROUPS
+    )
+
+
+# The pilot apps that may be served with FutureAGI's platform client.
+PLATFORM_CLIENT_APPS = frozenset(
+    app for app, group in PILOT_GROUPS.items() if group == "google"
+)
+
+
+def _client_sources(record):
+    """Only explicitly declared, recognized sources; malformed means none."""
+    if not isinstance(record, Mapping):
+        return ()
+    auth = record.get("auth")
+    oauth2 = auth.get("oauth2") if isinstance(auth, Mapping) else None
+    sources = oauth2.get("clientSources") if isinstance(oauth2, Mapping) else None
+    if not isinstance(sources, list) or not all(
+        isinstance(s, str) and s in _CLIENT_SOURCES for s in sources
+    ):
+        return ()
+    return sources
+
+
+def admits_platform(entry) -> bool:
+    """Whether a pilot server's provider record admits FutureAGI's platform
+    client: only a Google pilot record that declares the platform source does.
+    Microsoft's pilots stay on the organization's own client, whatever their
+    record declares."""
+    if not pilot_provider(entry):
+        return False
+    record = connector_catalog.provider_record(entry)
+    return record.get("app") in PLATFORM_CLIENT_APPS and (  # type: ignore[union-attr,operator]
+        connect_clients.PLATFORM in _client_sources(record)
+    )
+
+
+def gateway_admits(record) -> bool:
+    """Whether the gateway admits calls for a pilot provider ``record``:
+    ``auth.oauth2.clientSources`` names org, platform or both, and
+    ``x-gateway.connectionEnablement`` is schema version 1, enabled, for
+    exactly connect, list_tools and invoke. Anything less is False."""
+    if not _client_sources(record):
+        return False
+    gateway = record.get("x-gateway")
+    enablement = (
+        gateway.get("connectionEnablement") if isinstance(gateway, Mapping) else None
+    )
+    if not isinstance(enablement, Mapping):
+        return False
+    version = enablement.get("schemaVersion")
+    operations = enablement.get("operations")
+    return (
+        type(version) is int
+        and version == 1
+        and enablement.get("enabled") is True
+        and isinstance(operations, list)
+        and len(operations) == len(_GATEWAY_OPERATIONS)
+        and all(isinstance(op, str) for op in operations)
+        and set(operations) == _GATEWAY_OPERATIONS
+    )
+
+
+def gateway_serves(entry) -> bool:
+    """Whether the gateway admits calls for the provider a server names."""
+    if not isinstance(entry, Mapping):
+        return False
+    return gateway_admits(connector_catalog.provider_record(entry))
+
+
+def held_back(entry) -> bool:
+    """Only a pilot connector the gateway serves, or vendor MCP OAuth (discovered,
+    or with the organization's own OAuth app), may sign in."""
+    from agentcc.services.connector_mcp_oauth_app import is_catalog_oauth
+
+    return (
+        isinstance(entry, Mapping)
+        and has_catalog_ref_key(entry)
+        and (pilot(entry) is None or not gateway_serves(entry))
+        and not is_catalog_oauth(entry)
+    )
+
+
+def coming_soon(entry) -> bool:
+    """A pilot server the gateway cannot serve yet (``COMING_SOON``): it reads
+    Not available in this release, nobody signs in to it, and no token is
+    served for it."""
+    return (
+        isinstance(entry, Mapping)
+        and has_catalog_ref_key(entry)
+        and pilot(entry) is not None
+        and not gateway_serves(entry)
+    )
+
+
+# --- Registration ----------------------------------------------------------------
+
+
+def registration(org, server_id: str, entry) -> tuple[str, str | None]:
+    """Current registration state and client id (or None), never a secret."""
+    microsoft.require_microsoft_connect_enabled(entry, server_id=server_id)
+    try:
+        platform = admits_platform(entry)
+        ref = connect_clients.resolve(org, server_id, entry, platform=platform)
+    except clients.OrgClientUnreadable:
+        return UNREADABLE, None
+    except clients.ConnectorOAuthClientError as refused:
+        logger.warning("connector_k2_client_unresolved", code=refused.code)
+        return MISSING, None
+    if ref is not None:
+        if ref.source == connect_clients.ORG:
+            return REGISTERED, ref.client_id
+        if platform and ref.source == connect_clients.PLATFORM:
+            return PLATFORM_CLIENT, ref.client_id
+    return MISSING, None
+
+
+def platform_client_id(org, server_id: str, entry) -> str | None:
+    """For a vendor MCP server that signs in only with an org-app and whose
+    org has none of its own: the id of the installed Future AGI platform
+    client it would sign in with, else None. Reads no secret into a result."""
+    from agentcc.services import connector_org_app_oauth
+
+    if pilot(entry) is not None or connector_org_app_oauth.declared(entry) is None:
+        return None
+    try:
+        ref = connect_clients.resolve(org, server_id, entry)
+    except clients.ConnectorOAuthClientError:
+        return None
+    if ref is None or ref.source != connect_clients.PLATFORM:
+        return None
+    return ref.client_id
+
+
+def issued_by_registration(org, server_id: str, entry, client_id: str) -> bool:
+    """For a pilot server, or a vendor MCP server that signs in only with the
+    organization's own OAuth app (``connector_org_app_oauth``), whether the
+    current registration is the client that issued a token with
+    ``client_id``; True for any other server."""
+    from agentcc.services import connector_org_app_oauth
+
+    if pilot(entry) is None and connector_org_app_oauth.declared(entry) is None:
+        return True
+    state, current = registration(org, server_id, entry)
+    if state in (REGISTERED, PLATFORM_CLIENT):
+        return bool(client_id) and current == client_id
+    if state != MISSING or pilot(entry) is not None or not client_id:
+        return False
+    # An org with no app of its own of an org-app server: a token from the
+    # platform client stays good while that client is still the one installed.
+    return platform_client_id(org, server_id, entry) == client_id
+
+
+# --- The sign-in -------------------------------------------------------------------
+
+
+def sign_in(org, server_id: str, entry):
+    """``(Discovery, Client)`` for a pilot server's connect start, or None for
+    any other server. Raises ``ConnectRefused`` when the gateway cannot serve
+    pilot, or when neither an org registration nor an admitted platform client
+    resolves, before anything is stored."""
+    from agentcc.services import mcp_upstream_oauth as connect
+
+    microsoft.require_microsoft_connect_enabled(entry, server_id=server_id)
+    declared = pilot(entry)
+    if declared is None:
+        return None
+    if not gateway_serves(entry):
+        raise connect.ConnectRefused(
+            SIGN_IN_NOT_SERVED, "catalogue sign-in is not served", 409
+        )
+    refused = None
+    chosen = None
+    try:
+        chosen = connect_clients.choose(
+            org, server_id, entry, cimd=False, dcr=False, auth_methods=None
+        )
+    except clients.ConnectorOAuthClientError as error:
+        refused = error.code
+    if refused == clients.OrgClientUnreadable.code:
+        raise connect.ConnectRefused(
+            refused,
+            "the organization's OAuth app for this server cannot be read; an "
+            "Owner or Admin replaces it",
+            409,
+        )
+    if chosen is None or not (
+        chosen.kind == connect_clients.ORG
+        or (chosen.kind == connect_clients.PLATFORM and admits_platform(entry))
+    ):
+        raise connect.ConnectRefused(
+            ORG_CLIENT_REQUIRED,
+            required_message(declared.app_id, declared.client_group),
+            409,
+        )
+    found = connect.Discovery(
+        issuer=declared.issuer,
+        authorization_endpoint=declared.authorize_url,
+        token_endpoint=declared.token_url,
+        registration_endpoint="",
+        revocation_endpoint=declared.revocation_url,
+        cimd_supported=False,
+        iss_required=False,
+        resource="",
+        scopes=declared.scopes,
+        authorize_params=declared.authorize_params,
+    )
+    return found, chosen

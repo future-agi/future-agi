@@ -14,12 +14,32 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
 import structlog
 
 logger = structlog.get_logger(__name__)
+
+
+def priced_at(*candidates: Any) -> datetime | None:
+    """The first candidate that is a usable time, in UTC: the instant a call's
+    model tokens are priced at. Pass the call's start, then its creation. A
+    time without an offset is read as UTC; an ISO string is parsed. None (price
+    at the clock) when no candidate is a usable time."""
+    for value in candidates:
+        if isinstance(value, str) and value:
+            try:
+                value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+        if not isinstance(value, datetime):
+            continue
+        if value.tzinfo is None or value.utcoffset() is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -89,12 +109,17 @@ def calculate_llm_cost(
     prompt_tokens: int,
     completion_tokens: int,
     model: str = "",
+    at: datetime | None = None,
 ) -> Decimal:
     """LLM cost via litellm — auto-updated per-model pricing.
 
     Falls back to 0 (with warning) if litellm doesn't recognise the model.
+    A model with a dated schedule row in force at ``at`` (the call's start; the
+    clock when None) is priced at that row instead of the package's rate.
     """
     from litellm import cost_per_token, model_cost
+
+    from agentic_eval.core_evals.run_prompt.model_pricing import scheduled_rates
 
     if not model or (prompt_tokens == 0 and completion_tokens == 0):
         return Decimal("0")
@@ -103,6 +128,12 @@ def calculate_llm_cost(
     if not model_info:
         logger.warning("livekit_pricing_unknown_llm_model", model=model)
         return Decimal("0")
+
+    scheduled = scheduled_rates(model, at)
+    if scheduled is not None:
+        return Decimal(str(scheduled["input_cost_per_token"])) * prompt_tokens + (
+            Decimal(str(scheduled["output_cost_per_token"])) * completion_tokens
+        )
 
     prompt_cost, completion_cost = cost_per_token(
         model=model,
@@ -146,6 +177,8 @@ def calculate_call_costs(
     usage: dict[str, Any],
     duration_seconds: float = 0.0,
     rates: PricingRates = RATES,
+    *,
+    at: datetime | None = None,
 ) -> dict[str, Decimal]:
     """Calculate all cost components from a usage dict.
 
@@ -155,6 +188,8 @@ def calculate_call_costs(
         duration_seconds: Call duration for storage cost estimation.
             Falls back to ``usage["stt"]["duration"]`` if not provided.
         rates: Pricing rates to use (defaults to module-level ``RATES``).
+        at: The call's start, timezone-aware; model tokens are priced at the
+            rates in force then (the clock when None).
 
     Returns:
         ``{"stt": ..., "llm": ..., "tts": ..., "storage": ..., "total": ...}``
@@ -196,6 +231,7 @@ def calculate_call_costs(
         prompt_tokens=_non_neg_int(llm_section.get("prompt_tokens", 0)),
         completion_tokens=_non_neg_int(llm_section.get("completion_tokens", 0)),
         model=models.get("llm", "") if isinstance(models.get("llm"), str) else "",
+        at=at,
     )
     tts_cost = calculate_tts_cost(
         characters=_non_neg_int(tts_section.get("characters", 0)),

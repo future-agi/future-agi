@@ -84,8 +84,10 @@ import type {
   AddEvalConfigsResponseApi,
   AddItemsApi,
   AddObservationSpanAnnotationsApi,
+  AddPairsApi,
   AddRowsFromFileRequestApi,
   AddRunPromptApi,
+  AddRunPromptColumnResponseApi,
   AdditionalOrganizationCreateResponseApi,
   AddonPostResponseApi,
   AddonV2RequestApi,
@@ -97,9 +99,12 @@ import type {
   AdminInvoiceGenerateResponseApi,
   AdminInvoicePreviewResponseApi,
   AdminInvoiceRequestApi,
+  AdminOrgPackAssignApi,
   AdminPricingListResponseApi,
   AdminPricingMutationRequestApi,
   AdminPricingMutationResponseApi,
+  AdoptParentKeyRequestApi,
+  AdoptParentKeyResponseApi,
   AgentBuildPreflightResponseApi,
   AgentChangelogItemApi,
   AgentCodeChangesResponseApi,
@@ -152,6 +157,9 @@ import type {
   AgentFixVerifyCreateApi,
   AgentFixVerifyOptionsApi,
   AgentFoundCheckResponseApi,
+  AgentKeyPolicyRequestApi,
+  AgentKeyPolicyResponseApi,
+  AgentKeyUsageResponseApi,
   AgentPlaygroundErrorResponseApi,
   AgentPlaygroundGraphsExecutionsListParams,
   AgentPlaygroundGraphsList200,
@@ -220,6 +228,7 @@ import type {
   AgentccBlocklistsListParams,
   AgentccCapsDailyListParams,
   AgentccConnectorsCatalogListParams,
+  AgentccConnectorsOauthClientsListParams,
   AgentccCustomPropertiesList200,
   AgentccCustomPropertiesListParams,
   AgentccCustomPropertySchemaApi,
@@ -240,10 +249,24 @@ import type {
   AgentccGuardrailPoliciesListParams,
   AgentccGuardrailPolicyApi,
   AgentccListResultResponseApi,
+  AgentccManagedCreditsCheckoutReadParams,
+  AgentccManagedCreditsEntriesListParams,
+  AgentccManagedCreditsListParams,
+  AgentccManagedCreditsSettingsListParams,
+  AgentccManagedCreditsStatementListParams,
+  AgentccManagedToolsSettingsReadParams,
+  AgentccManagedToolsSettingsUpdateParams,
+  AgentccManagedToolsUsageListParams,
   AgentccMcpAnalyticsListParams,
+  AgentccMcpConnectDeleteParams,
+  AgentccMcpConnectListParams,
   AgentccMcpCredentialsListParams,
+  AgentccMcpOauthConsentsListParams,
   AgentccMcpRegistryListParams,
   AgentccMcpRevisionsListParams,
+  AgentccMcpServiceWorkspacesAgentKeysListParams,
+  AgentccMcpVendorConnectionsDeleteParams,
+  AgentccMcpVendorConnectionsListParams,
   AgentccOrgConfigApi,
   AgentccOrgConfigsActive200,
   AgentccOrgConfigsActiveParams,
@@ -277,6 +300,7 @@ import type {
   AgentccShadowResultApi,
   AgentccShadowResultsList200,
   AgentccShadowResultsListParams,
+  AgentccSiemDeliveriesListParams,
   AgentccSpendSummaryListParams,
   AgentccToolCallDetailResponseApi,
   AgentccToolCallExportResponseApi,
@@ -353,6 +377,8 @@ import type {
   AutoReloadSettingsRequestApi,
   AutoReloadSettingsResponseApi,
   AutoReloadSettingsV2RequestApi,
+  AutoReloadTriggerRequestApi,
+  AutoReloadTriggerResponseApi,
   AutoReloadUpdateResponseApi,
   AutomationRuleApi,
   AutomationRuleEvaluateAcceptedResponseApi,
@@ -361,6 +387,9 @@ import type {
   BestOfCreatedResponseApi,
   BestOfReadResponseApi,
   BestOfWriteApi,
+  BillingPackCreateApi,
+  BillingPackDefinitionResponseApi,
+  BillingPackUpdateApi,
   BillingPortalResponseApi,
   BoardDeletedResponseApi,
   BoardErrorResponseApi,
@@ -426,6 +455,12 @@ import type {
   ColumnTypeConversionResponseApi,
   ColumnValuesRequestApi,
   ColumnValuesResponseApi,
+  CommentCreateApi,
+  CommentDeletedResponseApi,
+  CommentErrorResponseApi,
+  CommentPatchApi,
+  CommentResponseApi,
+  CommentSummaryResponseApi,
   CompareDatasetApi,
   CompareDatasetDeleteResponseApi,
   CompareDatasetResponseApi,
@@ -453,17 +488,35 @@ import type {
   ConnectorAddResponseApi,
   ConnectorCatalogAppResponseApi,
   ConnectorCatalogListResponseApi,
+  ConnectorConnectionScopeRequestApi,
+  ConnectorConnectionScopeResponseApi,
+  ConnectorPartValuesRequestApi,
+  ConnectorPartValuesResponseApi,
   ConnectorRemoveResponseApi,
   ConnectorVirtualBundleListResponseApi,
   ConnectorVirtualBundleRequestApi,
   ConnectorVirtualBundleResponseApi,
+  ConsentDecisionRequestApi,
+  ConsentDecisionResponseApi,
+  ConsentListResponseApi,
+  ConsentRequestResponseApi,
+  ConsentRevokeResponseApi,
   ConsoleModelsResponseApi,
+  ConsoleRunAuthorizationsRequestApi,
+  ConsoleRunAuthorizationsResponseApi,
+  ConsoleRunSignRequestApi,
+  ConsoleRunSignResponseApi,
   ConversationCreateRequestApi,
   ConversationDetailResponseApi,
   ConversationEvidenceRequestApi,
   ConversationEvidenceResponseApi,
   ConversationListResponseApi,
   ConversationUpdateRequestApi,
+  CorrectionCreateApi,
+  CorrectionErrorApi,
+  CorrectionListResponseApi,
+  CorrectionPatchApi,
+  CorrectionResponseApi,
   CreateDatasetFromExperimentRequestApi,
   CreateDatasetFromLocalFileRequestApi,
   CreateEmptyDatasetRequestApi,
@@ -548,14 +601,18 @@ import type {
   DatasetColumnDetailResponseApi,
   DatasetColumnRunsStatusResponseApi,
   DatasetColumnsMutationResponseApi,
+  DatasetCommentsSummaryParams,
   DatasetCopyResponseApi,
+  DatasetCorrectionsListParams,
   DatasetCreateStartedResponseApi,
   DatasetCreationProgressResponseApi,
   DatasetDeleteApi,
   DatasetDerivedMetricsReadParams,
   DatasetDerivedVariablesResponseApi,
   DatasetEvalStatsResponseApi,
+  DatasetExperimentRunsListParams,
   DatasetExplanationSummaryResponseApi,
+  DatasetExternalMetricsListParams,
   DatasetImportJobResponseApi,
   DatasetImportPreviewResponseApi,
   DatasetImportSourceDeleteResponseApi,
@@ -575,15 +632,20 @@ import type {
   DatasetResultsAnalysisParams,
   DatasetResultsReadParams,
   DatasetResultsResponseApi,
+  DatasetRowCommentsListParams,
   DatasetRowDataRequestApi,
   DatasetRowDataResponseApi,
   DatasetRowDiffRequestApi,
+  DatasetRowReadResponseApi,
   DatasetRowRunsReadParams,
   DatasetRowRunsResponseApi,
   DatasetRowsImportMessageResponseApi,
   DatasetRowsImportedResponseApi,
   DatasetRunPromptStatsResponseApi,
   DatasetRunRequestApi,
+  DatasetRunsResponseApi,
+  DatasetSchemaResponseApi,
+  DatasetSchemaWriteApi,
   DatasetSdkRowsRequestApi,
   DatasetSdkRowsResponseApi,
   DatasetSourcePreviewApi,
@@ -606,11 +668,14 @@ import type {
   DatasetTaskReviewReadParams,
   DatasetTransferRequestApi,
   DatasetTransferResponseApi,
+  DatasetTranslateInfoParams,
   DatasetUpdateCellValueRequestApi,
   DatasetUpdateColumnNameRequestApi,
   DatasetUpdateColumnTypeRequestApi,
   DatasetVersionChangesParams,
   DatasetVersionChangesResponseApi,
+  DatasetVersionCreateApi,
+  DatasetVersionCreateResponseApi,
   DatasetVersionDetailResponseApi,
   DatasetVersionListResponseApi,
   DatasetVersionResolveResponseApi,
@@ -619,6 +684,12 @@ import type {
   DatasetVersionUpdateApi,
   DatasetVersionUpdateResponseApi,
   DatasetVersionsResolveParams,
+  DatasetViewDeletedResponseApi,
+  DatasetViewListResponseApi,
+  DatasetViewResponseApi,
+  DatasetViewWriteApi,
+  DatasetVoiceSummaryReadParams,
+  DatasetVoiceSummaryResponseApi,
   DeactivateUserApi,
   DeactivateUserResponseApi,
   DeepAnalysisApiResponseApi,
@@ -630,6 +701,7 @@ import type {
   DeleteUserApi,
   DeleteUserEvalRequestApi,
   DeleteUserResponseApi,
+  DeploymentGrantCreateRequestApi,
   DeploymentHeartbeatApi,
   DeploymentHeartbeatResponseApi,
   DeploymentInfoResponseApi,
@@ -672,6 +744,18 @@ import type {
   DuplicateRowsResponseApi,
   DynamicColumnCreateResponseApi,
   DynamicColumnMessageResponseApi,
+  EEDetachResponseApi,
+  EEEnsureRequestApi,
+  EEEnsureResponseApi,
+  EEIssuedServiceCredentialResponseApi,
+  EEMintAgentKeyRequestApi,
+  EEMintAgentKeyResponseApi,
+  EEMintConflictResponseApi,
+  EERevokeAgentKeyResponseApi,
+  EERevokedServiceCredentialResponseApi,
+  EERotateAgentKeyResponseApi,
+  EERotateRequestApi,
+  EEServiceCredentialResponseApi,
   EarlyAccessApi,
   EarlyAccessRequestApi,
   EditRunPromptColumnApi,
@@ -680,12 +764,16 @@ import type {
   EmbeddingsResponseApi,
   EmptyApi,
   EmptyRequestApi,
+  EmptyReviewApi,
+  EndUserConnectionPageResponseApi,
+  EndUserConnectionsRevokedResponseApi,
   EndpointCreateRequestApi,
   EndpointUpdateRequestApi,
   EnterpriseHeartbeatResponseApi,
   ErrorFeedIssuesResponseApi,
   ErrorFeedSituationsResponseApi,
   ErrorResponseApi,
+  EvalAgreementResponseApi,
   EvalApiLogRowResponseApi,
   EvalApiLogTableResponseApi,
   EvalCodeSnippetResponseApi,
@@ -699,8 +787,12 @@ import type {
   EvalFeedbackListResponseApi,
   EvalFunctionListResponseApi,
   EvalGroupApi,
+  EvalImproveRequestApi,
+  EvalImproveResponseApi,
   EvalListRequestApi,
   EvalListResponseApi,
+  EvalMappingPreviewRequestApi,
+  EvalMappingPreviewResponseApi,
   EvalMetricRequestApi,
   EvalMetricResponseApi,
   EvalPlayGroundApi,
@@ -738,10 +830,14 @@ import type {
   EvalTemplateUpdateV2RequestApi,
   EvalTemplateVersionCreateRequestApi,
   EvalTemplateVersionListResponseApi,
+  EvalTemplateVersionPreviewParams,
   EvalTemplateVersionResponseApi,
   EvalTemplateVersionRestoreResponseApi,
   EvalUsageStatsResponseApi,
   EvalUserTemplateApi,
+  EvalVersionImpactResponseApi,
+  EvaluatorDocumentApi,
+  EvaluatorExportResponseApi,
   EvidenceCaseIdsApi,
   EvidenceImportAddApi,
   EvidenceImportAddResponseApi,
@@ -763,6 +859,8 @@ import type {
   ExecutionStatusOnlyApi,
   ExperimentAddEvalResponseApi,
   ExperimentAdditionalEvaluationsRequestApi,
+  ExperimentCarryOverPreviewApi,
+  ExperimentCarryOverPreviewResponseApi,
   ExperimentCiComment200,
   ExperimentCiCommentParams,
   ExperimentCiSummary200,
@@ -788,7 +886,14 @@ import type {
   ExperimentRerunRequestApi,
   ExperimentRerunStartResponseApi,
   ExperimentRowDiffResponseApi,
+  ExperimentRunControlResponseApi,
+  ExperimentRunItemsListParams,
+  ExperimentRunItemsResponseApi,
+  ExperimentRunReadResponseApi,
+  ExperimentRunSelectionApi,
   ExperimentRunStartResponseApi,
+  ExperimentRunTracesListParams,
+  ExperimentRunTracesResponseApi,
   ExperimentScheduleResponseApi,
   ExperimentScheduleWriteApi,
   ExperimentStatsResponseApi,
@@ -797,6 +902,7 @@ import type {
   ExperimentTableRowsResponseApi,
   ExperimentTagsApi,
   ExperimentTagsResponseApi,
+  ExperimentTrendResponseApi,
   ExperimentUpdateV2Api,
   ExperimentV2DetailResponseApi,
   ExperimentWorkflowResponseApi,
@@ -808,6 +914,17 @@ import type {
   ExportSchedulePatchApi,
   ExportScheduleReadApi,
   ExportScheduleWriteApi,
+  ExpressionColumnErrorApi,
+  ExpressionColumnRequestApi,
+  ExpressionColumnResponseApi,
+  ExternalMetricCreateRequestApi,
+  ExternalMetricCreateResponseApi,
+  ExternalMetricListResponseApi,
+  ExternalRunCreateRequestApi,
+  ExternalRunCreateResponseApi,
+  ExternalRunEvaluationRequestApi,
+  ExternalRunResultsRequestApi,
+  ExternalRunResultsResponseApi,
   ExtractEntitiesRequestApi,
   ExtractJsonColumnRequestApi,
   FailingCasesResponseApi,
@@ -1102,6 +1219,14 @@ import type {
   HeartbeatApi,
   HostUpdateStatusErrorApi,
   HostUpdateStatusResponseApi,
+  HostedConnectConfirmRequestApi,
+  HostedConnectConfirmResponseApi,
+  HostedConnectLinkRequestApi,
+  HostedConnectLinkResponseApi,
+  HostedConnectSettingsApi,
+  HostedConnectSettingsResponseApi,
+  HttpEndpointTestRequestApi,
+  HttpEndpointTestResponseApi,
   HuggingFaceAddRowsRequestApi,
   HuggingFaceDatasetConfigRequestApi,
   HuggingFaceDatasetConfigResponseApi,
@@ -1164,12 +1289,20 @@ import type {
   IntegrationsConnectionsSlackChannelsListParams,
   IntegrationsSyncLogsListParams,
   InvestigationControlErrorApi,
+  InviteApproveApi,
   InviteCancelApi,
   InviteCreateApi,
   InviteCreateResponseApi,
   InviteResendApi,
   IssuedLicenseResponseApi,
+  IterateRequestApi,
+  IterateResponseApi,
+  IterateSessionRequestApi,
+  IterateSessionResponseApi,
   JudgeAgreementResponseApi,
+  JuryDefinitionApi,
+  JuryDefinitionResponseApi,
+  JuryReportResponseApi,
   KillApi,
   KnowledgeBaseApi,
   KnowledgeBaseCreateApi,
@@ -1218,11 +1351,19 @@ import type {
   LocalFileDatasetCreateStartedResponseApi,
   LoginRequestApi,
   LogoutRequestApi,
+  MCPAccountToolsResponseApi,
   MCPAnalyticsErrorResponseApi,
   MCPAnalyticsResponseApi,
   MCPAnalyticsSummaryResponseApi,
   MCPAnalyticsTimelineResponseApi,
   MCPAnalyticsToolsResponseApi,
+  MCPApprovalDecisionApi,
+  MCPApprovalListResultApi,
+  MCPApprovalMessageApi,
+  MCPApprovalNotFoundApi,
+  MCPApprovalResultApi,
+  MCPConnectStartRequestApi,
+  MCPConnectStartResponseApi,
   MCPConnectionResponseApi,
   MCPConnectionUpdateApi,
   MCPConnectorAuthenticateResponseApi,
@@ -1237,16 +1378,24 @@ import type {
   MCPCredentialListResponseApi,
   MCPCredentialResponseApi,
   MCPCredentialRotateRequestApi,
+  MCPDisconnectResponseApi,
   MCPErrorResponseApi,
   MCPHealthResponseApi,
+  MCPOAuthAppRequestApi,
   MCPOAuthApproveInfoResponseApi,
   MCPOAuthApproveRequestApi,
   MCPOAuthAuthorizeResponseApi,
+  MCPOAuthConfigurationResponseApi,
   MCPOAuthConsentRequestApi,
+  MCPOAuthDiscoveryRequestApi,
+  MCPOAuthDiscoveryResponseApi,
   MCPOAuthRedirectResponseApi,
   MCPOAuthTokenErrorResponseApi,
   MCPOAuthTokenRequestApi,
   MCPOAuthTokenResponseApi,
+  MCPOwnConnectionListResponseApi,
+  MCPPersonalKeyRequestApi,
+  MCPPersonalKeyResponseApi,
   MCPProbeRequestApi,
   MCPProbeResponseApi,
   MCPRegistryCreateRequestApi,
@@ -1268,10 +1417,33 @@ import type {
   MCPToolGroupsResponseApi,
   MCPToolListResponseApi,
   MCPUseManagedResponseApi,
+  ManagedCatalogResponseApi,
+  ManagedCreditAdjustRequestApi,
+  ManagedCreditCheckoutRequestApi,
+  ManagedCreditCheckoutResponseApi,
+  ManagedCreditCheckoutStatusResponseApi,
+  ManagedCreditContextErrorResponseApi,
+  ManagedCreditEntriesResponseApi,
+  ManagedCreditErrorResponseApi,
+  ManagedCreditGrantRequestApi,
+  ManagedCreditRefundRequestApi,
+  ManagedCreditSettingsRequestApi,
+  ManagedCreditSettingsResponseApi,
+  ManagedCreditStatementResponseApi,
+  ManagedCreditSummaryResponseApi,
+  ManagedCreditWriteResponseApi,
+  ManagedModelsStatusResponseApi,
+  ManagedToolSettingsResponseApi,
+  ManagedToolSettingsUpdateRequestApi,
+  ManagedToolUsageResponseApi,
   ManagementAPIErrorResponseApi,
   ManualDatasetCreateRequestApi,
   ManualDatasetCreateResponseApi,
   MatchResponseApi,
+  McpServerSpecApi,
+  McpToolCallRequestApi,
+  McpToolCallResponseApi,
+  McpToolListResponseApi,
   MemberListResponseApi,
   MemberRemoveApi,
   MemberRoleUpdateApi,
@@ -1306,10 +1478,12 @@ import type {
   ModelHubAnnotationQueuesAutomationRulesListParams,
   ModelHubAnnotationQueuesExportAnnotationsParams,
   ModelHubAnnotationQueuesForSourceParams,
+  ModelHubAnnotationQueuesInvitesListParams,
   ModelHubAnnotationQueuesItemsAnnotateDetailParams,
   ModelHubAnnotationQueuesItemsList200,
   ModelHubAnnotationQueuesItemsListParams,
   ModelHubAnnotationQueuesItemsNextItemParams,
+  ModelHubAnnotationQueuesItemsPairwiseResultsParams,
   ModelHubAnnotationQueuesList200,
   ModelHubAnnotationQueuesListParams,
   ModelHubAnnotationTasksList200,
@@ -1340,6 +1514,9 @@ import type {
   ModelHubEvalGroupsList200,
   ModelHubEvalGroupsListParams,
   ModelHubEvalGroupsReadParams,
+  ModelHubEvalTemplatesAgreementListParams,
+  ModelHubEvalTemplatesCompositeJuryConfigListParams,
+  ModelHubEvalTemplatesCompositeJuryListParams,
   ModelHubEvalTemplatesDagPathsListParams,
   ModelHubEvalTemplatesJudgeAgreementListParams,
   ModelHubEvalTemplatesUsageListParams,
@@ -1392,6 +1569,8 @@ import type {
   ModelHubPaginatedResponseApi,
   ModelHubPerformanceCreate200,
   ModelHubPerformanceTagDistributionCreate200,
+  ModelHubProjectsAutomationRulesList200,
+  ModelHubProjectsAutomationRulesListParams,
   ModelHubPromptBaseTemplatesGetAllCategories200,
   ModelHubPromptBaseTemplatesGetAllCategoriesParams,
   ModelHubPromptBaseTemplatesList200,
@@ -1416,6 +1595,7 @@ import type {
   ModelHubPromptTemplatesList200,
   ModelHubPromptTemplatesListParams,
   ModelHubPromptTemplatesVersionsParams,
+  ModelHubR3SavedViewsListParams,
   ModelHubResponseSchemaList200,
   ModelHubResponseSchemaListParams,
   ModelHubScoresForSourceParams,
@@ -1479,6 +1659,8 @@ import type {
   ModelHubSkillsVersionsInspectionFilesListParams,
   ModelHubSkillsVersionsInspectionListParams,
   ModelHubSkillsVersionsListParams,
+  ModelHubSkillsWebhooksDeliveriesListParams,
+  ModelHubSkillsWebhooksListParams,
   ModelHubStatusMessageResponseApi,
   ModelHubStatusResponseApi,
   ModelHubStringResultResponseApi,
@@ -1494,6 +1676,10 @@ import type {
   NodeExecutionDetailResponseApi,
   NodeReadApi,
   NodeTemplateDetailApi,
+  OAuthClientCreateRequestApi,
+  OAuthClientListResponseApi,
+  OAuthClientResponseApi,
+  OAuthClientRotateRequestApi,
   OTLPHealthResponseApi,
   ObservabilityProviderApi,
   ObservationAttributeListResponseApi,
@@ -1576,6 +1762,11 @@ import type {
   OptimizeDatasetPageRequestApi,
   OptimizeDatasetTemplateResultsResponseApi,
   OrgConfigBulkResponseApi,
+  OrgPackAttachApi,
+  OrgPackAttachResponseApi,
+  OrgPackDetachRequestApi,
+  OrgPackDetachResponseApi,
+  OrgPackResponseApi,
   OrgTwoFactorAffectedKeysResponseApi,
   OrgTwoFactorPolicyApi,
   OrgTwoFactorPolicyResponseApi,
@@ -1638,6 +1829,7 @@ import type {
   ProductListApi,
   ProductionProjectConflictResponseApi,
   ProjectApi,
+  ProjectAutomationRuleApi,
   ProjectDetailResponseApi,
   ProjectGraphDataResponseApi,
   ProjectIdListResponseApi,
@@ -1668,13 +1860,18 @@ import type {
   ProviderConnectionTestResponseApi,
   ProviderStatusResponseApi,
   PublicConfigResponseApi,
+  PublicReviewItemResponseApi,
+  PublicReviewPageResponseApi,
+  PublicReviewSavedResponseApi,
   PublishGroupingApi,
   PublishInvestigationRequestApi,
   PublishInvestigationResponseApi,
   PublishRequestApi,
   PublishSeverityApi,
+  PythonCodeColumnRequestApi,
   QueueAddItemsResponseApi,
   QueueAddLabelResponseApi,
+  QueueAddPairsResponseApi,
   QueueAgreementResponseApi,
   QueueAnalyticsResponseApi,
   QueueAnnotateDetailResponseApi,
@@ -1699,6 +1896,7 @@ import type {
   QueueLabelRequestApi,
   QueueNavigationResponseApi,
   QueueNextItemResponseApi,
+  QueuePairwiseResultsResponseApi,
   QueueProgressResponseApi,
   QueueReleaseReservationResponseApi,
   QueueRemoveLabelResponseApi,
@@ -1708,18 +1906,25 @@ import type {
   QueueStatusRequestApi,
   QueueStatusResponseApi,
   QueueSubmitAnnotationsResponseApi,
+  QueueSubmitPairwiseResponseApi,
   QuickAnalysisApi,
   QuickAnalysisResponseApi,
+  QuickTestRequestApi,
+  QuickTestResponseApi,
   RBACMessageResponseApi,
   ReadAttachmentRecordingPreviewParams,
   ReadRecordingManifestParams,
   ReasonApi,
+  RecordRunRequestApi,
+  RecordRunResponseApi,
   RecordTraceNotificationsRequestApi,
   RecordTraceNotificationsResponseApi,
   RecoveryCodesRegenerateApi,
   RecoveryCodesRegenerateResponseApi,
   RecoveryCodesRemainingResponseApi,
   RefreshApi,
+  RefusalsRequestApi,
+  RefusalsResponseApi,
   ReliabilityApi,
   RemoteDetailResponseApi,
   RemoteJobResponseApi,
@@ -1741,6 +1946,10 @@ import type {
   ResultColumnValuesResponseApi,
   ResultColumnsRequestApi,
   ResultColumnsResponseApi,
+  ResultReviewApi,
+  ResultReviewCapabilitiesResponseApi,
+  ResultReviewCreatedResponseApi,
+  ResultReviewInviteCreateApi,
   ResultsAnalysisResponseApi,
   ResultsMatchParams,
   ResultsRunsListParams,
@@ -1753,8 +1962,13 @@ import type {
   RetentionPolicyUpdateRequestApi,
   RetentionPreviewV2RequestApi,
   RetentionUpdateV2RequestApi,
+  ReviewInviteDetailResponseApi,
+  ReviewInviteRevokedResponseApi,
+  ReviewInvitesCreatedResponseApi,
+  ReviewInvitesPageResponseApi,
   ReviewItemRequestApi,
   ReviewResponseApi,
+  ReviewSubmitApi,
   ReviewWriteApi,
   RlAccessErrorApi,
   RlAccessResponseApi,
@@ -1785,6 +1999,7 @@ import type {
   RootSpansResponseApi,
   RotateRequestApi,
   RowActivityResponseApi,
+  RowCommentsResponseApi,
   RunAgreementResponseApi,
   RunAnalyticsV3ResponseApi,
   RunCallsV3ResponseApi,
@@ -1799,6 +2014,8 @@ import type {
   RunLimitRefusalApi,
   RunNewEvalsOnTestExecutionApi,
   RunNewEvalsResponseApi,
+  RunPathsReadParams,
+  RunPathsResponseApi,
   RunPromptColumnConfigResponseApi,
   RunPromptColumnPreviewResponseApi,
   RunPromptForRowsRequestApi,
@@ -1851,6 +2068,17 @@ import type {
   SDKStandaloneEvalResponseApi,
   SDKStandaloneEvalV2RequestApi,
   SDKStandaloneEvalV2ResponseApi,
+  SIEMConnectionTestRequestApi,
+  SIEMConnectionTestResponseApi,
+  SIEMDeliveryListResponseApi,
+  SIEMDeliveryResponseApi,
+  SIEMDestinationCreateRequestApi,
+  SIEMDestinationDeletedResponseApi,
+  SIEMDestinationListResponseApi,
+  SIEMDestinationResponseApi,
+  SIEMDestinationSecretResponseApi,
+  SIEMDestinationUpdateRequestApi,
+  SIEMRotateSecretRequestApi,
   SQLCatalogApi,
   SQLEstimateApi,
   SQLExecutionApi,
@@ -1922,6 +2150,10 @@ import type {
   SendChatRequestApi,
   SessionComparisonResponseApi,
   SettleGroupingCallApi,
+  SettledEntriesAckRequestApi,
+  SettledEntriesAnswerApi,
+  SettledEntriesListRequestApi,
+  SettledEntriesRecoverRequestApi,
   SetupChecksResponseApi,
   SetupIntentConfirmRequestApi,
   ShadowResultsWebhookRequestApi,
@@ -2292,6 +2524,12 @@ import type {
   SkillsVersionDetailResponseApi,
   SkillsVersionInspectionResponseApi,
   SkillsVersionPageResponseApi,
+  SkillsWebhookDeliveryPageResponseApi,
+  SkillsWebhookEndpointCreatedResponseApi,
+  SkillsWebhookEndpointOutResponseApi,
+  SkillsWebhookEndpointPageResponseApi,
+  SkillsWebhookWebhookEndpointInputApi,
+  SkillsWebhookWebhookEndpointUpdateApi,
   SlackChannelsResponseApi,
   SlackInstallApi,
   SlackInstallResponseApi,
@@ -2326,6 +2564,7 @@ import type {
   StripeWebhookRequestApi,
   StripeWebhookResponseApi,
   SubmitAnnotationsApi,
+  SubmitPairwiseApi,
   SubscriptionPlansResponseApi,
   SubscriptionStatusResponseApi,
   SuiteScheduleApi,
@@ -2388,6 +2627,7 @@ import type {
   ToggleRequestApi,
   TokenRefreshRequestApi,
   ToolDiscoveryResponseApi,
+  ToolPriceRatesFeedResponseApi,
   ToolsApi,
   TopicAddPreviewRequestApi,
   TopicAddPreviewResponseApi,
@@ -2470,6 +2710,8 @@ import type {
   TraceObserveListTopicQueryApi,
   TracePropertiesResponseApi,
   TracePrototypeListResponseApi,
+  TraceRunCreateRequestApi,
+  TraceRunResponseApi,
   TraceSessionApi,
   TraceSessionDetailResponseApi,
   TraceSessionGraphDataRequestApi,
@@ -2655,6 +2897,9 @@ import type {
   TracerWhyExplanationsListParams,
   TracerWhyMarkersListParams,
   TracesTabApiResponseApi,
+  TranslationInfoResponseApi,
+  TranslationRequestApi,
+  TranslationResponseApi,
   TrendsTabApiResponseApi,
   TrialRoutesResponseApi,
   TriggerAnalysisApi,
@@ -2783,6 +3028,7 @@ import type {
   UserChecksResponseApi,
   UserCodeExampleResponseApi,
   UserEvalMutationRequestApi,
+  UserEvalStatusResponseApi,
   UserEvalUpdateRequestApi,
   UserFullNameUpdateRequestApi,
   UserIdsRequestApi,
@@ -2804,9 +3050,24 @@ import type {
   ValidateLiveKitCredentialsRequestApi,
   ValidateLiveKitCredentialsResponseApi,
   VectorDBColumnRequestApi,
+  VendorBindingDisableRequestApi,
+  VendorBindingDisabledResponseApi,
+  VendorBindingRequestApi,
+  VendorBindingResponseApi,
+  VendorConnectRequestApi,
+  VendorConnectResponseApi,
+  VendorConnectionsListResponseApi,
+  VendorErrorResponseApi,
   VerifyApiKeyRequestApi,
   VerifyAssistantIdRequestApi,
   VerifyResponseApi,
+  VersionEvaluationApi,
+  VersionEvaluationCreateApi,
+  VersionEvaluationCreatedApi,
+  VersionEvaluationEndpointOriginApi,
+  VersionEvaluationErrorApi,
+  VersionEvaluationVerdictPageApi,
+  VersionEvaluationsVerdictsParams,
   ViewerReadOnlyErrorApi,
   WaitlistDecisionApi,
   WaitlistListApi,
@@ -14208,6 +14469,192 @@ export const agentccAccountPoolsOauthRefreshCreate = async (
   );
 };
 
+export type agentccAgentKeysAdoptCreateResponse200 = {
+  data: AdoptParentKeyResponseApi;
+  status: 200;
+};
+
+export type agentccAgentKeysAdoptCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAgentKeysAdoptCreateResponseSuccess =
+  agentccAgentKeysAdoptCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAgentKeysAdoptCreateResponseError =
+  agentccAgentKeysAdoptCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAgentKeysAdoptCreateResponse =
+  | agentccAgentKeysAdoptCreateResponseSuccess
+  | agentccAgentKeysAdoptCreateResponseError;
+
+export const getAgentccAgentKeysAdoptCreateUrl = (parentId: string) => {
+  return `/agentcc/agent-keys/${parentId}/adopt/`;
+};
+
+/**
+ * POST agent-keys/<parent_id>/adopt/: a signed-in org Owner or Admin
+(never a service credential or an API key) becomes the owner of a legacy
+agent key that has none, so EE's grants can be made from it. Audited,
+value-free.
+ */
+export const agentccAgentKeysAdoptCreate = async (
+  parentId: string,
+  adoptParentKeyRequestApi: AdoptParentKeyRequestApi,
+  options?: RequestInit,
+): Promise<agentccAgentKeysAdoptCreateResponse> => {
+  return apiMutator<agentccAgentKeysAdoptCreateResponse>(
+    getAgentccAgentKeysAdoptCreateUrl(parentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(adoptParentKeyRequestApi),
+    },
+  );
+};
+
+export type agentccAgentKeysGrantsListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type agentccAgentKeysGrantsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAgentKeysGrantsListResponseSuccess =
+  agentccAgentKeysGrantsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAgentKeysGrantsListResponseError =
+  agentccAgentKeysGrantsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAgentKeysGrantsListResponse =
+  | agentccAgentKeysGrantsListResponseSuccess
+  | agentccAgentKeysGrantsListResponseError;
+
+export const getAgentccAgentKeysGrantsListUrl = (parentId: string) => {
+  return `/agentcc/agent-keys/${parentId}/grants/`;
+};
+
+/**
+ * POST mints (the key, once); GET lists the parent's grants.
+ */
+export const agentccAgentKeysGrantsList = async (
+  parentId: string,
+  options?: RequestInit,
+): Promise<agentccAgentKeysGrantsListResponse> => {
+  return apiMutator<agentccAgentKeysGrantsListResponse>(
+    getAgentccAgentKeysGrantsListUrl(parentId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAgentKeysGrantsCreateResponse201 = {
+  data: DeploymentGrantCreateRequestApi;
+  status: 201;
+};
+
+export type agentccAgentKeysGrantsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type agentccAgentKeysGrantsCreateResponseSuccess =
+  agentccAgentKeysGrantsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAgentKeysGrantsCreateResponseError =
+  agentccAgentKeysGrantsCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAgentKeysGrantsCreateResponse =
+  | agentccAgentKeysGrantsCreateResponseSuccess
+  | agentccAgentKeysGrantsCreateResponseError;
+
+export const getAgentccAgentKeysGrantsCreateUrl = (parentId: string) => {
+  return `/agentcc/agent-keys/${parentId}/grants/`;
+};
+
+/**
+ * POST mints (the key, once); GET lists the parent's grants.
+ */
+export const agentccAgentKeysGrantsCreate = async (
+  parentId: string,
+  deploymentGrantCreateRequestApi: DeploymentGrantCreateRequestApi,
+  options?: RequestInit,
+): Promise<agentccAgentKeysGrantsCreateResponse> => {
+  return apiMutator<agentccAgentKeysGrantsCreateResponse>(
+    getAgentccAgentKeysGrantsCreateUrl(parentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(deploymentGrantCreateRequestApi),
+    },
+  );
+};
+
+export type agentccAgentKeysGrantsDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type agentccAgentKeysGrantsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type agentccAgentKeysGrantsDeleteResponseSuccess =
+  agentccAgentKeysGrantsDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAgentKeysGrantsDeleteResponseError =
+  agentccAgentKeysGrantsDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAgentKeysGrantsDeleteResponse =
+  | agentccAgentKeysGrantsDeleteResponseSuccess
+  | agentccAgentKeysGrantsDeleteResponseError;
+
+export const getAgentccAgentKeysGrantsDeleteUrl = (
+  parentId: string,
+  grantId: string,
+) => {
+  return `/agentcc/agent-keys/${parentId}/grants/${grantId}/`;
+};
+
+/**
+ * DELETE revokes one grant for a closed reason (FA-5): the JSON body is
+``{reason, deployment?, revision?}``; see ``deployment_grants.parse_revoke``.
+ */
+export const agentccAgentKeysGrantsDelete = async (
+  parentId: string,
+  grantId: string,
+  options?: RequestInit,
+): Promise<agentccAgentKeysGrantsDeleteResponse> => {
+  return apiMutator<agentccAgentKeysGrantsDeleteResponse>(
+    getAgentccAgentKeysGrantsDeleteUrl(parentId, grantId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
 export type agentccAnalyticsAttributionResponse200 = {
   data: AgentccAnalyticsAttribution200;
   status: 200;
@@ -15706,6 +16153,133 @@ export const agentccCapsDailyList = async (
   );
 };
 
+export type agentccConnectLinksCreateResponse201 = {
+  data: HostedConnectLinkResponseApi;
+  status: 201;
+};
+
+export type agentccConnectLinksCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectLinksCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectLinksCreateResponse429 = {
+  data: AgentccErrorResponseApi;
+  status: 429;
+};
+
+export type agentccConnectLinksCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectLinksCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 429 | 503>;
+};
+
+export type agentccConnectLinksCreateResponseSuccess =
+  agentccConnectLinksCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectLinksCreateResponseError = (
+  | agentccConnectLinksCreateResponse400
+  | agentccConnectLinksCreateResponse403
+  | agentccConnectLinksCreateResponse429
+  | agentccConnectLinksCreateResponse503
+  | agentccConnectLinksCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectLinksCreateResponse =
+  | agentccConnectLinksCreateResponseSuccess
+  | agentccConnectLinksCreateResponseError;
+
+export const getAgentccConnectLinksCreateUrl = () => {
+  return `/agentcc/connect-links/`;
+};
+
+export const agentccConnectLinksCreate = async (
+  hostedConnectLinkRequestApi: HostedConnectLinkRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectLinksCreateResponse> => {
+  return apiMutator<agentccConnectLinksCreateResponse>(
+    getAgentccConnectLinksCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(hostedConnectLinkRequestApi),
+    },
+  );
+};
+
+export type agentccConnectLinksConfirmCreateResponse200 = {
+  data: HostedConnectConfirmResponseApi;
+  status: 200;
+};
+
+export type agentccConnectLinksConfirmCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectLinksConfirmCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectLinksConfirmCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404>;
+};
+
+export type agentccConnectLinksConfirmCreateResponseSuccess =
+  agentccConnectLinksConfirmCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectLinksConfirmCreateResponseError = (
+  | agentccConnectLinksConfirmCreateResponse403
+  | agentccConnectLinksConfirmCreateResponse404
+  | agentccConnectLinksConfirmCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectLinksConfirmCreateResponse =
+  | agentccConnectLinksConfirmCreateResponseSuccess
+  | agentccConnectLinksConfirmCreateResponseError;
+
+export const getAgentccConnectLinksConfirmCreateUrl = (linkId: string) => {
+  return `/agentcc/connect-links/${linkId}/confirm/`;
+};
+
+/**
+ * The organization's backend confirms an opened link for the end user it
+signed in. Without this a forwarded link cannot complete a connection.
+ */
+export const agentccConnectLinksConfirmCreate = async (
+  linkId: string,
+  hostedConnectConfirmRequestApi: HostedConnectConfirmRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectLinksConfirmCreateResponse> => {
+  return apiMutator<agentccConnectLinksConfirmCreateResponse>(
+    getAgentccConnectLinksConfirmCreateUrl(linkId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(hostedConnectConfirmRequestApi),
+    },
+  );
+};
+
 export type agentccConnectorsAppsAddCreateResponse200 = {
   data: ConnectorAddResponseApi;
   status: 200;
@@ -15898,6 +16472,443 @@ export const agentccConnectorsAppsAddDelete = async (
   );
 };
 
+export type agentccConnectorsAppsConnectionPartialUpdateResponse200 = {
+  data: ConnectorConnectionScopeResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 502 | 503>;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponseSuccess =
+  agentccConnectorsAppsConnectionPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsAppsConnectionPartialUpdateResponseError = (
+  | agentccConnectorsAppsConnectionPartialUpdateResponse400
+  | agentccConnectorsAppsConnectionPartialUpdateResponse403
+  | agentccConnectorsAppsConnectionPartialUpdateResponse404
+  | agentccConnectorsAppsConnectionPartialUpdateResponse409
+  | agentccConnectorsAppsConnectionPartialUpdateResponse502
+  | agentccConnectorsAppsConnectionPartialUpdateResponse503
+  | agentccConnectorsAppsConnectionPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponse =
+  | agentccConnectorsAppsConnectionPartialUpdateResponseSuccess
+  | agentccConnectorsAppsConnectionPartialUpdateResponseError;
+
+export const getAgentccConnectorsAppsConnectionPartialUpdateUrl = (
+  appId: string,
+) => {
+  return `/agentcc/connectors/apps/${appId}/connection/`;
+};
+
+/**
+ * PATCH ``/agentcc/connectors/apps/<app_id>/connection/`` — switch a
+connected app between Personal (``per_user``) and Workspace (``shared``) scope.
+ */
+export const agentccConnectorsAppsConnectionPartialUpdate = async (
+  appId: string,
+  connectorConnectionScopeRequestApi: ConnectorConnectionScopeRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsConnectionPartialUpdateResponse> => {
+  return apiMutator<agentccConnectorsAppsConnectionPartialUpdateResponse>(
+    getAgentccConnectorsAppsConnectionPartialUpdateUrl(appId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(connectorConnectionScopeRequestApi),
+    },
+  );
+};
+
+export type agentccConnectorsAppsOauthListResponse200 = {
+  data: MCPOAuthConfigurationResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsAppsOauthListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsOauthListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsOauthListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsOauthListResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsAppsOauthListResponse429 = {
+  data: AgentccErrorResponseApi;
+  status: 429;
+};
+
+export type agentccConnectorsAppsOauthListResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConnectorsAppsOauthListResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsAppsOauthListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 403 | 404 | 409 | 429 | 502 | 503
+  >;
+};
+
+export type agentccConnectorsAppsOauthListResponseSuccess =
+  agentccConnectorsAppsOauthListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsAppsOauthListResponseError = (
+  | agentccConnectorsAppsOauthListResponse400
+  | agentccConnectorsAppsOauthListResponse403
+  | agentccConnectorsAppsOauthListResponse404
+  | agentccConnectorsAppsOauthListResponse409
+  | agentccConnectorsAppsOauthListResponse429
+  | agentccConnectorsAppsOauthListResponse502
+  | agentccConnectorsAppsOauthListResponse503
+  | agentccConnectorsAppsOauthListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsOauthListResponse =
+  | agentccConnectorsAppsOauthListResponseSuccess
+  | agentccConnectorsAppsOauthListResponseError;
+
+export const getAgentccConnectorsAppsOauthListUrl = (appId: string) => {
+  return `/agentcc/connectors/apps/${appId}/oauth/`;
+};
+
+export const agentccConnectorsAppsOauthList = async (
+  appId: string,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsOauthListResponse> => {
+  return apiMutator<agentccConnectorsAppsOauthListResponse>(
+    getAgentccConnectorsAppsOauthListUrl(appId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccConnectorsAppsOauthCreateResponse201 = {
+  data: MCPOAuthConfigurationResponseApi;
+  status: 201;
+};
+
+export type agentccConnectorsAppsOauthCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsOauthCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsOauthCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsOauthCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsAppsOauthCreateResponse429 = {
+  data: AgentccErrorResponseApi;
+  status: 429;
+};
+
+export type agentccConnectorsAppsOauthCreateResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConnectorsAppsOauthCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsAppsOauthCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    201 | 400 | 403 | 404 | 409 | 429 | 502 | 503
+  >;
+};
+
+export type agentccConnectorsAppsOauthCreateResponseSuccess =
+  agentccConnectorsAppsOauthCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsAppsOauthCreateResponseError = (
+  | agentccConnectorsAppsOauthCreateResponse400
+  | agentccConnectorsAppsOauthCreateResponse403
+  | agentccConnectorsAppsOauthCreateResponse404
+  | agentccConnectorsAppsOauthCreateResponse409
+  | agentccConnectorsAppsOauthCreateResponse429
+  | agentccConnectorsAppsOauthCreateResponse502
+  | agentccConnectorsAppsOauthCreateResponse503
+  | agentccConnectorsAppsOauthCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsOauthCreateResponse =
+  | agentccConnectorsAppsOauthCreateResponseSuccess
+  | agentccConnectorsAppsOauthCreateResponseError;
+
+export const getAgentccConnectorsAppsOauthCreateUrl = (appId: string) => {
+  return `/agentcc/connectors/apps/${appId}/oauth/`;
+};
+
+export const agentccConnectorsAppsOauthCreate = async (
+  appId: string,
+  mCPOAuthAppRequestApi: MCPOAuthAppRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsOauthCreateResponse> => {
+  return apiMutator<agentccConnectorsAppsOauthCreateResponse>(
+    getAgentccConnectorsAppsOauthCreateUrl(appId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(mCPOAuthAppRequestApi),
+    },
+  );
+};
+
+export type agentccConnectorsAppsOauthDiscoveryCreateResponse200 = {
+  data: MCPOAuthDiscoveryResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsAppsOauthDiscoveryCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsOauthDiscoveryCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsOauthDiscoveryCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsOauthDiscoveryCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsAppsOauthDiscoveryCreateResponse429 = {
+  data: AgentccErrorResponseApi;
+  status: 429;
+};
+
+export type agentccConnectorsAppsOauthDiscoveryCreateResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConnectorsAppsOauthDiscoveryCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsAppsOauthDiscoveryCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 403 | 404 | 409 | 429 | 502 | 503
+  >;
+};
+
+export type agentccConnectorsAppsOauthDiscoveryCreateResponseSuccess =
+  agentccConnectorsAppsOauthDiscoveryCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsAppsOauthDiscoveryCreateResponseError = (
+  | agentccConnectorsAppsOauthDiscoveryCreateResponse400
+  | agentccConnectorsAppsOauthDiscoveryCreateResponse403
+  | agentccConnectorsAppsOauthDiscoveryCreateResponse404
+  | agentccConnectorsAppsOauthDiscoveryCreateResponse409
+  | agentccConnectorsAppsOauthDiscoveryCreateResponse429
+  | agentccConnectorsAppsOauthDiscoveryCreateResponse502
+  | agentccConnectorsAppsOauthDiscoveryCreateResponse503
+  | agentccConnectorsAppsOauthDiscoveryCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsOauthDiscoveryCreateResponse =
+  | agentccConnectorsAppsOauthDiscoveryCreateResponseSuccess
+  | agentccConnectorsAppsOauthDiscoveryCreateResponseError;
+
+export const getAgentccConnectorsAppsOauthDiscoveryCreateUrl = (
+  appId: string,
+) => {
+  return `/agentcc/connectors/apps/${appId}/oauth/discovery/`;
+};
+
+export const agentccConnectorsAppsOauthDiscoveryCreate = async (
+  appId: string,
+  mCPOAuthDiscoveryRequestApi: MCPOAuthDiscoveryRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsOauthDiscoveryCreateResponse> => {
+  return apiMutator<agentccConnectorsAppsOauthDiscoveryCreateResponse>(
+    getAgentccConnectorsAppsOauthDiscoveryCreateUrl(appId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(mCPOAuthDiscoveryRequestApi),
+    },
+  );
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponse200 = {
+  data: ConnectorPartValuesResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 502 | 503>;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponseSuccess =
+  agentccConnectorsAppsPartValuesUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsAppsPartValuesUpdateResponseError = (
+  | agentccConnectorsAppsPartValuesUpdateResponse400
+  | agentccConnectorsAppsPartValuesUpdateResponse403
+  | agentccConnectorsAppsPartValuesUpdateResponse404
+  | agentccConnectorsAppsPartValuesUpdateResponse409
+  | agentccConnectorsAppsPartValuesUpdateResponse502
+  | agentccConnectorsAppsPartValuesUpdateResponse503
+  | agentccConnectorsAppsPartValuesUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponse =
+  | agentccConnectorsAppsPartValuesUpdateResponseSuccess
+  | agentccConnectorsAppsPartValuesUpdateResponseError;
+
+export const getAgentccConnectorsAppsPartValuesUpdateUrl = (appId: string) => {
+  return `/agentcc/connectors/apps/${appId}/part-values/`;
+};
+
+/**
+ * Replace an added connector's customer-set part values, after one
+successful probe with them. An edit calls the gateway's probe, so it
+spends the probe's budget too.
+ */
+export const agentccConnectorsAppsPartValuesUpdate = async (
+  appId: string,
+  connectorPartValuesRequestApi: ConnectorPartValuesRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsPartValuesUpdateResponse> => {
+  return apiMutator<agentccConnectorsAppsPartValuesUpdateResponse>(
+    getAgentccConnectorsAppsPartValuesUpdateUrl(appId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(connectorPartValuesRequestApi),
+    },
+  );
+};
+
 export type agentccConnectorsCatalogListResponse200 = {
   data: ConnectorCatalogListResponseApi;
   status: 200;
@@ -16039,6 +17050,444 @@ export const agentccConnectorsCatalogRead = async (
 ): Promise<agentccConnectorsCatalogReadResponse> => {
   return apiMutator<agentccConnectorsCatalogReadResponse>(
     getAgentccConnectorsCatalogReadUrl(appId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccConnectorsOauthClientsListResponse200 = {
+  data: OAuthClientListResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsOauthClientsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsOauthClientsListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsOauthClientsListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsOauthClientsListResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsOauthClientsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type agentccConnectorsOauthClientsListResponseSuccess =
+  agentccConnectorsOauthClientsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsOauthClientsListResponseError = (
+  | agentccConnectorsOauthClientsListResponse400
+  | agentccConnectorsOauthClientsListResponse403
+  | agentccConnectorsOauthClientsListResponse404
+  | agentccConnectorsOauthClientsListResponse409
+  | agentccConnectorsOauthClientsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsOauthClientsListResponse =
+  | agentccConnectorsOauthClientsListResponseSuccess
+  | agentccConnectorsOauthClientsListResponseError;
+
+export const getAgentccConnectorsOauthClientsListUrl = (
+  params?: AgentccConnectorsOauthClientsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/connectors/oauth-clients/?${stringifiedParams}`
+    : `/agentcc/connectors/oauth-clients/`;
+};
+
+export const agentccConnectorsOauthClientsList = async (
+  params?: AgentccConnectorsOauthClientsListParams,
+  options?: RequestInit,
+): Promise<agentccConnectorsOauthClientsListResponse> => {
+  return apiMutator<agentccConnectorsOauthClientsListResponse>(
+    getAgentccConnectorsOauthClientsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccConnectorsOauthClientsCreateResponse201 = {
+  data: OAuthClientResponseApi;
+  status: 201;
+};
+
+export type agentccConnectorsOauthClientsCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsOauthClientsCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsOauthClientsCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsOauthClientsCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsOauthClientsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409>;
+};
+
+export type agentccConnectorsOauthClientsCreateResponseSuccess =
+  agentccConnectorsOauthClientsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsOauthClientsCreateResponseError = (
+  | agentccConnectorsOauthClientsCreateResponse400
+  | agentccConnectorsOauthClientsCreateResponse403
+  | agentccConnectorsOauthClientsCreateResponse404
+  | agentccConnectorsOauthClientsCreateResponse409
+  | agentccConnectorsOauthClientsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsOauthClientsCreateResponse =
+  | agentccConnectorsOauthClientsCreateResponseSuccess
+  | agentccConnectorsOauthClientsCreateResponseError;
+
+export const getAgentccConnectorsOauthClientsCreateUrl = () => {
+  return `/agentcc/connectors/oauth-clients/`;
+};
+
+export const agentccConnectorsOauthClientsCreate = async (
+  oAuthClientCreateRequestApi: OAuthClientCreateRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsOauthClientsCreateResponse> => {
+  return apiMutator<agentccConnectorsOauthClientsCreateResponse>(
+    getAgentccConnectorsOauthClientsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(oAuthClientCreateRequestApi),
+    },
+  );
+};
+
+export type agentccConnectorsOauthClientsReadResponse200 = {
+  data: OAuthClientResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsOauthClientsReadResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsOauthClientsReadResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsOauthClientsReadResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsOauthClientsReadResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsOauthClientsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type agentccConnectorsOauthClientsReadResponseSuccess =
+  agentccConnectorsOauthClientsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsOauthClientsReadResponseError = (
+  | agentccConnectorsOauthClientsReadResponse400
+  | agentccConnectorsOauthClientsReadResponse403
+  | agentccConnectorsOauthClientsReadResponse404
+  | agentccConnectorsOauthClientsReadResponse409
+  | agentccConnectorsOauthClientsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsOauthClientsReadResponse =
+  | agentccConnectorsOauthClientsReadResponseSuccess
+  | agentccConnectorsOauthClientsReadResponseError;
+
+export const getAgentccConnectorsOauthClientsReadUrl = (
+  credentialId: string,
+) => {
+  return `/agentcc/connectors/oauth-clients/${credentialId}/`;
+};
+
+export const agentccConnectorsOauthClientsRead = async (
+  credentialId: string,
+  options?: RequestInit,
+): Promise<agentccConnectorsOauthClientsReadResponse> => {
+  return apiMutator<agentccConnectorsOauthClientsReadResponse>(
+    getAgentccConnectorsOauthClientsReadUrl(credentialId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccConnectorsOauthClientsDeleteResponse200 = {
+  data: OAuthClientResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsOauthClientsDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsOauthClientsDeleteResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsOauthClientsDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsOauthClientsDeleteResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsOauthClientsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type agentccConnectorsOauthClientsDeleteResponseSuccess =
+  agentccConnectorsOauthClientsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsOauthClientsDeleteResponseError = (
+  | agentccConnectorsOauthClientsDeleteResponse400
+  | agentccConnectorsOauthClientsDeleteResponse403
+  | agentccConnectorsOauthClientsDeleteResponse404
+  | agentccConnectorsOauthClientsDeleteResponse409
+  | agentccConnectorsOauthClientsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsOauthClientsDeleteResponse =
+  | agentccConnectorsOauthClientsDeleteResponseSuccess
+  | agentccConnectorsOauthClientsDeleteResponseError;
+
+export const getAgentccConnectorsOauthClientsDeleteUrl = (
+  credentialId: string,
+) => {
+  return `/agentcc/connectors/oauth-clients/${credentialId}/`;
+};
+
+export const agentccConnectorsOauthClientsDelete = async (
+  credentialId: string,
+  options?: RequestInit,
+): Promise<agentccConnectorsOauthClientsDeleteResponse> => {
+  return apiMutator<agentccConnectorsOauthClientsDeleteResponse>(
+    getAgentccConnectorsOauthClientsDeleteUrl(credentialId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type agentccConnectorsOauthClientsRotateCreateResponse200 = {
+  data: OAuthClientResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsOauthClientsRotateCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsOauthClientsRotateCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsOauthClientsRotateCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsOauthClientsRotateCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsOauthClientsRotateCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type agentccConnectorsOauthClientsRotateCreateResponseSuccess =
+  agentccConnectorsOauthClientsRotateCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsOauthClientsRotateCreateResponseError = (
+  | agentccConnectorsOauthClientsRotateCreateResponse400
+  | agentccConnectorsOauthClientsRotateCreateResponse403
+  | agentccConnectorsOauthClientsRotateCreateResponse404
+  | agentccConnectorsOauthClientsRotateCreateResponse409
+  | agentccConnectorsOauthClientsRotateCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsOauthClientsRotateCreateResponse =
+  | agentccConnectorsOauthClientsRotateCreateResponseSuccess
+  | agentccConnectorsOauthClientsRotateCreateResponseError;
+
+export const getAgentccConnectorsOauthClientsRotateCreateUrl = (
+  credentialId: string,
+) => {
+  return `/agentcc/connectors/oauth-clients/${credentialId}/rotate/`;
+};
+
+export const agentccConnectorsOauthClientsRotateCreate = async (
+  credentialId: string,
+  oAuthClientRotateRequestApi: OAuthClientRotateRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsOauthClientsRotateCreateResponse> => {
+  return apiMutator<agentccConnectorsOauthClientsRotateCreateResponse>(
+    getAgentccConnectorsOauthClientsRotateCreateUrl(credentialId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(oAuthClientRotateRequestApi),
+    },
+  );
+};
+
+export type agentccConnectorsParitySummaryListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type agentccConnectorsParitySummaryListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccConnectorsParitySummaryListResponseSuccess =
+  agentccConnectorsParitySummaryListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsParitySummaryListResponseError =
+  agentccConnectorsParitySummaryListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccConnectorsParitySummaryListResponse =
+  | agentccConnectorsParitySummaryListResponseSuccess
+  | agentccConnectorsParitySummaryListResponseError;
+
+export const getAgentccConnectorsParitySummaryListUrl = () => {
+  return `/agentcc/connectors/parity-summary/`;
+};
+
+/**
+ * Return catalog scale and category breakdown across all enterprise connectors.
+ */
+export const agentccConnectorsParitySummaryList = async (
+  options?: RequestInit,
+): Promise<agentccConnectorsParitySummaryListResponse> => {
+  return apiMutator<agentccConnectorsParitySummaryListResponse>(
+    getAgentccConnectorsParitySummaryListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccConnectorsRouterListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type agentccConnectorsRouterListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccConnectorsRouterListResponseSuccess =
+  agentccConnectorsRouterListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsRouterListResponseError =
+  agentccConnectorsRouterListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccConnectorsRouterListResponse =
+  | agentccConnectorsRouterListResponseSuccess
+  | agentccConnectorsRouterListResponseError;
+
+export const getAgentccConnectorsRouterListUrl = () => {
+  return `/agentcc/connectors/router/`;
+};
+
+/**
+ * Dynamic BM25-IDF tool routing over catalog-listed connector tool schemas.
+ */
+export const agentccConnectorsRouterList = async (
+  options?: RequestInit,
+): Promise<agentccConnectorsRouterListResponse> => {
+  return apiMutator<agentccConnectorsRouterListResponse>(
+    getAgentccConnectorsRouterListUrl(),
     {
       ...options,
       method: "GET",
@@ -16254,6 +17703,158 @@ export const agentccConsoleModelsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponse200 = {
+  data: ConsoleRunAuthorizationsResponseApi;
+  status: 200;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponse413 = {
+  data: AgentccErrorResponseApi;
+  status: 413;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 409 | 413 | 502 | 503>;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponseSuccess =
+  agentccConsoleRunAuthorizationsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConsoleRunAuthorizationsCreateResponseError = (
+  | agentccConsoleRunAuthorizationsCreateResponse400
+  | agentccConsoleRunAuthorizationsCreateResponse403
+  | agentccConsoleRunAuthorizationsCreateResponse409
+  | agentccConsoleRunAuthorizationsCreateResponse413
+  | agentccConsoleRunAuthorizationsCreateResponse502
+  | agentccConsoleRunAuthorizationsCreateResponse503
+  | agentccConsoleRunAuthorizationsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponse =
+  | agentccConsoleRunAuthorizationsCreateResponseSuccess
+  | agentccConsoleRunAuthorizationsCreateResponseError;
+
+export const getAgentccConsoleRunAuthorizationsCreateUrl = () => {
+  return `/agentcc/console-run/authorizations/`;
+};
+
+/**
+ * Mint a run authorization for one Console chat.
+ */
+export const agentccConsoleRunAuthorizationsCreate = async (
+  consoleRunAuthorizationsRequestApi: ConsoleRunAuthorizationsRequestApi,
+  options?: RequestInit,
+): Promise<agentccConsoleRunAuthorizationsCreateResponse> => {
+  return apiMutator<agentccConsoleRunAuthorizationsCreateResponse>(
+    getAgentccConsoleRunAuthorizationsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(consoleRunAuthorizationsRequestApi),
+    },
+  );
+};
+
+export type agentccConsoleRunSignCreateResponse200 = {
+  data: ConsoleRunSignResponseApi;
+  status: 200;
+};
+
+export type agentccConsoleRunSignCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConsoleRunSignCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConsoleRunSignCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConsoleRunSignCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConsoleRunSignCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 503>;
+};
+
+export type agentccConsoleRunSignCreateResponseSuccess =
+  agentccConsoleRunSignCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConsoleRunSignCreateResponseError = (
+  | agentccConsoleRunSignCreateResponse400
+  | agentccConsoleRunSignCreateResponse401
+  | agentccConsoleRunSignCreateResponse403
+  | agentccConsoleRunSignCreateResponse503
+  | agentccConsoleRunSignCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConsoleRunSignCreateResponse =
+  | agentccConsoleRunSignCreateResponseSuccess
+  | agentccConsoleRunSignCreateResponseError;
+
+export const getAgentccConsoleRunSignCreateUrl = () => {
+  return `/agentcc/console-run/sign/`;
+};
+
+/**
+ * Mint the delegated grant and envelope for one Console run call.
+ */
+export const agentccConsoleRunSignCreate = async (
+  consoleRunSignRequestApi: ConsoleRunSignRequestApi,
+  options?: RequestInit,
+): Promise<agentccConsoleRunSignCreateResponse> => {
+  return apiMutator<agentccConsoleRunSignCreateResponse>(
+    getAgentccConsoleRunSignCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(consoleRunSignRequestApi),
     },
   );
 };
@@ -16913,6 +18514,132 @@ export const agentccEmailAlertsTest = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(agentccEmailAlertApi),
+    },
+  );
+};
+
+export type agentccEndUsersAccountsListResponse200 = {
+  data: EndUserConnectionPageResponseApi;
+  status: 200;
+};
+
+export type agentccEndUsersAccountsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccEndUsersAccountsListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccEndUsersAccountsListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccEndUsersAccountsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type agentccEndUsersAccountsListResponseSuccess =
+  agentccEndUsersAccountsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccEndUsersAccountsListResponseError = (
+  | agentccEndUsersAccountsListResponse400
+  | agentccEndUsersAccountsListResponse403
+  | agentccEndUsersAccountsListResponse404
+  | agentccEndUsersAccountsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccEndUsersAccountsListResponse =
+  | agentccEndUsersAccountsListResponseSuccess
+  | agentccEndUsersAccountsListResponseError;
+
+export const getAgentccEndUsersAccountsListUrl = (externalUserId: string) => {
+  return `/agentcc/end-users/${externalUserId}/accounts/`;
+};
+
+/**
+ * ``GET`` lists, ``DELETE`` revokes every connection of one end user
+(``?server_id=`` narrows to one server).
+ */
+export const agentccEndUsersAccountsList = async (
+  externalUserId: string,
+  options?: RequestInit,
+): Promise<agentccEndUsersAccountsListResponse> => {
+  return apiMutator<agentccEndUsersAccountsListResponse>(
+    getAgentccEndUsersAccountsListUrl(externalUserId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccEndUsersAccountsDeleteResponse200 = {
+  data: EndUserConnectionsRevokedResponseApi;
+  status: 200;
+};
+
+export type agentccEndUsersAccountsDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccEndUsersAccountsDeleteResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccEndUsersAccountsDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccEndUsersAccountsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type agentccEndUsersAccountsDeleteResponseSuccess =
+  agentccEndUsersAccountsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccEndUsersAccountsDeleteResponseError = (
+  | agentccEndUsersAccountsDeleteResponse400
+  | agentccEndUsersAccountsDeleteResponse403
+  | agentccEndUsersAccountsDeleteResponse404
+  | agentccEndUsersAccountsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccEndUsersAccountsDeleteResponse =
+  | agentccEndUsersAccountsDeleteResponseSuccess
+  | agentccEndUsersAccountsDeleteResponseError;
+
+export const getAgentccEndUsersAccountsDeleteUrl = (externalUserId: string) => {
+  return `/agentcc/end-users/${externalUserId}/accounts/`;
+};
+
+/**
+ * ``GET`` lists, ``DELETE`` revokes every connection of one end user
+(``?server_id=`` narrows to one server).
+ */
+export const agentccEndUsersAccountsDelete = async (
+  externalUserId: string,
+  options?: RequestInit,
+): Promise<agentccEndUsersAccountsDeleteResponse> => {
+  return apiMutator<agentccEndUsersAccountsDeleteResponse>(
+    getAgentccEndUsersAccountsDeleteUrl(externalUserId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };
@@ -18104,6 +19831,59 @@ export const agentccGatewaysTestMcpTool = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(gatewayMCPToolTestRequestApi),
+    },
+  );
+};
+
+export type agentccGatewaysTestPlaygroundStreamResponse200 = {
+  data: string;
+  status: 200;
+};
+
+export type agentccGatewaysTestPlaygroundStreamResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysTestPlaygroundStreamResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccGatewaysTestPlaygroundStreamResponseSuccess =
+  agentccGatewaysTestPlaygroundStreamResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysTestPlaygroundStreamResponseError = (
+  | agentccGatewaysTestPlaygroundStreamResponse400
+  | agentccGatewaysTestPlaygroundStreamResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysTestPlaygroundStreamResponse =
+  | agentccGatewaysTestPlaygroundStreamResponseSuccess
+  | agentccGatewaysTestPlaygroundStreamResponseError;
+
+export const getAgentccGatewaysTestPlaygroundStreamUrl = (id: string) => {
+  return `/agentcc/gateways/${id}/test-playground-stream/`;
+};
+
+/**
+ * Stream a real chat completion through the gateway as Server-Sent Events.
+ */
+export const agentccGatewaysTestPlaygroundStream = async (
+  id: string,
+  gatewayPlaygroundTestRequestApi: GatewayPlaygroundTestRequestApi,
+  options?: RequestInit,
+): Promise<agentccGatewaysTestPlaygroundStreamResponse> => {
+  return apiMutator<agentccGatewaysTestPlaygroundStreamResponse>(
+    getAgentccGatewaysTestPlaygroundStreamUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(gatewayPlaygroundTestRequestApi),
     },
   );
 };
@@ -19438,6 +21218,121 @@ export const agentccGuardrailPoliciesApply = async (
   );
 };
 
+export type agentccHostedConnectSettingsListResponse200 = {
+  data: HostedConnectSettingsResponseApi;
+  status: 200;
+};
+
+export type agentccHostedConnectSettingsListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccHostedConnectSettingsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type agentccHostedConnectSettingsListResponseSuccess =
+  agentccHostedConnectSettingsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccHostedConnectSettingsListResponseError = (
+  | agentccHostedConnectSettingsListResponse403
+  | agentccHostedConnectSettingsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccHostedConnectSettingsListResponse =
+  | agentccHostedConnectSettingsListResponseSuccess
+  | agentccHostedConnectSettingsListResponseError;
+
+export const getAgentccHostedConnectSettingsListUrl = () => {
+  return `/agentcc/hosted-connect-settings/`;
+};
+
+/**
+ * ``GET`` reads and ``PUT`` replaces the origins a link's ``return_url``
+may name and the app's profile (website, logo, terms and privacy pages)
+its client shows a vendor. A ``PUT`` with no ``app`` keeps the stored
+profile; ``GET`` says whether there is a logo, never echoes it. An
+Owner's or Admin's org API key only, like the mint.
+ */
+export const agentccHostedConnectSettingsList = async (
+  options?: RequestInit,
+): Promise<agentccHostedConnectSettingsListResponse> => {
+  return apiMutator<agentccHostedConnectSettingsListResponse>(
+    getAgentccHostedConnectSettingsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccHostedConnectSettingsUpdateResponse200 = {
+  data: HostedConnectSettingsResponseApi;
+  status: 200;
+};
+
+export type agentccHostedConnectSettingsUpdateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccHostedConnectSettingsUpdateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccHostedConnectSettingsUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403>;
+};
+
+export type agentccHostedConnectSettingsUpdateResponseSuccess =
+  agentccHostedConnectSettingsUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccHostedConnectSettingsUpdateResponseError = (
+  | agentccHostedConnectSettingsUpdateResponse400
+  | agentccHostedConnectSettingsUpdateResponse403
+  | agentccHostedConnectSettingsUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccHostedConnectSettingsUpdateResponse =
+  | agentccHostedConnectSettingsUpdateResponseSuccess
+  | agentccHostedConnectSettingsUpdateResponseError;
+
+export const getAgentccHostedConnectSettingsUpdateUrl = () => {
+  return `/agentcc/hosted-connect-settings/`;
+};
+
+/**
+ * ``GET`` reads and ``PUT`` replaces the origins a link's ``return_url``
+may name and the app's profile (website, logo, terms and privacy pages)
+its client shows a vendor. A ``PUT`` with no ``app`` keeps the stored
+profile; ``GET`` says whether there is a logo, never echoes it. An
+Owner's or Admin's org API key only, like the mint.
+ */
+export const agentccHostedConnectSettingsUpdate = async (
+  hostedConnectSettingsApi: HostedConnectSettingsApi,
+  options?: RequestInit,
+): Promise<agentccHostedConnectSettingsUpdateResponse> => {
+  return apiMutator<agentccHostedConnectSettingsUpdateResponse>(
+    getAgentccHostedConnectSettingsUpdateUrl(),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(hostedConnectSettingsApi),
+    },
+  );
+};
+
 export type agentccInternalMcpToolPriceCardsListResponse200 = {
   data: void;
   status: 200;
@@ -19476,6 +21371,1738 @@ export const agentccInternalMcpToolPriceCardsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentccInternalMcpToolPriceRatesListResponse200 = {
+  data: ToolPriceRatesFeedResponseApi;
+  status: 200;
+};
+
+export type agentccInternalMcpToolPriceRatesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccInternalMcpToolPriceRatesListResponseSuccess =
+  agentccInternalMcpToolPriceRatesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccInternalMcpToolPriceRatesListResponseError =
+  agentccInternalMcpToolPriceRatesListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccInternalMcpToolPriceRatesListResponse =
+  | agentccInternalMcpToolPriceRatesListResponseSuccess
+  | agentccInternalMcpToolPriceRatesListResponseError;
+
+export const getAgentccInternalMcpToolPriceRatesListUrl = () => {
+  return `/agentcc/internal/mcp/tool-price-rates/`;
+};
+
+/**
+ * GET /agentcc/internal/mcp/tool-price-rates/.
+ */
+export const agentccInternalMcpToolPriceRatesList = async (
+  options?: RequestInit,
+): Promise<agentccInternalMcpToolPriceRatesListResponse> => {
+  return apiMutator<agentccInternalMcpToolPriceRatesListResponse>(
+    getAgentccInternalMcpToolPriceRatesListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedCreditsListResponse200 = {
+  data: ManagedCreditSummaryResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsListResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsListResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsListResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsListResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsListResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccManagedCreditsListResponseSuccess =
+  agentccManagedCreditsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsListResponseError = (
+  | agentccManagedCreditsListResponse400
+  | agentccManagedCreditsListResponse401
+  | agentccManagedCreditsListResponse403
+  | agentccManagedCreditsListResponse404
+  | agentccManagedCreditsListResponse503
+  | agentccManagedCreditsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsListResponse =
+  | agentccManagedCreditsListResponseSuccess
+  | agentccManagedCreditsListResponseError;
+
+export const getAgentccManagedCreditsListUrl = (
+  params?: AgentccManagedCreditsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/managed-credits/?${stringifiedParams}`
+    : `/agentcc/managed-credits/`;
+};
+
+/**
+ * The org's managed credit: ledger totals, the gateway's live account,
+settings, and whether credits can be bought in this build.
+ */
+export const agentccManagedCreditsList = async (
+  params?: AgentccManagedCreditsListParams,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsListResponse> => {
+  return apiMutator<agentccManagedCreditsListResponse>(
+    getAgentccManagedCreditsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedCreditsAdjustCreateResponse200 = {
+  data: ManagedCreditWriteResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsAdjustCreateResponse201 = {
+  data: ManagedCreditWriteResponseApi;
+  status: 201;
+};
+
+export type agentccManagedCreditsAdjustCreateResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsAdjustCreateResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsAdjustCreateResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsAdjustCreateResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsAdjustCreateResponse409 = {
+  data: ManagedCreditContextErrorResponseApi;
+  status: 409;
+};
+
+export type agentccManagedCreditsAdjustCreateResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsAdjustCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 401 | 403 | 404 | 409 | 503
+  >;
+};
+
+export type agentccManagedCreditsAdjustCreateResponseSuccess = (
+  | agentccManagedCreditsAdjustCreateResponse200
+  | agentccManagedCreditsAdjustCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type agentccManagedCreditsAdjustCreateResponseError = (
+  | agentccManagedCreditsAdjustCreateResponse400
+  | agentccManagedCreditsAdjustCreateResponse401
+  | agentccManagedCreditsAdjustCreateResponse403
+  | agentccManagedCreditsAdjustCreateResponse404
+  | agentccManagedCreditsAdjustCreateResponse409
+  | agentccManagedCreditsAdjustCreateResponse503
+  | agentccManagedCreditsAdjustCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsAdjustCreateResponse =
+  | agentccManagedCreditsAdjustCreateResponseSuccess
+  | agentccManagedCreditsAdjustCreateResponseError;
+
+export const getAgentccManagedCreditsAdjustCreateUrl = () => {
+  return `/agentcc/managed-credits/adjust/`;
+};
+
+/**
+ * Adjust credit using an authorized staff session or gateway administrator credential.
+ */
+export const agentccManagedCreditsAdjustCreate = async (
+  managedCreditAdjustRequestApi: ManagedCreditAdjustRequestApi,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsAdjustCreateResponse> => {
+  return apiMutator<agentccManagedCreditsAdjustCreateResponse>(
+    getAgentccManagedCreditsAdjustCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(managedCreditAdjustRequestApi),
+    },
+  );
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponse200 = {
+  data: AutoReloadTriggerResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponse409 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 409;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponseSuccess =
+  agentccManagedCreditsAutoReloadTriggerCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsAutoReloadTriggerCreateResponseError = (
+  | agentccManagedCreditsAutoReloadTriggerCreateResponse400
+  | agentccManagedCreditsAutoReloadTriggerCreateResponse401
+  | agentccManagedCreditsAutoReloadTriggerCreateResponse403
+  | agentccManagedCreditsAutoReloadTriggerCreateResponse404
+  | agentccManagedCreditsAutoReloadTriggerCreateResponse409
+  | agentccManagedCreditsAutoReloadTriggerCreateResponse503
+  | agentccManagedCreditsAutoReloadTriggerCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponse =
+  | agentccManagedCreditsAutoReloadTriggerCreateResponseSuccess
+  | agentccManagedCreditsAutoReloadTriggerCreateResponseError;
+
+export const getAgentccManagedCreditsAutoReloadTriggerCreateUrl = () => {
+  return `/agentcc/managed-credits/auto-reload/trigger/`;
+};
+
+/**
+ * Queue one server-derived reload event; Owner or Admin, POST only.
+ */
+export const agentccManagedCreditsAutoReloadTriggerCreate = async (
+  autoReloadTriggerRequestApi: AutoReloadTriggerRequestApi,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsAutoReloadTriggerCreateResponse> => {
+  return apiMutator<agentccManagedCreditsAutoReloadTriggerCreateResponse>(
+    getAgentccManagedCreditsAutoReloadTriggerCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(autoReloadTriggerRequestApi),
+    },
+  );
+};
+
+export type agentccManagedCreditsCheckoutCreateResponse200 = {
+  data: ManagedCreditCheckoutResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsCheckoutCreateResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsCheckoutCreateResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsCheckoutCreateResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsCheckoutCreateResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsCheckoutCreateResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsCheckoutCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccManagedCreditsCheckoutCreateResponseSuccess =
+  agentccManagedCreditsCheckoutCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsCheckoutCreateResponseError = (
+  | agentccManagedCreditsCheckoutCreateResponse400
+  | agentccManagedCreditsCheckoutCreateResponse401
+  | agentccManagedCreditsCheckoutCreateResponse403
+  | agentccManagedCreditsCheckoutCreateResponse404
+  | agentccManagedCreditsCheckoutCreateResponse503
+  | agentccManagedCreditsCheckoutCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsCheckoutCreateResponse =
+  | agentccManagedCreditsCheckoutCreateResponseSuccess
+  | agentccManagedCreditsCheckoutCreateResponseError;
+
+export const getAgentccManagedCreditsCheckoutCreateUrl = () => {
+  return `/agentcc/managed-credits/checkout/`;
+};
+
+/**
+ * Start a Checkout session that tops up the org's managed credit.
+Owner or Admin only; 503 billing_unavailable without cloud billing.
+Starting a session credits nothing: fulfilment does, once paid.
+ */
+export const agentccManagedCreditsCheckoutCreate = async (
+  managedCreditCheckoutRequestApi: ManagedCreditCheckoutRequestApi,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsCheckoutCreateResponse> => {
+  return apiMutator<agentccManagedCreditsCheckoutCreateResponse>(
+    getAgentccManagedCreditsCheckoutCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(managedCreditCheckoutRequestApi),
+    },
+  );
+};
+
+export type agentccManagedCreditsCheckoutReadResponse200 = {
+  data: ManagedCreditCheckoutStatusResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsCheckoutReadResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsCheckoutReadResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsCheckoutReadResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsCheckoutReadResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsCheckoutReadResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsCheckoutReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccManagedCreditsCheckoutReadResponseSuccess =
+  agentccManagedCreditsCheckoutReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsCheckoutReadResponseError = (
+  | agentccManagedCreditsCheckoutReadResponse400
+  | agentccManagedCreditsCheckoutReadResponse401
+  | agentccManagedCreditsCheckoutReadResponse403
+  | agentccManagedCreditsCheckoutReadResponse404
+  | agentccManagedCreditsCheckoutReadResponse503
+  | agentccManagedCreditsCheckoutReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsCheckoutReadResponse =
+  | agentccManagedCreditsCheckoutReadResponseSuccess
+  | agentccManagedCreditsCheckoutReadResponseError;
+
+export const getAgentccManagedCreditsCheckoutReadUrl = (
+  sessionId: string,
+  params?: AgentccManagedCreditsCheckoutReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/managed-credits/checkout/${sessionId}/?${stringifiedParams}`
+    : `/agentcc/managed-credits/checkout/${sessionId}/`;
+};
+
+/**
+ * Whether a Checkout session's top-up reached this org's ledger, after
+running cloud billing's landing-page fulfilment for it.
+ */
+export const agentccManagedCreditsCheckoutRead = async (
+  sessionId: string,
+  params?: AgentccManagedCreditsCheckoutReadParams,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsCheckoutReadResponse> => {
+  return apiMutator<agentccManagedCreditsCheckoutReadResponse>(
+    getAgentccManagedCreditsCheckoutReadUrl(sessionId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedCreditsEntriesListResponse200 = {
+  data: ManagedCreditEntriesResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsEntriesListResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsEntriesListResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsEntriesListResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsEntriesListResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsEntriesListResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsEntriesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccManagedCreditsEntriesListResponseSuccess =
+  agentccManagedCreditsEntriesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsEntriesListResponseError = (
+  | agentccManagedCreditsEntriesListResponse400
+  | agentccManagedCreditsEntriesListResponse401
+  | agentccManagedCreditsEntriesListResponse403
+  | agentccManagedCreditsEntriesListResponse404
+  | agentccManagedCreditsEntriesListResponse503
+  | agentccManagedCreditsEntriesListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsEntriesListResponse =
+  | agentccManagedCreditsEntriesListResponseSuccess
+  | agentccManagedCreditsEntriesListResponseError;
+
+export const getAgentccManagedCreditsEntriesListUrl = (
+  params?: AgentccManagedCreditsEntriesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/managed-credits/entries/?${stringifiedParams}`
+    : `/agentcc/managed-credits/entries/`;
+};
+
+/**
+ * Ledger entries, newest first, cursor-paginated. With format=csv the response is a spreadsheet view: a text cell that starts with =, +, -, @, a tab or a carriage return gets a leading ' so a spreadsheet cannot run it as a formula (a model id such as @cf/... reads '@cf/...), and amounts stay numbers. Use the JSONL ledger export when an unmodified record is required.
+ */
+export const agentccManagedCreditsEntriesList = async (
+  params?: AgentccManagedCreditsEntriesListParams,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsEntriesListResponse> => {
+  return apiMutator<agentccManagedCreditsEntriesListResponse>(
+    getAgentccManagedCreditsEntriesListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedCreditsGrantCreateResponse200 = {
+  data: ManagedCreditWriteResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsGrantCreateResponse201 = {
+  data: ManagedCreditWriteResponseApi;
+  status: 201;
+};
+
+export type agentccManagedCreditsGrantCreateResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsGrantCreateResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsGrantCreateResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsGrantCreateResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsGrantCreateResponse409 = {
+  data: ManagedCreditContextErrorResponseApi;
+  status: 409;
+};
+
+export type agentccManagedCreditsGrantCreateResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsGrantCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 401 | 403 | 404 | 409 | 503
+  >;
+};
+
+export type agentccManagedCreditsGrantCreateResponseSuccess = (
+  | agentccManagedCreditsGrantCreateResponse200
+  | agentccManagedCreditsGrantCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type agentccManagedCreditsGrantCreateResponseError = (
+  | agentccManagedCreditsGrantCreateResponse400
+  | agentccManagedCreditsGrantCreateResponse401
+  | agentccManagedCreditsGrantCreateResponse403
+  | agentccManagedCreditsGrantCreateResponse404
+  | agentccManagedCreditsGrantCreateResponse409
+  | agentccManagedCreditsGrantCreateResponse503
+  | agentccManagedCreditsGrantCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsGrantCreateResponse =
+  | agentccManagedCreditsGrantCreateResponseSuccess
+  | agentccManagedCreditsGrantCreateResponseError;
+
+export const getAgentccManagedCreditsGrantCreateUrl = () => {
+  return `/agentcc/managed-credits/grant/`;
+};
+
+/**
+ * Returns 201 when written, or 200 when the idempotency key repeats an
+earlier grant of the same amount. Debt is repaid first, then any
+remainder becomes promotional credit; debt_repaid_usd reports the
+repayment recorded on this entry (also on an idempotent replay).
+ * @summary Grant credit using an authorized staff session or gateway administrator credential.
+ */
+export const agentccManagedCreditsGrantCreate = async (
+  managedCreditGrantRequestApi: ManagedCreditGrantRequestApi,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsGrantCreateResponse> => {
+  return apiMutator<agentccManagedCreditsGrantCreateResponse>(
+    getAgentccManagedCreditsGrantCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(managedCreditGrantRequestApi),
+    },
+  );
+};
+
+export type agentccManagedCreditsRefundCreateResponse200 = {
+  data: ManagedCreditWriteResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsRefundCreateResponse201 = {
+  data: ManagedCreditWriteResponseApi;
+  status: 201;
+};
+
+export type agentccManagedCreditsRefundCreateResponse400 = {
+  data: ManagedCreditContextErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsRefundCreateResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsRefundCreateResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsRefundCreateResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsRefundCreateResponse409 = {
+  data: ManagedCreditContextErrorResponseApi;
+  status: 409;
+};
+
+export type agentccManagedCreditsRefundCreateResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsRefundCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 401 | 403 | 404 | 409 | 503
+  >;
+};
+
+export type agentccManagedCreditsRefundCreateResponseSuccess = (
+  | agentccManagedCreditsRefundCreateResponse200
+  | agentccManagedCreditsRefundCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type agentccManagedCreditsRefundCreateResponseError = (
+  | agentccManagedCreditsRefundCreateResponse400
+  | agentccManagedCreditsRefundCreateResponse401
+  | agentccManagedCreditsRefundCreateResponse403
+  | agentccManagedCreditsRefundCreateResponse404
+  | agentccManagedCreditsRefundCreateResponse409
+  | agentccManagedCreditsRefundCreateResponse503
+  | agentccManagedCreditsRefundCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsRefundCreateResponse =
+  | agentccManagedCreditsRefundCreateResponseSuccess
+  | agentccManagedCreditsRefundCreateResponseError;
+
+export const getAgentccManagedCreditsRefundCreateUrl = () => {
+  return `/agentcc/managed-credits/refund/`;
+};
+
+/**
+ * Refund one spend entry, by its own request_id (staff or the admin
+token). A request is refunded once; asking again for another amount
+is 409 already_refunded.
+ */
+export const agentccManagedCreditsRefundCreate = async (
+  managedCreditRefundRequestApi: ManagedCreditRefundRequestApi,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsRefundCreateResponse> => {
+  return apiMutator<agentccManagedCreditsRefundCreateResponse>(
+    getAgentccManagedCreditsRefundCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(managedCreditRefundRequestApi),
+    },
+  );
+};
+
+export type agentccManagedCreditsSettingsListResponse200 = {
+  data: ManagedCreditSettingsResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsSettingsListResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsSettingsListResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsSettingsListResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsSettingsListResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsSettingsListResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsSettingsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccManagedCreditsSettingsListResponseSuccess =
+  agentccManagedCreditsSettingsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsSettingsListResponseError = (
+  | agentccManagedCreditsSettingsListResponse400
+  | agentccManagedCreditsSettingsListResponse401
+  | agentccManagedCreditsSettingsListResponse403
+  | agentccManagedCreditsSettingsListResponse404
+  | agentccManagedCreditsSettingsListResponse503
+  | agentccManagedCreditsSettingsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsSettingsListResponse =
+  | agentccManagedCreditsSettingsListResponseSuccess
+  | agentccManagedCreditsSettingsListResponseError;
+
+export const getAgentccManagedCreditsSettingsListUrl = (
+  params?: AgentccManagedCreditsSettingsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/managed-credits/settings/?${stringifiedParams}`
+    : `/agentcc/managed-credits/settings/`;
+};
+
+/**
+ * The low-balance threshold and auto-reload preference.
+ */
+export const agentccManagedCreditsSettingsList = async (
+  params?: AgentccManagedCreditsSettingsListParams,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsSettingsListResponse> => {
+  return apiMutator<agentccManagedCreditsSettingsListResponse>(
+    getAgentccManagedCreditsSettingsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedCreditsSettingsUpdateResponse200 = {
+  data: ManagedCreditSettingsResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsSettingsUpdateResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsSettingsUpdateResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsSettingsUpdateResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsSettingsUpdateResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsSettingsUpdateResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsSettingsUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccManagedCreditsSettingsUpdateResponseSuccess =
+  agentccManagedCreditsSettingsUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsSettingsUpdateResponseError = (
+  | agentccManagedCreditsSettingsUpdateResponse400
+  | agentccManagedCreditsSettingsUpdateResponse401
+  | agentccManagedCreditsSettingsUpdateResponse403
+  | agentccManagedCreditsSettingsUpdateResponse404
+  | agentccManagedCreditsSettingsUpdateResponse503
+  | agentccManagedCreditsSettingsUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsSettingsUpdateResponse =
+  | agentccManagedCreditsSettingsUpdateResponseSuccess
+  | agentccManagedCreditsSettingsUpdateResponseError;
+
+export const getAgentccManagedCreditsSettingsUpdateUrl = () => {
+  return `/agentcc/managed-credits/settings/`;
+};
+
+/**
+ * Replace the low-balance threshold and auto-reload preference.
+Owner or Admin only.
+ */
+export const agentccManagedCreditsSettingsUpdate = async (
+  managedCreditSettingsRequestApi: ManagedCreditSettingsRequestApi,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsSettingsUpdateResponse> => {
+  return apiMutator<agentccManagedCreditsSettingsUpdateResponse>(
+    getAgentccManagedCreditsSettingsUpdateUrl(),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(managedCreditSettingsRequestApi),
+    },
+  );
+};
+
+export type agentccManagedCreditsSettledEntriesCreateResponse200 = {
+  data: SettledEntriesAnswerApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsSettledEntriesCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccManagedCreditsSettledEntriesCreateResponseSuccess =
+  agentccManagedCreditsSettledEntriesCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsSettledEntriesCreateResponseError =
+  agentccManagedCreditsSettledEntriesCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccManagedCreditsSettledEntriesCreateResponse =
+  | agentccManagedCreditsSettledEntriesCreateResponseSuccess
+  | agentccManagedCreditsSettledEntriesCreateResponseError;
+
+export const getAgentccManagedCreditsSettledEntriesCreateUrl = () => {
+  return `/agentcc/managed-credits/settled-entries/`;
+};
+
+/**
+ * POST managed-credits/settled-entries/: one pinned page.
+ */
+export const agentccManagedCreditsSettledEntriesCreate = async (
+  settledEntriesListRequestApi: SettledEntriesListRequestApi,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsSettledEntriesCreateResponse> => {
+  return apiMutator<agentccManagedCreditsSettledEntriesCreateResponse>(
+    getAgentccManagedCreditsSettledEntriesCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(settledEntriesListRequestApi),
+    },
+  );
+};
+
+export type agentccManagedCreditsSettledEntriesAckCreateResponse200 = {
+  data: SettledEntriesAnswerApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsSettledEntriesAckCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccManagedCreditsSettledEntriesAckCreateResponseSuccess =
+  agentccManagedCreditsSettledEntriesAckCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsSettledEntriesAckCreateResponseError =
+  agentccManagedCreditsSettledEntriesAckCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccManagedCreditsSettledEntriesAckCreateResponse =
+  | agentccManagedCreditsSettledEntriesAckCreateResponseSuccess
+  | agentccManagedCreditsSettledEntriesAckCreateResponseError;
+
+export const getAgentccManagedCreditsSettledEntriesAckCreateUrl = () => {
+  return `/agentcc/managed-credits/settled-entries/ack/`;
+};
+
+/**
+ * POST managed-credits/settled-entries/ack/: ACK one whole page.
+ */
+export const agentccManagedCreditsSettledEntriesAckCreate = async (
+  settledEntriesAckRequestApi: SettledEntriesAckRequestApi,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsSettledEntriesAckCreateResponse> => {
+  return apiMutator<agentccManagedCreditsSettledEntriesAckCreateResponse>(
+    getAgentccManagedCreditsSettledEntriesAckCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(settledEntriesAckRequestApi),
+    },
+  );
+};
+
+export type agentccManagedCreditsSettledEntriesRecoverCreateResponse200 = {
+  data: SettledEntriesAnswerApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsSettledEntriesRecoverCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccManagedCreditsSettledEntriesRecoverCreateResponseSuccess =
+  agentccManagedCreditsSettledEntriesRecoverCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsSettledEntriesRecoverCreateResponseError =
+  agentccManagedCreditsSettledEntriesRecoverCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccManagedCreditsSettledEntriesRecoverCreateResponse =
+  | agentccManagedCreditsSettledEntriesRecoverCreateResponseSuccess
+  | agentccManagedCreditsSettledEntriesRecoverCreateResponseError;
+
+export const getAgentccManagedCreditsSettledEntriesRecoverCreateUrl = () => {
+  return `/agentcc/managed-credits/settled-entries/recover/`;
+};
+
+/**
+ * POST managed-credits/settled-entries/recover/: explicit full replay.
+ */
+export const agentccManagedCreditsSettledEntriesRecoverCreate = async (
+  settledEntriesRecoverRequestApi: SettledEntriesRecoverRequestApi,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsSettledEntriesRecoverCreateResponse> => {
+  return apiMutator<agentccManagedCreditsSettledEntriesRecoverCreateResponse>(
+    getAgentccManagedCreditsSettledEntriesRecoverCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(settledEntriesRecoverRequestApi),
+    },
+  );
+};
+
+export type agentccManagedCreditsStatementListResponse200 = {
+  data: ManagedCreditStatementResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsStatementListResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsStatementListResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsStatementListResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsStatementListResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsStatementListResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsStatementListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccManagedCreditsStatementListResponseSuccess =
+  agentccManagedCreditsStatementListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsStatementListResponseError = (
+  | agentccManagedCreditsStatementListResponse400
+  | agentccManagedCreditsStatementListResponse401
+  | agentccManagedCreditsStatementListResponse403
+  | agentccManagedCreditsStatementListResponse404
+  | agentccManagedCreditsStatementListResponse503
+  | agentccManagedCreditsStatementListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsStatementListResponse =
+  | agentccManagedCreditsStatementListResponseSuccess
+  | agentccManagedCreditsStatementListResponseError;
+
+export const getAgentccManagedCreditsStatementListUrl = (
+  params: AgentccManagedCreditsStatementListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/managed-credits/statement/?${stringifiedParams}`
+    : `/agentcc/managed-credits/statement/`;
+};
+
+/**
+ * The month's opening balance, credits by kind, spend by model and closing balance, rebuilt from ledger entries only. With format=csv the response is a spreadsheet view: a text cell that starts with =, +, -, @, a tab or a carriage return gets a leading ' so a spreadsheet cannot run it as a formula (a model id such as @cf/... reads '@cf/...), and amounts stay numbers. Use the JSONL ledger export when an unmodified record is required.
+ */
+export const agentccManagedCreditsStatementList = async (
+  params: AgentccManagedCreditsStatementListParams,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsStatementListResponse> => {
+  return apiMutator<agentccManagedCreditsStatementListResponse>(
+    getAgentccManagedCreditsStatementListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedModelsListResponse200 = {
+  data: ManagedModelsStatusResponseApi;
+  status: 200;
+};
+
+export type agentccManagedModelsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedModelsListResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccManagedModelsListResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedModelsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 502 | 503>;
+};
+
+export type agentccManagedModelsListResponseSuccess =
+  agentccManagedModelsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedModelsListResponseError = (
+  | agentccManagedModelsListResponse400
+  | agentccManagedModelsListResponse502
+  | agentccManagedModelsListResponse503
+  | agentccManagedModelsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedModelsListResponse =
+  | agentccManagedModelsListResponseSuccess
+  | agentccManagedModelsListResponseError;
+
+export const getAgentccManagedModelsListUrl = () => {
+  return `/agentcc/managed-models/`;
+};
+
+/**
+ * Whether managed models are offered, enabled for this org, and its balance.
+ */
+export const agentccManagedModelsList = async (
+  options?: RequestInit,
+): Promise<agentccManagedModelsListResponse> => {
+  return apiMutator<agentccManagedModelsListResponse>(
+    getAgentccManagedModelsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedModelsCatalogResponse200 = {
+  data: ManagedCatalogResponseApi;
+  status: 200;
+};
+
+export type agentccManagedModelsCatalogResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedModelsCatalogResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccManagedModelsCatalogResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedModelsCatalogResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 502 | 503>;
+};
+
+export type agentccManagedModelsCatalogResponseSuccess =
+  agentccManagedModelsCatalogResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedModelsCatalogResponseError = (
+  | agentccManagedModelsCatalogResponse400
+  | agentccManagedModelsCatalogResponse502
+  | agentccManagedModelsCatalogResponse503
+  | agentccManagedModelsCatalogResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedModelsCatalogResponse =
+  | agentccManagedModelsCatalogResponseSuccess
+  | agentccManagedModelsCatalogResponseError;
+
+export const getAgentccManagedModelsCatalogUrl = () => {
+  return `/agentcc/managed-models/catalog/`;
+};
+
+/**
+ * On a gateway that offers no managed models the catalog is
+`available: false`, with no providers or models, as
+GET /agentcc/managed-models/ reports.
+ * @summary Every managed model in the gateway's catalog, with its prices.
+ */
+export const agentccManagedModelsCatalog = async (
+  options?: RequestInit,
+): Promise<agentccManagedModelsCatalogResponse> => {
+  return apiMutator<agentccManagedModelsCatalogResponse>(
+    getAgentccManagedModelsCatalogUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedToolsSettingsReadResponse200 = {
+  data: ManagedToolSettingsResponseApi;
+  status: 200;
+};
+
+export type agentccManagedToolsSettingsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccManagedToolsSettingsReadResponseSuccess =
+  agentccManagedToolsSettingsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedToolsSettingsReadResponseError =
+  agentccManagedToolsSettingsReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccManagedToolsSettingsReadResponse =
+  | agentccManagedToolsSettingsReadResponseSuccess
+  | agentccManagedToolsSettingsReadResponseError;
+
+export const getAgentccManagedToolsSettingsReadUrl = (
+  params?: AgentccManagedToolsSettingsReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/managed-tools/settings/?${stringifiedParams}`
+    : `/agentcc/managed-tools/settings/`;
+};
+
+/**
+ * GET and PUT /agentcc/managed-tools/settings/?workspace=.
+ */
+export const agentccManagedToolsSettingsRead = async (
+  params?: AgentccManagedToolsSettingsReadParams,
+  options?: RequestInit,
+): Promise<agentccManagedToolsSettingsReadResponse> => {
+  return apiMutator<agentccManagedToolsSettingsReadResponse>(
+    getAgentccManagedToolsSettingsReadUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedToolsSettingsUpdateResponse200 = {
+  data: ManagedToolSettingsResponseApi;
+  status: 200;
+};
+
+export type agentccManagedToolsSettingsUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccManagedToolsSettingsUpdateResponseSuccess =
+  agentccManagedToolsSettingsUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedToolsSettingsUpdateResponseError =
+  agentccManagedToolsSettingsUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccManagedToolsSettingsUpdateResponse =
+  | agentccManagedToolsSettingsUpdateResponseSuccess
+  | agentccManagedToolsSettingsUpdateResponseError;
+
+export const getAgentccManagedToolsSettingsUpdateUrl = (
+  params?: AgentccManagedToolsSettingsUpdateParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/managed-tools/settings/?${stringifiedParams}`
+    : `/agentcc/managed-tools/settings/`;
+};
+
+/**
+ * GET and PUT /agentcc/managed-tools/settings/?workspace=.
+ */
+export const agentccManagedToolsSettingsUpdate = async (
+  managedToolSettingsUpdateRequestApi: ManagedToolSettingsUpdateRequestApi,
+  params?: AgentccManagedToolsSettingsUpdateParams,
+  options?: RequestInit,
+): Promise<agentccManagedToolsSettingsUpdateResponse> => {
+  return apiMutator<agentccManagedToolsSettingsUpdateResponse>(
+    getAgentccManagedToolsSettingsUpdateUrl(params),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(managedToolSettingsUpdateRequestApi),
+    },
+  );
+};
+
+export type agentccManagedToolsUsageListResponse200 = {
+  data: ManagedToolUsageResponseApi;
+  status: 200;
+};
+
+export type agentccManagedToolsUsageListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccManagedToolsUsageListResponseSuccess =
+  agentccManagedToolsUsageListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedToolsUsageListResponseError =
+  agentccManagedToolsUsageListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccManagedToolsUsageListResponse =
+  | agentccManagedToolsUsageListResponseSuccess
+  | agentccManagedToolsUsageListResponseError;
+
+export const getAgentccManagedToolsUsageListUrl = (
+  params?: AgentccManagedToolsUsageListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/managed-tools/usage/?${stringifiedParams}`
+    : `/agentcc/managed-tools/usage/`;
+};
+
+/**
+ * GET /agentcc/managed-tools/usage/?workspace=&from=&to=&cursor=&limit=.
+ */
+export const agentccManagedToolsUsageList = async (
+  params?: AgentccManagedToolsUsageListParams,
+  options?: RequestInit,
+): Promise<agentccManagedToolsUsageListResponse> => {
+  return apiMutator<agentccManagedToolsUsageListResponse>(
+    getAgentccManagedToolsUsageListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpOauthConsentReadResponse200 = {
+  data: ConsentRequestResponseApi;
+  status: 200;
+};
+
+export type agentccMcpOauthConsentReadResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpOauthConsentReadResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpOauthConsentReadResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpOauthConsentReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type agentccMcpOauthConsentReadResponseSuccess =
+  agentccMcpOauthConsentReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpOauthConsentReadResponseError = (
+  | agentccMcpOauthConsentReadResponse400
+  | agentccMcpOauthConsentReadResponse403
+  | agentccMcpOauthConsentReadResponse404
+  | agentccMcpOauthConsentReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpOauthConsentReadResponse =
+  | agentccMcpOauthConsentReadResponseSuccess
+  | agentccMcpOauthConsentReadResponseError;
+
+export const getAgentccMcpOauthConsentReadUrl = (requestId: string) => {
+  return `/agentcc/mcp-oauth/consent/${requestId}/`;
+};
+
+export const agentccMcpOauthConsentRead = async (
+  requestId: string,
+  options?: RequestInit,
+): Promise<agentccMcpOauthConsentReadResponse> => {
+  return apiMutator<agentccMcpOauthConsentReadResponse>(
+    getAgentccMcpOauthConsentReadUrl(requestId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpOauthConsentCreateResponse200 = {
+  data: ConsentDecisionResponseApi;
+  status: 200;
+};
+
+export type agentccMcpOauthConsentCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpOauthConsentCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpOauthConsentCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpOauthConsentCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type agentccMcpOauthConsentCreateResponseSuccess =
+  agentccMcpOauthConsentCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpOauthConsentCreateResponseError = (
+  | agentccMcpOauthConsentCreateResponse400
+  | agentccMcpOauthConsentCreateResponse403
+  | agentccMcpOauthConsentCreateResponse404
+  | agentccMcpOauthConsentCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpOauthConsentCreateResponse =
+  | agentccMcpOauthConsentCreateResponseSuccess
+  | agentccMcpOauthConsentCreateResponseError;
+
+export const getAgentccMcpOauthConsentCreateUrl = (requestId: string) => {
+  return `/agentcc/mcp-oauth/consent/${requestId}/`;
+};
+
+export const agentccMcpOauthConsentCreate = async (
+  requestId: string,
+  consentDecisionRequestApi: ConsentDecisionRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpOauthConsentCreateResponse> => {
+  return apiMutator<agentccMcpOauthConsentCreateResponse>(
+    getAgentccMcpOauthConsentCreateUrl(requestId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(consentDecisionRequestApi),
+    },
+  );
+};
+
+export type agentccMcpOauthConsentsListResponse200 = {
+  data: ConsentListResponseApi;
+  status: 200;
+};
+
+export type agentccMcpOauthConsentsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpOauthConsentsListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpOauthConsentsListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpOauthConsentsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type agentccMcpOauthConsentsListResponseSuccess =
+  agentccMcpOauthConsentsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpOauthConsentsListResponseError = (
+  | agentccMcpOauthConsentsListResponse400
+  | agentccMcpOauthConsentsListResponse403
+  | agentccMcpOauthConsentsListResponse404
+  | agentccMcpOauthConsentsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpOauthConsentsListResponse =
+  | agentccMcpOauthConsentsListResponseSuccess
+  | agentccMcpOauthConsentsListResponseError;
+
+export const getAgentccMcpOauthConsentsListUrl = (
+  params?: AgentccMcpOauthConsentsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/mcp-oauth/consents/?${stringifiedParams}`
+    : `/agentcc/mcp-oauth/consents/`;
+};
+
+/**
+ * Live grants in the selected organization. Self by default; an Owner
+or Admin may request scope=organization. Consent remains person-owned.
+ */
+export const agentccMcpOauthConsentsList = async (
+  params?: AgentccMcpOauthConsentsListParams,
+  options?: RequestInit,
+): Promise<agentccMcpOauthConsentsListResponse> => {
+  return apiMutator<agentccMcpOauthConsentsListResponse>(
+    getAgentccMcpOauthConsentsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpOauthConsentsDeleteResponse200 = {
+  data: ConsentRevokeResponseApi;
+  status: 200;
+};
+
+export type agentccMcpOauthConsentsDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpOauthConsentsDeleteResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpOauthConsentsDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpOauthConsentsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type agentccMcpOauthConsentsDeleteResponseSuccess =
+  agentccMcpOauthConsentsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpOauthConsentsDeleteResponseError = (
+  | agentccMcpOauthConsentsDeleteResponse400
+  | agentccMcpOauthConsentsDeleteResponse403
+  | agentccMcpOauthConsentsDeleteResponse404
+  | agentccMcpOauthConsentsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpOauthConsentsDeleteResponse =
+  | agentccMcpOauthConsentsDeleteResponseSuccess
+  | agentccMcpOauthConsentsDeleteResponseError;
+
+export const getAgentccMcpOauthConsentsDeleteUrl = (consentId: string) => {
+  return `/agentcc/mcp-oauth/consents/${consentId}/`;
+};
+
+export const agentccMcpOauthConsentsDelete = async (
+  consentId: string,
+  options?: RequestInit,
+): Promise<agentccMcpOauthConsentsDeleteResponse> => {
+  return apiMutator<agentccMcpOauthConsentsDeleteResponse>(
+    getAgentccMcpOauthConsentsDeleteUrl(consentId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };
@@ -19920,6 +23547,577 @@ export const agentccMcpAnalyticsList = async (
   );
 };
 
+export type agentccMcpApprovalsListResponse200 = {
+  data: MCPApprovalListResultApi;
+  status: 200;
+};
+
+export type agentccMcpApprovalsListResponse400 = {
+  data: MCPApprovalMessageApi;
+  status: 400;
+};
+
+export type agentccMcpApprovalsListResponse404 = {
+  data: MCPApprovalMessageApi;
+  status: 404;
+};
+
+export type agentccMcpApprovalsListResponse409 = {
+  data: MCPApprovalMessageApi;
+  status: 409;
+};
+
+export type agentccMcpApprovalsListResponse503 = {
+  data: MCPApprovalMessageApi;
+  status: 503;
+};
+
+export type agentccMcpApprovalsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 503>;
+};
+
+export type agentccMcpApprovalsListResponseSuccess =
+  agentccMcpApprovalsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpApprovalsListResponseError = (
+  | agentccMcpApprovalsListResponse400
+  | agentccMcpApprovalsListResponse404
+  | agentccMcpApprovalsListResponse409
+  | agentccMcpApprovalsListResponse503
+  | agentccMcpApprovalsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpApprovalsListResponse =
+  | agentccMcpApprovalsListResponseSuccess
+  | agentccMcpApprovalsListResponseError;
+
+export const getAgentccMcpApprovalsListUrl = () => {
+  return `/agentcc/mcp/approvals/`;
+};
+
+export const agentccMcpApprovalsList = async (
+  options?: RequestInit,
+): Promise<agentccMcpApprovalsListResponse> => {
+  return apiMutator<agentccMcpApprovalsListResponse>(
+    getAgentccMcpApprovalsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpApprovalsReadResponse200 = {
+  data: MCPApprovalResultApi;
+  status: 200;
+};
+
+export type agentccMcpApprovalsReadResponse404 = {
+  data: MCPApprovalNotFoundApi;
+  status: 404;
+};
+
+export type agentccMcpApprovalsReadResponse409 = {
+  data: MCPApprovalMessageApi;
+  status: 409;
+};
+
+export type agentccMcpApprovalsReadResponse503 = {
+  data: MCPApprovalMessageApi;
+  status: 503;
+};
+
+export type agentccMcpApprovalsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404 | 409 | 503>;
+};
+
+export type agentccMcpApprovalsReadResponseSuccess =
+  agentccMcpApprovalsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpApprovalsReadResponseError = (
+  | agentccMcpApprovalsReadResponse404
+  | agentccMcpApprovalsReadResponse409
+  | agentccMcpApprovalsReadResponse503
+  | agentccMcpApprovalsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpApprovalsReadResponse =
+  | agentccMcpApprovalsReadResponseSuccess
+  | agentccMcpApprovalsReadResponseError;
+
+export const getAgentccMcpApprovalsReadUrl = (approvalId: string) => {
+  return `/agentcc/mcp/approvals/${approvalId}/`;
+};
+
+export const agentccMcpApprovalsRead = async (
+  approvalId: string,
+  options?: RequestInit,
+): Promise<agentccMcpApprovalsReadResponse> => {
+  return apiMutator<agentccMcpApprovalsReadResponse>(
+    getAgentccMcpApprovalsReadUrl(approvalId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpApprovalsDecisionCreateResponse200 = {
+  data: MCPApprovalResultApi;
+  status: 200;
+};
+
+export type agentccMcpApprovalsDecisionCreateResponse400 = {
+  data: ManagementAPIErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpApprovalsDecisionCreateResponse404 = {
+  data: MCPApprovalNotFoundApi;
+  status: 404;
+};
+
+export type agentccMcpApprovalsDecisionCreateResponse409 = {
+  data: MCPApprovalMessageApi;
+  status: 409;
+};
+
+export type agentccMcpApprovalsDecisionCreateResponse503 = {
+  data: MCPApprovalMessageApi;
+  status: 503;
+};
+
+export type agentccMcpApprovalsDecisionCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 503>;
+};
+
+export type agentccMcpApprovalsDecisionCreateResponseSuccess =
+  agentccMcpApprovalsDecisionCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpApprovalsDecisionCreateResponseError = (
+  | agentccMcpApprovalsDecisionCreateResponse400
+  | agentccMcpApprovalsDecisionCreateResponse404
+  | agentccMcpApprovalsDecisionCreateResponse409
+  | agentccMcpApprovalsDecisionCreateResponse503
+  | agentccMcpApprovalsDecisionCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpApprovalsDecisionCreateResponse =
+  | agentccMcpApprovalsDecisionCreateResponseSuccess
+  | agentccMcpApprovalsDecisionCreateResponseError;
+
+export const getAgentccMcpApprovalsDecisionCreateUrl = (approvalId: string) => {
+  return `/agentcc/mcp/approvals/${approvalId}/decision/`;
+};
+
+export const agentccMcpApprovalsDecisionCreate = async (
+  approvalId: string,
+  mCPApprovalDecisionApi: MCPApprovalDecisionApi,
+  options?: RequestInit,
+): Promise<agentccMcpApprovalsDecisionCreateResponse> => {
+  return apiMutator<agentccMcpApprovalsDecisionCreateResponse>(
+    getAgentccMcpApprovalsDecisionCreateUrl(approvalId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(mCPApprovalDecisionApi),
+    },
+  );
+};
+
+export type agentccMcpConnectListResponse200 = {
+  data: MCPOwnConnectionListResponseApi;
+  status: 200;
+};
+
+export type agentccMcpConnectListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpConnectListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpConnectListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpConnectListResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpConnectListResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccMcpConnectListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 502>;
+};
+
+export type agentccMcpConnectListResponseSuccess =
+  agentccMcpConnectListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpConnectListResponseError = (
+  | agentccMcpConnectListResponse400
+  | agentccMcpConnectListResponse403
+  | agentccMcpConnectListResponse404
+  | agentccMcpConnectListResponse409
+  | agentccMcpConnectListResponse502
+  | agentccMcpConnectListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpConnectListResponse =
+  | agentccMcpConnectListResponseSuccess
+  | agentccMcpConnectListResponseError;
+
+export const getAgentccMcpConnectListUrl = (
+  params?: AgentccMcpConnectListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/mcp/connect/?${stringifiedParams}`
+    : `/agentcc/mcp/connect/`;
+};
+
+/**
+ * The member's own accounts on the org's per-person MCP servers.
+ */
+export const agentccMcpConnectList = async (
+  params?: AgentccMcpConnectListParams,
+  options?: RequestInit,
+): Promise<agentccMcpConnectListResponse> => {
+  return apiMutator<agentccMcpConnectListResponse>(
+    getAgentccMcpConnectListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpConnectDeleteResponse200 = {
+  data: MCPDisconnectResponseApi;
+  status: 200;
+};
+
+export type agentccMcpConnectDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpConnectDeleteResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpConnectDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpConnectDeleteResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpConnectDeleteResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccMcpConnectDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 502>;
+};
+
+export type agentccMcpConnectDeleteResponseSuccess =
+  agentccMcpConnectDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpConnectDeleteResponseError = (
+  | agentccMcpConnectDeleteResponse400
+  | agentccMcpConnectDeleteResponse403
+  | agentccMcpConnectDeleteResponse404
+  | agentccMcpConnectDeleteResponse409
+  | agentccMcpConnectDeleteResponse502
+  | agentccMcpConnectDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpConnectDeleteResponse =
+  | agentccMcpConnectDeleteResponseSuccess
+  | agentccMcpConnectDeleteResponseError;
+
+export const getAgentccMcpConnectDeleteUrl = (
+  serverId: string,
+  params?: AgentccMcpConnectDeleteParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/mcp/connect/${serverId}/?${stringifiedParams}`
+    : `/agentcc/mcp/connect/${serverId}/`;
+};
+
+export const agentccMcpConnectDelete = async (
+  serverId: string,
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  params?: AgentccMcpConnectDeleteParams,
+  options?: RequestInit,
+): Promise<agentccMcpConnectDeleteResponse> => {
+  return apiMutator<agentccMcpConnectDeleteResponse>(
+    getAgentccMcpConnectDeleteUrl(serverId, params),
+    {
+      ...options,
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
+export type agentccMcpConnectStartListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type agentccMcpConnectStartListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccMcpConnectStartListResponseSuccess =
+  agentccMcpConnectStartListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpConnectStartListResponseError =
+  agentccMcpConnectStartListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccMcpConnectStartListResponse =
+  | agentccMcpConnectStartListResponseSuccess
+  | agentccMcpConnectStartListResponseError;
+
+export const getAgentccMcpConnectStartListUrl = (serverId: string) => {
+  return `/agentcc/mcp/connect/${serverId}/start/`;
+};
+
+/**
+ * GET sends a connect link to the console; POST starts the connect.
+ */
+export const agentccMcpConnectStartList = async (
+  serverId: string,
+  options?: RequestInit,
+): Promise<agentccMcpConnectStartListResponse> => {
+  return apiMutator<agentccMcpConnectStartListResponse>(
+    getAgentccMcpConnectStartListUrl(serverId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpConnectStartCreateResponse200 = {
+  data: MCPConnectStartResponseApi;
+  status: 200;
+};
+
+export type agentccMcpConnectStartCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpConnectStartCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpConnectStartCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpConnectStartCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpConnectStartCreateResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccMcpConnectStartCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 502>;
+};
+
+export type agentccMcpConnectStartCreateResponseSuccess =
+  agentccMcpConnectStartCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpConnectStartCreateResponseError = (
+  | agentccMcpConnectStartCreateResponse400
+  | agentccMcpConnectStartCreateResponse403
+  | agentccMcpConnectStartCreateResponse404
+  | agentccMcpConnectStartCreateResponse409
+  | agentccMcpConnectStartCreateResponse502
+  | agentccMcpConnectStartCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpConnectStartCreateResponse =
+  | agentccMcpConnectStartCreateResponseSuccess
+  | agentccMcpConnectStartCreateResponseError;
+
+export const getAgentccMcpConnectStartCreateUrl = (serverId: string) => {
+  return `/agentcc/mcp/connect/${serverId}/start/`;
+};
+
+/**
+ * GET sends a connect link to the console; POST starts the connect.
+ */
+export const agentccMcpConnectStartCreate = async (
+  serverId: string,
+  mCPConnectStartRequestApi: MCPConnectStartRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpConnectStartCreateResponse> => {
+  return apiMutator<agentccMcpConnectStartCreateResponse>(
+    getAgentccMcpConnectStartCreateUrl(serverId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(mCPConnectStartRequestApi),
+    },
+  );
+};
+
+export type agentccMcpConnectToolsListResponse200 = {
+  data: MCPAccountToolsResponseApi;
+  status: 200;
+};
+
+export type agentccMcpConnectToolsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpConnectToolsListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpConnectToolsListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpConnectToolsListResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpConnectToolsListResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccMcpConnectToolsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 502>;
+};
+
+export type agentccMcpConnectToolsListResponseSuccess =
+  agentccMcpConnectToolsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpConnectToolsListResponseError = (
+  | agentccMcpConnectToolsListResponse400
+  | agentccMcpConnectToolsListResponse403
+  | agentccMcpConnectToolsListResponse404
+  | agentccMcpConnectToolsListResponse409
+  | agentccMcpConnectToolsListResponse502
+  | agentccMcpConnectToolsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpConnectToolsListResponse =
+  | agentccMcpConnectToolsListResponseSuccess
+  | agentccMcpConnectToolsListResponseError;
+
+export const getAgentccMcpConnectToolsListUrl = (serverId: string) => {
+  return `/agentcc/mcp/connect/${serverId}/tools/`;
+};
+
+/**
+ * The tools on the member's own account at a per-person MCP server.
+ */
+export const agentccMcpConnectToolsList = async (
+  serverId: string,
+  options?: RequestInit,
+): Promise<agentccMcpConnectToolsListResponse> => {
+  return apiMutator<agentccMcpConnectToolsListResponse>(
+    getAgentccMcpConnectToolsListUrl(serverId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type agentccMcpCredentialsListResponse200 = {
   data: MCPCredentialListResponseApi;
   status: 200;
@@ -20246,6 +24444,68 @@ export const agentccMcpCredentialsUseManagedCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
+export type agentccMcpKeysPersonalCreateResponse200 = {
+  data: MCPPersonalKeyResponseApi;
+  status: 200;
+};
+
+export type agentccMcpKeysPersonalCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpKeysPersonalCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpKeysPersonalCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpKeysPersonalCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type agentccMcpKeysPersonalCreateResponseSuccess =
+  agentccMcpKeysPersonalCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpKeysPersonalCreateResponseError = (
+  | agentccMcpKeysPersonalCreateResponse400
+  | agentccMcpKeysPersonalCreateResponse403
+  | agentccMcpKeysPersonalCreateResponse404
+  | agentccMcpKeysPersonalCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpKeysPersonalCreateResponse =
+  | agentccMcpKeysPersonalCreateResponseSuccess
+  | agentccMcpKeysPersonalCreateResponseError;
+
+export const getAgentccMcpKeysPersonalCreateUrl = (keyId: string) => {
+  return `/agentcc/mcp/keys/${keyId}/personal/`;
+};
+
+export const agentccMcpKeysPersonalCreate = async (
+  keyId: string,
+  mCPPersonalKeyRequestApi: MCPPersonalKeyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpKeysPersonalCreateResponse> => {
+  return apiMutator<agentccMcpKeysPersonalCreateResponse>(
+    getAgentccMcpKeysPersonalCreateUrl(keyId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(mCPPersonalKeyRequestApi),
     },
   );
 };
@@ -20816,6 +25076,1044 @@ export const agentccMcpRunsStopCreate = async (
   );
 };
 
+export type agentccMcpServiceAgentKeyRefusalsCreateResponse200 = {
+  data: RefusalsResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceAgentKeyRefusalsCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceAgentKeyRefusalsCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceAgentKeyRefusalsCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceAgentKeyRefusalsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 503>;
+};
+
+export type agentccMcpServiceAgentKeyRefusalsCreateResponseSuccess =
+  agentccMcpServiceAgentKeyRefusalsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceAgentKeyRefusalsCreateResponseError = (
+  | agentccMcpServiceAgentKeyRefusalsCreateResponse400
+  | agentccMcpServiceAgentKeyRefusalsCreateResponse403
+  | agentccMcpServiceAgentKeyRefusalsCreateResponse503
+  | agentccMcpServiceAgentKeyRefusalsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceAgentKeyRefusalsCreateResponse =
+  | agentccMcpServiceAgentKeyRefusalsCreateResponseSuccess
+  | agentccMcpServiceAgentKeyRefusalsCreateResponseError;
+
+export const getAgentccMcpServiceAgentKeyRefusalsCreateUrl = () => {
+  return `/agentcc/mcp/service/agent-key-refusals/`;
+};
+
+/**
+ * POST mcp/service/agent-key-refusals/ (gateway admin token): the
+gateway's refusals of agent keys (keyscope.Reporter), each audited with
+the key's workspace and EE as the actor. Events for a key that is not an
+agent key are skipped; an event that cannot be read is counted as
+invalid, and the batch's other events are still audited.
+ */
+export const agentccMcpServiceAgentKeyRefusalsCreate = async (
+  refusalsRequestApi: RefusalsRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceAgentKeyRefusalsCreateResponse> => {
+  return apiMutator<agentccMcpServiceAgentKeyRefusalsCreateResponse>(
+    getAgentccMcpServiceAgentKeyRefusalsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(refusalsRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse201 = {
+  data: EEMintAgentKeyResponseApi;
+  status: 201;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse409 = {
+  data: EEMintConflictResponseApi;
+  status: 409;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse422 = {
+  data: AgentccErrorResponseApi;
+  status: 422;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    201 | 400 | 401 | 403 | 404 | 409 | 422 | 503
+  >;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponseSuccess =
+  agentccMcpServiceAgentKeysCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceAgentKeysCreateResponseError = (
+  | agentccMcpServiceAgentKeysCreateResponse400
+  | agentccMcpServiceAgentKeysCreateResponse401
+  | agentccMcpServiceAgentKeysCreateResponse403
+  | agentccMcpServiceAgentKeysCreateResponse404
+  | agentccMcpServiceAgentKeysCreateResponse409
+  | agentccMcpServiceAgentKeysCreateResponse422
+  | agentccMcpServiceAgentKeysCreateResponse503
+  | agentccMcpServiceAgentKeysCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse =
+  | agentccMcpServiceAgentKeysCreateResponseSuccess
+  | agentccMcpServiceAgentKeysCreateResponseError;
+
+export const getAgentccMcpServiceAgentKeysCreateUrl = () => {
+  return `/agentcc/mcp/service/agent-keys/`;
+};
+
+/**
+ * POST mcp/service/agent-keys/ (spec section 3.7): the raw key, once.
+ */
+export const agentccMcpServiceAgentKeysCreate = async (
+  eEMintAgentKeyRequestApi: EEMintAgentKeyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceAgentKeysCreateResponse> => {
+  return apiMutator<agentccMcpServiceAgentKeysCreateResponse>(
+    getAgentccMcpServiceAgentKeysCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(eEMintAgentKeyRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponse200 = {
+  data: EERevokeAgentKeyResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponseSuccess =
+  agentccMcpServiceAgentKeysRevokeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceAgentKeysRevokeCreateResponseError = (
+  | agentccMcpServiceAgentKeysRevokeCreateResponse400
+  | agentccMcpServiceAgentKeysRevokeCreateResponse401
+  | agentccMcpServiceAgentKeysRevokeCreateResponse403
+  | agentccMcpServiceAgentKeysRevokeCreateResponse404
+  | agentccMcpServiceAgentKeysRevokeCreateResponse503
+  | agentccMcpServiceAgentKeysRevokeCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponse =
+  | agentccMcpServiceAgentKeysRevokeCreateResponseSuccess
+  | agentccMcpServiceAgentKeysRevokeCreateResponseError;
+
+export const getAgentccMcpServiceAgentKeysRevokeCreateUrl = (
+  agentKeyId: string,
+) => {
+  return `/agentcc/mcp/service/agent-keys/${agentKeyId}/revoke/`;
+};
+
+/**
+ * POST mcp/service/agent-keys/<agent_key_id>/revoke/ (spec section 3.7).
+ */
+export const agentccMcpServiceAgentKeysRevokeCreate = async (
+  agentKeyId: string,
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceAgentKeysRevokeCreateResponse> => {
+  return apiMutator<agentccMcpServiceAgentKeysRevokeCreateResponse>(
+    getAgentccMcpServiceAgentKeysRevokeCreateUrl(agentKeyId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse201 = {
+  data: EERotateAgentKeyResponseApi;
+  status: 201;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse429 = {
+  data: AgentccErrorResponseApi;
+  status: 429;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    201 | 400 | 401 | 403 | 404 | 409 | 429 | 503
+  >;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponseSuccess =
+  agentccMcpServiceAgentKeysRotateCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceAgentKeysRotateCreateResponseError = (
+  | agentccMcpServiceAgentKeysRotateCreateResponse400
+  | agentccMcpServiceAgentKeysRotateCreateResponse401
+  | agentccMcpServiceAgentKeysRotateCreateResponse403
+  | agentccMcpServiceAgentKeysRotateCreateResponse404
+  | agentccMcpServiceAgentKeysRotateCreateResponse409
+  | agentccMcpServiceAgentKeysRotateCreateResponse429
+  | agentccMcpServiceAgentKeysRotateCreateResponse503
+  | agentccMcpServiceAgentKeysRotateCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse =
+  | agentccMcpServiceAgentKeysRotateCreateResponseSuccess
+  | agentccMcpServiceAgentKeysRotateCreateResponseError;
+
+export const getAgentccMcpServiceAgentKeysRotateCreateUrl = (
+  agentKeyId: string,
+) => {
+  return `/agentcc/mcp/service/agent-keys/${agentKeyId}/rotate/`;
+};
+
+/**
+ * POST mcp/service/agent-keys/<agent_key_id>/rotate/: a new key for the
+person-owned key named, same owner, workspace and scope, shown once; the
+old key is revoked after the overlap. Body: ``workspace`` only. An
+``X-Host-Assertion`` of the key's owner (purpose agentcc.agent_keys.mint)
+re-enables a parked key.
+ */
+export const agentccMcpServiceAgentKeysRotateCreate = async (
+  agentKeyId: string,
+  eEMintAgentKeyRequestApi: EEMintAgentKeyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceAgentKeysRotateCreateResponse> => {
+  return apiMutator<agentccMcpServiceAgentKeysRotateCreateResponse>(
+    getAgentccMcpServiceAgentKeysRotateCreateUrl(agentKeyId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(eEMintAgentKeyRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceCredentialListResponse200 = {
+  data: EEServiceCredentialResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceCredentialListResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceCredentialListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceCredentialListResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceCredentialListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 503>;
+};
+
+export type agentccMcpServiceCredentialListResponseSuccess =
+  agentccMcpServiceCredentialListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceCredentialListResponseError = (
+  | agentccMcpServiceCredentialListResponse401
+  | agentccMcpServiceCredentialListResponse403
+  | agentccMcpServiceCredentialListResponse503
+  | agentccMcpServiceCredentialListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceCredentialListResponse =
+  | agentccMcpServiceCredentialListResponseSuccess
+  | agentccMcpServiceCredentialListResponseError;
+
+export const getAgentccMcpServiceCredentialListUrl = () => {
+  return `/agentcc/mcp/service/credential/`;
+};
+
+/**
+ * GET mcp/service/credential/: the current credential, never its
+secret (``null`` when there is none). POST: issue the first one.
+ */
+export const agentccMcpServiceCredentialList = async (
+  options?: RequestInit,
+): Promise<agentccMcpServiceCredentialListResponse> => {
+  return apiMutator<agentccMcpServiceCredentialListResponse>(
+    getAgentccMcpServiceCredentialListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpServiceCredentialCreateResponse201 = {
+  data: EEIssuedServiceCredentialResponseApi;
+  status: 201;
+};
+
+export type agentccMcpServiceCredentialCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceCredentialCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceCredentialCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceCredentialCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpServiceCredentialCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceCredentialCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 401 | 403 | 409 | 503>;
+};
+
+export type agentccMcpServiceCredentialCreateResponseSuccess =
+  agentccMcpServiceCredentialCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceCredentialCreateResponseError = (
+  | agentccMcpServiceCredentialCreateResponse400
+  | agentccMcpServiceCredentialCreateResponse401
+  | agentccMcpServiceCredentialCreateResponse403
+  | agentccMcpServiceCredentialCreateResponse409
+  | agentccMcpServiceCredentialCreateResponse503
+  | agentccMcpServiceCredentialCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceCredentialCreateResponse =
+  | agentccMcpServiceCredentialCreateResponseSuccess
+  | agentccMcpServiceCredentialCreateResponseError;
+
+export const getAgentccMcpServiceCredentialCreateUrl = () => {
+  return `/agentcc/mcp/service/credential/`;
+};
+
+/**
+ * GET mcp/service/credential/: the current credential, never its
+secret (``null`` when there is none). POST: issue the first one.
+ */
+export const agentccMcpServiceCredentialCreate = async (
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceCredentialCreateResponse> => {
+  return apiMutator<agentccMcpServiceCredentialCreateResponse>(
+    getAgentccMcpServiceCredentialCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponse200 = {
+  data: EERevokedServiceCredentialResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponseSuccess =
+  agentccMcpServiceCredentialRevokeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceCredentialRevokeCreateResponseError = (
+  | agentccMcpServiceCredentialRevokeCreateResponse400
+  | agentccMcpServiceCredentialRevokeCreateResponse401
+  | agentccMcpServiceCredentialRevokeCreateResponse403
+  | agentccMcpServiceCredentialRevokeCreateResponse404
+  | agentccMcpServiceCredentialRevokeCreateResponse503
+  | agentccMcpServiceCredentialRevokeCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponse =
+  | agentccMcpServiceCredentialRevokeCreateResponseSuccess
+  | agentccMcpServiceCredentialRevokeCreateResponseError;
+
+export const getAgentccMcpServiceCredentialRevokeCreateUrl = () => {
+  return `/agentcc/mcp/service/credential/revoke/`;
+};
+
+/**
+ * POST mcp/service/credential/revoke/: EE is out for good. Every live
+agent key it held in the org is revoked too, so EE can neither provision
+nor call a virtual server until an admin issues a new credential and EE
+mints new keys. The answer is 200 even when the gateway could not be told
+(``gateway_synced`` false): a repeat would find no credential, and the
+gateway drops those keys at its next key sync.
+ */
+export const agentccMcpServiceCredentialRevokeCreate = async (
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceCredentialRevokeCreateResponse> => {
+  return apiMutator<agentccMcpServiceCredentialRevokeCreateResponse>(
+    getAgentccMcpServiceCredentialRevokeCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponse201 = {
+  data: EEIssuedServiceCredentialResponseApi;
+  status: 201;
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponseSuccess =
+  agentccMcpServiceCredentialRotateCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceCredentialRotateCreateResponseError = (
+  | agentccMcpServiceCredentialRotateCreateResponse400
+  | agentccMcpServiceCredentialRotateCreateResponse401
+  | agentccMcpServiceCredentialRotateCreateResponse403
+  | agentccMcpServiceCredentialRotateCreateResponse404
+  | agentccMcpServiceCredentialRotateCreateResponse503
+  | agentccMcpServiceCredentialRotateCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponse =
+  | agentccMcpServiceCredentialRotateCreateResponseSuccess
+  | agentccMcpServiceCredentialRotateCreateResponseError;
+
+export const getAgentccMcpServiceCredentialRotateCreateUrl = () => {
+  return `/agentcc/mcp/service/credential/rotate/`;
+};
+
+/**
+ * POST mcp/service/credential/rotate/: a new pair. The old one stops
+working at once, or after ``overlap_seconds`` (at most 24 hours), when its
+digest is revoked.
+ */
+export const agentccMcpServiceCredentialRotateCreate = async (
+  eERotateRequestApi: EERotateRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceCredentialRotateCreateResponse> => {
+  return apiMutator<agentccMcpServiceCredentialRotateCreateResponse>(
+    getAgentccMcpServiceCredentialRotateCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(eERotateRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponse200 = {
+  data: EEEnsureResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponseSuccess =
+  agentccMcpServiceVirtualServersEnsureCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceVirtualServersEnsureCreateResponseError = (
+  | agentccMcpServiceVirtualServersEnsureCreateResponse400
+  | agentccMcpServiceVirtualServersEnsureCreateResponse401
+  | agentccMcpServiceVirtualServersEnsureCreateResponse403
+  | agentccMcpServiceVirtualServersEnsureCreateResponse404
+  | agentccMcpServiceVirtualServersEnsureCreateResponse503
+  | agentccMcpServiceVirtualServersEnsureCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponse =
+  | agentccMcpServiceVirtualServersEnsureCreateResponseSuccess
+  | agentccMcpServiceVirtualServersEnsureCreateResponseError;
+
+export const getAgentccMcpServiceVirtualServersEnsureCreateUrl = () => {
+  return `/agentcc/mcp/service/virtual-servers/ensure/`;
+};
+
+/**
+ * POST mcp/service/virtual-servers/ensure/ (spec section 3.2).
+ */
+export const agentccMcpServiceVirtualServersEnsureCreate = async (
+  eEEnsureRequestApi: EEEnsureRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceVirtualServersEnsureCreateResponse> => {
+  return apiMutator<agentccMcpServiceVirtualServersEnsureCreateResponse>(
+    getAgentccMcpServiceVirtualServersEnsureCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(eEEnsureRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponse200 = {
+  data: EEDetachResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponseSuccess =
+  agentccMcpServiceVirtualServersDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceVirtualServersDeleteResponseError = (
+  | agentccMcpServiceVirtualServersDeleteResponse400
+  | agentccMcpServiceVirtualServersDeleteResponse401
+  | agentccMcpServiceVirtualServersDeleteResponse403
+  | agentccMcpServiceVirtualServersDeleteResponse404
+  | agentccMcpServiceVirtualServersDeleteResponse503
+  | agentccMcpServiceVirtualServersDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponse =
+  | agentccMcpServiceVirtualServersDeleteResponseSuccess
+  | agentccMcpServiceVirtualServersDeleteResponseError;
+
+export const getAgentccMcpServiceVirtualServersDeleteUrl = (vsId: string) => {
+  return `/agentcc/mcp/service/virtual-servers/${vsId}/`;
+};
+
+/**
+ * DELETE mcp/service/virtual-servers/<vs_id>/ (spec section 3.4).
+ */
+export const agentccMcpServiceVirtualServersDelete = async (
+  vsId: string,
+  options?: RequestInit,
+): Promise<agentccMcpServiceVirtualServersDeleteResponse> => {
+  return apiMutator<agentccMcpServiceVirtualServersDeleteResponse>(
+    getAgentccMcpServiceVirtualServersDeleteUrl(vsId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponse200 = {
+  data: AgentKeyPolicyResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponseSuccess =
+  agentccMcpServiceWorkspacesAgentKeyPolicyListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponseError = (
+  | agentccMcpServiceWorkspacesAgentKeyPolicyListResponse401
+  | agentccMcpServiceWorkspacesAgentKeyPolicyListResponse403
+  | agentccMcpServiceWorkspacesAgentKeyPolicyListResponse404
+  | agentccMcpServiceWorkspacesAgentKeyPolicyListResponse503
+  | agentccMcpServiceWorkspacesAgentKeyPolicyListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponse =
+  | agentccMcpServiceWorkspacesAgentKeyPolicyListResponseSuccess
+  | agentccMcpServiceWorkspacesAgentKeyPolicyListResponseError;
+
+export const getAgentccMcpServiceWorkspacesAgentKeyPolicyListUrl = (
+  workspaceId: string,
+) => {
+  return `/agentcc/mcp/service/workspaces/${workspaceId}/agent-key-policy/`;
+};
+
+/**
+ * GET and PUT mcp/service/workspaces/<id>/agent-key-policy/: the budget
+each EE agent key of the workspace may spend per period. A change
+reaches every live key at the gateway's next key sync.
+ */
+export const agentccMcpServiceWorkspacesAgentKeyPolicyList = async (
+  workspaceId: string,
+  options?: RequestInit,
+): Promise<agentccMcpServiceWorkspacesAgentKeyPolicyListResponse> => {
+  return apiMutator<agentccMcpServiceWorkspacesAgentKeyPolicyListResponse>(
+    getAgentccMcpServiceWorkspacesAgentKeyPolicyListUrl(workspaceId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse200 = {
+  data: AgentKeyPolicyResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponseSuccess =
+  agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponseError = (
+  | agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse400
+  | agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse401
+  | agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse403
+  | agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse404
+  | agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse503
+  | agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse =
+  | agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponseSuccess
+  | agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponseError;
+
+export const getAgentccMcpServiceWorkspacesAgentKeyPolicyUpdateUrl = (
+  workspaceId: string,
+) => {
+  return `/agentcc/mcp/service/workspaces/${workspaceId}/agent-key-policy/`;
+};
+
+/**
+ * GET and PUT mcp/service/workspaces/<id>/agent-key-policy/: the budget
+each EE agent key of the workspace may spend per period. A change
+reaches every live key at the gateway's next key sync.
+ */
+export const agentccMcpServiceWorkspacesAgentKeyPolicyUpdate = async (
+  workspaceId: string,
+  agentKeyPolicyRequestApi: AgentKeyPolicyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse> => {
+  return apiMutator<agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse>(
+    getAgentccMcpServiceWorkspacesAgentKeyPolicyUpdateUrl(workspaceId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentKeyPolicyRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponse200 = {
+  data: AgentKeyUsageResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponseSuccess =
+  agentccMcpServiceWorkspacesAgentKeysListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceWorkspacesAgentKeysListResponseError = (
+  | agentccMcpServiceWorkspacesAgentKeysListResponse400
+  | agentccMcpServiceWorkspacesAgentKeysListResponse401
+  | agentccMcpServiceWorkspacesAgentKeysListResponse403
+  | agentccMcpServiceWorkspacesAgentKeysListResponse404
+  | agentccMcpServiceWorkspacesAgentKeysListResponse503
+  | agentccMcpServiceWorkspacesAgentKeysListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponse =
+  | agentccMcpServiceWorkspacesAgentKeysListResponseSuccess
+  | agentccMcpServiceWorkspacesAgentKeysListResponseError;
+
+export const getAgentccMcpServiceWorkspacesAgentKeysListUrl = (
+  workspaceId: string,
+  params?: AgentccMcpServiceWorkspacesAgentKeysListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/mcp/service/workspaces/${workspaceId}/agent-keys/?${stringifiedParams}`
+    : `/agentcc/mcp/service/workspaces/${workspaceId}/agent-keys/`;
+};
+
+/**
+ * GET mcp/service/workspaces/<id>/agent-keys/: every agent key minted
+for the workspace, with its budget, this period's spend, its expiry and
+the Idempotency-Key it was minted with. ``?mint_idempotency_key=`` keeps
+the keys minted with that one (none, one, or more than one when it was
+sent again after 24 hours or under a rotated credential).
+
+An org Owner or Admin reads it, and so does EE's service credential
+(CN22d), to find a key whose mint answer it lost.
+ */
+export const agentccMcpServiceWorkspacesAgentKeysList = async (
+  workspaceId: string,
+  params?: AgentccMcpServiceWorkspacesAgentKeysListParams,
+  options?: RequestInit,
+): Promise<agentccMcpServiceWorkspacesAgentKeysListResponse> => {
+  return apiMutator<agentccMcpServiceWorkspacesAgentKeysListResponse>(
+    getAgentccMcpServiceWorkspacesAgentKeysListUrl(workspaceId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type agentccMcpToolCallsListResponse200 = {
   data: AgentccToolCallListResponseApi;
   status: 200;
@@ -21012,6 +26310,498 @@ export const agentccMcpToolCallsRead = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentccMcpVendorBindingsCreateResponse201 = {
+  data: VendorBindingResponseApi;
+  status: 201;
+};
+
+export type agentccMcpVendorBindingsCreateResponse400 = {
+  data: VendorErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpVendorBindingsCreateResponse403 = {
+  data: VendorErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpVendorBindingsCreateResponse404 = {
+  data: VendorErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpVendorBindingsCreateResponse409 = {
+  data: VendorErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpVendorBindingsCreateResponse503 = {
+  data: VendorErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpVendorBindingsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccMcpVendorBindingsCreateResponseSuccess =
+  agentccMcpVendorBindingsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpVendorBindingsCreateResponseError = (
+  | agentccMcpVendorBindingsCreateResponse400
+  | agentccMcpVendorBindingsCreateResponse403
+  | agentccMcpVendorBindingsCreateResponse404
+  | agentccMcpVendorBindingsCreateResponse409
+  | agentccMcpVendorBindingsCreateResponse503
+  | agentccMcpVendorBindingsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpVendorBindingsCreateResponse =
+  | agentccMcpVendorBindingsCreateResponseSuccess
+  | agentccMcpVendorBindingsCreateResponseError;
+
+export const getAgentccMcpVendorBindingsCreateUrl = () => {
+  return `/agentcc/mcp/vendor-bindings/`;
+};
+
+/**
+ * Create an MCP partner vendor binding for an org server.
+ */
+export const agentccMcpVendorBindingsCreate = async (
+  vendorBindingRequestApi: VendorBindingRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpVendorBindingsCreateResponse> => {
+  return apiMutator<agentccMcpVendorBindingsCreateResponse>(
+    getAgentccMcpVendorBindingsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(vendorBindingRequestApi),
+    },
+  );
+};
+
+export type agentccMcpVendorBindingsPartialUpdateResponse200 = {
+  data: VendorBindingDisabledResponseApi;
+  status: 200;
+};
+
+export type agentccMcpVendorBindingsPartialUpdateResponse400 = {
+  data: VendorErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpVendorBindingsPartialUpdateResponse403 = {
+  data: VendorErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpVendorBindingsPartialUpdateResponse404 = {
+  data: VendorErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpVendorBindingsPartialUpdateResponse409 = {
+  data: VendorErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpVendorBindingsPartialUpdateResponse503 = {
+  data: VendorErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpVendorBindingsPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccMcpVendorBindingsPartialUpdateResponseSuccess =
+  agentccMcpVendorBindingsPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpVendorBindingsPartialUpdateResponseError = (
+  | agentccMcpVendorBindingsPartialUpdateResponse400
+  | agentccMcpVendorBindingsPartialUpdateResponse403
+  | agentccMcpVendorBindingsPartialUpdateResponse404
+  | agentccMcpVendorBindingsPartialUpdateResponse409
+  | agentccMcpVendorBindingsPartialUpdateResponse503
+  | agentccMcpVendorBindingsPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpVendorBindingsPartialUpdateResponse =
+  | agentccMcpVendorBindingsPartialUpdateResponseSuccess
+  | agentccMcpVendorBindingsPartialUpdateResponseError;
+
+export const getAgentccMcpVendorBindingsPartialUpdateUrl = (
+  bindingId: string,
+) => {
+  return `/agentcc/mcp/vendor-bindings/${bindingId}/`;
+};
+
+/**
+ * Disable an MCP partner vendor binding.
+ */
+export const agentccMcpVendorBindingsPartialUpdate = async (
+  bindingId: string,
+  vendorBindingDisableRequestApi: VendorBindingDisableRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpVendorBindingsPartialUpdateResponse> => {
+  return apiMutator<agentccMcpVendorBindingsPartialUpdateResponse>(
+    getAgentccMcpVendorBindingsPartialUpdateUrl(bindingId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(vendorBindingDisableRequestApi),
+    },
+  );
+};
+
+export type agentccMcpVendorBindingsDeleteResponse204 = {
+  data: AgentccEmptyRequestApi;
+  status: 204;
+};
+
+export type agentccMcpVendorBindingsDeleteResponse400 = {
+  data: VendorErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpVendorBindingsDeleteResponse403 = {
+  data: VendorErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpVendorBindingsDeleteResponse404 = {
+  data: VendorErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpVendorBindingsDeleteResponse409 = {
+  data: VendorErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpVendorBindingsDeleteResponse503 = {
+  data: VendorErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpVendorBindingsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccMcpVendorBindingsDeleteResponseSuccess =
+  agentccMcpVendorBindingsDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpVendorBindingsDeleteResponseError = (
+  | agentccMcpVendorBindingsDeleteResponse400
+  | agentccMcpVendorBindingsDeleteResponse403
+  | agentccMcpVendorBindingsDeleteResponse404
+  | agentccMcpVendorBindingsDeleteResponse409
+  | agentccMcpVendorBindingsDeleteResponse503
+  | agentccMcpVendorBindingsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpVendorBindingsDeleteResponse =
+  | agentccMcpVendorBindingsDeleteResponseSuccess
+  | agentccMcpVendorBindingsDeleteResponseError;
+
+export const getAgentccMcpVendorBindingsDeleteUrl = (bindingId: string) => {
+  return `/agentcc/mcp/vendor-bindings/${bindingId}/`;
+};
+
+/**
+ * Disable and delete a cleaned-up MCP partner vendor binding.
+ */
+export const agentccMcpVendorBindingsDelete = async (
+  bindingId: string,
+  options?: RequestInit,
+): Promise<agentccMcpVendorBindingsDeleteResponse> => {
+  return apiMutator<agentccMcpVendorBindingsDeleteResponse>(
+    getAgentccMcpVendorBindingsDeleteUrl(bindingId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type agentccMcpVendorConnectionsListResponse200 = {
+  data: VendorConnectionsListResponseApi;
+  status: 200;
+};
+
+export type agentccMcpVendorConnectionsListResponse400 = {
+  data: VendorErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpVendorConnectionsListResponse403 = {
+  data: VendorErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpVendorConnectionsListResponse404 = {
+  data: VendorErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpVendorConnectionsListResponse409 = {
+  data: VendorErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpVendorConnectionsListResponse503 = {
+  data: VendorErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpVendorConnectionsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccMcpVendorConnectionsListResponseSuccess =
+  agentccMcpVendorConnectionsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpVendorConnectionsListResponseError = (
+  | agentccMcpVendorConnectionsListResponse400
+  | agentccMcpVendorConnectionsListResponse403
+  | agentccMcpVendorConnectionsListResponse404
+  | agentccMcpVendorConnectionsListResponse409
+  | agentccMcpVendorConnectionsListResponse503
+  | agentccMcpVendorConnectionsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpVendorConnectionsListResponse =
+  | agentccMcpVendorConnectionsListResponseSuccess
+  | agentccMcpVendorConnectionsListResponseError;
+
+export const getAgentccMcpVendorConnectionsListUrl = (
+  params?: AgentccMcpVendorConnectionsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/mcp/vendor-connections/?${stringifiedParams}`
+    : `/agentcc/mcp/vendor-connections/`;
+};
+
+/**
+ * List partner vendor connections scoped to the caller or org.
+ */
+export const agentccMcpVendorConnectionsList = async (
+  params?: AgentccMcpVendorConnectionsListParams,
+  options?: RequestInit,
+): Promise<agentccMcpVendorConnectionsListResponse> => {
+  return apiMutator<agentccMcpVendorConnectionsListResponse>(
+    getAgentccMcpVendorConnectionsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpVendorConnectionsDeleteResponse200 = {
+  data: VendorConnectionsListResponseApi;
+  status: 200;
+};
+
+export type agentccMcpVendorConnectionsDeleteResponse400 = {
+  data: VendorErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpVendorConnectionsDeleteResponse403 = {
+  data: VendorErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpVendorConnectionsDeleteResponse404 = {
+  data: VendorErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpVendorConnectionsDeleteResponse409 = {
+  data: VendorErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpVendorConnectionsDeleteResponse503 = {
+  data: VendorErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpVendorConnectionsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccMcpVendorConnectionsDeleteResponseSuccess =
+  agentccMcpVendorConnectionsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpVendorConnectionsDeleteResponseError = (
+  | agentccMcpVendorConnectionsDeleteResponse400
+  | agentccMcpVendorConnectionsDeleteResponse403
+  | agentccMcpVendorConnectionsDeleteResponse404
+  | agentccMcpVendorConnectionsDeleteResponse409
+  | agentccMcpVendorConnectionsDeleteResponse503
+  | agentccMcpVendorConnectionsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpVendorConnectionsDeleteResponse =
+  | agentccMcpVendorConnectionsDeleteResponseSuccess
+  | agentccMcpVendorConnectionsDeleteResponseError;
+
+export const getAgentccMcpVendorConnectionsDeleteUrl = (
+  params?: AgentccMcpVendorConnectionsDeleteParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/mcp/vendor-connections/?${stringifiedParams}`
+    : `/agentcc/mcp/vendor-connections/`;
+};
+
+/**
+ * Disconnect matching partner vendor connections.
+ */
+export const agentccMcpVendorConnectionsDelete = async (
+  params?: AgentccMcpVendorConnectionsDeleteParams,
+  options?: RequestInit,
+): Promise<agentccMcpVendorConnectionsDeleteResponse> => {
+  return apiMutator<agentccMcpVendorConnectionsDeleteResponse>(
+    getAgentccMcpVendorConnectionsDeleteUrl(params),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type agentccMcpVendorConnectionsConnectCreateResponse200 = {
+  data: VendorConnectResponseApi;
+  status: 200;
+};
+
+export type agentccMcpVendorConnectionsConnectCreateResponse400 = {
+  data: VendorErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpVendorConnectionsConnectCreateResponse403 = {
+  data: VendorErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpVendorConnectionsConnectCreateResponse404 = {
+  data: VendorErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpVendorConnectionsConnectCreateResponse409 = {
+  data: VendorErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpVendorConnectionsConnectCreateResponse503 = {
+  data: VendorErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpVendorConnectionsConnectCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccMcpVendorConnectionsConnectCreateResponseSuccess =
+  agentccMcpVendorConnectionsConnectCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpVendorConnectionsConnectCreateResponseError = (
+  | agentccMcpVendorConnectionsConnectCreateResponse400
+  | agentccMcpVendorConnectionsConnectCreateResponse403
+  | agentccMcpVendorConnectionsConnectCreateResponse404
+  | agentccMcpVendorConnectionsConnectCreateResponse409
+  | agentccMcpVendorConnectionsConnectCreateResponse503
+  | agentccMcpVendorConnectionsConnectCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpVendorConnectionsConnectCreateResponse =
+  | agentccMcpVendorConnectionsConnectCreateResponseSuccess
+  | agentccMcpVendorConnectionsConnectCreateResponseError;
+
+export const getAgentccMcpVendorConnectionsConnectCreateUrl = (
+  serverId: string,
+) => {
+  return `/agentcc/mcp/vendor-connections/${serverId}/connect/`;
+};
+
+/**
+ * Start a partner vendor connect flow for an org server.
+ */
+export const agentccMcpVendorConnectionsConnectCreate = async (
+  serverId: string,
+  vendorConnectRequestApi: VendorConnectRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpVendorConnectionsConnectCreateResponse> => {
+  return apiMutator<agentccMcpVendorConnectionsConnectCreateResponse>(
+    getAgentccMcpVendorConnectionsConnectCreateUrl(serverId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(vendorConnectRequestApi),
     },
   );
 };
@@ -23618,6 +29408,752 @@ export const agentccShadowResultsRead = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentccSiemDeliveriesListResponse200 = {
+  data: SIEMDeliveryListResponseApi;
+  status: 200;
+};
+
+export type agentccSiemDeliveriesListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccSiemDeliveriesListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccSiemDeliveriesListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccSiemDeliveriesListResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccSiemDeliveriesListResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccSiemDeliveriesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccSiemDeliveriesListResponseSuccess =
+  agentccSiemDeliveriesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccSiemDeliveriesListResponseError = (
+  | agentccSiemDeliveriesListResponse400
+  | agentccSiemDeliveriesListResponse403
+  | agentccSiemDeliveriesListResponse404
+  | agentccSiemDeliveriesListResponse409
+  | agentccSiemDeliveriesListResponse503
+  | agentccSiemDeliveriesListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccSiemDeliveriesListResponse =
+  | agentccSiemDeliveriesListResponseSuccess
+  | agentccSiemDeliveriesListResponseError;
+
+export const getAgentccSiemDeliveriesListUrl = (
+  params?: AgentccSiemDeliveriesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/siem/deliveries/?${stringifiedParams}`
+    : `/agentcc/siem/deliveries/`;
+};
+
+export const agentccSiemDeliveriesList = async (
+  params?: AgentccSiemDeliveriesListParams,
+  options?: RequestInit,
+): Promise<agentccSiemDeliveriesListResponse> => {
+  return apiMutator<agentccSiemDeliveriesListResponse>(
+    getAgentccSiemDeliveriesListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccSiemDeliveriesDiscardCreateResponse200 = {
+  data: SIEMDeliveryResponseApi;
+  status: 200;
+};
+
+export type agentccSiemDeliveriesDiscardCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccSiemDeliveriesDiscardCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccSiemDeliveriesDiscardCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccSiemDeliveriesDiscardCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccSiemDeliveriesDiscardCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccSiemDeliveriesDiscardCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccSiemDeliveriesDiscardCreateResponseSuccess =
+  agentccSiemDeliveriesDiscardCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccSiemDeliveriesDiscardCreateResponseError = (
+  | agentccSiemDeliveriesDiscardCreateResponse400
+  | agentccSiemDeliveriesDiscardCreateResponse403
+  | agentccSiemDeliveriesDiscardCreateResponse404
+  | agentccSiemDeliveriesDiscardCreateResponse409
+  | agentccSiemDeliveriesDiscardCreateResponse503
+  | agentccSiemDeliveriesDiscardCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccSiemDeliveriesDiscardCreateResponse =
+  | agentccSiemDeliveriesDiscardCreateResponseSuccess
+  | agentccSiemDeliveriesDiscardCreateResponseError;
+
+export const getAgentccSiemDeliveriesDiscardCreateUrl = (id: string) => {
+  return `/agentcc/siem/deliveries/${id}/discard/`;
+};
+
+export const agentccSiemDeliveriesDiscardCreate = async (
+  id: string,
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccSiemDeliveriesDiscardCreateResponse> => {
+  return apiMutator<agentccSiemDeliveriesDiscardCreateResponse>(
+    getAgentccSiemDeliveriesDiscardCreateUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
+export type agentccSiemDeliveriesRetryCreateResponse200 = {
+  data: SIEMDeliveryResponseApi;
+  status: 200;
+};
+
+export type agentccSiemDeliveriesRetryCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccSiemDeliveriesRetryCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccSiemDeliveriesRetryCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccSiemDeliveriesRetryCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccSiemDeliveriesRetryCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccSiemDeliveriesRetryCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccSiemDeliveriesRetryCreateResponseSuccess =
+  agentccSiemDeliveriesRetryCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccSiemDeliveriesRetryCreateResponseError = (
+  | agentccSiemDeliveriesRetryCreateResponse400
+  | agentccSiemDeliveriesRetryCreateResponse403
+  | agentccSiemDeliveriesRetryCreateResponse404
+  | agentccSiemDeliveriesRetryCreateResponse409
+  | agentccSiemDeliveriesRetryCreateResponse503
+  | agentccSiemDeliveriesRetryCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccSiemDeliveriesRetryCreateResponse =
+  | agentccSiemDeliveriesRetryCreateResponseSuccess
+  | agentccSiemDeliveriesRetryCreateResponseError;
+
+export const getAgentccSiemDeliveriesRetryCreateUrl = (id: string) => {
+  return `/agentcc/siem/deliveries/${id}/retry/`;
+};
+
+export const agentccSiemDeliveriesRetryCreate = async (
+  id: string,
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccSiemDeliveriesRetryCreateResponse> => {
+  return apiMutator<agentccSiemDeliveriesRetryCreateResponse>(
+    getAgentccSiemDeliveriesRetryCreateUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
+export type agentccSiemDestinationsListResponse200 = {
+  data: SIEMDestinationListResponseApi;
+  status: 200;
+};
+
+export type agentccSiemDestinationsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccSiemDestinationsListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccSiemDestinationsListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccSiemDestinationsListResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccSiemDestinationsListResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccSiemDestinationsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccSiemDestinationsListResponseSuccess =
+  agentccSiemDestinationsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccSiemDestinationsListResponseError = (
+  | agentccSiemDestinationsListResponse400
+  | agentccSiemDestinationsListResponse403
+  | agentccSiemDestinationsListResponse404
+  | agentccSiemDestinationsListResponse409
+  | agentccSiemDestinationsListResponse503
+  | agentccSiemDestinationsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccSiemDestinationsListResponse =
+  | agentccSiemDestinationsListResponseSuccess
+  | agentccSiemDestinationsListResponseError;
+
+export const getAgentccSiemDestinationsListUrl = () => {
+  return `/agentcc/siem/destinations/`;
+};
+
+export const agentccSiemDestinationsList = async (
+  options?: RequestInit,
+): Promise<agentccSiemDestinationsListResponse> => {
+  return apiMutator<agentccSiemDestinationsListResponse>(
+    getAgentccSiemDestinationsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccSiemDestinationsCreateResponse201 = {
+  data: SIEMDestinationSecretResponseApi;
+  status: 201;
+};
+
+export type agentccSiemDestinationsCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccSiemDestinationsCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccSiemDestinationsCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccSiemDestinationsCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccSiemDestinationsCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccSiemDestinationsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccSiemDestinationsCreateResponseSuccess =
+  agentccSiemDestinationsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccSiemDestinationsCreateResponseError = (
+  | agentccSiemDestinationsCreateResponse400
+  | agentccSiemDestinationsCreateResponse403
+  | agentccSiemDestinationsCreateResponse404
+  | agentccSiemDestinationsCreateResponse409
+  | agentccSiemDestinationsCreateResponse503
+  | agentccSiemDestinationsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccSiemDestinationsCreateResponse =
+  | agentccSiemDestinationsCreateResponseSuccess
+  | agentccSiemDestinationsCreateResponseError;
+
+export const getAgentccSiemDestinationsCreateUrl = () => {
+  return `/agentcc/siem/destinations/`;
+};
+
+export const agentccSiemDestinationsCreate = async (
+  sIEMDestinationCreateRequestApi: SIEMDestinationCreateRequestApi,
+  options?: RequestInit,
+): Promise<agentccSiemDestinationsCreateResponse> => {
+  return apiMutator<agentccSiemDestinationsCreateResponse>(
+    getAgentccSiemDestinationsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(sIEMDestinationCreateRequestApi),
+    },
+  );
+};
+
+export type agentccSiemDestinationsTestConnectionCreateResponse200 = {
+  data: SIEMConnectionTestResponseApi;
+  status: 200;
+};
+
+export type agentccSiemDestinationsTestConnectionCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccSiemDestinationsTestConnectionCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccSiemDestinationsTestConnectionCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccSiemDestinationsTestConnectionCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccSiemDestinationsTestConnectionCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccSiemDestinationsTestConnectionCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccSiemDestinationsTestConnectionCreateResponseSuccess =
+  agentccSiemDestinationsTestConnectionCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccSiemDestinationsTestConnectionCreateResponseError = (
+  | agentccSiemDestinationsTestConnectionCreateResponse400
+  | agentccSiemDestinationsTestConnectionCreateResponse403
+  | agentccSiemDestinationsTestConnectionCreateResponse404
+  | agentccSiemDestinationsTestConnectionCreateResponse409
+  | agentccSiemDestinationsTestConnectionCreateResponse503
+  | agentccSiemDestinationsTestConnectionCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccSiemDestinationsTestConnectionCreateResponse =
+  | agentccSiemDestinationsTestConnectionCreateResponseSuccess
+  | agentccSiemDestinationsTestConnectionCreateResponseError;
+
+export const getAgentccSiemDestinationsTestConnectionCreateUrl = () => {
+  return `/agentcc/siem/destinations/test-connection/`;
+};
+
+export const agentccSiemDestinationsTestConnectionCreate = async (
+  sIEMConnectionTestRequestApi: SIEMConnectionTestRequestApi,
+  options?: RequestInit,
+): Promise<agentccSiemDestinationsTestConnectionCreateResponse> => {
+  return apiMutator<agentccSiemDestinationsTestConnectionCreateResponse>(
+    getAgentccSiemDestinationsTestConnectionCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(sIEMConnectionTestRequestApi),
+    },
+  );
+};
+
+export type agentccSiemDestinationsReadResponse200 = {
+  data: SIEMDestinationResponseApi;
+  status: 200;
+};
+
+export type agentccSiemDestinationsReadResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccSiemDestinationsReadResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccSiemDestinationsReadResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccSiemDestinationsReadResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccSiemDestinationsReadResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccSiemDestinationsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccSiemDestinationsReadResponseSuccess =
+  agentccSiemDestinationsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccSiemDestinationsReadResponseError = (
+  | agentccSiemDestinationsReadResponse400
+  | agentccSiemDestinationsReadResponse403
+  | agentccSiemDestinationsReadResponse404
+  | agentccSiemDestinationsReadResponse409
+  | agentccSiemDestinationsReadResponse503
+  | agentccSiemDestinationsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccSiemDestinationsReadResponse =
+  | agentccSiemDestinationsReadResponseSuccess
+  | agentccSiemDestinationsReadResponseError;
+
+export const getAgentccSiemDestinationsReadUrl = (id: string) => {
+  return `/agentcc/siem/destinations/${id}/`;
+};
+
+export const agentccSiemDestinationsRead = async (
+  id: string,
+  options?: RequestInit,
+): Promise<agentccSiemDestinationsReadResponse> => {
+  return apiMutator<agentccSiemDestinationsReadResponse>(
+    getAgentccSiemDestinationsReadUrl(id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccSiemDestinationsPartialUpdateResponse200 = {
+  data: SIEMDestinationResponseApi;
+  status: 200;
+};
+
+export type agentccSiemDestinationsPartialUpdateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccSiemDestinationsPartialUpdateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccSiemDestinationsPartialUpdateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccSiemDestinationsPartialUpdateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccSiemDestinationsPartialUpdateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccSiemDestinationsPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccSiemDestinationsPartialUpdateResponseSuccess =
+  agentccSiemDestinationsPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccSiemDestinationsPartialUpdateResponseError = (
+  | agentccSiemDestinationsPartialUpdateResponse400
+  | agentccSiemDestinationsPartialUpdateResponse403
+  | agentccSiemDestinationsPartialUpdateResponse404
+  | agentccSiemDestinationsPartialUpdateResponse409
+  | agentccSiemDestinationsPartialUpdateResponse503
+  | agentccSiemDestinationsPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccSiemDestinationsPartialUpdateResponse =
+  | agentccSiemDestinationsPartialUpdateResponseSuccess
+  | agentccSiemDestinationsPartialUpdateResponseError;
+
+export const getAgentccSiemDestinationsPartialUpdateUrl = (id: string) => {
+  return `/agentcc/siem/destinations/${id}/`;
+};
+
+export const agentccSiemDestinationsPartialUpdate = async (
+  id: string,
+  sIEMDestinationUpdateRequestApi: SIEMDestinationUpdateRequestApi,
+  options?: RequestInit,
+): Promise<agentccSiemDestinationsPartialUpdateResponse> => {
+  return apiMutator<agentccSiemDestinationsPartialUpdateResponse>(
+    getAgentccSiemDestinationsPartialUpdateUrl(id),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(sIEMDestinationUpdateRequestApi),
+    },
+  );
+};
+
+export type agentccSiemDestinationsDeleteResponse200 = {
+  data: SIEMDestinationDeletedResponseApi;
+  status: 200;
+};
+
+export type agentccSiemDestinationsDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccSiemDestinationsDeleteResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccSiemDestinationsDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccSiemDestinationsDeleteResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccSiemDestinationsDeleteResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccSiemDestinationsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccSiemDestinationsDeleteResponseSuccess =
+  agentccSiemDestinationsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccSiemDestinationsDeleteResponseError = (
+  | agentccSiemDestinationsDeleteResponse400
+  | agentccSiemDestinationsDeleteResponse403
+  | agentccSiemDestinationsDeleteResponse404
+  | agentccSiemDestinationsDeleteResponse409
+  | agentccSiemDestinationsDeleteResponse503
+  | agentccSiemDestinationsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccSiemDestinationsDeleteResponse =
+  | agentccSiemDestinationsDeleteResponseSuccess
+  | agentccSiemDestinationsDeleteResponseError;
+
+export const getAgentccSiemDestinationsDeleteUrl = (id: string) => {
+  return `/agentcc/siem/destinations/${id}/`;
+};
+
+export const agentccSiemDestinationsDelete = async (
+  id: string,
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccSiemDestinationsDeleteResponse> => {
+  return apiMutator<agentccSiemDestinationsDeleteResponse>(
+    getAgentccSiemDestinationsDeleteUrl(id),
+    {
+      ...options,
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
+export type agentccSiemDestinationsRotateSecretCreateResponse200 = {
+  data: SIEMDestinationSecretResponseApi;
+  status: 200;
+};
+
+export type agentccSiemDestinationsRotateSecretCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccSiemDestinationsRotateSecretCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccSiemDestinationsRotateSecretCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccSiemDestinationsRotateSecretCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccSiemDestinationsRotateSecretCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccSiemDestinationsRotateSecretCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccSiemDestinationsRotateSecretCreateResponseSuccess =
+  agentccSiemDestinationsRotateSecretCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccSiemDestinationsRotateSecretCreateResponseError = (
+  | agentccSiemDestinationsRotateSecretCreateResponse400
+  | agentccSiemDestinationsRotateSecretCreateResponse403
+  | agentccSiemDestinationsRotateSecretCreateResponse404
+  | agentccSiemDestinationsRotateSecretCreateResponse409
+  | agentccSiemDestinationsRotateSecretCreateResponse503
+  | agentccSiemDestinationsRotateSecretCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccSiemDestinationsRotateSecretCreateResponse =
+  | agentccSiemDestinationsRotateSecretCreateResponseSuccess
+  | agentccSiemDestinationsRotateSecretCreateResponseError;
+
+export const getAgentccSiemDestinationsRotateSecretCreateUrl = (id: string) => {
+  return `/agentcc/siem/destinations/${id}/rotate-secret/`;
+};
+
+export const agentccSiemDestinationsRotateSecretCreate = async (
+  id: string,
+  sIEMRotateSecretRequestApi: SIEMRotateSecretRequestApi,
+  options?: RequestInit,
+): Promise<agentccSiemDestinationsRotateSecretCreateResponse> => {
+  return apiMutator<agentccSiemDestinationsRotateSecretCreateResponse>(
+    getAgentccSiemDestinationsRotateSecretCreateUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(sIEMRotateSecretRequestApi),
     },
   );
 };
@@ -31246,6 +37782,329 @@ export const modelHubAnnotationQueuesAutomationRulesPreview = async (
   );
 };
 
+export type modelHubAnnotationQueuesInvitesListResponse200 = {
+  data: ReviewInvitesPageResponseApi;
+  status: 200;
+};
+
+export type modelHubAnnotationQueuesInvitesListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubAnnotationQueuesInvitesListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubAnnotationQueuesInvitesListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubAnnotationQueuesInvitesListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubAnnotationQueuesInvitesListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubAnnotationQueuesInvitesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubAnnotationQueuesInvitesListResponseSuccess =
+  modelHubAnnotationQueuesInvitesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubAnnotationQueuesInvitesListResponseError = (
+  | modelHubAnnotationQueuesInvitesListResponse400
+  | modelHubAnnotationQueuesInvitesListResponse403
+  | modelHubAnnotationQueuesInvitesListResponse404
+  | modelHubAnnotationQueuesInvitesListResponse409
+  | modelHubAnnotationQueuesInvitesListResponse500
+  | modelHubAnnotationQueuesInvitesListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubAnnotationQueuesInvitesListResponse =
+  | modelHubAnnotationQueuesInvitesListResponseSuccess
+  | modelHubAnnotationQueuesInvitesListResponseError;
+
+export const getModelHubAnnotationQueuesInvitesListUrl = (
+  queueId: string,
+  params?: ModelHubAnnotationQueuesInvitesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/annotation-queues/${queueId}/invites/?${stringifiedParams}`
+    : `/model-hub/annotation-queues/${queueId}/invites/`;
+};
+
+export const modelHubAnnotationQueuesInvitesList = async (
+  queueId: string,
+  params?: ModelHubAnnotationQueuesInvitesListParams,
+  options?: RequestInit,
+): Promise<modelHubAnnotationQueuesInvitesListResponse> => {
+  return apiMutator<modelHubAnnotationQueuesInvitesListResponse>(
+    getModelHubAnnotationQueuesInvitesListUrl(queueId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubAnnotationQueuesInvitesCreateResponse201 = {
+  data: ReviewInvitesCreatedResponseApi;
+  status: 201;
+};
+
+export type modelHubAnnotationQueuesInvitesCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubAnnotationQueuesInvitesCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubAnnotationQueuesInvitesCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubAnnotationQueuesInvitesCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubAnnotationQueuesInvitesCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubAnnotationQueuesInvitesCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubAnnotationQueuesInvitesCreateResponseSuccess =
+  modelHubAnnotationQueuesInvitesCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubAnnotationQueuesInvitesCreateResponseError = (
+  | modelHubAnnotationQueuesInvitesCreateResponse400
+  | modelHubAnnotationQueuesInvitesCreateResponse403
+  | modelHubAnnotationQueuesInvitesCreateResponse404
+  | modelHubAnnotationQueuesInvitesCreateResponse409
+  | modelHubAnnotationQueuesInvitesCreateResponse500
+  | modelHubAnnotationQueuesInvitesCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubAnnotationQueuesInvitesCreateResponse =
+  | modelHubAnnotationQueuesInvitesCreateResponseSuccess
+  | modelHubAnnotationQueuesInvitesCreateResponseError;
+
+export const getModelHubAnnotationQueuesInvitesCreateUrl = (
+  queueId: string,
+) => {
+  return `/model-hub/annotation-queues/${queueId}/invites/`;
+};
+
+export const modelHubAnnotationQueuesInvitesCreate = async (
+  queueId: string,
+  resultReviewInviteCreateApi: ResultReviewInviteCreateApi,
+  options?: RequestInit,
+): Promise<modelHubAnnotationQueuesInvitesCreateResponse> => {
+  return apiMutator<modelHubAnnotationQueuesInvitesCreateResponse>(
+    getModelHubAnnotationQueuesInvitesCreateUrl(queueId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(resultReviewInviteCreateApi),
+    },
+  );
+};
+
+export type modelHubAnnotationQueuesInvitesPartialUpdateResponse200 = {
+  data: ReviewInviteDetailResponseApi;
+  status: 200;
+};
+
+export type modelHubAnnotationQueuesInvitesPartialUpdateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubAnnotationQueuesInvitesPartialUpdateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubAnnotationQueuesInvitesPartialUpdateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubAnnotationQueuesInvitesPartialUpdateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubAnnotationQueuesInvitesPartialUpdateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubAnnotationQueuesInvitesPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubAnnotationQueuesInvitesPartialUpdateResponseSuccess =
+  modelHubAnnotationQueuesInvitesPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubAnnotationQueuesInvitesPartialUpdateResponseError = (
+  | modelHubAnnotationQueuesInvitesPartialUpdateResponse400
+  | modelHubAnnotationQueuesInvitesPartialUpdateResponse403
+  | modelHubAnnotationQueuesInvitesPartialUpdateResponse404
+  | modelHubAnnotationQueuesInvitesPartialUpdateResponse409
+  | modelHubAnnotationQueuesInvitesPartialUpdateResponse500
+  | modelHubAnnotationQueuesInvitesPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubAnnotationQueuesInvitesPartialUpdateResponse =
+  | modelHubAnnotationQueuesInvitesPartialUpdateResponseSuccess
+  | modelHubAnnotationQueuesInvitesPartialUpdateResponseError;
+
+export const getModelHubAnnotationQueuesInvitesPartialUpdateUrl = (
+  queueId: string,
+  inviteId: string,
+) => {
+  return `/model-hub/annotation-queues/${queueId}/invites/${inviteId}/`;
+};
+
+export const modelHubAnnotationQueuesInvitesPartialUpdate = async (
+  queueId: string,
+  inviteId: string,
+  inviteApproveApi: InviteApproveApi,
+  options?: RequestInit,
+): Promise<modelHubAnnotationQueuesInvitesPartialUpdateResponse> => {
+  return apiMutator<modelHubAnnotationQueuesInvitesPartialUpdateResponse>(
+    getModelHubAnnotationQueuesInvitesPartialUpdateUrl(queueId, inviteId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(inviteApproveApi),
+    },
+  );
+};
+
+export type modelHubAnnotationQueuesInvitesDeleteResponse200 = {
+  data: ReviewInviteRevokedResponseApi;
+  status: 200;
+};
+
+export type modelHubAnnotationQueuesInvitesDeleteResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubAnnotationQueuesInvitesDeleteResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubAnnotationQueuesInvitesDeleteResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubAnnotationQueuesInvitesDeleteResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubAnnotationQueuesInvitesDeleteResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubAnnotationQueuesInvitesDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubAnnotationQueuesInvitesDeleteResponseSuccess =
+  modelHubAnnotationQueuesInvitesDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubAnnotationQueuesInvitesDeleteResponseError = (
+  | modelHubAnnotationQueuesInvitesDeleteResponse400
+  | modelHubAnnotationQueuesInvitesDeleteResponse403
+  | modelHubAnnotationQueuesInvitesDeleteResponse404
+  | modelHubAnnotationQueuesInvitesDeleteResponse409
+  | modelHubAnnotationQueuesInvitesDeleteResponse500
+  | modelHubAnnotationQueuesInvitesDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubAnnotationQueuesInvitesDeleteResponse =
+  | modelHubAnnotationQueuesInvitesDeleteResponseSuccess
+  | modelHubAnnotationQueuesInvitesDeleteResponseError;
+
+export const getModelHubAnnotationQueuesInvitesDeleteUrl = (
+  queueId: string,
+  inviteId: string,
+) => {
+  return `/model-hub/annotation-queues/${queueId}/invites/${inviteId}/`;
+};
+
+export const modelHubAnnotationQueuesInvitesDelete = async (
+  queueId: string,
+  inviteId: string,
+  emptyReviewApi: EmptyReviewApi,
+  options?: RequestInit,
+): Promise<modelHubAnnotationQueuesInvitesDeleteResponse> => {
+  return apiMutator<modelHubAnnotationQueuesInvitesDeleteResponse>(
+    getModelHubAnnotationQueuesInvitesDeleteUrl(queueId, inviteId),
+    {
+      ...options,
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyReviewApi),
+    },
+  );
+};
+
 export type modelHubAnnotationQueuesItemsListResponse200 = {
   data: ModelHubAnnotationQueuesItemsList200;
   status: 200;
@@ -31421,6 +38280,85 @@ export const modelHubAnnotationQueuesItemsAddItems = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(addItemsApi),
+    },
+  );
+};
+
+export type modelHubAnnotationQueuesItemsAddPairsResponse200 = {
+  data: QueueAddPairsResponseApi;
+  status: 200;
+};
+
+export type modelHubAnnotationQueuesItemsAddPairsResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubAnnotationQueuesItemsAddPairsResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubAnnotationQueuesItemsAddPairsResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubAnnotationQueuesItemsAddPairsResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubAnnotationQueuesItemsAddPairsResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubAnnotationQueuesItemsAddPairsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubAnnotationQueuesItemsAddPairsResponseSuccess =
+  modelHubAnnotationQueuesItemsAddPairsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubAnnotationQueuesItemsAddPairsResponseError = (
+  | modelHubAnnotationQueuesItemsAddPairsResponse400
+  | modelHubAnnotationQueuesItemsAddPairsResponse403
+  | modelHubAnnotationQueuesItemsAddPairsResponse404
+  | modelHubAnnotationQueuesItemsAddPairsResponse409
+  | modelHubAnnotationQueuesItemsAddPairsResponse500
+  | modelHubAnnotationQueuesItemsAddPairsResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubAnnotationQueuesItemsAddPairsResponse =
+  | modelHubAnnotationQueuesItemsAddPairsResponseSuccess
+  | modelHubAnnotationQueuesItemsAddPairsResponseError;
+
+export const getModelHubAnnotationQueuesItemsAddPairsUrl = (
+  queueId: string,
+) => {
+  return `/model-hub/annotation-queues/${queueId}/items/add-pairs/`;
+};
+
+/**
+ * Add ordered pairs atomically, validating both sources in this tenant.
+ */
+export const modelHubAnnotationQueuesItemsAddPairs = async (
+  queueId: string,
+  addPairsApi: AddPairsApi,
+  options?: RequestInit,
+): Promise<modelHubAnnotationQueuesItemsAddPairsResponse> => {
+  return apiMutator<modelHubAnnotationQueuesItemsAddPairsResponse>(
+    getModelHubAnnotationQueuesItemsAddPairsUrl(queueId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(addPairsApi),
     },
   );
 };
@@ -31752,6 +38690,100 @@ export const modelHubAnnotationQueuesItemsNextItem = async (
 ): Promise<modelHubAnnotationQueuesItemsNextItemResponse> => {
   return apiMutator<modelHubAnnotationQueuesItemsNextItemResponse>(
     getModelHubAnnotationQueuesItemsNextItemUrl(queueId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubAnnotationQueuesItemsPairwiseResultsResponse200 = {
+  data: QueuePairwiseResultsResponseApi;
+  status: 200;
+};
+
+export type modelHubAnnotationQueuesItemsPairwiseResultsResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubAnnotationQueuesItemsPairwiseResultsResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubAnnotationQueuesItemsPairwiseResultsResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubAnnotationQueuesItemsPairwiseResultsResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubAnnotationQueuesItemsPairwiseResultsResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubAnnotationQueuesItemsPairwiseResultsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubAnnotationQueuesItemsPairwiseResultsResponseSuccess =
+  modelHubAnnotationQueuesItemsPairwiseResultsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubAnnotationQueuesItemsPairwiseResultsResponseError = (
+  | modelHubAnnotationQueuesItemsPairwiseResultsResponse400
+  | modelHubAnnotationQueuesItemsPairwiseResultsResponse403
+  | modelHubAnnotationQueuesItemsPairwiseResultsResponse404
+  | modelHubAnnotationQueuesItemsPairwiseResultsResponse409
+  | modelHubAnnotationQueuesItemsPairwiseResultsResponse500
+  | modelHubAnnotationQueuesItemsPairwiseResultsResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubAnnotationQueuesItemsPairwiseResultsResponse =
+  | modelHubAnnotationQueuesItemsPairwiseResultsResponseSuccess
+  | modelHubAnnotationQueuesItemsPairwiseResultsResponseError;
+
+export const getModelHubAnnotationQueuesItemsPairwiseResultsUrl = (
+  queueId: string,
+  params?: ModelHubAnnotationQueuesItemsPairwiseResultsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/annotation-queues/${queueId}/items/pairwise-results/?${stringifiedParams}`
+    : `/model-hub/annotation-queues/${queueId}/items/pairwise-results/`;
+};
+
+/**
+ * Win rates are vote shares, including ties in the denominator (0..1).
+ */
+export const modelHubAnnotationQueuesItemsPairwiseResults = async (
+  queueId: string,
+  params?: ModelHubAnnotationQueuesItemsPairwiseResultsParams,
+  options?: RequestInit,
+): Promise<modelHubAnnotationQueuesItemsPairwiseResultsResponse> => {
+  return apiMutator<modelHubAnnotationQueuesItemsPairwiseResultsResponse>(
+    getModelHubAnnotationQueuesItemsPairwiseResultsUrl(queueId, params),
     {
       ...options,
       method: "GET",
@@ -32968,6 +40000,85 @@ export const modelHubAnnotationQueuesItemsDiscussionResolveDiscussionThread =
       },
     );
   };
+
+export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse200 = {
+  data: QueueSubmitPairwiseResponseApi;
+  status: 200;
+};
+
+export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+  };
+
+export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponseSuccess =
+  modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponseError = (
+  | modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse400
+  | modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse403
+  | modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse404
+  | modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse409
+  | modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse500
+  | modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse =
+  | modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponseSuccess
+  | modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponseError;
+
+export const getModelHubAnnotationQueuesItemsPairwiseSubmitPairwiseUrl = (
+  queueId: string,
+  id: string,
+) => {
+  return `/model-hub/annotation-queues/${queueId}/items/${id}/pairwise/submit/`;
+};
+
+export const modelHubAnnotationQueuesItemsPairwiseSubmitPairwise = async (
+  queueId: string,
+  id: string,
+  submitPairwiseApi: SubmitPairwiseApi,
+  options?: RequestInit,
+): Promise<modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse> => {
+  return apiMutator<modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse>(
+    getModelHubAnnotationQueuesItemsPairwiseSubmitPairwiseUrl(queueId, id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(submitPairwiseApi),
+    },
+  );
+};
 
 export type modelHubAnnotationQueuesItemsReleaseReservationResponse200 = {
   data: QueueReleaseReservationResponseApi;
@@ -40451,6 +47562,73 @@ export const modelHubDatasetsClassifyColumnCreate = async (
   );
 };
 
+export type datasetCommentsSummaryResponse200 = {
+  data: CommentSummaryResponseApi;
+  status: 200;
+};
+
+export type datasetCommentsSummaryResponse400 = {
+  data: CommentErrorResponseApi;
+  status: 400;
+};
+
+export type datasetCommentsSummaryResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type datasetCommentsSummaryResponseSuccess =
+  datasetCommentsSummaryResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetCommentsSummaryResponseError = (
+  | datasetCommentsSummaryResponse400
+  | datasetCommentsSummaryResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetCommentsSummaryResponse =
+  | datasetCommentsSummaryResponseSuccess
+  | datasetCommentsSummaryResponseError;
+
+export const getDatasetCommentsSummaryUrl = (
+  datasetId: string,
+  params?: DatasetCommentsSummaryParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/comments/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/comments/`;
+};
+
+export const datasetCommentsSummary = async (
+  datasetId: string,
+  params?: DatasetCommentsSummaryParams,
+  options?: RequestInit,
+): Promise<datasetCommentsSummaryResponse> => {
+  return apiMutator<datasetCommentsSummaryResponse>(
+    getDatasetCommentsSummaryUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubDatasetsCompareDatasetsCreateResponse200 = {
   data: CompareDatasetResponseApi;
   status: 200;
@@ -40905,6 +48083,183 @@ export const modelHubDatasetsConditionalColumnCreate = async (
   );
 };
 
+export type datasetCorrectionsListResponse200 = {
+  data: CorrectionListResponseApi;
+  status: 200;
+};
+
+export type datasetCorrectionsListResponse400 = {
+  data: CorrectionErrorApi;
+  status: 400;
+};
+
+export type datasetCorrectionsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type datasetCorrectionsListResponseSuccess =
+  datasetCorrectionsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetCorrectionsListResponseError = (
+  | datasetCorrectionsListResponse400
+  | datasetCorrectionsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetCorrectionsListResponse =
+  | datasetCorrectionsListResponseSuccess
+  | datasetCorrectionsListResponseError;
+
+export const getDatasetCorrectionsListUrl = (
+  datasetId: string,
+  params?: DatasetCorrectionsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/corrections/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/corrections/`;
+};
+
+export const datasetCorrectionsList = async (
+  datasetId: string,
+  params?: DatasetCorrectionsListParams,
+  options?: RequestInit,
+): Promise<datasetCorrectionsListResponse> => {
+  return apiMutator<datasetCorrectionsListResponse>(
+    getDatasetCorrectionsListUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetCorrectionsCreateResponse201 = {
+  data: CorrectionResponseApi;
+  status: 201;
+};
+
+export type datasetCorrectionsCreateResponse400 = {
+  data: CorrectionErrorApi;
+  status: 400;
+};
+
+export type datasetCorrectionsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400>;
+};
+
+export type datasetCorrectionsCreateResponseSuccess =
+  datasetCorrectionsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetCorrectionsCreateResponseError = (
+  | datasetCorrectionsCreateResponse400
+  | datasetCorrectionsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetCorrectionsCreateResponse =
+  | datasetCorrectionsCreateResponseSuccess
+  | datasetCorrectionsCreateResponseError;
+
+export const getDatasetCorrectionsCreateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/corrections/`;
+};
+
+export const datasetCorrectionsCreate = async (
+  datasetId: string,
+  correctionCreateApi: CorrectionCreateApi,
+  options?: RequestInit,
+): Promise<datasetCorrectionsCreateResponse> => {
+  return apiMutator<datasetCorrectionsCreateResponse>(
+    getDatasetCorrectionsCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(correctionCreateApi),
+    },
+  );
+};
+
+export type datasetCorrectionsDecideResponse200 = {
+  data: CorrectionResponseApi;
+  status: 200;
+};
+
+export type datasetCorrectionsDecideResponse400 = {
+  data: CorrectionErrorApi;
+  status: 400;
+};
+
+export type datasetCorrectionsDecideResponse409 = {
+  data: CorrectionErrorApi;
+  status: 409;
+};
+
+export type datasetCorrectionsDecideResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 409>;
+};
+
+export type datasetCorrectionsDecideResponseSuccess =
+  datasetCorrectionsDecideResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetCorrectionsDecideResponseError = (
+  | datasetCorrectionsDecideResponse400
+  | datasetCorrectionsDecideResponse409
+  | datasetCorrectionsDecideResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetCorrectionsDecideResponse =
+  | datasetCorrectionsDecideResponseSuccess
+  | datasetCorrectionsDecideResponseError;
+
+export const getDatasetCorrectionsDecideUrl = (
+  datasetId: string,
+  correctionId: string,
+) => {
+  return `/model-hub/datasets/${datasetId}/corrections/${correctionId}/`;
+};
+
+export const datasetCorrectionsDecide = async (
+  datasetId: string,
+  correctionId: string,
+  correctionPatchApi: CorrectionPatchApi,
+  options?: RequestInit,
+): Promise<datasetCorrectionsDecideResponse> => {
+  return apiMutator<datasetCorrectionsDecideResponse>(
+    getDatasetCorrectionsDecideUrl(datasetId, correctionId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(correctionPatchApi),
+    },
+  );
+};
+
 export type datasetDerivedMetricsReadResponse200 = {
   data: DerivedMetricsResponseApi;
   status: 200;
@@ -41314,6 +48669,422 @@ export const modelHubDatasetsDuplicateCreate = async (
   );
 };
 
+export type modelHubDatasetsExecuteCodeCreateResponse200 = {
+  data: DynamicColumnCreateResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsExecuteCodeCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetsExecuteCodeCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetsExecuteCodeCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetsExecuteCodeCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetsExecuteCodeCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetsExecuteCodeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDatasetsExecuteCodeCreateResponseSuccess =
+  modelHubDatasetsExecuteCodeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsExecuteCodeCreateResponseError = (
+  | modelHubDatasetsExecuteCodeCreateResponse400
+  | modelHubDatasetsExecuteCodeCreateResponse403
+  | modelHubDatasetsExecuteCodeCreateResponse404
+  | modelHubDatasetsExecuteCodeCreateResponse409
+  | modelHubDatasetsExecuteCodeCreateResponse500
+  | modelHubDatasetsExecuteCodeCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetsExecuteCodeCreateResponse =
+  | modelHubDatasetsExecuteCodeCreateResponseSuccess
+  | modelHubDatasetsExecuteCodeCreateResponseError;
+
+export const getModelHubDatasetsExecuteCodeCreateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/execute-code/`;
+};
+
+/**
+ * Execute custom Python code column via sandboxed executor.
+ */
+export const modelHubDatasetsExecuteCodeCreate = async (
+  datasetId: string,
+  pythonCodeColumnRequestApi: PythonCodeColumnRequestApi,
+  options?: RequestInit,
+): Promise<modelHubDatasetsExecuteCodeCreateResponse> => {
+  return apiMutator<modelHubDatasetsExecuteCodeCreateResponse>(
+    getModelHubDatasetsExecuteCodeCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(pythonCodeColumnRequestApi),
+    },
+  );
+};
+
+export type datasetExperimentRunsListResponse200 = {
+  data: DatasetRunsResponseApi;
+  status: 200;
+};
+
+export type datasetExperimentRunsListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetExperimentRunsListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetExperimentRunsListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetExperimentRunsListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetExperimentRunsListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetExperimentRunsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetExperimentRunsListResponseSuccess =
+  datasetExperimentRunsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetExperimentRunsListResponseError = (
+  | datasetExperimentRunsListResponse400
+  | datasetExperimentRunsListResponse403
+  | datasetExperimentRunsListResponse404
+  | datasetExperimentRunsListResponse409
+  | datasetExperimentRunsListResponse500
+  | datasetExperimentRunsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetExperimentRunsListResponse =
+  | datasetExperimentRunsListResponseSuccess
+  | datasetExperimentRunsListResponseError;
+
+export const getDatasetExperimentRunsListUrl = (
+  datasetId: string,
+  params?: DatasetExperimentRunsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/experiment-runs/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/experiment-runs/`;
+};
+
+/**
+ * List the experiment runs on one dataset visible in the caller's organization and workspace, newest first. Each run has its ordinal and label (#N: 1, 2, 3 ... per dataset in creation order, never reused), metadata.name, status, task kind, dataset version, item counts per status with not_started, final (false when the caller marked the run non_final, as the SDK does for a sample of the rows), is_baseline, and app_url (a link to the run in the app: the dataset's Experiments tab, built from the deployment's frontend URL, whose run= parameter opens the run's panel with its traces, joined by run id; null when no frontend URL is set). The response also carries the dataset's baseline pin. status filters by a comma-separated set of run statuses; dataset_version_id by one version. limit is 1-200 (default 50). Runs that are deleted or on a deleted version are not listed. A dataset outside the caller's organization or workspace, or deleted, is a 404. Performs no writes.
+ */
+export const datasetExperimentRunsList = async (
+  datasetId: string,
+  params?: DatasetExperimentRunsListParams,
+  options?: RequestInit,
+): Promise<datasetExperimentRunsListResponse> => {
+  return apiMutator<datasetExperimentRunsListResponse>(
+    getDatasetExperimentRunsListUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetExperimentTrendResponse200 = {
+  data: ExperimentTrendResponseApi;
+  status: 200;
+};
+
+export type datasetExperimentTrendResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetExperimentTrendResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetExperimentTrendResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetExperimentTrendResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetExperimentTrendResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetExperimentTrendResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetExperimentTrendResponseSuccess =
+  datasetExperimentTrendResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetExperimentTrendResponseError = (
+  | datasetExperimentTrendResponse400
+  | datasetExperimentTrendResponse403
+  | datasetExperimentTrendResponse404
+  | datasetExperimentTrendResponse409
+  | datasetExperimentTrendResponse500
+  | datasetExperimentTrendResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetExperimentTrendResponse =
+  | datasetExperimentTrendResponseSuccess
+  | datasetExperimentTrendResponseError;
+
+export const getDatasetExperimentTrendUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/experiment-trend/`;
+};
+
+/**
+ * Each evaluator's score across a dataset's finished runs, from the stored run summaries: the mean for a numeric evaluator, the pass rate for a pass/fail one, one point per finished run, oldest first. Covers at most the newest 200 runs (truncated says whether older ones were left out). Quick tests and runs the lists hide are excluded; the baseline run is marked. A dataset outside the caller's organization or workspace, or deleted, is a 404. Nothing is re-scored; no writes.
+ */
+export const datasetExperimentTrend = async (
+  datasetId: string,
+  options?: RequestInit,
+): Promise<datasetExperimentTrendResponse> => {
+  return apiMutator<datasetExperimentTrendResponse>(
+    getDatasetExperimentTrendUrl(datasetId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetExternalMetricsListResponse200 = {
+  data: ExternalMetricListResponseApi;
+  status: 200;
+};
+
+export type datasetExternalMetricsListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetExternalMetricsListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetExternalMetricsListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetExternalMetricsListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetExternalMetricsListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetExternalMetricsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetExternalMetricsListResponseSuccess =
+  datasetExternalMetricsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetExternalMetricsListResponseError = (
+  | datasetExternalMetricsListResponse400
+  | datasetExternalMetricsListResponse403
+  | datasetExternalMetricsListResponse404
+  | datasetExternalMetricsListResponse409
+  | datasetExternalMetricsListResponse500
+  | datasetExternalMetricsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetExternalMetricsListResponse =
+  | datasetExternalMetricsListResponseSuccess
+  | datasetExternalMetricsListResponseError;
+
+export const getDatasetExternalMetricsListUrl = (
+  datasetId: string,
+  params?: DatasetExternalMetricsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/external-metrics/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/external-metrics/`;
+};
+
+/**
+ * List the dataset's external metrics, oldest first, with the evaluator version each one resolves to now. name filters by exact name. limit is 1-500 (default 100). Performs no writes.
+ */
+export const datasetExternalMetricsList = async (
+  datasetId: string,
+  params?: DatasetExternalMetricsListParams,
+  options?: RequestInit,
+): Promise<datasetExternalMetricsListResponse> => {
+  return apiMutator<datasetExternalMetricsListResponse>(
+    getDatasetExternalMetricsListUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetExternalMetricsCreateResponse200 = {
+  data: ExternalMetricCreateResponseApi;
+  status: 200;
+};
+
+export type datasetExternalMetricsCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetExternalMetricsCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetExternalMetricsCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetExternalMetricsCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetExternalMetricsCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetExternalMetricsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetExternalMetricsCreateResponseSuccess =
+  datasetExternalMetricsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetExternalMetricsCreateResponseError = (
+  | datasetExternalMetricsCreateResponse400
+  | datasetExternalMetricsCreateResponse403
+  | datasetExternalMetricsCreateResponse404
+  | datasetExternalMetricsCreateResponse409
+  | datasetExternalMetricsCreateResponse500
+  | datasetExternalMetricsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetExternalMetricsCreateResponse =
+  | datasetExternalMetricsCreateResponseSuccess
+  | datasetExternalMetricsCreateResponseError;
+
+export const getDatasetExternalMetricsCreateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/external-metrics/`;
+};
+
+/**
+ * Create, or reuse, a dataset metric whose scores the caller computes (an external metric) and return its metric_id and the evaluator_version_id to pin when creating an external run; score_refs on that run's results then name this pair. The same dataset, name, source_hash, output_type, higher_is_better and pass_threshold always return the same metric (created false); any change returns a new metric, so a run's pinned binding never moves. Only the sha256 of the evaluator source is accepted and stored, never the source. The server never executes an external metric: the metric model refuses any executing status for it and the evaluation engine refuses its template. A non-external metric with the same name on the dataset is a 409; an invalid definition is a 400; a dataset outside the caller's organization or workspace, or deleted, is a 404. Requires workspace write access; body at most 16384 bytes.
+ */
+export const datasetExternalMetricsCreate = async (
+  datasetId: string,
+  externalMetricCreateRequestApi: ExternalMetricCreateRequestApi,
+  options?: RequestInit,
+): Promise<datasetExternalMetricsCreateResponse> => {
+  return apiMutator<datasetExternalMetricsCreateResponse>(
+    getDatasetExternalMetricsCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(externalMetricCreateRequestApi),
+    },
+  );
+};
+
 export type modelHubDatasetsExtractEntitiesCreateResponse200 = {
   data: DynamicColumnMessageResponseApi;
   status: 200;
@@ -41538,6 +49309,86 @@ export const modelHubDatasetsPreviewCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(previewDatasetOperationRequestApi),
+    },
+  );
+};
+
+export type datasetQuickTestCreateResponse202 = {
+  data: QuickTestResponseApi;
+  status: 202;
+};
+
+export type datasetQuickTestCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetQuickTestCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetQuickTestCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetQuickTestCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetQuickTestCreateResponse429 = {
+  data: ModelHubErrorResponseApi;
+  status: 429;
+};
+
+export type datasetQuickTestCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetQuickTestCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 403 | 404 | 409 | 429 | 500>;
+};
+
+export type datasetQuickTestCreateResponseSuccess =
+  datasetQuickTestCreateResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetQuickTestCreateResponseError = (
+  | datasetQuickTestCreateResponse400
+  | datasetQuickTestCreateResponse403
+  | datasetQuickTestCreateResponse404
+  | datasetQuickTestCreateResponse409
+  | datasetQuickTestCreateResponse429
+  | datasetQuickTestCreateResponse500
+  | datasetQuickTestCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetQuickTestCreateResponse =
+  | datasetQuickTestCreateResponseSuccess
+  | datasetQuickTestCreateResponseError;
+
+export const getDatasetQuickTestCreateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/quick-tests/`;
+};
+
+export const datasetQuickTestCreate = async (
+  datasetId: string,
+  quickTestRequestApi: QuickTestRequestApi,
+  options?: RequestInit,
+): Promise<datasetQuickTestCreateResponse> => {
+  return apiMutator<datasetQuickTestCreateResponse>(
+    getDatasetQuickTestCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(quickTestRequestApi),
     },
   );
 };
@@ -41778,6 +49629,153 @@ export const datasetResultColumnValues = async (
   );
 };
 
+export type modelHubDatasetsResultReviewsListResponse200 = {
+  data: ResultReviewCapabilitiesResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsResultReviewsListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetsResultReviewsListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetsResultReviewsListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetsResultReviewsListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetsResultReviewsListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetsResultReviewsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDatasetsResultReviewsListResponseSuccess =
+  modelHubDatasetsResultReviewsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsResultReviewsListResponseError = (
+  | modelHubDatasetsResultReviewsListResponse400
+  | modelHubDatasetsResultReviewsListResponse403
+  | modelHubDatasetsResultReviewsListResponse404
+  | modelHubDatasetsResultReviewsListResponse409
+  | modelHubDatasetsResultReviewsListResponse500
+  | modelHubDatasetsResultReviewsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetsResultReviewsListResponse =
+  | modelHubDatasetsResultReviewsListResponseSuccess
+  | modelHubDatasetsResultReviewsListResponseError;
+
+export const getModelHubDatasetsResultReviewsListUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/result-reviews/`;
+};
+
+export const modelHubDatasetsResultReviewsList = async (
+  datasetId: string,
+  options?: RequestInit,
+): Promise<modelHubDatasetsResultReviewsListResponse> => {
+  return apiMutator<modelHubDatasetsResultReviewsListResponse>(
+    getModelHubDatasetsResultReviewsListUrl(datasetId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubDatasetsResultReviewsCreateResponse201 = {
+  data: ResultReviewCreatedResponseApi;
+  status: 201;
+};
+
+export type modelHubDatasetsResultReviewsCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetsResultReviewsCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetsResultReviewsCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetsResultReviewsCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetsResultReviewsCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetsResultReviewsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDatasetsResultReviewsCreateResponseSuccess =
+  modelHubDatasetsResultReviewsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsResultReviewsCreateResponseError = (
+  | modelHubDatasetsResultReviewsCreateResponse400
+  | modelHubDatasetsResultReviewsCreateResponse403
+  | modelHubDatasetsResultReviewsCreateResponse404
+  | modelHubDatasetsResultReviewsCreateResponse409
+  | modelHubDatasetsResultReviewsCreateResponse500
+  | modelHubDatasetsResultReviewsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetsResultReviewsCreateResponse =
+  | modelHubDatasetsResultReviewsCreateResponseSuccess
+  | modelHubDatasetsResultReviewsCreateResponseError;
+
+export const getModelHubDatasetsResultReviewsCreateUrl = (
+  datasetId: string,
+) => {
+  return `/model-hub/datasets/${datasetId}/result-reviews/`;
+};
+
+export const modelHubDatasetsResultReviewsCreate = async (
+  datasetId: string,
+  resultReviewApi: ResultReviewApi,
+  options?: RequestInit,
+): Promise<modelHubDatasetsResultReviewsCreateResponse> => {
+  return apiMutator<modelHubDatasetsResultReviewsCreateResponse>(
+    getModelHubDatasetsResultReviewsCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(resultReviewApi),
+    },
+  );
+};
+
 export type datasetResultsReadResponse200 = {
   data: DatasetResultsResponseApi;
   status: 200;
@@ -41856,7 +49854,7 @@ export const getDatasetResultsReadUrl = (
 };
 
 /**
- * Immutable Results selection. Grid page_size<=1000; matrix<=500. Full-row and IDs share filters and ordering. Scope is complete only for the declared population; incompatible evidence is 409 and bounded-read overflow 503. No writes.
+ * Immutable Results selection. Grid page_size<=1000; matrix<=500. Full-row and IDs share filters and ordering. Supports export=csv (up to 8 runs) for RFC-4180 CSV download. Scope is complete only for the declared population; incompatible evidence is 409 and bounded-read overflow 503. No writes.
  */
 export const datasetResultsRead = async (
   datasetId: string,
@@ -42071,6 +50069,99 @@ export const datasetRowsFromResults = async (
   );
 };
 
+export type modelHubDatasetsRowsReadResponse200 = {
+  data: DatasetRowReadResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsRowsReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetsRowsReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetsRowsReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetsRowsReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetsRowsReadResponse413 = {
+  data: ModelHubErrorResponseApi;
+  status: 413;
+};
+
+export type modelHubDatasetsRowsReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetsRowsReadResponse503 = {
+  data: ModelHubErrorResponseApi;
+  status: 503;
+};
+
+export type modelHubDatasetsRowsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 403 | 404 | 409 | 413 | 500 | 503
+  >;
+};
+
+export type modelHubDatasetsRowsReadResponseSuccess =
+  modelHubDatasetsRowsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsRowsReadResponseError = (
+  | modelHubDatasetsRowsReadResponse400
+  | modelHubDatasetsRowsReadResponse403
+  | modelHubDatasetsRowsReadResponse404
+  | modelHubDatasetsRowsReadResponse409
+  | modelHubDatasetsRowsReadResponse413
+  | modelHubDatasetsRowsReadResponse500
+  | modelHubDatasetsRowsReadResponse503
+  | modelHubDatasetsRowsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetsRowsReadResponse =
+  | modelHubDatasetsRowsReadResponseSuccess
+  | modelHubDatasetsRowsReadResponseError;
+
+export const getModelHubDatasetsRowsReadUrl = (
+  datasetId: string,
+  rowId: string,
+) => {
+  return `/model-hub/datasets/${datasetId}/rows/${rowId}/`;
+};
+
+/**
+ * Read-only GET of one row of a dataset the caller can read.
+ */
+export const modelHubDatasetsRowsRead = async (
+  datasetId: string,
+  rowId: string,
+  options?: RequestInit,
+): Promise<modelHubDatasetsRowsReadResponse> => {
+  return apiMutator<modelHubDatasetsRowsReadResponse>(
+    getModelHubDatasetsRowsReadUrl(datasetId, rowId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubDatasetsRowsActivityListResponse200 = {
   data: RowActivityResponseApi;
   status: 200;
@@ -42175,6 +50266,238 @@ export const modelHubDatasetsRowsActivityList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type datasetRowCommentsListResponse200 = {
+  data: RowCommentsResponseApi;
+  status: 200;
+};
+
+export type datasetRowCommentsListResponse400 = {
+  data: CommentErrorResponseApi;
+  status: 400;
+};
+
+export type datasetRowCommentsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type datasetRowCommentsListResponseSuccess =
+  datasetRowCommentsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetRowCommentsListResponseError = (
+  | datasetRowCommentsListResponse400
+  | datasetRowCommentsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetRowCommentsListResponse =
+  | datasetRowCommentsListResponseSuccess
+  | datasetRowCommentsListResponseError;
+
+export const getDatasetRowCommentsListUrl = (
+  datasetId: string,
+  rowId: string,
+  params?: DatasetRowCommentsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/rows/${rowId}/comments/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/rows/${rowId}/comments/`;
+};
+
+export const datasetRowCommentsList = async (
+  datasetId: string,
+  rowId: string,
+  params?: DatasetRowCommentsListParams,
+  options?: RequestInit,
+): Promise<datasetRowCommentsListResponse> => {
+  return apiMutator<datasetRowCommentsListResponse>(
+    getDatasetRowCommentsListUrl(datasetId, rowId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetRowCommentsCreateResponse201 = {
+  data: CommentResponseApi;
+  status: 201;
+};
+
+export type datasetRowCommentsCreateResponse400 = {
+  data: CommentErrorResponseApi;
+  status: 400;
+};
+
+export type datasetRowCommentsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400>;
+};
+
+export type datasetRowCommentsCreateResponseSuccess =
+  datasetRowCommentsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetRowCommentsCreateResponseError = (
+  | datasetRowCommentsCreateResponse400
+  | datasetRowCommentsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetRowCommentsCreateResponse =
+  | datasetRowCommentsCreateResponseSuccess
+  | datasetRowCommentsCreateResponseError;
+
+export const getDatasetRowCommentsCreateUrl = (
+  datasetId: string,
+  rowId: string,
+) => {
+  return `/model-hub/datasets/${datasetId}/rows/${rowId}/comments/`;
+};
+
+export const datasetRowCommentsCreate = async (
+  datasetId: string,
+  rowId: string,
+  commentCreateApi: CommentCreateApi,
+  options?: RequestInit,
+): Promise<datasetRowCommentsCreateResponse> => {
+  return apiMutator<datasetRowCommentsCreateResponse>(
+    getDatasetRowCommentsCreateUrl(datasetId, rowId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(commentCreateApi),
+    },
+  );
+};
+
+export type datasetRowCommentsUpdateResponse200 = {
+  data: CommentResponseApi;
+  status: 200;
+};
+
+export type datasetRowCommentsUpdateResponse400 = {
+  data: CommentErrorResponseApi;
+  status: 400;
+};
+
+export type datasetRowCommentsUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type datasetRowCommentsUpdateResponseSuccess =
+  datasetRowCommentsUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetRowCommentsUpdateResponseError = (
+  | datasetRowCommentsUpdateResponse400
+  | datasetRowCommentsUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetRowCommentsUpdateResponse =
+  | datasetRowCommentsUpdateResponseSuccess
+  | datasetRowCommentsUpdateResponseError;
+
+export const getDatasetRowCommentsUpdateUrl = (
+  datasetId: string,
+  rowId: string,
+  commentId: string,
+) => {
+  return `/model-hub/datasets/${datasetId}/rows/${rowId}/comments/${commentId}/`;
+};
+
+export const datasetRowCommentsUpdate = async (
+  datasetId: string,
+  rowId: string,
+  commentId: string,
+  commentPatchApi: CommentPatchApi,
+  options?: RequestInit,
+): Promise<datasetRowCommentsUpdateResponse> => {
+  return apiMutator<datasetRowCommentsUpdateResponse>(
+    getDatasetRowCommentsUpdateUrl(datasetId, rowId, commentId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(commentPatchApi),
+    },
+  );
+};
+
+export type datasetRowCommentsDeleteResponse200 = {
+  data: CommentDeletedResponseApi;
+  status: 200;
+};
+
+export type datasetRowCommentsDeleteResponse400 = {
+  data: CommentErrorResponseApi;
+  status: 400;
+};
+
+export type datasetRowCommentsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type datasetRowCommentsDeleteResponseSuccess =
+  datasetRowCommentsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetRowCommentsDeleteResponseError = (
+  | datasetRowCommentsDeleteResponse400
+  | datasetRowCommentsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetRowCommentsDeleteResponse =
+  | datasetRowCommentsDeleteResponseSuccess
+  | datasetRowCommentsDeleteResponseError;
+
+export const getDatasetRowCommentsDeleteUrl = (
+  datasetId: string,
+  rowId: string,
+  commentId: string,
+) => {
+  return `/model-hub/datasets/${datasetId}/rows/${rowId}/comments/${commentId}/`;
+};
+
+export const datasetRowCommentsDelete = async (
+  datasetId: string,
+  rowId: string,
+  commentId: string,
+  options?: RequestInit,
+): Promise<datasetRowCommentsDeleteResponse> => {
+  return apiMutator<datasetRowCommentsDeleteResponse>(
+    getDatasetRowCommentsDeleteUrl(datasetId, rowId, commentId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };
@@ -42364,6 +50687,89 @@ export const resultsRunsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type modelHubDatasetsSchemaListResponse200 = {
+  data: DatasetSchemaResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsSchemaListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubDatasetsSchemaListResponseSuccess =
+  modelHubDatasetsSchemaListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsSchemaListResponseError =
+  modelHubDatasetsSchemaListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubDatasetsSchemaListResponse =
+  | modelHubDatasetsSchemaListResponseSuccess
+  | modelHubDatasetsSchemaListResponseError;
+
+export const getModelHubDatasetsSchemaListUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/schema/`;
+};
+
+export const modelHubDatasetsSchemaList = async (
+  datasetId: string,
+  options?: RequestInit,
+): Promise<modelHubDatasetsSchemaListResponse> => {
+  return apiMutator<modelHubDatasetsSchemaListResponse>(
+    getModelHubDatasetsSchemaListUrl(datasetId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubDatasetsSchemaUpdateResponse200 = {
+  data: DatasetSchemaResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsSchemaUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubDatasetsSchemaUpdateResponseSuccess =
+  modelHubDatasetsSchemaUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsSchemaUpdateResponseError =
+  modelHubDatasetsSchemaUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubDatasetsSchemaUpdateResponse =
+  | modelHubDatasetsSchemaUpdateResponseSuccess
+  | modelHubDatasetsSchemaUpdateResponseError;
+
+export const getModelHubDatasetsSchemaUpdateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/schema/`;
+};
+
+export const modelHubDatasetsSchemaUpdate = async (
+  datasetId: string,
+  datasetSchemaWriteApi: DatasetSchemaWriteApi,
+  options?: RequestInit,
+): Promise<modelHubDatasetsSchemaUpdateResponse> => {
+  return apiMutator<modelHubDatasetsSchemaUpdateResponse>(
+    getModelHubDatasetsSchemaUpdateUrl(datasetId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetSchemaWriteApi),
     },
   );
 };
@@ -43516,6 +51922,83 @@ export const datasetTaskReviewWrite = async (
   );
 };
 
+export type datasetTraceRunCreateResponse200 = {
+  data: TraceRunResponseApi;
+  status: 200;
+};
+
+export type datasetTraceRunCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetTraceRunCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetTraceRunCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetTraceRunCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetTraceRunCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetTraceRunCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetTraceRunCreateResponseSuccess =
+  datasetTraceRunCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetTraceRunCreateResponseError = (
+  | datasetTraceRunCreateResponse400
+  | datasetTraceRunCreateResponse403
+  | datasetTraceRunCreateResponse404
+  | datasetTraceRunCreateResponse409
+  | datasetTraceRunCreateResponse500
+  | datasetTraceRunCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetTraceRunCreateResponse =
+  | datasetTraceRunCreateResponseSuccess
+  | datasetTraceRunCreateResponseError;
+
+export const getDatasetTraceRunCreateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/trace-runs/`;
+};
+
+/**
+ * Score traces already sent to an Observe project as an experiment run on this dataset, without running anything again. Reads the ROOT spans of the project (same workspace; another workspace's project is 404), optionally inside a time window and attribute-equality filters, and matches each span to a row of the dataset version by match_key (a span attribute whose value is a row's example id or its stored external id; default example_id). Matched spans are recorded as the row's output (latency, token usage, trace and root span ids kept) in a new external-kind run and scored with the evaluators exactly as recorded external runs are scored. Unmatched spans are counted and the first 50 ids listed, never guessed; two spans for one row become trials 1..n ordered by start time. More than 5000 matching root spans is a 400. preview=true reads and matches only and creates nothing.
+ */
+export const datasetTraceRunCreate = async (
+  datasetId: string,
+  traceRunCreateRequestApi: TraceRunCreateRequestApi,
+  options?: RequestInit,
+): Promise<datasetTraceRunCreateResponse> => {
+  return apiMutator<datasetTraceRunCreateResponse>(
+    getDatasetTraceRunCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(traceRunCreateRequestApi),
+    },
+  );
+};
+
 export type modelHubDatasetsTransferCreateResponse200 = {
   data: DatasetTransferResponseApi;
   status: 200;
@@ -43592,6 +52075,236 @@ export const modelHubDatasetsTransferCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(datasetTransferRequestApi),
+    },
+  );
+};
+
+export type datasetTranslateInfoResponse200 = {
+  data: TranslationInfoResponseApi;
+  status: 200;
+};
+
+export type datasetTranslateInfoResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetTranslateInfoResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetTranslateInfoResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetTranslateInfoResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetTranslateInfoResponse413 = {
+  data: ModelHubErrorResponseApi;
+  status: 413;
+};
+
+export type datasetTranslateInfoResponse422 = {
+  data: ModelHubErrorResponseApi;
+  status: 422;
+};
+
+export type datasetTranslateInfoResponse429 = {
+  data: ModelHubErrorResponseApi;
+  status: 429;
+};
+
+export type datasetTranslateInfoResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetTranslateInfoResponse502 = {
+  data: ModelHubErrorResponseApi;
+  status: 502;
+};
+
+export type datasetTranslateInfoResponse503 = {
+  data: ModelHubErrorResponseApi;
+  status: 503;
+};
+
+export type datasetTranslateInfoResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 403 | 404 | 409 | 413 | 422 | 429 | 500 | 502 | 503
+  >;
+};
+
+export type datasetTranslateInfoResponseSuccess =
+  datasetTranslateInfoResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetTranslateInfoResponseError = (
+  | datasetTranslateInfoResponse400
+  | datasetTranslateInfoResponse403
+  | datasetTranslateInfoResponse404
+  | datasetTranslateInfoResponse409
+  | datasetTranslateInfoResponse413
+  | datasetTranslateInfoResponse422
+  | datasetTranslateInfoResponse429
+  | datasetTranslateInfoResponse500
+  | datasetTranslateInfoResponse502
+  | datasetTranslateInfoResponse503
+  | datasetTranslateInfoResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetTranslateInfoResponse =
+  | datasetTranslateInfoResponseSuccess
+  | datasetTranslateInfoResponseError;
+
+export const getDatasetTranslateInfoUrl = (
+  datasetId: string,
+  params?: DatasetTranslateInfoParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/translate/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/translate/`;
+};
+
+export const datasetTranslateInfo = async (
+  datasetId: string,
+  params?: DatasetTranslateInfoParams,
+  options?: RequestInit,
+): Promise<datasetTranslateInfoResponse> => {
+  return apiMutator<datasetTranslateInfoResponse>(
+    getDatasetTranslateInfoUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetTranslateResponse200 = {
+  data: TranslationResponseApi;
+  status: 200;
+};
+
+export type datasetTranslateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetTranslateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetTranslateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetTranslateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetTranslateResponse413 = {
+  data: ModelHubErrorResponseApi;
+  status: 413;
+};
+
+export type datasetTranslateResponse422 = {
+  data: ModelHubErrorResponseApi;
+  status: 422;
+};
+
+export type datasetTranslateResponse429 = {
+  data: ModelHubErrorResponseApi;
+  status: 429;
+};
+
+export type datasetTranslateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetTranslateResponse502 = {
+  data: ModelHubErrorResponseApi;
+  status: 502;
+};
+
+export type datasetTranslateResponse503 = {
+  data: ModelHubErrorResponseApi;
+  status: 503;
+};
+
+export type datasetTranslateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 403 | 404 | 409 | 413 | 422 | 429 | 500 | 502 | 503
+  >;
+};
+
+export type datasetTranslateResponseSuccess = datasetTranslateResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type datasetTranslateResponseError = (
+  | datasetTranslateResponse400
+  | datasetTranslateResponse403
+  | datasetTranslateResponse404
+  | datasetTranslateResponse409
+  | datasetTranslateResponse413
+  | datasetTranslateResponse422
+  | datasetTranslateResponse429
+  | datasetTranslateResponse500
+  | datasetTranslateResponse502
+  | datasetTranslateResponse503
+  | datasetTranslateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetTranslateResponse =
+  | datasetTranslateResponseSuccess
+  | datasetTranslateResponseError;
+
+export const getDatasetTranslateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/translate/`;
+};
+
+export const datasetTranslate = async (
+  datasetId: string,
+  translationRequestApi: TranslationRequestApi,
+  options?: RequestInit,
+): Promise<datasetTranslateResponse> => {
+  return apiMutator<datasetTranslateResponse>(
+    getDatasetTranslateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(translationRequestApi),
     },
   );
 };
@@ -43674,7 +52387,7 @@ export const getModelHubDatasetsVersionsListUrl = (
 };
 
 /**
- * List immutable versions for one visible dataset.
+ * Create and list immutable versions for one visible dataset.
  */
 export const modelHubDatasetsVersionsList = async (
   datasetId: string,
@@ -43686,6 +52399,89 @@ export const modelHubDatasetsVersionsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type datasetVersionsCreateResponse201 = {
+  data: DatasetVersionCreateResponseApi;
+  status: 201;
+};
+
+export type datasetVersionsCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetVersionsCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetVersionsCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetVersionsCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetVersionsCreateResponse429 = {
+  data: ModelHubErrorResponseApi;
+  status: 429;
+};
+
+export type datasetVersionsCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetVersionsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409 | 429 | 500>;
+};
+
+export type datasetVersionsCreateResponseSuccess =
+  datasetVersionsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetVersionsCreateResponseError = (
+  | datasetVersionsCreateResponse400
+  | datasetVersionsCreateResponse403
+  | datasetVersionsCreateResponse404
+  | datasetVersionsCreateResponse409
+  | datasetVersionsCreateResponse429
+  | datasetVersionsCreateResponse500
+  | datasetVersionsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetVersionsCreateResponse =
+  | datasetVersionsCreateResponseSuccess
+  | datasetVersionsCreateResponseError;
+
+export const getDatasetVersionsCreateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/versions/`;
+};
+
+/**
+ * Save operations or restore_from against base_version_id (409 on a stale base), returning result.version and result.row_id_map. New or restored live rows require ROW_ADD admission (429 on refusal). Alternatively, create a snapshot from an explicit items list of at most 10,000 entries and a JSON request body at most 10 MiB (10,485,760 bytes). Oversized bodies return 400 before JSON parsing. An empty list creates an empty version; the explicit-items branch never reads mutable rows. Requires workspace write access. Parent versions must belong to the same visible dataset. Returns version metadata; read items through the detail endpoint. Explicit-items retries create a fresh version; row-change retries with the previous base_version_id return 409.
+ */
+export const datasetVersionsCreate = async (
+  datasetId: string,
+  datasetVersionCreateApi: DatasetVersionCreateApi,
+  options?: RequestInit,
+): Promise<datasetVersionsCreateResponse> => {
+  return apiMutator<datasetVersionsCreateResponse>(
+    getDatasetVersionsCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetVersionCreateApi),
     },
   );
 };
@@ -44443,7 +53239,7 @@ export const modelHubDevelopsAddRowsSdkCreate = async (
 };
 
 export type modelHubDevelopsAddRunPromptColumnCreateResponse200 = {
-  data: DevelopDatasetMessageResponseApi;
+  data: AddRunPromptColumnResponseApi;
   status: 200;
 };
 
@@ -46237,6 +55033,76 @@ export const modelHubDevelopsAddEmptyRowsCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(datasetAddEmptyRowsRequestApi),
+    },
+  );
+};
+
+export type modelHubDevelopsAddExpressionColumnCreateResponse200 = {
+  data: ExpressionColumnResponseApi;
+  status: 200;
+};
+
+export type modelHubDevelopsAddExpressionColumnCreateResponse400 = {
+  data: ExpressionColumnErrorApi;
+  status: 400;
+};
+
+export type modelHubDevelopsAddExpressionColumnCreateResponse403 = {
+  data: ExpressionColumnErrorApi;
+  status: 403;
+};
+
+export type modelHubDevelopsAddExpressionColumnCreateResponse404 = {
+  data: ExpressionColumnErrorApi;
+  status: 404;
+};
+
+export type modelHubDevelopsAddExpressionColumnCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type modelHubDevelopsAddExpressionColumnCreateResponseSuccess =
+  modelHubDevelopsAddExpressionColumnCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDevelopsAddExpressionColumnCreateResponseError = (
+  | modelHubDevelopsAddExpressionColumnCreateResponse400
+  | modelHubDevelopsAddExpressionColumnCreateResponse403
+  | modelHubDevelopsAddExpressionColumnCreateResponse404
+  | modelHubDevelopsAddExpressionColumnCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDevelopsAddExpressionColumnCreateResponse =
+  | modelHubDevelopsAddExpressionColumnCreateResponseSuccess
+  | modelHubDevelopsAddExpressionColumnCreateResponseError;
+
+export const getModelHubDevelopsAddExpressionColumnCreateUrl = (
+  datasetId: string,
+) => {
+  return `/model-hub/develops/${datasetId}/add_expression_column/`;
+};
+
+/**
+ * Workspace write permission is enforced strictly inside ``materialize``
+whenever ``dry_run`` is ``False``, while ``dry_run=True`` previews stay
+available to read-only workspace members.
+ * @summary Preview (read-only dry_run) or materialize an expression column.
+ */
+export const modelHubDevelopsAddExpressionColumnCreate = async (
+  datasetId: string,
+  expressionColumnRequestApi: ExpressionColumnRequestApi,
+  options?: RequestInit,
+): Promise<modelHubDevelopsAddExpressionColumnCreateResponse> => {
+  return apiMutator<modelHubDevelopsAddExpressionColumnCreateResponse>(
+    getModelHubDevelopsAddExpressionColumnCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(expressionColumnRequestApi),
     },
   );
 };
@@ -48427,6 +57293,81 @@ export const modelHubDevelopsUpdateColumnTypeUpdate = async (
   );
 };
 
+export type modelHubDevelopsUserEvalsStatusListResponse200 = {
+  data: UserEvalStatusResponseApi;
+  status: 200;
+};
+
+export type modelHubDevelopsUserEvalsStatusListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDevelopsUserEvalsStatusListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDevelopsUserEvalsStatusListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDevelopsUserEvalsStatusListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDevelopsUserEvalsStatusListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDevelopsUserEvalsStatusListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDevelopsUserEvalsStatusListResponseSuccess =
+  modelHubDevelopsUserEvalsStatusListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDevelopsUserEvalsStatusListResponseError = (
+  | modelHubDevelopsUserEvalsStatusListResponse400
+  | modelHubDevelopsUserEvalsStatusListResponse403
+  | modelHubDevelopsUserEvalsStatusListResponse404
+  | modelHubDevelopsUserEvalsStatusListResponse409
+  | modelHubDevelopsUserEvalsStatusListResponse500
+  | modelHubDevelopsUserEvalsStatusListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDevelopsUserEvalsStatusListResponse =
+  | modelHubDevelopsUserEvalsStatusListResponseSuccess
+  | modelHubDevelopsUserEvalsStatusListResponseError;
+
+export const getModelHubDevelopsUserEvalsStatusListUrl = (
+  datasetId: string,
+  userEvalId: string,
+) => {
+  return `/model-hub/develops/${datasetId}/user-evals/${userEvalId}/status/`;
+};
+
+export const modelHubDevelopsUserEvalsStatusList = async (
+  datasetId: string,
+  userEvalId: string,
+  options?: RequestInit,
+): Promise<modelHubDevelopsUserEvalsStatusListResponse> => {
+  return apiMutator<modelHubDevelopsUserEvalsStatusListResponse>(
+    getModelHubDevelopsUserEvalsStatusListUrl(datasetId, userEvalId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubDevelopsCreateDatasetCreateResponse200 = {
   data: DevelopDatasetMessageResponseApi;
   status: 200;
@@ -49235,6 +58176,48 @@ export const modelHubEvalGroupsDelete = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type modelHubEvalMappingPreviewCreateResponse200 = {
+  data: EvalMappingPreviewResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalMappingPreviewCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubEvalMappingPreviewCreateResponseSuccess =
+  modelHubEvalMappingPreviewCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalMappingPreviewCreateResponseError =
+  modelHubEvalMappingPreviewCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubEvalMappingPreviewCreateResponse =
+  | modelHubEvalMappingPreviewCreateResponseSuccess
+  | modelHubEvalMappingPreviewCreateResponseError;
+
+export const getModelHubEvalMappingPreviewCreateUrl = () => {
+  return `/model-hub/eval-mapping-preview/`;
+};
+
+export const modelHubEvalMappingPreviewCreate = async (
+  evalMappingPreviewRequestApi: EvalMappingPreviewRequestApi,
+  options?: RequestInit,
+): Promise<modelHubEvalMappingPreviewCreateResponse> => {
+  return apiMutator<modelHubEvalMappingPreviewCreateResponse>(
+    getModelHubEvalMappingPreviewCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(evalMappingPreviewRequestApi),
     },
   );
 };
@@ -50446,6 +59429,84 @@ export const modelHubEvalTemplatesDagInputsCreate = async (
   );
 };
 
+export type modelHubEvalTemplatesImportCreateResponse200 = {
+  data: EvalTemplateCreateResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesImportCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesImportCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesImportCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesImportCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesImportCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesImportCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesImportCreateResponseSuccess =
+  modelHubEvalTemplatesImportCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesImportCreateResponseError = (
+  | modelHubEvalTemplatesImportCreateResponse400
+  | modelHubEvalTemplatesImportCreateResponse403
+  | modelHubEvalTemplatesImportCreateResponse404
+  | modelHubEvalTemplatesImportCreateResponse409
+  | modelHubEvalTemplatesImportCreateResponse500
+  | modelHubEvalTemplatesImportCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesImportCreateResponse =
+  | modelHubEvalTemplatesImportCreateResponseSuccess
+  | modelHubEvalTemplatesImportCreateResponseError;
+
+export const getModelHubEvalTemplatesImportCreateUrl = () => {
+  return `/model-hub/eval-templates/import/`;
+};
+
+/**
+ * Create a new template and its first version in the caller's workspace
+from an exported evaluator document, through the create-v2 validation.
+ * @summary POST /model-hub/eval-templates/import/
+ */
+export const modelHubEvalTemplatesImportCreate = async (
+  evaluatorDocumentApi: EvaluatorDocumentApi,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesImportCreateResponse> => {
+  return apiMutator<modelHubEvalTemplatesImportCreateResponse>(
+    getModelHubEvalTemplatesImportCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(evaluatorDocumentApi),
+    },
+  );
+};
+
 export type modelHubEvalTemplatesListChartsCreateResponse200 = {
   data: EvalTemplateListChartsResponseApi;
   status: 200;
@@ -50753,6 +59814,66 @@ export const evalTemplateRemoteTest = async (
   );
 };
 
+export type modelHubEvalTemplatesAgreementListResponse200 = {
+  data: EvalAgreementResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesAgreementListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubEvalTemplatesAgreementListResponseSuccess =
+  modelHubEvalTemplatesAgreementListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesAgreementListResponseError =
+  modelHubEvalTemplatesAgreementListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubEvalTemplatesAgreementListResponse =
+  | modelHubEvalTemplatesAgreementListResponseSuccess
+  | modelHubEvalTemplatesAgreementListResponseError;
+
+export const getModelHubEvalTemplatesAgreementListUrl = (
+  templateId: string,
+  params?: ModelHubEvalTemplatesAgreementListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/eval-templates/${templateId}/agreement/?${stringifiedParams}`
+    : `/model-hub/eval-templates/${templateId}/agreement/`;
+};
+
+export const modelHubEvalTemplatesAgreementList = async (
+  templateId: string,
+  params?: ModelHubEvalTemplatesAgreementListParams,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesAgreementListResponse> => {
+  return apiMutator<modelHubEvalTemplatesAgreementListResponse>(
+    getModelHubEvalTemplatesAgreementListUrl(templateId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubEvalTemplatesCompositeListResponse200 = {
   data: CompositeEvalDetailResponseApi;
   status: 200;
@@ -50997,6 +60118,264 @@ export const modelHubEvalTemplatesCompositeExecuteCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(compositeEvalExecuteRequestApi),
+    },
+  );
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse200 = {
+  data: JuryReportResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponseSuccess =
+  modelHubEvalTemplatesCompositeJuryListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesCompositeJuryListResponseError = (
+  | modelHubEvalTemplatesCompositeJuryListResponse400
+  | modelHubEvalTemplatesCompositeJuryListResponse403
+  | modelHubEvalTemplatesCompositeJuryListResponse404
+  | modelHubEvalTemplatesCompositeJuryListResponse409
+  | modelHubEvalTemplatesCompositeJuryListResponse500
+  | modelHubEvalTemplatesCompositeJuryListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse =
+  | modelHubEvalTemplatesCompositeJuryListResponseSuccess
+  | modelHubEvalTemplatesCompositeJuryListResponseError;
+
+export const getModelHubEvalTemplatesCompositeJuryListUrl = (
+  templateId: string,
+  params?: ModelHubEvalTemplatesCompositeJuryListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/eval-templates/${templateId}/composite/jury/?${stringifiedParams}`
+    : `/model-hub/eval-templates/${templateId}/composite/jury/`;
+};
+
+export const modelHubEvalTemplatesCompositeJuryList = async (
+  templateId: string,
+  params?: ModelHubEvalTemplatesCompositeJuryListParams,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesCompositeJuryListResponse> => {
+  return apiMutator<modelHubEvalTemplatesCompositeJuryListResponse>(
+    getModelHubEvalTemplatesCompositeJuryListUrl(templateId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse200 = {
+  data: JuryDefinitionResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponseSuccess =
+  modelHubEvalTemplatesCompositeJuryConfigListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesCompositeJuryConfigListResponseError = (
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse400
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse403
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse404
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse409
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse500
+  | modelHubEvalTemplatesCompositeJuryConfigListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse =
+  | modelHubEvalTemplatesCompositeJuryConfigListResponseSuccess
+  | modelHubEvalTemplatesCompositeJuryConfigListResponseError;
+
+export const getModelHubEvalTemplatesCompositeJuryConfigListUrl = (
+  templateId: string,
+  params?: ModelHubEvalTemplatesCompositeJuryConfigListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/eval-templates/${templateId}/composite/jury/config/?${stringifiedParams}`
+    : `/model-hub/eval-templates/${templateId}/composite/jury/config/`;
+};
+
+export const modelHubEvalTemplatesCompositeJuryConfigList = async (
+  templateId: string,
+  params?: ModelHubEvalTemplatesCompositeJuryConfigListParams,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesCompositeJuryConfigListResponse> => {
+  return apiMutator<modelHubEvalTemplatesCompositeJuryConfigListResponse>(
+    getModelHubEvalTemplatesCompositeJuryConfigListUrl(templateId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse200 = {
+  data: JuryDefinitionResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponseSuccess =
+  modelHubEvalTemplatesCompositeJuryConfigUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponseError = (
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse400
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse403
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse404
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse409
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse500
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse =
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponseSuccess
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponseError;
+
+export const getModelHubEvalTemplatesCompositeJuryConfigUpdateUrl = (
+  templateId: string,
+) => {
+  return `/model-hub/eval-templates/${templateId}/composite/jury/config/`;
+};
+
+export const modelHubEvalTemplatesCompositeJuryConfigUpdate = async (
+  templateId: string,
+  juryDefinitionApi: JuryDefinitionApi,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesCompositeJuryConfigUpdateResponse> => {
+  return apiMutator<modelHubEvalTemplatesCompositeJuryConfigUpdateResponse>(
+    getModelHubEvalTemplatesCompositeJuryConfigUpdateUrl(templateId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(juryDefinitionApi),
     },
   );
 };
@@ -51396,6 +60775,81 @@ export const modelHubEvalTemplatesDetailList = async (
   );
 };
 
+export type modelHubEvalTemplatesExportListResponse200 = {
+  data: EvaluatorExportResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesExportListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesExportListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesExportListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesExportListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesExportListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesExportListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesExportListResponseSuccess =
+  modelHubEvalTemplatesExportListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesExportListResponseError = (
+  | modelHubEvalTemplatesExportListResponse400
+  | modelHubEvalTemplatesExportListResponse403
+  | modelHubEvalTemplatesExportListResponse404
+  | modelHubEvalTemplatesExportListResponse409
+  | modelHubEvalTemplatesExportListResponse500
+  | modelHubEvalTemplatesExportListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesExportListResponse =
+  | modelHubEvalTemplatesExportListResponseSuccess
+  | modelHubEvalTemplatesExportListResponseError;
+
+export const getModelHubEvalTemplatesExportListUrl = (templateId: string) => {
+  return `/model-hub/eval-templates/${templateId}/export/`;
+};
+
+/**
+ * The template's pinned version as a portable evaluator document.
+ * @summary GET /model-hub/eval-templates/<id>/export/
+ */
+export const modelHubEvalTemplatesExportList = async (
+  templateId: string,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesExportListResponse> => {
+  return apiMutator<modelHubEvalTemplatesExportListResponse>(
+    getModelHubEvalTemplatesExportListUrl(templateId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubEvalTemplatesFeedbackListListResponse200 = {
   data: EvalFeedbackListResponseApi;
   status: 200;
@@ -51628,6 +61082,115 @@ export const modelHubEvalTemplatesGroundTruthUploadCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(groundTruthUploadRequestApi),
+    },
+  );
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse200 = {
+  data: EvalImproveResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse413 = {
+  data: ModelHubErrorResponseApi;
+  status: 413;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse429 = {
+  data: ModelHubErrorResponseApi;
+  status: 429;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse502 = {
+  data: ModelHubErrorResponseApi;
+  status: 502;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse503 = {
+  data: ModelHubErrorResponseApi;
+  status: 503;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse504 = {
+  data: ModelHubErrorResponseApi;
+  status: 504;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 403 | 404 | 409 | 413 | 429 | 500 | 502 | 503 | 504
+  >;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponseSuccess =
+  modelHubEvalTemplatesImproveCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesImproveCreateResponseError = (
+  | modelHubEvalTemplatesImproveCreateResponse400
+  | modelHubEvalTemplatesImproveCreateResponse403
+  | modelHubEvalTemplatesImproveCreateResponse404
+  | modelHubEvalTemplatesImproveCreateResponse409
+  | modelHubEvalTemplatesImproveCreateResponse413
+  | modelHubEvalTemplatesImproveCreateResponse429
+  | modelHubEvalTemplatesImproveCreateResponse500
+  | modelHubEvalTemplatesImproveCreateResponse502
+  | modelHubEvalTemplatesImproveCreateResponse503
+  | modelHubEvalTemplatesImproveCreateResponse504
+  | modelHubEvalTemplatesImproveCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse =
+  | modelHubEvalTemplatesImproveCreateResponseSuccess
+  | modelHubEvalTemplatesImproveCreateResponseError;
+
+export const getModelHubEvalTemplatesImproveCreateUrl = (
+  templateId: string,
+) => {
+  return `/model-hub/eval-templates/${templateId}/improve/`;
+};
+
+export const modelHubEvalTemplatesImproveCreate = async (
+  templateId: string,
+  evalImproveRequestApi: EvalImproveRequestApi,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesImproveCreateResponse> => {
+  return apiMutator<modelHubEvalTemplatesImproveCreateResponse>(
+    getModelHubEvalTemplatesImproveCreateUrl(templateId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(evalImproveRequestApi),
     },
   );
 };
@@ -52242,6 +61805,52 @@ export const modelHubEvalTemplatesVersionsList = async (
   );
 };
 
+export type modelHubEvalTemplatesVersionsCompareListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesVersionsCompareListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubEvalTemplatesVersionsCompareListResponseSuccess =
+  modelHubEvalTemplatesVersionsCompareListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesVersionsCompareListResponseError =
+  modelHubEvalTemplatesVersionsCompareListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubEvalTemplatesVersionsCompareListResponse =
+  | modelHubEvalTemplatesVersionsCompareListResponseSuccess
+  | modelHubEvalTemplatesVersionsCompareListResponseError;
+
+export const getModelHubEvalTemplatesVersionsCompareListUrl = (
+  templateId: string,
+) => {
+  return `/model-hub/eval-templates/${templateId}/versions/compare/`;
+};
+
+/**
+ * Compare two versions of an eval template.
+ * @summary GET /model-hub/eval-templates/<id>/versions/compare/?a=1&b=2
+ */
+export const modelHubEvalTemplatesVersionsCompareList = async (
+  templateId: string,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesVersionsCompareListResponse> => {
+  return apiMutator<modelHubEvalTemplatesVersionsCompareListResponse>(
+    getModelHubEvalTemplatesVersionsCompareListUrl(templateId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubEvalTemplatesVersionsCreateCreateResponse200 = {
   data: EvalTemplateVersionResponseApi;
   status: 200;
@@ -52487,6 +62096,102 @@ export const modelHubEvalTemplatesVersionsSetDefaultUpdate = async (
   );
 };
 
+export type evalTemplateVersionPreviewResponse200 = {
+  data: EvalVersionImpactResponseApi;
+  status: 200;
+};
+
+export type evalTemplateVersionPreviewResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type evalTemplateVersionPreviewResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type evalTemplateVersionPreviewResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type evalTemplateVersionPreviewResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type evalTemplateVersionPreviewResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type evalTemplateVersionPreviewResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type evalTemplateVersionPreviewResponseSuccess =
+  evalTemplateVersionPreviewResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type evalTemplateVersionPreviewResponseError = (
+  | evalTemplateVersionPreviewResponse400
+  | evalTemplateVersionPreviewResponse403
+  | evalTemplateVersionPreviewResponse404
+  | evalTemplateVersionPreviewResponse409
+  | evalTemplateVersionPreviewResponse500
+  | evalTemplateVersionPreviewResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type evalTemplateVersionPreviewResponse =
+  | evalTemplateVersionPreviewResponseSuccess
+  | evalTemplateVersionPreviewResponseError;
+
+export const getEvalTemplateVersionPreviewUrl = (
+  templateId: string,
+  version: string,
+  params: EvalTemplateVersionPreviewParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/eval-templates/${templateId}/versions/${version}/preview/?${stringifiedParams}`
+    : `/model-hub/eval-templates/${templateId}/versions/${version}/preview/`;
+};
+
+/**
+ * Read-only impact against immutable stored scores, or sampled evaluation of up to 20 stored outputs when sample_size or run_sample is requested. Never mutates stored runs or pins.
+ */
+export const evalTemplateVersionPreview = async (
+  templateId: string,
+  version: string,
+  params: EvalTemplateVersionPreviewParams,
+  options?: RequestInit,
+): Promise<evalTemplateVersionPreviewResponse> => {
+  return apiMutator<evalTemplateVersionPreviewResponse>(
+    getEvalTemplateVersionPreviewUrl(templateId, version, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubEvalUserTemplateCreateCreateResponse200 = {
   data: ModelHubStringResultResponseApi;
   status: 200;
@@ -52691,6 +62396,82 @@ export const modelHubExperimentDetailList = async (
   );
 };
 
+export type externalExperimentRunsCreateResponse200 = {
+  data: ExternalRunCreateResponseApi;
+  status: 200;
+};
+
+export type externalExperimentRunsCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type externalExperimentRunsCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type externalExperimentRunsCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type externalExperimentRunsCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type externalExperimentRunsCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type externalExperimentRunsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type externalExperimentRunsCreateResponseSuccess =
+  externalExperimentRunsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type externalExperimentRunsCreateResponseError = (
+  | externalExperimentRunsCreateResponse400
+  | externalExperimentRunsCreateResponse403
+  | externalExperimentRunsCreateResponse404
+  | externalExperimentRunsCreateResponse409
+  | externalExperimentRunsCreateResponse500
+  | externalExperimentRunsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type externalExperimentRunsCreateResponse =
+  | externalExperimentRunsCreateResponseSuccess
+  | externalExperimentRunsCreateResponseError;
+
+export const getExternalExperimentRunsCreateUrl = () => {
+  return `/model-hub/experiment-runs/`;
+};
+
+/**
+ * Create or replay a pinned external-task run. Both first creation and identical UUID replay return 200; no task is executed. The response carries the run's ordinal and label (#N per dataset) and app_url (a link to this run in the app: the dataset's Experiments tab, from the deployment's frontend URL, whose run= parameter opens the run's panel with its traces, joined by run id; null when no frontend URL is set). Tenant, workspace and actor come from authentication. Creation body is limited to 10485760 bytes; JSON config/metadata fields to 262144 bytes. Configuration and code revision metadata are caller-supplied provenance, not executable-code attestation.
+ */
+export const externalExperimentRunsCreate = async (
+  externalRunCreateRequestApi: ExternalRunCreateRequestApi,
+  options?: RequestInit,
+): Promise<externalExperimentRunsCreateResponse> => {
+  return apiMutator<externalExperimentRunsCreateResponse>(
+    getExternalExperimentRunsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(externalRunCreateRequestApi),
+    },
+  );
+};
+
 export type experimentRunsCompareResponse200 = {
   data: RunComparisonResponseApi;
   status: 200;
@@ -52763,6 +62544,418 @@ export const experimentRunsCompare = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(runComparisonRequestApi),
+    },
+  );
+};
+
+export type experimentRunReadResponse200 = {
+  data: ExperimentRunReadResponseApi;
+  status: 200;
+};
+
+export type experimentRunReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type experimentRunReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type experimentRunReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type experimentRunReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type experimentRunReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type experimentRunReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type experimentRunReadResponseSuccess = experimentRunReadResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type experimentRunReadResponseError = (
+  | experimentRunReadResponse400
+  | experimentRunReadResponse403
+  | experimentRunReadResponse404
+  | experimentRunReadResponse409
+  | experimentRunReadResponse500
+  | experimentRunReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type experimentRunReadResponse =
+  | experimentRunReadResponseSuccess
+  | experimentRunReadResponseError;
+
+export const getExperimentRunReadUrl = (runId: string) => {
+  return `/model-hub/experiment-runs/${runId}/`;
+};
+
+/**
+ * Read one experiment run visible in the caller's organization and workspace: the pinned example/trial plan, the evaluator bindings pinned at creation, model configuration, caller metadata (the reserved write namespace is never returned), lifecycle timestamps and item counts per status. A run in another organization or workspace, or on a deleted dataset or version, is 404. Reads from the primary database so a read after a write sees that write. Performs no writes.
+ */
+export const experimentRunRead = async (
+  runId: string,
+  options?: RequestInit,
+): Promise<experimentRunReadResponse> => {
+  return apiMutator<experimentRunReadResponse>(getExperimentRunReadUrl(runId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export type externalExperimentRunEvaluateResponse200 = {
+  data: ExternalRunCreateResponseApi;
+  status: 200;
+};
+
+export type externalExperimentRunEvaluateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type externalExperimentRunEvaluateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type externalExperimentRunEvaluateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type externalExperimentRunEvaluateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type externalExperimentRunEvaluateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type externalExperimentRunEvaluateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type externalExperimentRunEvaluateResponseSuccess =
+  externalExperimentRunEvaluateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type externalExperimentRunEvaluateResponseError = (
+  | externalExperimentRunEvaluateResponse400
+  | externalExperimentRunEvaluateResponse403
+  | externalExperimentRunEvaluateResponse404
+  | externalExperimentRunEvaluateResponse409
+  | externalExperimentRunEvaluateResponse500
+  | externalExperimentRunEvaluateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type externalExperimentRunEvaluateResponse =
+  | externalExperimentRunEvaluateResponseSuccess
+  | externalExperimentRunEvaluateResponseError;
+
+export const getExternalExperimentRunEvaluateUrl = (runId: string) => {
+  return `/model-hub/experiment-runs/${runId}/evaluate/`;
+};
+
+/**
+ * Evaluate 1-100 selected completed external items, or select a saved evaluator_version_id to score the complete parent plan (up to 10000) with its recorded mappings when item_ids and mapping are omitted. Pins exact receipts and explicit input/expected/output mappings in a server-owned child. Reuse the UUID to recover interrupted publication; acknowledged publication is never repeated by replay. A new UUID intentionally evaluates again. The parent is unchanged; no producer or agent executes.
+ */
+export const externalExperimentRunEvaluate = async (
+  runId: string,
+  externalRunEvaluationRequestApi: ExternalRunEvaluationRequestApi,
+  options?: RequestInit,
+): Promise<externalExperimentRunEvaluateResponse> => {
+  return apiMutator<externalExperimentRunEvaluateResponse>(
+    getExternalExperimentRunEvaluateUrl(runId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(externalRunEvaluationRequestApi),
+    },
+  );
+};
+
+export type experimentRunItemsListResponse200 = {
+  data: ExperimentRunItemsResponseApi;
+  status: 200;
+};
+
+export type experimentRunItemsListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type experimentRunItemsListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type experimentRunItemsListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type experimentRunItemsListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type experimentRunItemsListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type experimentRunItemsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type experimentRunItemsListResponseSuccess =
+  experimentRunItemsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type experimentRunItemsListResponseError = (
+  | experimentRunItemsListResponse400
+  | experimentRunItemsListResponse403
+  | experimentRunItemsListResponse404
+  | experimentRunItemsListResponse409
+  | experimentRunItemsListResponse500
+  | experimentRunItemsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type experimentRunItemsListResponse =
+  | experimentRunItemsListResponseSuccess
+  | experimentRunItemsListResponseError;
+
+export const getExperimentRunItemsListUrl = (
+  runId: string,
+  params?: ExperimentRunItemsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/experiment-runs/${runId}/items/?${stringifiedParams}`
+    : `/model-hub/experiment-runs/${runId}/items/`;
+};
+
+/**
+ * List recorded items of one visible run in plan order (example_id, then trial_number), with the receipt key, trace and root span ids, latency, cost, token usage, score evidence, output and error. status filters by a comma-separated set of item statuses. limit is 1-500 (default 100). output and error larger than max_value_bytes (default 4096, at most 262144; limit * max_value_bytes at most 4194304) are returned as a UTF-8-safe prefix of their canonical JSON with *_truncated true and the full size in *_bytes. Planned identities with no item are not listed; the run header counts them as not_started. Performs no writes.
+ */
+export const experimentRunItemsList = async (
+  runId: string,
+  params?: ExperimentRunItemsListParams,
+  options?: RequestInit,
+): Promise<experimentRunItemsListResponse> => {
+  return apiMutator<experimentRunItemsListResponse>(
+    getExperimentRunItemsListUrl(runId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type externalExperimentRunResultsIngestResponse200 = {
+  data: ExternalRunResultsResponseApi;
+  status: 200;
+};
+
+export type externalExperimentRunResultsIngestResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type externalExperimentRunResultsIngestResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type externalExperimentRunResultsIngestResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type externalExperimentRunResultsIngestResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type externalExperimentRunResultsIngestResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type externalExperimentRunResultsIngestResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type externalExperimentRunResultsIngestResponseSuccess =
+  externalExperimentRunResultsIngestResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type externalExperimentRunResultsIngestResponseError = (
+  | externalExperimentRunResultsIngestResponse400
+  | externalExperimentRunResultsIngestResponse403
+  | externalExperimentRunResultsIngestResponse404
+  | externalExperimentRunResultsIngestResponse409
+  | externalExperimentRunResultsIngestResponse500
+  | externalExperimentRunResultsIngestResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type externalExperimentRunResultsIngestResponse =
+  | externalExperimentRunResultsIngestResponseSuccess
+  | externalExperimentRunResultsIngestResponseError;
+
+export const getExternalExperimentRunResultsIngestUrl = (runId: string) => {
+  return `/model-hub/experiment-runs/${runId}/results/`;
+};
+
+/**
+ * Atomically ingest 1–100 caller-executed results for a pinned external run. Identical receipt/payload replay is a no-op, including after completion. Conflicts roll back the whole batch. Finalization is derived only when every planned identity is terminal. Body is limited to 2097152 bytes, each item to 1048576 bytes and each output/error/usage JSON field to 262144 bytes. This endpoint does not execute tasks or attest trace/evaluator provenance.
+ */
+export const externalExperimentRunResultsIngest = async (
+  runId: string,
+  externalRunResultsRequestApi: ExternalRunResultsRequestApi,
+  options?: RequestInit,
+): Promise<externalExperimentRunResultsIngestResponse> => {
+  return apiMutator<externalExperimentRunResultsIngestResponse>(
+    getExternalExperimentRunResultsIngestUrl(runId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(externalRunResultsRequestApi),
+    },
+  );
+};
+
+export type experimentRunTracesListResponse200 = {
+  data: ExperimentRunTracesResponseApi;
+  status: 200;
+};
+
+export type experimentRunTracesListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type experimentRunTracesListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type experimentRunTracesListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type experimentRunTracesListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type experimentRunTracesListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type experimentRunTracesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type experimentRunTracesListResponseSuccess =
+  experimentRunTracesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type experimentRunTracesListResponseError = (
+  | experimentRunTracesListResponse400
+  | experimentRunTracesListResponse403
+  | experimentRunTracesListResponse404
+  | experimentRunTracesListResponse409
+  | experimentRunTracesListResponse500
+  | experimentRunTracesListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type experimentRunTracesListResponse =
+  | experimentRunTracesListResponseSuccess
+  | experimentRunTracesListResponseError;
+
+export const getExperimentRunTracesListUrl = (
+  runId: string,
+  params?: ExperimentRunTracesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/experiment-runs/${runId}/traces/?${stringifiedParams}`
+    : `/model-hub/experiment-runs/${runId}/traces/`;
+};
+
+/**
+ * List the traces of one experiment run visible in the caller's organization and workspace, joined by run id: a page of the run's items that recorded a trace (plan order), each read from the span store in the caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-100 (default 50). A trace that names another run or none, or that the span store does not hold, is in not_joined with its reason, never in traces. A run in another organization or workspace is 404. Performs no writes.
+ */
+export const experimentRunTracesList = async (
+  runId: string,
+  params?: ExperimentRunTracesListParams,
+  options?: RequestInit,
+): Promise<experimentRunTracesListResponse> => {
+  return apiMutator<experimentRunTracesListResponse>(
+    getExperimentRunTracesListUrl(runId, params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -53222,6 +63415,82 @@ export const modelHubExperimentsV2Create = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(experimentCreateV2Api),
+    },
+  );
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponse200 = {
+  data: ExperimentCarryOverPreviewResponseApi;
+  status: 200;
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponseSuccess =
+  modelHubExperimentsV2CarryOverPreviewCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubExperimentsV2CarryOverPreviewCreateResponseError = (
+  | modelHubExperimentsV2CarryOverPreviewCreateResponse400
+  | modelHubExperimentsV2CarryOverPreviewCreateResponse403
+  | modelHubExperimentsV2CarryOverPreviewCreateResponse404
+  | modelHubExperimentsV2CarryOverPreviewCreateResponse409
+  | modelHubExperimentsV2CarryOverPreviewCreateResponse500
+  | modelHubExperimentsV2CarryOverPreviewCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponse =
+  | modelHubExperimentsV2CarryOverPreviewCreateResponseSuccess
+  | modelHubExperimentsV2CarryOverPreviewCreateResponseError;
+
+export const getModelHubExperimentsV2CarryOverPreviewCreateUrl = () => {
+  return `/model-hub/experiments/v2/carry-over-preview/`;
+};
+
+/**
+ * What carrying over from an earlier experiment would copy. Writes nothing.
+ */
+export const modelHubExperimentsV2CarryOverPreviewCreate = async (
+  experimentCarryOverPreviewApi: ExperimentCarryOverPreviewApi,
+  options?: RequestInit,
+): Promise<modelHubExperimentsV2CarryOverPreviewCreateResponse> => {
+  return apiMutator<modelHubExperimentsV2CarryOverPreviewCreateResponse>(
+    getModelHubExperimentsV2CarryOverPreviewCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(experimentCarryOverPreviewApi),
     },
   );
 };
@@ -55509,6 +65778,54 @@ export const modelHubExperimentsV2RerunCellsCreate = async (
   );
 };
 
+export type modelHubExperimentsV2ResumeCreateResponse202 = {
+  data: ExperimentRunControlResponseApi;
+  status: 202;
+};
+
+export type modelHubExperimentsV2ResumeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202>;
+};
+
+export type modelHubExperimentsV2ResumeCreateResponseSuccess =
+  modelHubExperimentsV2ResumeCreateResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubExperimentsV2ResumeCreateResponseError =
+  modelHubExperimentsV2ResumeCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubExperimentsV2ResumeCreateResponse =
+  | modelHubExperimentsV2ResumeCreateResponseSuccess
+  | modelHubExperimentsV2ResumeCreateResponseError;
+
+export const getModelHubExperimentsV2ResumeCreateUrl = (
+  experimentId: string,
+) => {
+  return `/model-hub/experiments/v2/${experimentId}/resume/`;
+};
+
+/**
+ * Enabled by default when EXPERIMENT_RUN_CONTROL_ENABLED is unset or blank. Set EXPERIMENT_RUN_CONTROL_ENABLED=false to disable. When disabled, returns 404 with code run_control_not_enabled.
+ */
+export const modelHubExperimentsV2ResumeCreate = async (
+  experimentId: string,
+  experimentRunSelectionApi: ExperimentRunSelectionApi,
+  options?: RequestInit,
+): Promise<modelHubExperimentsV2ResumeCreateResponse> => {
+  return apiMutator<modelHubExperimentsV2ResumeCreateResponse>(
+    getModelHubExperimentsV2ResumeCreateUrl(experimentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(experimentRunSelectionApi),
+    },
+  );
+};
+
 export type modelHubExperimentsV2RowsListResponse200 = {
   data: ExperimentTableRowsResponseApi;
   status: 200;
@@ -55731,6 +66048,356 @@ export const modelHubExperimentsV2RowsRead = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type modelHubExperimentsV2RunControlListResponse200 = {
+  data: ExperimentRunControlResponseApi;
+  status: 200;
+};
+
+export type modelHubExperimentsV2RunControlListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubExperimentsV2RunControlListResponseSuccess =
+  modelHubExperimentsV2RunControlListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubExperimentsV2RunControlListResponseError =
+  modelHubExperimentsV2RunControlListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubExperimentsV2RunControlListResponse =
+  | modelHubExperimentsV2RunControlListResponseSuccess
+  | modelHubExperimentsV2RunControlListResponseError;
+
+export const getModelHubExperimentsV2RunControlListUrl = (
+  experimentId: string,
+) => {
+  return `/model-hub/experiments/v2/${experimentId}/run-control/`;
+};
+
+/**
+ * Enabled by default when EXPERIMENT_RUN_CONTROL_ENABLED is unset or blank. Set EXPERIMENT_RUN_CONTROL_ENABLED=false to disable. When disabled, returns 404 with code run_control_not_enabled.
+ */
+export const modelHubExperimentsV2RunControlList = async (
+  experimentId: string,
+  options?: RequestInit,
+): Promise<modelHubExperimentsV2RunControlListResponse> => {
+  return apiMutator<modelHubExperimentsV2RunControlListResponse>(
+    getModelHubExperimentsV2RunControlListUrl(experimentId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type experimentIterateRunCreateResponse200 = {
+  data: IterateResponseApi;
+  status: 200;
+};
+
+export type experimentIterateRunCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type experimentIterateRunCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type experimentIterateRunCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type experimentIterateRunCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type experimentIterateRunCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type experimentIterateRunCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type experimentIterateRunCreateResponseSuccess =
+  experimentIterateRunCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type experimentIterateRunCreateResponseError = (
+  | experimentIterateRunCreateResponse400
+  | experimentIterateRunCreateResponse403
+  | experimentIterateRunCreateResponse404
+  | experimentIterateRunCreateResponse409
+  | experimentIterateRunCreateResponse500
+  | experimentIterateRunCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type experimentIterateRunCreateResponse =
+  | experimentIterateRunCreateResponseSuccess
+  | experimentIterateRunCreateResponseError;
+
+export const getExperimentIterateRunCreateUrl = (experimentId: string) => {
+  return `/model-hub/experiments/v2/${experimentId}/runs/`;
+};
+
+export const experimentIterateRunCreate = async (
+  experimentId: string,
+  iterateRequestApi: IterateRequestApi,
+  options?: RequestInit,
+): Promise<experimentIterateRunCreateResponse> => {
+  return apiMutator<experimentIterateRunCreateResponse>(
+    getExperimentIterateRunCreateUrl(experimentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(iterateRequestApi),
+    },
+  );
+};
+
+export type modelHubExperimentsV2RunsRecordCreateResponse200 = {
+  data: RecordRunResponseApi;
+  status: 200;
+};
+
+export type modelHubExperimentsV2RunsRecordCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubExperimentsV2RunsRecordCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubExperimentsV2RunsRecordCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubExperimentsV2RunsRecordCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubExperimentsV2RunsRecordCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubExperimentsV2RunsRecordCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubExperimentsV2RunsRecordCreateResponseSuccess =
+  modelHubExperimentsV2RunsRecordCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubExperimentsV2RunsRecordCreateResponseError = (
+  | modelHubExperimentsV2RunsRecordCreateResponse400
+  | modelHubExperimentsV2RunsRecordCreateResponse403
+  | modelHubExperimentsV2RunsRecordCreateResponse404
+  | modelHubExperimentsV2RunsRecordCreateResponse409
+  | modelHubExperimentsV2RunsRecordCreateResponse500
+  | modelHubExperimentsV2RunsRecordCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubExperimentsV2RunsRecordCreateResponse =
+  | modelHubExperimentsV2RunsRecordCreateResponseSuccess
+  | modelHubExperimentsV2RunsRecordCreateResponseError;
+
+export const getModelHubExperimentsV2RunsRecordCreateUrl = (
+  experimentId: string,
+  runId: string,
+) => {
+  return `/model-hub/experiments/v2/${experimentId}/runs/${runId}/record/`;
+};
+
+export const modelHubExperimentsV2RunsRecordCreate = async (
+  experimentId: string,
+  runId: string,
+  recordRunRequestApi: RecordRunRequestApi,
+  options?: RequestInit,
+): Promise<modelHubExperimentsV2RunsRecordCreateResponse> => {
+  return apiMutator<modelHubExperimentsV2RunsRecordCreateResponse>(
+    getModelHubExperimentsV2RunsRecordCreateUrl(experimentId, runId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(recordRunRequestApi),
+    },
+  );
+};
+
+export type experimentIterateSessionReadResponse200 = {
+  data: IterateSessionResponseApi;
+  status: 200;
+};
+
+export type experimentIterateSessionReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type experimentIterateSessionReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type experimentIterateSessionReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type experimentIterateSessionReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type experimentIterateSessionReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type experimentIterateSessionReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type experimentIterateSessionReadResponseSuccess =
+  experimentIterateSessionReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type experimentIterateSessionReadResponseError = (
+  | experimentIterateSessionReadResponse400
+  | experimentIterateSessionReadResponse403
+  | experimentIterateSessionReadResponse404
+  | experimentIterateSessionReadResponse409
+  | experimentIterateSessionReadResponse500
+  | experimentIterateSessionReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type experimentIterateSessionReadResponse =
+  | experimentIterateSessionReadResponseSuccess
+  | experimentIterateSessionReadResponseError;
+
+export const getExperimentIterateSessionReadUrl = (
+  experimentId: string,
+  runId: string,
+) => {
+  return `/model-hub/experiments/v2/${experimentId}/runs/${runId}/session/`;
+};
+
+export const experimentIterateSessionRead = async (
+  experimentId: string,
+  runId: string,
+  options?: RequestInit,
+): Promise<experimentIterateSessionReadResponse> => {
+  return apiMutator<experimentIterateSessionReadResponse>(
+    getExperimentIterateSessionReadUrl(experimentId, runId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type experimentIterateSessionSaveResponse200 = {
+  data: IterateSessionResponseApi;
+  status: 200;
+};
+
+export type experimentIterateSessionSaveResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type experimentIterateSessionSaveResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type experimentIterateSessionSaveResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type experimentIterateSessionSaveResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type experimentIterateSessionSaveResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type experimentIterateSessionSaveResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type experimentIterateSessionSaveResponseSuccess =
+  experimentIterateSessionSaveResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type experimentIterateSessionSaveResponseError = (
+  | experimentIterateSessionSaveResponse400
+  | experimentIterateSessionSaveResponse403
+  | experimentIterateSessionSaveResponse404
+  | experimentIterateSessionSaveResponse409
+  | experimentIterateSessionSaveResponse500
+  | experimentIterateSessionSaveResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type experimentIterateSessionSaveResponse =
+  | experimentIterateSessionSaveResponseSuccess
+  | experimentIterateSessionSaveResponseError;
+
+export const getExperimentIterateSessionSaveUrl = (
+  experimentId: string,
+  runId: string,
+) => {
+  return `/model-hub/experiments/v2/${experimentId}/runs/${runId}/session/`;
+};
+
+export const experimentIterateSessionSave = async (
+  experimentId: string,
+  runId: string,
+  iterateSessionRequestApi: IterateSessionRequestApi,
+  options?: RequestInit,
+): Promise<experimentIterateSessionSaveResponse> => {
+  return apiMutator<experimentIterateSessionSaveResponse>(
+    getExperimentIterateSessionSaveUrl(experimentId, runId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(iterateSessionRequestApi),
     },
   );
 };
@@ -62929,6 +73596,340 @@ export const modelHubPerformanceCreate = async (
   );
 };
 
+export type modelHubProjectsAutomationRulesListResponse200 = {
+  data: ModelHubProjectsAutomationRulesList200;
+  status: 200;
+};
+
+export type modelHubProjectsAutomationRulesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubProjectsAutomationRulesListResponseSuccess =
+  modelHubProjectsAutomationRulesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubProjectsAutomationRulesListResponseError =
+  modelHubProjectsAutomationRulesListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubProjectsAutomationRulesListResponse =
+  | modelHubProjectsAutomationRulesListResponseSuccess
+  | modelHubProjectsAutomationRulesListResponseError;
+
+export const getModelHubProjectsAutomationRulesListUrl = (
+  projectId: string,
+  params?: ModelHubProjectsAutomationRulesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/projects/${projectId}/automation-rules/?${stringifiedParams}`
+    : `/model-hub/projects/${projectId}/automation-rules/`;
+};
+
+export const modelHubProjectsAutomationRulesList = async (
+  projectId: string,
+  params?: ModelHubProjectsAutomationRulesListParams,
+  options?: RequestInit,
+): Promise<modelHubProjectsAutomationRulesListResponse> => {
+  return apiMutator<modelHubProjectsAutomationRulesListResponse>(
+    getModelHubProjectsAutomationRulesListUrl(projectId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubProjectsAutomationRulesCreateResponse201 = {
+  data: ProjectAutomationRuleApi;
+  status: 201;
+};
+
+export type modelHubProjectsAutomationRulesCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type modelHubProjectsAutomationRulesCreateResponseSuccess =
+  modelHubProjectsAutomationRulesCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubProjectsAutomationRulesCreateResponseError =
+  modelHubProjectsAutomationRulesCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubProjectsAutomationRulesCreateResponse =
+  | modelHubProjectsAutomationRulesCreateResponseSuccess
+  | modelHubProjectsAutomationRulesCreateResponseError;
+
+export const getModelHubProjectsAutomationRulesCreateUrl = (
+  projectId: string,
+) => {
+  return `/model-hub/projects/${projectId}/automation-rules/`;
+};
+
+export const modelHubProjectsAutomationRulesCreate = async (
+  projectId: string,
+  projectAutomationRuleApi: NonReadonly<ProjectAutomationRuleApi>,
+  options?: RequestInit,
+): Promise<modelHubProjectsAutomationRulesCreateResponse> => {
+  return apiMutator<modelHubProjectsAutomationRulesCreateResponse>(
+    getModelHubProjectsAutomationRulesCreateUrl(projectId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(projectAutomationRuleApi),
+    },
+  );
+};
+
+export type modelHubProjectsAutomationRulesReadResponse200 = {
+  data: ProjectAutomationRuleApi;
+  status: 200;
+};
+
+export type modelHubProjectsAutomationRulesReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubProjectsAutomationRulesReadResponseSuccess =
+  modelHubProjectsAutomationRulesReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubProjectsAutomationRulesReadResponseError =
+  modelHubProjectsAutomationRulesReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubProjectsAutomationRulesReadResponse =
+  | modelHubProjectsAutomationRulesReadResponseSuccess
+  | modelHubProjectsAutomationRulesReadResponseError;
+
+export const getModelHubProjectsAutomationRulesReadUrl = (
+  projectId: string,
+  id: string,
+) => {
+  return `/model-hub/projects/${projectId}/automation-rules/${id}/`;
+};
+
+export const modelHubProjectsAutomationRulesRead = async (
+  projectId: string,
+  id: string,
+  options?: RequestInit,
+): Promise<modelHubProjectsAutomationRulesReadResponse> => {
+  return apiMutator<modelHubProjectsAutomationRulesReadResponse>(
+    getModelHubProjectsAutomationRulesReadUrl(projectId, id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubProjectsAutomationRulesUpdateResponse200 = {
+  data: ProjectAutomationRuleApi;
+  status: 200;
+};
+
+export type modelHubProjectsAutomationRulesUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubProjectsAutomationRulesUpdateResponseSuccess =
+  modelHubProjectsAutomationRulesUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubProjectsAutomationRulesUpdateResponseError =
+  modelHubProjectsAutomationRulesUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubProjectsAutomationRulesUpdateResponse =
+  | modelHubProjectsAutomationRulesUpdateResponseSuccess
+  | modelHubProjectsAutomationRulesUpdateResponseError;
+
+export const getModelHubProjectsAutomationRulesUpdateUrl = (
+  projectId: string,
+  id: string,
+) => {
+  return `/model-hub/projects/${projectId}/automation-rules/${id}/`;
+};
+
+export const modelHubProjectsAutomationRulesUpdate = async (
+  projectId: string,
+  id: string,
+  projectAutomationRuleApi: NonReadonly<ProjectAutomationRuleApi>,
+  options?: RequestInit,
+): Promise<modelHubProjectsAutomationRulesUpdateResponse> => {
+  return apiMutator<modelHubProjectsAutomationRulesUpdateResponse>(
+    getModelHubProjectsAutomationRulesUpdateUrl(projectId, id),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(projectAutomationRuleApi),
+    },
+  );
+};
+
+export type modelHubProjectsAutomationRulesPartialUpdateResponse200 = {
+  data: ProjectAutomationRuleApi;
+  status: 200;
+};
+
+export type modelHubProjectsAutomationRulesPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubProjectsAutomationRulesPartialUpdateResponseSuccess =
+  modelHubProjectsAutomationRulesPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubProjectsAutomationRulesPartialUpdateResponseError =
+  modelHubProjectsAutomationRulesPartialUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubProjectsAutomationRulesPartialUpdateResponse =
+  | modelHubProjectsAutomationRulesPartialUpdateResponseSuccess
+  | modelHubProjectsAutomationRulesPartialUpdateResponseError;
+
+export const getModelHubProjectsAutomationRulesPartialUpdateUrl = (
+  projectId: string,
+  id: string,
+) => {
+  return `/model-hub/projects/${projectId}/automation-rules/${id}/`;
+};
+
+export const modelHubProjectsAutomationRulesPartialUpdate = async (
+  projectId: string,
+  id: string,
+  projectAutomationRuleApi: NonReadonly<ProjectAutomationRuleApi>,
+  options?: RequestInit,
+): Promise<modelHubProjectsAutomationRulesPartialUpdateResponse> => {
+  return apiMutator<modelHubProjectsAutomationRulesPartialUpdateResponse>(
+    getModelHubProjectsAutomationRulesPartialUpdateUrl(projectId, id),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(projectAutomationRuleApi),
+    },
+  );
+};
+
+export type modelHubProjectsAutomationRulesDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type modelHubProjectsAutomationRulesDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type modelHubProjectsAutomationRulesDeleteResponseSuccess =
+  modelHubProjectsAutomationRulesDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubProjectsAutomationRulesDeleteResponseError =
+  modelHubProjectsAutomationRulesDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubProjectsAutomationRulesDeleteResponse =
+  | modelHubProjectsAutomationRulesDeleteResponseSuccess
+  | modelHubProjectsAutomationRulesDeleteResponseError;
+
+export const getModelHubProjectsAutomationRulesDeleteUrl = (
+  projectId: string,
+  id: string,
+) => {
+  return `/model-hub/projects/${projectId}/automation-rules/${id}/`;
+};
+
+export const modelHubProjectsAutomationRulesDelete = async (
+  projectId: string,
+  id: string,
+  options?: RequestInit,
+): Promise<modelHubProjectsAutomationRulesDeleteResponse> => {
+  return apiMutator<modelHubProjectsAutomationRulesDeleteResponse>(
+    getModelHubProjectsAutomationRulesDeleteUrl(projectId, id),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type modelHubProjectsAutomationRulesEvaluateResponse201 = {
+  data: ProjectAutomationRuleApi;
+  status: 201;
+};
+
+export type modelHubProjectsAutomationRulesEvaluateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type modelHubProjectsAutomationRulesEvaluateResponseSuccess =
+  modelHubProjectsAutomationRulesEvaluateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubProjectsAutomationRulesEvaluateResponseError =
+  modelHubProjectsAutomationRulesEvaluateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubProjectsAutomationRulesEvaluateResponse =
+  | modelHubProjectsAutomationRulesEvaluateResponseSuccess
+  | modelHubProjectsAutomationRulesEvaluateResponseError;
+
+export const getModelHubProjectsAutomationRulesEvaluateUrl = (
+  projectId: string,
+  id: string,
+) => {
+  return `/model-hub/projects/${projectId}/automation-rules/${id}/evaluate/`;
+};
+
+export const modelHubProjectsAutomationRulesEvaluate = async (
+  projectId: string,
+  id: string,
+  projectAutomationRuleApi: NonReadonly<ProjectAutomationRuleApi>,
+  options?: RequestInit,
+): Promise<modelHubProjectsAutomationRulesEvaluateResponse> => {
+  return apiMutator<modelHubProjectsAutomationRulesEvaluateResponse>(
+    getModelHubProjectsAutomationRulesEvaluateUrl(projectId, id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(projectAutomationRuleApi),
+    },
+  );
+};
+
 export type modelHubPromptBaseTemplatesListResponse200 = {
   data: ModelHubPromptBaseTemplatesList200;
   status: 200;
@@ -66923,6 +77924,146 @@ export const modelHubPromptSpanMetricsList = async (
   );
 };
 
+export type modelHubR3SavedViewsListResponse200 = {
+  data: DatasetViewListResponseApi;
+  status: 200;
+};
+
+export type modelHubR3SavedViewsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubR3SavedViewsListResponseSuccess =
+  modelHubR3SavedViewsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubR3SavedViewsListResponseError =
+  modelHubR3SavedViewsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubR3SavedViewsListResponse =
+  | modelHubR3SavedViewsListResponseSuccess
+  | modelHubR3SavedViewsListResponseError;
+
+export const getModelHubR3SavedViewsListUrl = (
+  params: ModelHubR3SavedViewsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/r3/saved-views/?${stringifiedParams}`
+    : `/model-hub/r3/saved-views/`;
+};
+
+export const modelHubR3SavedViewsList = async (
+  params: ModelHubR3SavedViewsListParams,
+  options?: RequestInit,
+): Promise<modelHubR3SavedViewsListResponse> => {
+  return apiMutator<modelHubR3SavedViewsListResponse>(
+    getModelHubR3SavedViewsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubR3SavedViewsCreateResponse200 = {
+  data: DatasetViewResponseApi;
+  status: 200;
+};
+
+export type modelHubR3SavedViewsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubR3SavedViewsCreateResponseSuccess =
+  modelHubR3SavedViewsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubR3SavedViewsCreateResponseError =
+  modelHubR3SavedViewsCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubR3SavedViewsCreateResponse =
+  | modelHubR3SavedViewsCreateResponseSuccess
+  | modelHubR3SavedViewsCreateResponseError;
+
+export const getModelHubR3SavedViewsCreateUrl = () => {
+  return `/model-hub/r3/saved-views/`;
+};
+
+export const modelHubR3SavedViewsCreate = async (
+  datasetViewWriteApi: DatasetViewWriteApi,
+  options?: RequestInit,
+): Promise<modelHubR3SavedViewsCreateResponse> => {
+  return apiMutator<modelHubR3SavedViewsCreateResponse>(
+    getModelHubR3SavedViewsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetViewWriteApi),
+    },
+  );
+};
+
+export type modelHubR3SavedViewsDeleteResponse200 = {
+  data: DatasetViewDeletedResponseApi;
+  status: 200;
+};
+
+export type modelHubR3SavedViewsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubR3SavedViewsDeleteResponseSuccess =
+  modelHubR3SavedViewsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubR3SavedViewsDeleteResponseError =
+  modelHubR3SavedViewsDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubR3SavedViewsDeleteResponse =
+  | modelHubR3SavedViewsDeleteResponseSuccess
+  | modelHubR3SavedViewsDeleteResponseError;
+
+export const getModelHubR3SavedViewsDeleteUrl = (viewId: string) => {
+  return `/model-hub/r3/saved-views/${viewId}/`;
+};
+
+export const modelHubR3SavedViewsDelete = async (
+  viewId: string,
+  options?: RequestInit,
+): Promise<modelHubR3SavedViewsDeleteResponse> => {
+  return apiMutator<modelHubR3SavedViewsDeleteResponse>(
+    getModelHubR3SavedViewsDeleteUrl(viewId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
 export type runnersMachinesListResponse200 = {
   data: RunnerMachinesResponseApi;
   status: 200;
@@ -67008,6 +78149,247 @@ export const runnersMachinesList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type datasetVoiceSummaryReadResponse200 = {
+  data: DatasetVoiceSummaryResponseApi;
+  status: 200;
+};
+
+export type datasetVoiceSummaryReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetVoiceSummaryReadResponse401 = {
+  data: ModelHubErrorResponseApi;
+  status: 401;
+};
+
+export type datasetVoiceSummaryReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetVoiceSummaryReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetVoiceSummaryReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetVoiceSummaryReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetVoiceSummaryReadResponse503 = {
+  data: ModelHubErrorResponseApi;
+  status: 503;
+};
+
+export type datasetVoiceSummaryReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 500 | 503
+  >;
+};
+
+export type datasetVoiceSummaryReadResponseSuccess =
+  datasetVoiceSummaryReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetVoiceSummaryReadResponseError = (
+  | datasetVoiceSummaryReadResponse400
+  | datasetVoiceSummaryReadResponse401
+  | datasetVoiceSummaryReadResponse403
+  | datasetVoiceSummaryReadResponse404
+  | datasetVoiceSummaryReadResponse409
+  | datasetVoiceSummaryReadResponse500
+  | datasetVoiceSummaryReadResponse503
+  | datasetVoiceSummaryReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetVoiceSummaryReadResponse =
+  | datasetVoiceSummaryReadResponseSuccess
+  | datasetVoiceSummaryReadResponseError;
+
+export const getDatasetVoiceSummaryReadUrl = (
+  datasetId: string,
+  params?: DatasetVoiceSummaryReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/r4/datasets/${datasetId}/voice-summary/?${stringifiedParams}`
+    : `/model-hub/r4/datasets/${datasetId}/voice-summary/`;
+};
+
+/**
+ * Stored call facts and voice metrics. Read-only.
+ */
+export const datasetVoiceSummaryRead = async (
+  datasetId: string,
+  params?: DatasetVoiceSummaryReadParams,
+  options?: RequestInit,
+): Promise<datasetVoiceSummaryReadResponse> => {
+  return apiMutator<datasetVoiceSummaryReadResponse>(
+    getDatasetVoiceSummaryReadUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubR4EndpointsTestCreateResponse200 = {
+  data: HttpEndpointTestResponseApi;
+  status: 200;
+};
+
+export type modelHubR4EndpointsTestCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubR4EndpointsTestCreateResponseSuccess =
+  modelHubR4EndpointsTestCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubR4EndpointsTestCreateResponseError =
+  modelHubR4EndpointsTestCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubR4EndpointsTestCreateResponse =
+  | modelHubR4EndpointsTestCreateResponseSuccess
+  | modelHubR4EndpointsTestCreateResponseError;
+
+export const getModelHubR4EndpointsTestCreateUrl = () => {
+  return `/model-hub/r4/endpoints/test/`;
+};
+
+export const modelHubR4EndpointsTestCreate = async (
+  httpEndpointTestRequestApi: HttpEndpointTestRequestApi,
+  options?: RequestInit,
+): Promise<modelHubR4EndpointsTestCreateResponse> => {
+  return apiMutator<modelHubR4EndpointsTestCreateResponse>(
+    getModelHubR4EndpointsTestCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(httpEndpointTestRequestApi),
+    },
+  );
+};
+
+export type modelHubR4McpCallCreateResponse200 = {
+  data: McpToolCallResponseApi;
+  status: 200;
+};
+
+export type modelHubR4McpCallCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubR4McpCallCreateResponseSuccess =
+  modelHubR4McpCallCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubR4McpCallCreateResponseError =
+  modelHubR4McpCallCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubR4McpCallCreateResponse =
+  | modelHubR4McpCallCreateResponseSuccess
+  | modelHubR4McpCallCreateResponseError;
+
+export const getModelHubR4McpCallCreateUrl = () => {
+  return `/model-hub/r4/mcp/call/`;
+};
+
+/**
+ * POST ``/model-hub/r4/mcp/call/`` — execute one test ``tools/call`` against a Streamable HTTP MCP server.
+ */
+export const modelHubR4McpCallCreate = async (
+  mcpToolCallRequestApi: McpToolCallRequestApi,
+  options?: RequestInit,
+): Promise<modelHubR4McpCallCreateResponse> => {
+  return apiMutator<modelHubR4McpCallCreateResponse>(
+    getModelHubR4McpCallCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(mcpToolCallRequestApi),
+    },
+  );
+};
+
+export type modelHubR4McpListToolsCreateResponse200 = {
+  data: McpToolListResponseApi;
+  status: 200;
+};
+
+export type modelHubR4McpListToolsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubR4McpListToolsCreateResponseSuccess =
+  modelHubR4McpListToolsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubR4McpListToolsCreateResponseError =
+  modelHubR4McpListToolsCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubR4McpListToolsCreateResponse =
+  | modelHubR4McpListToolsCreateResponseSuccess
+  | modelHubR4McpListToolsCreateResponseError;
+
+export const getModelHubR4McpListToolsCreateUrl = () => {
+  return `/model-hub/r4/mcp/list-tools/`;
+};
+
+/**
+ * POST ``/model-hub/r4/mcp/list-tools/`` — discover tools from a Streamable HTTP MCP server.
+ */
+export const modelHubR4McpListToolsCreate = async (
+  mcpServerSpecApi: McpServerSpecApi,
+  options?: RequestInit,
+): Promise<modelHubR4McpListToolsCreateResponse> => {
+  return apiMutator<modelHubR4McpListToolsCreateResponse>(
+    getModelHubR4McpListToolsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(mcpServerSpecApi),
     },
   );
 };
@@ -67170,6 +78552,96 @@ export const runnersControl = async (
     method: "POST",
     headers: { "Content-Type": "application/json", ...options?.headers },
     body: JSON.stringify(runnerControlRequestApi),
+  });
+};
+
+export type runPathsReadResponse200 = {
+  data: RunPathsResponseApi;
+  status: 200;
+};
+
+export type runPathsReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type runPathsReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type runPathsReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type runPathsReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type runPathsReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type runPathsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type runPathsReadResponseSuccess = runPathsReadResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type runPathsReadResponseError = (
+  | runPathsReadResponse400
+  | runPathsReadResponse403
+  | runPathsReadResponse404
+  | runPathsReadResponse409
+  | runPathsReadResponse500
+  | runPathsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type runPathsReadResponse =
+  | runPathsReadResponseSuccess
+  | runPathsReadResponseError;
+
+export const getRunPathsReadUrl = (
+  runId: string,
+  params?: RunPathsReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/r4/runs/${runId}/paths/?${stringifiedParams}`
+    : `/model-hub/r4/runs/${runId}/paths/`;
+};
+
+/**
+ * Aggregate persisted run paths, repeated steps, failure shares, examples and graph metrics. Reads only traces joined to the run in authorized projects. Optional compare returns a second visible run on the same dataset. Unknown/unscored tries are excluded; incomplete trace reads return 503, never partial path distributions. No writes.
+ */
+export const runPathsRead = async (
+  runId: string,
+  params?: RunPathsReadParams,
+  options?: RequestInit,
+): Promise<runPathsReadResponse> => {
+  return apiMutator<runPathsReadResponse>(getRunPathsReadUrl(runId, params), {
+    ...options,
+    method: "GET",
   });
 };
 
@@ -67520,6 +78992,230 @@ export const resultsMatch = async (
     ...options,
     method: "GET",
   });
+};
+
+export type modelHubReviewLinksReadResponse200 = {
+  data: PublicReviewPageResponseApi;
+  status: 200;
+};
+
+export type modelHubReviewLinksReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubReviewLinksReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubReviewLinksReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubReviewLinksReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubReviewLinksReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubReviewLinksReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubReviewLinksReadResponseSuccess =
+  modelHubReviewLinksReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubReviewLinksReadResponseError = (
+  | modelHubReviewLinksReadResponse400
+  | modelHubReviewLinksReadResponse403
+  | modelHubReviewLinksReadResponse404
+  | modelHubReviewLinksReadResponse409
+  | modelHubReviewLinksReadResponse500
+  | modelHubReviewLinksReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubReviewLinksReadResponse =
+  | modelHubReviewLinksReadResponseSuccess
+  | modelHubReviewLinksReadResponseError;
+
+export const getModelHubReviewLinksReadUrl = (token: string) => {
+  return `/model-hub/review-links/${token}/`;
+};
+
+export const modelHubReviewLinksRead = async (
+  token: string,
+  options?: RequestInit,
+): Promise<modelHubReviewLinksReadResponse> => {
+  return apiMutator<modelHubReviewLinksReadResponse>(
+    getModelHubReviewLinksReadUrl(token),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubReviewLinksItemsReadResponse200 = {
+  data: PublicReviewItemResponseApi;
+  status: 200;
+};
+
+export type modelHubReviewLinksItemsReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubReviewLinksItemsReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubReviewLinksItemsReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubReviewLinksItemsReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubReviewLinksItemsReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubReviewLinksItemsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubReviewLinksItemsReadResponseSuccess =
+  modelHubReviewLinksItemsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubReviewLinksItemsReadResponseError = (
+  | modelHubReviewLinksItemsReadResponse400
+  | modelHubReviewLinksItemsReadResponse403
+  | modelHubReviewLinksItemsReadResponse404
+  | modelHubReviewLinksItemsReadResponse409
+  | modelHubReviewLinksItemsReadResponse500
+  | modelHubReviewLinksItemsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubReviewLinksItemsReadResponse =
+  | modelHubReviewLinksItemsReadResponseSuccess
+  | modelHubReviewLinksItemsReadResponseError;
+
+export const getModelHubReviewLinksItemsReadUrl = (
+  token: string,
+  itemId: string,
+) => {
+  return `/model-hub/review-links/${token}/items/${itemId}/`;
+};
+
+export const modelHubReviewLinksItemsRead = async (
+  token: string,
+  itemId: string,
+  options?: RequestInit,
+): Promise<modelHubReviewLinksItemsReadResponse> => {
+  return apiMutator<modelHubReviewLinksItemsReadResponse>(
+    getModelHubReviewLinksItemsReadUrl(token, itemId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubReviewLinksItemsCreateResponse200 = {
+  data: PublicReviewSavedResponseApi;
+  status: 200;
+};
+
+export type modelHubReviewLinksItemsCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubReviewLinksItemsCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubReviewLinksItemsCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubReviewLinksItemsCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubReviewLinksItemsCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubReviewLinksItemsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubReviewLinksItemsCreateResponseSuccess =
+  modelHubReviewLinksItemsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubReviewLinksItemsCreateResponseError = (
+  | modelHubReviewLinksItemsCreateResponse400
+  | modelHubReviewLinksItemsCreateResponse403
+  | modelHubReviewLinksItemsCreateResponse404
+  | modelHubReviewLinksItemsCreateResponse409
+  | modelHubReviewLinksItemsCreateResponse500
+  | modelHubReviewLinksItemsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubReviewLinksItemsCreateResponse =
+  | modelHubReviewLinksItemsCreateResponseSuccess
+  | modelHubReviewLinksItemsCreateResponseError;
+
+export const getModelHubReviewLinksItemsCreateUrl = (
+  token: string,
+  itemId: string,
+) => {
+  return `/model-hub/review-links/${token}/items/${itemId}/`;
+};
+
+export const modelHubReviewLinksItemsCreate = async (
+  token: string,
+  itemId: string,
+  reviewSubmitApi: ReviewSubmitApi,
+  options?: RequestInit,
+): Promise<modelHubReviewLinksItemsCreateResponse> => {
+  return apiMutator<modelHubReviewLinksItemsCreateResponse>(
+    getModelHubReviewLinksItemsCreateUrl(token, itemId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(reviewSubmitApi),
+    },
+  );
 };
 
 export type modelHubRunPromptForRowsCreateResponse200 = {
@@ -83696,6 +95392,474 @@ export const modelHubSkillsVersionSafetyUpdate = async (
   );
 };
 
+export type modelHubSkillsWebhooksListResponse200 = {
+  data: SkillsWebhookEndpointPageResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsWebhooksListResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsWebhooksListResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsWebhooksListResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsWebhooksListResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsWebhooksListResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsWebhooksListResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsWebhooksListResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsWebhooksListResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsWebhooksListResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsWebhooksListResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsWebhooksListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsWebhooksListResponseSuccess =
+  modelHubSkillsWebhooksListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsWebhooksListResponseError = (
+  | modelHubSkillsWebhooksListResponse400
+  | modelHubSkillsWebhooksListResponse401
+  | modelHubSkillsWebhooksListResponse403
+  | modelHubSkillsWebhooksListResponse404
+  | modelHubSkillsWebhooksListResponse409
+  | modelHubSkillsWebhooksListResponse410
+  | modelHubSkillsWebhooksListResponse413
+  | modelHubSkillsWebhooksListResponse422
+  | modelHubSkillsWebhooksListResponse428
+  | modelHubSkillsWebhooksListResponse503
+  | modelHubSkillsWebhooksListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsWebhooksListResponse =
+  | modelHubSkillsWebhooksListResponseSuccess
+  | modelHubSkillsWebhooksListResponseError;
+
+export const getModelHubSkillsWebhooksListUrl = (
+  params?: ModelHubSkillsWebhooksListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/skills/webhooks/?${stringifiedParams}`
+    : `/model-hub/skills/webhooks/`;
+};
+
+export const modelHubSkillsWebhooksList = async (
+  params?: ModelHubSkillsWebhooksListParams,
+  options?: RequestInit,
+): Promise<modelHubSkillsWebhooksListResponse> => {
+  return apiMutator<modelHubSkillsWebhooksListResponse>(
+    getModelHubSkillsWebhooksListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubSkillsWebhooksCreateResponse200 = {
+  data: SkillsWebhookEndpointCreatedResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsWebhooksCreateResponse201 = {
+  data: SkillsWebhookEndpointCreatedResponseApi;
+  status: 201;
+};
+
+export type modelHubSkillsWebhooksCreateResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsWebhooksCreateResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsWebhooksCreateResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsWebhooksCreateResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsWebhooksCreateResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsWebhooksCreateResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsWebhooksCreateResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsWebhooksCreateResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsWebhooksCreateResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsWebhooksCreateResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsWebhooksCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsWebhooksCreateResponseSuccess = (
+  | modelHubSkillsWebhooksCreateResponse200
+  | modelHubSkillsWebhooksCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type modelHubSkillsWebhooksCreateResponseError = (
+  | modelHubSkillsWebhooksCreateResponse400
+  | modelHubSkillsWebhooksCreateResponse401
+  | modelHubSkillsWebhooksCreateResponse403
+  | modelHubSkillsWebhooksCreateResponse404
+  | modelHubSkillsWebhooksCreateResponse409
+  | modelHubSkillsWebhooksCreateResponse410
+  | modelHubSkillsWebhooksCreateResponse413
+  | modelHubSkillsWebhooksCreateResponse422
+  | modelHubSkillsWebhooksCreateResponse428
+  | modelHubSkillsWebhooksCreateResponse503
+  | modelHubSkillsWebhooksCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsWebhooksCreateResponse =
+  | modelHubSkillsWebhooksCreateResponseSuccess
+  | modelHubSkillsWebhooksCreateResponseError;
+
+export const getModelHubSkillsWebhooksCreateUrl = () => {
+  return `/model-hub/skills/webhooks/`;
+};
+
+export const modelHubSkillsWebhooksCreate = async (
+  skillsWebhookWebhookEndpointInputApi: SkillsWebhookWebhookEndpointInputApi,
+  options?: RequestInit,
+): Promise<modelHubSkillsWebhooksCreateResponse> => {
+  return apiMutator<modelHubSkillsWebhooksCreateResponse>(
+    getModelHubSkillsWebhooksCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(skillsWebhookWebhookEndpointInputApi),
+    },
+  );
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse200 = {
+  data: SkillsWebhookEndpointOutResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponseSuccess =
+  modelHubSkillsWebhooksPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsWebhooksPartialUpdateResponseError = (
+  | modelHubSkillsWebhooksPartialUpdateResponse400
+  | modelHubSkillsWebhooksPartialUpdateResponse401
+  | modelHubSkillsWebhooksPartialUpdateResponse403
+  | modelHubSkillsWebhooksPartialUpdateResponse404
+  | modelHubSkillsWebhooksPartialUpdateResponse409
+  | modelHubSkillsWebhooksPartialUpdateResponse410
+  | modelHubSkillsWebhooksPartialUpdateResponse413
+  | modelHubSkillsWebhooksPartialUpdateResponse422
+  | modelHubSkillsWebhooksPartialUpdateResponse428
+  | modelHubSkillsWebhooksPartialUpdateResponse503
+  | modelHubSkillsWebhooksPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse =
+  | modelHubSkillsWebhooksPartialUpdateResponseSuccess
+  | modelHubSkillsWebhooksPartialUpdateResponseError;
+
+export const getModelHubSkillsWebhooksPartialUpdateUrl = (
+  endpointId: string,
+) => {
+  return `/model-hub/skills/webhooks/${endpointId}/`;
+};
+
+export const modelHubSkillsWebhooksPartialUpdate = async (
+  endpointId: string,
+  skillsWebhookWebhookEndpointUpdateApi: SkillsWebhookWebhookEndpointUpdateApi,
+  options?: RequestInit,
+): Promise<modelHubSkillsWebhooksPartialUpdateResponse> => {
+  return apiMutator<modelHubSkillsWebhooksPartialUpdateResponse>(
+    getModelHubSkillsWebhooksPartialUpdateUrl(endpointId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(skillsWebhookWebhookEndpointUpdateApi),
+    },
+  );
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse200 = {
+  data: SkillsWebhookDeliveryPageResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponseSuccess =
+  modelHubSkillsWebhooksDeliveriesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsWebhooksDeliveriesListResponseError = (
+  | modelHubSkillsWebhooksDeliveriesListResponse400
+  | modelHubSkillsWebhooksDeliveriesListResponse401
+  | modelHubSkillsWebhooksDeliveriesListResponse403
+  | modelHubSkillsWebhooksDeliveriesListResponse404
+  | modelHubSkillsWebhooksDeliveriesListResponse409
+  | modelHubSkillsWebhooksDeliveriesListResponse410
+  | modelHubSkillsWebhooksDeliveriesListResponse413
+  | modelHubSkillsWebhooksDeliveriesListResponse422
+  | modelHubSkillsWebhooksDeliveriesListResponse428
+  | modelHubSkillsWebhooksDeliveriesListResponse503
+  | modelHubSkillsWebhooksDeliveriesListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse =
+  | modelHubSkillsWebhooksDeliveriesListResponseSuccess
+  | modelHubSkillsWebhooksDeliveriesListResponseError;
+
+export const getModelHubSkillsWebhooksDeliveriesListUrl = (
+  endpointId: string,
+  params?: ModelHubSkillsWebhooksDeliveriesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/skills/webhooks/${endpointId}/deliveries/?${stringifiedParams}`
+    : `/model-hub/skills/webhooks/${endpointId}/deliveries/`;
+};
+
+export const modelHubSkillsWebhooksDeliveriesList = async (
+  endpointId: string,
+  params?: ModelHubSkillsWebhooksDeliveriesListParams,
+  options?: RequestInit,
+): Promise<modelHubSkillsWebhooksDeliveriesListResponse> => {
+  return apiMutator<modelHubSkillsWebhooksDeliveriesListResponse>(
+    getModelHubSkillsWebhooksDeliveriesListUrl(endpointId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubSkillsVersionsInspectionListResponse200 = {
   data: SkillsVersionInspectionResponseApi;
   status: 200;
@@ -91155,6 +103319,440 @@ export const modelHubUploadFileCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(uploadFileApi),
+    },
+  );
+};
+
+export type versionEvaluationsCreateResponse202 = {
+  data: VersionEvaluationCreatedApi;
+  status: 202;
+};
+
+export type versionEvaluationsCreateResponse400 = {
+  data: VersionEvaluationErrorApi;
+  status: 400;
+};
+
+export type versionEvaluationsCreateResponse403 = {
+  data: VersionEvaluationErrorApi;
+  status: 403;
+};
+
+export type versionEvaluationsCreateResponse404 = {
+  data: VersionEvaluationErrorApi;
+  status: 404;
+};
+
+export type versionEvaluationsCreateResponse409 = {
+  data: VersionEvaluationErrorApi;
+  status: 409;
+};
+
+export type versionEvaluationsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 403 | 404 | 409>;
+};
+
+export type versionEvaluationsCreateResponseSuccess =
+  versionEvaluationsCreateResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type versionEvaluationsCreateResponseError = (
+  | versionEvaluationsCreateResponse400
+  | versionEvaluationsCreateResponse403
+  | versionEvaluationsCreateResponse404
+  | versionEvaluationsCreateResponse409
+  | versionEvaluationsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type versionEvaluationsCreateResponse =
+  | versionEvaluationsCreateResponseSuccess
+  | versionEvaluationsCreateResponseError;
+
+export const getVersionEvaluationsCreateUrl = () => {
+  return `/model-hub/version-evaluations/`;
+};
+
+/**
+ * Queue an evaluation of an external agent version on an immutable dataset version. Idempotent per (organization, evaluationId): the same body returns the same evaluation, a different body gives 409. Needs an API key that explicitly holds the evaluations:run scope. Answers carry ids, statuses, counts, verdicts, scores and digests only.
+ */
+export const versionEvaluationsCreate = async (
+  versionEvaluationCreateApi: VersionEvaluationCreateApi,
+  options?: RequestInit,
+): Promise<versionEvaluationsCreateResponse> => {
+  return apiMutator<versionEvaluationsCreateResponse>(
+    getVersionEvaluationsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(versionEvaluationCreateApi),
+    },
+  );
+};
+
+export type versionEvaluationsEndpointOriginGetResponse200 = {
+  data: VersionEvaluationEndpointOriginApi;
+  status: 200;
+};
+
+export type versionEvaluationsEndpointOriginGetResponse400 = {
+  data: VersionEvaluationErrorApi;
+  status: 400;
+};
+
+export type versionEvaluationsEndpointOriginGetResponse403 = {
+  data: VersionEvaluationErrorApi;
+  status: 403;
+};
+
+export type versionEvaluationsEndpointOriginGetResponse404 = {
+  data: VersionEvaluationErrorApi;
+  status: 404;
+};
+
+export type versionEvaluationsEndpointOriginGetResponse409 = {
+  data: VersionEvaluationErrorApi;
+  status: 409;
+};
+
+export type versionEvaluationsEndpointOriginGetResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type versionEvaluationsEndpointOriginGetResponseSuccess =
+  versionEvaluationsEndpointOriginGetResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type versionEvaluationsEndpointOriginGetResponseError = (
+  | versionEvaluationsEndpointOriginGetResponse400
+  | versionEvaluationsEndpointOriginGetResponse403
+  | versionEvaluationsEndpointOriginGetResponse404
+  | versionEvaluationsEndpointOriginGetResponse409
+  | versionEvaluationsEndpointOriginGetResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type versionEvaluationsEndpointOriginGetResponse =
+  | versionEvaluationsEndpointOriginGetResponseSuccess
+  | versionEvaluationsEndpointOriginGetResponseError;
+
+export const getVersionEvaluationsEndpointOriginGetUrl = () => {
+  return `/model-hub/version-evaluations/endpoint-origin/`;
+};
+
+/**
+ * The organization's registered agent-invoke origin (owner or admin).
+ */
+export const versionEvaluationsEndpointOriginGet = async (
+  options?: RequestInit,
+): Promise<versionEvaluationsEndpointOriginGetResponse> => {
+  return apiMutator<versionEvaluationsEndpointOriginGetResponse>(
+    getVersionEvaluationsEndpointOriginGetUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type versionEvaluationsEndpointOriginPutResponse200 = {
+  data: VersionEvaluationEndpointOriginApi;
+  status: 200;
+};
+
+export type versionEvaluationsEndpointOriginPutResponse400 = {
+  data: VersionEvaluationErrorApi;
+  status: 400;
+};
+
+export type versionEvaluationsEndpointOriginPutResponse403 = {
+  data: VersionEvaluationErrorApi;
+  status: 403;
+};
+
+export type versionEvaluationsEndpointOriginPutResponse404 = {
+  data: VersionEvaluationErrorApi;
+  status: 404;
+};
+
+export type versionEvaluationsEndpointOriginPutResponse409 = {
+  data: VersionEvaluationErrorApi;
+  status: 409;
+};
+
+export type versionEvaluationsEndpointOriginPutResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type versionEvaluationsEndpointOriginPutResponseSuccess =
+  versionEvaluationsEndpointOriginPutResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type versionEvaluationsEndpointOriginPutResponseError = (
+  | versionEvaluationsEndpointOriginPutResponse400
+  | versionEvaluationsEndpointOriginPutResponse403
+  | versionEvaluationsEndpointOriginPutResponse404
+  | versionEvaluationsEndpointOriginPutResponse409
+  | versionEvaluationsEndpointOriginPutResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type versionEvaluationsEndpointOriginPutResponse =
+  | versionEvaluationsEndpointOriginPutResponseSuccess
+  | versionEvaluationsEndpointOriginPutResponseError;
+
+export const getVersionEvaluationsEndpointOriginPutUrl = () => {
+  return `/model-hub/version-evaluations/endpoint-origin/`;
+};
+
+/**
+ * Register the organization's one agent-invoke base origin (https scheme, host and port). Owner or admin only. Private, loopback and link-local origins are refused.
+ */
+export const versionEvaluationsEndpointOriginPut = async (
+  versionEvaluationEndpointOriginApi: VersionEvaluationEndpointOriginApi,
+  options?: RequestInit,
+): Promise<versionEvaluationsEndpointOriginPutResponse> => {
+  return apiMutator<versionEvaluationsEndpointOriginPutResponse>(
+    getVersionEvaluationsEndpointOriginPutUrl(),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(versionEvaluationEndpointOriginApi),
+    },
+  );
+};
+
+export type versionEvaluationsGetResponse200 = {
+  data: VersionEvaluationApi;
+  status: 200;
+};
+
+export type versionEvaluationsGetResponse400 = {
+  data: VersionEvaluationErrorApi;
+  status: 400;
+};
+
+export type versionEvaluationsGetResponse403 = {
+  data: VersionEvaluationErrorApi;
+  status: 403;
+};
+
+export type versionEvaluationsGetResponse404 = {
+  data: VersionEvaluationErrorApi;
+  status: 404;
+};
+
+export type versionEvaluationsGetResponse409 = {
+  data: VersionEvaluationErrorApi;
+  status: 409;
+};
+
+export type versionEvaluationsGetResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type versionEvaluationsGetResponseSuccess =
+  versionEvaluationsGetResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type versionEvaluationsGetResponseError = (
+  | versionEvaluationsGetResponse400
+  | versionEvaluationsGetResponse403
+  | versionEvaluationsGetResponse404
+  | versionEvaluationsGetResponse409
+  | versionEvaluationsGetResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type versionEvaluationsGetResponse =
+  | versionEvaluationsGetResponseSuccess
+  | versionEvaluationsGetResponseError;
+
+export const getVersionEvaluationsGetUrl = (evaluationId: string) => {
+  return `/model-hub/version-evaluations/${evaluationId}/`;
+};
+
+/**
+ * Read an evaluation: status, exact request echo and counts.
+ */
+export const versionEvaluationsGet = async (
+  evaluationId: string,
+  options?: RequestInit,
+): Promise<versionEvaluationsGetResponse> => {
+  return apiMutator<versionEvaluationsGetResponse>(
+    getVersionEvaluationsGetUrl(evaluationId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type versionEvaluationsCancelResponse200 = {
+  data: VersionEvaluationApi;
+  status: 200;
+};
+
+export type versionEvaluationsCancelResponse400 = {
+  data: VersionEvaluationErrorApi;
+  status: 400;
+};
+
+export type versionEvaluationsCancelResponse403 = {
+  data: VersionEvaluationErrorApi;
+  status: 403;
+};
+
+export type versionEvaluationsCancelResponse404 = {
+  data: VersionEvaluationErrorApi;
+  status: 404;
+};
+
+export type versionEvaluationsCancelResponse409 = {
+  data: VersionEvaluationErrorApi;
+  status: 409;
+};
+
+export type versionEvaluationsCancelResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type versionEvaluationsCancelResponseSuccess =
+  versionEvaluationsCancelResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type versionEvaluationsCancelResponseError = (
+  | versionEvaluationsCancelResponse400
+  | versionEvaluationsCancelResponse403
+  | versionEvaluationsCancelResponse404
+  | versionEvaluationsCancelResponse409
+  | versionEvaluationsCancelResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type versionEvaluationsCancelResponse =
+  | versionEvaluationsCancelResponseSuccess
+  | versionEvaluationsCancelResponseError;
+
+export const getVersionEvaluationsCancelUrl = (evaluationId: string) => {
+  return `/model-hub/version-evaluations/${evaluationId}/cancel/`;
+};
+
+/**
+ * Stop the run, delete the run credential and finish every unfinished case as error.
+ */
+export const versionEvaluationsCancel = async (
+  evaluationId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<versionEvaluationsCancelResponse> => {
+  return apiMutator<versionEvaluationsCancelResponse>(
+    getVersionEvaluationsCancelUrl(evaluationId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
+export type versionEvaluationsVerdictsResponse200 = {
+  data: VersionEvaluationVerdictPageApi;
+  status: 200;
+};
+
+export type versionEvaluationsVerdictsResponse400 = {
+  data: VersionEvaluationErrorApi;
+  status: 400;
+};
+
+export type versionEvaluationsVerdictsResponse403 = {
+  data: VersionEvaluationErrorApi;
+  status: 403;
+};
+
+export type versionEvaluationsVerdictsResponse404 = {
+  data: VersionEvaluationErrorApi;
+  status: 404;
+};
+
+export type versionEvaluationsVerdictsResponse409 = {
+  data: VersionEvaluationErrorApi;
+  status: 409;
+};
+
+export type versionEvaluationsVerdictsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type versionEvaluationsVerdictsResponseSuccess =
+  versionEvaluationsVerdictsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type versionEvaluationsVerdictsResponseError = (
+  | versionEvaluationsVerdictsResponse400
+  | versionEvaluationsVerdictsResponse403
+  | versionEvaluationsVerdictsResponse404
+  | versionEvaluationsVerdictsResponse409
+  | versionEvaluationsVerdictsResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type versionEvaluationsVerdictsResponse =
+  | versionEvaluationsVerdictsResponseSuccess
+  | versionEvaluationsVerdictsResponseError;
+
+export const getVersionEvaluationsVerdictsUrl = (
+  evaluationId: string,
+  params?: VersionEvaluationsVerdictsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/version-evaluations/${evaluationId}/verdicts/?${stringifiedParams}`
+    : `/model-hub/version-evaluations/${evaluationId}/verdicts/`;
+};
+
+/**
+ * One verdict per case, once the evaluation is terminal (409 not_terminal before).
+ */
+export const versionEvaluationsVerdicts = async (
+  evaluationId: string,
+  params?: VersionEvaluationsVerdictsParams,
+  options?: RequestInit,
+): Promise<versionEvaluationsVerdictsResponse> => {
+  return apiMutator<versionEvaluationsVerdictsResponse>(
+    getVersionEvaluationsVerdictsUrl(evaluationId, params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -157987,6 +170585,357 @@ export const usageAdminInvoicePreviewCreate = async (
   );
 };
 
+export type usageAdminPacksListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageAdminPacksListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksListResponseSuccess =
+  usageAdminPacksListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksListResponseError =
+  usageAdminPacksListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksListResponse =
+  | usageAdminPacksListResponseSuccess
+  | usageAdminPacksListResponseError;
+
+export const getUsageAdminPacksListUrl = () => {
+  return `/usage/admin/packs/`;
+};
+
+/**
+ * GET / POST /usage/admin/packs/: list or create add-on pack definitions.
+ */
+export const usageAdminPacksList = async (
+  options?: RequestInit,
+): Promise<usageAdminPacksListResponse> => {
+  return apiMutator<usageAdminPacksListResponse>(getUsageAdminPacksListUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export type usageAdminPacksCreateResponse201 = {
+  data: BillingPackDefinitionResponseApi;
+  status: 201;
+};
+
+export type usageAdminPacksCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type usageAdminPacksCreateResponseSuccess =
+  usageAdminPacksCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksCreateResponseError =
+  usageAdminPacksCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksCreateResponse =
+  | usageAdminPacksCreateResponseSuccess
+  | usageAdminPacksCreateResponseError;
+
+export const getUsageAdminPacksCreateUrl = () => {
+  return `/usage/admin/packs/`;
+};
+
+/**
+ * GET / POST /usage/admin/packs/: list or create add-on pack definitions.
+ */
+export const usageAdminPacksCreate = async (
+  billingPackCreateApi: BillingPackCreateApi,
+  options?: RequestInit,
+): Promise<usageAdminPacksCreateResponse> => {
+  return apiMutator<usageAdminPacksCreateResponse>(
+    getUsageAdminPacksCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(billingPackCreateApi),
+    },
+  );
+};
+
+export type usageAdminPacksReadResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageAdminPacksReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksReadResponseSuccess =
+  usageAdminPacksReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksReadResponseError =
+  usageAdminPacksReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksReadResponse =
+  | usageAdminPacksReadResponseSuccess
+  | usageAdminPacksReadResponseError;
+
+export const getUsageAdminPacksReadUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/`;
+};
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const usageAdminPacksRead = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageAdminPacksReadResponse> => {
+  return apiMutator<usageAdminPacksReadResponse>(
+    getUsageAdminPacksReadUrl(slug),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type usageAdminPacksUpdateResponse200 = {
+  data: BillingPackDefinitionResponseApi;
+  status: 200;
+};
+
+export type usageAdminPacksUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksUpdateResponseSuccess =
+  usageAdminPacksUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksUpdateResponseError =
+  usageAdminPacksUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksUpdateResponse =
+  | usageAdminPacksUpdateResponseSuccess
+  | usageAdminPacksUpdateResponseError;
+
+export const getUsageAdminPacksUpdateUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/`;
+};
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const usageAdminPacksUpdate = async (
+  slug: string,
+  billingPackUpdateApi: BillingPackUpdateApi,
+  options?: RequestInit,
+): Promise<usageAdminPacksUpdateResponse> => {
+  return apiMutator<usageAdminPacksUpdateResponse>(
+    getUsageAdminPacksUpdateUrl(slug),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(billingPackUpdateApi),
+    },
+  );
+};
+
+export type usageAdminPacksPartialUpdateResponse200 = {
+  data: BillingPackDefinitionResponseApi;
+  status: 200;
+};
+
+export type usageAdminPacksPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksPartialUpdateResponseSuccess =
+  usageAdminPacksPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksPartialUpdateResponseError =
+  usageAdminPacksPartialUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksPartialUpdateResponse =
+  | usageAdminPacksPartialUpdateResponseSuccess
+  | usageAdminPacksPartialUpdateResponseError;
+
+export const getUsageAdminPacksPartialUpdateUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/`;
+};
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const usageAdminPacksPartialUpdate = async (
+  slug: string,
+  billingPackUpdateApi: BillingPackUpdateApi,
+  options?: RequestInit,
+): Promise<usageAdminPacksPartialUpdateResponse> => {
+  return apiMutator<usageAdminPacksPartialUpdateResponse>(
+    getUsageAdminPacksPartialUpdateUrl(slug),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(billingPackUpdateApi),
+    },
+  );
+};
+
+export type usageAdminPacksDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type usageAdminPacksDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type usageAdminPacksDeleteResponseSuccess =
+  usageAdminPacksDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksDeleteResponseError =
+  usageAdminPacksDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksDeleteResponse =
+  | usageAdminPacksDeleteResponseSuccess
+  | usageAdminPacksDeleteResponseError;
+
+export const getUsageAdminPacksDeleteUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/`;
+};
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const usageAdminPacksDelete = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageAdminPacksDeleteResponse> => {
+  return apiMutator<usageAdminPacksDeleteResponse>(
+    getUsageAdminPacksDeleteUrl(slug),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type usageAdminPacksAssignCreateResponse200 = {
+  data: OrgPackResponseApi;
+  status: 200;
+};
+
+export type usageAdminPacksAssignCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksAssignCreateResponseSuccess =
+  usageAdminPacksAssignCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksAssignCreateResponseError =
+  usageAdminPacksAssignCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksAssignCreateResponse =
+  | usageAdminPacksAssignCreateResponseSuccess
+  | usageAdminPacksAssignCreateResponseError;
+
+export const getUsageAdminPacksAssignCreateUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/assign/`;
+};
+
+/**
+ * POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.
+ */
+export const usageAdminPacksAssignCreate = async (
+  slug: string,
+  adminOrgPackAssignApi: AdminOrgPackAssignApi,
+  options?: RequestInit,
+): Promise<usageAdminPacksAssignCreateResponse> => {
+  return apiMutator<usageAdminPacksAssignCreateResponse>(
+    getUsageAdminPacksAssignCreateUrl(slug),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(adminOrgPackAssignApi),
+    },
+  );
+};
+
+export type usageAdminPacksAssignDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type usageAdminPacksAssignDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type usageAdminPacksAssignDeleteResponseSuccess =
+  usageAdminPacksAssignDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksAssignDeleteResponseError =
+  usageAdminPacksAssignDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksAssignDeleteResponse =
+  | usageAdminPacksAssignDeleteResponseSuccess
+  | usageAdminPacksAssignDeleteResponseError;
+
+export const getUsageAdminPacksAssignDeleteUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/assign/`;
+};
+
+/**
+ * POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.
+ */
+export const usageAdminPacksAssignDelete = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageAdminPacksAssignDeleteResponse> => {
+  return apiMutator<usageAdminPacksAssignDeleteResponse>(
+    getUsageAdminPacksAssignDeleteUrl(slug),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
 export type usageAdminPricingListResponse200 = {
   data: AdminPricingListResponseApi;
   status: 200;
@@ -162061,6 +175010,267 @@ export const usageV2NotificationsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type usageV2PacksListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageV2PacksListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PacksListResponseSuccess = usageV2PacksListResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type usageV2PacksListResponseError = usageV2PacksListResponseDefault & {
+  headers: ApiResponseHeaders;
+};
+
+export type usageV2PacksListResponse =
+  | usageV2PacksListResponseSuccess
+  | usageV2PacksListResponseError;
+
+export const getUsageV2PacksListUrl = () => {
+  return `/usage/v2/packs/`;
+};
+
+/**
+ * GET /usage/v2/packs/: list active add-on packs and resolved flags for caller org.
+ */
+export const usageV2PacksList = async (
+  options?: RequestInit,
+): Promise<usageV2PacksListResponse> => {
+  return apiMutator<usageV2PacksListResponse>(getUsageV2PacksListUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export type usageV2PacksCreateResponse200 = {
+  data: OrgPackDetachResponseApi;
+  status: 200;
+};
+
+export type usageV2PacksCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PacksCreateResponseSuccess =
+  usageV2PacksCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksCreateResponseError =
+  usageV2PacksCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksCreateResponse =
+  | usageV2PacksCreateResponseSuccess
+  | usageV2PacksCreateResponseError;
+
+export const getUsageV2PacksCreateUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const usageV2PacksCreate = async (
+  slug: string,
+  orgPackDetachRequestApi: OrgPackDetachRequestApi,
+  options?: RequestInit,
+): Promise<usageV2PacksCreateResponse> => {
+  return apiMutator<usageV2PacksCreateResponse>(
+    getUsageV2PacksCreateUrl(slug),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(orgPackDetachRequestApi),
+    },
+  );
+};
+
+export type usageV2PacksDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type usageV2PacksDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type usageV2PacksDeleteResponseSuccess =
+  usageV2PacksDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksDeleteResponseError =
+  usageV2PacksDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksDeleteResponse =
+  | usageV2PacksDeleteResponseSuccess
+  | usageV2PacksDeleteResponseError;
+
+export const getUsageV2PacksDeleteUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const usageV2PacksDelete = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageV2PacksDeleteResponse> => {
+  return apiMutator<usageV2PacksDeleteResponse>(
+    getUsageV2PacksDeleteUrl(slug),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type usageV2PacksAttachCreateResponse200 = {
+  data: OrgPackAttachResponseApi;
+  status: 200;
+};
+
+export type usageV2PacksAttachCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PacksAttachCreateResponseSuccess =
+  usageV2PacksAttachCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksAttachCreateResponseError =
+  usageV2PacksAttachCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksAttachCreateResponse =
+  | usageV2PacksAttachCreateResponseSuccess
+  | usageV2PacksAttachCreateResponseError;
+
+export const getUsageV2PacksAttachCreateUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/attach/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/attach/: attach a free ($0) eligible pack to caller org.
+ */
+export const usageV2PacksAttachCreate = async (
+  slug: string,
+  orgPackAttachApi: OrgPackAttachApi,
+  options?: RequestInit,
+): Promise<usageV2PacksAttachCreateResponse> => {
+  return apiMutator<usageV2PacksAttachCreateResponse>(
+    getUsageV2PacksAttachCreateUrl(slug),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(orgPackAttachApi),
+    },
+  );
+};
+
+export type usageV2PacksDetachCreateResponse200 = {
+  data: OrgPackDetachResponseApi;
+  status: 200;
+};
+
+export type usageV2PacksDetachCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PacksDetachCreateResponseSuccess =
+  usageV2PacksDetachCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksDetachCreateResponseError =
+  usageV2PacksDetachCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksDetachCreateResponse =
+  | usageV2PacksDetachCreateResponseSuccess
+  | usageV2PacksDetachCreateResponseError;
+
+export const getUsageV2PacksDetachCreateUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/detach/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const usageV2PacksDetachCreate = async (
+  slug: string,
+  orgPackDetachRequestApi: OrgPackDetachRequestApi,
+  options?: RequestInit,
+): Promise<usageV2PacksDetachCreateResponse> => {
+  return apiMutator<usageV2PacksDetachCreateResponse>(
+    getUsageV2PacksDetachCreateUrl(slug),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(orgPackDetachRequestApi),
+    },
+  );
+};
+
+export type usageV2PacksDetachDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type usageV2PacksDetachDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type usageV2PacksDetachDeleteResponseSuccess =
+  usageV2PacksDetachDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksDetachDeleteResponseError =
+  usageV2PacksDetachDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksDetachDeleteResponse =
+  | usageV2PacksDetachDeleteResponseSuccess
+  | usageV2PacksDetachDeleteResponseError;
+
+export const getUsageV2PacksDetachDeleteUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/detach/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const usageV2PacksDetachDelete = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageV2PacksDetachDeleteResponse> => {
+  return apiMutator<usageV2PacksDetachDeleteResponse>(
+    getUsageV2PacksDetachDeleteUrl(slug),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };

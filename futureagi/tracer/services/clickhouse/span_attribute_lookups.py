@@ -28,6 +28,7 @@ Notes on the schema (the v2 ``spans`` table):
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -39,6 +40,7 @@ from tracer.services.clickhouse.client import (
     is_clickhouse_enabled,
 )
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
+from tracer.utils.skill_files_read import reserved_value_key, stored_file_attributes
 
 logger = structlog.get_logger(__name__)
 
@@ -162,6 +164,24 @@ def list_attribute_keys_for_project(project_id: str) -> list[AttributeKey]:
     ]
 
 
+def _served_values(key: str, values: Iterable[str]) -> list[str]:
+    """The distinct values of ``key`` that may be served, each as text.
+
+    Each value is cleaned as every other span read path cleans a stored
+    attribute: a skill file-read evidence key serves nothing, and a ``fi`` or
+    ``fi.skill`` container keeps only what is free of that evidence."""
+    served: list[str] = []
+    for value in values:
+        kept = stored_file_attributes({key: value})
+        if key not in kept:
+            continue
+        clean = kept[key]
+        text = clean if isinstance(clean, str) else json.dumps(clean, sort_keys=True)
+        if text not in served:
+            served.append(text)
+    return served
+
+
 def _require_project(project_id: str | None) -> str:
     """The project a trace-keyed read is pinned to; raises when there is none.
 
@@ -197,6 +217,9 @@ def list_attributes_for_trace(project_id: str, trace_id: str) -> list[TraceAttri
     read is logged at error level and raises ``TraceAttributesUnavailable``
     (code ``TRACE_ATTRIBUTES_READ_FAILED``): the attributes are unknown, not
     empty. A trajectory refusal keeps its own type.
+
+    Skill file-read evidence is never returned: its keys are left out, and a
+    ``fi`` or ``fi.skill`` container value is returned without it.
     """
     pid = _require_project(project_id)
     if not trace_id:
@@ -293,9 +316,12 @@ def list_attributes_for_trace(project_id: str, trace_id: str) -> list[TraceAttri
         query_time_ms=query_time_ms,
     )
 
-    return [
-        TraceAttribute(key=row[0], type=row[1], values=list(row[2])) for row in rows
-    ]
+    attributes: list[TraceAttribute] = []
+    for row in rows:
+        served = _served_values(row[0], row[2])
+        if served:
+            attributes.append(TraceAttribute(key=row[0], type=row[1], values=served))
+    return attributes
 
 
 def list_attribute_keys_for_traces(
@@ -491,10 +517,17 @@ def aggregate_attribute_over_traces(
 
     Returns [] (with a log) if ClickHouse is unavailable. ``ValueError``
     without a project.
+
+    A skill file-read evidence key, or a ``fi`` / ``fi.skill`` container that
+    can hold it, reads nothing: callers refuse such a key before asking. Every
+    other bucket value is returned as the other span read paths serve it.
     """
     pid = _require_project(project_id)
     ids = [str(t) for t in trace_ids if t]
     if not ids or not attr_key:
+        return []
+    if reserved_value_key(attr_key):
+        logger.info("attribute_aggregation_reserved_key_refused")
         return []
     if not is_clickhouse_enabled():
         logger.info(
@@ -561,7 +594,11 @@ def aggregate_attribute_over_traces(
         distinct_traces=distinct_traces,
         query_time_ms=query_time_ms,
     )
-    return [AttributeBucket(value=row[0], count=row[1]) for row in rows]
+    buckets: list[AttributeBucket] = []
+    for row in rows:
+        for value in _served_values(attr_key, [row[0]]):
+            buckets.append(AttributeBucket(value=value, count=row[1]))
+    return buckets
 
 
 def trace_ids_with_simulator_call_execution_id(

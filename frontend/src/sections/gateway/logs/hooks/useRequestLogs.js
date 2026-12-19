@@ -136,6 +136,11 @@ export function useOldestRequestTime(filters = {}, { enabled = true } = {}) {
  * strip, so it counts the requests the table lists. Day buckets are the
  * viewer's days when the API takes `tz` (`time_zone` in the result).
  */
+export function isVolumeRouteMissing(error) {
+  const status = error?.statusCode ?? error?.response?.status;
+  return status === 404 || status === 501;
+}
+
 export function useRequestVolume(filters = {}, window = {}, options = {}) {
   const { page: _page, sort: _sort, log: _log, ...matching } = filters;
   const { start, end, granularity } = window;

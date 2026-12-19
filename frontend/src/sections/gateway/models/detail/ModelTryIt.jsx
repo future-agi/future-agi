@@ -197,7 +197,9 @@ async function streamModelResponse({
       streaming,
       model: actualModel,
       content,
-      toolCalls: [...toolCallsMap.values()],
+      toolCalls: [...toolCallsMap.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([, tc]) => tc),
       ttftMs: firstTokenAt ? Math.round(firstTokenAt - startedAt) : extra.ttftMs ?? null,
       totalMs: Math.round(now - startedAt),
       tokPerSec,
@@ -283,19 +285,22 @@ async function streamModelResponse({
         }
         if (Array.isArray(data?.tool_calls)) {
           if (!firstTokenAt) firstTokenAt = performance.now();
-          data.tool_calls.forEach((tc) => {
-            const idx = tc.index ?? 0;
+          data.tool_calls.forEach((tc, pos) => {
+            const idx = Number.isInteger(tc?.index) ? tc.index : pos;
             const prev = toolCallsMap.get(idx) || {
-              id: tc.id || `call_${idx}`,
-              type: "function",
+              id: tc?.id || `call_${idx}`,
+              type: tc?.type || "function",
               function: { name: "", arguments: "" },
             };
-            if (tc.id) prev.id = tc.id;
-            if (tc.function?.name) prev.function.name += tc.function.name;
-            if (tc.function?.arguments) {
-              prev.function.arguments += tc.function.arguments;
-            }
-            toolCallsMap.set(idx, prev);
+            toolCallsMap.set(idx, {
+              ...prev,
+              id: tc?.id || prev.id,
+              type: tc?.type || prev.type,
+              function: {
+                name: prev.function.name + (tc?.function?.name || ""),
+                arguments: prev.function.arguments + (tc?.function?.arguments || ""),
+              },
+            });
           });
           touched = true;
         }
@@ -314,19 +319,22 @@ async function streamModelResponse({
       }
       if (Array.isArray(delta?.tool_calls)) {
         if (!firstTokenAt) firstTokenAt = performance.now();
-        delta.tool_calls.forEach((tc) => {
-          const idx = tc.index ?? 0;
+        delta.tool_calls.forEach((tc, pos) => {
+          const idx = Number.isInteger(tc?.index) ? tc.index : pos;
           const prev = toolCallsMap.get(idx) || {
-            id: tc.id || `call_${idx}`,
-            type: "function",
+            id: tc?.id || `call_${idx}`,
+            type: tc?.type || "function",
             function: { name: "", arguments: "" },
           };
-          if (tc.id) prev.id = tc.id;
-          if (tc.function?.name) prev.function.name += tc.function.name;
-          if (tc.function?.arguments) {
-            prev.function.arguments += tc.function.arguments;
-          }
-          toolCallsMap.set(idx, prev);
+          toolCallsMap.set(idx, {
+            ...prev,
+            id: tc?.id || prev.id,
+            type: tc?.type || prev.type,
+            function: {
+              name: prev.function.name + (tc?.function?.name || ""),
+              arguments: prev.function.arguments + (tc?.function?.arguments || ""),
+            },
+          });
         });
         emit(true);
       }
@@ -402,7 +410,6 @@ function ResponsePane({
   run,
   inputPerM,
   outputPerM,
-  winnerBadge,
   testId,
 }) {
   return (
@@ -449,9 +456,6 @@ function ResponsePane({
           </Box>
         </Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, flexShrink: 0 }}>
-          {winnerBadge && (
-            <Chip size="small" variant="outlined" color="success" label={winnerBadge} />
-          )}
           {run?.streaming && (
             <Chip
               size="small"
@@ -590,7 +594,6 @@ ResponsePane.propTypes = {
   run: PropTypes.object,
   inputPerM: PropTypes.number,
   outputPerM: PropTypes.number,
-  winnerBadge: PropTypes.string,
   testId: PropTypes.string,
 };
 
@@ -905,25 +908,6 @@ export default function ModelTryIt({
     executePrompt(starter.prompt, { toolsEnabled: starter.tools });
   };
 
-  // Determine comparison badge when both finish
-  let primaryBadge = "";
-  let compareBadge = "";
-  if (
-    current.compareEnabled &&
-    primaryRun &&
-    compareRun &&
-    !primaryRun.streaming &&
-    !compareRun.streaming &&
-    !primaryRun.error &&
-    !compareRun.error
-  ) {
-    if ((primaryRun.ttftMs ?? 99999) < (compareRun.ttftMs ?? 99999)) {
-      primaryBadge = "Lower TTFT";
-    } else if ((compareRun.ttftMs ?? 99999) < (primaryRun.ttftMs ?? 99999)) {
-      compareBadge = "Lower TTFT";
-    }
-  }
-
   const playgroundDisabled = testsUnavailable(delegatedPlaygroundAvailable);
   const primaryInM = resolveModelRatePerMillion(row, "input");
   const primaryOutM = resolveModelRatePerMillion(row, "output");
@@ -1180,7 +1164,7 @@ export default function ModelTryIt({
         >
           <Typography typography="s3" color="text.secondary">
             {current.toolsEnabled
-              ? "Tools attached: get_weather · Live Gateway SSE"
+              ? `Tools attached: ${SAMPLE_WEATHER_TOOL.function.name} · Live Gateway SSE`
               : "Live streaming via Future AGI AI Gateway"}
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
@@ -1208,9 +1192,10 @@ export default function ModelTryIt({
             )}
             {isRunning ? (
               <Button
+                type="button"
                 size="small"
-                variant="contained"
-                color="error"
+                variant="outlined"
+                color="inherit"
                 onClick={stopAll}
                 data-testid="try-stop-btn"
               >
@@ -1250,7 +1235,6 @@ export default function ModelTryIt({
           run={primaryRun}
           inputPerM={primaryInM}
           outputPerM={primaryOutM}
-          winnerBadge={primaryBadge}
           testId="try-pane-primary"
         />
         {current.compareEnabled && compareModel && (
@@ -1261,7 +1245,6 @@ export default function ModelTryIt({
             run={compareRun}
             inputPerM={compareModel.inputPerM}
             outputPerM={compareModel.outputPerM}
-            winnerBadge={compareBadge}
             testId="try-pane-compare"
           />
         )}

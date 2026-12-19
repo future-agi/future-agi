@@ -5,7 +5,7 @@ import uuid
 import structlog
 from django.db.models import Q
 from django.forms import model_to_dict
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -15,25 +15,26 @@ from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.experiments import ExperimentDatasetTable
 from model_hub.models.run_prompt import RunPrompter
 from model_hub.serializers.contracts import (
-    CreateDatasetFromExperimentRequestSerializer,
     MODEL_HUB_ERROR_RESPONSES,
+    CreateDatasetFromExperimentRequestSerializer,
 )
+from model_hub.serializers.develop_dataset import DatasetSerializer
 from model_hub.serializers.develop_dataset_contracts import (
     DevelopDatasetMessageResponseSerializer,
 )
-from model_hub.serializers.develop_dataset import DatasetSerializer
+from model_hub.validators.dataset_validators import validate_dataset_name_unique
 from model_hub.views.eval_runner import EvaluationRunner
 from model_hub.views.utils.dataset_limit import dataset_add_refusal
 from model_hub.views.utils.utils import get_recommendations, update_column_id
-from model_hub.validators.dataset_validators import validate_dataset_name_unique
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.base_viewset import no_workspace_q
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.parse_errors import parse_serialized_errors
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_resource_request
