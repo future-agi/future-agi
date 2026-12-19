@@ -131,6 +131,8 @@ def test_sender_flush_buffer_drops_4xx_window_and_continues_but_keeps_5xx():
 
         cfg = types.ModuleType("tfc.deployment_telemetry.config")
         cfg.REGISTRATION_CLAIM_TIMEOUT_SECONDS = 300
+        cfg.REGISTRATION_RETRY_SECONDS = 3600
+        cfg.telemetry_shares_admin_emails = lambda: False
         cfg.get_telemetry_interval_hours = lambda: 1
         cfg.get_telemetry_url = lambda: "https://telemetry.example.test"
         cfg.is_self_hosted_deployment = lambda: True

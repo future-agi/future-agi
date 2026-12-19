@@ -6652,11 +6652,12 @@ class TestExecutor:
                             f"Error triggering error localization for evaluation {eval_config.id}: {str(e)}"
                         )
 
-                eval_config.status = StatusType.COMPLETED.value
-                # Only the status: this instance was loaded before grading
-                # began, so a full save would write back a removal or rename
-                # made while the eval was running.
-                eval_config.save(update_fields=["status", "updated_at"])
+                if getattr(eval_config, "status", None) != StatusType.COMPLETED.value:
+                    eval_config.status = StatusType.COMPLETED.value
+                    # Only the status: this instance was loaded before grading
+                    # began, so a full save would write back a removal or rename
+                    # made while the eval was running.
+                    eval_config.save(update_fields=["status", "updated_at"])
 
                 logger.info(f"Successfully completed evaluation {eval_config.id}")
             else:
@@ -6738,8 +6739,10 @@ class TestExecutor:
             if not stored_err and expected_reset is not None:
                 return
 
-            eval_config.status = StatusType.FAILED.value
-            eval_config.save(update_fields=["status", "updated_at"])
+            if getattr(eval_config, "status", None) != StatusType.FAILED.value:
+                eval_config.status = StatusType.FAILED.value
+                eval_config.save(update_fields=["status", "updated_at"])
+
             raise
 
     def _aggregate_tool_columns_to_test_execution(self, test_execution):
@@ -7426,6 +7429,7 @@ def _run_simulate_evaluations_task(
         skip_existing: If True, skip evaluations that already exist for this call execution
         expected_reset: Optional call attempt reset token; when supplied, writes are declined if a rerun reset occurred
     """
+    org_id: str | None = None
     try:
         close_old_connections()
         logger.info(
@@ -7435,6 +7439,11 @@ def _run_simulate_evaluations_task(
             "test_execution",
             "test_execution__run_test",
         ).get(id=call_execution_id)
+        run_test = getattr(
+            getattr(call_execution, "test_execution", None), "run_test", None
+        )
+        raw_org = getattr(run_test, "organization_id", None)
+        org_id = str(raw_org) if raw_org else None
 
         # Evaluation only needs transcript/eval helpers. Initializing the
         # configured voice provider here makes otherwise provider-neutral
@@ -7458,6 +7467,17 @@ def _run_simulate_evaluations_task(
         traceback.print_exc()
         return False
     finally:
+        if org_id:
+            try:
+                from simulate.services.eval_grading_fairness import (
+                    on_grading_job_finished,
+                )
+
+                on_grading_job_finished(org_id, str(call_execution_id))
+            except Exception as release_err:
+                logger.warning(
+                    f"Error releasing grading fairness slot for {call_execution_id}: {release_err}"
+                )
         close_old_connections()
 
 
@@ -7493,7 +7513,7 @@ def run_new_evals_on_call_executions_task(call_execution_ids, eval_config_ids):
         dict: Summary of dispatched tasks
     """
 
-    results = {
+    results: dict[str, Any] = {
         "dispatched_tasks": [],
         "total_call_executions": 0,
         "total_eval_configs": len(eval_config_ids),
@@ -7554,23 +7574,59 @@ def run_new_evals_on_call_executions_task(call_execution_ids, eval_config_ids):
             call_executions = tool_only_calls
 
         # Note: eval_started flag should be updated in bulk before calling this task (in the view)
-        # Dispatch individual tasks for each call execution using the unified evaluation task
+        # Dispatch individual tasks for each call execution under per-org fairness admission
+        from simulate.services.eval_grading_fairness import (
+            dispatch_eval_grading_with_fairness,
+        )
+
+        def _dispatch_call_eval(
+            cid, eval_config_ids=None, skip_existing=False, expected_reset=None
+        ):
+            return _run_simulate_evaluations_task.apply_async(
+                args=(str(cid),),
+                kwargs={
+                    "eval_config_ids": eval_config_ids,
+                    "skip_existing": skip_existing,
+                },
+            )
+
         for call_execution in call_executions:
             try:
-                # Use the unified _run_simulate_evaluations_task with skip_existing=False to overwrite
-                task = _run_simulate_evaluations_task.apply_async(
-                    args=(str(call_execution.id),),
-                    kwargs={"eval_config_ids": eval_config_ids, "skip_existing": False},
+                run_test = getattr(
+                    getattr(call_execution, "test_execution", None), "run_test", None
                 )
-                results["dispatched_tasks"].append(
-                    {"call_execution_id": str(call_execution.id), "task_id": task.id}
+                org_id = getattr(run_test, "organization_id", None)
+                outcome = dispatch_eval_grading_with_fairness(
+                    str(call_execution.id),
+                    org_id=str(org_id) if org_id else None,
+                    eval_config_ids=eval_config_ids,
+                    skip_existing=False,
+                    dispatch_fn=_dispatch_call_eval,
                 )
+                if outcome["admitted"]:
+                    task = outcome["task"]
+                    results["dispatched_tasks"].append(
+                        {
+                            "call_execution_id": str(call_execution.id),
+                            "task_id": getattr(task, "id", None),
+                        }
+                    )
+                    logger.info(
+                        f"Dispatched evaluation task {getattr(task, 'id', None)} for call execution "
+                        f"{call_execution.id} with {len(eval_config_ids)} eval configs"
+                    )
+                else:
+                    results.setdefault("deferred_tasks", []).append(
+                        {
+                            "call_execution_id": str(call_execution.id),
+                            "reason": outcome["reason"],
+                        }
+                    )
+                    logger.info(
+                        f"Deferred evaluation task for call execution {call_execution.id} "
+                        f"under per-org fairness cap ({outcome['reason']})"
+                    )
                 results["total_call_executions"] += 1
-
-                logger.info(
-                    f"Dispatched evaluation task {task.id} for call execution {call_execution.id} "
-                    f"with {len(eval_config_ids)} eval configs"
-                )
 
             except Exception as e:
                 logger.error(

@@ -2657,6 +2657,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
             return self._gm.success_response(result)
         except Trace.DoesNotExist as exc:
+            recorded_result = _resolve_recorded_experiment_trace(request, trace_id)
+            if recorded_result is not None:
+                return self._gm.success_response(recorded_result)
             hint = exc.args[0] if exc.args else None
             logger.info(
                 "trace_detail_not_found",
@@ -2674,6 +2677,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
             )
         except TraceDetailReadUnavailable as exc:
+            recorded_result = _resolve_recorded_experiment_trace(request, trace_id)
+            if recorded_result is not None:
+                return self._gm.success_response(recorded_result)
             logger.warning(
                 "trace_detail_bounded_read_incomplete",
                 trace_id=str(kwargs.get("pk") or ""),
@@ -9417,3 +9423,25 @@ with using_attributes(
     )
         """
         return self._gm.success_response(code_example)
+
+
+def _resolve_recorded_experiment_trace(request, trace_id):
+    if not trace_id:
+        return None
+    try:
+        org = _get_request_organization(request)
+    except ValueError:
+        return None
+    from model_hub.services.experiment_run_traces import (
+        resolve_recorded_trace_detail,
+    )
+    from tracer.utils.request_authority import project_workspace_scope_q
+
+    dataset_scope_q = project_workspace_scope_q(
+        request, project_prefix="run__dataset_version__dataset__"
+    )
+    return resolve_recorded_trace_detail(
+        trace_id=str(trace_id),
+        organization_id=org.id,
+        dataset_scope_q=dataset_scope_q,
+    )

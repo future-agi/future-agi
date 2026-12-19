@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 from xml.etree import ElementTree
 
+import structlog
 from django.conf import settings
 from django.db import connection, models, transaction
 from django.utils import timezone
@@ -27,6 +28,8 @@ from tfc.settings.settings import get_assertion_url, get_entity_id, get_name_id_
 if TYPE_CHECKING:
     from accounts.models.organization import Organization
     from saml2_auth.models import SAMLMetadataModel
+
+security_logger = structlog.get_logger("saml2_auth.security")
 
 
 class SamlDenied(Exception):
@@ -489,9 +492,14 @@ def issue_token(
     from saml2_auth.models import SamlLoginAttempt, SAMLMetadataModel
 
     with transaction.atomic():
-        idp_id = SamlLoginAttempt.objects.only("idp_id").get(id=attempt_id).idp_id
-        idp = SAMLMetadataModel.objects.select_for_update().get(id=idp_id)
-        attempt = SamlLoginAttempt.objects.select_for_update().get(id=attempt_id)
+        try:
+            idp_id = SamlLoginAttempt.objects.only("idp_id").get(id=attempt_id).idp_id
+            idp = SAMLMetadataModel.objects.select_for_update().get(id=idp_id)
+            attempt = SamlLoginAttempt.objects.select_for_update().get(id=attempt_id)
+        except SamlLoginAttempt.DoesNotExist:
+            raise SamlDenied("attempt_unavailable") from None
+        except SAMLMetadataModel.DoesNotExist:
+            raise SamlDenied("idp_changed") from None
         now = timezone.now()
         if (
             attempt.state != SamlLoginAttempt.State.CLAIMED
@@ -551,6 +559,12 @@ def issue_token(
             state=SamlLoginAttempt.State.CONSUMED,
             finished_at=now,
         )
+        organization_id = attempt.organization_id
+    security_logger.info(
+        "saml_login_succeeded",
+        org_id=str(organization_id),
+        user_id=str(user.id),
+    )
     return generate_encrypted_message({"user_id": str(user.id), "id": str(token.id)})
 
 

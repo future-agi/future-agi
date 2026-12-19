@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Collection, Iterator, Sequence
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -34,6 +34,7 @@ from .base import (
     SandboxProviderUnavailableError,
     SandboxRuntimeProvider,
     SandboxSnapshotInfo,
+    SandboxSummary,
 )
 from .command_env import hosted_command_env
 from .guest_files import capped_file_head
@@ -58,6 +59,91 @@ _PENDING_SLOT_MIN_LEASE_SECONDS = 180
 _SLOT_TTL_BUFFER_SECONDS = 60
 _MIN_SLOT_LEASE_SECONDS = 120
 _MIN_PAUSED_RETENTION_SECONDS = 3600
+_DEFAULT_E2B_LEASE_TTL_SECONDS = 1800
+_SANDBOX_LEASE_CACHE_PREFIX = "hosted_sandbox:lease_expires_at:"
+_SANDBOX_LEASE_CACHE_BUFFER_SECONDS = 300
+
+
+def configured_e2b_lease_ttl() -> int:
+    """Return the configured bounded E2B lease duration in seconds (default 1800)."""
+    raw_cap = getattr(
+        settings, "ALK_E2B_LEASE_TTL_SECONDS", _DEFAULT_E2B_LEASE_TTL_SECONDS
+    )
+    try:
+        lease_cap = int(raw_cap)
+    except (TypeError, ValueError):
+        lease_cap = _DEFAULT_E2B_LEASE_TTL_SECONDS
+    if lease_cap <= 0:
+        lease_cap = _DEFAULT_E2B_LEASE_TTL_SECONDS
+    return lease_cap
+
+
+def effective_e2b_lease_ttl(requested_ttl_seconds: int) -> int:
+    """Bound E2B sandbox lease TTL to a renewable window (default 30 min)."""
+    requested = max(1, int(requested_ttl_seconds))
+    return min(requested, configured_e2b_lease_ttl())
+
+
+def record_sandbox_lease_expiry(
+    sandbox_id: str, expires_at: datetime, *, now: datetime | None = None
+) -> None:
+    """Best-effort shared cache record of a sandbox's own provider lease expiry."""
+    if not sandbox_id:
+        return
+    exp_utc = (
+        expires_at.replace(tzinfo=UTC)
+        if expires_at.tzinfo is None
+        else expires_at.astimezone(UTC)
+    )
+    current = now if now is not None else datetime.now(UTC)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC)
+    cache_ttl = max(
+        60,
+        int((exp_utc - current).total_seconds()) + _SANDBOX_LEASE_CACHE_BUFFER_SECONDS,
+    )
+    try:
+        from django.core.cache import cache
+
+        cache.set(
+            f"{_SANDBOX_LEASE_CACHE_PREFIX}{sandbox_id}",
+            exp_utc.timestamp(),
+            timeout=cache_ttl,
+        )
+    except Exception:  # noqa: BLE001 - lease tracking is fail-open
+        return
+
+
+def get_sandbox_lease_expiry(sandbox_id: str) -> datetime | None:
+    """Read the sandbox's own last-known provider lease expiry, or None if unknown."""
+    if not sandbox_id:
+        return None
+    try:
+        from django.core.cache import cache
+
+        raw = cache.get(f"{_SANDBOX_LEASE_CACHE_PREFIX}{sandbox_id}")
+    except Exception:  # noqa: BLE001 - lease tracking is fail-open
+        return None
+    if raw is None:
+        return None
+    try:
+        return datetime.fromtimestamp(float(raw), tz=UTC)
+    except (TypeError, ValueError, OSError, OverflowError):
+        return None
+
+
+def clear_sandbox_lease_expiry(sandbox_id: str) -> None:
+    """Clear the cached lease expiry when a sandbox is deleted."""
+    if not sandbox_id:
+        return
+    try:
+        from django.core.cache import cache
+
+        cache.delete(f"{_SANDBOX_LEASE_CACHE_PREFIX}{sandbox_id}")
+    except Exception:  # noqa: BLE001 - lease tracking is fail-open
+        return
+
+
 _MAX_PAUSED_RETENTION_SECONDS = 3_153_600_000
 
 # The key holds every live lease, so its expiry must outlive the longest one.
@@ -1088,8 +1174,10 @@ class E2BSandbox:
             _call_sandbox(self.id, self._sandbox.kill)
         except SandboxNotFoundError:
             _release_platform_slot(self.id)
+            clear_sandbox_lease_expiry(self.id)
             raise
         _release_platform_slot(self.id)
+        clear_sandbox_lease_expiry(self.id)
 
 
 class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
@@ -1099,10 +1187,24 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
     supports_public_ingress = True
     supports_memory_pause = True
 
-    def renew_ttl(self, sandbox: E2BSandbox, ttl_seconds: int) -> None:
+    def renew_ttl(
+        self,
+        sandbox: E2BSandbox,
+        ttl_seconds: int,
+        *,
+        bounded_lease: bool = False,
+    ) -> None:
         self.validate_requested_resources(*self.configured_resources(), ttl_seconds)
-        _call_sandbox(sandbox.id, sandbox._sandbox.set_timeout, ttl_seconds)
-        _extend_platform_slot(sandbox.id, lease_ttl_seconds=ttl_seconds)
+        lease_ttl = (
+            effective_e2b_lease_ttl(ttl_seconds)
+            if bounded_lease
+            else max(1, int(ttl_seconds))
+        )
+        _call_sandbox(sandbox.id, sandbox._sandbox.set_timeout, lease_ttl)
+        _extend_platform_slot(sandbox.id, lease_ttl_seconds=lease_ttl)
+        record_sandbox_lease_expiry(
+            sandbox.id, datetime.now(UTC) + timedelta(seconds=lease_ttl)
+        )
 
     def release_slot(self, sandbox_id: str) -> None:
         _release_platform_slot(sandbox_id)
@@ -1241,9 +1343,14 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             _PENDING_SLOT_MIN_LEASE_SECONDS,
         )
         reserved = _reserve_platform_slot(pending_slot, lease_ttl_seconds=pending_lease)
+        lease_ttl = (
+            effective_e2b_lease_ttl(spec.ttl_seconds)
+            if spec.bounded_lease
+            else max(1, int(spec.ttl_seconds))
+        )
         create_kwargs: dict[str, Any] = {
             "template": template,
-            "timeout": spec.ttl_seconds,
+            "timeout": lease_ttl,
             "secure": True,
             "allow_internet_access": True,
             "network": network,
@@ -1261,7 +1368,7 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             raise
         sandbox_id = str(getattr(sandbox, "sandbox_id", "") or "")
         sandbox_lease = max(
-            int(spec.ttl_seconds or 0) + _SLOT_TTL_BUFFER_SECONDS,
+            lease_ttl + _SLOT_TTL_BUFFER_SECONDS,
             _MIN_SLOT_LEASE_SECONDS,
         )
         if reserved:
@@ -1269,6 +1376,10 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                 pending_slot,
                 sandbox_id or pending_slot,
                 lease_ttl_seconds=sandbox_lease,
+            )
+        if sandbox_id:
+            record_sandbox_lease_expiry(
+                sandbox_id, datetime.now(UTC) + timedelta(seconds=lease_ttl)
             )
         try:
             initialized = _call(
@@ -1638,6 +1749,83 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
         if limit is not None:
             items = items[:limit]
         return [self._snapshot_to_info(item) for item in items]
+
+    def list_sandboxes(
+        self,
+        *,
+        metadata: dict[str, str] | Any = None,
+        limit: int | None = None,
+        timeout: int = 30,
+    ) -> list[SandboxSummary]:
+        from e2b import Sandbox
+
+        list_fn = getattr(Sandbox, "list", None)
+        if not callable(list_fn):
+            return []
+        kwargs: dict[str, Any] = {}
+        if _supports_kwarg(list_fn, "api_key"):
+            kwargs["api_key"] = self.api_key
+        if _supports_kwarg(list_fn, "request_timeout"):
+            kwargs["request_timeout"] = timeout
+        if limit is not None and _has_explicit_param(list_fn, "limit"):
+            kwargs["limit"] = limit
+        paginator = _call(list_fn, **kwargs)
+        items: list[Any] = []
+        if hasattr(paginator, "next_items") and callable(paginator.next_items):
+            while True:
+                batch = list(paginator.next_items() or [])
+                if not batch:
+                    break
+                items.extend(batch)
+                if (limit is not None and len(items) >= limit) or not getattr(
+                    paginator, "has_next", False
+                ):
+                    break
+        elif paginator is not None:
+            items = list(paginator)
+        results: list[SandboxSummary] = []
+        for raw in items:
+            sid = _sandbox_id_of(raw)
+            if not sid:
+                continue
+            raw_meta = getattr(raw, "metadata", None)
+            meta = (
+                {str(k): str(v) for k, v in raw_meta.items()}
+                if isinstance(raw_meta, dict)
+                else {}
+            )
+            if metadata and any(
+                meta.get(str(k)) != str(v) for k, v in metadata.items()
+            ):
+                continue
+            raw_started = getattr(raw, "started_at", None)
+            started_at: datetime | None = None
+            if isinstance(raw_started, datetime):
+                started_at = (
+                    raw_started.replace(tzinfo=UTC)
+                    if raw_started.tzinfo is None
+                    else raw_started
+                )
+            elif isinstance(raw_started, str) and raw_started.strip():
+                try:
+                    parsed = datetime.fromisoformat(raw_started.replace("Z", "+00:00"))
+                    started_at = (
+                        parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
+                    )
+                except ValueError:
+                    started_at = None
+            raw_state = getattr(raw, "state", None)
+            results.append(
+                SandboxSummary(
+                    id=sid,
+                    metadata=meta,
+                    started_at=started_at,
+                    state=str(raw_state) if raw_state is not None else None,
+                )
+            )
+            if limit is not None and len(results) >= limit:
+                break
+        return results
 
     def delete_snapshot(
         self, snapshot_id: str, *, sandbox_id: str | None = None
