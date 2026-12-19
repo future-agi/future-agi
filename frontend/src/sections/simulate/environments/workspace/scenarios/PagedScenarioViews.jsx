@@ -5,17 +5,15 @@ import {
   Stack,
   Typography,
   Pagination,
+  CircularProgress,
   Collapse,
   Button,
-  Checkbox,
-  Divider,
-  Skeleton,
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import ScenarioTable from "./ScenarioTable";
 import GroupedScenarioList from "./GroupedScenarioList";
-import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
+import { TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import ScenarioBatchContainer from "./ScenarioBatchContainer";
 import { useScenarioColumnWidths } from "./scenarioColumnWidths";
 import {
@@ -31,8 +29,6 @@ import {
 } from "./scenarios.constants";
 
 import { LIFECYCLE_STATE, isRunnable } from "./lifecycleView";
-
-const SKELETON_ROWS = 6;
 
 const VERSION_ORIGIN_TO_BATCH_SOURCE = Object.freeze({
   authoring: SCENARIO_BATCH_SOURCE.DERIVED,
@@ -122,7 +118,7 @@ export default function PagedScenarioViews({
     loading,
     switching,
   } = pageData;
-  // No rows for this search, filter or suite yet: skeletons, never the last answer.
+  // No rows for this search, filter or suite yet: show the spinner over an empty body, never the last answer.
   const pending = loading || switching;
 
   const shownGroups = pageGroups.filter((g) => !hiddenGroupIds.includes(g.id));
@@ -249,11 +245,26 @@ export default function PagedScenarioViews({
           (in ScenariosStep) while a selection is active, so acting on rows
           never shifts this table down. */}
 
+      {/* Loading veil — a page fetch is a real round trip in the seam. */}
+      {pending && (
+        <Box
+          sx={{
+            position: "absolute",
+            inset: 0,
+            zIndex: 3,
+            display: "grid",
+            placeItems: "center",
+            bgcolor: (t) => `${t.palette.background.paper}99`,
+          }}
+        >
+          <CircularProgress size={22} />
+        </Box>
+      )}
+
       <Box ref={scrollRef} sx={scrollSx}>
         {pending && view === "table" ? (
           <ScenarioTable
             rows={[]}
-            skeletonRows={SKELETON_ROWS}
             selection={selection}
             pageIds={[]}
             onTogglePage={onTogglePage}
@@ -262,26 +273,7 @@ export default function PagedScenarioViews({
             columnWidths={columnWidths}
           />
         ) : pending ? (
-          <Stack aria-busy="true" divider={<Divider />}>
-            {Array.from({ length: SKELETON_ROWS }, (_, index) => (
-              <Stack
-                key={index}
-                data-testid="scenario-skeleton-row"
-                direction="row"
-                alignItems="center"
-                spacing={1}
-                sx={{ px: 1.5, minHeight: ROW_HEIGHT.default }}
-              >
-                <Checkbox size="small" disabled />
-                <Skeleton
-                  variant="rounded"
-                  height={10}
-                  width={`${30 + ((index * 17) % 30)}%`}
-                  sx={{ bgcolor: "divider" }}
-                />
-              </Stack>
-            ))}
-          </Stack>
+          <Box sx={{ minHeight: 160 }} />
         ) : isEmpty ? (
           <Box sx={{ px: 3, py: 6, textAlign: "center" }}>
             <Typography sx={{ typography: "s1", color: "text.subtitle" }}>
@@ -663,14 +655,7 @@ function FilterReadout({
       : "";
   return (
     <Stack direction="row" alignItems="center" spacing={0.5}>
-      {pending ? (
-        <Skeleton
-          variant="rounded"
-          width={96}
-          height={10}
-          sx={{ bgcolor: "divider" }}
-        />
-      ) : (
+      {!pending && (
         <Typography
           sx={{
             typography: "s3",

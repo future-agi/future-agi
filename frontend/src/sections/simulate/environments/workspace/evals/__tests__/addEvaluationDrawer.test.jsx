@@ -483,11 +483,15 @@ describe("AddEvaluationDrawer — load states", () => {
     expect(screen.getByTestId("eval-picker")).toBe(node);
   });
 
-  it("shows skeletons, not the not-built message, while the run test's evals load", async () => {
+  it("shows a spinner, not the not-built message, while the run test's evals load", async () => {
     axios.get.mockReturnValue(new Promise(() => {}));
     render(<AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />);
     await waitFor(() => expect(axios.get).toHaveBeenCalled());
-    expect(document.querySelector('[aria-busy="true"]')).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(document.querySelector(".MuiSkeleton-root")).toBeNull();
+    const paper = document.querySelector(".MuiDrawer-paper");
+    expect(paper).not.toBeNull();
+    expect(getComputedStyle(paper).width).toBe("560px");
     expect(screen.queryByText("Not ready yet")).toBeNull();
     expect(screen.queryByTestId("eval-picker")).toBeNull();
   });
@@ -951,9 +955,8 @@ describe("AddEvaluationDrawer — editing an eval by id", () => {
     axios.get.mockReturnValue(new Promise(() => {}));
     renderById();
 
-    await waitFor(() =>
-      expect(document.querySelector('[aria-busy="true"]')).toBeInTheDocument(),
-    );
+    expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+    expect(document.querySelector(".MuiSkeleton-root")).toBeNull();
     expect(screen.queryByText("This evaluation no longer exists.")).toBeNull();
   });
 

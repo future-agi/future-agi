@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
 import { useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Box, Button, Skeleton, Stack } from "@mui/material";
+import { Box, Button, CircularProgress, Stack } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import {
   EvalPickerDrawer,
@@ -91,9 +91,6 @@ const withRowErrorLocalizer = (body, row) => {
  * and saving edits it in place. Grading after an edit is the host's call, so
  * nothing is graded here.
  */
-// EvalPickerDrawer's default width.
-const PICKER_WIDTH = 960;
-
 export default function AddEvaluationDrawer({
   open,
   env,
@@ -336,12 +333,7 @@ export default function AddEvaluationDrawer({
   }
 
   return (
-    // While loading it takes the picker's width, so the picker doesn't open wider over it.
-    <SideDrawer
-      open={open}
-      onClose={handleClose}
-      width={pending && !editRefusal ? PICKER_WIDTH : 560}
-    >
+    <SideDrawer open={open} onClose={handleClose} width={560}>
       <Box sx={{ p: 3 }}>
         {editRefusal ? (
           <EmptyState
@@ -357,22 +349,8 @@ export default function AddEvaluationDrawer({
             }
           />
         ) : pending ? (
-          <Stack spacing={1.5} aria-busy="true">
-            <Skeleton
-              variant="rounded"
-              width={160}
-              height={14}
-              sx={{ bgcolor: "divider" }}
-            />
-            {[72, 56, 64, 48, 60].map((w) => (
-              <Skeleton
-                key={w}
-                variant="rounded"
-                width={`${w}%`}
-                height={12}
-                sx={{ bgcolor: "divider" }}
-              />
-            ))}
+          <Stack alignItems="center" sx={{ py: 6 }}>
+            <CircularProgress size={22} />
           </Stack>
         ) : failed ? (
           <EmptyState

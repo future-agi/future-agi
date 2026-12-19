@@ -47,7 +47,7 @@ export default function useScenarioPage({
   });
   const data = query.data;
   // keepPreviousData keeps a page change on screen; a new search, filter,
-  // suite or grouping has no rows yet, so the views show skeletons instead.
+  // suite or grouping has no rows yet, so the views show the loading spinner instead.
   const listKey = JSON.stringify([search, filters, groupBy, ordering]);
   const settledKey = useRef(null);
   if (data && !query.isPlaceholderData) settledKey.current = listKey;
