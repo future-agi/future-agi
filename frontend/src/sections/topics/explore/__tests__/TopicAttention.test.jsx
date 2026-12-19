@@ -777,3 +777,74 @@ describe("Worth your attention on a saved report", () => {
     expect(screen.getByRole("button", { name: "Simulate fix" })).toBeEnabled();
   });
 });
+
+// Once Simulate has tried a topic's fix (GET /tracer/topics/simulations/),
+// its card says the result and its action is the topic's fix plan, as the
+// design's changeCard and heroCard do after a simulation.
+describe("a card whose fix Simulate has tried", () => {
+  const tried = { topic_id: "promo", with_fix: 0.88, was: 0.61, cases: 40 };
+  const promo = {
+    ...refund,
+    id: "promo",
+    name: "Promo code not working",
+    headline: "Promo code not working",
+    hero: false,
+    marker: null,
+  };
+
+  it("says a side card's result and offers its fix plan", () => {
+    const onFixPlan = vi.fn();
+    const side = { ...promo, simulation: tried };
+    const { container, onFix } = renderCards({
+      topics: [refund, side, cancel],
+      ranked: [refund, side, cancel],
+      onFixPlan,
+    });
+    const card = container.querySelector("[data-card-topic='promo']");
+    expect(within(card).getByText("88% with fix · was 61%")).toHaveAttribute(
+      "title",
+      "Test run, not live",
+    );
+    // The card says only the result: no measure figure beside it.
+    expect(within(card).queryByText("resolution rate")).toBeNull();
+    expect(
+      within(card).queryByRole("button", { name: /^Simulate fix/ }),
+    ).toBeNull();
+    fireEvent.click(
+      within(card).getByRole("button", {
+        name: "Fix plan: Promo code not working",
+      }),
+    );
+    expect(onFixPlan).toHaveBeenCalledWith(side);
+    expect(onFix).not.toHaveBeenCalled();
+  });
+
+  it("keeps Simulate fix on a card with no result", () => {
+    const { container } = renderCards({
+      topics: [refund, promo, cancel],
+      ranked: [refund, promo, cancel],
+      onFixPlan: vi.fn(),
+    });
+    const card = container.querySelector("[data-card-topic='promo']");
+    expect(within(card).queryByText(/with fix/)).toBeNull();
+    expect(
+      within(card).getByRole("button", {
+        name: "Simulate fix: Promo code not working",
+      }),
+    ).toBeEnabled();
+  });
+
+  it("says the lead's result beside its goal and leads to its fix plan", () => {
+    const onFixPlan = vi.fn();
+    const lead = { ...refund, simulation: { ...tried, topic_id: "refund" } };
+    renderCards({ topics: [lead, cancel], ranked: [lead, cancel], onFixPlan });
+    expect(screen.getByTestId("hero-simulation")).toHaveTextContent("fix 88%");
+    expect(screen.getByTestId("hero-simulation")).toHaveAttribute(
+      "title",
+      "Test run, not live: 88% with fix · was 61%, on the topic's failing cases",
+    );
+    expect(screen.queryByRole("button", { name: "Simulate fix" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fix plan" }));
+    expect(onFixPlan).toHaveBeenCalledWith(lead);
+  });
+});

@@ -28,6 +28,7 @@ from tracer.views.topics import (
     review,
     sessions,
     setup,
+    simulations,
     split,
     topic,
     track,
@@ -149,6 +150,11 @@ urlpatterns = [
         name="topics-assignments-lookup",
     ),
     path("topics/rate/", rate.TopicsRateView.as_view(), name="topics-rate"),
+    path(
+        "topics/simulations/",
+        simulations.TopicSimulationsView.as_view(),
+        name="topics-simulations",
+    ),
     path("topics/pricing/", org.TopicsPricingView.as_view(), name="topics-pricing"),
     path("topics/alerts/", alerts.TopicAlertsView.as_view(), name="topics-alerts"),
     path(

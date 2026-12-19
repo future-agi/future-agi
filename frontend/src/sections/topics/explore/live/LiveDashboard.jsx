@@ -82,6 +82,7 @@ import {
   liveSorts,
   overviewCall,
   crossesLenses,
+  withSimulations,
 } from "./liveModel";
 import ReviewDrawer from "./customize/ReviewDrawer";
 import LiveTiles from "./LiveTiles";
@@ -920,6 +921,15 @@ function ReadyDashboard({
   const heldChanges = useHeld(changes, sameScope, () =>
     cachedRead(client, "changes", scope),
   );
+  // What Simulate found when it tried each topic's fix: a card with a result
+  // says it and offers the topic's fix plan. Without one (none run, or the
+  // read failed) the cards stay as they are.
+  const simulations = useLiveRead(
+    "simulations",
+    { project_id: projectId, lens: lensId },
+    enabled && showHero && !basic,
+  );
+  const simulated = simulations.data?.results;
   const breakDown = useLiveRead(
     "split",
     {
@@ -963,7 +973,10 @@ function ReadyDashboard({
   );
   const shown = useMemo(() => findTopics(topics, query), [topics, query]);
   const columns = breakdown?.values?.map((item) => item.label || item.v) ?? [];
-  const goalCards = rankedHighlights(shown, cards, measure);
+  const goalCards = useMemo(
+    () => withSimulations(rankedHighlights(shown, cards, measure), simulated),
+    [shown, cards, measure, simulated],
+  );
   // The lead card offers to explain its change only when it shows one: the
   // same lead and the same size of change that the card draws.
   const lead = showHero
@@ -1544,6 +1557,7 @@ function ReadyDashboard({
               onOpen={(t) => open(t)}
               onWhy={whyOn && leadMoved ? handoffs.explain : undefined}
               onFix={canWrite ? (t) => open(t, "simulate") : undefined}
+              onFixPlan={(t) => open(t, "fix")}
               onMore={jump}
               filtered={narrowed}
               onHover={setHovered}

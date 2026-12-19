@@ -887,7 +887,41 @@ function resolvedShare(topic, measure) {
   return (topic.outcomes.resolved ?? 0) / topic.sessions;
 }
 
-function Side({ topic, measure, volume, onOpen, units, onFix, onHover }) {
+// What Simulate found when it tried a fix on the topic's failing cases, as
+// the design words it: "88% with fix · was 61%" (the cases' pass rate with
+// the winning change, and before it).
+const simulationLine = (tried) =>
+  `${metric(tried.with_fix, "pct")} with fix · was ${metric(tried.was, "pct")}`;
+// A card whose fix can be tried: Simulate fix until a run has a result, then
+// the topic's fix plan.
+const FIX_ACTIONS = new Set(["simulate_fix", "fix_plan"]);
+
+function SimulationResult({ tried }) {
+  return (
+    <Stack
+      {...horizontal}
+      gap={0.5}
+      title="Test run, not live"
+      data-testid="card-simulation"
+      sx={{ typography: "s1", color: "status.success.fg" }}
+    >
+      <Iconify icon="solar:check-circle-linear" width={14} />
+      {simulationLine(tried)}
+    </Stack>
+  );
+}
+SimulationResult.propTypes = { tried: PropTypes.object.isRequired };
+
+function Side({
+  topic,
+  measure,
+  volume,
+  onOpen,
+  units,
+  onFix,
+  onFixPlan,
+  onHover,
+}) {
   const theme = useTheme();
   const color = seriesColor(theme, 0);
   const { kind, live } = topic;
@@ -997,10 +1031,14 @@ function Side({ topic, measure, volume, onOpen, units, onFix, onHover }) {
       );
   // A live card shows a change only as big as a table row would show.
   const change = !live || strongChange(topic.measure, measure.unit);
+  // What Simulate found for this topic's fix, once a run has a result.
+  const tried = live ? topic.simulation ?? null : null;
   // The card's one action: Simulate fix where the server says a fix can be
-  // tried (it opens the topic's simulate step), else Open topic.
-  const simulate =
-    Boolean(live && onFix) && topic.action?.id === "simulate_fix";
+  // tried (it opens the topic's simulate step); once tried, Fix plan (the
+  // topic's Close the loop); else Open topic.
+  const fixable = Boolean(live) && FIX_ACTIONS.has(topic.action?.id);
+  const simulate = fixable && !tried && Boolean(onFix);
+  const planned = fixable && Boolean(tried) && Boolean(onFixPlan);
   // Hovering a card marks its topic's row in the list below.
   const hover = onHover
     ? {
@@ -1050,27 +1088,34 @@ function Side({ topic, measure, volume, onOpen, units, onFix, onHover }) {
             />
           ))}
         </Stack>
-        <Stack {...horizontal} alignItems="baseline">
-          {figure ? (
-            <>
-              <Box sx={number}>{figure[0]}</Box>
-              <Box sx={caption}>{figure[1]}</Box>
-            </>
-          ) : (
-            <>
-              <Box sx={number}>{metric(topic.measure.value, measure.unit)}</Box>
-              <Box sx={caption}>{measure.label.toLowerCase()}</Box>
-              {change && (
-                <Delta
-                  reading={topic.measure}
-                  measure={measure}
-                  comparison={topic.comparison}
-                  compact={Boolean(live)}
-                />
-              )}
-            </>
-          )}
-        </Stack>
+        {/* After a simulation the card says only its result. */}
+        {tried ? (
+          <SimulationResult tried={tried} />
+        ) : (
+          <Stack {...horizontal} alignItems="baseline">
+            {figure ? (
+              <>
+                <Box sx={number}>{figure[0]}</Box>
+                <Box sx={caption}>{figure[1]}</Box>
+              </>
+            ) : (
+              <>
+                <Box sx={number}>
+                  {metric(topic.measure.value, measure.unit)}
+                </Box>
+                <Box sx={caption}>{measure.label.toLowerCase()}</Box>
+                {change && (
+                  <Delta
+                    reading={topic.measure}
+                    measure={measure}
+                    comparison={topic.comparison}
+                    compact={Boolean(live)}
+                  />
+                )}
+              </>
+            )}
+          </Stack>
+        )}
         <Box
           sx={{
             mt: "auto",
@@ -1089,13 +1134,32 @@ function Side({ topic, measure, volume, onOpen, units, onFix, onHover }) {
             ...caption,
             mt: 0.5,
             minHeight: 24,
-            visibility: simulate ? "hidden" : "visible",
+            visibility: simulate || planned ? "hidden" : "visible",
           }}
         >
           Open topic
           <Iconify icon="solar:arrow-right-linear" width={14} />
         </Stack>
       </ButtonBase>
+      {planned && (
+        <Box sx={{ position: "absolute", bottom: 10, left: 10 }}>
+          <Tooltip
+            title={`${topic.name} at Close the loop: the 4-step fix plan`}
+            arrow
+            describeChild
+          >
+            <Button
+              size="small"
+              color="inherit"
+              onClick={() => onFixPlan(topic)}
+              aria-label={`Fix plan: ${topic.name}`}
+              endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+            >
+              Fix plan
+            </Button>
+          </Tooltip>
+        </Box>
+      )}
       {simulate && (
         <Box sx={{ position: "absolute", bottom: 10, left: 10 }}>
           <Button
@@ -1132,6 +1196,8 @@ Side.propTypes = {
   units: PropTypes.object.isRequired,
   // Opens the topic's simulate step (a card whose fix can be tried).
   onFix: PropTypes.func,
+  // Opens the topic's Close the loop (a card whose fix Simulate has tried).
+  onFixPlan: PropTypes.func,
   // (topic id | null): the card under the pointer or in focus.
   onHover: PropTypes.func,
 };
@@ -1238,6 +1304,7 @@ export default function TopicAttention({
   ranked,
   onWhy,
   onFix,
+  onFixPlan,
   busy,
   onMore,
   filtered,
@@ -1290,6 +1357,7 @@ export default function TopicAttention({
               onOpen={onOpen}
               units={units}
               onFix={onFix}
+              onFixPlan={onFixPlan}
               onHover={onHover}
             />
           ))}
@@ -1335,11 +1403,18 @@ export default function TopicAttention({
     : goal == null
       ? null
       : `goal ${measure.higher_is_better === false ? "< " : ""}${metric(goal, measure.unit)}`;
+  // What Simulate found for the lead's fix, once a run has a result.
+  const tried = live ? lead.simulation ?? null : null;
   // A live card offers Simulate fix only where the server says a fix can be
-  // tried; a saved report's, by its kind.
+  // tried, and Fix plan once Simulate has tried it; a saved report's, by
+  // its kind.
   const simulate =
     Boolean(onFix) &&
-    (live ? lead.action?.id === "simulate_fix" : !NO_SIMULATION.has(lead.kind));
+    (live
+      ? lead.action?.id === "simulate_fix" && !tried
+      : !NO_SIMULATION.has(lead.kind));
+  const planned =
+    live && Boolean(tried && onFixPlan) && FIX_ACTIONS.has(lead.action?.id);
   // The big number's tip: what it is, and what it was before.
   const valueTip = perDay
     ? `${capital(units.many)} a day${Number.isFinite(perDay.before) ? ` · Was ${formatCount(Math.round(perDay.before))} a day` : ""}`
@@ -1474,6 +1549,21 @@ export default function TopicAttention({
                 </Box>
               </Tooltip>
             )}
+            {/* Once Simulate has tried a fix: the cases' pass rate with it. */}
+            {tried && (
+              <Box
+                component="span"
+                title={`Test run, not live: ${simulationLine(tried)}, on the topic's failing cases`}
+                data-testid="hero-simulation"
+                sx={{
+                  typography: "s1",
+                  color: "status.success.fg",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {`fix ${metric(tried.with_fix, "pct")}`}
+              </Box>
+            )}
           </Stack>
           {/* The filters keep only the release's units: there is no before,
               and the card says so where its change would be. */}
@@ -1505,6 +1595,27 @@ export default function TopicAttention({
                     startIcon={<Iconify icon="solar:play-linear" width={15} />}
                   >
                     Simulate fix
+                  </Button>
+                </Box>
+              </Tooltip>
+            )}
+            {planned && (
+              <Tooltip
+                title="The 4-step plan on the topic page"
+                arrow
+                describeChild
+              >
+                <Box component="span" sx={{ mr: "auto" }}>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    color="inherit"
+                    onClick={() => onFixPlan(lead)}
+                    endIcon={
+                      <Iconify icon="solar:arrow-right-linear" width={15} />
+                    }
+                  >
+                    Fix plan
                   </Button>
                 </Box>
               </Tooltip>
@@ -1587,6 +1698,7 @@ export default function TopicAttention({
                 onOpen={onOpen}
                 units={units}
                 onFix={onFix}
+                onFixPlan={onFixPlan}
                 onHover={onHover}
               />
             ))}
@@ -1602,6 +1714,8 @@ TopicAttention.propTypes = {
   onOpen: PropTypes.func.isRequired,
   onExplain: PropTypes.func,
   onFix: PropTypes.func,
+  // Opens a topic's Close the loop once Simulate has tried its fix.
+  onFixPlan: PropTypes.func,
   onWhy: PropTypes.func,
   // Live Topics' server-ranked cards; null while they load.
   ranked: PropTypes.array,
