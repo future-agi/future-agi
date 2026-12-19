@@ -306,7 +306,7 @@ from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
-    max_executions_per_run,
+    effective_max_executions_per_run,
 )
 from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.throttles import HarnessSecretCompareThrottle
@@ -3418,7 +3418,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 **plan,
                 "trials": query["trials"],
                 "calls": len(selected) * query["trials"],
-                "max_executions": max_executions_per_run(),
+                "max_executions": effective_max_executions_per_run(job.payload),
             }
         )
 

@@ -115,6 +115,36 @@ def max_executions_per_run() -> int:
     return int(settings.HARNESS_MAX_EXECUTIONS_PER_RUN)
 
 
+def effective_max_executions_per_run(
+    payload: Mapping[str, Any] | None = None, *, slots: int | None = None
+) -> int:
+    """Most scenarios × trials one simulation run may submit under both the configured
+    limit and the active sandbox provider's maximum lifetime."""
+    from simulate.services.hosted_sandbox import sandbox_runtime_policy
+
+    configured = max_executions_per_run()
+    max_ttl_seconds = sandbox_runtime_policy().max_ttl_seconds
+    if max_ttl_seconds is None:
+        return configured
+    if max_ttl_seconds <= 0:
+        return 0
+    if slots is None:
+        if payload is not None:
+            try:
+                effective_slots = admitted_slots(
+                    payload, launch_snapshot_digest(payload)
+                )
+            except ValueError:
+                effective_slots = 1
+        else:
+            effective_slots = 1
+    else:
+        effective_slots = slots
+    effective_slots = max(1, effective_slots)
+    provider_cap = (max_ttl_seconds // RUN_SECONDS_PER_SCENARIO) * effective_slots
+    return min(configured, provider_cap)
+
+
 def _validate_provider_runtime(
     environment_seconds: int, runtime_seconds: int, slots: int = 1
 ) -> None:
@@ -138,7 +168,7 @@ def _validate_provider_runtime(
         )
         raise HostedHarnessError(
             "run_too_large",
-            f"selected run requires {runtime_seconds} seconds, but the E2B plan "
+            f"selected run requires {runtime_seconds} seconds, but the sandbox runtime limit "
             f"allows at most {max_ttl_seconds} seconds; {guidance}",
             status_code=400,
         )
