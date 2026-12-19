@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
-  Alert,
   Box,
   Button,
   Link,
@@ -88,13 +87,12 @@ export default function LiveCloseLoop({
   );
   const [flash, setFlash] = useState(null);
   const loop = useLoopSteps({
-    projectId,
     route,
     unit,
     askDenied,
     canAsk: Boolean(onAsk),
   });
-  const { steps, environments, simulate, evalSaves, evalShown, canRun } = loop;
+  const { steps, evalSaves, evalShown, canRun } = loop;
   // Check in Ask (step 1 on a project that counts runs) and Cheaper model
   // hand off: neither is numbered nor counted.
   const tracked = steps.filter(
@@ -107,7 +105,7 @@ export default function LiveCloseLoop({
   const simulations = useLiveRead(
     "simulations",
     { project_id: projectId, lens },
-    canRun && !basic && simulate,
+    canRun && !basic,
   );
   const simulation =
     (simulations.data?.results ?? []).find(
@@ -398,29 +396,6 @@ export default function LiveCloseLoop({
           <React.Fragment key={id}>{stepOf(id)}</React.Fragment>
         ))}
       </Box>
-      {/* Simulate fix was asked for (the overview's or the explainer's
-          button) where nothing can replay the cases: say what to set up. */}
-      {params.get("action") === "simulate" &&
-        environments.isSuccess &&
-        !simulate && (
-          <Alert
-            severity="info"
-            data-testid="close-loop-no-environment"
-            action={
-              <Button
-                color="inherit"
-                size="small"
-                onClick={() =>
-                  navigate(paths.dashboard.simulate.environments.root)
-                }
-              >
-                Open Simulate
-              </Button>
-            }
-          >
-            {`Simulate fix needs an environment that can replay this topic's ${units.many}, and this project has none yet. Build one in Simulate › Environments.`}
-          </Alert>
-        )}
       {showErrors && (
         <Stack
           direction="row"

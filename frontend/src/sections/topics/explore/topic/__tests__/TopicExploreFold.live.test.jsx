@@ -29,11 +29,6 @@ vi.mock("src/hooks/useCapabilities", () => ({
   CAPABILITY: { INSTANT_EVAL: "instant_eval" },
   useFeatureDenied: () => false,
 }));
-// The environments read sits in the Simulate API module, which loads the
-// whole generated schema file; the views here only need its answer.
-vi.mock("../loop/useLoopSteps", () => ({
-  useSimulateReady: () => true,
-}));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 

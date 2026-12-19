@@ -616,7 +616,6 @@ function ScopedTopic({
   const denied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   // The steps Close the loop shows, so the Fix plan button counts the same.
   const loopSteps = useLoopSteps({
-    projectId,
     route: data?.route ?? null,
     unit: data?.unit || undefined,
     askDenied: denied,

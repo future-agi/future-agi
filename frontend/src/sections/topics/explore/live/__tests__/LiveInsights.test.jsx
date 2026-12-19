@@ -26,11 +26,6 @@ const reads = vi.hoisted(() => ({
   calls: [],
   error: false,
   refetch: vi.fn(),
-  // Whether an environment can replay a topic's cases (Simulate fix).
-  simulateReady: true,
-}));
-vi.mock("../../topic/loop/useLoopSteps", () => ({
-  useSimulateReady: () => reads.simulateReady,
 }));
 vi.mock("src/utils/copyToClipboard", () => ({
   copyToClipboard: vi.fn(async () => true),
@@ -132,7 +127,6 @@ beforeEach(() => {
   reads.grid = null;
   reads.calls = [];
   reads.error = false;
-  reads.simulateReady = true;
   reads.refetch.mockReset();
   releases.list = [];
   releases.asked = [];
@@ -1846,31 +1840,6 @@ describe("What to fix first, by the kind of fix", () => {
         name: "Others (4): 250 lost in hidden topics",
       }),
     ).toBeVisible();
-  });
-
-  it("offers the fix plan in Simulate fix's place where nothing can replay the cases", () => {
-    reads.simulateReady = false;
-    reads.views.fixfirst = envelope("fixfirst", {
-      items: [
-        row({
-          topic_id: "refund",
-          name: "Refund status",
-          chips: ["got_worse"],
-          action: { id: "simulate_fix", label: "Simulate fix" },
-        }),
-      ],
-    });
-    const { onOpen } = setup("fixfirst");
-    expect(
-      screen.queryByRole("button", { name: "Simulate fix: Refund status" }),
-    ).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Fix plan: Refund status" }),
-    );
-    expect(onOpen).toHaveBeenLastCalledWith(
-      expect.objectContaining({ topic_id: "refund" }),
-      "fix",
-    );
   });
 
   it("names a week as this week in a Fix first feature request", async () => {

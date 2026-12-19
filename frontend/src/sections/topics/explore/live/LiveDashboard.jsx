@@ -108,7 +108,6 @@ import { fetchTopicUnits } from "../api/topicApi";
 import { REPORT_HANDOVER, liveReportSeed } from "../topicHandoffs";
 import { insightsReportLink } from "src/sections/projects/observeHandoff";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
-import { useSimulateReady } from "../topic/loop/useLoopSteps";
 import LensSorting from "./customize/LensSorting";
 import {
   ADD_GROUPING,
@@ -988,15 +987,6 @@ function ReadyDashboard({
     () => withSimulations(rankedHighlights(shown, cards, measure), simulated),
     [shown, cards, measure, simulated],
   );
-  // Simulate fix only where an environment can replay the cases; else the
-  // cards offer the topic's fix plan. Read only when a card offers it.
-  const offersSimulate =
-    canWrite &&
-    Array.isArray(goalCards) &&
-    goalCards.some((card) => card?.action?.id === "simulate_fix");
-  const simulateReady = useSimulateReady(projectId, {
-    enabled: offersSimulate,
-  });
   // The lead card offers to explain its change only when it shows one: the
   // same lead and the same size of change that the card draws.
   const lead = showHero
@@ -1596,7 +1586,6 @@ function ReadyDashboard({
               onFix={canWrite ? (t) => open(t, "simulate") : undefined}
               // Close the loop shows only to people who can start its steps.
               onFixPlan={canWrite ? (t) => open(t, "fix") : undefined}
-              simulateReady={simulateReady}
               onMore={jump}
               filtered={narrowed}
               onHover={setHovered}

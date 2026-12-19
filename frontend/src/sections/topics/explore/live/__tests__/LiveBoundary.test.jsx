@@ -30,11 +30,6 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => state.canWrite,
 }));
-// The environments read sits in the Simulate API module, which loads the
-// whole generated schema file; the dashboard here only needs its answer.
-vi.mock("../../topic/loop/useLoopSteps", () => ({
-  useSimulateReady: () => true,
-}));
 vi.mock("src/sections/projects/Insights/insightsApi", () => ({
   useInsightsConfigs: () => ({ data: state.reports, isSuccess: true }),
 }));

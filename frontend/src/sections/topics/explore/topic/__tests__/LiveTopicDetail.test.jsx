@@ -118,7 +118,7 @@ vi.mock("../loop/LiveCloseLoop", () => ({
     return <section aria-label="Close the loop" />;
   },
 }));
-// No environment can replay the cases: three steps.
+// Three steps, as where Ask is denied and Create eval is left out.
 vi.mock("../loop/useLoopSteps", () => ({
   useLoopSteps: () => ({ steps: ["eval", "dataset", "watch"] }),
 }));

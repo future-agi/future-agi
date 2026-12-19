@@ -241,31 +241,34 @@ describe("Close the loop's head", () => {
     ]);
   });
 
-  it("hides Simulate fix where no environment can replay the cases", () => {
+  // The design's four steps stay where no environment can replay the cases
+  // yet: Simulate fix's drawer says so, and its hand-off shows what to set
+  // up (it was hidden, and its buttons then ended on a note).
+  it("keeps Simulate fix where no environment can replay the cases yet", async () => {
     h.linked.mockReturnValue({
       data: [{ id: "env-1", status: "building" }],
       isSuccess: true,
     });
     mount();
-    expect(within(card()).queryByText("Simulate fix")).toBeNull();
-    expect(within(card()).getByText("0/3 done")).toBeVisible();
-    expect(screen.queryByTestId("close-loop-no-environment")).toBeNull();
-  });
-
-  it("says what Simulate fix needs when a button asked for it", async () => {
-    h.linked.mockReturnValue({ data: [], isSuccess: true });
-    mount({}, "/topic?action=simulate");
-    expect(screen.getByTestId("close-loop-no-environment")).toHaveTextContent(
-      "Simulate fix needs an environment that can replay this topic's sessions",
-    );
+    expect(within(card()).getByText("Simulate fix")).toBeVisible();
+    expect(within(card()).getByText("0/4 done")).toBeVisible();
     fireEvent.mouseOver(
       screen.getByRole("img", { name: "About the fix plan" }),
     );
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /Three steps in any order/,
+      /Four steps in any order/,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Open Simulate" }));
-    expect(where()).toBe("/dashboard/simulate/environments");
+  });
+
+  it("opens Simulate fix when a button asked for it, saying no environment can take the cases yet", async () => {
+    h.linked.mockReturnValue({ data: [], isSuccess: true });
+    mount({}, "/topic?action=simulate");
+    const panel = await drawer("Simulate fix");
+    expect(within(panel).getByTestId("goal-bullet")).toBeVisible();
+    expect(within(panel).getByTestId("simulate-no-environment")).toBeVisible();
+    expect(
+      within(panel).getByRole("button", { name: "Choose environment" }),
+    ).toBeVisible();
   });
 
   it("gives the goal's reason and opens Watch after release from it", async () => {
@@ -676,7 +679,7 @@ describe("Build dataset", () => {
 });
 
 describe("Simulate fix", () => {
-  // Where no environment can take the cases the step is hidden (above).
+  // Where no environment can take the cases the drawer says so (above).
   it("shows the goal and what goes, and hands the cases over", async () => {
     const failing = "11111111-1111-4111-8111-111111111111";
     h.sessions.mockReturnValue({
