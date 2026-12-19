@@ -39,9 +39,10 @@ from tracer.views.why import (
 
 logger = structlog.get_logger(__name__)
 
-# Starts one organization may make in an hour; each reads ClickHouse to
-# sample the rows.
+# Starts, and estimates, one organization may ask for in an hour; each reads
+# ClickHouse to sample the rows.
 RESCORES_PER_HOUR = 10
+QUOTES_PER_HOUR = 60
 CONFIRM_REQUIRED = "confirm_required"
 NOT_AN_EVAL_CHANGE = "Only a change in the eval itself can be re-scored."
 TOO_MANY = "Too many re-scores this hour. Try again later."
@@ -139,9 +140,11 @@ class WhyRescoreView(InsightsLicenseRequired, APIView):
                 status.HTTP_409_CONFLICT, NOT_AN_EVAL_CHANGE, rescore.NOT_AN_EVAL
             )
         confirmed = data.get("confirmed_rows")
-        if confirmed is not None and not _take(
-            f"why-rescore:{explanation.organization_id}", RESCORES_PER_HOUR
-        ):
+        if confirmed is None:
+            bucket, limit = "why-rescore-quote", QUOTES_PER_HOUR
+        else:
+            bucket, limit = "why-rescore", RESCORES_PER_HOUR
+        if not _take(f"{bucket}:{explanation.organization_id}", limit):
             return self._refused(
                 status.HTTP_429_TOO_MANY_REQUESTS, TOO_MANY, "rate_limited"
             )

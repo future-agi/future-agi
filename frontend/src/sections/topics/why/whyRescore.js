@@ -215,6 +215,9 @@ const RESCORED_CHECK = "Re-scored old sessions";
 // The share of the change the eval's own part must carry for the re-score
 // to back the verdict.
 const BACKED_SHARE = 0.5;
+// Sessions each side must have scored by both versions before the re-score
+// says anything about the verdict.
+export const MIN_SIDE_SCORED = 30;
 
 /**
  * The explanation's snapshot as the page shows it once its re-score is
@@ -223,15 +226,22 @@ const BACKED_SHARE = 0.5;
  * the change, sessions score 91% under Tone v3 and 79% under Tone v4.",
  * passed when the new version took at least half of the change on the
  * same sessions and failed otherwise; and "Only timing so far" becomes
- * "Likely" when it passed. The snapshot unchanged until then.
+ * "Likely" when it passed. The snapshot unchanged until then, and while a
+ * side has fewer than MIN_SIDE_SCORED sessions scored by both versions.
  */
 export function rescoredResult(explanation) {
   const result = explanation?.result;
   const model = rescoreModel(explanation);
   if (!result || model?.status !== RESCORE_STATUS.COMPLETED) return result;
   const split = model.split;
-  const before = explanation.rescore?.scores?.before ?? {};
+  const scores = explanation.rescore?.scores ?? {};
+  const before = scores.before ?? {};
   if (!split || !isNumber(before.old) || !isNumber(before.new)) return result;
+  // Too few sessions on a side say nothing either way.
+  const thin = [before, scores.after ?? {}].some(
+    (side) => !(Number(side.n) >= MIN_SIDE_SCORED),
+  );
+  if (thin) return result;
   const backed =
     isNumber(split.reported) &&
     split.reported !== 0 &&

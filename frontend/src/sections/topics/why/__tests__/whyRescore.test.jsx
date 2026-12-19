@@ -280,6 +280,15 @@ describe("What the re-score found", () => {
     });
     expect(small.checks[1].state).toBe("fail");
     expect(small.confidence).toBe("timing_only");
+    // A side with too few sessions scored by both versions says nothing.
+    const thin = rescoredResult({
+      ...saved,
+      rescore: {
+        ...RESCORE,
+        scores: { ...RESCORE.scores, after: { old: 91, new: 79, n: 12 } },
+      },
+    });
+    expect(thin).toBe(saved.result);
   });
 
   it("says why a re-score failed", () => {

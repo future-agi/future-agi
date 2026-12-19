@@ -146,6 +146,37 @@ def stepped(project, refunds_before, refunds_after, total):
     sessions(project, per_day)
 
 
+def test_a_share_shift_beside_a_compared_cause_leaves_the_cause():
+    from tracer.services.why import explain
+    from tracer.tests.test_why_explain import change, compared, sources, states
+
+    # Prompt v2.4 landed at 23:59 and was compared on the same days; Refund
+    # status's share stepped at the next midnight, a minute later.
+    onset = datetime(2026, 11, 25, tzinfo=UTC)
+    prompt = lanes.event(
+        "prompt", "v24", onset - timedelta(minutes=1), "Prompt v2.4", "from Prompts"
+    )
+    shift = {
+        **lanes.event(
+            "traffic", "share:r1", onset, "Refund status share 13% → 40%", "x", "r1"
+        ),
+        "diff": {"topic_id": "r1", "lens": "want", "name": "Refund status"},
+    }
+    result = explain.explain(
+        change(),
+        sources(),
+        [prompt, shift],
+        {prompt["id"]: compared(-35.0)},
+        metric="resolution",
+    )
+    assert result["verdict"]["kind"] == explain.CAUSE
+    assert result["cause_event_id"] == prompt["id"]
+    # The shift is not read as landing together with the prompt: it stays a
+    # lead not checked.
+    assert states(result)["traffic"] == explain.NOT_TESTED
+    assert states(result)["prompt"] == explain.CAUSE
+
+
 @pytest.mark.django_db
 def test_a_small_share_move_is_no_change(observe_project):
     live(observe_project, enabled_at=ENABLED)
