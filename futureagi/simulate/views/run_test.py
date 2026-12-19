@@ -180,7 +180,6 @@ from simulate.serializers.test_execution import (
     TestExecutionStatusSerializer,
 )
 from simulate.services.agent_definition import resolve_api_key_for_version
-from simulate.services.alk_simulate_ingestion import _HARNESS_EVAL_NAMESPACE
 from simulate.services.call_provider import (
     call_agent_provider_expression,
     execution_agent_provider,
@@ -5974,26 +5973,10 @@ class GetEvalConfigStructureView(APIView):
 
 
 def _is_harness_owned_eval_config(eval_config: SimulateEvalConfig) -> bool:
-    """Whether ``eval_config`` is a harness-filled result column on a harness run.
+    """Whether ``eval_config`` is a harness-filled result column on a harness run."""
+    from simulate.services.eval_config_edit import is_harness_owned_eval_config
 
-    User-created eval configs on hosted runs (such as agent evals configured for
-    Ask) may also leave ``mapping`` empty, so an empty mapping alone is not
-    sufficient: a harness-owned column either carries the deterministic harness
-    UUID5 primary key or has at least one ``source="harness"`` verdict recorded
-    under its ID on this run test.
-    """
-    if has_own_mapping(eval_config):
-        return False
-    expected_id = uuid.uuid5(
-        _HARNESS_EVAL_NAMESPACE,
-        f"{eval_config.run_test_id}:{eval_config.eval_template_id}:{eval_config.name}",
-    )
-    if eval_config.id == expected_id:
-        return True
-    return CallExecution.objects.filter(
-        test_execution__run_test_id=eval_config.run_test_id,
-        eval_outputs__contains={str(eval_config.id): {"source": "harness"}},
-    ).exists()
+    return is_harness_owned_eval_config(eval_config)
 
 
 class UpdateEvalConfigView(APIView):
