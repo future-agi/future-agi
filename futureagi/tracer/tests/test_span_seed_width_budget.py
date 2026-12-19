@@ -1,9 +1,9 @@
 """The span list's two row budgets, and the shape that makes them cheap.
 
-Both of this lane's wide statements - the candidate seed and the absence proof
-that tells it where to look - scan the raw span population of an interval, so
-both are budgeted in ROWS and both are costed by the same ``EXPLAIN ESTIMATE``.
-The tests here pin the properties that make that safe:
+Both of the typed-Map lane's wide statements - the candidate seed and the
+absence proof that tells it where to look - scan the raw span population of an
+interval, so both are budgeted in ROWS and both are costed by the same
+``EXPLAIN ESTIMATE``. The tests here pin the properties that make that safe:
 
 * neither the probe nor the proof reads a Map VALUE: the filter's value
   comparison reaches them only inside ``indexHint``, where it prunes granules
@@ -11,11 +11,21 @@ The tests here pin the properties that make that safe:
   stream the population witness names (``test_span_probe_index_witness`` owns
   that witness definition; these tests only require that this statement carry
   it rather than something wider);
-* the probe is costed against THIS lane's population, never the plain time
-  range, for every leaf shape - including one whose type carries no value
-  index at all; and
+* for a typed-Map lane the probe is costed against THAT lane's population,
+  never the plain time range, for every leaf shape - including one whose type
+  carries no value index at all; and
 * neither decides membership: the seed re-applies every leaf and the exact
   latest-state classifier alone publishes a row.
+
+The native status equality/IN lane (TH-8459) is the one exception, by design:
+it takes the SEED budget only - it issues no absence proof at all, because that
+proof is status-blind - and its probe is the plain time range, because its seed
+collapses that whole range before it compares status. See
+``test_status_equality_seed_takes_the_seed_budget_only``. Only a read whose
+client gets its cursor back (built with ``bounded_resumable_read``) takes that
+lane; any other status read - including a bounded export or the dataset
+select-all loop, which continue but cannot resume - keeps the schedule it ships
+with (see ``test_non_resumable_status_read_keeps_its_schedule``).
 
 The absence proof's wall-clock ladder is NOT replaced by the row budget. The
 ladder remains the outer contract each proof validates itself against and the
@@ -244,12 +254,17 @@ def test_a_time_only_list_declares_no_budget_and_no_probe():
 
 @pytest.mark.unit
 def test_a_native_column_list_declares_no_budget_either():
-    """The budget is declared for exactly the shapes it was measured on.
+    """The budget is declared for the shapes whose seed it can bound.
 
     A native-column predicate compiles to no typed-Map population witness, so
-    neither the seed's ``attrs_string`` replay cost model nor the absence
-    proof's witness describes it. Nothing here was measured on that shape, so
-    it keeps the schedule it ships with.
+    the absence proof's witness does not describe it. ``model`` equality also
+    never reaches the ordinary seed (its case-folded comparison is unindexed
+    and it is not a post-collapse admitted column), so its seed stays the
+    ``1 = 1`` time walk it ships with and keeps that schedule. Native status
+    equality/IN is the one native shape whose seed now carries its exact
+    comparison in place of ``1 = 1`` and therefore takes the seed budget; see
+    ``test_status_equality_seed_takes_the_seed_budget_only`` and
+    ``test_status_beside_an_indexed_anchor_keeps_its_schedule``.
     """
 
     subject = SpanListQueryBuilderV2(
@@ -272,6 +287,184 @@ def test_a_native_column_list_declares_no_budget_either():
     assert subject.filter_seed_width_policy() is None
     assert subject.filter_population_discovery_width_policy() is None
     assert subject.supports_filter_seed_density_probe() is False
+
+
+def _status_subject(op="equals", value="ERROR", *, extra=(), resumable=True, **kwargs):
+    # A cursor/keyset read unless a test says otherwise: only those take the
+    # status lane. Production builders default ``bounded_resumable_read`` off.
+    return SpanListQueryBuilderV2(
+        project_id=PROJECT,
+        filters=[
+            time_filter(start=WINDOW[0], end=WINDOW[1]),
+            {
+                "column_id": "status",
+                "filter_config": {
+                    "col_type": "SYSTEM_METRIC",
+                    "filter_type": "text",
+                    "filter_op": op,
+                    "filter_value": value,
+                },
+            },
+            *extra,
+        ],
+        bounded_internal_scan=True,
+        bounded_resumable_read=resumable,
+        **kwargs,
+    )
+
+
+def _native(column, op, value, filter_type="text"):
+    return {
+        "column_id": column,
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": filter_type,
+            "filter_op": op,
+            "filter_value": value,
+        },
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("op,value", [("equals", "ERROR"), ("in", ["ERROR", "OK"])])
+def test_status_equality_seed_takes_the_seed_budget_only(op, value):
+    """TH-8459: an exact post-collapse status seed exhausts sparse slices, so
+    it takes the row-budgeted seed policy - one-hour opening and floor, the
+    density probe above the unprobed cap - instead of doubling blindly to two
+    days. It issues no absence proof: no typed-Map witness, no budget."""
+
+    subject = _status_subject(op, value)
+    assert subject._filter_population_plans() == []
+    policy = subject.filter_seed_width_policy()
+    assert isinstance(policy, FilterSeedWidthPolicy)
+    assert policy.initial_width == timedelta(hours=1)
+    assert policy.min_width == timedelta(hours=1)
+    assert policy.unprobed_cap == timedelta(hours=4)
+    assert policy == _subject(leaves=1).filter_seed_width_policy()
+    assert subject.recommended_filter_initial_slice_width() == timedelta(hours=1)
+    assert subject.filter_population_discovery_width_policy() is None
+    assert subject.supports_filter_seed_density_probe() is True
+    sql, params = subject.build_filter_seed_density_probe_query(
+        slice_start=WINDOW[1] - timedelta(hours=8), slice_end=WINDOW[1]
+    )
+    # The status seed collapses the whole project/hour range before it
+    # compares, so the plain time-range estimate is its real population.
+    assert sql.lstrip().startswith("EXPLAIN ESTIMATE")
+    assert "status" not in sql and "lowerUTF8(" not in sql
+    assert not any(key.startswith("latest_filter_") for key in params)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "op,value,kwargs",
+    [
+        ("not_equals", "ERROR", {}),
+        ("not_in", ["ERROR"], {}),
+        ("is_null", None, {}),
+        ("is_not_null", None, {}),
+        ("contains", "ERR", {}),
+        ("equals", "ERROR", {"bounded_anchor_probe": True}),
+        (
+            "equals",
+            "ERROR",
+            {"bounded_sampling_rate": 10, "bounded_sampling_salt": "fixture"},
+        ),
+        ("equals", "ERROR", {"sort_params": [{"column_id": "cost"}]}),
+        ("equals", "ERROR", {"resumable": False}),
+        ("in", ["ERROR", "OK"], {"resumable": False}),
+    ],
+)
+def test_unadmitted_status_shapes_and_nonordinary_lanes_keep_their_schedule(
+    op, value, kwargs
+):
+    subject = _status_subject(op, value, **kwargs)
+    assert subject.filter_seed_width_policy() is None
+    assert subject.filter_population_discovery_width_policy() is None
+    assert subject.supports_filter_seed_density_probe() is False
+
+
+@pytest.mark.unit
+def test_status_budget_follows_seed_admission_not_the_column_name():
+    """With admission switched off the lane is exactly the old one: no
+    policy, no probe, the selector's own opening width.
+
+    Both builders are RESUMABLE reads, so the only difference between them is
+    the admission hook: without the flag the lane is off anyway and this
+    would pin nothing (``test_non_resumable_status_read_keeps_its_schedule``
+    covers that case)."""
+
+    class NoAdmission(SpanListQueryBuilderV2):
+        def _filter_post_collapse_seed_plans(self, plans, *, ordinary_seed):
+            return []
+
+    # Positive control: the same resumable status read with admission on.
+    assert _status_subject().filter_seed_width_policy() is not None
+    subject = NoAdmission(
+        project_id=PROJECT,
+        filters=_status_subject().filters,
+        bounded_internal_scan=True,
+        bounded_resumable_read=True,
+    )
+    assert subject._bounded_resumable_read is True
+    assert subject.filter_seed_width_policy() is None
+    assert subject.supports_filter_seed_density_probe() is False
+    assert subject.recommended_filter_initial_slice_width() is None
+
+
+@pytest.mark.unit
+def test_non_resumable_status_read_keeps_its_schedule():
+    """A status read with no cursor to resume from is not the status lane.
+
+    The constructor default (``bounded_resumable_read`` off) is how every
+    numbered list, navigation read, bounded export, automation-rule selection
+    and dataset select-all builds. The lane's unprobed cap would stop such a read short of
+    the window its old ``1 = 1`` walk covers, so it keeps that walk's
+    schedule: no policy, no probe, the selector's own opening and maximum
+    widths. Only the explicit flag declares the budget.
+    """
+
+    subject = SpanListQueryBuilderV2(
+        project_id=PROJECT,
+        filters=_status_subject().filters,
+        bounded_internal_scan=True,
+    )
+    assert subject.filter_seed_width_policy() is None
+    assert subject.filter_population_discovery_width_policy() is None
+    assert subject.supports_filter_seed_density_probe() is False
+    assert subject.recommended_filter_initial_slice_width() is None
+    assert subject.recommended_filter_max_slice_width() is None
+    with pytest.raises(ValueError):
+        subject.build_filter_seed_density_probe_query(
+            slice_start=WINDOW[1] - timedelta(hours=8), slice_end=WINDOW[1]
+        )
+    assert _status_subject().filter_seed_width_policy() is not None
+
+
+@pytest.mark.unit
+def test_status_beside_an_indexed_anchor_keeps_its_schedule():
+    """Status with an indexed native leaf already joined the seed through the
+    raw-witness conjunction, so TH-8459 left that statement byte-identical.
+    Its slice schedule stays the one it ships with too: no policy, no probe,
+    the selector's own opening width."""
+
+    subject = _status_subject(extra=[_native("latency", "greater_than", 100, "number")])
+    assert subject._filter_population_plans() == []
+    assert subject.filter_seed_width_policy() is None
+    assert subject.filter_population_discovery_width_policy() is None
+    assert subject.supports_filter_seed_density_probe() is False
+    assert subject.recommended_filter_initial_slice_width() is None
+
+
+@pytest.mark.unit
+def test_status_beside_an_unindexed_leaf_still_takes_the_seed_budget():
+    """``model`` equality is unindexed, so status alone replaced ``1 = 1`` in
+    that seed: the lane changed and takes the seed budget."""
+
+    subject = _status_subject(extra=[_native("model", "equals", "a-model")])
+    assert subject._filter_population_plans() == []
+    assert subject.filter_seed_width_policy() == _subject().filter_seed_width_policy()
+    assert subject.filter_population_discovery_width_policy() is None
+    assert subject.supports_filter_seed_density_probe() is True
 
 
 @pytest.mark.unit

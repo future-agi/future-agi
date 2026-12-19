@@ -324,7 +324,10 @@ def test_add_items_contract_accepts_and_returns_continuation():
     assert response.is_valid(), response.errors
 
 
-def test_filter_mode_api_returns_signed_continuation_and_accepts_it(monkeypatch):
+@pytest.mark.parametrize("source_type", ["trace", "observation_span"])
+def test_filter_mode_api_returns_signed_continuation_and_accepts_it(
+    monkeypatch, source_type
+):
     end = datetime(2026, 8, 30, tzinfo=UTC)
     start = end - timedelta(days=1)
     queue = SimpleNamespace(
@@ -346,7 +349,7 @@ def test_filter_mode_api_returns_signed_continuation_and_accepts_it(monkeypatch)
     )
     selection = {
         "mode": "filter",
-        "source_type": "trace",
+        "source_type": source_type,
         "project_id": "a2f1c9d0-0000-4000-8000-000000000001",
         "filter": [],
         "exclude_ids": [],
@@ -375,7 +378,7 @@ def test_filter_mode_api_returns_signed_continuation_and_accepts_it(monkeypatch)
         __import__(
             "model_hub.views.annotation_queues", fromlist=["FILTER_MODE_RESOLVERS"]
         ).FILTER_MODE_RESOLVERS,
-        "trace",
+        source_type,
         resolver,
     )
     monkeypatch.setattr(
@@ -415,6 +418,14 @@ def test_filter_mode_api_returns_signed_continuation_and_accepts_it(monkeypatch)
     assert second.data["result"]["next_cursor"] is None
     assert second.data["result"]["next_cursor_fingerprint"] is None
     assert isinstance(calls[1]["cursor"], ListCursor)
+    # The client gets ``next_cursor`` back, so the span resolver may take its
+    # resumable-only acquisition (TH-8459). The other resolvers do not accept
+    # the flag at all and must never be passed it.
+    assert len(calls) == 2
+    if source_type == "observation_span":
+        assert all(call["client_resumable"] is True for call in calls)
+    else:
+        assert all("client_resumable" not in call for call in calls)
 
 
 def test_filter_mode_request_locks_queue_before_mutation(monkeypatch):
