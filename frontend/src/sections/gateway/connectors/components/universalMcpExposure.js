@@ -427,11 +427,11 @@ export function buildUniversalClientSnippet({
   clientId,
   mcpUrl,
   authMode = "token",
-  visibility,
 }) {
   const isOAuth = authMode === "oauth";
-  const serverName =
-    visibility === "workspace" ? "future-agi-workspace" : "future-agi-mcp";
+  // One server name for every client. Access is set by the gateway key (or
+  // the virtual server in the URL), not by a scope choice in this dialog.
+  const serverName = "future-agi-mcp";
 
   if (clientId === "claude-code") {
     if (isOAuth) {

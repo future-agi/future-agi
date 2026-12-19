@@ -316,6 +316,7 @@ from model_hub.views.dataset_collab_comments import (
     DatasetRowCommentsView,
     DatasetRowCommentView,
 )
+from model_hub.views.dataset_preview_promote import DatasetPreviewPromoteRunView
 from model_hub.views.dataset_quick_tests import DatasetQuickTestsView
 from model_hub.views.dataset_result_reviews import (
     DatasetResultReviewsView,
@@ -2046,6 +2047,11 @@ urlpatterns += [
         "datasets/<uuid:dataset_id>/experiment-runs/",
         DatasetExperimentRunsView.as_view(),
         name="dataset-experiment-runs",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/experiment-runs/promote-preview/",
+        DatasetPreviewPromoteRunView.as_view(),
+        name="dataset-preview-promote-experiment-run",
     ),
     path(
         "datasets/<uuid:dataset_id>/trace-runs/",

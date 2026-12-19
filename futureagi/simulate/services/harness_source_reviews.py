@@ -1120,6 +1120,11 @@ def _end_design_reviewed_owner(row, state, failure, now) -> None:
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(owner.id)
 
 
 def close_owner_review(owner: HostedHarnessJob) -> None:

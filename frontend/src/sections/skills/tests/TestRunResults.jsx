@@ -58,15 +58,35 @@ const TITLES = {
     "Diagnostic check: these results are not independent improvement evidence.",
 };
 const variantTitle = (variant, run) => {
-  if (variant === "candidate")
+  if (variant === "candidate") {
+    // In a proposal check the tested arm is the AI proposal, not a saved draft or version.
+    if (run.assistProposalId) return "Proposal";
     return run.candidate.draftRevision === null
       ? `Candidate v${run.candidate.version}`
       : `Draft r${run.candidate.draftRevision}`;
+  }
   if (variant === "production") return `Production v${run.production?.version}`;
   if (variant === "without_target")
     return run.competitors.length ? "Without this skill" : "Without any skills";
+  if (variant === "base") return `Base draft r${run.base?.draftRevision}`;
   return variant;
 };
+// The server takes at most this many failing test cases for one revision.
+const REVISE_CASE_LIMIT = 10;
+const FAIL_VERDICTS = ["routingVerdict", "deliveryVerdict", "answerVerdict"];
+// Test cases where an attempt of the tested version failed any verdict, as the server counts them.
+const failingCaseIds = (rows) =>
+  rows
+    .filter((row) =>
+      row.variants.some(
+        (item) =>
+          item.variant === "candidate" &&
+          item.attempts.some((attempt) =>
+            FAIL_VERDICTS.some((verdict) => attempt[verdict] === "fail"),
+          ),
+      ),
+    )
+    .map((row) => row.caseId);
 
 export function TestExecutionConfiguration({ configuration }) {
   return (
@@ -135,6 +155,7 @@ export default function TestRunResults({
   onOpenFile,
   onImproveSelection,
   onRetryCases,
+  onReviseFailures,
 }) {
   const query = useSkillTestRun(skillId, runId);
   const [chosenFilter, setFilter] = useState(
@@ -208,7 +229,14 @@ export default function TestRunResults({
       />
     );
   const active = isActiveSkillJob(run.status);
-  const variants = ["candidate", "production", "without_target"].filter(
+  // A revision starts from the author's draft and this run's kept evidence, so a proposal check
+  // (whose tested arm is not that draft) or a run with expired details can't seed one.
+  const reviseFailures =
+    onReviseFailures && !run.assistProposalId && !run.payloadExpired
+      ? (caseIds) =>
+          onReviseFailures(caseIds.slice(0, REVISE_CASE_LIMIT), run.id)
+      : undefined;
+  const variants = ["candidate", "production", "without_target", "base"].filter(
     (variant) =>
       variant === "candidate" ||
       run.answerComparisons.some(
@@ -360,6 +388,15 @@ export default function TestRunResults({
             onClick={() => onRetryCases(retryIds, run.id)}
           >
             Retry selected test cases as diagnostic
+          </Button>
+        )}
+        {reviseFailures && !active && run.decision.state === "needs_changes" && (
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => reviseFailures(failingCaseIds(rows))}
+          >
+            Revise from failures
           </Button>
         )}
       </Stack>
@@ -596,6 +633,7 @@ export default function TestRunResults({
               }
               onOpenFile={onOpenFile}
               onImproveSelection={onImproveSelection}
+              onReviseFailures={active ? undefined : reviseFailures}
             />
           )}
         </>
@@ -631,4 +669,6 @@ TestRunResults.propTypes = {
   onOpenFile: PropTypes.func,
   onImproveSelection: PropTypes.func,
   onRetryCases: PropTypes.func,
+  // (caseIds, runId) => void. It only opens revise assistance; no paid work starts from here.
+  onReviseFailures: PropTypes.func,
 };

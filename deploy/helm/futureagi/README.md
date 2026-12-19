@@ -478,14 +478,54 @@ membership models in particular, need the same review first.
 
   The bundled ClickHouse ships the same policy
   ([`files/clickhouse/config.d/storage-policy.xml`](files/clickhouse/config.d/storage-policy.xml)).
-- The configured user needs CREATE on the database and ALTER on its `spans`
-  table: on an existing install the bootstrap job adds the trajectory store's
-  columns to `spans` (`native:040_trajectory_store`, see
-  [UPGRADING.md](UPGRADING.md#the-trajectory-store-schema)). For the
-  observed-attribute index it also needs CREATE DATABASE, CREATE USER and
-  GRANT (or set `bootstrap.propertyCatalog=false` and create them yourself).
-  The bundled ClickHouse has only the `default` user, so `clickhouse.user`
-  stays `default` with it.
+- The configured user (`clickhouse.user`) is the application's ClickHouse
+  user and the bootstrap job's. It keeps read and write access to the
+  database: the application uses it, and with `config.cdcMode=outbox` (the
+  default) the bootstrap job also creates, reads and writes the
+  change-data-capture landing tables with it. The job's native schema step
+  also needs the privileges below. It reads the storage policy, the
+  database's table and column metadata and `spans`, and on an existing
+  install it adds the new tables and the trajectory store's columns to
+  `spans` (`native:040_trajectory_store`, see
+  [UPGRADING.md](UPGRADING.md#the-trajectory-store-schema)).
+
+  ```sql
+  GRANT SELECT ON system.storage_policies TO <user>;
+  GRANT SHOW COLUMNS ON <database>.* TO <user>;
+  GRANT SELECT ON <database>.spans TO <user>;
+  GRANT CREATE TABLE ON <database>.* TO <user>;
+  GRANT ALTER ADD COLUMN ON <database>.spans TO <user>;
+  -- With a password set, the trace, end-user and session dictionaries
+  -- read their source tables as this user:
+  GRANT SELECT ON <database>.traces TO <user>;
+  GRANT SELECT ON <database>.end_users TO <user>;
+  GRANT SELECT ON <database>.trace_sessions TO <user>;
+  ```
+
+  `system.tables`, `system.columns` and `system.settings` need no grant; the
+  `SHOW COLUMNS` grant (which includes `SHOW TABLES`) decides which tables
+  and columns they list.
+
+  With a password set, each dictionary keeps the user and password it was
+  created with. When `clickhouse.user` or the password differs from those (a
+  new user, a changed password, or a password set for the first time), the
+  job re-creates the dictionaries with `CREATE OR REPLACE DICTIONARY`.
+  ClickHouse builds each one under a temporary name, swaps it in and drops
+  the old one, so for that run the user also needs:
+
+  ```sql
+  GRANT CREATE DICTIONARY, DROP DICTIONARY, DROP TABLE, SELECT, INSERT ON <database>.* TO <user>;
+  ```
+
+  A fresh install creates every table, materialized view and dictionary and
+  reads back what it created, so for the first install the user needs full
+  rights on the database, for example `GRANT ALL ON <database>.* TO <user>`,
+  together with `SELECT` on `system.storage_policies`, which a grant on the
+  database does not include. For the observed-attribute index it also needs
+  CREATE DATABASE, CREATE USER and GRANT (or set
+  `bootstrap.propertyCatalog=false` and create them yourself). The bundled
+  ClickHouse has only the `default` user, so `clickhouse.user` stays
+  `default` with it.
 - The bundled stacks run the app and the collector as the `default` user
   defined in the server's XML configuration. An external ClickHouse with a
   narrower SQL user (`clickhouse.user`) must give it read access to the
@@ -1463,13 +1503,15 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
   Redis and MinIO images by digest (the datastores on their default tags
   only).
 - Deployment telemetry (`config.telemetry`) sends an instance id, the
-  version, admin emails, usage counts every 6 hours and content-free journey
-  events, such as sign-ins, API key creation and one per request made with a
-  sign-in, an API key, or an agent or MCP client header (including the route
-  template, method, status, duration, auth method, a pseudonymous actor id,
-  and organization and workspace ids). Recording an event starts a
-  best-effort send; events not yet sent are retried every 60 seconds by
-  default. It never sends traces, prompts or other content. HubSpot, Slack,
+  version, usage counts every 6 hours and content-free journey events, such
+  as sign-ins, API key creation and one per request made with a sign-in, an
+  API key, or an agent or MCP client header (including the route template,
+  method, status, duration, auth method, a pseudonymous actor id, and
+  organization and workspace ids). Recording an event starts a best-effort
+  send; events not yet sent are retried every 60 seconds by default. Admin
+  emails are not sent by default unless `config.telemetryShareAdminEmails:
+  true` (`FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true`). It never sends
+  traces, prompts or other content. HubSpot, Slack,
   PostHog and Sentry stay off unless you set their keys. `global.airgap`
   turns off the calls the platform makes on its own (telemetry, the license
   heartbeat, price-list and model downloads); with telemetry off, nothing is
@@ -1577,7 +1619,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.allowedHosts` | `""` | [ALLOWED_HOSTS], comma-separated. `*` accepts any Host header. A list also gets localhost and the in-cluster service names, which the probes and the workers use, and the pod's own IP (`$(POD_IP)`), which load balancers that health-check pods directly send as the Host. Empty: those names plus the API host (`urls.api`, `gatewayApi.api.host` or `ingress.api.host`, else localhost), never `*`. |
 | `config.corsAllowedOrigins` | `""` | [CORS_ALLOWED_ORIGINS] browser origins allowed to call the API with credentials, comma-separated. `*`: every origin. Empty: the UI's origin (`urls.app`, `gatewayApi.app.host` or `ingress.app.host`, else the port-forwarded `http://localhost:3000`, and `https://localhost:3000` too with `frontend.tls.enabled`) plus `extraCsrfOrigins`, never every origin. |
 | `config.extraCsrfOrigins` | `""` | [EXTRA_CSRF_ORIGINS] in addition to the UI URL, comma-separated. |
-| `config.telemetry` | `false` | Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send an instance id, the version, admin emails, usage counts every 6 hours and content-free journey events, such as sign-ins, API key creation and one per request made with a sign-in, an API key, or an agent or MCP client header (including the route template, method, status, duration, auth method, and pseudonymous actor, organization and workspace ids); recording an event starts a best-effort send, and events not yet sent are retried every 60 seconds by default. Never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true: no telemetry registration, heartbeats or journey events are sent. The telemetry opt-outs do not cover licensing: using a managed model (Turing, Falcon AI or Protect) sends the instance id and version, plus a hash of the license key when one is set, for license activation, and an install with an Enterprise license key sends a daily license heartbeat with its instance id, license id, version, deployment type and usage counts unless `license.heartbeat: false` or `global.airgap` turns it off. |
+| `config.telemetry` | `false` | Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send an instance id, the version, usage counts every 6 hours and content-free journey events, such as sign-ins, API key creation and one per request made with a sign-in, an API key, or an agent or MCP client header (including the route template, method, status, duration, auth method, and pseudonymous actor, organization and workspace ids); recording an event starts a best-effort send, and events not yet sent are retried every 60 seconds by default. Admin emails are not sent by default unless `config.telemetryShareAdminEmails: true` (`FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true`). Never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true: no telemetry registration, heartbeats or journey events are sent. The telemetry opt-outs do not cover licensing: using a managed model (Turing, Falcon AI or Protect) sends the instance id and version, plus a hash of the license key when one is set, for license activation, and an install with an Enterprise license key sends a daily license heartbeat with its instance id, license id, version, deployment type and usage counts unless `license.heartbeat: false` or `global.airgap` turns it off. |
+| `config.telemetryShareAdminEmails` | `false` | [FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS] opt-in: `true` adds owner/admin/staff emails and domains (`users[]`) to deployment telemetry registration (off by default). |
 | `config.recaptcha` | `false` | [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail). |
 | `config.otel` | `false` | [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`). |
 | `config.usageEvents` | `false` | [USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis. |
@@ -1672,7 +1715,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.bundled.containerSecurityContext` | `{}` | Container securityContext merged over the chart's (no privilege escalation, all capabilities dropped). |
 | `clickhouse.mode` | `"external"` | `external` or `bundled`. ClickHouse 25.3 or newer. |
 | `clickhouse.database` | `"default"` | [CH_DATABASE, CH25_DATABASE] database of traces and analytics. |
-| `clickhouse.user` | `"default"` | [CH_USERNAME] needs CREATE on the database and ALTER on its `spans` table (on an existing install the bootstrap adds the trajectory store's columns to it); the bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user. |
+| `clickhouse.user` | `"default"` | [CH_USERNAME] the app's ClickHouse user, also used by the bootstrap job. External: besides read and write access to the database, it needs SELECT on `system.storage_policies` and `spans`, SHOW COLUMNS and CREATE TABLE on the database and ALTER ADD COLUMN on `spans`, and with a password SELECT on `traces`, `end_users` and `trace_sessions`; a fresh install, or a changed user or password, needs more (statements in the ClickHouse section of this README). The bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user. |
 | `clickhouse.password` | `""` | [CH_PASSWORD]. External: may be empty. Bundled: empty generates one. |
 | `clickhouse.existingSecret` | `""` | Existing Secret holding the password. |
 | `clickhouse.existingSecretPasswordKey` | `"password"` | Key of the password in `existingSecret`. |

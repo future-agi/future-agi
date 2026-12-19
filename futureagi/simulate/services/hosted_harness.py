@@ -66,6 +66,9 @@ from simulate.services.canonical_json import (  # noqa: F401 - re-exported
     canonical_digest,
     canonical_json_bytes,
 )
+from simulate.services.hosted_harness_key_retirement import (
+    schedule_job_sandbox_key_retirement,
+)
 from simulate.services.regrade_snapshot import (
     GRADING_SNAPSHOT_KEY,
     build_grading_snapshot,
@@ -3218,6 +3221,12 @@ def rerun_calls_in_run(
         next_metadata.pop("capacity_wait_from", None)
         payload["metadata"] = next_metadata
         job.payload = payload
+        # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
+        from simulate.services.sandbox_admission import (
+            fence_lapsed_hosted_job_slots,
+        )
+
+        fence_lapsed_hosted_job_slots(job.id)
         job.state = HostedHarnessJob.State.QUEUED
         job.current_stage = "queued"
         job.failure = None
@@ -3331,6 +3340,7 @@ def _launch_hosted_rerun_workflow(job: HostedHarnessJob, base_url: str) -> None:
                     "updated_at",
                 ]
             )
+            schedule_job_sandbox_key_retirement(locked.id)
             project_terminal_job_onto_run(locked, now)
         raise HostedHarnessError(
             "scheduler_unavailable",
@@ -3529,6 +3539,12 @@ def resume_run(
         next_metadata.pop("capacity_wait_from", None)
         payload["metadata"] = next_metadata
         job.payload = payload
+        # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
+        from simulate.services.sandbox_admission import (
+            fence_lapsed_hosted_job_slots,
+        )
+
+        fence_lapsed_hosted_job_slots(job.id)
         job.state = HostedHarnessJob.State.QUEUED
         job.current_stage = "queued"
         job.failure = None
@@ -3731,6 +3747,12 @@ def requeue_unscheduled_run(
         ):
             return None
         now = timezone.now()
+        # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
+        from simulate.services.sandbox_admission import (
+            fence_lapsed_hosted_job_slots,
+        )
+
+        fence_lapsed_hosted_job_slots(locked.id)
         locked.state = HostedHarnessJob.State.QUEUED
         locked.current_stage = "queued"
         locked.completed_count = 0
@@ -4918,6 +4940,7 @@ def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
             "updated_at",
         ]
     )
+    schedule_job_sandbox_key_retirement(job.id)
     _hide_run_test(job)
 
 
@@ -5333,6 +5356,7 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                     *(["payload"] if closed_review else []),
                 ]
             )
+            schedule_job_sandbox_key_retirement(locked.id)
             return locked
         cleared_parked = False
         canceled_parked = False
@@ -5402,6 +5426,7 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                         *(["payload"] if (closed_review or cleared_parked) else []),
                     ]
                 )
+                schedule_job_sandbox_key_retirement(locked.id)
                 HostedHarnessConversation.no_workspace_objects.filter(
                     job=locked
                 ).update(
@@ -5447,6 +5472,13 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                     release_reason="canceled",
                     updated_at=now,
                 )
+                # The cancel ends this attempt: a lapsed lease row must not carry
+                # its place into a retry of the same job.
+                from simulate.services.sandbox_admission import (
+                    fence_lapsed_hosted_job_slots,
+                )
+
+                fence_lapsed_hosted_job_slots(locked.id, reason="canceled")
                 locked.cancel_requested_at = now
                 locked.cancel_reason = reason
                 locked.state = HostedHarnessJob.State.CANCELED
@@ -5471,6 +5503,7 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                         *(["payload"] if closed_review else []),
                     ]
                 )
+                schedule_job_sandbox_key_retirement(locked.id)
                 project_terminal_job_onto_run(locked, now)
                 return locked
         if not canceled_parked:
@@ -6788,6 +6821,7 @@ def _settle_job(
             )
         )
     )
+    schedule_job_sandbox_key_retirement(job.id)
     if (
         was_failed
         and job.state == HostedHarnessJob.State.COMPLETED
@@ -6922,6 +6956,8 @@ def fail_unscheduled(
             "message": message,
         },
     )
+    if marked:
+        schedule_job_sandbox_key_retirement(job.id)
     return now if marked else None
 
 

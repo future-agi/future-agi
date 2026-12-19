@@ -488,11 +488,11 @@ FI_INGEST_BATCH_SIZE=5000
 FI_INGEST_MAX_WAIT=5s
 ```
 
-To inspect busy refusals on Standalone, scrape the collector's loopback admin endpoint inside the container:
+To inspect busy refusals on Standalone, scrape the collector's loopback admin endpoint inside the `app` container using Python (the Standalone image intentionally omits `curl` and `wget`). `/metrics` requires the collector admin bearer token (`FI_COLLECTOR_ADMIN_TOKEN`, generated into `.env` by `./bin/install` and passed into the `app` container; unauthenticated `/metrics` requests fail closed with HTTP `401`, while unauthenticated `/healthz` returns minimal status only):
 
 ```bash
-docker compose exec app curl -sf http://127.0.0.1:9464/metrics | grep -E 'fi_collector_(busy_refusals|ingest_rejected)_total'
-docker compose exec app curl -sf http://127.0.0.1:9464/healthz
+docker compose exec app python -c "import os, urllib.request as u; o = u.build_opener(u.ProxyHandler({})); req = u.Request('http://127.0.0.1:9464/metrics', headers={'Authorization': 'Bearer ' + os.environ['FI_COLLECTOR_ADMIN_TOKEN']}); print(o.open(req, timeout=5).read().decode())" | grep -E 'fi_collector_(busy_refusals|ingest_rejected)_total'
+docker compose exec app python -c "import os, urllib.request as u; o = u.build_opener(u.ProxyHandler({})); req = u.Request('http://127.0.0.1:9464/healthz', headers={'Authorization': 'Bearer ' + os.environ['FI_COLLECTOR_ADMIN_TOKEN']}); print(o.open(req, timeout=5).read().decode())"
 ```
 
 ### Distributed (at scale)
@@ -1163,9 +1163,19 @@ Image by image (ports, users, health checks, sizes): [Container images](https://
 
 The one-shot jobs (`postgres-schema-bootstrap`, `clickhouse-native-bootstrap`,
 `clickhouse-cdc-bootstrap`, `metrics-schema-bootstrap`, `peerdb-temporal-init`,
-`peerdb-init` and four for the catalog) set up the schema, the mirrors and the
-catalog, then exit. `metrics-schema-bootstrap` changes nothing unless
-`METRICS_ENABLED=1` is set in `.env`.
+`peerdb-init`, `post-rollout-reconcile` and four for the catalog) set up the
+schema, the mirrors and the catalog, then exit. `metrics-schema-bootstrap`
+changes nothing unless `METRICS_ENABLED=1` is set in `.env`.
+
+`post-rollout-reconcile` runs after the backend, the workers and fi-collector
+have started. It encrypts at rest credentials that earlier releases stored in
+plaintext (API key secrets, monitor delivery URLs, and Model Hub provider
+credentials with `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true`). The UI starts
+once it has finished, and on a fresh install or a restart it finds nothing to
+do. If fi-collector is built from the checkout, start the stack with
+`docker compose up -d --build` (as `./bin/install` does) so that it runs this
+release too; if a fi-collector runs outside this Compose project, update it to
+this release before `docker compose up`.
 
 ---
 
@@ -1692,12 +1702,47 @@ it off. If you change no setting, the upgrade does the following:
   `--phase native --apply`. See "Upgrading an existing install: the trajectory
   store columns" in
   [`deploy/README.md`](deploy/README.md#upgrading-an-existing-install-the-trajectory-store-columns).
-- **Your own ClickHouse.** With an external ClickHouse, the user the bootstrap
-  connects as needs CREATE on the database and ALTER on `spans` (at least
-  `CREATE TABLE` and `ALTER ADD COLUMN`), for example
-  `GRANT CREATE TABLE ON <database>.* TO <user>` and
-  `GRANT ALTER ADD COLUMN ON <database>.spans TO <user>`. Without them the
-  bootstrap stops with an error and the new release does not start.
+- **Your own ClickHouse.** With an external ClickHouse, the bootstrap
+  connects as the application's ClickHouse user (`CH_USERNAME`). That user
+  keeps the read and write access it already has on the database: the
+  application uses it, and the bootstrap's other steps, such as change data
+  capture, create, read and write their own tables with it. The native
+  schema step also needs the privileges below. It reads the storage policy,
+  the database's table and column metadata and `spans`, then creates the new
+  tables and adds the six columns to `spans`.
+
+  ```sql
+  GRANT SELECT ON system.storage_policies TO <user>;
+  GRANT SHOW COLUMNS ON <database>.* TO <user>;
+  GRANT SELECT ON <database>.spans TO <user>;
+  GRANT CREATE TABLE ON <database>.* TO <user>;
+  GRANT ALTER ADD COLUMN ON <database>.spans TO <user>;
+  -- With CH_PASSWORD set, the trace, end-user and session dictionaries
+  -- read their source tables as this user:
+  GRANT SELECT ON <database>.traces TO <user>;
+  GRANT SELECT ON <database>.end_users TO <user>;
+  GRANT SELECT ON <database>.trace_sessions TO <user>;
+  ```
+
+  `system.tables`, `system.columns` and `system.settings` need no grant:
+  every ClickHouse user can read them, and `SHOW COLUMNS` (which includes
+  `SHOW TABLES`) decides which of this database's tables and columns they
+  list.
+
+  With `CH_PASSWORD` set, each dictionary keeps the user and password it was
+  created with. When `CH_USERNAME` or `CH_PASSWORD` differs from those (a
+  new user, a changed password, or a password set for the first time), the
+  bootstrap re-creates the dictionaries with `CREATE OR REPLACE DICTIONARY`.
+  ClickHouse builds each one under a temporary name, swaps it in and drops
+  the old one, so for that run the user also needs:
+
+  ```sql
+  GRANT CREATE DICTIONARY, DROP DICTIONARY, DROP TABLE, SELECT, INSERT ON <database>.* TO <user>;
+  ```
+
+  Keeping the same user and password through the upgrade avoids this. When
+  the native schema step cannot read or change what it needs, the bootstrap
+  stops with an error and the new release does not start.
 - **Nothing uses the store.** Readers stay off while
   `FI_TRAJECTORY_STORE_READ_ENABLED` is unset; leave it unset (on Helm, leave
   `backend.trajectoryStore.readMode` empty, its default; remove a

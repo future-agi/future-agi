@@ -1542,6 +1542,12 @@ class ExperimentRunner:
                 row_id=row.id,
                 column_id=column.id,
             )
+            exp_dataset_id = getattr(self.experiment, "dataset_id", None)
+            if exp_dataset_id is not None:
+                effective_run_prompt_config.setdefault(
+                    "dataset_id", str(exp_dataset_id)
+                )
+            effective_run_prompt_config.setdefault("source", "experiment")
 
             run_prompt = RunPrompt(
                 model=model,
@@ -1568,8 +1574,14 @@ class ExperimentRunner:
             if not isinstance(value_info, dict):
                 value_info = {}
             value_info["reason"] = value_info.get("data", {}).get("response")
-            linked_trace_id = _resolve_row_trace_id(value_info, row_trace_id)
-            linked_root_span_id = _resolve_row_root_span_id(value_info)
+            linked_trace_id, linked_root_span_id = _resolve_native_row_trace_ids(
+                run_prompt_config=effective_run_prompt_config,
+                trace_id=_resolve_row_trace_id(
+                    value_info,
+                    effective_run_prompt_config.get("trace_id") or row_trace_id,
+                ),
+                root_span_id=_resolve_row_root_span_id(value_info),
+            )
             value_info["trace_id"] = linked_trace_id
             if linked_root_span_id:
                 value_info["root_span_id"] = linked_root_span_id
@@ -1591,10 +1603,21 @@ class ExperimentRunner:
             # if unsupported_exception:
             response = str(e)
             value_info = {"reason": str(e)}
+            eff_cfg = locals().get("effective_run_prompt_config")
+            fallback_tid = (
+                eff_cfg.get("trace_id")
+                if isinstance(eff_cfg, dict) and eff_cfg.get("trace_id")
+                else locals().get("row_trace_id")
+            )
             err_trace_id, err_span_id = _resolve_failed_row_span_ids(
                 e,
                 locals().get("run_prompt"),
-                locals().get("row_trace_id"),
+                fallback_tid,
+            )
+            err_trace_id, err_span_id = _resolve_native_row_trace_ids(
+                run_prompt_config=eff_cfg,
+                trace_id=err_trace_id,
+                root_span_id=err_span_id,
             )
             if err_trace_id:
                 value_info["trace_id"] = err_trace_id
@@ -1621,6 +1644,9 @@ class ExperimentRunner:
             root_span_id=value_info.get("root_span_id"),
             is_error=(status == CellStatus.ERROR.value),
             response=response,
+            messages=messages,
+            model=model,
+            value_info=value_info,
         )
 
         close_old_connections()
@@ -1998,7 +2024,86 @@ def _build_experiment_run_prompt_config(
     ) as exc:
         logger.debug("experiment_native_run_trace_context_unavailable", error=str(exc))
 
+    try:
+        from model_hub.services.experiment_run_traces import (
+            deterministic_recorded_trace_ids,
+            is_otel_enabled,
+        )
+
+        caller_supplied_trace_id = bool(
+            isinstance(run_prompt_config, dict) and run_prompt_config.get("trace_id")
+        )
+        bound_run_id = effective.get("run_id") or effective.get("experiment_run_id")
+        bound_example_id = effective.get("example_id")
+        if (
+            not is_otel_enabled()
+            and not caller_supplied_trace_id
+            and bound_run_id
+            and bound_example_id
+        ):
+            bound_trial = effective.get("trial_number", 1)
+            if (
+                not isinstance(bound_trial, int)
+                or isinstance(bound_trial, bool)
+                or bound_trial < 1
+            ):
+                bound_trial = 1
+            det_tid, _ = deterministic_recorded_trace_ids(
+                bound_run_id, bound_example_id, bound_trial
+            )
+            effective["trace_id"] = det_tid
+    except (ImportError, ValueError, TypeError) as exc:
+        logger.debug("experiment_recorded_trace_id_derivation_skipped", error=str(exc))
+
     return effective
+
+
+def _resolve_native_row_trace_ids(
+    *,
+    run_prompt_config: dict | None,
+    trace_id: str | None,
+    root_span_id: str | None,
+) -> tuple[str | None, str | None]:
+    """Return (trace_id, root_span_id) using deterministic IDs when OTEL is off
+    and no real OTel root span was opened for the bound native prompt trial."""
+    if not isinstance(run_prompt_config, dict):
+        return trace_id, root_span_id
+    try:
+        from model_hub.services.experiment_run_traces import (
+            deterministic_recorded_trace_ids,
+            is_otel_enabled,
+            store_trace_id,
+        )
+    except ImportError:
+        return trace_id, root_span_id
+
+    if is_otel_enabled():
+        return (
+            store_trace_id(trace_id) if trace_id else None,
+            str(root_span_id).strip() if root_span_id else None,
+        )
+
+    raw_run_id = run_prompt_config.get("run_id") or run_prompt_config.get(
+        "experiment_run_id"
+    )
+    raw_example_id = run_prompt_config.get("example_id")
+    if not raw_run_id or not raw_example_id:
+        return trace_id, root_span_id
+
+    # Preserve a real OTel span pair when both trace_id and root_span_id were
+    # emitted by an active tracer; otherwise derive deterministic fallback IDs
+    # instead of storing an unresolvable random uuid4.
+    if trace_id and root_span_id:
+        return store_trace_id(trace_id), str(root_span_id).strip()
+
+    trial_number = run_prompt_config.get("trial_number", 1)
+    if (
+        not isinstance(trial_number, int)
+        or isinstance(trial_number, bool)
+        or trial_number < 1
+    ):
+        trial_number = 1
+    return deterministic_recorded_trace_ids(raw_run_id, raw_example_id, trial_number)
 
 
 def _sync_native_run_item_trace(
@@ -2008,9 +2113,13 @@ def _sync_native_run_item_trace(
     root_span_id: str | None,
     is_error: bool,
     response: object = None,
+    messages: object = None,
+    model: str | None = None,
+    value_info: dict | None = None,
 ) -> None:
-    """Ensure the bound ExperimentRunItem stores matching trace_id/root_span_id."""
-    if not isinstance(run_prompt_config, dict) or not trace_id:
+    """Ensure the bound ExperimentRunItem stores matching trace_id/root_span_id
+    and persists metadata['recorded_trace'] fallback when OTEL is disabled."""
+    if not isinstance(run_prompt_config, dict):
         return
     raw_run_id = run_prompt_config.get("run_id") or run_prompt_config.get(
         "experiment_run_id"
@@ -2032,46 +2141,152 @@ def _sync_native_run_item_trace(
         return
 
     try:
-        from django.db import DatabaseError
+        from django.db import DatabaseError, transaction
 
         from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
-
-        if not ExperimentRun.no_workspace_objects.filter(
-            id=run_uuid, deleted=False
-        ).exists():
-            return
-        existing = ExperimentRunItem.no_workspace_objects.filter(
-            run_id=run_uuid,
-            example_id=example_uuid,
-            trial_number=trial_number,
-            deleted=False,
-        ).first()
-        if existing is not None:
-            update_fields = []
-            if existing.trace_id != trace_id:
-                existing.trace_id = trace_id
-                update_fields.append("trace_id")
-            if root_span_id and existing.root_span_id != root_span_id:
-                existing.root_span_id = root_span_id
-                update_fields.append("root_span_id")
-            if update_fields:
-                existing.save(update_fields=update_fields)
-            return
-        item_status = (
-            ExperimentRunItem.Status.FAILED
-            if is_error
-            else ExperimentRunItem.Status.COMPLETED
+        from model_hub.services.experiment_run_traces import (
+            RECORDED_TRACE_METADATA_KEY,
+            build_recorded_trace_payload,
+            is_otel_enabled,
+            record_item_recorded_trace,
         )
-        ExperimentRunItem.no_workspace_objects.create(
-            run_id=run_uuid,
-            example_id=example_uuid,
-            trial_number=trial_number,
-            status=item_status,
-            output=None if is_error else {"response": str(response)},
-            error={"message": str(response)} if is_error else None,
+
+        otel_enabled = is_otel_enabled()
+        effective_trace_id, effective_root_span_id = _resolve_native_row_trace_ids(
+            run_prompt_config={
+                "run_id": str(run_uuid),
+                "example_id": str(example_uuid),
+                "trial_number": trial_number,
+            },
             trace_id=trace_id,
             root_span_id=root_span_id,
         )
+        if not effective_trace_id:
+            return
+
+        input_payload = {"messages": messages} if messages is not None else None
+        output_payload = None if is_error else {"response": str(response)}
+        error_payload = {"message": str(response)} if is_error else None
+        raw_meta = value_info.get("metadata") if isinstance(value_info, dict) else None
+        meta_block: dict = raw_meta if isinstance(raw_meta, dict) else {}
+        token_usage = None
+        if any(
+            k in meta_block
+            for k in ("prompt_tokens", "completion_tokens", "total_tokens")
+        ):
+            token_usage = {
+                k: meta_block[k]
+                for k in ("prompt_tokens", "completion_tokens", "total_tokens")
+                if k in meta_block
+            }
+        raw_cost = meta_block.get("cost")
+        cost = (
+            float(raw_cost)
+            if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool)
+            else None
+        )
+        raw_latency = meta_block.get("latency_ms")
+        latency_ms = (
+            float(raw_latency)
+            if isinstance(raw_latency, (int, float))
+            and not isinstance(raw_latency, bool)
+            else None
+        )
+
+        with transaction.atomic():
+            if not ExperimentRun.no_workspace_objects.filter(
+                id=run_uuid, deleted=False
+            ).exists():
+                return
+            existing = (
+                ExperimentRunItem.no_workspace_objects.select_for_update()
+                .filter(
+                    run_id=run_uuid,
+                    example_id=example_uuid,
+                    trial_number=trial_number,
+                    deleted=False,
+                )
+                .first()
+            )
+            if existing is not None:
+                update_fields = []
+                if existing.trace_id != effective_trace_id:
+                    existing.trace_id = effective_trace_id
+                    update_fields.append("trace_id")
+                if (
+                    effective_root_span_id
+                    and existing.root_span_id != effective_root_span_id
+                ):
+                    existing.root_span_id = effective_root_span_id
+                    update_fields.append("root_span_id")
+                if existing.input is None and input_payload is not None:
+                    existing.input = input_payload
+                    update_fields.append("input")
+                if existing.output is None and output_payload is not None:
+                    existing.output = output_payload
+                    update_fields.append("output")
+                if existing.error is None and error_payload is not None:
+                    existing.error = error_payload
+                    update_fields.append("error")
+                if existing.token_usage is None and token_usage is not None:
+                    existing.token_usage = token_usage
+                    update_fields.append("token_usage")
+                if existing.cost is None and cost is not None:
+                    existing.cost = cost
+                    update_fields.append("cost")
+                if existing.latency_ms is None and latency_ms is not None:
+                    existing.latency_ms = latency_ms
+                    update_fields.append("latency_ms")
+                if update_fields:
+                    existing.save(update_fields=update_fields)
+                has_existing_recorded = isinstance(
+                    (existing.metadata or {}).get(RECORDED_TRACE_METADATA_KEY), dict
+                )
+                if not otel_enabled or (
+                    has_existing_recorded and "trace_id" in update_fields
+                ):
+                    record_item_recorded_trace(
+                        existing,
+                        model=model,
+                        lock=False,
+                    )
+                return
+
+            item_status = (
+                ExperimentRunItem.Status.FAILED
+                if is_error
+                else ExperimentRunItem.Status.COMPLETED
+            )
+            item_meta: dict = {}
+            if not otel_enabled:
+                item_meta[RECORDED_TRACE_METADATA_KEY] = build_recorded_trace_payload(
+                    trace_id=effective_trace_id,
+                    root_span_id=effective_root_span_id,
+                    run_id=run_uuid,
+                    example_id=example_uuid,
+                    trial_number=trial_number,
+                    latency_ms=latency_ms,
+                    model=model,
+                    input_payload=input_payload,
+                    output_payload=output_payload,
+                    error_payload=error_payload,
+                    status=str(item_status),
+                )
+            ExperimentRunItem.no_workspace_objects.create(
+                run_id=run_uuid,
+                example_id=example_uuid,
+                trial_number=trial_number,
+                status=item_status,
+                input=input_payload,
+                output=output_payload,
+                error=error_payload,
+                trace_id=effective_trace_id,
+                root_span_id=effective_root_span_id,
+                latency_ms=latency_ms,
+                token_usage=token_usage,
+                cost=cost,
+                metadata=item_meta,
+            )
     except (DatabaseError, ImportError, ValueError, TypeError, RuntimeError) as exc:
         logger.debug("experiment_native_run_item_trace_sync_skipped", error=str(exc))
 
@@ -3896,6 +4111,11 @@ def _process_row_impl(
             row_id=row_id,
             column_id=column_id,
         )
+        if getattr(experiment, "dataset_id", None) is not None:
+            effective_run_prompt_config.setdefault(
+                "dataset_id", str(experiment.dataset_id)
+            )
+        effective_run_prompt_config.setdefault("source", "experiment")
 
         run_prompt = RunPrompt(
             model=model,
@@ -3937,8 +4157,14 @@ def _process_row_impl(
         if not isinstance(value_info, dict):
             value_info = {}
         value_info["reason"] = value_info.get("data", {}).get("response")
-        linked_trace_id = _resolve_row_trace_id(value_info, row_trace_id)
-        linked_root_span_id = _resolve_row_root_span_id(value_info)
+        linked_trace_id, linked_root_span_id = _resolve_native_row_trace_ids(
+            run_prompt_config=effective_run_prompt_config,
+            trace_id=_resolve_row_trace_id(
+                value_info,
+                effective_run_prompt_config.get("trace_id") or row_trace_id,
+            ),
+            root_span_id=_resolve_row_root_span_id(value_info),
+        )
         value_info["trace_id"] = linked_trace_id
         if linked_root_span_id:
             value_info["root_span_id"] = linked_root_span_id
@@ -3968,10 +4194,21 @@ def _process_row_impl(
         else:
             response = str(e)
         value_info = {"reason": response}
+        eff_cfg = locals().get("effective_run_prompt_config")
+        fallback_tid = (
+            eff_cfg.get("trace_id")
+            if isinstance(eff_cfg, dict) and eff_cfg.get("trace_id")
+            else locals().get("row_trace_id")
+        )
         err_trace_id, err_span_id = _resolve_failed_row_span_ids(
             e,
             locals().get("run_prompt"),
-            locals().get("row_trace_id"),
+            fallback_tid,
+        )
+        err_trace_id, err_span_id = _resolve_native_row_trace_ids(
+            run_prompt_config=eff_cfg,
+            trace_id=err_trace_id,
+            root_span_id=err_span_id,
         )
         if err_trace_id:
             value_info["trace_id"] = err_trace_id
@@ -4002,6 +4239,9 @@ def _process_row_impl(
             root_span_id=value_info.get("root_span_id"),
             is_error=True,
             response=response,
+            messages=messages,
+            model=model,
+            value_info=value_info,
         )
 
         close_old_connections()
@@ -4032,6 +4272,9 @@ def _process_row_impl(
         root_span_id=value_info.get("root_span_id"),
         is_error=False,
         response=response,
+        messages=messages,
+        model=model,
+        value_info=value_info,
     )
 
     close_old_connections()

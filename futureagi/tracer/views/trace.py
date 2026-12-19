@@ -278,6 +278,7 @@ from tracer.utils.request_authority import (
     project_workspace_scope_q as _project_workspace_scope_q,
 )
 from tracer.utils.sdk_urls import sdk_url_lines
+from tracer.utils.skill_files_read import nonspan_attributes, stored_file_attributes
 from tracer.utils.workspace_scope import request_project_queryset
 from tracer.views.observation_span import _relation_id_key_error, get_observation_spans
 
@@ -954,18 +955,6 @@ def _safe_float(value, default=0.0):
     return parsed
 
 
-def _safe_parse_metadata(raw):
-    """Parse a metadata JSON string from CH, returning {} on failure."""
-    if isinstance(raw, dict):
-        return raw
-    if not raw or not isinstance(raw, str):
-        return {}
-    try:
-        return json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
-        return {}
-
-
 def _voice_content_unavailable_marker(row: Mapping[str, Any]) -> dict[str, list[str]]:
     """``{"content_unavailable": [...]}`` for a hydrated voice-detail row
     whose input or output is only the stored preview, else ``{}`` (inline
@@ -1587,6 +1576,14 @@ def _soft_delete_trace_tree(traces):
         ObservationSpan.no_workspace_objects.filter(trace_id__in=trace_ids).update(
             deleted=True, deleted_at=now
         )
+        # CH25: queue ClickHouse tombstones for the traces' mirrored spans on commit.
+        from tracer.services.clickhouse.v2 import span_writer
+
+        for project_id in project_ids:
+            span_writer.retire_trace_spans_on_commit(
+                project_id,
+                [trace.id for trace in traces if trace.project_id == project_id],
+            )
         soft_delete_eval_results(
             EvalLogger.no_workspace_objects.filter(trace_id__in=trace_ids)
         )
@@ -2660,6 +2657,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
             return self._gm.success_response(result)
         except Trace.DoesNotExist as exc:
+            recorded_result = _resolve_recorded_experiment_trace(request, trace_id)
+            if recorded_result is not None:
+                return self._gm.success_response(recorded_result)
             hint = exc.args[0] if exc.args else None
             logger.info(
                 "trace_detail_not_found",
@@ -2677,6 +2677,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
             )
         except TraceDetailReadUnavailable as exc:
+            recorded_result = _resolve_recorded_experiment_trace(request, trace_id)
+            if recorded_result is not None:
+                return self._gm.success_response(recorded_result)
             logger.warning(
                 "trace_detail_bounded_read_incomplete",
                 trace_id=str(kwargs.get("pk") or ""),
@@ -4600,6 +4603,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             raise
         except Project.DoesNotExist:
             return self._gm.bad_request("Project not found")
+        except UnsupportedFilterShapeError:
+            return self._gm.bad_request("Voice call filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
         except _TRAJECTORY_READ_ERRORS:
@@ -4885,6 +4890,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             span_attrs.setdefault(k, v)
         for k, v in (row.get("attrs_bool") or {}).items():
             span_attrs.setdefault(k, bool(v))
+        span_attrs = stored_file_attributes(span_attrs, ch_numbers=True)
         # eval_attributes is not a top-level column on the CH `spans` table,
         # but the adapter merges it into `attributes_extra` under the key
         # "eval_attributes". Extract it so simulation_context can resolve
@@ -4893,15 +4899,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
         root_span_id = str(row.get("span_id", row.get("id", "")))
         raw_log = span_raw_log(span_attrs, span_id=root_span_id)
-        metadata_raw = row.get("metadata_json") or "{}"
-        try:
-            metadata = (
-                json.loads(metadata_raw)
-                if isinstance(metadata_raw, str)
-                else (metadata_raw or {})
-            )
-        except (json.JSONDecodeError, TypeError):
-            metadata = {}
+        metadata = nonspan_attributes(row.get("metadata_json"))
 
         processed_log = ObservabilityService.process_raw_logs(
             raw_log, provider, span_attributes=span_attrs
@@ -4971,6 +4969,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 child_span_attrs.setdefault(k, v)
             for k, v in child_attr_bool.items():
                 child_span_attrs.setdefault(k, v)
+            child_span_attrs = stored_file_attributes(child_span_attrs, ch_numbers=True)
 
             observation_span.append(
                 {
@@ -5005,7 +5004,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                         else None
                     ),
                     "span_attributes": child_span_attrs,
-                    "metadata": _safe_parse_metadata(child.get("metadata_json")),
+                    "metadata": nonspan_attributes(child.get("metadata_json")),
                     "tags": child.get("tags") or [],
                     # input/output above are the stored preview for a side
                     # listed here, never the full content.
@@ -5247,7 +5246,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     other.get("span_attributes"),
                 )
             )
-            gate_metadata.append(_safe_parse_metadata(other.get("metadata_json")))
+            gate_metadata.append(nonspan_attributes(other.get("metadata_json")))
             gate_resources.append(resource_marks.get(other_id))
         # Marks held for a span the read served no row of, as one more row
         # with no attributes.
@@ -6629,14 +6628,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             if bounded_export:
                 # The CSV keeps a missing side's preview, marked as such.
                 mark_csv_unavailable_previews((row,))
-            raw_meta = content.get("metadata", "{}")
-            if isinstance(raw_meta, str):
-                try:
-                    row["metadata"] = json.loads(raw_meta)
-                except (json.JSONDecodeError, TypeError):
-                    row["metadata"] = {}
-            else:
-                row["metadata"] = raw_meta or {}
+            # Call links stay for the recording gate; file-read evidence goes.
+            row["metadata"] = nonspan_attributes(content.get("metadata", "{}"))
 
         user_result = enrichment_results.get("users")
         user_id_map: dict[tuple[str, str], str] = {}
@@ -6773,7 +6766,13 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                         raise ValueError(
                             "trace attribute replay returned a duplicate identity"
                         )
-                    aggregated_attrs[attr_identity][key] = [value]
+                    # The container keys ("fi", "fi.skill") carry file-read
+                    # evidence too: serve the value only as it survives the
+                    # same cleaning every other read path applies.
+                    kept = stored_file_attributes({key: value})
+                    if key not in kept:
+                        continue
+                    aggregated_attrs[attr_identity][key] = [kept[key]]
                     continue
 
                 # Historical expanded/packed rows remain accepted by tests and
@@ -7743,6 +7742,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     parsed.setdefault(k, v)
                 for k, v in (arow.get("attrs_bool") or {}).items():
                     parsed.setdefault(k, bool(v))
+                # The list row and the CSV copy these scalars as the voice
+                # call detail serves them: without the file-read evidence.
+                parsed = stored_file_attributes(parsed, ch_numbers=True)
                 attrs_map[attr_identity] = {
                     "span_attributes": parsed,
                     "provider": arow.get("provider"),
@@ -9421,3 +9423,25 @@ with using_attributes(
     )
         """
         return self._gm.success_response(code_example)
+
+
+def _resolve_recorded_experiment_trace(request, trace_id):
+    if not trace_id:
+        return None
+    try:
+        org = _get_request_organization(request)
+    except ValueError:
+        return None
+    from model_hub.services.experiment_run_traces import (
+        resolve_recorded_trace_detail,
+    )
+    from tracer.utils.request_authority import project_workspace_scope_q
+
+    dataset_scope_q = project_workspace_scope_q(
+        request, project_prefix="run__dataset_version__dataset__"
+    )
+    return resolve_recorded_trace_detail(
+        trace_id=str(trace_id),
+        organization_id=org.id,
+        dataset_scope_q=dataset_scope_q,
+    )

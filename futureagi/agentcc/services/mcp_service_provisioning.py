@@ -31,7 +31,6 @@ import hmac
 import os
 import re
 import secrets
-import time
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -1572,14 +1571,10 @@ def _new_slug(org, virtual_servers: dict) -> str:
             return slug
 
 
-_CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-
-
 def _new_virtual_server_id() -> str:
-    value = (time.time_ns() // 1_000_000) << 80 | secrets.randbits(80)
-    return "vs_" + "".join(
-        _CROCKFORD[(value >> shift) & 31] for shift in range(125, -1, -5)
-    )
+    from agentcc.serializers import org_config as org_config_serializer
+
+    return org_config_serializer._new_virtual_server_id()
 
 
 def _org_config_assigns_vs_id() -> bool:

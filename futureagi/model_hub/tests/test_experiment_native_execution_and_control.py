@@ -169,8 +169,7 @@ class TestExperimentSerializersSplit:
 
     def test_detail_update_append_and_full_results_serializers(self):
         from model_hub.serializers.experiments import (
-            ExperimentCanonicalRunSerializer,
-            ExperimentDetailRunQuerySerializer,
+            ExperimentDetailV2Serializer,
             ExperimentRunItemSerializer,
             ExperimentRunSerializer,
             ExperimentUpdateV2ResponseSerializer,
@@ -182,6 +181,11 @@ class TestExperimentSerializersSplit:
             opens_in_full_results,
             with_full_results,
         )
+        from model_hub.serializers.results_runs import (
+            CanonicalRunSerializer,
+            ExperimentDetailV2QuerySerializer,
+            RunsAvailabilitySerializer,
+        )
 
         sel = HttpAppendSelectionSerializer(
             data={
@@ -192,8 +196,9 @@ class TestExperimentSerializersSplit:
         )
         assert sel.is_valid(), sel.errors
 
-        q = ExperimentDetailRunQuerySerializer(data={"runs_limit": 10})
+        q = ExperimentDetailV2QuerySerializer(data={"limit": 10, "offset": 0})
         assert q.is_valid(), q.errors
+        assert hasattr(ExperimentDetailV2Serializer, "_results_projection")
 
         assert callable(with_full_results)
         assert callable(opens_in_full_results)
@@ -201,7 +206,8 @@ class TestExperimentSerializersSplit:
             ExperimentRunSerializer,
             ExperimentRunItemSerializer,
             PromptCopyOfSerializer,
-            ExperimentCanonicalRunSerializer,
+            CanonicalRunSerializer,
+            RunsAvailabilitySerializer,
             InlinePromptConfigOutputSerializer,
             HttpAppendRowsPreviewSerializer,
             ExperimentUpdateV2ResultSerializer,

@@ -1066,6 +1066,12 @@ def test_unit_label(source, unit, words):
     assert topic_detail.unit_label(SimpleNamespace(source=source), unit) == words
 
 
+@pytest.mark.parametrize("key", ["fi", "fi.skill", "fi.skill.files_read.path"])
+def test_a_skill_file_read_attribute_is_no_measure(observe_project, key):
+    assert topic_detail.known_measure(observe_project, "want", f"attr:{key}") is False
+    assert topic_detail.known_measure(observe_project, "want", "attr:plan") is True
+
+
 def test_units_newest_first_and_truncated(observe_project, config):
     refunds = make_topic(observe_project, "Refund status")
     old = add_facts(observe_project, refunds, 1, days_ago=3)

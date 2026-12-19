@@ -4,7 +4,6 @@ from typing import cast
 from django.core.exceptions import ValidationError as ModelValidationError
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
-from rest_framework.exceptions import NotFound
 
 from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
 from evaluations.run_settings import run_settings
@@ -45,7 +44,10 @@ from model_hub.serializers.experiment_run_scope import (
     ExperimentSplitRunScopeSerializer,
     RunMetadataField,
 )
-from model_hub.serializers.results_runs import CanonicalRunSerializer
+from model_hub.serializers.results_runs import (
+    CanonicalRunSerializer,
+    RunsAvailabilitySerializer,
+)
 from model_hub.serializers.run_prompt import validate_template_format
 from model_hub.services.experiment_scope_gate import (
     EDITABLE_RUN_SETTINGS,
@@ -1761,60 +1763,6 @@ class ExperimentAgentConfigOutputSerializer(serializers.ModelSerializer):
         return obj.graph_version.version_number if obj.graph_version_id else None
 
 
-class ExperimentDetailRunQuerySerializer(serializers.Serializer):
-    """The inline catalog is bounded; continuation uses dataset runs + experiment_id.
-
-    No detail paging controls are advertised. validated_request rejects unknown
-    fields, so a caller cannot mistake an ignored offset for a different page.
-    """
-
-
-class ExperimentCanonicalRunSerializer(serializers.Serializer):
-    """The public header; no raw execution or evaluator config."""
-
-    run_id = serializers.UUIDField()
-    dataset_id = serializers.UUIDField()
-    experiment_id = serializers.UUIDField(allow_null=True)
-    task_kind = serializers.CharField()
-    label = serializers.CharField(allow_null=True)  # type: ignore[assignment]
-    name = serializers.CharField(allow_null=True)
-    status = serializers.CharField()
-    ordinal = serializers.IntegerField(allow_null=True)
-    dataset_version = serializers.DictField()
-    dataset_version_id = serializers.UUIDField()
-    source = serializers.CharField()  # type: ignore[assignment]
-    native_variant_id = serializers.UUIDField(allow_null=True)
-    native_config_id = serializers.UUIDField(allow_null=True)
-    output_column_id = serializers.UUIDField(allow_null=True)
-    execution_id = serializers.UUIDField(allow_null=True)
-    prompt_version_id = serializers.UUIDField(allow_null=True)
-    agent_version_id = serializers.UUIDField(allow_null=True)
-    trials = serializers.IntegerField(allow_null=True)
-    concurrency = serializers.IntegerField(allow_null=True)
-    trial_reducer = serializers.JSONField(allow_null=True)
-    error_policy = serializers.CharField(allow_null=True)
-    requested_settings = serializers.DictField()
-    effective_settings = serializers.DictField()
-    config = serializers.DictField()
-    eval_versions = serializers.ListField(child=serializers.DictField())
-    counts = serializers.DictField(child=serializers.IntegerField())
-    examples_total = serializers.IntegerField()
-    attempts = serializers.IntegerField()
-    progress = serializers.DictField(child=serializers.IntegerField())
-    cost_usd = serializers.FloatField(allow_null=True)
-    latency_ms = serializers.FloatField(allow_null=True)
-    parent_run_id = serializers.UUIDField(allow_null=True)
-    iteration = serializers.IntegerField(allow_null=True)
-    kind = serializers.CharField()
-    listed = serializers.BooleanField()
-    non_final = serializers.BooleanField()
-    comparable = serializers.BooleanField()
-    availability = serializers.DictField(child=serializers.CharField(allow_null=True))
-    classic_url = serializers.CharField(allow_null=True)
-    started_at = serializers.DateTimeField(allow_null=True)
-    completed_at = serializers.DateTimeField(allow_null=True)
-
-
 OPENS_IN_FULL_RESULTS_HELP = (
     "True when the runs view can show the whole experiment: it has a "
     "NativeExperimentSnapshot and every live variant has at least one counted "
@@ -2016,10 +1964,10 @@ class InlinePromptConfigOutputSerializer(serializers.Serializer):
 class ExperimentDetailV2Serializer(serializers.ModelSerializer):
     record = serializers.SerializerMethodField()
     start_from_experiment_id = serializers.SerializerMethodField(allow_null=True)
-    runs = serializers.SerializerMethodField(allow_null=True)
-    runs_total = serializers.SerializerMethodField(allow_null=True)
-    runs_has_more = serializers.SerializerMethodField(allow_null=True)
-    runs_next = serializers.SerializerMethodField(allow_null=True)
+    runs = serializers.SerializerMethodField()
+    runs_total = serializers.SerializerMethodField()
+    runs_has_more = serializers.SerializerMethodField()
+    runs_next = serializers.SerializerMethodField()
     runs_availability = serializers.SerializerMethodField()
     results_availability = serializers.SerializerMethodField()
     opens_in_full_results = serializers.SerializerMethodField()
@@ -2139,109 +2087,73 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
             ).values_list("id", "source_id")
         }
 
-    def _results_runs(self, instance):
-        """Delegate the wire contract without relaxing prior scope checks."""
-        from django.db import DatabaseError, transaction
-
-        from model_hub.services.results_catalog import detail_results_projection
-
-        request = self.context.get("request")
-        cache = getattr(self, "_results_runs_cache", {})
-        if instance.pk in cache:
-            return cache[instance.pk]
-        if request is None or instance.deleted:
-            empty = {
-                "runs": [],
-                "runs_total": 0,
-                "runs_has_more": False,
-                "runs_next": None,
-                "runs_availability": {"available": False},
-            }
-            cache[instance.pk] = empty
-            self._results_runs_cache = cache
-            return empty
-        dataset = (
-            scoped_dataset_queryset(request).filter(pk=instance.dataset_id).first()
-        )
-        if dataset is None:
-            empty = {
-                "runs": [],
-                "runs_total": 0,
-                "runs_has_more": False,
-                "runs_next": None,
-                "runs_availability": {"available": False},
-            }
-            cache[instance.pk] = empty
-            self._results_runs_cache = cache
-            return empty
-        try:
-            # Isolate read failures with a savepoint inside a classic PUT/append.
-            with transaction.atomic():
-                all_runs = ExperimentRun.no_workspace_objects.filter(
-                    experiment=instance, deleted=False
+    def _results_projection(self, obj):
+        cache = getattr(self, "_results_projection_cache", None)
+        if cache is None:
+            cache = {}
+            self._results_projection_cache = cache
+        key = obj.pk
+        if key not in cache:
+            precomputed = self.context.get("results_projection")
+            if isinstance(precomputed, dict):
+                cache[key] = precomputed
+            else:
+                from model_hub.services.results_catalog import (
+                    ResultsReadError,
+                    detail_results_projection,
                 )
-                visible = all_runs.filter(
-                    dataset_version__dataset=dataset,
-                    dataset_version__deleted=False,
-                    dataset_version__organization_id=dataset.organization_id,
-                    dataset_version__workspace_id=dataset.workspace_id,
-                )
-                if all_runs.exclude(pk__in=visible.values("pk")).exists():
-                    raise NotFound("Experiment results not found")
-                result = detail_results_projection(request, instance)
-        except DatabaseError:
-            # A read-only optional projection cannot negate committed admission.
-            # GET remains non-2xx; never convert unavailable evidence to [].
-            if request.method not in {"POST", "PUT", "PATCH"}:
-                raise
-            result = {
-                "runs": None,
-                "runs_total": None,
-                "runs_has_more": None,
-                "runs_next": None,
-                "runs_availability": {
-                    "available": False,
-                    "status": 503,
-                    "reason": "Results temporarily unavailable",
-                },
-            }
-        cache[instance.pk] = result
-        self._results_runs_cache = cache
-        return result
+
+                try:
+                    cache[key] = detail_results_projection(
+                        self.context.get("request"), obj
+                    )
+                except ResultsReadError as exc:
+                    cache[key] = {
+                        "runs": None,
+                        "runs_total": None,
+                        "runs_has_more": None,
+                        "runs_next": None,
+                        "runs_availability": {
+                            "available": False,
+                            "status": exc.status,
+                            "reason": str(exc),
+                        },
+                    }
+        return cache[key]
 
     @swagger_serializer_method(
         serializer_or_field=CanonicalRunSerializer(many=True, allow_null=True)
     )
-    def get_runs(self, instance):
-        return self._results_runs(instance)["runs"]
+    def get_runs(self, obj):
+        return self._results_projection(obj)["runs"]
 
     @swagger_serializer_method(
         serializer_or_field=serializers.IntegerField(allow_null=True)
     )
-    def get_runs_total(self, instance):
-        return self._results_runs(instance)["runs_total"]
+    def get_runs_total(self, obj):
+        return self._results_projection(obj)["runs_total"]
 
     @swagger_serializer_method(
         serializer_or_field=serializers.BooleanField(allow_null=True)
     )
-    def get_runs_has_more(self, instance):
-        return self._results_runs(instance)["runs_has_more"]
+    def get_runs_has_more(self, obj):
+        return self._results_projection(obj)["runs_has_more"]
 
     @swagger_serializer_method(
         serializer_or_field=serializers.IntegerField(allow_null=True)
     )
-    def get_runs_next(self, instance):
-        return self._results_runs(instance)["runs_next"]
+    def get_runs_next(self, obj):
+        return self._results_projection(obj)["runs_next"]
 
-    @swagger_serializer_method(serializer_or_field=serializers.DictField())
-    def get_runs_availability(self, instance):
-        return self._results_runs(instance)["runs_availability"]
+    @swagger_serializer_method(serializer_or_field=RunsAvailabilitySerializer())
+    def get_runs_availability(self, obj):
+        return self._results_projection(obj)["runs_availability"]
 
     @swagger_serializer_method(serializer_or_field=serializers.DictField())
     def get_results_availability(self, instance):
         from model_hub.models.native_experiment_runs import NativeExperimentSnapshot
 
-        result = self._results_runs(instance)
+        result = self._results_projection(instance)
         reason = result["runs_availability"].get("reason")
         if result["runs_total"] == 0:
             reason = (
@@ -2267,8 +2179,8 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
         if request is None or request.method not in {"POST", "PUT", "PATCH"}:
             return opens_in_full_results(instance)
         try:
-            # A savepoint, as _results_runs: a failed optional read must not
-            # turn a committed create, update or append into an error.
+            # A savepoint: a failed optional read must not turn a committed
+            # create, update or append into an error.
             with transaction.atomic():
                 return opens_in_full_results(instance)
         except DatabaseError:

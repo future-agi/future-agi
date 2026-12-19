@@ -91,7 +91,6 @@ from model_hub.serializers.experiment_contracts import (
 from model_hub.serializers.experiments import (
     ExperimentCarryOverPreviewSerializer,
     ExperimentCreateV2Serializer,
-    ExperimentDetailRunQuerySerializer,
     ExperimentDetailV2Serializer,
     ExperimentListSerializer,
     ExperimentListV2Serializer,
@@ -104,6 +103,7 @@ from model_hub.serializers.experiments import (
     HttpAppendRowsPreviewSerializer,
     with_full_results,
 )
+from model_hub.serializers.results_runs import ExperimentDetailV2QuerySerializer
 from model_hub.services import eval_template_audit
 from model_hub.services import experiment_target_admission as target_admission
 from model_hub.services.bounded_dataset_read import (
@@ -4881,7 +4881,7 @@ class ExperimentsTableV2View(APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
-        query_serializer=ExperimentDetailRunQuerySerializer,
+        query_serializer=ExperimentDetailV2QuerySerializer,
         responses={
             200: ExperimentV2DetailResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
@@ -4890,9 +4890,17 @@ class ExperimentsTableV2View(APIView):
     )
     @primary_required
     def get(self, request, experiment_id):
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
+        from model_hub.services.results_catalog import (
+            ResultsReadError,
+            detail_results_projection,
         )
+        from model_hub.services.results_grid import bound_response
+        from model_hub.utils.workspace_scope import request_organization
+        from tfc.utils.api_errors import build_error_envelope
+
+        organization = request_organization(request)
+        if organization is None:
+            return self._gm.not_found("Experiment not found")
 
         try:
             experiment = (
@@ -4915,33 +4923,34 @@ class ExperimentsTableV2View(APIView):
                 .get(
                     id=experiment_id,
                     dataset__organization=organization,
+                    dataset__deleted=False,
                     deleted=False,
                 )
             )
         except ExperimentsTable.DoesNotExist:
             return self._gm.not_found("Experiment not found")
 
-        from rest_framework.response import Response
-
-        from model_hub.services.results_catalog import ResultsReadError
-        from tfc.utils.api_errors import build_error_envelope
-
-        serializer = ExperimentDetailV2Serializer(
-            experiment,
-            context={"organization_id": str(organization.id), "request": request},
-        )
+        query = request.validated_query_data
         try:
-            return self._gm.success_response(serializer.data)
+            projection = detail_results_projection(
+                request,
+                experiment,
+                limit=query.get("limit", 500),
+                offset=query["offset"],
+            )
+            serializer = ExperimentDetailV2Serializer(
+                experiment,
+                context={
+                    "organization_id": str(organization.id),
+                    "request": request,
+                    "results_projection": projection,
+                },
+            )
+            return self._gm.success_response(bound_response(serializer.data))
         except ResultsReadError as exc:
             return Response(
                 build_error_envelope(str(exc), status_code=exc.status),
                 status=exc.status,
-            )
-        except DatabaseError:
-            # An unavailable result store is not an empty successful catalog.
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Experiment results are temporarily unavailable. Retry this read.",
             )
 
     @validated_request(
@@ -5787,7 +5796,19 @@ class ExperimentsTableV2View(APIView):
             return self._gm.not_found("Experiment not found")
         # Every configuration this path edits lives on the snapshot, and the
         # run it would stage runs nothing for an experiment from before them.
-        refusal = _presnapshot_refusal([experiment])
+        # Clearing column_id on a snapshotless experiment without inline prompts
+        # touches no snapshot configuration and stages no rerun.
+        edits_snapshot_or_rerun = bool(
+            experiment.prompt_config
+            or "prompt_config" in data
+            or "user_eval_metrics" in data
+            or data.get("append_only")
+            or "row_ids" in data
+            or data.get("column_id") is not None
+        )
+        refusal = (
+            _presnapshot_refusal([experiment]) if edits_snapshot_or_rerun else None
+        )
         if refusal:
             return self._gm.bad_request(refusal)
         # A copied inline prompt is saved only when its copy is created.
@@ -6050,16 +6071,23 @@ class ExperimentsTableV2View(APIView):
                             experiment_id=str(experiment.id),
                             error=str(wf_err),
                         )
-            elif (
+            elif experiment.snapshot_dataset_id and (
                 settings_changed
                 or configuration_membership(experiment) != previous_membership
             ):
                 # A resent earlier request is no longer what is stored.
                 invalidate_accepted_replay(experiment)
 
+            from model_hub.services.results_catalog import detail_results_projection
+
+            projection = detail_results_projection(request, experiment)
             exp_serializer = ExperimentDetailV2Serializer(
                 experiment,
-                context={"organization_id": str(organization.id), "request": request},
+                context={
+                    "organization_id": str(organization.id),
+                    "request": request,
+                    "results_projection": projection,
+                },
             )
             response = self._gm.success_response(exp_serializer.data)
             return (

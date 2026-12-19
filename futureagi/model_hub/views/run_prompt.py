@@ -1570,6 +1570,8 @@ class LitellmAPIView(CreateAPIView):
                 output_format=validated_data.get("output_format"),
                 run_prompt_config=validated_data.get("run_prompt_config"),
                 workspace_id=dataset.workspace.id if dataset.workspace else None,
+                dataset_id=str(dataset.id) if dataset else None,
+                source="run_prompt",
             )
 
             response, value_info = run_prompt.litellm_response()
@@ -2050,6 +2052,13 @@ class RunPrompts:
                         and self.run_prompt_model.dataset.workspace
                         else None
                     ),
+                    dataset_id=(
+                        str(self.run_prompt_model.dataset.id)
+                        if self.run_prompt_model and self.run_prompt_model.dataset
+                        else None
+                    ),
+                    run_id=str(self.run_prompt_id) if self.run_prompt_id else None,
+                    source="run_prompt",
                 )
                 is_llm_error = True
                 logger.info(

@@ -39746,6 +39746,79 @@
                 }
             ]
         },
+        "/model-hub/datasets/{dataset_id}/experiment-runs/promote-preview/": {
+            "post": {
+                "operationId": "dataset_preview_promote_experiment_run",
+                "description": "Promote a local dataset preview evaluation into a persisted, leaderboard-rankable ExperimentRun on the dataset. Snapshots or reuses a DatasetVersion, pins the evaluator template version, runs server-side evaluation across dataset rows (never copying local preview scores), and finalizes the run so GET /model-hub/leaderboards/ ranks it.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DatasetPreviewPromoteRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetPreviewPromoteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/datasets/{dataset_id}/experiment-trend/": {
             "get": {
                 "operationId": "dataset_experiment_trend",
@@ -54023,7 +54096,25 @@
             "get": {
                 "operationId": "model-hub_experiments_v2_read",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 500,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "maximum": 1000000,
+                        "minimum": 0
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -80633,7 +80724,8 @@
                             "skill.agent",
                             "skill.service",
                             "skill.requested_label",
-                            "skill.context_id"
+                            "skill.context_id",
+                            "skill.file"
                         ]
                     },
                     {
@@ -84983,7 +85075,8 @@
                             "skill",
                             "version",
                             "agent",
-                            "context"
+                            "context",
+                            "file"
                         ],
                         "default": "version"
                     },
@@ -85349,6 +85442,446 @@
             "parameters": [
                 {
                     "name": "version_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/skills/webhooks/": {
+            "get": {
+                "operationId": "model-hub_skills_webhooks_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 1,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 25,
+                        "maximum": 100,
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsConflictError"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsChecksError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsWebhookEndpointPageResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "Skills"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "model-hub_skills_webhooks_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SkillsWebhookWebhookEndpointInput"
+                        }
+                    },
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsConflictError"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsChecksError"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsWebhookEndpointCreatedResponse"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsWebhookEndpointCreatedResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "Skills"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/skills/webhooks/{endpoint_id}/": {
+            "patch": {
+                "operationId": "model-hub_skills_webhooks_partial_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SkillsWebhookWebhookEndpointUpdate"
+                        }
+                    },
+                    {
+                        "name": "endpoint_id",
+                        "in": "path",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsConflictError"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsChecksError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsWebhookEndpointOutResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "Skills"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "endpoint_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/skills/webhooks/{endpoint_id}/deliveries/": {
+            "get": {
+                "operationId": "model-hub_skills_webhooks_deliveries_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 1,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 25,
+                        "maximum": 100,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "endpoint_id",
+                        "in": "path",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsConflictError"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsChecksError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsWebhookDeliveryPageResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "Skills"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "endpoint_id",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -90452,7 +90985,8 @@
                         "enum": [
                             "candidate",
                             "production",
-                            "without_target"
+                            "without_target",
+                            "base"
                         ]
                     },
                     {
@@ -185110,6 +185644,18 @@
                     "title": "Model map",
                     "type": "object"
                 },
+                "managed_models": {
+                    "title": "Managed models",
+                    "type": "object"
+                },
+                "tools": {
+                    "title": "Tools",
+                    "type": "object"
+                },
+                "identity": {
+                    "title": "Identity",
+                    "type": "object"
+                },
                 "is_active": {
                     "title": "Is active",
                     "type": "boolean",
@@ -214493,6 +215039,204 @@
                 }
             }
         },
+        "DatasetPreviewPromoteRequest": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 255
+                },
+                "eval_template_id": {
+                    "title": "Eval template id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "custom_eval_config_id": {
+                    "title": "Custom eval config id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "dataset_version_id": {
+                    "title": "Dataset version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "column_mapping": {
+                    "title": "Column mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "default": {}
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 500,
+                    "x-nullable": true
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            },
+            "additionalProperties": false
+        },
+        "DatasetPreviewPromoteProgress": {
+            "required": [
+                "status",
+                "total_rows",
+                "scored_rows",
+                "failed_rows",
+                "pending_rows",
+                "percent_complete"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "total_rows": {
+                    "title": "Total rows",
+                    "type": "integer"
+                },
+                "scored_rows": {
+                    "title": "Scored rows",
+                    "type": "integer"
+                },
+                "failed_rows": {
+                    "title": "Failed rows",
+                    "type": "integer"
+                },
+                "pending_rows": {
+                    "title": "Pending rows",
+                    "type": "integer"
+                },
+                "percent_complete": {
+                    "title": "Percent complete",
+                    "type": "number"
+                }
+            }
+        },
+        "DatasetPreviewPromoteResult": {
+            "required": [
+                "id",
+                "run_id",
+                "ordinal",
+                "label",
+                "name",
+                "status",
+                "dataset_id",
+                "dataset_version_id",
+                "evaluator_metric_id",
+                "evaluator_version_id",
+                "metric_key",
+                "app_url",
+                "persisted_score",
+                "progress"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "ordinal": {
+                    "title": "Ordinal",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "dataset_version_id": {
+                    "title": "Dataset version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "evaluator_metric_id": {
+                    "title": "Evaluator metric id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "evaluator_version_id": {
+                    "title": "Evaluator version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "metric_key": {
+                    "title": "Metric key",
+                    "type": "string"
+                },
+                "app_url": {
+                    "title": "App url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "persisted_score": {
+                    "title": "Persisted score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "progress": {
+                    "$ref": "#/definitions/DatasetPreviewPromoteProgress"
+                }
+            }
+        },
+        "DatasetPreviewPromoteResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetPreviewPromoteResult"
+                }
+            }
+        },
         "ExperimentTrendRun": {
             "required": [
                 "run_id",
@@ -236428,6 +237172,29 @@
                 }
             }
         },
+        "RunsAvailability": {
+            "required": [
+                "available",
+                "status",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "available": {
+                    "title": "Available",
+                    "type": "boolean"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "integer"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
         "ExperimentDetailV2": {
             "required": [
                 "name"
@@ -236650,13 +237417,7 @@
                     "x-nullable": true
                 },
                 "runs_availability": {
-                    "title": "Runs availability",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    },
-                    "readOnly": true
+                    "$ref": "#/definitions/RunsAvailability"
                 },
                 "results_availability": {
                     "title": "Results availability",
@@ -237030,13 +237791,7 @@
                     "x-nullable": true
                 },
                 "runs_availability": {
-                    "title": "Runs availability",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    },
-                    "readOnly": true
+                    "$ref": "#/definitions/RunsAvailability"
                 },
                 "results_availability": {
                     "title": "Results availability",
@@ -250318,6 +251073,15 @@
                         "x-nullable": true
                     },
                     "x-nullable": true
+                },
+                "attribution": {
+                    "title": "Attribution",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
                 }
             }
         },
@@ -257119,6 +257883,8 @@
                 "candidate",
                 "production",
                 "competitors",
+                "base",
+                "assist_proposal_id",
                 "suite_revision",
                 "selected_case_ids",
                 "full_suite",
@@ -257221,6 +257987,15 @@
                     "items": {
                         "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
                     }
+                },
+                "base": {
+                    "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
+                },
+                "assist_proposal_id": {
+                    "title": "Assist proposal id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "suite_revision": {
                     "title": "Suite revision",
@@ -258037,6 +258812,8 @@
                 "production_event_id",
                 "release_revision",
                 "competitors",
+                "base",
+                "assist_proposal_id",
                 "case_count",
                 "variant_count",
                 "repetitions",
@@ -258081,6 +258858,15 @@
                     "items": {
                         "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
                     }
+                },
+                "base": {
+                    "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
+                },
+                "assist_proposal_id": {
+                    "title": "Assist proposal id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "case_count": {
                     "title": "Case count",
@@ -266656,6 +267442,389 @@
                 }
             }
         },
+        "SkillsWebhookWebhookEndpointOut": {
+            "required": [
+                "id",
+                "url_display",
+                "url_redacted",
+                "description",
+                "event_types",
+                "enabled",
+                "disabled_at",
+                "revision",
+                "secret_hint",
+                "created_at",
+                "updated_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "url_display": {
+                    "title": "Url display",
+                    "description": "Scheme, host and port only; never a path, query or credentials.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "url_redacted": {
+                    "title": "Url redacted",
+                    "description": "True when the destination has a path or query that is not shown.",
+                    "type": "boolean"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "event_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                },
+                "disabled_at": {
+                    "title": "Disabled at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "secret_hint": {
+                    "title": "Secret hint",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "SkillsWebhookWebhookEndpointPage": {
+            "required": [
+                "results",
+                "count",
+                "page",
+                "page_size",
+                "total_pages"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SkillsWebhookWebhookEndpointOut"
+                    }
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer"
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer"
+                },
+                "total_pages": {
+                    "title": "Total pages",
+                    "type": "integer"
+                }
+            }
+        },
+        "SkillsWebhookEndpointPageResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SkillsWebhookWebhookEndpointPage"
+                }
+            }
+        },
+        "SkillsWebhookWebhookEndpointInput": {
+            "required": [
+                "url"
+            ],
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "description": "A public HTTPS URL. Stored encrypted; only its origin is shown.",
+                    "type": "string",
+                    "maxLength": 2048,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 200
+                },
+                "event_types": {
+                    "description": "Defaults to every supported type: skill.label.moved",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "maxItems": 5
+                }
+            }
+        },
+        "SkillsWebhookWebhookEndpointCreated": {
+            "required": [
+                "endpoint",
+                "secret",
+                "secret_available"
+            ],
+            "type": "object",
+            "properties": {
+                "endpoint": {
+                    "$ref": "#/definitions/SkillsWebhookWebhookEndpointOut"
+                },
+                "secret": {
+                    "title": "Secret",
+                    "description": "Returned once; never available on replay or list.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "secret_available": {
+                    "title": "Secret available",
+                    "type": "boolean"
+                }
+            }
+        },
+        "SkillsWebhookEndpointCreatedResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SkillsWebhookWebhookEndpointCreated"
+                }
+            }
+        },
+        "SkillsWebhookWebhookEndpointUpdate": {
+            "required": [
+                "enabled",
+                "revision"
+            ],
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
+        "SkillsWebhookEndpointOutResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SkillsWebhookWebhookEndpointOut"
+                }
+            }
+        },
+        "SkillsWebhookWebhookDeliveryOut": {
+            "required": [
+                "id",
+                "event_id",
+                "event_type",
+                "skill_id",
+                "label",
+                "status",
+                "attempts",
+                "last_status_code",
+                "last_error_code",
+                "next_attempt_at",
+                "last_attempt_at",
+                "delivered_at",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "event_id": {
+                    "title": "Event id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "event_type": {
+                    "title": "Event type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "skill_id": {
+                    "title": "Skill id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "in_flight",
+                        "succeeded",
+                        "failed",
+                        "cancelled"
+                    ]
+                },
+                "attempts": {
+                    "title": "Attempts",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "last_status_code": {
+                    "title": "Last status code",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "last_error_code": {
+                    "title": "Last error code",
+                    "type": "string",
+                    "enum": [
+                        "",
+                        "destination_blocked",
+                        "http_error",
+                        "timeout",
+                        "network_error",
+                        "secret_unavailable",
+                        "interrupted"
+                    ]
+                },
+                "next_attempt_at": {
+                    "title": "Next attempt at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "last_attempt_at": {
+                    "title": "Last attempt at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "delivered_at": {
+                    "title": "Delivered at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "SkillsWebhookWebhookDeliveryPage": {
+            "required": [
+                "results",
+                "count",
+                "page",
+                "page_size",
+                "total_pages"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SkillsWebhookWebhookDeliveryOut"
+                    }
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer"
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer"
+                },
+                "total_pages": {
+                    "title": "Total pages",
+                    "type": "integer"
+                }
+            }
+        },
+        "SkillsWebhookDeliveryPageResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SkillsWebhookWebhookDeliveryPage"
+                }
+            }
+        },
         "SkillsContextMigrationMapping": {
             "required": [
                 "id",
@@ -267123,7 +268292,8 @@
                     "enum": [
                         "draft",
                         "description",
-                        "summary"
+                        "summary",
+                        "revise"
                     ]
                 },
                 "revision": {
@@ -267241,7 +268411,8 @@
                     "enum": [
                         "draft",
                         "description",
-                        "summary"
+                        "summary",
+                        "revise"
                     ]
                 },
                 "base_revision": {
@@ -267287,7 +268458,8 @@
                     "enum": [
                         "draft",
                         "description",
-                        "summary"
+                        "summary",
+                        "revise"
                     ]
                 },
                 "revision": {
@@ -267469,6 +268641,15 @@
                     },
                     "maxItems": 20
                 },
+                "changed_paths": {
+                    "description": "Revision only: paths whose content differs from the base draft.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "maxItems": 3
+                },
                 "files": {
                     "type": "array",
                     "items": {
@@ -267491,6 +268672,257 @@
             },
             "x-nullable": true
         },
+        "SkillsHubV11CapabilityChange": {
+            "required": [
+                "path",
+                "category",
+                "name",
+                "change",
+                "before",
+                "after"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "change": {
+                    "title": "Change",
+                    "type": "string",
+                    "enum": [
+                        "added",
+                        "removed",
+                        "modified"
+                    ]
+                },
+                "before": {
+                    "title": "Before",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "after": {
+                    "title": "After",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "SkillsHubV11CapabilityChanges": {
+            "required": [
+                "before_digest",
+                "after_digest",
+                "changes",
+                "scope",
+                "notice",
+                "fingerprint"
+            ],
+            "type": "object",
+            "properties": {
+                "before_digest": {
+                    "title": "Before digest",
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$",
+                    "minLength": 1
+                },
+                "after_digest": {
+                    "title": "After digest",
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$",
+                    "minLength": 1
+                },
+                "changes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SkillsHubV11CapabilityChange"
+                    }
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "notice": {
+                    "title": "Notice",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "fingerprint": {
+                    "title": "Fingerprint",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "SkillsHubV11RevisionComparison": {
+            "required": [
+                "diff",
+                "capabilities"
+            ],
+            "type": "object",
+            "properties": {
+                "diff": {
+                    "$ref": "#/definitions/SkillsHubCompareResult"
+                },
+                "capabilities": {
+                    "$ref": "#/definitions/SkillsHubV11CapabilityChanges"
+                }
+            },
+            "x-nullable": true
+        },
+        "SkillsHubV11RevisionArmCounts": {
+            "required": [
+                "planned",
+                "completed",
+                "routing_passed",
+                "routing_graded",
+                "delivery_passed",
+                "delivery_graded",
+                "answer_passed",
+                "answer_graded"
+            ],
+            "type": "object",
+            "properties": {
+                "planned": {
+                    "title": "Planned",
+                    "type": "integer"
+                },
+                "completed": {
+                    "title": "Completed",
+                    "type": "integer"
+                },
+                "routing_passed": {
+                    "title": "Routing passed",
+                    "type": "integer"
+                },
+                "routing_graded": {
+                    "title": "Routing graded",
+                    "type": "integer"
+                },
+                "delivery_passed": {
+                    "title": "Delivery passed",
+                    "type": "integer"
+                },
+                "delivery_graded": {
+                    "title": "Delivery graded",
+                    "type": "integer"
+                },
+                "answer_passed": {
+                    "title": "Answer passed",
+                    "type": "integer"
+                },
+                "answer_graded": {
+                    "title": "Answer graded",
+                    "type": "integer"
+                }
+            }
+        },
+        "SkillsHubV11RevisionDecision": {
+            "required": [
+                "improved_cases",
+                "regressed_cases",
+                "unchanged_cases",
+                "unmatched_cases"
+            ],
+            "type": "object",
+            "properties": {
+                "improved_cases": {
+                    "title": "Improved cases",
+                    "type": "integer"
+                },
+                "regressed_cases": {
+                    "title": "Regressed cases",
+                    "type": "integer"
+                },
+                "unchanged_cases": {
+                    "title": "Unchanged cases",
+                    "type": "integer"
+                },
+                "unmatched_cases": {
+                    "title": "Unmatched cases",
+                    "type": "integer"
+                }
+            }
+        },
+        "SkillsHubV11RevisionVerification": {
+            "required": [
+                "run_id",
+                "status",
+                "validity",
+                "validity_reasons",
+                "proposal",
+                "base",
+                "decision",
+                "delta_percentage_points"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "cancelled",
+                        "cancelling",
+                        "completed",
+                        "failed",
+                        "interrupted",
+                        "queued",
+                        "running",
+                        "timed_out"
+                    ]
+                },
+                "validity": {
+                    "title": "Validity",
+                    "type": "string",
+                    "enum": [
+                        "reviewed",
+                        "diagnostic"
+                    ]
+                },
+                "validity_reasons": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "proposal": {
+                    "$ref": "#/definitions/SkillsHubV11RevisionArmCounts"
+                },
+                "base": {
+                    "$ref": "#/definitions/SkillsHubV11RevisionArmCounts"
+                },
+                "decision": {
+                    "$ref": "#/definitions/SkillsHubV11RevisionDecision"
+                },
+                "delta_percentage_points": {
+                    "title": "Delta percentage points",
+                    "description": "Null for diagnostic or incomplete checks.",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "SkillsHubV11AssistProposalOut": {
             "required": [
                 "id",
@@ -267505,7 +268937,9 @@
                 "exposed_case_ids",
                 "metrics",
                 "error",
-                "payload_expired"
+                "payload_expired",
+                "comparison",
+                "verification"
             ],
             "type": "object",
             "properties": {
@@ -267534,7 +268968,8 @@
                     "enum": [
                         "draft",
                         "description",
-                        "summary"
+                        "summary",
+                        "revise"
                     ]
                 },
                 "base_revision": {
@@ -267583,6 +269018,12 @@
                 "payload_expired": {
                     "title": "Payload expired",
                     "type": "boolean"
+                },
+                "comparison": {
+                    "$ref": "#/definitions/SkillsHubV11RevisionComparison"
+                },
+                "verification": {
+                    "$ref": "#/definitions/SkillsHubV11RevisionVerification"
                 }
             }
         },
@@ -269218,7 +270659,8 @@
                     "type": "string",
                     "enum": [
                         "production",
-                        "without_target"
+                        "without_target",
+                        "base"
                     ]
                 },
                 "matched_cases": {
@@ -269252,6 +270694,8 @@
                 "candidate",
                 "production",
                 "competitors",
+                "base",
+                "assist_proposal_id",
                 "suite_revision",
                 "selected_case_ids",
                 "full_suite",
@@ -269352,6 +270796,15 @@
                     "items": {
                         "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
                     }
+                },
+                "base": {
+                    "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
+                },
+                "assist_proposal_id": {
+                    "title": "Assist proposal id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "suite_revision": {
                     "title": "Suite revision",
@@ -269471,6 +270924,45 @@
                 }
             }
         },
+        "SkillsHubV11RunCandidateRef": {
+            "required": [
+                "kind",
+                "digest"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "draft",
+                        "version",
+                        "assist_proposal"
+                    ]
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$",
+                    "minLength": 1
+                },
+                "proposal_id": {
+                    "title": "Proposal id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
         "SkillsHubV11CaseSelection": {
             "required": [
                 "kind"
@@ -269524,18 +271016,20 @@
             "type": "object",
             "properties": {
                 "candidate": {
-                    "$ref": "#/definitions/SkillsHubV11CandidateRef"
+                    "$ref": "#/definitions/SkillsHubV11RunCandidateRef"
                 },
                 "cases": {
                     "$ref": "#/definitions/SkillsHubV11CaseSelection"
                 },
                 "baselines": {
+                    "description": "base is accepted only, and alone, for an assist_proposal.",
                     "type": "array",
                     "items": {
                         "type": "string",
                         "enum": [
                             "production",
-                            "without_target"
+                            "without_target",
+                            "base"
                         ]
                     },
                     "maxItems": 2,
@@ -269702,6 +271196,8 @@
                 "production_event_id",
                 "release_revision",
                 "competitors",
+                "base",
+                "assist_proposal_id",
                 "case_count",
                 "variant_count",
                 "repetitions",
@@ -269745,6 +271241,15 @@
                     "items": {
                         "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
                     }
+                },
+                "base": {
+                    "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
+                },
+                "assist_proposal_id": {
+                    "title": "Assist proposal id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "case_count": {
                     "title": "Case count",
@@ -270013,7 +271518,8 @@
                     "enum": [
                         "candidate",
                         "production",
-                        "without_target"
+                        "without_target",
+                        "base"
                     ]
                 },
                 "answer": {
@@ -270251,7 +271757,8 @@
                     "enum": [
                         "candidate",
                         "production",
-                        "without_target"
+                        "without_target",
+                        "base"
                     ]
                 },
                 "planned": {
@@ -271814,17 +273321,71 @@
             }
         },
         "VersionEvaluationError": {
-            "required": [
-                "error"
-            ],
             "type": "object",
             "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
                 "error": {
                     "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "string",
-                        "minLength": 1
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
                     }
                 }
             }
@@ -378256,6 +379817,7 @@
                 "agent",
                 "agent_key",
                 "evidence",
+                "root_file",
                 "digest_status",
                 "loads",
                 "span_ids"
@@ -378306,6 +379868,10 @@
                 "evidence": {
                     "title": "Evidence",
                     "type": "string"
+                },
+                "root_file": {
+                    "title": "Root file",
+                    "type": "boolean"
                 },
                 "digest_status": {
                     "title": "Digest status",

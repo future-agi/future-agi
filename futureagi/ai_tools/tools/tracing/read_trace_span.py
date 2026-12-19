@@ -52,6 +52,11 @@ def _format_content(raw, max_len: int) -> str:
     return f"{head}\n\n... [{omitted} chars omitted] ...\n\n{tail}"
 
 
+def _json_text(value: object) -> str:
+    """JSON text as ClickHouse writes it: compact, non-ASCII kept."""
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
 _BACKTICK_RUN_RE = re.compile(r"`+")
 _CLOSING_SPAN_DATA_RE = re.compile(r"</span_data>", re.IGNORECASE)
 
@@ -148,6 +153,7 @@ class ReadTraceSpanTool(BaseTool):
         from tracer.models.trace import Trace
         from tracer.services import simulation_recordings as recordings
         from tracer.services.clickhouse.v2 import get_reader
+        from tracer.utils.skill_files_read import nonspan_attributes, stored_events
 
         # Verify trace access. Check PG Trace first for legacy traces; for
         # collector traces (stored only in ClickHouse), resolve the authorized
@@ -276,15 +282,19 @@ class ReadTraceSpanTool(BaseTool):
             content += f"\n\n### Output\n\n{_frame_span_payload(formatted, 'output')}"
 
         # Metadata
-        if served["metadata"] and str(served["metadata"]) != "{}":
-            formatted = _format_content(served["metadata"], aux_limit)
+        # File-read evidence is left out: only non-span metadata and the stored
+        # events' own attributes are shown, framed as data.
+        metadata = nonspan_attributes(served["metadata"])
+        if metadata:
+            formatted = _format_content(_json_text(metadata), aux_limit)
             content += (
                 f"\n\n### Metadata\n\n{_frame_span_payload(formatted, 'metadata')}"
             )
 
         # Span events (errors, logs, etc.)
-        if served["span_events"] and str(served["span_events"]) != "[]":
-            formatted = _format_content(served["span_events"], aux_limit)
+        events = stored_events(served["span_events"])
+        if events:
+            formatted = _format_content(_json_text(events), aux_limit)
             content += f"\n\n### Events\n\n{_frame_span_payload(formatted, 'events')}"
 
         data = {
