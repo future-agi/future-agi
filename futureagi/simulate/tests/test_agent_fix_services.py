@@ -1750,7 +1750,7 @@ class TestLaunchTreeLimits:
             cache.set.side_effect = ConnectionInterrupted(connection=None)
             refused = _refusal(_launch, source_run, user)
 
-        cache.incr.assert_called_once()
+        assert cache.incr.call_count == 3
         get.assert_called_once()
         cache.set.assert_called_once_with("harness:gh-remaining:None", 17, 3600)
         assert refused == ("fix_tree_too_large", 413)
