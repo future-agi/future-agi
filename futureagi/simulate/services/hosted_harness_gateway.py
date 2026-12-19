@@ -5091,7 +5091,10 @@ def _decide_observability_export(
 
     # The key and the hidden project, both made on first use, may remain when the cap refuses;
     # nothing of the launch is written yet.
-    egress_domains = _normalize_egress_domains({*allowed_domains, host})
+    egress_domains = _compact_egress_domains(
+        {*allowed_domains, host},
+        max_domains=max_egress_domains,
+    )
     if max_egress_domains is not None and len(egress_domains) > max_egress_domains:
         raise _ExportRefused("egress_cap")
 
@@ -5911,42 +5914,45 @@ _GITHUB_SUBDOMAIN_COMPACTIONS: tuple[tuple[frozenset[str], str], ...] = (
 
 
 def _compact_egress_domains(
-    domains: Iterable[str], *, max_domains: int | None = None
+    domains: Iterable[str],
+    *,
+    max_domains: int | None = None,
+    compactable_domains: Iterable[str] | None = None,
 ) -> set[str]:
-    """Deduplicate wildcard-covered subdomains and compact GitHub pairs under finite caps."""
-    normalized = _normalize_egress_domains(domains)
-    wildcard_suffixes = tuple(
-        entry[1:] for entry in normalized if entry.startswith("*.") and "." in entry[2:]
+    """Deduplicate wildcard-covered subdomains and compact platform authoring pairs under finite caps."""
+    compacted = _normalize_egress_domains(domains)
+    eligible = (
+        _normalize_egress_domains(compactable_domains)
+        if compactable_domains is not None
+        else set()
     )
-    if wildcard_suffixes:
-        compacted = {
-            entry
-            for entry in normalized
-            if entry.startswith("*.")
-            or not _is_plain_dns_hostname(entry)
-            or not entry.endswith(wildcard_suffixes)
-        }
-    else:
-        compacted = set(normalized)
 
-    if max_domains is not None and len(compacted) > max_domains:
+    if max_domains is not None and len(compacted) > max_domains and eligible:
         for members, wildcard in _GITHUB_SUBDOMAIN_COMPACTIONS:
-            if members <= compacted:
+            if members <= compacted and members <= eligible:
                 compacted.difference_update(members)
                 compacted.add(wildcard)
+                compacted = _normalize_egress_domains(compacted)
             if len(compacted) <= max_domains:
                 break
     return compacted
 
 
 def _validate_resolved_egress_domains(
-    domains: Iterable[str], *, max_domains: int | None = _MAX_EGRESS_DOMAINS
-) -> None:
+    domains: Iterable[str],
+    *,
+    max_domains: int | None = _MAX_EGRESS_DOMAINS,
+    compact_authoring_hosts: Iterable[str] | None = None,
+) -> set[str]:
     """Enforce the selected sandbox provider's resolved-domain limit and host rules."""
     normalized = _normalize_egress_domains(domains)
     for domain in normalized:
         _validate_egress_host(domain)
-    compacted = _compact_egress_domains(normalized, max_domains=max_domains)
+    compacted = _compact_egress_domains(
+        normalized,
+        max_domains=max_domains,
+        compactable_domains=compact_authoring_hosts,
+    )
     if max_domains is not None and len(compacted) > max_domains:
         raise HostedHarnessError(
             "egress_domain_limit_exceeded",
@@ -5956,6 +5962,7 @@ def _validate_resolved_egress_domains(
             "Reduce security.allowed_egress_domains or browser.allowed_sites.",
             status_code=400,
         )
+    return compacted
 
 
 def _platform_egress_hosts(hosts: Iterable[str | None]) -> set[str]:
@@ -6459,6 +6466,17 @@ def _is_plain_dns_hostname(host: str) -> bool:
     return labels[-1][0].isalpha()
 
 
+def _certify_include_source_hosts(payload: Mapping[str, Any]) -> bool:
+    """Include GitHub source hosts during certify only when the run source is GitHub."""
+    certify_source = payload.get("source")
+    source_kind = (
+        str(certify_source.get("kind") or "").strip().lower()
+        if isinstance(certify_source, Mapping)
+        else ""
+    )
+    return source_kind == "github"
+
+
 def _with_certify_egress(
     allowed_domains: Iterable[str],
     simulator_env: Mapping[str, str],
@@ -6468,18 +6486,19 @@ def _with_certify_egress(
     include_source_hosts: bool = True,
 ) -> set[str]:
     """A cache miss certifies in the run sandbox, so it also needs authoring's egress."""
+    existing = _normalize_egress_domains(allowed_domains)
+    authoring_hosts = _authoring_egress_domains(
+        simulator_env,
+        "",
+        provider_profile=False,
+        language=language,
+        include_source_hosts=include_source_hosts,
+    )
+    platform_added = _normalize_egress_domains(authoring_hosts) - existing
     merged = _compact_egress_domains(
-        [
-            *allowed_domains,
-            *_authoring_egress_domains(
-                simulator_env,
-                "",
-                provider_profile=False,
-                language=language,
-                include_source_hosts=include_source_hosts,
-            ),
-        ],
+        [*existing, *authoring_hosts],
         max_domains=max_domains,
+        compactable_domains=platform_added,
     )
     if max_domains is not None and len(merged) > max_domains:
         raise HostedHarnessError(
@@ -6912,14 +6931,16 @@ class HostedHarnessGateway:
             ttl_seconds=ttl_seconds,
         )
 
-        allowed_domains = _authoring_egress_domains(
+        authoring_domains = _authoring_egress_domains(
             simulator_env,
             connector,
             provider_profile=bool(authoring_target_secrets),
             job=job,
         )
-        _validate_resolved_egress_domains(
-            allowed_domains, max_domains=self.client.max_egress_domains
+        allowed_domains = _validate_resolved_egress_domains(
+            authoring_domains,
+            max_domains=self.client.max_egress_domains,
+            compact_authoring_hosts=authoring_domains,
         )
         # Authoring is never bound to an agent, so it gets the mark and no export.
         simulation_mark, _accepted = _simulation_mark(job)
@@ -7918,7 +7939,7 @@ class HostedHarnessGateway:
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.
         _validate_egress_domains(payload["security"]["allowed_egress_domains"])
-        _validate_resolved_egress_domains(
+        allowed_domains = _validate_resolved_egress_domains(
             allowed_domains, max_domains=self.client.max_egress_domains
         )
         # E2B can combine domain and CIDR rules, which keeps LiveKit/WebRTC UDP media bounded.
@@ -8026,18 +8047,12 @@ class HostedHarnessGateway:
                 connector_error or assembly_error or seed_error or install_egress_error
             ):
                 try:
-                    certify_source = payload.get("source")
-                    source_kind = (
-                        str(certify_source.get("kind") or "").strip().lower()
-                        if isinstance(certify_source, Mapping)
-                        else ""
-                    )
                     allowed_domains = _with_certify_egress(
                         allowed_domains,
                         simulator_env,
                         max_domains=self.client.max_egress_domains,
                         language=_code_agent_runtime_language(payload),
-                        include_source_hosts=(source_kind == "github"),
+                        include_source_hosts=_certify_include_source_hosts(payload),
                     )
                 except HostedHarnessError as exc:
                     certify_egress_error = exc
@@ -10336,24 +10351,29 @@ class HostedHarnessGateway:
             platform_host,
             browser_sites=browser_sites,
         )
+        platform_added_authoring: set[str] | None = None
         if (job.payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS:
             # The builder installs and starts the agent's own code here to check the environment
             # it builds, so a job with code reaches the package indexes and source hosts authoring
             # does. A provider, phone or remote agent's chat keeps its own list.
+            pre_authoring = _normalize_egress_domains(allowed_domains)
+            authoring_hosts = _authoring_egress_domains(
+                simulator_env, "", provider_profile=False, job=job
+            )
+            platform_added_authoring = (
+                _normalize_egress_domains(authoring_hosts) - pre_authoring
+            )
             allowed_domains = _normalize_egress_domains(
-                [
-                    *allowed_domains,
-                    *_authoring_egress_domains(
-                        simulator_env, "", provider_profile=False, job=job
-                    ),
-                ]
+                [*allowed_domains, *authoring_hosts]
             )
         elif url_gym.is_website_job(job):
             allowed_domains = _normalize_egress_domains(
                 [*allowed_domains, *url_gym.authoring_egress(job)]
             )
-        _validate_resolved_egress_domains(
-            allowed_domains, max_domains=self.client.max_egress_domains
+        allowed_domains = _validate_resolved_egress_domains(
+            allowed_domains,
+            max_domains=self.client.max_egress_domains,
+            compact_authoring_hosts=platform_added_authoring,
         )
         # A chat sandbox is never bound to an agent, so it gets the mark and no export.
         simulation_mark, _accepted = _simulation_mark(job)

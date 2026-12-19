@@ -43,6 +43,10 @@ def _load_egress_helpers(
     tree = ast.parse(source, filename=str(_GATEWAY_PATH))
 
     wanted_assigns = {
+        "_MAX_EGRESS_DOMAINS",
+        "_PRIVATE_HOST_PATTERNS",
+        "_EGRESS_DNS_LABEL",
+        "_EGRESS_HOSTNAME_PATTERN",
         "_PYTHON_PACKAGE_EGRESS_DOMAINS",
         "_NODE_PACKAGE_EGRESS_DOMAINS",
         "_NODE_RUNTIME_LANGUAGES",
@@ -51,6 +55,8 @@ def _load_egress_helpers(
         "_GITHUB_SUBDOMAIN_COMPACTIONS",
     }
     wanted_funcs = {
+        "_normalize_egress_domains",
+        "_validate_egress_host",
         "_code_agent_runtime_language",
         "_default_package_install_egress_domains",
         "_validate_package_egress_entries",
@@ -59,6 +65,8 @@ def _load_egress_helpers(
         "_package_install_egress_domains",
         "_is_plain_dns_hostname",
         "_compact_egress_domains",
+        "_validate_resolved_egress_domains",
+        "_certify_include_source_hosts",
         "_with_certify_egress",
         "_with_package_install_egress",
     }
@@ -86,12 +94,6 @@ def _load_egress_helpers(
 
     logger = _Recorder()
 
-    def _validate_egress_host(host: str) -> None:
-        if host in {"localhost", "metadata.google.internal"} or host.endswith(
-            ".internal"
-        ):
-            raise _HostedHarnessError("invalid_egress_host", "private host")
-
     ns: dict[str, Any] = {
         "Any": Any,
         "Iterable": Iterable,
@@ -105,17 +107,58 @@ def _load_egress_helpers(
         "url_gym": SimpleNamespace(is_website_job=lambda _job: False),
         "_hostname_from_url": lambda url: None,
         "_platform_egress_hosts": lambda hosts: [h for h in hosts if h],
-        "_normalize_egress_domains": lambda domains: {
-            d.strip().lower().rstrip(".")
-            for d in domains
-            if isinstance(d, str) and d.strip()
-        },
-        "_validate_egress_host": _validate_egress_host,
     }
     mod = ast.Module(body=selected, type_ignores=[])
     exec(compile(mod, str(_GATEWAY_PATH), "exec"), ns)
     ns["_logger"] = logger
     return ns
+
+
+def _load_daytona_validator():
+    """Load _validate_daytona_allowed_domains from daytona.py in isolation."""
+    daytona_path = (
+        Path(__file__).resolve().parents[1]
+        / "services"
+        / "hosted_sandbox"
+        / "daytona.py"
+    )
+    source = daytona_path.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(daytona_path))
+
+    class _ConfigErr(Exception):
+        pass
+
+    wanted_assigns = {
+        "_DNS_LABEL",
+        "_ALLOWED_DOMAIN_PATTERN",
+        "_DAYTONA_MAX_EGRESS_DOMAINS",
+    }
+    selected: list[ast.stmt] = []
+    for node in tree.body:
+        if (
+            isinstance(node, ast.FunctionDef)
+            and node.name == "_validate_daytona_allowed_domains"
+        ):
+            selected.append(node)
+        elif isinstance(node, ast.Assign):
+            if any(
+                isinstance(t, ast.Name) and t.id in wanted_assigns for t in node.targets
+            ):
+                selected.append(node)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            if node.target.id in wanted_assigns:
+                selected.append(node)
+
+    ns: dict[str, Any] = {
+        "ipaddress": ipaddress,
+        "re": re,
+        "SandboxProviderConfigurationError": _ConfigErr,
+    }
+    exec(
+        compile(ast.Module(body=selected, type_ignores=[]), str(daytona_path), "exec"),
+        ns,
+    )
+    return ns["_validate_daytona_allowed_domains"], _ConfigErr
 
 
 @pytest.mark.parametrize(
@@ -259,49 +302,7 @@ def test_certify_egress_over_cap_raises_actionable_error():
 
 
 def test_daytona_validate_allowed_domains_deduplicates_and_enforces_20_cap():
-    daytona_path = (
-        Path(__file__).resolve().parents[1]
-        / "services"
-        / "hosted_sandbox"
-        / "daytona.py"
-    )
-    source = daytona_path.read_text(encoding="utf-8")
-    tree = ast.parse(source, filename=str(daytona_path))
-
-    class _ConfigErr(Exception):
-        pass
-
-    wanted_assigns = {
-        "_DNS_LABEL",
-        "_ALLOWED_DOMAIN_PATTERN",
-        "_DAYTONA_MAX_EGRESS_DOMAINS",
-    }
-    selected: list[ast.stmt] = []
-    for node in tree.body:
-        if (
-            isinstance(node, ast.FunctionDef)
-            and node.name == "_validate_daytona_allowed_domains"
-        ):
-            selected.append(node)
-        elif isinstance(node, ast.Assign):
-            if any(
-                isinstance(t, ast.Name) and t.id in wanted_assigns for t in node.targets
-            ):
-                selected.append(node)
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            if node.target.id in wanted_assigns:
-                selected.append(node)
-
-    ns: dict[str, Any] = {
-        "ipaddress": ipaddress,
-        "re": re,
-        "SandboxProviderConfigurationError": _ConfigErr,
-    }
-    exec(
-        compile(ast.Module(body=selected, type_ignores=[]), str(daytona_path), "exec"),
-        ns,
-    )
-    validate = ns["_validate_daytona_allowed_domains"]
+    validate, config_err = _load_daytona_validator()
 
     deduped = validate(
         (
@@ -314,6 +315,104 @@ def test_daytona_validate_allowed_domains_deduplicates_and_enforces_20_cap():
     )
     assert deduped == ("pypi.org", "*.github.com", "github.com")
 
+    exact_20 = tuple(f"host{i}.example.test" for i in range(20))
+    assert validate(exact_20) == exact_20
+
     over_cap = tuple(f"host{i}.example.test" for i in range(21))
-    with pytest.raises(_ConfigErr, match="at most 20 egress domains"):
+    with pytest.raises(config_err, match="at most 20 egress domains"):
         validate(over_cap)
+
+
+def test_validate_resolved_egress_returns_compacted_set_accepted_by_daytona():
+    ns = _load_egress_helpers()
+    validate_daytona, _ = _load_daytona_validator()
+    github_hosts = [
+        "github.com",
+        "codeload.github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "raw.githubusercontent.com",
+    ]
+    resolved = {*(f"site{i}.example.test" for i in range(16)), *github_hosts}
+    assert len(resolved) == 21
+
+    compacted = ns["_validate_resolved_egress_domains"](
+        resolved,
+        max_domains=20,
+        compact_authoring_hosts=github_hosts,
+    )
+    assert len(compacted) <= 20
+    assert "*.github.com" in compacted
+    validated = validate_daytona(tuple(sorted(compacted)))
+    assert len(validated) <= 20
+
+
+def test_github_pair_compaction_skips_customer_pairs_and_under_cap_lists():
+    ns = _load_egress_helpers()
+    github_hosts = [
+        "github.com",
+        "codeload.github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "raw.githubusercontent.com",
+    ]
+
+    # Customer-listed pairs (no compact_authoring_hosts) are never widened.
+    customer_21 = {*(f"site{i}.example.test" for i in range(16)), *github_hosts}
+    with pytest.raises(_HostedHarnessError) as exc_info:
+        ns["_validate_resolved_egress_domains"](customer_21, max_domains=20)
+    assert exc_info.value.code == "egress_domain_limit_exceeded"
+
+    # Under the 20-domain cap, platform-added pairs remain exact hostnames.
+    under_cap = {*(f"site{i}.example.test" for i in range(5)), *github_hosts}
+    kept = ns["_validate_resolved_egress_domains"](
+        under_cap,
+        max_domains=20,
+        compact_authoring_hosts=github_hosts,
+    )
+    assert kept == under_cap
+    assert "*.github.com" not in kept
+    assert "*.githubusercontent.com" not in kept
+
+
+def test_github_pair_compaction_resweeps_newly_subsumed_subdomains():
+    ns = _load_egress_helpers()
+    platform_pair = ["codeload.github.com", "api.github.com"]
+    domains = {
+        *(f"site{i}.example.test" for i in range(18)),
+        "gist.github.com",
+        *platform_pair,
+    }
+    assert len(domains) == 21
+
+    compacted = ns["_validate_resolved_egress_domains"](
+        domains,
+        max_domains=20,
+        compact_authoring_hosts=platform_pair,
+    )
+    assert "*.github.com" in compacted
+    assert "gist.github.com" not in compacted
+    assert len(compacted) == 19
+
+
+def test_certify_call_site_wires_source_kind_and_runtime_language():
+    ns = _load_egress_helpers()
+    assert ns["_certify_include_source_hosts"]({"source": {"kind": "github"}}) is True
+    assert ns["_certify_include_source_hosts"]({"source": {"kind": "GitHub"}}) is True
+    assert ns["_certify_include_source_hosts"]({"source": {"kind": "archive"}}) is False
+    assert ns["_certify_include_source_hosts"]({"source": None}) is False
+    assert ns["_certify_include_source_hosts"]({}) is False
+
+    tree = ast.parse(
+        _GATEWAY_PATH.read_text(encoding="utf-8"), filename=str(_GATEWAY_PATH)
+    )
+    certify_calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_with_certify_egress"
+    ]
+    assert len(certify_calls) == 1
+    kw_names = {kw.arg for kw in certify_calls[0].keywords}
+    assert {"max_domains", "language", "include_source_hosts"} <= kw_names
