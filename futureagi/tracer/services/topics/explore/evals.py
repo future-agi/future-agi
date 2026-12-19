@@ -9,6 +9,8 @@ read through ``unit_data.evals_for_units``. Nothing calls a model.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import UTC, datetime, timedelta
 
 import structlog
@@ -51,6 +53,10 @@ CHIP_MISSED = "eval_missed"
 CHIP_BOTH_LOW = "both_low"
 CHIP_HANDOFF = "handoff_expected"
 FIELDS = ("n", "resolved", "scored", "passed", "score_sum")
+# The project's figures a topic page's chart is judged against, kept for
+# the next topic of the same window.
+PROJECT_KEPT_S = 120
+PROJECT_PREFIX = "topics:explore:evals:project"
 
 
 def norm_score(value) -> float | None:
@@ -442,6 +448,42 @@ def _series_from(per_day: dict, days: list, option: dict) -> list[dict]:
     return out
 
 
+def _kept_for_topics(topic_id, body: dict, read) -> dict:
+    """``read()``, kept PROJECT_KEPT_S under ``body`` when a topic page asks
+    (``topic_id``): the project's figures every topic is judged against are
+    the same for each topic of one window, so the next topic's chart reads
+    only its own rows. The project's own card reads them afresh."""
+    if not topic_id:
+        return read()
+    from django.core.cache import cache
+
+    digest = hashlib.sha1(
+        json.dumps(body, sort_keys=True, default=str).encode(),
+        usedforsecurity=False,
+    ).hexdigest()
+    key = f"{PROJECT_PREFIX}:{digest}"
+    try:
+        kept = cache.get(key)
+    except Exception:  # noqa: BLE001 - without the cache the figures are read
+        kept = None
+    if isinstance(kept, dict):
+        return kept
+    found = read()
+    try:
+        cache.set(key, found, PROJECT_KEPT_S)
+    except Exception:  # noqa: BLE001 - keeping them is only a saving
+        logger.info("topics_explore_evals_not_kept")
+    return found
+
+
+def _units_digest(unit_ids) -> str | None:
+    if unit_ids is None:
+        return None
+    return hashlib.sha1(
+        "\n".join(sorted(str(u) for u in unit_ids)).encode(), usedforsecurity=False
+    ).hexdigest()
+
+
 def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
     from tracer.services.topics import store
 
@@ -450,7 +492,19 @@ def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
     options = eval_options(project)
     end = as_utc(window[1])
     days = series_days(window)
-    scored = _scored_per_option(store, project, unit, window, unit_ids, options)
+    # The project's scope, as the kept figures are named.
+    scope = {
+        "project": str(project.id),
+        "unit": unit,
+        "window": [str(window[0]), str(window[1])],
+        "units": _units_digest(unit_ids),
+        "options": [[o["id"], o["output"]] for o in options],
+    }
+    scored = _kept_for_topics(
+        topic_id,
+        {**scope, "read": "scored"},
+        lambda: _scored_per_option(store, project, unit, window, unit_ids, options),
+    )
     eval_id, default_id = choose_eval(options, scored, (params or {}).get("eval_id"))
     option = next((o for o in options if o["id"] == eval_id), None)
     index = topic_index(project, rl)
@@ -489,12 +543,17 @@ def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
     per_topic = fold(rows, index, FIELDS)
     for row in per_topic.values():
         row["eval_rate"] = _rate_of(row, option)
-    totals = (
-        store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
-        .order_by()
-        .aggregate(**_eval_counts("", option))
-    )
-    totals = {k: totals.get(k) or 0 for k in FIELDS}
+
+    def read_totals() -> dict:
+        found = (
+            store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
+            .order_by()
+            .aggregate(**_eval_counts("", option))
+        )
+        return {k: found.get(k) or 0 for k in FIELDS}
+
+    kept_totals = {**scope, "read": "totals", "eval": eval_id}
+    totals = dict(_kept_for_topics(topic_id, kept_totals, read_totals))
     totals["eval_rate"] = _rate_of(totals, option)
     if topic_id:
         per_topic = {
