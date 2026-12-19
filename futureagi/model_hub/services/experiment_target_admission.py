@@ -353,6 +353,10 @@ def ensure_agent_worker_admitted(
     the owning experiment instead; an empty ID alone grants nothing. Ambiguous
     bindings cannot safely select a per-variant budget and are refused.
     """
+    from django.conf import settings
+
+    if getattr(settings, "DSX_CONSOLE_AGENT_EXPERIMENTS_ENABLED", True) is False:
+        raise AgentTargetNotQualified()
     experiment, context = _experiment_context(experiment_id, dataset_id=dataset_id)
     if experiment_agent_config_id:
         ids = [_uuid(experiment_agent_config_id)]

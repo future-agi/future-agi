@@ -120,6 +120,7 @@ def mark_eval_cells_stopped(
     user_eval_metric,
     *,
     reason: str,
+    dataset_ids=None,
     preserve_existing_values: bool = True,
 ) -> int:
     """Flip RUNNING cells of an eval (and its paired EVALUATION_REASON cells)
@@ -151,25 +152,28 @@ def mark_eval_cells_stopped(
         value_infos = json.dumps({"reason": reason})
         display = reason[:500]
 
-        dataset_ids = {user_eval_metric.dataset_id}
-        if user_eval_metric.source_id:
-            # Group-applied experiment metrics retain the source dataset, while
-            # their result columns belong to the experiment's snapshot. Only
-            # include a snapshot when this metric is linked to that experiment.
-            experiments = ExperimentsTable.objects.filter(
-                user_eval_template_ids=user_eval_metric,
-                dataset_id=user_eval_metric.dataset_id,
-                dataset__organization_id=user_eval_metric.organization_id,
-                snapshot_dataset__organization_id=user_eval_metric.organization_id,
-                snapshot_dataset__deleted=False,
-                deleted=False,
-            ).values_list("id", "snapshot_dataset_id")
-            for experiment_id, snapshot_id in experiments:
-                if str(experiment_id) == str(user_eval_metric.source_id):
-                    dataset_ids.add(snapshot_id)
+        if dataset_ids is not None:
+            target_dataset_ids = {did for did in dataset_ids if did is not None}
+        else:
+            target_dataset_ids = {user_eval_metric.dataset_id}
+            if user_eval_metric.source_id:
+                # Group-applied experiment metrics retain the source dataset, while
+                # their result columns belong to the experiment's snapshot. Only
+                # include a snapshot when this metric is linked to that experiment.
+                experiments = ExperimentsTable.objects.filter(
+                    user_eval_template_ids=user_eval_metric,
+                    dataset_id=user_eval_metric.dataset_id,
+                    dataset__organization_id=user_eval_metric.organization_id,
+                    snapshot_dataset__organization_id=user_eval_metric.organization_id,
+                    snapshot_dataset__deleted=False,
+                    deleted=False,
+                ).values_list("id", "snapshot_dataset_id")
+                for experiment_id, snapshot_id in experiments:
+                    if str(experiment_id) == str(user_eval_metric.source_id):
+                        target_dataset_ids.add(snapshot_id)
 
         updated = 0
-        for dataset_id in dataset_ids:
+        for dataset_id in target_dataset_ids:
             eval_column_ids = list(
                 Column.objects.filter(
                     Q(
