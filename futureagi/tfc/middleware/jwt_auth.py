@@ -34,6 +34,7 @@ from sockets.exceptions import (
     is_transport_disconnect,
     live_update_send,
 )
+from tfc.middleware.ws_session_guard import SessionGuard
 
 logger = structlog.get_logger(__name__)
 
@@ -219,7 +220,9 @@ class JWTAuthMiddleware:
             # Consumers keep their existing workspace/test query contract, but these
             # parameters came from the authenticated ticket POST, not the socket URL.
             scope["query_string"] = urlencode(parameters).encode("utf-8")
-            return await self.inner(scope, receive, send)
+            return await SessionGuard(session_id, user.id).run(
+                self.inner, scope, receive, send
+            )
 
         reply = send
         offered_user_id = None
@@ -304,6 +307,11 @@ class JWTAuthMiddleware:
         scope["auth_token_id"] = token_id or _access_token_id(bearer)
         # Whether the bearer is a session support started for the user.
         scope["support_session"] = support_session
+        session_id = scope["auth_token_id"]
+        if session_id:
+            return await SessionGuard(session_id, user.id).run(
+                self.inner, scope, receive, reply
+            )
         return await self.inner(scope, receive, reply)
 
     @database_sync_to_async

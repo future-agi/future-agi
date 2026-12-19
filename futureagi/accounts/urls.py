@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 
 from accounts.views.audit_log_views import OrganizationAuditLogListAPIView
 from accounts.views.aws_marketplace import (
+    AWSOnboardingExchangeView,
     aws_marketplace_claim_launch,
     aws_marketplace_launch_software,
     aws_marketplace_signup,
@@ -336,6 +337,11 @@ aws_marketplace_urls = [
         "aws-marketplace/verify-token/",
         aws_marketplace_verify_token,
         name="aws-marketplace-verify-token",
+    ),
+    path(
+        "aws-marketplace/onboarding-exchange/",
+        AWSOnboardingExchangeView.as_view(),
+        name="aws-marketplace-onboarding-exchange",
     ),
     path(
         "aws-marketplace/signup/", aws_marketplace_signup, name="aws-marketplace-signup"

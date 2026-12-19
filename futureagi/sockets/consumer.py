@@ -10,6 +10,7 @@ from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.db import DatabaseError
 
 from sockets.exceptions import WebsocketSendAfterClose, live_update_send
+from sockets.member_sockets import MemberSocketMixin
 from sockets.membership import (
     TOKEN_REVOKED_CLOSE_CODE,
     MembershipSocketGuard,
@@ -36,7 +37,7 @@ SUBSCRIPTION_FRAME_TYPES = frozenset({"subscribe", "unsubscribe"})
 MAX_PENDING_SUBSCRIPTION_FRAMES = 16
 
 
-class DataConsumer(AsyncJsonWebsocketConsumer):
+class DataConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.current_subscription = None
@@ -111,6 +112,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
             self.user_group_name = user_socket_group(self.user.id)
             await self.channel_layer.group_add(self.user_group_name, self.channel_name)
             await self.channel_layer.group_add(self.room_group_name, self.channel_name)
+            await self.join_member_group(self.organization_id)
             self._membership.mark_validated(resolved_at)
             await self.accept()
 
@@ -475,6 +477,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
     async def disconnect(self, close_code):
         self._membership.stop()
         self._guard.stop()
+        await self.leave_member_group()
         if self.user_group_name:
             await self.channel_layer.group_discard(
                 self.user_group_name, self.channel_name

@@ -6,5 +6,8 @@ class AccountsConfig(AppConfig):
     name = "accounts"
 
     def ready(self):
+        from accounts.services.hard_erase import install_hard_erase_guard
+
+        install_hard_erase_guard()
         import accounts.signals.membership_signals  # noqa: F401
         import accounts.signals.user_signals  # noqa: F401

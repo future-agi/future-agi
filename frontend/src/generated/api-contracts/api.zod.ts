@@ -348,6 +348,19 @@ export const AccountsAwsMarketplaceLaunchClaimCreateResponse = zod.object({
 });
 
 /**
+ * Exchange a short-lived AWS onboarding redirect code for a body-only form attempt.
+ */
+
+export const AccountsAwsMarketplaceOnboardingExchangeCreateBody = zod.object({
+  code: zod.string().min(1),
+});
+
+export const AccountsAwsMarketplaceOnboardingExchangeCreateResponse =
+  zod.object({
+    onboarding_attempt: zod.string().min(1),
+  });
+
+/**
  * This endpoint is called after token verification to create a new user account
 for an AWS Marketplace customer.
  * @summary Complete AWS Marketplace customer signup

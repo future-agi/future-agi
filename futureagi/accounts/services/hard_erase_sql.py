@@ -104,14 +104,23 @@ def guard_execute(execute, sql, params, many, context):
     if _orm_write(connection):
         return execute(sql, params, many, context)
     authority = _SQL_AUTH.get()
+    sql_text = sql
+    if not isinstance(sql_text, str):
+        as_string = getattr(sql_text, "as_string", None)
+        raw_conn = getattr(connection, "connection", None)
+        if callable(as_string) and raw_conn is not None:
+            try:
+                sql_text = as_string(raw_conn)
+            except Exception as exc:  # noqa: BLE001 - fail closed on unrenderable SQL
+                _refuse(str(exc))
     try:
-        mutations = protected_mutations(sql, _SQL_STATE["tables"])
+        mutations = protected_mutations(sql_text, _SQL_STATE["tables"])
     except ValueError as exc:
         _refuse(str(exc))
     if mutations:
-        if exact_sql_exception(sql, many, connection):
+        if exact_sql_exception(sql_text, many, connection):
             return execute(sql, params, many, context)
-        if membership_backfill_kind(sql) is not None:
+        if membership_backfill_kind(sql_text) is not None:
             return execute_membership_backfill(execute, sql, params, many, context)
         if (
             not authority
@@ -120,7 +129,8 @@ def guard_execute(execute, sql, params, many, context):
         ):
             _refuse("raw SQL cannot mutate protected application tables")
         if authority[1] != "erase" and not (
-            authority[1] == "seal" and all(op == "update" for op, _, _ in mutations)
+            authority[1] == "seal"
+            and all(op in {"select", "update"} for op, _, _ in mutations)
         ):
             _refuse("this boundary is not a protected-table mutation permit")
     return execute(sql, params, many, context)
