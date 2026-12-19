@@ -2239,6 +2239,12 @@ STRIPE_WEBHOOK_SECRET = os.getenv(
 # webhook secrets during a rolling/local mixed-version deployment.
 WEBHOOK_SECRET = STRIPE_WEBHOOK_SECRET
 
+from .stripe_billing import resolve_accept_live  # noqa: E402
+
+BILLING_LEDGER_ACCEPT_LIVE, BILLING_LEDGER_ACCEPT_LIVE_OWNER_GO = resolve_accept_live(
+    os.environ
+)
+
 BUSINESS_MONTHLY_STRIPE_PRICE_IDS_ALL = [
     x
     for x in (os.getenv("BUSINESS_MONTHLY_STRIPE_PRICE_IDS_ALL") or "").split(",")
