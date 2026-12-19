@@ -94,3 +94,49 @@ def test_benchmark_import_reports_explicit_and_implicit_grader_substitutions() -
             "reason": "Used a compatible grader for this runtime.",
         },
     ]
+
+
+def test_vendor_sanitization_handles_underscore_tokens_plurals_and_identifiers() -> None:
+    unadapted, substitutions = extract_benchmark_adaptation_notices(
+        expected_grader_kind="numeric_exact",
+        parity={
+            "unadapted_tasks": [
+                {
+                    "task_id": "e2b_template_task",
+                    "reason": "E2B sandboxes failed to load daytona_workspace image.",
+                }
+            ],
+            "grader_substitutions": [
+                {
+                    "original": "daytona_grader",
+                    "used": "e2b_runner_grader",
+                    "reason": "Switched off Daytona sandboxes for compatibility.",
+                }
+            ],
+        },
+    )
+    assert unadapted == [
+        {
+            "task": "sandbox_template_task",
+            "reason": "sandboxes failed to load sandbox_workspace image.",
+        }
+    ]
+    assert substitutions == [
+        {
+            "original": "sandbox_grader",
+            "used": "sandbox_runner_grader",
+            "reason": "Switched off sandboxes for compatibility.",
+        }
+    ]
+
+
+def test_recorded_expected_grader_prevents_false_substitution() -> None:
+    unadapted, substitutions = extract_benchmark_adaptation_notices(
+        expected_grader_kind="new_catalog_grader",
+        env_manifest={
+            "expected_grader_kind": "legacy_recorded_grader",
+            "grader_kind": "legacy_recorded_grader",
+        },
+    )
+    assert unadapted == []
+    assert substitutions == []

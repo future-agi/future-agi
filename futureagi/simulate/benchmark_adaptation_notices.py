@@ -6,7 +6,14 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-_VENDOR_RE = re.compile(r"\b(?:e2b|daytona)(?:\s+sandbox)?\b", re.IGNORECASE)
+_VENDOR_SANDBOXES_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:e2b|daytona)(?:[\s_-]+sandboxes)(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
+_VENDOR_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:e2b|daytona)(?:[\s_-]+sandbox)?(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
 _SPACE_RE = re.compile(r"\s+")
 _MAX_REASON_LEN = 240
 
@@ -14,13 +21,25 @@ _DEFAULT_UNADAPTED_REASON = "Task could not be adapted for this runtime."
 _DEFAULT_SUBSTITUTION_REASON = "Used a compatible grader for this runtime."
 
 
+def _strip_vendor_names(text: str) -> str:
+    cleaned = _VENDOR_SANDBOXES_RE.sub("sandboxes", text)
+    cleaned = _VENDOR_RE.sub("sandbox", cleaned)
+    return _SPACE_RE.sub(" ", cleaned).strip()
+
+
+def _sanitize_identifier(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    return _strip_vendor_names(text)
+
+
 def sanitize_adaptation_reason(raw: Any, default: str) -> str:
     """Return a short, plain-language reason without sandbox vendor names."""
     text = str(raw or "").strip()
     if not text:
         return default
-    cleaned = _VENDOR_RE.sub("sandbox", text)
-    cleaned = _SPACE_RE.sub(" ", cleaned).strip()
+    cleaned = _strip_vendor_names(text)
     if not cleaned:
         return default
     if len(cleaned) > _MAX_REASON_LEN:
@@ -81,19 +100,19 @@ def extract_benchmark_adaptation_notices(
                 continue
             for item in raw_items:
                 if isinstance(item, Mapping):
-                    task = str(
+                    task = _sanitize_identifier(
                         item.get("task")
                         or item.get("task_id")
                         or item.get("id")
                         or item.get("scenario_key")
                         or ""
-                    ).strip()
+                    )
                     reason = sanitize_adaptation_reason(
                         item.get("reason") or item.get("message") or item.get("detail"),
                         _DEFAULT_UNADAPTED_REASON,
                     )
                 elif isinstance(item, str):
-                    task = item.strip()
+                    task = _sanitize_identifier(item)
                     reason = _DEFAULT_UNADAPTED_REASON
                 else:
                     continue
@@ -111,20 +130,20 @@ def extract_benchmark_adaptation_notices(
         for item in raw_subs:
             if not isinstance(item, Mapping):
                 continue
-            original = str(
+            original = _sanitize_identifier(
                 item.get("original")
                 or item.get("original_grader")
                 or item.get("expected_grader_kind")
                 or expected_grader_kind
                 or ""
-            ).strip()
-            used = str(
+            )
+            used = _sanitize_identifier(
                 item.get("used")
                 or item.get("used_grader")
                 or item.get("actual_grader_kind")
                 or item.get("grader_kind")
                 or ""
-            ).strip()
+            )
             if not original or not used or original == used:
                 continue
             pair = (original, used)
@@ -139,10 +158,20 @@ def extract_benchmark_adaptation_notices(
                 {"original": original, "used": used, "reason": reason}
             )
 
-    expected = str(expected_grader_kind or "").strip()
+    recorded_expected = ""
+    for source in sources:
+        candidate = str(
+            source.get("expected_grader_kind")
+            or source.get("original_grader_kind")
+            or ""
+        ).strip()
+        if candidate:
+            recorded_expected = candidate
+            break
+    expected = _sanitize_identifier(recorded_expected or expected_grader_kind)
     if expected:
         for source in sources:
-            recorded = str(source.get("grader_kind") or "").strip()
+            recorded = _sanitize_identifier(source.get("grader_kind") or "")
             if not recorded or recorded == expected:
                 continue
             pair = (expected, recorded)

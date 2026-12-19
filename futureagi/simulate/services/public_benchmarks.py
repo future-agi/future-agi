@@ -856,6 +856,15 @@ def serialize_benchmark_import(
                     "stage": str(linked_job.failure.get("stage") or "running"),
                 }
                 break
+    sanitized_parity: dict[str, Any] | None = None
+    if isinstance(benchmark_import.parity_report, Mapping):
+        sanitized_parity = dict(benchmark_import.parity_report)
+        if "unadapted_tasks" in sanitized_parity:
+            sanitized_parity["unadapted_tasks"] = unadapted_tasks
+        if "grader_substitutions" in sanitized_parity:
+            sanitized_parity["grader_substitutions"] = grader_substitutions
+        for legacy_key in ("dropped_tasks", "skipped_tasks"):
+            sanitized_parity.pop(legacy_key, None)
     return {
         "id": str(benchmark_import.id),
         "benchmark_id": benchmark_import.benchmark_id,
@@ -893,7 +902,7 @@ def serialize_benchmark_import(
             else RL_TRAIN_SPLIT_MESSAGE
         ),
         "runtime_config": dict(benchmark_import.runtime_config or {}),
-        "parity": benchmark_import.parity_report,
+        "parity": sanitized_parity,
         "parity_matched": benchmark_import.parity_matched,
         "parity_job_id": (
             str(benchmark_import.parity_job_id)

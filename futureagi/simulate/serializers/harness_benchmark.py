@@ -383,12 +383,28 @@ class HarnessBenchmarkParityReportSerializer(serializers.Serializer):
     non_deterministic_pinning = HarnessBenchmarkNonDeterministicPinningSerializer(
         allow_null=True
     )
-    unadapted_tasks = HarnessBenchmarkUnadaptedTaskSerializer(
-        many=True, required=False, default=list
+    unadapted_tasks = serializers.ListField(
+        child=serializers.JSONField(), required=False, default=list
     )
-    grader_substitutions = HarnessBenchmarkGraderSubstitutionSerializer(
-        many=True, required=False, default=list
+    grader_substitutions = serializers.ListField(
+        child=serializers.JSONField(), required=False, default=list
     )
+
+    def validate(self, attrs):
+        from simulate.benchmark_adaptation_notices import (
+            extract_benchmark_adaptation_notices,
+        )
+
+        unadapted, substitutions = extract_benchmark_adaptation_notices(
+            expected_grader_kind="",
+            parity={
+                "unadapted_tasks": attrs.get("unadapted_tasks") or [],
+                "grader_substitutions": attrs.get("grader_substitutions") or [],
+            },
+        )
+        attrs["unadapted_tasks"] = unadapted
+        attrs["grader_substitutions"] = substitutions
+        return attrs
 
 
 class HarnessBenchmarkLockedReleaseRefSerializer(serializers.Serializer):
