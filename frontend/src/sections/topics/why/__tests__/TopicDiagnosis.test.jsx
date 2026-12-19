@@ -1,5 +1,11 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -283,6 +289,47 @@ it("asks for a topic before a number over every topic opens a fix plan", async (
   expect(screen.getByTestId("location")).toHaveTextContent(
     paths.dashboard.insightsHub.overview("p1"),
   );
+});
+
+it("offers a topic's normal ups and downs nothing to fix or export", () => {
+  mount(
+    <TopicEvidence
+      explanation={{
+        id: "e5",
+        project_id: "p1",
+        request: {
+          metric: {
+            type: "topic_measure",
+            id: "resolution_rate",
+            topic_id: "refund",
+            lens: "want",
+          },
+          window: range,
+        },
+        result: {
+          family: "noise",
+          verdict: { kind: "noise" },
+          change: { is_noise: true, onset: null, segments: [{ mean: 90 }] },
+          series: {
+            unit: "%",
+            points: [{ t: range.start, value: 90, n: 40 }],
+          },
+          topic_evidence: [],
+        },
+      }}
+    />,
+  );
+  const panel = screen.getByRole("region", { name: "Topic evidence" });
+  // The topic still opens; nothing offers to fix or export a non-change.
+  expect(
+    within(panel).getByRole("link", { name: "Open topic" }),
+  ).toBeVisible();
+  for (const name of ["Open fix plan", "Test in Simulate"]) {
+    expect(within(panel).queryByRole("link", { name })).toBeNull();
+  }
+  expect(
+    within(panel).queryByRole("button", { name: "Export evidence" }),
+  ).toBeNull();
 });
 
 it("offers no fix plan on a number over every topic to a viewer", () => {

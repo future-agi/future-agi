@@ -45,6 +45,7 @@ def editor(organization, workspace, monkeypatch, settings):
     monkeypatch.setattr(gate, "why_enabled", lambda request: True)
     return _session(_member(organization, workspace, **EDITOR), organization, workspace)
 
+
 DAY = datetime(2026, 11, 3, tzinfo=UTC)
 NEXT = DAY + timedelta(days=1)
 ARRIVED = DAY + timedelta(hours=2)
@@ -300,22 +301,22 @@ def test_the_failing_sessions_are_what_a_guard_saves(pairs_story):
     )
     assert {item["unit_id"] for item in failing} == {units[(k, "b")] for k in WORSE}
     assert {item["broke_turn"] for item in failing} == {2}
-    assert len(
-        topic_pairs.failing_units(
-            pairs_story["project"],
-            pairs_story["metric"],
-            DAY,
-            NEXT,
-            pairs_story["event"],
-            pairs_story["peers"],
-            limit=5,
-        )
-    ) == 5
+    first = topic_pairs.failing_units(
+        pairs_story["project"],
+        pairs_story["metric"],
+        DAY,
+        NEXT,
+        pairs_story["event"],
+        pairs_story["peers"],
+        limit=5,
+    )
+    assert len(first) == 5
 
 
-def _completed(story):
-    """A saved answer about the topic whose drop the new version leads."""
-    metric, event = story["metric"], story["event"]
+def _completed(story, **metric_fields):
+    """A saved answer about the topic whose drop the new version leads; with
+    ``metric_fields``, about that metric instead (a report's sample)."""
+    metric, event = {**story["metric"], **metric_fields}, story["event"]
     label = "Refund status · Resolution rate"
     start = DAY - timedelta(days=3)
     asked = explanations.request_for(metric, label, start, NEXT, "day")
@@ -363,9 +364,8 @@ def test_a_topic_guard_saves_the_topics_own_failing_sessions(
 
 
 def test_a_topic_guard_refuses_a_report_sample(pairs_story, editor):
-    saved = _completed(pairs_story)
-    request = {**saved.request, "metric": {**saved.request["metric"], "run_id": "r"}}
-    WhyExplanation.no_workspace_objects.filter(pk=saved.pk).update(request=request)
+    # A completed snapshot is final, so the answer is saved about a report.
+    saved = _completed(pairs_story, run_id="r")
     response = editor.post(
         "/tracer/why/actions/guard/",
         {"explanation_id": str(saved.pk), "max_sessions": 200},

@@ -116,8 +116,7 @@ EVAL_GONE = "This eval is no longer in the project."
 TOO_MANY_REVERTS = "Too many reverts this hour. Try again later."
 GUARD_SCOPED = "Not available for answers inside filters or a saved report yet."
 NO_GUARD_LEAD = (
-    "This answer names no prompt, model or release change to test the next "
-    "version on."
+    "This answer names no prompt, model or release change to test the next version on."
 )
 NO_PROMPT = "This prompt version can't be found in Prompts."
 NOTHING_TO_GUARD = "No failing runs to save for this change."
@@ -581,7 +580,9 @@ class WhyGuardView(InsightsLicenseRequired, APIView):
                 return self._refused(conflict, NO_PROMPT, "guard_unavailable")
             try:
                 rows = events.connected_rows(
-                    *why_behaviour.pairs_query(project.id, since, until, candidate, days)
+                    *why_behaviour.pairs_query(
+                        project.id, since, until, candidate, days
+                    )
                 )
             except events.NotConnected:
                 return self._refused(unavailable, READ_UNAVAILABLE, "read_unavailable")

@@ -70,8 +70,19 @@ export default function TopicEvidence({ explanation }) {
     );
   }
   const { topic_id: topicId, lens, run_id: runId } = metric;
+  // Normal ups and downs inside the topic have nothing to fix or export
+  // either: the design gives noise no action but its alert.
+  const result = explanation.result;
+  const changed = !(
+    result?.family === "noise" ||
+    result?.verdict?.kind === "noise" ||
+    result?.change?.is_noise === true
+  );
   const { start, end } = explanation.request.window;
   const groups = explanation.result?.topic_evidence ?? [];
+  const exportable =
+    changed &&
+    (groups.length > 0 || explanation.result?.series?.points?.length > 0);
   const unit = unitOf(explanation.result);
   const base = paths.dashboard.insightsHub.topic(
     explanation.project_id,
@@ -134,8 +145,7 @@ export default function TopicEvidence({ explanation }) {
             conversations.
           </Typography>
         )}
-        {(groups.length > 0 ||
-          explanation.result?.series?.points?.length > 0) && (
+        {exportable && (
           <Button
             size="small"
             color="inherit"
@@ -146,7 +156,7 @@ export default function TopicEvidence({ explanation }) {
             Export evidence
           </Button>
         )}
-        {mayOpen && canRun && (
+        {changed && mayOpen && canRun && (
           <>
             <Button
               size="small"
