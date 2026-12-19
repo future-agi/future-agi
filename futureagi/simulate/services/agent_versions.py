@@ -31,6 +31,7 @@ from simulate.services.harness_agent_versions import (
     POLICY_FOLLOW,
     POLICY_KEY,
     POLICY_PINNED,
+    becomes_production,
     bound_environments,
     create_agent_version,
     discard_agent_version,
@@ -53,6 +54,7 @@ from simulate.services.harness_agent_versions import (
     uploaded_fingerprint,
     values_made_by_environment,
     version_credential_names,
+    version_of,
     version_provider_keys,
 )
 from simulate.services.hosted_harness import HostedHarnessError
@@ -901,6 +903,7 @@ def credentials_version(
     secret_values: Mapping[str, str],
     remove_names: Iterable[str] = (),
     secret_files: Iterable[Any] = (),
+    source_version_id: UUID | None = None,
     user: Any = None,
 ) -> AgentVersion:
     """The agent's values with these set and these removed, as its next version. A
@@ -912,7 +915,11 @@ def credentials_version(
             "An environment manages this agent; change its values from there",
             status_code=409,
         )
-    parent = _parent(definition)
+    parent = (
+        _parent(definition)
+        if source_version_id is None
+        else version_of(definition.id, source_version_id)
+    )
     values_made_by_environment(secret_values, generated_value_names(parent.id))
     _refuse_rejected_values(parent, secret_values, remove_names)
     runtime = _runtime(parent)
@@ -1356,6 +1363,7 @@ def change_version(
     *,
     kind: str,
     user: Any = None,
+    source_version_id: UUID | None = None,
     archive_artifact_id: UUID | None = None,
     secret_values: Mapping[str, str] | None = None,
     remove_names: Iterable[str] = (),
@@ -1388,6 +1396,7 @@ def change_version(
             secret_values=secret_values or {},
             remove_names=remove_names,
             secret_files=secret_files,
+            source_version_id=source_version_id,
             user=user,
         )
     elif kind == KIND_MANUAL:
@@ -1454,8 +1463,9 @@ def version_values(version: AgentVersion) -> dict[str, Any]:
 def followers_to_rebuild(version: AgentVersion) -> int:
     """How many built environments following production keep their values although
     ``version`` becomes production: nothing is prepared for it there and preparing
-    is turned off, so each moves only when it is rebuilt. A number: the agent's
-    environments may be in workspaces the caller does not see."""
+    is turned off, so each moves only when it is rebuilt. 0 where activating
+    ``version`` leaves production where it is. A number: the agent's environments
+    may be in workspaces the caller does not see."""
     from simulate.services.harness_versioning.assembly import (
         bundle_ready,
         certify_enabled,
@@ -1463,7 +1473,7 @@ def followers_to_rebuild(version: AgentVersion) -> int:
     from simulate.services.hosted_harness import replays_default_pair
 
     runtime = _runtime(version)
-    if runtime is None or certify_enabled():
+    if runtime is None or certify_enabled() or not becomes_production(version, runtime):
         return 0
     left = 0
     for environment in bound_environments(version.agent_definition_id):
