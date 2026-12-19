@@ -3040,8 +3040,10 @@ def conversation_runs(
             if withheld and str(receipt.status or "").strip().lower() in HARNESS_PASSED
             else receipt.status
         )
-        call = body.get("call") or {}
         shown_body = _sanitize_customer_receipt(body) if audience != "staff" else body
+        shown_call = (
+            shown_body.get("call") if isinstance(shown_body.get("call"), dict) else {}
+        )
         calls.append(
             {
                 "number": receipt.scenario.number,
@@ -3049,11 +3051,11 @@ def conversation_runs(
                 "status": shown_status,
                 "outcome": receipt.outcome,
                 "trial": receipt.execution.trial_index if receipt.execution else 1,
-                "scenario_attempt": body.get("scenario_attempt"),
+                "scenario_attempt": shown_body.get("scenario_attempt"),
                 "attempt_number": receipt.attempt_number,
-                "turns": call.get("turns"),
-                "duration_seconds": round((call.get("duration_ms") or 0) / 1000),
-                "stop_reason": call.get("stop_reason"),
+                "turns": shown_call.get("turns"),
+                "duration_seconds": round((shown_call.get("duration_ms") or 0) / 1000),
+                "stop_reason": shown_call.get("stop_reason"),
                 "sub_goals": [
                     {
                         "name": one.get("name"),
@@ -3061,10 +3063,10 @@ def conversation_runs(
                         "judged": one.get("judged"),
                         "reason": one.get("reason"),
                     }
-                    for one in body.get("sub_goals") or []
+                    for one in shown_body.get("sub_goals") or []
                     if isinstance(one, dict)
                 ],
-                "evaluations": body.get("evaluations") or [],
+                "evaluations": shown_body.get("evaluations") or [],
                 "failure": shown_body.get("failure"),
             }
         )

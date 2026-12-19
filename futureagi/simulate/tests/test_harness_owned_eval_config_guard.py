@@ -1,4 +1,4 @@
-"""Regression tests keeping harness result columns protected even when given a mapping."""
+"""Regression tests for harness-owned eval config detection and own-mapping exemption."""
 
 from __future__ import annotations
 
@@ -28,17 +28,14 @@ def _eval_config(
     )
 
 
-def test_harness_eval_config_with_deterministic_id_stays_harness_owned_even_with_mapping():
+def test_harness_eval_config_with_deterministic_id_without_mapping_is_harness_owned():
     expected_id = uuid.uuid5(_HARNESS_EVAL_NAMESPACE, "rt-1:tpl-1:Goal check")
-    cfg = _eval_config(
-        config_id=expected_id,
-        mapping={"output": "transcript"},
-    )
+    cfg = _eval_config(config_id=expected_id, mapping={})
     assert is_harness_owned_eval_config(cfg) is True
 
 
-def test_harness_eval_config_with_harness_verdict_stays_harness_owned_even_with_mapping():
-    cfg = _eval_config(mapping={"output": "transcript"})
+def test_harness_eval_config_with_harness_verdict_without_mapping_is_harness_owned():
+    cfg = _eval_config(mapping={})
     fake_qs = MagicMock()
     fake_qs.exists.return_value = True
     fake_mgr = MagicMock()
@@ -54,25 +51,18 @@ def test_harness_eval_config_with_harness_verdict_stays_harness_owned_even_with_
     )
 
 
-def test_ordinary_platform_eval_config_with_mapping_is_not_harness_owned():
-    cfg = _eval_config(mapping={"output": "transcript"})
-    fake_qs = MagicMock()
-    fake_qs.exists.return_value = False
-    fake_mgr = MagicMock()
-    fake_mgr.filter.return_value = fake_qs
-    with patch(
-        "simulate.models.CallExecution",
-        SimpleNamespace(no_workspace_objects=fake_mgr),
-    ):
-        assert is_harness_owned_eval_config(cfg) is False
-
-
-def test_harness_environment_edit_view_refuses_harness_owned_config_even_with_mapping():
+def test_eval_config_with_own_mapping_is_exempt_from_harness_owned_guard():
     expected_id = uuid.uuid5(_HARNESS_EVAL_NAMESPACE, "rt-1:tpl-1:Goal check")
     cfg = _eval_config(
         config_id=expected_id,
         mapping={"output": "transcript"},
     )
+    assert is_harness_owned_eval_config(cfg) is False
+
+
+def test_harness_environment_edit_view_refuses_harness_owned_config_without_mapping():
+    expected_id = uuid.uuid5(_HARNESS_EVAL_NAMESPACE, "rt-1:tpl-1:Goal check")
+    cfg = _eval_config(config_id=expected_id, mapping={})
     fake_qs = MagicMock()
     fake_qs.filter.return_value.first.return_value = cfg
     fake_cfg_mgr = MagicMock()

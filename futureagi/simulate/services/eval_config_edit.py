@@ -267,10 +267,14 @@ def update_eval_config(
 def is_harness_owned_eval_config(eval_config) -> bool:
     """Whether ``eval_config`` is a harness-filled result column on a harness run.
 
-    A harness-owned column either carries the deterministic harness UUID5
-    primary key or has at least one ``source="harness"`` verdict recorded under
-    its ID on this run test, regardless of whether a mapping was later added.
+    User-created eval configs on hosted runs (such as agent evals configured for
+    Ask) may also leave ``mapping`` empty, so an empty mapping alone is not
+    sufficient: a harness-owned column has no own input mapping and either
+    carries the deterministic harness UUID5 primary key or has at least one
+    ``source="harness"`` verdict recorded under its ID on this run test.
     """
+    if has_own_mapping(eval_config):
+        return False
     from simulate.models import CallExecution
     from simulate.services.alk_simulate_ingestion import _HARNESS_EVAL_NAMESPACE
 

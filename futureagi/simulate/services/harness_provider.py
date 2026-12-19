@@ -1551,12 +1551,22 @@ def _sanitize_customer_receipt(body: Any) -> Any:
                 "message": public_sentence_for_receipt_failure(None),
             }
 
-    stop_reason = cleaned.get("stop_reason")
-    if isinstance(stop_reason, str):
-        if not _SAFE_RECEIPT_TOKEN_RE.match(stop_reason):
-            cleaned["stop_reason"] = sanitize_public_text(stop_reason)
-    elif stop_reason is not None:
-        cleaned["stop_reason"] = sanitize_payload_strings(stop_reason)
+    def _scrub_stop_reason(value: Any) -> Any:
+        if isinstance(value, str):
+            if not _SAFE_RECEIPT_TOKEN_RE.match(value):
+                return sanitize_public_text(value)
+            return value
+        return sanitize_payload_strings(value)
+
+    if cleaned.get("stop_reason") is not None:
+        cleaned["stop_reason"] = _scrub_stop_reason(cleaned["stop_reason"])
+
+    call = cleaned.get("call")
+    if isinstance(call, dict) and call.get("stop_reason") is not None:
+        cleaned["call"] = {
+            **call,
+            "stop_reason": _scrub_stop_reason(call["stop_reason"]),
+        }
 
     for field in ("evaluations", "sub_goals"):
         value = cleaned.get(field)

@@ -5,12 +5,16 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 from simulate.services.harness_provider import (
     _sanitize_customer_receipt,
     serialize_job,
 )
-from simulate.services.hosted_harness_conversation import conversation_run_status
+from simulate.services.hosted_harness_conversation import (
+    conversation_run_status,
+    conversation_runs,
+)
 
 
 def test_sanitize_customer_receipt_handles_non_dict_failure():
@@ -28,6 +32,11 @@ def test_sanitize_customer_receipt_scrubs_evaluations_sub_goals_and_stop_reason(
     raw = {
         "scenario_key": "s2",
         "stop_reason": "Traceback (most recent call last): /tmp/alk/fi/alk/harness/run.py failed",
+        "call": {
+            "turns": 4,
+            "duration_ms": 12000,
+            "stop_reason": "Traceback (most recent call last): /tmp/alk/fi/alk/harness/call.py failed",
+        },
         "evaluations": [
             {
                 "name": "accuracy",
@@ -46,6 +55,10 @@ def test_sanitize_customer_receipt_scrubs_evaluations_sub_goals_and_stop_reason(
     sanitized = _sanitize_customer_receipt(raw)
     assert "Traceback" not in sanitized["stop_reason"]
     assert "fi/alk" not in sanitized["stop_reason"]
+    assert "Traceback" not in sanitized["call"]["stop_reason"]
+    assert "fi/alk" not in sanitized["call"]["stop_reason"]
+    assert sanitized["call"]["turns"] == 4
+    assert sanitized["call"]["duration_ms"] == 12000
     assert "fi.alk.harness" not in sanitized["evaluations"][0]["reason"]
     assert "fi/alk" not in sanitized["evaluations"][0]["reason"]
     assert "Traceback" not in sanitized["sub_goals"][0]["reason"]
@@ -53,9 +66,14 @@ def test_sanitize_customer_receipt_scrubs_evaluations_sub_goals_and_stop_reason(
 
 
 def test_sanitize_customer_receipt_preserves_safe_stop_reason_token():
-    raw = {"scenario_key": "s3", "stop_reason": "max_turns_reached"}
+    raw = {
+        "scenario_key": "s3",
+        "stop_reason": "max_turns_reached",
+        "call": {"turns": 3, "stop_reason": "agent_hangup"},
+    }
     sanitized = _sanitize_customer_receipt(raw)
     assert sanitized["stop_reason"] == "max_turns_reached"
+    assert sanitized["call"]["stop_reason"] == "agent_hangup"
 
 
 def test_conversation_run_status_returns_sanitized_receipts_for_customer():
@@ -244,3 +262,109 @@ def test_serialize_job_sanitizes_receipts_even_when_attribution_disabled():
     assert "Traceback" not in customer_receipt["stop_reason"]
     assert "fi.alk.harness" not in customer_receipt["evaluations"][0]["reason"]
     assert staff_payload["receipts"][0] == raw_receipt
+
+
+def test_conversation_runs_detail_scrubs_call_stop_reason_sub_goals_and_evaluations():
+    run_uuid = uuid4()
+    raw_receipt = {
+        "scenario_attempt": 1,
+        "call": {
+            "turns": 5,
+            "duration_ms": 15000,
+            "stop_reason": "Traceback (most recent call last): /srv/app/fi/alk/call.py",
+        },
+        "sub_goals": [
+            {
+                "name": "verify_identity",
+                "held": False,
+                "judged": True,
+                "reason": "Error in fi.alk.harness.judge at /var/task/fi/alk/judge.py",
+            }
+        ],
+        "evaluations": [
+            {
+                "name": "policy_check",
+                "reason": "Traceback (most recent call last): /opt/fi/alk/eval.py",
+            }
+        ],
+        "failure": {
+            "domain": "platform",
+            "stage": "running",
+            "code": "sandbox_lost",
+            "message": "Internal crash at /srv/app/fi/alk/runner.py",
+        },
+    }
+    fake_run = SimpleNamespace(
+        id=run_uuid,
+        state="failed",
+        current_stage="running",
+        failure=None,
+    )
+    fake_receipt = SimpleNamespace(
+        scenario=SimpleNamespace(number=1, name="Refund flow", call_execution=None),
+        execution=SimpleNamespace(trial_index=1, call_execution=None),
+        status="failed",
+        outcome="failed",
+        attempt_number=1,
+        body=raw_receipt,
+    )
+    fake_runs_qs = MagicMock()
+    fake_runs_qs.filter.return_value.first.return_value = fake_run
+
+    fake_receipts_qs = MagicMock()
+    fake_receipts_qs.exclude.return_value = fake_receipts_qs
+    fake_receipts_qs.annotate.return_value = fake_receipts_qs
+    fake_receipts_qs.select_related.return_value = fake_receipts_qs
+    fake_receipts_qs.order_by.return_value = [fake_receipt]
+    fake_receipt_mgr = MagicMock()
+    fake_receipt_mgr.filter.return_value = fake_receipts_qs
+
+    fake_env = SimpleNamespace(id="env-1", environment=None)
+    fake_conv = SimpleNamespace(job=fake_env)
+
+    with (
+        patch(
+            "simulate.services.hosted_harness_conversation.user_environment_runs",
+            return_value=fake_runs_qs,
+        ),
+        patch(
+            "simulate.services.hosted_harness_conversation.HostedHarnessReceipt",
+            SimpleNamespace(no_workspace_objects=fake_receipt_mgr),
+        ),
+        patch(
+            "simulate.services.hosted_harness_conversation.current_receipt_filter",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "simulate.services.hosted_harness_conversation.receipt_outcome_expressions",
+            return_value=(MagicMock(), MagicMock()),
+        ),
+        patch(
+            "simulate.services.hosted_harness_conversation.is_harness_verdict_withheld",
+            return_value=False,
+        ),
+        patch(
+            "simulate.services.harness_failure_attribution.attribution_enabled",
+            return_value=False,
+        ),
+    ):
+        customer_detail = conversation_runs(
+            fake_conv, run_id=str(run_uuid), audience="customer"
+        )
+        staff_detail = conversation_runs(
+            fake_conv, run_id=str(run_uuid), audience="staff"
+        )
+
+    c_call = customer_detail["calls"][0]
+    assert "Traceback" not in c_call["stop_reason"]
+    assert "fi/alk" not in c_call["stop_reason"]
+    assert "fi.alk.harness" not in c_call["sub_goals"][0]["reason"]
+    assert "/var/task" not in c_call["sub_goals"][0]["reason"]
+    assert "Traceback" not in c_call["evaluations"][0]["reason"]
+    assert "/opt/fi/alk" not in c_call["evaluations"][0]["reason"]
+    assert "/srv/app" not in c_call["failure"]["message"]
+
+    s_call = staff_detail["calls"][0]
+    assert s_call["stop_reason"] == raw_receipt["call"]["stop_reason"]
+    assert s_call["sub_goals"][0]["reason"] == raw_receipt["sub_goals"][0]["reason"]
+    assert s_call["evaluations"][0]["reason"] == raw_receipt["evaluations"][0]["reason"]
