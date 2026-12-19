@@ -185,6 +185,33 @@ describe("New grouping", () => {
       labels: ["Free", "Pro"],
     });
   });
+
+  // No model can read sessions on this install: trying again can't help,
+  // and the grouping would sort with the same models.
+  it("says a preview needs a model, with no retry, and keeps Create off", async () => {
+    h.preview = {
+      data: {
+        status: "failed",
+        error_code: "no_model",
+        error: "The preview needs a model, and this deployment can't reach one.",
+        topics: [],
+      },
+    };
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: /Product area/ }));
+    expect(
+      await screen.findByText(
+        "The preview needs a model, and this deployment can't reach one.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/Try again/)).toBeNull();
+    const create = screen.getByRole("button", { name: "Create grouping" });
+    expect(create).toBeDisabled();
+    expect(create).toHaveAttribute(
+      "title",
+      "This grouping sorts with a model, and none can be reached",
+    );
+  });
 });
 
 describe("lensModel", () => {

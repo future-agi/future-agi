@@ -1023,7 +1023,11 @@ def run_lens_groups_preview(input: TopicLensGroupsPreviewInput) -> dict:
     """Finds the groups a new grouping makes on a sample and keeps them as a
     setup preview of kind ``lens``. A preview that already ended or expired
     is not read again."""
-    from ee.agenthub.insights.llm import LICENSE, InsightModelError, Spend
+    from ee.agenthub.insights.llm import (
+        InsightModelError,
+        InsightModelSetupError,
+        Spend,
+    )
     from tfc.temporal.topics.activities import require_license
     from tracer.models.topics import TopicConfig
     from tracer.services.instant_eval_rows import PopulationUnavailable
@@ -1068,8 +1072,10 @@ def run_lens_groups_preview(input: TopicLensGroupsPreviewInput) -> dict:
     except PopulationUnavailable:
         raise _failure("scope_unavailable", kind=PREVIEW_ERROR) from None
     except InsightModelError as exc:
-        if exc.code == LICENSE:
-            raise _denied() from None
+        # The models refuse this install (a license, a rejected key): only
+        # an administrator can change that, so no retry.
+        if isinstance(exc, InsightModelSetupError) or exc.code:
+            raise _failure(NO_MODEL, kind=PREVIEW_ERROR) from None
         raise _failure("model_unavailable", kind=PREVIEW_ERROR) from None
     setup_preview.finish(
         input.preview_id, found, sessions_per_month=found.get("population")
@@ -1149,7 +1155,10 @@ async def _guarded(name: str, fn, *args, kind: str = ENABLE_ERROR) -> dict:
     except Exception as exc:
         logger.exception("topics_enable_activity_failed", activity=name)
         if _model_setup_failed(exc):
-            raise _failure(MODEL_CODE, kind=kind) from exc
+            # A preview says so in its own words ("no_model"); a start keeps
+            # it as the config's paused reason (``fail_reason``).
+            code = NO_MODEL if kind == PREVIEW_ERROR else MODEL_CODE
+            raise _failure(code, kind=kind) from exc
         raise _failure(FAILED_CODE, retry=True, kind=kind) from exc
 
 

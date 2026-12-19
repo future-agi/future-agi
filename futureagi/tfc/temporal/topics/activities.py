@@ -27,6 +27,9 @@ logger = structlog.get_logger(__name__)
 PREVIEW_ERROR = "TopicsPreviewError"
 LICENSE_CODE = "license"
 FAILED_CODE = "failed"
+# The models refuse this install: the preview fails at once, saying why
+# (setup_preview.NO_MODEL_CODE).
+NO_MODEL_CODE = "no_model"
 # The window a scope without dates of its own is read over: a month, so the
 # sessions it holds are the sessions a month brings.
 WINDOW_DAYS = 30
@@ -127,7 +130,11 @@ def run_preview(input: TopicSetupInput, discover) -> dict:
     of the scope with the project's lenses and keep them for the setup
     page. A preview that already ended (a retry after its result was kept)
     or expired is not read again."""
-    from ee.agenthub.insights.llm import LICENSE, InsightModelError, Spend
+    from ee.agenthub.insights.llm import (
+        InsightModelError,
+        InsightModelSetupError,
+        Spend,
+    )
     from tracer.models.project import Project
     from tracer.models.topics import TopicConfig
     from tracer.serializers.topics import BUILTIN_LENSES
@@ -166,8 +173,10 @@ def run_preview(input: TopicSetupInput, discover) -> dict:
     except PopulationUnavailable:
         raise _failure("scope_unavailable") from None
     except InsightModelError as exc:
-        if exc.code == LICENSE:
-            raise _denied() from None
+        # The models refuse this install (a license, a rejected key): only
+        # an administrator can change that, so no retry.
+        if isinstance(exc, InsightModelSetupError) or exc.code:
+            raise _failure(NO_MODEL_CODE) from None
         raise _failure("model_unavailable") from None
     setup_preview.finish(
         input.preview_id,
@@ -219,6 +228,12 @@ async def topics_setup_preview(input: TopicSetupInput) -> dict:
         raise
     except Exception as exc:
         logger.exception("topics_setup_preview_failed", preview_id=input.preview_id)
+        from tfc.temporal.topics.enable import _model_setup_failed
+
+        # The managed models refusing this install (no Enterprise license):
+        # trying again can't help, so the preview ends now, saying why.
+        if _model_setup_failed(exc):
+            raise _failure(NO_MODEL_CODE) from exc
         raise _failure(FAILED_CODE, retry=True) from exc
 
 

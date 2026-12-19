@@ -242,9 +242,18 @@ export default function NewGroupingDrawer({
   const billed = Boolean(pricing.data?.billed);
   const startCredits = preview.data?.estimate?.credits_30_days;
   const per1k = pricing.data?.per_1k?.topics?.fast;
-  const createTip = ready
-    ? `Adds “${title}” to Group by`
-    : "Pick a grouping first";
+  // The models refuse this install: the preview says why with no retry,
+  // and Create waits, as the grouping would sort with the same models.
+  const noModel =
+    preview.data?.status === "failed" &&
+    preview.data?.error_code === "no_model";
+  const failedText = noModel
+    ? preview.data.error
+    : "The preview could not finish. Try again.";
+  let createTip = "Pick a grouping first";
+  if (noModel)
+    createTip = "This grouping sorts with a model, and none can be reached";
+  else if (ready) createTip = `Adds “${title}” to Group by`;
 
   let shown;
   if (!asked && mode === "auto")
@@ -262,7 +271,7 @@ export default function NewGroupingDrawer({
   else if (previewError || preview.data?.status === "failed")
     shown = (
       <Alert severity="warning">
-        {previewError || "The preview could not finish. Try again."}
+        {previewError || failedText}
       </Alert>
     );
   else if (running)
@@ -376,7 +385,7 @@ export default function NewGroupingDrawer({
           <Button
             variant="contained"
             color="primary"
-            disabled={!ready || create.isPending}
+            disabled={!ready || create.isPending || noModel}
             title={createTip}
             onClick={submit}
           >

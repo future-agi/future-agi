@@ -307,6 +307,10 @@ export default function SetupTopics({ projectId, config, canWrite }) {
     start.isPending ||
     (Boolean(previewId) && !["done", "failed"].includes(data?.status));
   const failed = Boolean(startError) || data?.status === "failed";
+  // The models refuse this install: retrying can't help, so the note says
+  // why in the server's words and offers no Retry.
+  const noModel =
+    !startError && data?.status === "failed" && data?.error_code === "no_model";
   const week = setupWeek(data);
   const perWeek = data?.estimate?.credits_per_week;
   const month = data?.estimate?.credits_30_days;
@@ -460,12 +464,16 @@ export default function SetupTopics({ projectId, config, canWrite }) {
           <Alert
             severity="info"
             action={
-              <Button color="inherit" size="small" onClick={run}>
-                Retry
-              </Button>
+              noModel ? undefined : (
+                <Button color="inherit" size="small" onClick={run}>
+                  Retry
+                </Button>
+              )
             }
           >
-            {`Couldn't read a sample of your ${units.many} right now. You can still set up Topics.`}
+            {noModel
+              ? `${data.error} You can still set up Topics with Basic reading.`
+              : `Couldn't read a sample of your ${units.many} right now. You can still set up Topics.`}
           </Alert>
         )}
         {canWrite && !reading && !failed && data?.status === "done" && (
@@ -586,12 +594,16 @@ export default function SetupTopics({ projectId, config, canWrite }) {
             <Alert
               severity="warning"
               action={
-                <Button color="inherit" size="small" onClick={run}>
-                  Retry
-                </Button>
+                noModel ? undefined : (
+                  <Button color="inherit" size="small" onClick={run}>
+                    Retry
+                  </Button>
+                )
               }
             >
-              {`${startError || "The preview could not finish."} You can turn Topics on without it.`}
+              {noModel
+                ? `${data.error} You can turn Topics on with Basic reading.`
+                : `${startError || "The preview could not finish."} You can turn Topics on without it.`}
             </Alert>
           )}
           {!reading && !failed && data?.status === "done" && (

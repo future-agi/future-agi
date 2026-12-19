@@ -176,6 +176,9 @@ class TopicSetupPreviewV2Serializer(TopicSetupPreviewSerializer):
     daily = TopicDailyCountSerializer(many=True)
     first_finding = TopicFirstFindingSerializer(allow_null=True)
     estimate = TopicEstimateV2Serializer()
+    # On a failed preview only, why as a code: "no_model" when the models
+    # refuse this install, so trying again won't help.
+    error_code = serializers.CharField(required=False, allow_blank=True)
 
 
 class TopicSetupPreviewV2ResponseSerializer(serializers.Serializer):

@@ -61,6 +61,10 @@ OUTCOME_BUCKETS = {
     "abandoned": "unresolved",
     "unclear": "unclear",
 }
+# The models refuse this install (Future AGI's managed models with no
+# license, a gateway that rejects the key): no retry can help, so the
+# preview fails at once and says what to change.
+NO_MODEL_CODE = "no_model"
 # Why a preview failed, as the setup page shows it. The worker records one of
 # these codes, never an error's own text.
 FAILURES: dict[str | None, str] = {
@@ -69,8 +73,32 @@ FAILURES: dict[str | None, str] = {
     "embeddings_unavailable": "Topics can't be found right now. Try again shortly.",
     "model_unavailable": "The sessions couldn't be read right now. Try again shortly.",
     "scope_unavailable": "These sessions can't be counted right now. Try again.",
+    NO_MODEL_CODE: (
+        "The preview needs a model, and this deployment can't reach one. Add "
+        "a license in Settings → License, or point Insights at your own models."
+    ),
     FAILED_CODE: "The preview couldn't finish. Try again.",
 }
+
+
+def models_refused(config) -> bool:
+    """Whether a preview read with a model can never run on this install
+    (its managed models with no license key), known without asking Future
+    AGI's managed service; False for Basic reading (no config yet, or a
+    Basic one), for the deployment's own models and without ee."""
+    if config is None or getattr(config, "basic_only", False):
+        return False
+    if getattr(config, "reading_mode", "") != "model":
+        return False
+    try:
+        from ee.agenthub.insights.llm import setup_refusal
+    except ImportError:
+        return False
+    try:
+        return setup_refusal() is not None
+    except Exception:  # noqa: BLE001 - the worker finds out instead
+        logger.warning("topics_preview_model_check_failed", exc_info=True)
+        return False
 SHOWN_KEYS = ("lens", "name", "sessions", "outcomes")
 
 
@@ -290,8 +318,12 @@ def fail(preview_id, code: str) -> None:
 def shown(entry: dict) -> dict:
     """An entry as the API returns it."""
     error = ""
+    failed: dict[str, str] = {}
     if entry["status"] == FAILED:
         error = FAILURES.get(entry.get("error_code"), FAILURES[FAILED_CODE])
+        # Why, as a code ("no_model": trying again won't help).
+        code = entry.get("error_code")
+        failed["error_code"] = str(code) if code in FAILURES else FAILED_CODE
     return {
         "status": entry["status"],
         "population": entry.get("population"),
@@ -305,6 +337,7 @@ def shown(entry: dict) -> dict:
             "credits_per_month": None,
         },
         "error": error,
+        **failed,
     }
 
 
