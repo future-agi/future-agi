@@ -1513,7 +1513,9 @@ export function headlineOf(result, bucket = null) {
  * The change a cause or part-cause verdict names, in the strip's words:
  * `{ role, name }`, e.g. "Cause" and "Prompt v2.4" from the headline
  * "Prompt v2.4 · 31 of 31 points", or else the name of the change that
- * leads. Null for any other verdict, or with no name to give.
+ * leads. A new kind of request is named as the headline names it, "New
+ * request: Cancel subscription", since the card's eyebrow only says "Your
+ * users changed". Null for any other verdict, or with no name to give.
  */
 export function verdictCause(result) {
   const verdict = result?.verdict;
@@ -1524,8 +1526,15 @@ export function verdictCause(result) {
   const lead = eventById(result, leadEventId(result));
   const name = match ? match[1] : lead?.label;
   if (!isText(name)) return null;
-  const state = verdict.kind === "cause" ? STATE.CAUSE : STATE.PARTLY;
-  return { role: GROUP_LABEL[state], name: name.trim() };
+  // A new kind of request that carried most of the number is its cause, as
+  // the design's card says.
+  const state = verdict.kind === "partial" ? STATE.PARTLY : STATE.CAUSE;
+  const named = name.trim();
+  const prefix =
+    result?.family === "users" && !named.startsWith(NEW_REQUEST)
+      ? NEW_REQUEST
+      : "";
+  return { role: GROUP_LABEL[state], name: `${prefix}${named}` };
 }
 
 /**

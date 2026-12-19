@@ -2100,6 +2100,33 @@ describe("the headline", () => {
     expect(verdictCause(bare)).toEqual({ role: "Cause", name: "Prompt v2.4" });
   });
 
+  it("names a new kind of request as the headline does, for a card", () => {
+    const mix = {
+      family: "users",
+      verdict: {
+        kind: "cause",
+        headline: "Cancel subscription · 2.5 of 4.4 points",
+      },
+    };
+    expect(verdictCause(mix)).toEqual({
+      role: "Cause",
+      name: "New request: Cancel subscription",
+    });
+    // A headline that already says so is not said twice.
+    const said = {
+      ...mix,
+      verdict: {
+        kind: "cause",
+        headline: "New request: Cancel subscription · 2.5 of 4.4 points",
+      },
+    };
+    expect(verdictCause(said).name).toBe("New request: Cancel subscription");
+    // A new kind of request that carried most of the number is its cause.
+    const most = { ...mix, verdict: { ...mix.verdict, kind: "mix" } };
+    expect(verdictCause(most).role).toBe("Cause");
+    expect(verdictCause(most).name).toBe("New request: Cancel subscription");
+  });
+
   it("names no cause for any other verdict, or with no name", () => {
     expect(verdictCause(verdict("noise", "Not a real change"))).toBeNull();
     expect(verdictCause(verdict("unknown", "Not sure yet"))).toBeNull();
