@@ -157,9 +157,11 @@ def _lock_workspace(principal: SkillPrincipal) -> None:
     The first check ran before DNS or before waiting for this lock. Access can
     be revoked meanwhile (a demotion, a disabled key, a deleted workspace), so
     the principal is checked again on the primary while the lock is held and
-    before anything is written or replayed.
+    before anything is written or replayed. The lock is FOR NO KEY UPDATE: it
+    conflicts with itself, but not with the foreign key checks that other
+    transactions inserting workspace rows run at COMMIT.
     """
-    Workspace.no_workspace_objects.select_for_update().get(
+    Workspace.no_workspace_objects.select_for_update(no_key=True).get(
         pk=principal.scope.workspace_id,
         organization_id=principal.scope.organization_id,
     )
