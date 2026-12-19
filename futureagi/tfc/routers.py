@@ -24,6 +24,7 @@ from contextvars import ContextVar
 
 from django.conf import settings
 
+from tfc.migration_database import delegated_database_alias
 
 # Why ContextVar, not threading.local: async/ASGI workers (Temporal activities,
 # Django async views) share threads across coroutines. A threading.local would
@@ -203,7 +204,10 @@ class ReadReplicaRouter:
       - we are not inside a `force_primary()` block
       - the read does not carry a `for_update` hint
 
-    Writes always go to `default`. Migrations only on `default` and
+    When a migration delegation scope (`tfc.migration_database`) is active,
+    both reads and writes route to `delegated_database_alias()` first (before
+    replica or `default` selection). Otherwise writes go to `default`.
+    Migrations only on `default` and
     `default_direct` (the PgBouncer-bypass alias used by `manage.py migrate`
     when `lock_timeout` needs to be set at connection time).
 
@@ -225,6 +229,9 @@ class ReadReplicaRouter:
         return _opt_in_keys()
 
     def db_for_read(self, model, **hints):
+        delegated = delegated_database_alias()
+        if delegated is not None:
+            return delegated
         if not _replica_configured():
             return "default"
         if _is_force_primary():
@@ -239,6 +246,9 @@ class ReadReplicaRouter:
         return "default"
 
     def db_for_write(self, model, **hints):
+        delegated = delegated_database_alias()
+        if delegated is not None:
+            return delegated
         return "default"
 
     def allow_relation(self, obj1, obj2, **hints):
