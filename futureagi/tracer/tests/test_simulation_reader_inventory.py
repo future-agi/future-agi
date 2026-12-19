@@ -1189,7 +1189,46 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             NOT_A_USER_READ,
             why=(
                 "the Insights demo seed: counts the live spans of a project it "
-                "created, then buries its spans, sessions and end users"
+                "created, then buries or removes its spans, sessions and end users"
+            ),
+        ),
+        "purge_project": filed(
+            NOT_A_USER_READ,
+            why=(
+                "the Insights demo seed: counts the live spans of a project it "
+                "created, then removes its spans, sessions and end users outright"
+            ),
+        ),
+        "PURGE_ROWS": filed(
+            NOT_A_USER_READ,
+            why=(
+                "the Insights demo seed: the template that removes the sessions or "
+                "end users of a project it created, before it writes them again"
+            ),
+        ),
+        "PURGE_ROLLUP": filed(
+            NOT_A_USER_READ,
+            why=(
+                "the Insights demo seed: the template that removes a project's rows "
+                "from a span rollup when it writes a project it created again"
+            ),
+        ),
+    },
+    "tracer.management.commands._insights_demo_scenarios": {
+        "_cdc_caught_up": filed(
+            NOT_A_USER_READ,
+            why=(
+                "the Insights demo seed: counts the eval results of an eval config "
+                "it created, to wait until change-data capture has copied them"
+            ),
+        ),
+    },
+    "tracer.management.commands.seed_insights_demo": {
+        "_delete_project_rows": filed(
+            NOT_A_USER_READ,
+            why=(
+                "the Insights demo seed: deletes the Topics rows of a project it "
+                "created, in Postgres, before it seeds the project again"
             ),
         ),
     },

@@ -215,6 +215,26 @@ MUTATION_ALLOWLIST = {
         "PeerDB's _peerdb_raw_* staging tables; owner ruling 2026-12-03: "
         "transient replication staging, allowed",
     ),
+    # The Insights demo seed (an operator command, on no request path). It only
+    # ever writes projects it created itself: a fixed id per organization,
+    # workspace and project key, with its seeded_by mark; ensure_project refuses
+    # a project of the same name it did not create. NEW, not yet owner-reviewed.
+    "futureagi/tracer/management/commands/_insights_demo_spans.py": (
+        {_DELETE_FROM: 3, _ALTER_DELETE: 1},
+        "ClickHouse: before the demo seed writes one of its own projects again, "
+        "it removes that project's earlier rows (ALTER TABLE spans DELETE, and "
+        "lightweight deletes of its traces, trace_sessions and end_users rows and "
+        "of its rows in the three span rollups). Writing them again deleted "
+        "instead leaves every rollup counting the project twice, since a rollup "
+        "counts live rows as they arrive and a deleted copy never subtracts. "
+        "NEW, not yet owner-reviewed",
+    ),
+    "futureagi/tracer/management/commands/seed_insights_demo.py": (
+        {_DELETE_FROM: 1},
+        "PostgreSQL: the demo seed's reset deletes the Topics map points, "
+        "assignments and session facts of one of its own projects, one statement "
+        "per table. NEW, not yet owner-reviewed",
+    ),
     # Table / database drops and TRUNCATE found once the guard counted those
     # kinds. Present before the guard; each reason says whether the owner has
     # ruled on it or the statement is text only.
