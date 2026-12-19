@@ -21,15 +21,16 @@ REQUIRED_OVERLAY_ENV = {
     "OMEGA_ASSERTION_JWKS_FILE": "/srv/omega/jwks.json",
     "OMEGA_HOST_EVENTS_SECRETS_FILE": "/srv/omega/host-events-secrets.json",
     "OMEGA_GATEWAY_ROUTE_POLICY_FILE": "/srv/omega/route-policy.json",
-    "OMEGA_CONSOLE_STATIC_DIR": "/srv/omega/console",
 }
 # No image is published, so OMEGA_GATEWAY_IMAGE is optional: unset, Compose
 # builds the gateway from services/omega-gateway.
 OVERLAY_ENV = {
     "OMEGA_GATEWAY_IMAGE": "registry.example/omega-gateway:test",
+    "OMEGA_CONSOLE_STATIC_DIR": "/srv/omega/console",
     **REQUIRED_OVERLAY_ENV,
 }
 LOCAL_GATEWAY_IMAGE = "futureagi/omega-gateway:local"
+LOCAL_CONSOLE_BUNDLE_IMAGE = "futureagi/omega-console-static:local"
 OVERLAY_FILES = (
     ["docker-compose.yml", "deploy/docker-compose.omega.standalone.yml"],
     ["docker-compose.distributed.yml", "deploy/docker-compose.omega.distributed.yml"],
@@ -47,7 +48,8 @@ def _compose_run(
     base_env = {
         k: v
         for k, v in os.environ.items()
-        if k not in OVERLAY_ENV and k != "COMPOSE_PROFILES"
+        if k not in OVERLAY_ENV
+        and k not in {"COMPOSE_PROFILES", "OMEGA_CONSOLE_STATIC_IMAGE"}
     }
     return subprocess.run(
         cmd,
@@ -173,7 +175,9 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
             "http://omega-gateway:8089",
         )
 
-    def _assert_gateway_files_mounted(self, gw: dict) -> None:
+    def _assert_gateway_files_mounted(
+        self, gw: dict, *, console_source: str = OVERLAY_ENV["OMEGA_CONSOLE_STATIC_DIR"]
+    ) -> None:
         self.assertTrue(gw["read_only"])
         mounts = {v["target"]: v for v in gw["volumes"]}
         for target, env_name in (
@@ -183,12 +187,17 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
                 "OMEGA_HOST_EVENTS_SECRETS_FILE",
             ),
             ("/etc/omega-gateway/route-policy.json", "OMEGA_GATEWAY_ROUTE_POLICY_FILE"),
-            ("/srv/omega-console", "OMEGA_CONSOLE_STATIC_DIR"),
         ):
             self.assertIn(target, mounts)
             self.assertEqual(mounts[target]["source"], OVERLAY_ENV[env_name])
             self.assertTrue(mounts[target]["read_only"])
             self.assertEqual(gw["environment"][env_name], target)
+        self.assertIn("/srv/omega-console", mounts)
+        self.assertEqual(mounts["/srv/omega-console"]["source"], console_source)
+        self.assertTrue(mounts["/srv/omega-console"]["read_only"])
+        self.assertEqual(
+            gw["environment"]["OMEGA_CONSOLE_STATIC_DIR"], "/srv/omega-console"
+        )
 
     def test_overlays_refuse_to_start_without_key_files(self) -> None:
         for files in OVERLAY_FILES:
@@ -215,7 +224,9 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
             hc_cmd = " ".join(str(x) for x in gw["healthcheck"].get("test", []))
             self.assertIn("http://127.0.0.1:8088/healthz", hc_cmd, files)
             self.assertNotIn("futureagi/omega-gateway:latest", json.dumps(cfg))
-            self._assert_gateway_files_mounted(gw)
+            self._assert_gateway_files_mounted(
+                gw, console_source="omega_console_static"
+            )
 
             # A set OMEGA_GATEWAY_IMAGE still wins over the local tag.
             cfg = _compose_config(files, "--profile", "omega", env=OVERLAY_ENV)
@@ -223,6 +234,89 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
                 cfg["services"]["omega-gateway"]["image"],
                 OVERLAY_ENV["OMEGA_GATEWAY_IMAGE"],
             )
+
+    def test_overlays_default_console_to_bundle_volume_without_host_dir(self) -> None:
+        bundle_image = "registry.example/omega-console-static:1.2.3"
+        for files in OVERLAY_FILES:
+            # Without the opt-in bundle profile, neither bundle service renders.
+            omega_only = _compose_config(
+                files,
+                "--profile",
+                "omega",
+                env=REQUIRED_OVERLAY_ENV,
+            )
+            self.assertNotIn("omega-console-bundle", omega_only["services"], files)
+            self.assertNotIn("omega-console-volume-init", omega_only["services"], files)
+
+            default_cfg = _compose_config(
+                files,
+                "--profile",
+                "omega",
+                "--profile",
+                "omega-console-bundle",
+                env=REQUIRED_OVERLAY_ENV,
+            )
+            self.assertEqual(
+                default_cfg["services"]["omega-console-bundle"]["image"],
+                LOCAL_CONSOLE_BUNDLE_IMAGE,
+            )
+            self.assertNotIn(
+                "us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:1.0.0",
+                json.dumps(default_cfg),
+            )
+            self.assertNotIn(
+                "futureagi/omega-console-static:latest", json.dumps(default_cfg)
+            )
+
+            cfg = _compose_config(
+                files,
+                "--profile",
+                "omega",
+                "--profile",
+                "omega-console-bundle",
+                env={
+                    **REQUIRED_OVERLAY_ENV,
+                    "OMEGA_CONSOLE_STATIC_IMAGE": bundle_image,
+                },
+            )
+            self.assertIn("omega-console-volume-init", cfg["services"], files)
+            vol_init = cfg["services"]["omega-console-volume-init"]
+            self.assertEqual(vol_init["image"], "alpine:3.21")
+            self.assertEqual(vol_init["profiles"], ["omega-console-bundle"])
+            self.assertEqual(vol_init["user"], "0:0")
+            self.assertTrue(vol_init["read_only"])
+            self.assertEqual(vol_init["cap_drop"], ["ALL"])
+            self.assertEqual(
+                set(vol_init["cap_add"]), {"CHOWN", "DAC_OVERRIDE", "FOWNER"}
+            )
+            self.assertIn("no-new-privileges:true", vol_init["security_opt"])
+            self.assertEqual(vol_init["restart"], "no")
+            vol_init_mounts = {v["target"]: v for v in vol_init["volumes"]}
+            self.assertEqual(vol_init_mounts["/out"]["source"], "omega_console_static")
+
+            self.assertIn("omega-console-bundle", cfg["services"], files)
+            bundle = cfg["services"]["omega-console-bundle"]
+            self.assertEqual(bundle["image"], bundle_image)
+            self.assertEqual(bundle["profiles"], ["omega-console-bundle"])
+            self.assertTrue(bundle["read_only"])
+            self.assertEqual(bundle["cap_drop"], ["ALL"])
+            self.assertEqual(bundle["restart"], "no")
+            self.assertEqual(
+                bundle["depends_on"]["omega-console-volume-init"]["condition"],
+                "service_completed_successfully",
+            )
+            bundle_mounts = {v["target"]: v for v in bundle["volumes"]}
+            self.assertEqual(bundle_mounts["/out"]["source"], "omega_console_static")
+
+            gw = cfg["services"]["omega-gateway"]
+            self._assert_gateway_files_mounted(
+                gw, console_source="omega_console_static"
+            )
+            self.assertEqual(
+                gw["depends_on"]["omega-console-bundle"]["condition"],
+                "service_completed_successfully",
+            )
+            self.assertFalse(gw["depends_on"]["omega-console-bundle"]["required"])
 
     def test_frontend_entrypoint_injects_vite_omega_console_and_valid_nginx_omega_conf(
         self,
@@ -382,9 +476,10 @@ class OmegaUpstreamUnresolvableTests(unittest.TestCase):
         "mkdir -p /usr/share/nginx/html && echo ok > /usr/share/nginx/html/index.html\n"
         "nginx\n"
         "sleep 1\n"
-        "wget -qO- http://127.0.0.1/ | grep -qx ok\n"
+        # The frontend entrypoint's default listener (nginx runs as uid 101).
+        "wget -qO- http://127.0.0.1:8080/ | grep -qx ok\n"
         "echo ROOT_OK\n"
-        "if wget -qO- http://127.0.0.1/omega/api/healthz; then exit 3; fi\n"
+        "if wget -qO- http://127.0.0.1:8080/omega/api/healthz; then exit 3; fi\n"
         "echo OMEGA_FAILS_OPEN\n"
     )
 
@@ -457,8 +552,8 @@ class OmegaUpstreamUnresolvableTests(unittest.TestCase):
                 "sh /src/docker-entrypoint.sh true\n"
                 "nginx\n"
                 "for i in 1 2 3 4 5 6 7 8 9 10; do "
-                "wget -qO- 'http://127.0.0.1/omega/api/healthz?a=1' && break; sleep 1; done\n"
-                "wget -qO- 'http://127.0.0.1/omega/console/assets/x.js?v=2'\n"
+                "wget -qO- 'http://127.0.0.1:8080/omega/api/healthz?a=1' && break; sleep 1; done\n"
+                "wget -qO- 'http://127.0.0.1:8080/omega/console/assets/x.js?v=2'\n"
             )
             cmd = [
                 "docker",
@@ -499,7 +594,7 @@ class OmegaUpstreamUnresolvableTests(unittest.TestCase):
             Path(tmp, "fn.sh").write_text(_start_fn_source(), encoding="utf-8")
             Path(tmp, "server.conf").write_text(
                 "server {\n"
-                "    listen 80;\n"
+                "    listen 8080;\n"
                 "    include /etc/nginx/security-headers.conf;\n"
                 "    include /run/futureagi/omega-routes*.conf;\n"
                 "    location / { root /usr/share/nginx/html; }\n"
@@ -576,9 +671,9 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
             "mkdir -p /usr/share/nginx/html && echo ok > /usr/share/nginx/html/index.html\n"
             "nginx\n"
             "sleep 1\n"
-            "wget -qO- http://127.0.0.1/ | grep -qx ok\n"
+            "wget -qO- http://127.0.0.1:8080/ | grep -qx ok\n"
             "echo ROOT_OK\n"
-            "wget -S -O /tmp/body 'http://127.0.0.1/omega/console/?embed=1' 2>&1 || true\n"
+            "wget -S -O /tmp/body 'http://127.0.0.1:8080/omega/console/?embed=1' 2>&1 || true\n"
             "cat /tmp/body 2>/dev/null || true\n"
         )
         proc = self._docker(
@@ -658,15 +753,15 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
                     "sh /src/docker-entrypoint.sh true\n"
                     "nginx\n"
                     "for i in $(seq 1 30); do "
-                    "wget -q -O /dev/null 'http://127.0.0.1/omega/console/assets/entry-Ab12Cd34.js'"
+                    "wget -q -O /dev/null 'http://127.0.0.1:8080/omega/console/assets/entry-Ab12Cd34.js'"
                     " && break; sleep 1; done\n"
                     "echo '== document'\n"
                     "wget -S -O /tmp/doc --header 'Accept: text/html'"
-                    " 'http://127.0.0.1/omega/console/?embed=1' 2>&1 || true\n"
+                    " 'http://127.0.0.1:8080/omega/console/?embed=1' 2>&1 || true\n"
                     "cat /tmp/doc 2>/dev/null || true; echo\n"
                     "echo '== asset'\n"
                     "wget -S -O /tmp/asset"
-                    " 'http://127.0.0.1/omega/console/assets/entry-Ab12Cd34.js' 2>&1 || true\n"
+                    " 'http://127.0.0.1:8080/omega/console/assets/entry-Ab12Cd34.js' 2>&1 || true\n"
                     "cat /tmp/asset 2>/dev/null || true; echo\n"
                 )
                 cmd = ["run", "--rm", "--network", network, "--entrypoint", "sh"]
@@ -690,3 +785,244 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
         self.assertNotIn("x-frame-options", document.lower())
         self.assertIn("HTTP/1.1 200", asset, out)
         self.assertIn(CONSOLE_ASSET, asset)
+
+    def _build_mock_console_bundle_image(
+        self, tag: str, *, html: str, asset_name: str, asset_body: str
+    ) -> None:
+        """Build a non-root console-static bundle image matching omega-ee."""
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp) / "dist"
+            (dist / "assets").mkdir(parents=True)
+            (dist / "console.html").write_text(html, encoding="utf-8")
+            (dist / "assets" / asset_name).write_text(asset_body, encoding="utf-8")
+            entrypoint_cmd = (
+                'src="${OMEGA_CONSOLE_SOURCE_DIR:-/srv/omega-console}"; '
+                'target="${OMEGA_CONSOLE_TARGET_DIR:-/out}"; '
+                'mkdir -p "$target"; '
+                'find "$target" -mindepth 1 -maxdepth 1 -exec rm -rf {} +; '
+                'cp -R "$src/." "$target/"'
+            )
+            entrypoint_json = json.dumps(["sh", "-eu", "-c", entrypoint_cmd])
+            (Path(tmp) / "Dockerfile").write_text(
+                f"FROM {_gateway_image()}\n"
+                "RUN mkdir -p /srv/omega-console\n"
+                "COPY --chown=root:root dist/ /srv/omega-console/\n"
+                "RUN cp /srv/omega-console/console.html /srv/omega-console/index.html"
+                " && chmod -R a+rX,go-w /srv/omega-console\n"
+                "USER node\n"
+                f"ENTRYPOINT {entrypoint_json}\n",
+                encoding="utf-8",
+            )
+            self._docker("build", "-q", "-t", tag, tmp)
+
+    def test_console_bundle_populates_fresh_named_volume_and_gateway_serves_it(
+        self,
+    ) -> None:
+        """Fresh named omega_console_static volumes unpack cleanly and serve from gateway."""
+        suffix = uuid.uuid4().hex[:10]
+        img_v1 = f"omega-console-bundle-smoke-v1:{suffix}"
+        img_v2 = f"omega-console-bundle-smoke-v2:{suffix}"
+        v2_asset = "entry-Vv22Ww33.js"
+        v2_body = "console.log('embed-v2')"
+        v2_entry = (
+            "<!doctype html><title>Embedded Console v2</title>"
+            f"<script type=module src=/omega/console/assets/{v2_asset}></script>"
+        )
+        projects: list[tuple[str, list[str]]] = [
+            (f"omega-bundle-sa-{suffix}", OVERLAY_FILES[0]),
+            (f"omega-bundle-dist-{suffix}", OVERLAY_FILES[1]),
+        ]
+        network = f"omega-bundle-net-{suffix}"
+        gateway = f"omega-bundle-gw-{suffix}"
+        base_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in OVERLAY_ENV
+            and k not in {"COMPOSE_PROFILES", "OMEGA_CONSOLE_STATIC_IMAGE"}
+        }
+
+        def compose_up(project: str, files: list[str], image: str) -> None:
+            cmd = ["docker", "compose", "-p", project]
+            for f in files:
+                cmd.extend(["-f", str(ROOT / f)])
+            cmd.extend(
+                [
+                    "--profile",
+                    "omega-console-bundle",
+                    "up",
+                    "--exit-code-from",
+                    "omega-console-bundle",
+                    "omega-console-bundle",
+                ]
+            )
+            proc = subprocess.run(
+                cmd,
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=300,
+                env={
+                    **base_env,
+                    **REQUIRED_OVERLAY_ENV,
+                    "COMPOSE_PROFILES": "",
+                    "OMEGA_CONSOLE_STATIC_IMAGE": image,
+                },
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"{files} ({image}) failed:\n{proc.stdout}\n{proc.stderr}",
+            )
+
+        try:
+            self._build_mock_console_bundle_image(
+                img_v1,
+                html=CONSOLE_ENTRY,
+                asset_name="entry-Ab12Cd34.js",
+                asset_body=CONSOLE_ASSET,
+            )
+            self._build_mock_console_bundle_image(
+                img_v2,
+                html=v2_entry,
+                asset_name=v2_asset,
+                asset_body=v2_body,
+            )
+
+            # Both standalone and distributed overlays must populate a brand-new
+            # Docker named volume with non-root omega-console-bundle (exit 0).
+            for project, files in projects:
+                compose_up(project, files, img_v1)
+                vol_name = f"{project}_omega_console_static"
+                self._docker("volume", "inspect", vol_name)
+
+            # Re-running the bundle profile with an updated image against the
+            # populated named volume must succeed idempotently and replace files.
+            sa_project, sa_files = projects[0]
+            compose_up(sa_project, sa_files, img_v2)
+            sa_volume = f"{sa_project}_omega_console_static"
+
+            overlay = _compose_config(
+                sa_files,
+                "--profile",
+                "omega",
+                env=REQUIRED_OVERLAY_ENV,
+            )
+            gw_env = dict(overlay["services"]["omega-gateway"]["environment"])
+            gw_env.pop("OMEGA_HOST_EVENTS_SECRETS_FILE", None)
+            gw_env["OMEGA_ASSERTION_JWKS_FILE"] = "/tmp/jwks.json"
+            gw_env["OMEGA_GATEWAY_ROUTE_POLICY_FILE"] = "/tmp/route-policy.json"
+
+            self._docker("network", "create", network)
+            run = [
+                "run",
+                "-d",
+                "--rm",
+                "--name",
+                gateway,
+                "--network",
+                network,
+                "--network-alias",
+                "omega-gateway",
+                "--user",
+                "1000:1000",
+                "--read-only",
+                "--cap-drop=ALL",
+                "--security-opt",
+                "no-new-privileges:true",
+                "--tmpfs",
+                "/tmp:size=64m,noexec,nosuid",
+                "-w",
+                "/gw",
+                "-v",
+                f"{ROOT / 'services/omega-gateway'}:/gw:ro",
+                "-v",
+                f"{sa_volume}:{gw_env['OMEGA_CONSOLE_STATIC_DIR']}:ro",
+                "-v",
+                f"{ROOT / 'services/omega-gateway/config'}:/policy-src:ro",
+            ]
+            for k, v in gw_env.items():
+                run += ["-e", f"{k}={v}"]
+            run += [
+                "--entrypoint",
+                "sh",
+                _gateway_image(),
+                "-ec",
+                (
+                    "cp /policy-src/selfhost-route-policy.json"
+                    " /tmp/route-policy.json\n"
+                    f'node -e "{JWKS_SCRIPT}"\n'
+                    "exec node src/server.mjs\n"
+                ),
+            ]
+            self._docker(*run)
+
+            probe = (
+                "for i in $(seq 1 30); do "
+                f"wget -q -O /dev/null 'http://omega-gateway:8089/omega/console/assets/{v2_asset}'"
+                " && break; sleep 1; done\n"
+                "echo '== document'\n"
+                "wget -S -O /tmp/doc --header 'Accept: text/html'"
+                " 'http://omega-gateway:8089/omega/console/?embed=1' 2>&1 || true\n"
+                "cat /tmp/doc 2>/dev/null || true; echo\n"
+                "echo '== asset'\n"
+                "wget -S -O /tmp/asset"
+                f" 'http://omega-gateway:8089/omega/console/assets/{v2_asset}' 2>&1 || true\n"
+                "cat /tmp/asset 2>/dev/null || true; echo\n"
+                "echo '== stale'\n"
+                "wget -S -O /tmp/stale"
+                " 'http://omega-gateway:8089/omega/console/assets/entry-Ab12Cd34.js' 2>&1 || true\n"
+            )
+            proc = self._docker(
+                "run",
+                "--rm",
+                "--network",
+                network,
+                "--entrypoint",
+                "sh",
+                _nginx_image(),
+                "-ec",
+                probe,
+                check=False,
+            )
+            logs = self._docker("logs", gateway, check=False)
+            out = proc.stdout + proc.stderr
+            self.assertEqual(proc.returncode, 0, out + logs.stdout + logs.stderr)
+            doc_part, _, rest = out.partition("== asset")
+            asset_part, _, stale_part = rest.partition("== stale")
+            self.assertIn("HTTP/1.1 200", doc_part, out + logs.stdout + logs.stderr)
+            self.assertIn("<title>Embedded Console v2</title>", doc_part)
+            self.assertIn("HTTP/1.1 200", asset_part, out)
+            self.assertIn(v2_body, asset_part)
+            self.assertIn("404", stale_part, out)
+        finally:
+            self._docker("rm", "-f", gateway, check=False)
+            self._docker("network", "rm", network, check=False)
+            for project, files in projects:
+                down_cmd = ["docker", "compose", "-p", project]
+                for f in files:
+                    down_cmd.extend(["-f", str(ROOT / f)])
+                down_cmd.extend(
+                    [
+                        "--profile",
+                        "omega-console-bundle",
+                        "down",
+                        "-v",
+                        "--remove-orphans",
+                    ]
+                )
+                subprocess.run(
+                    down_cmd,
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=120,
+                    env={
+                        **base_env,
+                        **REQUIRED_OVERLAY_ENV,
+                        "COMPOSE_PROFILES": "",
+                        "OMEGA_CONSOLE_STATIC_IMAGE": img_v1,
+                    },
+                )
+            self._docker("rmi", "-f", img_v1, img_v2, check=False)

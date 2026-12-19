@@ -1573,6 +1573,13 @@ def approve(
                     "approved_seed_key": seed_key,
                 },
             )
+            # The approval starts a new build under this job's id: what an earlier
+            # attempt's lapsed lease left must not carry its place into it.
+            from simulate.services.sandbox_admission import (
+                fence_lapsed_hosted_job_slots,
+            )
+
+            fence_lapsed_hosted_job_slots(locked.id)
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = AWAITING_REVIEW if sourced else "queued"
             locked.save(

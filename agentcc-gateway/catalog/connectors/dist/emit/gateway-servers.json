@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2026.12.16.0",
-    "sha256": "069e9fdb157cc150fa32eb7319e4cd980cdd365d3dfe61fc380195480c349c5d"
+    "version": "2026.12.18.0",
+    "sha256": "3ca612a54ec564375a286decbbce8a6ee016f1503117dfdd09e139e08e3e99fd"
   },
   "servers": [
     {
@@ -1052,7 +1052,7 @@
       }
     },
     {
-      "catalogRef": "akeneo/futureagi-rest@2.0.1",
+      "catalogRef": "akeneo/futureagi-rest@2.0.2",
       "app": "akeneo",
       "provider": "futureagi-rest",
       "default": true,
@@ -1076,7 +1076,7 @@
       "server": {
         "url": "https://{connectorsHost}/akeneo/mcp",
         "transport": "http",
-        "catalog_ref": "akeneo/futureagi-rest@2.0.1"
+        "catalog_ref": "akeneo/futureagi-rest@2.0.2"
       }
     },
     {
@@ -2028,7 +2028,7 @@
       }
     },
     {
-      "catalogRef": "argocd/futureagi-rest@1.0.1",
+      "catalogRef": "argocd/futureagi-rest@1.0.2",
       "app": "argocd",
       "provider": "futureagi-rest",
       "default": true,
@@ -2052,7 +2052,7 @@
       "server": {
         "url": "https://{connectorsHost}/argocd/mcp",
         "transport": "http",
-        "catalog_ref": "argocd/futureagi-rest@1.0.1"
+        "catalog_ref": "argocd/futureagi-rest@1.0.2"
       }
     },
     {
@@ -3450,7 +3450,7 @@
       }
     },
     {
-      "catalogRef": "backstage-spotify/futureagi-rest@2.0.1",
+      "catalogRef": "backstage-spotify/futureagi-rest@2.0.2",
       "app": "backstage-spotify",
       "provider": "futureagi-rest",
       "default": true,
@@ -3474,7 +3474,7 @@
       "server": {
         "url": "https://{connectorsHost}/backstage-spotify/mcp",
         "transport": "http",
-        "catalog_ref": "backstage-spotify/futureagi-rest@2.0.1"
+        "catalog_ref": "backstage-spotify/futureagi-rest@2.0.2"
       }
     },
     {
@@ -7365,7 +7365,7 @@
       }
     },
     {
-      "catalogRef": "coder-workspaces/futureagi-rest@1.0.2",
+      "catalogRef": "coder-workspaces/futureagi-rest@1.0.3",
       "app": "coder-workspaces",
       "provider": "futureagi-rest",
       "default": true,
@@ -7389,7 +7389,7 @@
       "server": {
         "url": "https://{connectorsHost}/coder-workspaces/mcp",
         "transport": "http",
-        "catalog_ref": "coder-workspaces/futureagi-rest@1.0.2"
+        "catalog_ref": "coder-workspaces/futureagi-rest@1.0.3"
       }
     },
     {
@@ -9884,7 +9884,7 @@
       }
     },
     {
-      "catalogRef": "dev-to/futureagi-rest@1.0.1",
+      "catalogRef": "dev-to/futureagi-rest@1.0.2",
       "app": "dev-to",
       "provider": "futureagi-rest",
       "default": true,
@@ -9902,7 +9902,7 @@
       "server": {
         "url": "https://{connectorsHost}/dev-to/mcp",
         "transport": "http",
-        "catalog_ref": "dev-to/futureagi-rest@1.0.1"
+        "catalog_ref": "dev-to/futureagi-rest@1.0.2"
       }
     },
     {
@@ -10206,7 +10206,7 @@
       }
     },
     {
-      "catalogRef": "discourse/futureagi-rest@1.0.2",
+      "catalogRef": "discourse/futureagi-rest@1.0.3",
       "app": "discourse",
       "provider": "futureagi-rest",
       "default": true,
@@ -10230,7 +10230,7 @@
       "server": {
         "url": "https://{connectorsHost}/discourse/mcp",
         "transport": "http",
-        "catalog_ref": "discourse/futureagi-rest@1.0.2"
+        "catalog_ref": "discourse/futureagi-rest@1.0.3"
       }
     },
     {
@@ -11332,7 +11332,7 @@
       }
     },
     {
-      "catalogRef": "elasticsearch/futureagi-rest@2.0.2",
+      "catalogRef": "elasticsearch/futureagi-rest@2.0.3",
       "app": "elasticsearch",
       "provider": "futureagi-rest",
       "default": true,
@@ -11356,7 +11356,7 @@
       "server": {
         "url": "https://{connectorsHost}/elasticsearch/mcp",
         "transport": "http",
-        "catalog_ref": "elasticsearch/futureagi-rest@2.0.2"
+        "catalog_ref": "elasticsearch/futureagi-rest@2.0.3"
       }
     },
     {
@@ -12676,7 +12676,7 @@
       }
     },
     {
-      "catalogRef": "finix/futureagi-rest@2.0.1",
+      "catalogRef": "finix/futureagi-rest@2.0.2",
       "app": "finix",
       "provider": "futureagi-rest",
       "default": true,
@@ -12700,7 +12700,7 @@
       "server": {
         "url": "https://{connectorsHost}/finix/mcp",
         "transport": "http",
-        "catalog_ref": "finix/futureagi-rest@2.0.1"
+        "catalog_ref": "finix/futureagi-rest@2.0.2"
       }
     },
     {
@@ -13230,7 +13230,7 @@
       }
     },
     {
-      "catalogRef": "forgejo/futureagi-rest@1.0.1",
+      "catalogRef": "forgejo/futureagi-rest@1.0.2",
       "app": "forgejo",
       "provider": "futureagi-rest",
       "default": true,
@@ -13254,7 +13254,7 @@
       "server": {
         "url": "https://{connectorsHost}/forgejo/mcp",
         "transport": "http",
-        "catalog_ref": "forgejo/futureagi-rest@1.0.1"
+        "catalog_ref": "forgejo/futureagi-rest@1.0.2"
       }
     },
     {
@@ -14324,7 +14324,7 @@
       }
     },
     {
-      "catalogRef": "ghost-cms/futureagi-rest@2.0.1",
+      "catalogRef": "ghost-cms/futureagi-rest@2.0.2",
       "app": "ghost-cms",
       "provider": "futureagi-rest",
       "default": true,
@@ -14348,7 +14348,7 @@
       "server": {
         "url": "https://{connectorsHost}/ghost-cms/mcp",
         "transport": "http",
-        "catalog_ref": "ghost-cms/futureagi-rest@2.0.1"
+        "catalog_ref": "ghost-cms/futureagi-rest@2.0.2"
       }
     },
     {
@@ -14396,7 +14396,7 @@
       }
     },
     {
-      "catalogRef": "gitea/futureagi-rest@1.0.1",
+      "catalogRef": "gitea/futureagi-rest@1.0.2",
       "app": "gitea",
       "provider": "futureagi-rest",
       "default": true,
@@ -14420,7 +14420,7 @@
       "server": {
         "url": "https://{connectorsHost}/gitea/mcp",
         "transport": "http",
-        "catalog_ref": "gitea/futureagi-rest@1.0.1"
+        "catalog_ref": "gitea/futureagi-rest@1.0.2"
       }
     },
     {
@@ -14686,7 +14686,7 @@
       }
     },
     {
-      "catalogRef": "gmail/futureagi-rest@1.1.1",
+      "catalogRef": "gmail/futureagi-rest@2.0.0",
       "app": "gmail",
       "provider": "futureagi-rest",
       "default": true,
@@ -14705,7 +14705,7 @@
       "server": {
         "url": "https://{connectorsHost}/gmail/mcp",
         "transport": "http",
-        "catalog_ref": "gmail/futureagi-rest@1.1.1"
+        "catalog_ref": "gmail/futureagi-rest@2.0.0"
       }
     },
     {
@@ -15810,7 +15810,7 @@
       }
     },
     {
-      "catalogRef": "harbor-registry/futureagi-rest@2.0.1",
+      "catalogRef": "harbor-registry/futureagi-rest@2.0.2",
       "app": "harbor-registry",
       "provider": "futureagi-rest",
       "default": true,
@@ -15834,7 +15834,7 @@
       "server": {
         "url": "https://{connectorsHost}/harbor-registry/mcp",
         "transport": "http",
-        "catalog_ref": "harbor-registry/futureagi-rest@2.0.1"
+        "catalog_ref": "harbor-registry/futureagi-rest@2.0.2"
       }
     },
     {
@@ -18076,7 +18076,7 @@
       }
     },
     {
-      "catalogRef": "jenkins/futureagi-rest@1.0.2",
+      "catalogRef": "jenkins/futureagi-rest@1.0.3",
       "app": "jenkins",
       "provider": "futureagi-rest",
       "default": true,
@@ -18100,7 +18100,7 @@
       "server": {
         "url": "https://{connectorsHost}/jenkins/mcp",
         "transport": "http",
-        "catalog_ref": "jenkins/futureagi-rest@1.0.2"
+        "catalog_ref": "jenkins/futureagi-rest@1.0.3"
       }
     },
     {
@@ -18184,7 +18184,7 @@
       }
     },
     {
-      "catalogRef": "jira/futureagi-rest@2.0.1",
+      "catalogRef": "jira/futureagi-rest@2.1.0",
       "app": "jira",
       "provider": "futureagi-rest",
       "default": true,
@@ -18214,7 +18214,7 @@
       "server": {
         "url": "https://{connectorsHost}/jira/mcp",
         "transport": "http",
-        "catalog_ref": "jira/futureagi-rest@2.0.1"
+        "catalog_ref": "jira/futureagi-rest@2.1.0"
       }
     },
     {
@@ -20956,7 +20956,7 @@
       }
     },
     {
-      "catalogRef": "marqeta/futureagi-rest@2.0.1",
+      "catalogRef": "marqeta/futureagi-rest@2.0.2",
       "app": "marqeta",
       "provider": "futureagi-rest",
       "default": true,
@@ -20980,7 +20980,7 @@
       "server": {
         "url": "https://{connectorsHost}/marqeta/mcp",
         "transport": "http",
-        "catalog_ref": "marqeta/futureagi-rest@2.0.1"
+        "catalog_ref": "marqeta/futureagi-rest@2.0.2"
       }
     },
     {
@@ -21570,7 +21570,7 @@
       }
     },
     {
-      "catalogRef": "metabase/futureagi-rest@2.0.1",
+      "catalogRef": "metabase/futureagi-rest@2.0.2",
       "app": "metabase",
       "provider": "futureagi-rest",
       "default": true,
@@ -21594,7 +21594,7 @@
       "server": {
         "url": "https://{connectorsHost}/metabase/mcp",
         "transport": "http",
-        "catalog_ref": "metabase/futureagi-rest@2.0.1"
+        "catalog_ref": "metabase/futureagi-rest@2.0.2"
       }
     },
     {
@@ -22467,7 +22467,7 @@
       }
     },
     {
-      "catalogRef": "moodle-lms/futureagi-rest@2.0.1",
+      "catalogRef": "moodle-lms/futureagi-rest@2.0.2",
       "app": "moodle-lms",
       "provider": "futureagi-rest",
       "default": true,
@@ -22491,7 +22491,7 @@
       "server": {
         "url": "https://{connectorsHost}/moodle-lms/mcp",
         "transport": "http",
-        "catalog_ref": "moodle-lms/futureagi-rest@2.0.1"
+        "catalog_ref": "moodle-lms/futureagi-rest@2.0.2"
       }
     },
     {
@@ -24485,7 +24485,7 @@
       }
     },
     {
-      "catalogRef": "openweather/futureagi-rest@1.0.1",
+      "catalogRef": "openweather/futureagi-rest@1.0.2",
       "app": "openweather",
       "provider": "futureagi-rest",
       "default": true,
@@ -24503,11 +24503,11 @@
       "server": {
         "url": "https://{connectorsHost}/openweather/mcp",
         "transport": "http",
-        "catalog_ref": "openweather/futureagi-rest@1.0.1"
+        "catalog_ref": "openweather/futureagi-rest@1.0.2"
       }
     },
     {
-      "catalogRef": "openweather/managed@1.0.1",
+      "catalogRef": "openweather/managed@1.0.2",
       "app": "openweather",
       "provider": "managed",
       "default": false,
@@ -24517,7 +24517,7 @@
       "server": {
         "url": "https://{connectorsHost}/openweather/mcp",
         "transport": "http",
-        "catalog_ref": "openweather/managed@1.0.1"
+        "catalog_ref": "openweather/managed@1.0.2"
       }
     },
     {
@@ -24807,7 +24807,7 @@
       }
     },
     {
-      "catalogRef": "orthanc-dicom/futureagi-rest@2.0.1",
+      "catalogRef": "orthanc-dicom/futureagi-rest@2.0.2",
       "app": "orthanc-dicom",
       "provider": "futureagi-rest",
       "default": true,
@@ -24831,7 +24831,7 @@
       "server": {
         "url": "https://{connectorsHost}/orthanc-dicom/mcp",
         "transport": "http",
-        "catalog_ref": "orthanc-dicom/futureagi-rest@2.0.1"
+        "catalog_ref": "orthanc-dicom/futureagi-rest@2.0.2"
       }
     },
     {
@@ -27543,7 +27543,7 @@
       }
     },
     {
-      "catalogRef": "prometheus-api/futureagi-rest@2.0.1",
+      "catalogRef": "prometheus-api/futureagi-rest@2.0.2",
       "app": "prometheus-api",
       "provider": "futureagi-rest",
       "default": true,
@@ -27567,7 +27567,7 @@
       "server": {
         "url": "https://{connectorsHost}/prometheus-api/mcp",
         "transport": "http",
-        "catalog_ref": "prometheus-api/futureagi-rest@2.0.1"
+        "catalog_ref": "prometheus-api/futureagi-rest@2.0.2"
       }
     },
     {
@@ -30671,7 +30671,7 @@
       }
     },
     {
-      "catalogRef": "sec-edgar/futureagi-rest@1.0.1",
+      "catalogRef": "sec-edgar/futureagi-rest@1.0.2",
       "app": "sec-edgar",
       "provider": "futureagi-rest",
       "default": true,
@@ -30689,11 +30689,11 @@
       "server": {
         "url": "https://{connectorsHost}/sec-edgar/mcp",
         "transport": "http",
-        "catalog_ref": "sec-edgar/futureagi-rest@1.0.1"
+        "catalog_ref": "sec-edgar/futureagi-rest@1.0.2"
       }
     },
     {
-      "catalogRef": "sec-edgar/managed@1.0.1",
+      "catalogRef": "sec-edgar/managed@1.0.2",
       "app": "sec-edgar",
       "provider": "managed",
       "default": false,
@@ -30703,7 +30703,7 @@
       "server": {
         "url": "https://{connectorsHost}/sec-edgar/mcp",
         "transport": "http",
-        "catalog_ref": "sec-edgar/managed@1.0.1"
+        "catalog_ref": "sec-edgar/managed@1.0.2"
       }
     },
     {
@@ -36171,7 +36171,7 @@
       }
     },
     {
-      "catalogRef": "twilio/futureagi-rest@1.0.1",
+      "catalogRef": "twilio/futureagi-rest@1.1.0",
       "app": "twilio",
       "provider": "futureagi-rest",
       "default": true,
@@ -36189,7 +36189,7 @@
       "server": {
         "url": "https://{connectorsHost}/twilio/mcp",
         "transport": "http",
-        "catalog_ref": "twilio/futureagi-rest@1.0.1"
+        "catalog_ref": "twilio/futureagi-rest@1.1.0"
       }
     },
     {
@@ -37921,7 +37921,7 @@
       }
     },
     {
-      "catalogRef": "woocommerce/futureagi-rest@2.0.1",
+      "catalogRef": "woocommerce/futureagi-rest@2.0.2",
       "app": "woocommerce",
       "provider": "futureagi-rest",
       "default": true,
@@ -37945,7 +37945,7 @@
       "server": {
         "url": "https://{connectorsHost}/woocommerce/mcp",
         "transport": "http",
-        "catalog_ref": "woocommerce/futureagi-rest@2.0.1"
+        "catalog_ref": "woocommerce/futureagi-rest@2.0.2"
       }
     },
     {
@@ -38167,7 +38167,7 @@
       }
     },
     {
-      "catalogRef": "worldpay/futureagi-rest@1.0.1",
+      "catalogRef": "worldpay/futureagi-rest@1.0.2",
       "app": "worldpay",
       "provider": "futureagi-rest",
       "default": true,
@@ -38185,7 +38185,7 @@
       "server": {
         "url": "https://{connectorsHost}/worldpay/mcp",
         "transport": "http",
-        "catalog_ref": "worldpay/futureagi-rest@1.0.1"
+        "catalog_ref": "worldpay/futureagi-rest@1.0.2"
       }
     },
     {

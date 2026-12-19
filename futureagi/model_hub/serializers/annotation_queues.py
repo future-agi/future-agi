@@ -15,6 +15,7 @@ from model_hub.models.annotation_queues import (
     AnnotationQueueAnnotator,
     AnnotationQueueLabel,
     AutomationRule,
+    AutomationRuleReceipt,
     ItemAnnotation,
     QueueItem,
     QueueItemReviewComment,
@@ -31,6 +32,11 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.serializers.scores import ScoreSerializer
+from model_hub.utils.annotation_queue_experiment_results import (
+    augment_experiment_result_preview,
+    resolve_source_content,
+    resolve_source_preview,
+)
 from model_hub.utils.annotation_queue_helpers import (
     FIELD_MAPPING,
     SOURCE_RECORDING_LIST_WALL_MS,
@@ -39,11 +45,12 @@ from model_hub.utils.annotation_queue_helpers import (
     _coerce_range_value,
     duration_from_seconds,
     get_fk_field_name,
-    resolve_source_content,
+    render_source_cache,
     resolve_source_object,
-    resolve_source_preview,
+    source_preview_unavailable,
 )
 from tfc.utils.serializer_fields import JsonValueField
+from tracer.serializers.eval_task_webhook import WebhookURLField
 from tracer.serializers.filters import StrictInputSerializer, skill_filter_list_field
 
 _TRACER_RECORDING_GATED_SOURCE_TYPES = frozenset(
@@ -143,6 +150,7 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             "name",
             "description",
             "instructions",
+            "mode",
             "status",
             "assignment_strategy",
             "annotations_required",
@@ -179,6 +187,18 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             "agent_definition",
             "is_default",
         ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        mode = getattr(self.instance, "mode", None) or (
+            self.initial_data.get("mode")
+            if isinstance(getattr(self, "initial_data", None), dict)
+            else None
+        )
+        if mode == "pairwise":
+            self.fields["label_ids"] = serializers.ListField(
+                child=serializers.UUIDField(), write_only=True, required=False
+            )
 
     def validate_name(self, value):
         organization = None
@@ -506,10 +526,10 @@ class QueueItemListSerializer(serializers.ListSerializer):
 
     def to_representation(self, data):
         items = list(data)
-        # Only items WITHOUT a captured preview need the CH read. Once a page is
-        # fully captured this collapses to zero reads, which is the whole point of
-        # QueueItem.source_preview (TH-7211) — building the cache unconditionally
-        # would keep paying the ``spans FINAL`` merge the capture exists to avoid.
+        # Items of other source types need the CH read only without a captured
+        # preview, so a fully captured page of them costs no ``spans FINAL``
+        # merge. When one item of the batch is not readable yet, each needed
+        # item is read on its own (render_source_cache).
         # The span and trace items of the page are read whether captured or not:
         # a preview quotes their content, so it is served as the content is, by
         # one gate primed for the page (the evidence of each trace read once,
@@ -523,8 +543,13 @@ class QueueItemListSerializer(serializers.ListSerializer):
             if not item.source_preview
             or item.source_type in _TRACER_RECORDING_GATED_SOURCE_TYPES
         ]
-        ch_cache = CollectorSourceCache.for_items(needed)
+        # An item whose source content is not readable yet (items of an
+        # items_v1 span not visible on this replica) is left out of the cache
+        # and shown as such; the rest of the page renders, never a 503 for the
+        # whole list.
+        ch_cache, unreadable = render_source_cache(needed)
         self.context["ch_source_cache"] = ch_cache
+        self.context["ch_source_unreadable"] = unreadable
         gate = SourceRecordingGate(
             unavailable="withhold", wall_ms=SOURCE_RECORDING_LIST_WALL_MS
         )
@@ -575,12 +600,14 @@ class QueueItemSerializer(serializers.ModelSerializer):
             "reviewed_by_name",
             "reviewed_at",
             "review_notes",
+            "source_a",
+            "source_b",
             "source_preview",
             "comment_count",
             "open_feedback_count",
             "created_at",
         ]
-        read_only_fields = ["queue"]
+        read_only_fields = ["queue", "source_a", "source_b"]
         list_serializer_class = QueueItemListSerializer
 
     @swagger_serializer_method(
@@ -604,12 +631,33 @@ class QueueItemSerializer(serializers.ModelSerializer):
     # etc.), so there is no one object shape to declare.
     @swagger_serializer_method(serializer_or_field=JsonValueField())
     def get_source_preview(self, obj):
+        if obj.source_type == "pairwise":
+            return resolve_source_preview(obj)
         # Captured at add time for CH-backed sources, so rendering a page costs no
         # ``spans FINAL`` merge (TH-7211). NULL means "not captured" — a row added
         # before this existed, or a Postgres-backed source that was always cheap —
         # and falls back to the live read, same shape either way.
         ch_cache = self.context.get("ch_source_cache")
-        preview = obj.source_preview or resolve_source_preview(obj, ch_cache=ch_cache)
+        unreadable = self.context.get("ch_source_unreadable") or {}
+        needs_read = (
+            not obj.source_preview or obj.source_type in _RECORDING_GATED_SOURCE_TYPES
+        )
+        if ch_cache is None and needs_read:
+            # A single item (no list context) reads its source once, as a page
+            # does, so content not readable yet is shown as such instead of
+            # failing a request whose write is already done.
+            ch_cache, unreadable = render_source_cache([obj])
+        if not obj.source_preview:
+            # Not readable yet (render_source_cache): shown as such, with no
+            # content and no URL, before any live read.
+            error = unreadable.get(str(obj.pk))
+            if error is not None:
+                return source_preview_unavailable(obj, error)
+        preview = (
+            augment_experiment_result_preview(obj, obj.source_preview)
+            if obj.source_preview
+            else resolve_source_preview(obj, ch_cache=ch_cache)
+        )
         if obj.source_type not in _RECORDING_GATED_SOURCE_TYPES:
             return preview
         # A span or trace preview quotes the start of the content, and a call
@@ -761,6 +809,110 @@ SUPPORTED_SELECTION_SOURCE_TYPES = {
     "trace_session",
     "call_execution",
 }  # Phases 2 + 4 + 6 + 8
+
+
+class PairwiseSourceSerializer(StrictInputSerializer):
+    source_type = serializers.ChoiceField(choices=list(SOURCE_TYPE_FK_MAP))
+    source_id = serializers.CharField(max_length=255)
+    project_id = serializers.UUIDField(required=False)
+
+
+class QueuePairSerializer(StrictInputSerializer):
+    source_a = PairwiseSourceSerializer()
+    source_b = PairwiseSourceSerializer()
+
+
+class AddPairsSerializer(StrictInputSerializer):
+    pairs = serializers.ListField(
+        child=QueuePairSerializer(), allow_empty=False, max_length=100
+    )
+
+
+class PairwiseResultsQuerySerializer(StrictInputSerializer):
+    page = serializers.IntegerField(
+        required=False, default=1, min_value=1, max_value=2147483647
+    )
+    limit = serializers.IntegerField(
+        required=False, default=50, min_value=1, max_value=100
+    )
+
+
+class SubmitPairwiseSerializer(StrictInputSerializer):
+    choice = serializers.ChoiceField(choices=["A", "B", "tie"])
+    comment = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=10000
+    )
+
+
+class QueuePairItemSummarySerializer(serializers.Serializer):
+    id = serializers.CharField()
+    source_a = PairwiseSourceSerializer()
+    source_b = PairwiseSourceSerializer()
+
+
+class QueueAddPairsResultSerializer(serializers.Serializer):
+    added = serializers.IntegerField()
+    duplicates = serializers.IntegerField()
+    queue_status = serializers.CharField()
+    items = QueuePairItemSummarySerializer(many=True)
+
+
+class QueueAddPairsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueAddPairsResultSerializer()
+
+
+class QueueSubmitPairwiseResultSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    choice = serializers.ChoiceField(choices=["A", "B", "tie"])
+    comment = serializers.CharField(allow_blank=True)
+    review_count = serializers.IntegerField()
+    status = serializers.CharField()
+
+
+class QueueSubmitPairwiseResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueSubmitPairwiseResultSerializer()
+
+
+class PairwiseTalliesSerializer(serializers.Serializer):
+    A = serializers.IntegerField()
+    B = serializers.IntegerField()
+    tie = serializers.IntegerField()
+
+
+class PairwiseWinRatesSerializer(serializers.Serializer):
+    A = serializers.FloatField()
+    B = serializers.FloatField()
+    tie = serializers.FloatField()
+
+
+class QueuePairwiseResultEntrySerializer(serializers.Serializer):
+    id = serializers.CharField()
+    source_a = PairwiseSourceSerializer()
+    source_b = PairwiseSourceSerializer()
+    status = serializers.CharField()
+    tallies = PairwiseTalliesSerializer()
+    total_votes = serializers.IntegerField()
+
+
+class QueuePairwiseOverallSerializer(serializers.Serializer):
+    total_votes = serializers.IntegerField()
+    tallies = PairwiseTalliesSerializer()
+    win_rates = PairwiseWinRatesSerializer()
+
+
+class QueuePairwiseResultsDataSerializer(serializers.Serializer):
+    pairs = QueuePairwiseResultEntrySerializer(many=True)
+    count = serializers.IntegerField()
+    page = serializers.IntegerField()
+    limit = serializers.IntegerField()
+    overall = QueuePairwiseOverallSerializer()
+
+
+class QueuePairwiseResultsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueuePairwiseResultsDataSerializer()
 
 
 class SelectionSerializer(StrictInputSerializer):
@@ -2174,6 +2326,23 @@ class AnnotateDetailSerializer(serializers.Serializer):
 
 
 class AutomationRuleSerializer(serializers.ModelSerializer):
+    sampling_rate = serializers.FloatField(min_value=0, max_value=100, required=False)
+    dataset = serializers.UUIDField(
+        source="dataset_id", required=False, allow_null=True
+    )
+    column_span_mapping = serializers.JSONField(required=False)
+    webhook_url = WebhookURLField(required=False, allow_blank=True, max_length=2048)
+    # Write-only: the stored value is encrypted at rest and never returned.
+    webhook_secret = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        write_only=True,
+        trim_whitespace=False,
+        max_length=256,
+    )
+    has_webhook_secret = serializers.SerializerMethodField()
+    action_config = serializers.JSONField(required=False)
+
     created_by_name = serializers.CharField(
         source="created_by.name", read_only=True, default=None
     )
@@ -2194,6 +2363,16 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
             "created_by_name",
             "last_triggered_at",
             "trigger_count",
+            "routed_count",
+            "destination",
+            "dataset",
+            "project",
+            "sampling_rate",
+            "column_span_mapping",
+            "webhook_url",
+            "webhook_secret",
+            "has_webhook_secret",
+            "action_config",
             "created_at",
         ]
         read_only_fields = [
@@ -2201,8 +2380,148 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
             "created_by",
             "queue",
             "trigger_count",
+            "routed_count",
             "last_triggered_at",
+            "project",
         ]
+
+    def update(self, instance, validated_data):
+        destination = validated_data.get("destination", instance.destination)
+        if destination != instance.destination:
+            AutomationRuleReceipt.objects.filter(rule=instance).delete()
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save(update_fields=[*validated_data.keys(), "updated_at"])
+        instance.refresh_from_db(
+            fields=["trigger_count", "routed_count", "last_triggered_at"]
+        )
+        return instance
+
+    def get_has_webhook_secret(self, obj) -> bool:
+        return bool(getattr(obj, "webhook_secret", ""))
+
+    def validate_sampling_rate(self, value):
+        import math
+
+        if not math.isfinite(value):
+            raise serializers.ValidationError(
+                "Sampling rate must be between 0 and 100."
+            )
+        return value
+
+    def _validate_action(self, attrs, destination, source_type):
+        """Normalize webhook/add_tags options; reject them on other actions."""
+        from model_hub.services import automation_actions as actions
+
+        instance = self.instance
+        same = instance is not None and instance.destination == destination
+        if (
+            destination != "dataset"
+            and instance is not None
+            and (instance.dataset_id or instance.column_span_mapping)
+        ):
+            attrs["dataset_id"] = None
+            attrs["column_span_mapping"] = []
+        if destination != "webhook":
+            if attrs.get("webhook_url") or attrs.get("webhook_secret"):
+                raise serializers.ValidationError(
+                    {"webhook_url": "Webhook settings require a webhook action."}
+                )
+            if instance is not None and (
+                instance.webhook_url or instance.webhook_secret
+            ):
+                attrs["webhook_url"] = ""
+                attrs["webhook_secret"] = ""
+        if destination not in ("webhook", "add_tags"):
+            if attrs.get("action_config"):
+                raise serializers.ValidationError(
+                    {
+                        "action_config": "Action options require a webhook or add-tags action."
+                    }
+                )
+            if instance is not None and instance.action_config:
+                attrs["action_config"] = {}
+            return
+        if source_type not in ("trace", "observation_span") or (
+            destination == "add_tags" and source_type != "trace"
+        ):
+            raise serializers.ValidationError(
+                {
+                    "source_type": "Tags can only be added to traces; webhooks need traces or spans."
+                }
+            )
+        if "action_config" in attrs:
+            config = attrs["action_config"]
+        else:
+            config = instance.action_config if (same and instance is not None) else {}
+        if not isinstance(config, dict):
+            raise serializers.ValidationError({"action_config": "Must be an object."})
+        if destination == "add_tags":
+            if set(config) - {"tags"}:
+                raise serializers.ValidationError(
+                    {"action_config": "Only tags are supported."}
+                )
+            raw = config.get("tags")
+            if not isinstance(raw, list) or not raw or len(raw) > actions.MAX_TAGS:
+                raise serializers.ValidationError(
+                    {"action_config": f"Add between 1 and {actions.MAX_TAGS} tags."}
+                )
+            tags = []
+            for tag in raw:
+                name = tag.strip() if isinstance(tag, str) else ""
+                if not name or len(name) > actions.MAX_TAG_LENGTH:
+                    raise serializers.ValidationError(
+                        {
+                            "action_config": f"Tags must be 1-{actions.MAX_TAG_LENGTH} characters."
+                        }
+                    )
+                if name not in tags:
+                    tags.append(name)
+            attrs["action_config"] = {"tags": tags}
+            return
+        if set(config) - {"include_io", "rate_limit_per_hour"}:
+            raise serializers.ValidationError(
+                {
+                    "action_config": "Only include_io and rate_limit_per_hour are supported."
+                }
+            )
+        include_io = config.get("include_io", False)
+        limit = config.get("rate_limit_per_hour", actions.DEFAULT_RATE_LIMIT_PER_HOUR)
+        if not isinstance(include_io, bool):
+            raise serializers.ValidationError(
+                {"action_config": "include_io must be a boolean."}
+            )
+        if type(limit) is not int or not 1 <= limit <= actions.MAX_RATE_LIMIT_PER_HOUR:
+            raise serializers.ValidationError(
+                {
+                    "action_config": f"rate_limit_per_hour must be 1-{actions.MAX_RATE_LIMIT_PER_HOUR}."
+                }
+            )
+        attrs["action_config"] = {
+            "include_io": include_io,
+            "rate_limit_per_hour": limit,
+        }
+        url = attrs.get(
+            "webhook_url",
+            instance.webhook_url if (same and instance is not None) else "",
+        )
+        if not url:
+            raise serializers.ValidationError(
+                {"webhook_url": "A public https URL is required."}
+            )
+        secret = attrs.pop("webhook_secret", "")
+        if secret:
+            if len(secret) < 16:
+                raise serializers.ValidationError(
+                    {
+                        "webhook_secret": "Use a signing secret of at least 16 characters."
+                    }
+                )
+            attrs["webhook_secret"] = actions.encrypt_secret(secret)
+        elif not (same and instance is not None and instance.webhook_secret):
+            raise serializers.ValidationError(
+                {"webhook_secret": "A signing secret is required."}
+            )
 
     def validate_conditions(self, value):
         if value in (None, ""):
@@ -2308,6 +2627,102 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
         conditions = attrs.get("conditions")
         if not conditions and self.instance is not None:
             conditions = self.instance.conditions or {}
+        conditions = conditions or {}
+
+        request = self.context.get("request")
+        queue = attrs.get("queue", getattr(self.instance, "queue", None))
+        project = self.context.get("project") or getattr(self.instance, "project", None)
+        if project:
+            scope = conditions.get("scope") or {}
+            if scope.get("project_id") and str(scope["project_id"]) != str(project.pk):
+                raise serializers.ValidationError(
+                    {"conditions": "Source must match the rule's project."}
+                )
+            conditions = {
+                **conditions,
+                "scope": {**scope, "project_id": str(project.pk)},
+            }
+            attrs["conditions"] = conditions
+            attrs["project"] = project
+            if self.instance is None:
+                attrs.setdefault("trigger_frequency", "hourly")
+
+        destination = attrs.get(
+            "destination", getattr(self.instance, "destination", "queue")
+        )
+        self._validate_action(attrs, destination, source_type)
+
+        if destination in ("webhook", "add_tags"):
+            from django.core.exceptions import ValidationError as DjangoValidationError
+
+            from model_hub.services.automation_destinations import resolve_project_scope
+
+            if attrs.get("dataset_id") or attrs.get("column_span_mapping"):
+                raise serializers.ValidationError(
+                    {"destination": "Dataset mapping requires a dataset destination."}
+                )
+            req_user = getattr(request, "user", None)
+            organization = getattr(request, "organization", None) or getattr(
+                req_user, "organization", None
+            )
+            candidate = AutomationRule(
+                queue=queue,
+                project=project or getattr(self.instance, "project", None),
+                organization=organization,
+                source_type=source_type,
+                conditions=conditions,
+                destination=destination,
+            )
+            try:
+                source_project, _ = resolve_project_scope(candidate, req_user)
+            except (ValueError, TypeError, DjangoValidationError):
+                raise serializers.ValidationError(  # noqa: B904
+                    {"destination": "Choose an accessible project in this workspace."}
+                )
+            attrs["project"] = source_project
+            return attrs
+
+        if destination == "dataset":
+            from django.core.exceptions import ValidationError as DjangoValidationError
+
+            from model_hub.services.automation_destinations import (
+                resolve_destination_scope,
+            )
+
+            req_user = getattr(request, "user", None)
+            organization = getattr(request, "organization", None) or getattr(
+                req_user, "organization", None
+            )
+            candidate = AutomationRule(
+                queue=queue,
+                project=project or getattr(self.instance, "project", None),
+                organization=organization,
+                source_type=source_type,
+                conditions=conditions,
+                destination=destination,
+                dataset_id=attrs.get(
+                    "dataset_id", getattr(self.instance, "dataset_id", None)
+                ),
+                column_span_mapping=attrs.get(
+                    "column_span_mapping",
+                    getattr(self.instance, "column_span_mapping", []),
+                ),
+            )
+            try:
+                source_project, _, _ = resolve_destination_scope(candidate, req_user)
+            except (ValueError, TypeError, DjangoValidationError):
+                raise serializers.ValidationError(  # noqa: B904
+                    {
+                        "destination": "Choose an accessible project and dataset in this workspace and map its columns to span input/output."
+                    }
+                )
+            attrs["project"] = source_project
+            return attrs
+
+        if attrs.get("dataset_id") or attrs.get("column_span_mapping"):
+            raise serializers.ValidationError(
+                {"destination": "Dataset mapping requires a dataset destination."}
+            )
 
         rules = (conditions or {}).get("rules") or []
         if rules and source_type in FIELD_MAPPING:

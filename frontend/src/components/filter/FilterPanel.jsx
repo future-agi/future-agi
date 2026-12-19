@@ -14,7 +14,14 @@
  *   />
  *
  * Filters apply as they change; there is no Apply button. Ask AI is off unless
- * `showAi` is set, because the screen needs a backend that understands it.
+ * `showAi` is set, because the screen needs a backend that understands it. A
+ * screen whose answer comes from its own fields alone also passes
+ * `aiGrounding="schema"` (see TraceFilterPanel), which sends the field list
+ * and no project.
+ *
+ * `categoryLabels` and `categoryIcons` (optional, `{ [category]: … }`) name
+ * the picker's category sidebar and give each entry its icon; a field's
+ * category is its `category`.
  *
  * `customField` (optional) lets the user name a field by typing it into the
  * property search, as Tracing's "Use exact attribute" does, for keys no list
@@ -40,6 +47,7 @@ const FilterPanel = ({
   showAi = false,
   showQueryTab = true,
   categoryLabels,
+  categoryIcons,
   source = SHARED_FILTER_SOURCE,
   panelWidth,
   customField,
@@ -47,8 +55,8 @@ const FilterPanel = ({
 }) => {
   const properties = useMemo(() => fieldsToProperties(fields), [fields]);
   const categories = useMemo(
-    () => fieldsToCategories(fields, categoryLabels),
-    [fields, categoryLabels],
+    () => fieldsToCategories(fields, categoryLabels, categoryIcons),
+    [fields, categoryLabels, categoryIcons],
   );
   const customProperty = useMemo(() => {
     if (typeof customField?.fromSearch !== "function") return undefined;
@@ -117,6 +125,7 @@ FilterPanel.propTypes = {
   showAi: PropTypes.bool,
   showQueryTab: PropTypes.bool,
   categoryLabels: PropTypes.object,
+  categoryIcons: PropTypes.objectOf(PropTypes.string),
   source: PropTypes.string,
   panelWidth: PropTypes.number,
   customField: PropTypes.shape({

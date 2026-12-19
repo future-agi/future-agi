@@ -75,6 +75,7 @@ import {
   SKIP_FEATURE_PREFIXES,
   addonUnavailableReason,
   isAddonPurchaseEnabled,
+  isWarmPoolAddonKey,
 } from "./constants";
 import {
   annualPlanSavings,
@@ -111,6 +112,16 @@ function storageBillingNote(storage) {
 
 const V2_PLAN_KEYS = ["developer", "team", "business", "enterprise"];
 const V2_ADDON_KEYS = ["security_pack", "sandbox_burst"];
+
+function isV2AddonKey(key, pricingV2) {
+  if (!key) return false;
+  if (V2_ADDON_KEYS.includes(key) || isWarmPoolAddonKey(key)) return true;
+  const catalogAddons = pricingV2?.addons;
+  if (Array.isArray(catalogAddons)) {
+    return catalogAddons.some((addon) => addon?.key === key);
+  }
+  return false;
+}
 
 function joinWithAnd(items) {
   if (items.length <= 1) return items.join("");
@@ -186,7 +197,7 @@ function TierCard({ tier, isCurrent, onUpgrade, signupCreditEligible = true }) {
           fullWidth
           onClick={() => onUpgrade(tier.key)}
         >
-          {isFree ? "Switch to Free" : "Upgrade to PAYG"}
+          {isFree ? "Switch to Developer" : "Upgrade to PAYG"}
         </Button>
       )}
       {isCurrent && (
@@ -736,7 +747,8 @@ export function resolveMatrixPlans(plansData) {
     return keys.map((key) => {
       const cfg = plansData[key] || {};
       const name = cfg.display_name || V2_MATRIX_PLAN_LABELS[key] || key;
-      const monthly = cfg.platform_fee_monthly ?? cfg.monthly_usd;
+      // The catalog price first, as the plan card reads it.
+      const monthly = cfg.monthly_usd ?? cfg.platform_fee_monthly;
       const priceHint =
         typeof monthly === "number" && monthly > 0
           ? ` (${fCurrency(monthly)}/mo)`
@@ -1227,8 +1239,15 @@ export default function PricingPage() {
     staleTime: 30_000,
   });
 
-  const closeDialog = () =>
+  const closeDialog = () => {
     setAddonDialog({ open: false, plan: null, action: null });
+    setPreviewState({
+      loading: false,
+      data: null,
+      error: null,
+      unavailable: false,
+    });
+  };
 
   const upgradeMutation = useMutation({
     mutationFn: async ({ plan, billingInterval }) => {
@@ -1346,7 +1365,7 @@ export default function PricingPage() {
   const downgradeMutation = useMutation({
     mutationFn: () => axios.post(endpoints.settings.v2.downgradeToFree, {}),
     onSuccess: () => {
-      enqueueSnackbar("Downgraded to Free plan", { variant: "success" });
+      enqueueSnackbar("Downgraded to Developer plan", { variant: "success" });
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
     },
     onError: (err) =>
@@ -1404,14 +1423,24 @@ export default function PricingPage() {
     setDowngradeOpen(false);
   };
 
-  // Add-ons have a single monthly price, so their preview is always monthly
-  // (the annual switch only changes the plan interval).
+  // Plan-preview only accepts subscription plans, not standalone V2 add-ons;
+  // show the static Stripe summary for V2 add-ons so Confirm stays enabled,
+  // and keep monthly preview for legacy tier add-ons.
   const handleAddAddon = useCallback(
     (plan) => {
       setAddonDialog({ open: true, plan, action: "add" });
+      if (isV2AddonKey(plan, data?.pricing_v2)) {
+        setPreviewState({
+          loading: false,
+          data: null,
+          error: null,
+          unavailable: true,
+        });
+        return;
+      }
       fetchPlanPreview(plan, "monthly");
     },
-    [fetchPlanPreview],
+    [fetchPlanPreview, data?.pricing_v2],
   );
 
   const handleRemoveAddon = useCallback((plan) => {

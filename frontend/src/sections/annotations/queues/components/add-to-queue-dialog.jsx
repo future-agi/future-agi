@@ -60,6 +60,7 @@ AddToQueueDialog.propTypes = {
   removeSimulationCalls: PropTypes.bool,
   requireConfirmation: PropTypes.bool,
   maxItems: PropTypes.number,
+  itemMetadata: PropTypes.object,
 };
 
 export default function AddToQueueDialog({
@@ -76,6 +77,7 @@ export default function AddToQueueDialog({
   removeSimulationCalls = false,
   requireConfirmation = false,
   maxItems,
+  itemMetadata = null,
 }) {
   const open = Boolean(anchorEl);
   const [searchQuery, setSearchQuery] = useState("");
@@ -220,6 +222,7 @@ export default function AddToQueueDialog({
             items: sourceIds.map((id) => ({
               source_type: sourceType,
               source_id: id,
+              ...(itemMetadata ? { metadata: itemMetadata } : {}),
             })),
             ...(projectId ? { project_id: projectId } : {}),
           };
@@ -246,6 +249,7 @@ export default function AddToQueueDialog({
       projectId,
       isVoiceCall,
       removeSimulationCalls,
+      itemMetadata,
       addItems,
       showAddResult,
       onSuccess,
@@ -529,6 +533,7 @@ export default function AddToQueueDialog({
                 items: sourceIds.map((id) => ({
                   source_type: sourceType,
                   source_id: id,
+                  ...(itemMetadata ? { metadata: itemMetadata } : {}),
                 })),
                 ...(projectId ? { project_id: projectId } : {}),
               };

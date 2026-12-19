@@ -15,14 +15,13 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
-from agentic_eval.core.embeddings.embedding_manager import model_manager
 from tracer.models.trace_error_analysis import (
     ClusterSource,
     ErrorClusterTraces,
     FeedIssueStatus,
     TraceErrorGroup,
 )
-from tracer.models.trace_scan import TraceScanIssue, TraceScanResult
+from tracer.models.trace_scan import TraceScanIssue, TraceScanResult, TraceScanStatus
 from tracer.services.clickhouse.clustering_tables import (
     CENTROIDS_TABLE,
     TRACE_INPUTS_TABLE,
@@ -30,6 +29,7 @@ from tracer.services.clickhouse.clustering_tables import (
     ensure_trace_inputs_table,
 )
 from tracer.services.clickhouse.v2 import get_reader
+from tracer.services.clickhouse.v2.trajectory_hydration import unavailable_sides
 from tracer.services.grouping.human_edits import is_grouping_issue
 from tracer.types.scan_types import ClusterableIssue, TraceInputData
 from tracer.utils.semantic_conventions import get_attribute
@@ -158,6 +158,8 @@ def get_unclustered_issues(project_id: str) -> list[ClusterableIssue]:
 
 def embed_texts(texts: list[str]) -> list[list[float]]:
     """Embed a batch of texts using the model serving client."""
+    from agentic_eval.core.embeddings.embedding_manager import model_manager
+
     text_embed = model_manager.text_model
     embeddings = []
     for text in texts:
@@ -712,9 +714,12 @@ def get_trace_input_data(trace_ids: list[str], project_id: str) -> list[TraceInp
     fallback.
     """
     # has_issues from TraceScanResult. Only scanned traces pass the filter below.
+    # A FAILED row (a refused or abandoned scan) carries has_issues=False
+    # without the trace being clean, so only a completed scan counts.
     scan_results = TraceScanResult.objects.filter(
         trace_id__in=trace_ids,
         project_id=project_id,
+        status=TraceScanStatus.COMPLETED,
     ).values_list("trace_id", "has_issues")
     has_issues_map = {str(tid): hi for tid, hi in scan_results}
 
@@ -733,6 +738,8 @@ def get_trace_input_data(trace_ids: list[str], project_id: str) -> list[TraceInp
         )
 
     input_texts: dict[str, str] = {}
+    # Traces whose root input is only a preview: skipped, and logged.
+    skipped_unavailable: list[str] = []
     for span in ch_spans:
         # Root span = no parent_span_id (CHSpan stores it as "" when absent).
         if span.parent_span_id:
@@ -749,11 +756,28 @@ def get_trace_input_data(trace_ids: list[str], project_id: str) -> list[TraceInp
         # ever stored, and success-trace matching silently produced nothing.
         # The aliased attribute stays as a fallback for rows whose column
         # predates the extraction.
-        input_text = span.input or get_attribute(
-            span.attrs_string or {}, "input_value", ""
-        )
+        attr_input = get_attribute(span.attrs_string or {}, "input_value", "")
+        if "input" in unavailable_sides(span):
+            # The column holds a preview, not the root's input: it is never
+            # embedded as the trace's input. The exact attribute still is.
+            if not attr_input:
+                skipped_unavailable.append(trace_id_str)
+                input_texts[trace_id_str] = ""
+                continue
+            input_text = attr_input
+        else:
+            input_text = span.input or attr_input
         if input_text:
             input_texts[trace_id_str] = str(input_text)
+
+    if skipped_unavailable:
+        logger.warning(
+            "trace_input_embedding_skipped_content_unavailable",
+            project_id=str(project_id),
+            trace_ids=skipped_unavailable[:20],
+            trace_count=len(skipped_unavailable),
+            reason="root input full content unavailable",
+        )
 
     # A trace with no root input simply contributes no text (handled below).
 

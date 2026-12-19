@@ -33,7 +33,10 @@ class UsageConfig(AppConfig):
 
         register_mcp_usage_ingest_port_ee()
 
+        from ee.usage.services import rating
         from ee.usage.services.managed_routing import register_managed_routing
+
+        rating.check_unconfirmed_flag()
 
         reason = register_managed_routing()
         state = "on" if reason == "ready" else "off"

@@ -2025,4 +2025,19 @@ describe("UsersGrid deterministic pagination", () => {
     expect(currentParams.success).toHaveBeenCalledOnce();
     expect(props.setIsLoading).toHaveBeenLastCalledWith(false);
   });
+
+  it("ignores passive observe-list-refresh events when polling is off", async () => {
+    renderGrid();
+    await readPage(makeGridParams());
+    expect(getMock).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+          detail: { observeId: "project-1", passive: true, reason: "interval" },
+        }),
+      );
+    });
+    expect(gridState.api.refreshServerSide).not.toHaveBeenCalled();
+  });
 });

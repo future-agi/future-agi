@@ -171,6 +171,11 @@ MUTATION_ALLOWLIST = {
         {_ALTER_DELETE: 1},
         "GRANDFATHERED: derived-metric retention and privacy cleanup",
     ),
+    "futureagi/tracer/services/clickhouse/v2/retention.py": (
+        {_ALTER_DELETE: 1, _DROP_PARTITION: 1},
+        "manual trace retention (manage.py ch_trace_retention --apply): drops or "
+        "deletes trace data past each org's retention window",
+    ),
     "futureagi/tracer/services/derived_metrics/compaction_ranges.py": (
         {_ALTER_DELETE: 1},
         "GRANDFATHERED: derived-metric compaction range cleanup",
@@ -186,6 +191,13 @@ MUTATION_ALLOWLIST = {
     "futureagi/tracer/services/instant_eval_answers.py": (
         {_DELETE_FROM: 1},
         "PostgreSQL: DELETE ... USING on the eval answer table",
+    ),
+    "futureagi/model_hub/migrations/0144_datasets_experiments_v2_triggers.py": (
+        {_DELETE_FROM: 1},
+        "Owner: Datasets/Model Hub (migration review signed off in PR #12971 "
+        "discussion_r4976312478). PostgreSQL: mh_row_activity_purge AFTER DELETE "
+        "trigger purges orphan model_hub_rowactivity rows for hard-deleted "
+        "model_hub_row records",
     ),
     # Not ClickHouse: Snowflake staging/target table replacement in export sink.
     "futureagi/tracer/services/export_destination.py": (
@@ -230,6 +242,12 @@ MUTATION_ALLOWLIST = {
         "PostgreSQL: retires the legacy tracer_observation_span table (:158 "
         "confirmation prompt text, :166 the drop); gated on "
         "CH25_DROP_LEGACY_CDC_CHAIN, a clean reader audit and confirmation",
+    ),
+    "futureagi/accounts/migrations/0047_auth_scope_revision.py": (
+        {_DROP_TABLE: 1},
+        "Owner: Accounts team (migration review signed off in PR 10676). "
+        "PostgreSQL rollback removes accounts_authscoperevision created by "
+        "this migration after uninstalling its triggers and functions",
     ),
     "futureagi/tracer/migrations/0078_ch25_apply_schema.py": (
         {_DROP_TABLE: 4},
