@@ -985,7 +985,9 @@ function ReadyDashboard({
     canWrite &&
     Array.isArray(goalCards) &&
     goalCards.some((card) => card?.action?.id === "simulate_fix");
-  const simulateReady = useSimulateReady(projectId, { enabled: offersSimulate });
+  const simulateReady = useSimulateReady(projectId, {
+    enabled: offersSimulate,
+  });
   // The lead card offers to explain its change only when it shows one: the
   // same lead and the same size of change that the card draws.
   const lead = showHero

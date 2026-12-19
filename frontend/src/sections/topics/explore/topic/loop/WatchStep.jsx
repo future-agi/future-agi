@@ -113,7 +113,9 @@ export default function WatchStep({
   const watching = !filtered && Boolean(alertId) && !alertOff;
 
   const value = Number(threshold);
-  const kind = counts ? COUNT_KIND : watchKind({ basic, now, threshold: value });
+  const kind = counts
+    ? COUNT_KIND
+    : watchKind({ basic, now, threshold: value });
   const condition = watchCondition({
     name: topic.name,
     basic,
@@ -127,11 +129,11 @@ export default function WatchStep({
       : kind === "measure_above"
         ? "The alert sends once it is back above this."
         : "The alert sends if it drops below this.";
-  const nowText = counts
-    ? Number.isFinite(countGoal.now)
-      ? `${formatCount(Math.round(countGoal.now))} a day now.`
-      : null
-    : !basic && Number.isFinite(now)
+  const countNow = counts && Number.isFinite(countGoal.now);
+  const rateNow = !counts && !basic && Number.isFinite(now);
+  const nowText = countNow
+    ? `${formatCount(Math.round(countGoal.now))} a day now.`
+    : rateNow
       ? `${formatPercent(now)} resolved now.`
       : null;
   const watchHelp = nowText ? `${nowText} ${watchNote}` : undefined;
