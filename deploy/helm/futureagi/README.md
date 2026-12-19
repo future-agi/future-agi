@@ -478,14 +478,54 @@ membership models in particular, need the same review first.
 
   The bundled ClickHouse ships the same policy
   ([`files/clickhouse/config.d/storage-policy.xml`](files/clickhouse/config.d/storage-policy.xml)).
-- The configured user needs CREATE on the database and ALTER on its `spans`
-  table: on an existing install the bootstrap job adds the trajectory store's
-  columns to `spans` (`native:040_trajectory_store`, see
-  [UPGRADING.md](UPGRADING.md#the-trajectory-store-schema)). For the
-  observed-attribute index it also needs CREATE DATABASE, CREATE USER and
-  GRANT (or set `bootstrap.propertyCatalog=false` and create them yourself).
-  The bundled ClickHouse has only the `default` user, so `clickhouse.user`
-  stays `default` with it.
+- The configured user (`clickhouse.user`) is the application's ClickHouse
+  user and the bootstrap job's. It keeps read and write access to the
+  database: the application uses it, and with `config.cdcMode=outbox` (the
+  default) the bootstrap job also creates, reads and writes the
+  change-data-capture landing tables with it. The job's native schema step
+  also needs the privileges below. It reads the storage policy, the
+  database's table and column metadata and `spans`, and on an existing
+  install it adds the new tables and the trajectory store's columns to
+  `spans` (`native:040_trajectory_store`, see
+  [UPGRADING.md](UPGRADING.md#the-trajectory-store-schema)).
+
+  ```sql
+  GRANT SELECT ON system.storage_policies TO <user>;
+  GRANT SHOW COLUMNS ON <database>.* TO <user>;
+  GRANT SELECT ON <database>.spans TO <user>;
+  GRANT CREATE TABLE ON <database>.* TO <user>;
+  GRANT ALTER ADD COLUMN ON <database>.spans TO <user>;
+  -- With a password set, the trace, end-user and session dictionaries
+  -- read their source tables as this user:
+  GRANT SELECT ON <database>.traces TO <user>;
+  GRANT SELECT ON <database>.end_users TO <user>;
+  GRANT SELECT ON <database>.trace_sessions TO <user>;
+  ```
+
+  `system.tables`, `system.columns` and `system.settings` need no grant; the
+  `SHOW COLUMNS` grant (which includes `SHOW TABLES`) decides which tables
+  and columns they list.
+
+  With a password set, each dictionary keeps the user and password it was
+  created with. When `clickhouse.user` or the password differs from those (a
+  new user, a changed password, or a password set for the first time), the
+  job re-creates the dictionaries with `CREATE OR REPLACE DICTIONARY`.
+  ClickHouse builds each one under a temporary name, swaps it in and drops
+  the old one, so for that run the user also needs:
+
+  ```sql
+  GRANT CREATE DICTIONARY, DROP DICTIONARY, DROP TABLE, SELECT, INSERT ON <database>.* TO <user>;
+  ```
+
+  A fresh install creates every table, materialized view and dictionary and
+  reads back what it created, so for the first install the user needs full
+  rights on the database, for example `GRANT ALL ON <database>.* TO <user>`,
+  together with `SELECT` on `system.storage_policies`, which a grant on the
+  database does not include. For the observed-attribute index it also needs
+  CREATE DATABASE, CREATE USER and GRANT (or set
+  `bootstrap.propertyCatalog=false` and create them yourself). The bundled
+  ClickHouse has only the `default` user, so `clickhouse.user` stays
+  `default` with it.
 - The bundled stacks run the app and the collector as the `default` user
   defined in the server's XML configuration. An external ClickHouse with a
   narrower SQL user (`clickhouse.user`) must give it read access to the
@@ -1672,7 +1712,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.bundled.containerSecurityContext` | `{}` | Container securityContext merged over the chart's (no privilege escalation, all capabilities dropped). |
 | `clickhouse.mode` | `"external"` | `external` or `bundled`. ClickHouse 25.3 or newer. |
 | `clickhouse.database` | `"default"` | [CH_DATABASE, CH25_DATABASE] database of traces and analytics. |
-| `clickhouse.user` | `"default"` | [CH_USERNAME] needs CREATE on the database and ALTER on its `spans` table (on an existing install the bootstrap adds the trajectory store's columns to it); the bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user. |
+| `clickhouse.user` | `"default"` | [CH_USERNAME] the app's ClickHouse user, also used by the bootstrap job. External: besides read and write access to the database, it needs SELECT on `system.storage_policies` and `spans`, SHOW COLUMNS and CREATE TABLE on the database and ALTER ADD COLUMN on `spans`, and with a password SELECT on `traces`, `end_users` and `trace_sessions`; a fresh install, or a changed user or password, needs more (statements in the ClickHouse section of this README). The bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user. |
 | `clickhouse.password` | `""` | [CH_PASSWORD]. External: may be empty. Bundled: empty generates one. |
 | `clickhouse.existingSecret` | `""` | Existing Secret holding the password. |
 | `clickhouse.existingSecretPasswordKey` | `"password"` | Key of the password in `existingSecret`. |
@@ -1940,6 +1980,9 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `agentccGateway.hostedMcpQualification` | `""` | Optional 64-hex SHA-256 digest of a sealed security qualification record authorizing hosted MCP, managed servers, and connector triggers [AGENTCC_HOSTED_MCP_QUALIFICATION]. Empty keeps those hosted surfaces fail-closed. |
 | `agentccGateway.hostedToolsQualification` | `""` | Optional 64-hex SHA-256 digest of a sealed security qualification record authorizing hosted gateway tools [AGENTCC_HOSTED_TOOLS_QUALIFICATION]. Empty keeps hosted tools fail-closed. |
 | `agentccGateway.deploymentEnvironment` | `""` | Optional typed deployment environment (for example `staging` or `production`) paired with hosted qualification digests [AGENTCC_DEPLOYMENT_ENVIRONMENT]. Empty leaves it unset. |
+| `agentccGateway.mcpFeatures.upstreamOAuth` | `true` | [AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED] Enable upstream OAuth sign-in for catalog connectors. Self-hosted default: `true`; hosted default: `false` until platform OAuth apps are registered and installed. |
+| `agentccGateway.mcpFeatures.clientOAuth` | `true` | [AGENTCC_MCP_CLIENT_OAUTH_ENABLED] Enable MCP OAuth authorization server for MCP clients. Self-hosted default: `true`; hosted default: `false` until hosted OAuth issuer and consent rollout is enabled. |
+| `agentccGateway.mcpFeatures.k2Apps` | `true` | [AGENTCC_MCP_K2_APPS_ENABLED] Enable K2 pilot REST OAuth connectors (Gmail, Google Calendar, Docs, Drive, Sheets, Slides). Self-hosted default: `true`; hosted default: `false` until Google vendor review completes. |
 | `agentccGateway.redis.enabled` | `"auto"` | Keep Connected Accounts, rate limits, budgets and other shared gateway state in the release's Redis [AGENTCC_REDIS_ADDRESS, AGENTCC_REDIS_PASSWORD, AGENTCC_REDIS_DB]. `auto`: on whenever `redis.external.tls` is off (so single-replica and multi-replica deploys alike store Connected Accounts durably in Redis); with `redis.external.tls` (the gateway has no Redis TLS), point AGENTCC_REDIS_ADDRESS in `extraEnv` at a non-TLS Redis or enable `agentccGateway.poolStore.persistence` for single-replica PVC durability. |
 | `agentccGateway.redis.db` | `4` | [AGENTCC_REDIS_DB] Redis database of the gateway, apart from the app's 0-3. |
 | `agentccGateway.gcpCredentials.existingSecret` | `""` | Existing Secret with a GCP service-account JSON for Vertex AI, mounted read-only [GOOGLE_APPLICATION_CREDENTIALS]. |
@@ -2124,10 +2167,16 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `omega.gateway.upstreamCa.existingSecret` | `""` | Existing Secret with the PEM CA that signed EE's and the internal TLS listener's certificates, added to Node's trust store [NODE_EXTRA_CA_CERTS]. Empty: `global.caBundle` when set, else public roots only. Use this or `existingConfigMap`. The API and worker pods check EE's certificate for `omega.hostEvents` against it too, unless `omega.hostEvents.ca` names another. |
 | `omega.gateway.upstreamCa.existingConfigMap` | `""` | Existing ConfigMap with it instead. |
 | `omega.gateway.upstreamCa.key` | `"ca.crt"` | Key of the PEM CA. |
-| `omega.gateway.console.enabled` | `false` | Serve the Omega Console on its own origin from the gateway's second listener [OMEGA_CONSOLE_ORIGIN] (Console plan P6, D1): its own CSP with `frame-ancestors` the UI origin, pre-minted keys only. Needs `host`, and a gateway image that holds the Console build (`staticDir`). |
+| `omega.gateway.console.enabled` | `false` | Serve the Omega Console on its own origin from the gateway's second listener [OMEGA_CONSOLE_ORIGIN] (Console plan P6, D1): its own CSP with `frame-ancestors` the UI origin, pre-minted keys only. Needs `host`, and either a gateway image that holds the Console build (`staticDir`) or an opt-in `bundleImage.repository` (initContainer unpacking an `omega-console-static` bundle into a read-only emptyDir once published). |
 | `omega.gateway.console.host` | `""` | Host of the Console origin, routed by the Omega Ingress or Gateway API route. It must differ from the UI and API hosts, and `ingress.tls` (or the Gateway listener) must cover it. |
-| `omega.gateway.console.staticDir` | `""` | [OMEGA_CONSOLE_STATIC_DIR] Absolute path of the Console build inside the image. Empty: the Console origin serves its API only. |
+| `omega.gateway.console.staticDir` | `""` | [OMEGA_CONSOLE_STATIC_DIR] Absolute path of the Console build inside the gateway container. Defaults to `/srv/omega-console` when `bundleImage.repository` is set; empty with no `bundleImage.repository` serves the Console origin API only. |
 | `omega.gateway.console.trustedTypes` | `"report"` | [OMEGA_CONSOLE_TRUSTED_TYPES] `report` or `enforce`. |
+| `omega.gateway.console.bundleImage.registry` | `"us-central1-docker.pkg.dev"` | Registry of the opt-in Omega Console static bundle image (once published by omega-ee's `publish-ee-registry` workflow). Empty: `image.registry`. |
+| `omega.gateway.console.bundleImage.repository` | `""` | Opt-in repository of the prebuilt Omega Console static bundle image (empty by default so `omega.gateway.console.enabled=true` never pulls an unpublished image or shadows `staticDir`). Once published, set e.g. `futureagiprimary/omega-ee/omega-console-static` (and pin `digest`) to enable an initContainer that copies `sourceDir` into an emptyDir mounted read-only at `staticDir` (default `/srv/omega-console`). |
+| `omega.gateway.console.bundleImage.tag` | `"1.0.0"` | Tag of the Console bundle image when `repository` is set (required with `repository` unless `digest` is set). |
+| `omega.gateway.console.bundleImage.digest` | `""` | Digest of the Console bundle image (`sha256:...`; recommended once published). |
+| `omega.gateway.console.bundleImage.pullPolicy` | `""` | Pull policy of the Console bundle image. Empty: `image.pullPolicy`. |
+| `omega.gateway.console.bundleImage.sourceDir` | `"/srv/omega-console"` | Absolute path of the built Console files inside `bundleImage`. |
 | `omega.gateway.otlp.tracesUrl` | `""` | [OMEGA_GATEWAY_OTLP_TRACES_URL] HTTPS OTLP/HTTP traces endpoint of a Future AGI Observe project for the gateway's request spans. Empty: no spans (the JSON access log on stdout stays). |
 | `omega.gateway.otlp.project` | `"omega-console-ops"` | [OMEGA_GATEWAY_OTLP_PROJECT] Observe project of the spans. |
 | `omega.gateway.otlp.credentials.existingSecret` | `""` | Existing Secret with `{"apiKey": ..., "secretKey": ...}` for that project, mounted read-only [OMEGA_GATEWAY_OTLP_CREDENTIALS_FILE]. |

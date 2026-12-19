@@ -62,11 +62,24 @@ def _build_harness(row_ids, cells_by_row=None, *, fail_on_chunk=None):
     heartbeats: list[tuple] = []
     warnings: list[str] = []
 
+    ordered_dataset_rows = list(row_ids)
+    dataset_stream_calls: list[dict[str, Any]] = []
+
+    class _RowStreamIter(_AsyncIter):
+        def aiterator(self):
+            return self
+
     class _RowQS:
-        def __init__(self, ids):
+        def __init__(self, ids, *, is_stream=False):
             self._ids = ids
+            self._is_stream = is_stream
+
+        def order_by(self, _field):
+            return self
 
         def values_list(self, field, flat=False):
+            if self._is_stream:
+                return _RowStreamIter(self._ids)
             return _AsyncIter([r for r in self._ids if r in existing_rows])
 
     class _RowManager:
@@ -74,6 +87,13 @@ def _build_harness(row_ids, cells_by_row=None, *, fail_on_chunk=None):
             raise AssertionError("Row.objects.aget must not be called per row")
 
         def filter(self, **kwargs):
+            if "id__in" in kwargs:
+                ids = list(kwargs["id__in"])
+                row_filter_chunks.append(ids)
+                return _RowQS(ids)
+            if "dataset_id" in kwargs:
+                dataset_stream_calls.append(dict(kwargs))
+                return _RowQS(ordered_dataset_rows, is_stream=True)
             ids = list(kwargs.get("id__in", ()))
             row_filter_chunks.append(ids)
             return _RowQS(ids)
@@ -245,6 +265,7 @@ def _build_harness(row_ids, cells_by_row=None, *, fail_on_chunk=None):
         scenario_id=scenario_id,
         test_exec_id=test_exec_id,
         te_obj=te_obj,
+        dataset_stream_calls=dataset_stream_calls,
         row_filter_chunks=row_filter_chunks,
         cell_filter_chunks=cell_filter_chunks,
         call_bulk_chunks=call_bulk_chunks,
@@ -259,7 +280,14 @@ def _build_harness(row_ids, cells_by_row=None, *, fail_on_chunk=None):
     return state
 
 
-def _run_activity(state, scenario_rows):
+def _run_activity(
+    state,
+    scenario_rows,
+    *,
+    bounded: bool = False,
+    row_count: int | None = None,
+    return_call_ids: bool = True,
+):
     fake_logger = SimpleNamespace(
         info=lambda *a, **kw: None,
         debug=lambda *a, **kw: None,
@@ -267,9 +295,16 @@ def _run_activity(state, scenario_rows):
         error=lambda *a, **kw: None,
         exception=lambda *a, **kw: None,
     )
+    scenario_entry: dict[str, Any] = {
+        "id": str(state.scenario_id),
+        "row_ids": scenario_rows,
+    }
+    if row_count is not None:
+        scenario_entry["row_count"] = row_count
     inp = SimpleNamespace(
         test_execution_id=str(state.test_exec_id),
-        scenarios=[{"id": str(state.scenario_id), "row_ids": scenario_rows}],
+        scenarios=[scenario_entry],
+        return_call_ids=return_call_ids,
     )
     patched_mods = {}
     for name, obj in state.modules.items():
@@ -291,7 +326,12 @@ def _run_activity(state, scenario_rows):
             create=True,
         ),
     ):
-        return asyncio.run(te_mod.create_call_execution_records(inp))
+        fn = (
+            te_mod.create_call_execution_records_bounded
+            if bounded
+            else te_mod.create_call_execution_records
+        )
+        return asyncio.run(fn(inp))
 
 
 def test_prefetches_rows_and_cells_in_batched_queries_not_per_row():
@@ -490,3 +530,92 @@ def test_missing_second_scenario_flushes_earlier_in_scope_scenario_before_error(
     assert len(state.stored_calls) == 1
     assert state.stored_calls[0].scenario_id == state.scenario_id
     assert len(state.stored_creates) == 1
+
+
+def test_bounded_activity_streams_dataset_rows_in_batched_chunks_without_returning_ids():
+    """create_call_execution_records_bounded streams DB rows in 500-row chunks with empty call_ids."""
+    row_ids = [str(uuid.uuid4()) for _ in range(700)]
+    cells = {row_ids[0]: [("persona", '{"language": "es"}'), ("topic", "refund")]}
+    state = _build_harness(row_ids, cells_by_row=cells)
+
+    result = _run_activity(
+        state,
+        [],
+        bounded=True,
+        row_count=700,
+        return_call_ids=False,
+    )
+
+    assert result.error is None
+    assert result.call_ids == []
+    assert result.total_created == 700
+    assert len(state.dataset_stream_calls) == 1
+    assert state.dataset_stream_calls[0]["deleted"] is False
+    assert [len(c) for c in state.row_filter_chunks] == [500, 200]
+    assert [len(c) for c in state.cell_filter_chunks] == [500, 200]
+    assert state.call_bulk_chunks == [(500, 500), (200, 500)]
+    assert state.create_bulk_chunks == [(500, 500), (200, 500)]
+    assert state.heartbeats == [
+        ("creating_records", 500, 700),
+        ("creating_records", 700, 700),
+    ]
+    assert state.saved_totals == [700]
+    assert state.stored_calls[0].call_metadata["row_data"] == {
+        "persona": {"language": "es"},
+        "topic": "refund",
+    }
+
+
+def test_bounded_streamed_chunk_failure_propagates_and_retries_idempotently():
+    """Bounded streamed creation propagates chunk failure and retries without duplicates or ID payload."""
+    row_ids = [str(uuid.uuid4()) for _ in range(700)]
+    state = _build_harness(row_ids, fail_on_chunk=2)
+
+    with pytest.raises(RuntimeError, match="simulated transient chunk failure"):
+        _run_activity(
+            state,
+            [],
+            bounded=True,
+            row_count=700,
+            return_call_ids=False,
+        )
+
+    assert len(state.stored_calls) == 500
+    assert len(state.stored_creates) == 500
+
+    # Retry streams again, skips the first 500 already-persisted calls (zero prefetch
+    # queries for page 1), and creates only the remaining 200.
+    state.row_filter_chunks.clear()
+    state.cell_filter_chunks.clear()
+    second = _run_activity(
+        state,
+        [],
+        bounded=True,
+        row_count=700,
+        return_call_ids=False,
+    )
+
+    assert second.error is None
+    assert second.call_ids == []
+    assert second.total_created == 700
+    assert [len(c) for c in state.row_filter_chunks] == [200]
+    assert [len(c) for c in state.cell_filter_chunks] == [200]
+    assert state.call_bulk_chunks[-1] == (200, 500)
+    assert len(state.stored_calls) == 700
+    assert len(state.stored_creates) == 700
+    assert state.saved_totals == [700]
+
+    # Full third retry creates zero additional records and still returns count-only output.
+    third = _run_activity(
+        state,
+        [],
+        bounded=True,
+        row_count=700,
+        return_call_ids=False,
+    )
+
+    assert third.error is None
+    assert third.call_ids == []
+    assert third.total_created == 700
+    assert len(state.stored_calls) == 700
+    assert len(state.stored_creates) == 700

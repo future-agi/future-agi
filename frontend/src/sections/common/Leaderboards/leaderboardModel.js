@@ -6,6 +6,7 @@
 // editing the board. Pure: the mock world and the page share these rules.
 import { getRunStatus } from "src/sections/common/Runs/runStatus";
 import { aggValueOf } from "src/sections/develop-detail/ExperimentTab/leaderboardModel";
+import { assignCompetitionRanks } from "./boardStats";
 import {
   bestDir,
   declaredUnit,
@@ -91,8 +92,10 @@ const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 export const runColumnValue = (run, def) => (def ? aggValueOf(run, def) : null);
 
 /**
- * Rank rows by the sort column. Rows without a value there are left out of
- * the ranking (counted, never hidden silently). Ties keep the label order.
+ * Rank rows by the sort column using standard competition ranking (1, 1, 3):
+ * tied values share the same rank (`1 + count strictly better`), matching the
+ * run drawer. Rows without a value there are left out of the ranking (counted,
+ * never hidden silently). Ties keep deterministic dataset/label display order.
  * @returns {{rows: object[], noValue: object[]}}
  */
 export function rankRows(rows, sort) {
@@ -112,7 +115,7 @@ export function rankRows(rows, sort) {
       }),
   );
   return {
-    rows: withValue.map((r, i) => ({ ...r, rank: i + 1 })),
+    rows: assignCompetitionRanks(withValue, sort),
     noValue,
   };
 }

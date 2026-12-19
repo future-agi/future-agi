@@ -909,9 +909,9 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["ALK_HARNESS_SANDBOX_TOKEN"]
-    default = "Empty"
-    setups = ["S", "D"]
-    text = "Bearer token for the ALK harness HTTP service. Set it to the secret expected by that service when authentication is enabled."
+    default = { "S D" = "Empty", dev = "Required by the `local-sandbox` profile" }
+    setups = ["S", "D", "dev"]
+    text = "Bearer token for the ALK harness HTTP service. Set it to the secret expected by that service when authentication is enabled. In Distributed dev with the `local-sandbox` profile, one shared value in `.env` sets both sides (any long random string, with no spaces or quotes); `alk-harness-sandbox-check` refuses to start the profile when it is empty."
 
     [[part.section.row]]
     keys = ["HARNESS_READINESS_FIX_ENABLED"]
@@ -2804,6 +2804,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Mark a run summary or Fix My Agent job failed when its worker dies. Turn on only after every worker runs this release; before rolling workers back, turn it off and wait out the longest job (about two hours)."
 
     [[part.section.row]]
+    keys = ["EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Stamp eval-only reruns with an owner id so cancelled or superseded children cannot overwrite results and stalled analyzing calls can be recovered. Read where reruns start (web). Turn on only after every web pod and Temporal worker runs this release; before rolling workers back, turn it off and wait for in-flight eval-only reruns to finish."
+
+    [[part.section.row]]
     keys = ["FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET"]
     default = "`false`"
     setups = ["S", "D", "H"]
@@ -3475,9 +3481,15 @@ nothing. Change what they are derived from instead, or use a
 
     [[part.section.row]]
     keys = ["STARTUP_DB_MUTATION_MODE"]
-    default = "fixed (`operator` on the bootstrap process only)"
+    default = "fixed (`operator` on one-shot operator processes only)"
     setups = ["S", "D"]
-    text = "Set only on the Standalone `[program:bootstrap]` process (never service-wide on `app`, API, workers, or `docker compose exec`) so bootstrap migrations run when `ENV_TYPE=production`."
+    text = "Set only on one-shot operator processes: the Standalone `[program:bootstrap]` process and, outside the production overlay, the Distributed `post-rollout-reconcile` job (never service-wide on `app`, API, workers, or `docker compose exec`). With `SERVICE_TYPE=bootstrap` it authorizes their management commands (migrations, upgrade data reconciliation), also when `ENV_TYPE=production`."
+
+    [[part.section.row]]
+    keys = ["FI_UPGRADE_RECONCILE_PHASE"]
+    default = "fixed"
+    setups = ["S", "D"]
+    text = "Which upgrade data reconciliation step a process runs: `expand` on `postgres-schema-bootstrap`, `post-rollout` on `post-rollout-reconcile` once the backend, workers and fi-collector have started, and `all` in the Standalone bootstrap."
 
     [[part.section.row]]
     keys = ["FI_BOOTSTRAP_MAX_RETRIES"]

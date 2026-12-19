@@ -97,3 +97,19 @@ def issue_person_grant(
 ) -> tuple[str, dict[str, object], object]:
     """Fail closed when accounts.services.service_grants is not installed."""
     raise DelegationUnavailable("Service grants are not configured.")
+
+
+BatchSubmissionIntent = _UnavailableServiceGrant
+BatchCancellationIntent = _UnavailableServiceGrant
+
+
+def publish_grant_revocation(*args: object, **kwargs: object) -> None:
+    return None
+
+
+def revoke_grants(*args: object, **kwargs: object) -> int:
+    return 0
+
+
+def revoke_person_grants(*args: object, **kwargs: object) -> int:
+    return 0

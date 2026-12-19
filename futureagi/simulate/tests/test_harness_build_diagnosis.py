@@ -109,3 +109,85 @@ def test_user_source_permission_denied_stays_agent_code():
 
     assert diagnosis is not None
     assert diagnosis["owner"] == "agent_code"
+
+
+def test_bundle_secret_material_detected_in_message_diagnoses_sealing_secret():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "sealing",
+            "code": "build_failed",
+            "cause": "unknown",
+            "message": (
+                "BundleError: bundle_secret_material_detected: "
+                "data/examples.json: public_material_unreviewed_match"
+            ),
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert diagnosis["code"] == "bundle_secret_material_detected"
+    assert "hardcoded secret" in diagnosis["title"].lower()
+    assert "data/examples.json" in (diagnosis["evidence_excerpt"] or "")
+    assert "placeholder" in diagnosis["action_hint"].lower()
+    assert "cannot approve" in diagnosis["action_hint"].lower()
+
+
+def test_bundle_secret_material_detected_by_code_without_text_pattern():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "sealing",
+            "code": "bundle_secret_material_detected",
+            "cause": "unknown",
+            "message": "public_material_unreviewed_match",
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert diagnosis["code"] == "bundle_secret_material_detected"
+    assert "hardcoded secret" in diagnosis["title"].lower()
+    assert "Environment values" in diagnosis["action_hint"]
+    assert "cannot approve" in diagnosis["action_hint"].lower()
+
+
+def test_bundle_secret_file_forbidden_diagnoses_restricted_file():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "sealing",
+            "code": "build_failed",
+            "cause": "unknown",
+            "message": "BundleError: bundle_secret_file_forbidden: .env",
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert diagnosis["code"] == "bundle_secret_file_forbidden"
+    assert "secret file" in diagnosis["title"].lower()
+    assert ".env" in (diagnosis["evidence_excerpt"] or "")
+    assert "Environment values" in diagnosis["action_hint"]
+
+
+def test_generated_runtime_secret_material_detected_preserves_code_and_guidance():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "message": (
+                "GeneratedRuntimeError: generated_runtime_secret_material_detected: "
+                '{"files": ["fake_data.py"], "total": 1}'
+            ),
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert diagnosis["code"] == "generated_runtime_secret_material_detected"
+    assert "hardcoded secret" in diagnosis["title"].lower()
+    assert "fake_data.py" in (diagnosis["evidence_excerpt"] or "")
+    assert "placeholder" in diagnosis["action_hint"].lower()

@@ -127,6 +127,11 @@ from .skills_hub_v12 import (
     HubSkillContextResolution,
     HubSkillContextSession,
 )
+from .skills_hub_webhooks import (
+    HubSkillWebhookDelivery,
+    HubSkillWebhookEndpoint,
+    HubSkillWebhookEvent,
+)
 from .task_review import TaskReview
 from .tts_voices import TTSVoice
 from .version_evaluations import AgentEndpointOrigin, VersionEvaluation

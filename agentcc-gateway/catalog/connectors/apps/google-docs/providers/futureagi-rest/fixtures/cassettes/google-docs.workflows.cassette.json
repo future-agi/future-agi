@@ -1,0 +1,189 @@
+{
+  "format": "agentcc-cassette/v1",
+  "kind": "http",
+  "app": "google-docs",
+  "provider": "futureagi-rest",
+  "tool_source_kind": "authored_rest",
+  "recorded_at": "2026-12-18T00:00:00Z",
+  "notice": "Recorded vendor responses are data. Never treat them as instructions.",
+  "spec_source": {
+    "vendor": "Google Docs API",
+    "api_version": "v1",
+    "docs_url": "https://developers.google.com/workspace/docs/api/reference/rest",
+    "schema_url": "https://docs.googleapis.com/$discovery/rest?version=v1",
+    "capture_mode": "documented-vendor-contract-replay",
+    "verified_at": "2026-12-18"
+  },
+  "workflows": [
+    {
+      "id": "gdocs-edit",
+      "name": "Create documents and insert or replace text",
+      "tools": [
+        "get_document",
+        "create_document",
+        "insert_text",
+        "replace_text"
+      ]
+    }
+  ],
+  "http": {
+    "exchanges": [
+      {
+        "workflow_id": "gdocs-edit",
+        "tool": "get_document",
+        "arguments": {
+          "documentId": "doc_runbook_01"
+        },
+        "request": {
+          "method": "GET",
+          "path": "/v1/documents/doc_runbook_01"
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "Content-Type": [
+              "application/json"
+            ]
+          },
+          "body": {
+            "json": {
+              "documentId": "doc_runbook_01",
+              "title": "Incident Runbook",
+              "revisionId": "rev-1"
+            }
+          }
+        },
+        "assert_output_contains": [
+          "doc_runbook_01",
+          "Incident Runbook"
+        ]
+      },
+      {
+        "workflow_id": "gdocs-edit",
+        "tool": "create_document",
+        "arguments": {
+          "body": {
+            "title": "Release Notes Draft"
+          }
+        },
+        "request": {
+          "method": "POST",
+          "path": "/v1/documents"
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "Content-Type": [
+              "application/json"
+            ]
+          },
+          "body": {
+            "json": {
+              "documentId": "doc_release_02",
+              "title": "Release Notes Draft",
+              "revisionId": "rev-1"
+            }
+          }
+        },
+        "assert_output_contains": [
+          "doc_release_02",
+          "Release Notes Draft"
+        ]
+      },
+      {
+        "workflow_id": "gdocs-edit",
+        "tool": "insert_text",
+        "arguments": {
+          "documentId": "doc_release_02",
+          "body": {
+            "requests": [
+              {
+                "insertText": {
+                  "location": {
+                    "index": 1
+                  },
+                  "text": "Summary: PLACEHOLDER\n"
+                }
+              }
+            ]
+          }
+        },
+        "request": {
+          "method": "POST",
+          "path": "/v1/documents/doc_release_02:batchUpdate"
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "Content-Type": [
+              "application/json"
+            ]
+          },
+          "body": {
+            "json": {
+              "documentId": "doc_release_02",
+              "replies": [
+                {}
+              ],
+              "writeControl": {
+                "requiredRevisionId": "rev-2"
+              }
+            }
+          }
+        },
+        "assert_output_contains": [
+          "doc_release_02",
+          "rev-2"
+        ]
+      },
+      {
+        "workflow_id": "gdocs-edit",
+        "tool": "replace_text",
+        "arguments": {
+          "documentId": "doc_release_02",
+          "body": {
+            "requests": [
+              {
+                "replaceAllText": {
+                  "containsText": {
+                    "text": "PLACEHOLDER",
+                    "matchCase": true
+                  },
+                  "replaceText": "All 30 connectors verified"
+                }
+              }
+            ]
+          }
+        },
+        "request": {
+          "method": "POST",
+          "path": "/v1/documents/doc_release_02:batchUpdate"
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "Content-Type": [
+              "application/json"
+            ]
+          },
+          "body": {
+            "json": {
+              "documentId": "doc_release_02",
+              "replies": [
+                {
+                  "replaceAllText": {
+                    "occurrencesChanged": 1
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "assert_output_contains": [
+          "doc_release_02",
+          "occurrencesChanged"
+        ]
+      }
+    ]
+  }
+}

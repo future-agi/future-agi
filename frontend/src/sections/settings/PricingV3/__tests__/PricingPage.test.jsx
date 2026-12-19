@@ -355,6 +355,11 @@ describe("PricingPage", () => {
     expect(rateTable).toHaveTextContent(
       "Active sandbox compute + model credits + Evals",
     );
+    const rlRow = screen.getByText("RL Environments & Simulate").closest("tr");
+    expect(rlRow).toHaveTextContent(
+      "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals",
+    );
+    expect(rlRow?.textContent || "").not.toMatch(/\$0\s*model fee|on BYOK/i);
     expect(rateTable).toHaveTextContent("AI Gateway (Direct Model Usage)");
     expect(rateTable).toHaveTextContent("0.0% markup (1.0×)");
     expectOnlyGatewayRateFactor(rateTable.textContent);

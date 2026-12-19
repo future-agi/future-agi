@@ -21,6 +21,10 @@ const DEFAULT_BLOCKED_PATH_PREFIXES = [
   "/dashboard/topics",
 ];
 
+// Routes that show one-time secrets or credential-bearing URLs. Always blocked:
+// a runtime or build-time list can add routes but never remove these.
+const SENSITIVE_REPLAY_PATH_PREFIXES = ["/dashboard/skills/webhooks"];
+
 const runtimeBlockedPrefixes =
   typeof window === "undefined"
     ? undefined
@@ -62,15 +66,33 @@ const normalizePathname = (pathname) => {
 const normalizePathForMatch = (pathname) =>
   normalizePathname(decodePathPercentEncoding(normalizePathname(pathname))).toLowerCase();
 
+// A path matches a prefix when it is the prefix or sits under it, compared in
+// the decoded, lower-case form the router matches.
+const matchesNormalizedPrefix = (normalizedPrefixes, pathname) => {
+  const decodedPath = normalizePathForMatch(pathname);
+  return normalizedPrefixes.some(
+    (prefix) => decodedPath === prefix || decodedPath.startsWith(`${prefix}/`),
+  );
+};
+
 export const SESSION_REPLAY_BLOCKED_PATH_PREFIXES = [
   ...new Set([
     ...optionalPrefixes.map(normalizePathname),
     ...MANDATORY_BLOCKED_PATH_PREFIXES,
+    ...SENSITIVE_REPLAY_PATH_PREFIXES,
   ]),
 ];
 
 const NORMALIZED_BLOCKED_PREFIXES =
   SESSION_REPLAY_BLOCKED_PATH_PREFIXES.map(normalizePathForMatch);
+
+const NORMALIZED_SENSITIVE_PREFIXES =
+  SENSITIVE_REPLAY_PATH_PREFIXES.map(normalizePathForMatch);
+
+// Only the sensitive routes: the rest of the blocklist is a PostHog
+// performance pause, not a privacy rule, and other recorders keep it.
+export const isSensitiveReplayPath = (pathname) =>
+  matchesNormalizedPrefix(NORMALIZED_SENSITIVE_PREFIXES, pathname);
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -94,12 +116,9 @@ export const isMandatoryReplayBlockedPath = (pathname) =>
 
 export const isSessionReplayBlockedPath = (pathname) => {
   const path = normalizePathname(pathname);
-  const decodedPath = normalizePathForMatch(path);
   return (
     isMandatoryReplayBlockedPath(path) ||
-    NORMALIZED_BLOCKED_PREFIXES.some(
-      (prefix) => decodedPath === prefix || decodedPath.startsWith(`${prefix}/`),
-    )
+    matchesNormalizedPrefix(NORMALIZED_BLOCKED_PREFIXES, path)
   );
 };
 

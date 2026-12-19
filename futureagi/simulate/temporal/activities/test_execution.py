@@ -81,7 +81,7 @@ async def setup_test_execution(input: SetupTestInput) -> SetupTestOutput:
         ).select_related("dataset", "simulator_agent")
 
         async for scenario in scenarios:
-            scenario_dict = {
+            scenario_dict: dict[str, Any] = {
                 "id": str(scenario.id),
                 "name": scenario.name,
                 "dataset_id": str(scenario.dataset_id) if scenario.dataset_id else None,
@@ -92,17 +92,24 @@ async def setup_test_execution(input: SetupTestInput) -> SetupTestOutput:
                 ),
             }
 
-            # Get row IDs from dataset if available
+            # Get row IDs (or count-only when bounded payloads are requested)
             if scenario.dataset_id:
                 from model_hub.models.develop_dataset import Row
 
-                row_ids = []
-                async for row in Row.objects.filter(
-                    dataset_id=scenario.dataset_id,
-                    deleted=False,
-                ).values_list("id", flat=True):
-                    row_ids.append(str(row))
-                scenario_dict["row_ids"] = row_ids
+                if input.include_row_ids:
+                    row_ids = []
+                    async for row in Row.objects.filter(
+                        dataset_id=scenario.dataset_id,
+                        deleted=False,
+                    ).values_list("id", flat=True):
+                        row_ids.append(str(row))
+                    scenario_dict["row_ids"] = row_ids
+                else:
+                    scenario_dict["row_ids"] = []
+                    scenario_dict["row_count"] = await Row.objects.filter(
+                        dataset_id=scenario.dataset_id,
+                        deleted=False,
+                    ).acount()
             else:
                 scenario_dict["row_ids"] = []
 
@@ -443,8 +450,13 @@ async def create_call_execution_records(
         snapshot = agent_version.configuration_snapshot if agent_version else {}
 
         call_ids: list[str] = []
+        created_count = 0
         newly_created = 0
-        total_to_create = sum(len(s.get("row_ids", [])) or 1 for s in input.scenarios)
+        return_call_ids = bool(getattr(input, "return_call_ids", True))
+        total_to_create = sum(
+            (len(s.get("row_ids", [])) or int(s.get("row_count") or 0) or 1)
+            for s in input.scenarios
+        )
         scenario_scope = run_test_scenario_scope(test_execution.run_test)
 
         # Load already-created calls for this test execution so retries are idempotent.
@@ -494,16 +506,19 @@ async def create_call_execution_records(
         seen_keys: set[tuple[str, str | None]] = set()
         pending_call_executions: list[Any] = []
         pending_create_calls: list[Any] = []
+        pending_flush_call_ids: list[str] = []
         persist_chunk = sync_to_async(_persist_call_record_chunk)
 
         async def _flush_pending(heartbeater: Any) -> None:
-            nonlocal newly_created
+            nonlocal created_count, newly_created
             if not pending_call_executions and not pending_create_calls:
                 return
             chunk_calls = pending_call_executions[:]
             chunk_creates = pending_create_calls[:]
+            chunk_ids = pending_flush_call_ids[:]
             pending_call_executions.clear()
             pending_create_calls.clear()
+            pending_flush_call_ids.clear()
             try:
                 await persist_chunk(
                     CallExecution,
@@ -516,15 +531,16 @@ async def create_call_execution_records(
                 raise _ChunkPersistenceError(
                     f"Failed to persist call record chunk: {exc}"
                 ) from exc
-            for created_call in chunk_calls:
-                call_ids.append(str(created_call.id))
+            created_count += len(chunk_ids)
+            if return_call_ids:
+                call_ids.extend(chunk_ids)
             newly_created += len(chunk_calls)
             heartbeater.details = (
                 "creating_records",
-                len(call_ids),
+                created_count,
                 total_to_create,
             )
-            _emit_chunk_heartbeat(len(call_ids), total_to_create)
+            _emit_chunk_heartbeat(created_count, total_to_create)
 
         # Use heartbeat for long-running record creation
         async with Heartbeater() as heartbeater:
@@ -543,191 +559,235 @@ async def create_call_execution_records(
                 simulator_agent = scenario.simulator_agent
                 base_prompt = simulator_agent.prompt if simulator_agent else ""
 
-                row_ids = scenario_data.get("row_ids", [])
+                explicit_row_ids = scenario_data.get("row_ids", [])
 
-                # If no row IDs, create one call for the scenario
-                if not row_ids:
-                    row_ids = [None]
-
-                # Only prefetch Row/Cell data for rows that do not yet have a CallExecution.
-                missing_row_ids = [
-                    r
-                    for r in row_ids
-                    if r is not None
-                    and (
-                        (scenario_id_str, str(r)) not in existing_calls_by_key
-                        or existing_calls_by_key[(scenario_id_str, str(r))]
-                        not in existing_create_call_ids
-                    )
-                    and (scenario_id_str, str(r)) not in seen_keys
-                ]
-                existing_row_ids, row_data_by_id = await _prefetch_row_data(
-                    Row, Cell, missing_row_ids
-                )
-
-                for row_id in row_ids:
-                    row_key = str(row_id) if row_id is not None else None
-                    dedup_key = (scenario_id_str, row_key)
-                    if dedup_key in seen_keys:
-                        continue
-                    seen_keys.add(dedup_key)
-
-                    existing_call_id = existing_calls_by_key.get(dedup_key)
-                    if (
-                        existing_call_id is not None
-                        and existing_call_id in existing_create_call_ids
-                    ):
-                        call_ids.append(existing_call_id)
-                        continue
-
-                    try:
-                        row_data: dict[str, Any] = {}
-                        if row_id is not None:
-                            if row_key not in existing_row_ids:
-                                activity.logger.warning(f"Row not found: {row_id}")
-                            else:
-                                row_data = row_data_by_id.get(row_key, {})
-
-                        # Parse persona from row data
-                        persona_data = _parse_persona(row_data.get("persona", {}))
-
-                        # Build voice settings
-                        voice_settings = (
-                            _build_voice_settings(persona_data, simulator_agent)
-                            if simulator_agent
-                            else {}
-                        )
-
-                        # Build metadata
-                        metadata = {
-                            "run_test_id": str(test_execution.run_test_id),
-                            "scenario_id": str(scenario.id),
-                            "scenario_name": scenario.name,
-                            "agent_definition_id": (
-                                str(test_execution.agent_definition_id)
-                                if test_execution.agent_definition_id
-                                else None
-                            ),
-                            "organization_id": str(
-                                test_execution.run_test.organization_id
-                            ),
-                            "row_id": row_id,
-                            "row_data": row_data,
-                            "dataset_id": (
-                                str(scenario.dataset_id)
-                                if scenario.dataset_id
-                                else None
-                            ),
-                            "call_direction": call_direction,
-                            "user_assistant_id": snapshot.get("assistant_id"),
-                            "user_phone_number": call_execution_phone_number,
-                        }
-
-                        # Build call_metadata for CallExecution
-                        call_metadata = {
-                            "call_direction": call_direction,
-                            "scenario_id": str(scenario.id),
-                            "scenario_name": scenario.name,
-                            "voice_settings": voice_settings,
-                        }
-                        if row_id:
-                            call_metadata["row_id"] = row_id
-                            call_metadata["row_data"] = row_data
-
-                        call_execution = (
-                            None
-                            if existing_call_id is not None
-                            else CallExecution(
-                                id=uuid.uuid4(),
-                                test_execution=test_execution,
-                                scenario=scenario,
-                                phone_number=call_execution_phone_number,
-                                status=CallExecution.CallStatus.PENDING,
-                                row_id=row_id,
-                                call_metadata=call_metadata,
-                                agent_version=agent_version,
+                async def _iter_row_ids(row_id_list: list[Any], dataset_id: Any):
+                    if row_id_list:
+                        for rid in row_id_list:
+                            yield rid
+                        return
+                    if dataset_id:
+                        yielded = False
+                        async for rid in (
+                            Row.objects.filter(
+                                dataset_id=dataset_id,
+                                deleted=False,
                             )
-                        )
-
-                        # Generate system prompt using dynamic prompt builder
-                        system_prompt = base_prompt
-                        if (
-                            generate_dynamic_prompt
-                            and row_data
-                            and simulator_agent
-                            and agent_version
+                            .order_by("id")
+                            .values_list("id", flat=True)
+                            .aiterator()
                         ):
-                            try:
-                                system_prompt = generate_dynamic_prompt(
-                                    prompt_template=base_prompt,
-                                    row_data=row_data,
-                                    agent_version=agent_version,
-                                    call_type=call_direction,
-                                )
-                            except Exception as e:
-                                activity.logger.warning(
-                                    f"Failed to generate dynamic prompt: {e}"
-                                )
-                                system_prompt = base_prompt
+                            yielded = True
+                            yield str(rid)
+                        if yielded:
+                            return
+                    yield None
 
-                        # Create CreateCallExecution record for UI display (call logs).
-                        #
-                        # Status lifecycle for Temporal-managed calls:
-                        # 1. Created here with ONGOING - prevents test_monitor from picking up
-                        #    (test_monitor only processes REGISTERED status)
-                        # 2. Stays ONGOING during entire call execution
-                        # 3. Updated to COMPLETED/FAILED/CANCELLED by persist_call_result activity
-                        if call_execution is not None:
-                            create_call_execution = CreateCallExecution(
-                                call_execution=call_execution,
-                                phone_number_id=phone_number_id,
-                                to_number=call_execution_phone_number,
-                                system_prompt=system_prompt,
-                                metadata=metadata,
-                                voice_settings=voice_settings,
-                                status=CreateCallExecution.CallStatus.ONGOING,
-                            )
-                            pending_call_executions.append(call_execution)
-                            pending_create_calls.append(create_call_execution)
-                        elif existing_call_id is not None:
-                            create_call_execution = CreateCallExecution(
-                                call_execution_id=existing_call_id,
-                                phone_number_id=phone_number_id,
-                                to_number=call_execution_phone_number,
-                                system_prompt=system_prompt,
-                                metadata=metadata,
-                                voice_settings=voice_settings,
-                                status=CreateCallExecution.CallStatus.ONGOING,
-                            )
-                            pending_create_calls.append(create_call_execution)
-                            call_ids.append(existing_call_id)
+                async def _iter_row_id_pages(
+                    row_id_list: list[Any],
+                    dataset_id: Any,
+                    page_size: int = _ROW_PREFETCH_CHUNK_SIZE,
+                ):
+                    page: list[Any] = []
+                    async for rid in _iter_row_ids(row_id_list, dataset_id):
+                        page.append(rid)
+                        if len(page) >= page_size:
+                            yield page
+                            page = []
+                    if page:
+                        yield page
 
-                    except Exception as e:
-                        activity.logger.error(
-                            f"Failed to create call record for row {row_id}: {str(e)}"
+                # Create CallExecution and CreateCallExecution records per streamed page.
+                async for row_id_page in _iter_row_id_pages(
+                    explicit_row_ids, scenario.dataset_id
+                ):
+                    # Only prefetch Row/Cell data for rows in this page that still need writes.
+                    missing_row_ids = [
+                        r
+                        for r in row_id_page
+                        if r is not None
+                        and (
+                            (scenario_id_str, str(r)) not in existing_calls_by_key
+                            or existing_calls_by_key[(scenario_id_str, str(r))]
+                            not in existing_create_call_ids
                         )
-                        # Continue with other records
+                        and (scenario_id_str, str(r)) not in seen_keys
+                    ]
+                    existing_row_ids, row_data_by_id = await _prefetch_row_data(
+                        Row, Cell, missing_row_ids
+                    )
 
-                    if (
-                        max(len(pending_call_executions), len(pending_create_calls))
-                        >= _CALL_RECORD_BATCH_SIZE
-                    ):
-                        await _flush_pending(heartbeater)
+                    for row_id in row_id_page:
+                        row_key = str(row_id) if row_id is not None else None
+                        dedup_key = (scenario_id_str, row_key)
+                        if dedup_key in seen_keys:
+                            continue
+                        seen_keys.add(dedup_key)
+
+                        existing_call_id = existing_calls_by_key.get(dedup_key)
+                        if (
+                            existing_call_id is not None
+                            and existing_call_id in existing_create_call_ids
+                        ):
+                            created_count += 1
+                            if return_call_ids:
+                                call_ids.append(existing_call_id)
+                            heartbeater.details = (
+                                "creating_records",
+                                created_count,
+                                total_to_create,
+                            )
+                            continue
+
+                        try:
+                            row_data: dict[str, Any] = {}
+                            if row_id is not None and row_key is not None:
+                                if row_key not in existing_row_ids:
+                                    activity.logger.warning(f"Row not found: {row_id}")
+                                else:
+                                    row_data = row_data_by_id.get(row_key, {})
+
+                            # Parse persona from row data
+                            persona_data = _parse_persona(row_data.get("persona", {}))
+
+                            # Build voice settings
+                            voice_settings = (
+                                _build_voice_settings(persona_data, simulator_agent)
+                                if simulator_agent
+                                else {}
+                            )
+
+                            # Build metadata
+                            metadata = {
+                                "run_test_id": str(test_execution.run_test_id),
+                                "scenario_id": str(scenario.id),
+                                "scenario_name": scenario.name,
+                                "agent_definition_id": (
+                                    str(test_execution.agent_definition_id)
+                                    if test_execution.agent_definition_id
+                                    else None
+                                ),
+                                "organization_id": str(
+                                    test_execution.run_test.organization_id
+                                ),
+                                "row_id": row_id,
+                                "row_data": row_data,
+                                "dataset_id": (
+                                    str(scenario.dataset_id)
+                                    if scenario.dataset_id
+                                    else None
+                                ),
+                                "call_direction": call_direction,
+                                "user_assistant_id": snapshot.get("assistant_id"),
+                                "user_phone_number": call_execution_phone_number,
+                            }
+
+                            # Build call_metadata for CallExecution
+                            call_metadata = {
+                                "call_direction": call_direction,
+                                "scenario_id": str(scenario.id),
+                                "scenario_name": scenario.name,
+                                "voice_settings": voice_settings,
+                            }
+                            if row_id:
+                                call_metadata["row_id"] = row_id
+                                call_metadata["row_data"] = row_data
+
+                            call_execution = (
+                                None
+                                if existing_call_id is not None
+                                else CallExecution(
+                                    id=uuid.uuid4(),
+                                    test_execution=test_execution,
+                                    scenario=scenario,
+                                    phone_number=call_execution_phone_number,
+                                    status=CallExecution.CallStatus.PENDING,
+                                    row_id=row_id,
+                                    call_metadata=call_metadata,
+                                    agent_version=agent_version,
+                                )
+                            )
+
+                            # Generate system prompt using dynamic prompt builder
+                            system_prompt = base_prompt
+                            if (
+                                generate_dynamic_prompt
+                                and row_data
+                                and simulator_agent
+                                and agent_version
+                            ):
+                                try:
+                                    system_prompt = generate_dynamic_prompt(
+                                        prompt_template=base_prompt,
+                                        row_data=row_data,
+                                        agent_version=agent_version,
+                                        call_type=call_direction,
+                                    )
+                                except Exception as e:
+                                    activity.logger.warning(
+                                        f"Failed to generate dynamic prompt: {e}"
+                                    )
+                                    system_prompt = base_prompt
+
+                            # Create CreateCallExecution record for UI display (call logs).
+                            #
+                            # Status lifecycle for Temporal-managed calls:
+                            # 1. Created here with ONGOING - prevents test_monitor from picking up
+                            #    (test_monitor only processes REGISTERED status)
+                            # 2. Stays ONGOING during entire call execution
+                            # 3. Updated to COMPLETED/FAILED/CANCELLED by persist_call_result activity
+                            if call_execution is not None:
+                                create_call_execution = CreateCallExecution(
+                                    call_execution=call_execution,
+                                    phone_number_id=phone_number_id,
+                                    to_number=call_execution_phone_number,
+                                    system_prompt=system_prompt,
+                                    metadata=metadata,
+                                    voice_settings=voice_settings,
+                                    status=CreateCallExecution.CallStatus.ONGOING,
+                                )
+                                pending_call_executions.append(call_execution)
+                                pending_create_calls.append(create_call_execution)
+                                pending_flush_call_ids.append(str(call_execution.id))
+                            elif existing_call_id is not None:
+                                create_call_execution = CreateCallExecution(
+                                    call_execution_id=existing_call_id,
+                                    phone_number_id=phone_number_id,
+                                    to_number=call_execution_phone_number,
+                                    system_prompt=system_prompt,
+                                    metadata=metadata,
+                                    voice_settings=voice_settings,
+                                    status=CreateCallExecution.CallStatus.ONGOING,
+                                )
+                                pending_create_calls.append(create_call_execution)
+                                pending_flush_call_ids.append(existing_call_id)
+
+                        except Exception as e:
+                            activity.logger.error(
+                                f"Failed to create call record for row {row_id}: {str(e)}"
+                            )
+                            # Continue with other records
+
+                        if (
+                            max(len(pending_call_executions), len(pending_create_calls))
+                            >= _CALL_RECORD_BATCH_SIZE
+                        ):
+                            await _flush_pending(heartbeater)
 
             await _flush_pending(heartbeater)
 
         # Update test execution with total calls
-        test_execution.total_calls = len(call_ids)
+        test_execution.total_calls = created_count
         await test_execution.asave(update_fields=["total_calls"])
 
         activity.logger.info(
-            f"Prepared {len(call_ids)} call records ({newly_created} newly created) "
+            f"Prepared {created_count} call records ({newly_created} newly created) "
             f"for test_execution={input.test_execution_id}"
         )
 
         return CreateCallRecordsOutput(
             call_ids=call_ids,
-            total_created=len(call_ids),
+            total_created=created_count,
         )
 
     except (_ChunkPersistenceError, DatabaseError) as e:
@@ -739,6 +799,19 @@ async def create_call_execution_records(
         activity.logger.error(error_msg)
         activity.logger.exception(error_msg)
         return CreateCallRecordsOutput(error=error_msg)
+
+
+@activity.defn(name="create_call_execution_records_bounded")
+async def create_call_execution_records_bounded(
+    input: CreateCallRecordsInput,
+) -> CreateCallRecordsOutput:
+    """Bounded-payload alias for ``create_call_execution_records``.
+
+    Using a distinct activity name ensures that during a rolling deployment an
+    older worker on ``QUEUE_L`` cannot pick up a count-only setup payload and
+    fall back to creating a single row-less call.
+    """
+    return await create_call_execution_records(input)
 
 
 @activity.defn(name="get_unlaunched_call_ids")
@@ -763,18 +836,40 @@ async def get_unlaunched_call_ids(
         )
 
         from simulate.models.test_execution import CallExecution
+        from simulate.temporal.constants import MAX_CALLS_PER_ORCHESTRATOR
 
-        # Get calls that are still pending (not yet launched)
-        call_ids = []
-        async for call_id in CallExecution.objects.filter(
+        qs = CallExecution.objects.filter(
             test_execution_id=input.test_execution_id,
             status=CallExecution.CallStatus.PENDING,
-        ).values_list("id", flat=True):
+        ).order_by("id")
+        if input.after_call_id is not None:
+            qs = qs.filter(id__gt=input.after_call_id)
+
+        has_more = False
+        if input.limit is not None:
+            effective_limit = max(1, min(int(input.limit), MAX_CALLS_PER_ORCHESTRATOR))
+            qs = qs[: effective_limit + 1]
+        else:
+            effective_limit = None
+
+        call_ids: list[str] = []
+        async for call_id in qs.values_list("id", flat=True):
             call_ids.append(str(call_id))
 
-        activity.logger.info(f"Found {len(call_ids)} unlaunched calls")
+        if effective_limit is not None and len(call_ids) > effective_limit:
+            has_more = True
+            call_ids = call_ids[:effective_limit]
 
-        return GetUnlaunchedCallsOutput(call_ids=call_ids)
+        next_after = call_ids[-1] if call_ids else input.after_call_id
+        activity.logger.info(
+            f"Found {len(call_ids)} unlaunched calls (has_more={has_more})"
+        )
+
+        return GetUnlaunchedCallsOutput(
+            call_ids=call_ids,
+            has_more=has_more,
+            next_after_call_id=next_after,
+        )
 
     except Exception as e:
         activity.logger.error(f"Failed to get unlaunched calls: {str(e)}")

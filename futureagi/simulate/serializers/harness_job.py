@@ -1641,8 +1641,10 @@ class HarnessDesignCreateSerializer(HarnessJobCreateSerializer):
 
 
 class HarnessJobActionSerializer(serializers.Serializer):
+    # Only ``user_canceled`` is accepted on the public cancel endpoint;
+    # ``ttl_exceeded`` is reserved for internal deadline enforcement.
     reason = serializers.ChoiceField(
-        choices=("user_canceled", "ttl_exceeded"), default="user_canceled"
+        choices=("user_canceled",), default="user_canceled"
     )
 
 

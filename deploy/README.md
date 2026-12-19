@@ -215,6 +215,10 @@ stays off: nothing writes to it, and readers stay off while
 `native:040_trajectory_store`, which is the first native step that ALTERs an
 existing `spans` table.
 
+With an external ClickHouse, the user the job connects as needs the privileges
+listed under "Your own ClickHouse" in
+[Upgrading to this release](../INSTALLATION.md#upgrading-to-this-release).
+
 The production overlay runs the native job inspect-only, so after pulling this
 release that job reports `"ready": false` with
 `"pending_upgrades": ["native:040_trajectory_store"]` and exits 1. Every job
@@ -841,6 +845,36 @@ $COMPOSE pull
 # database migrations needs step 1, and step 6 is a no-op unless
 # METRICS_ENABLED=1); `run --rm` starts nothing else
 $COMPOSE up -d --no-build --wait --wait-timeout 1200
+# once every backend, worker and fi-collector (including any outside this
+# Compose project) runs the release: the post-rollout step
+$COMPOSE run --rm --no-deps \
+  -e SERVICE_TYPE=bootstrap \
+  -e STARTUP_DB_MUTATION_MODE=operator \
+  -e NO_STARTUP_DB_MUTATIONS=false \
+  --entrypoint python post-rollout-reconcile manage.py reconcile_oss_upgrade_data --phase post-rollout
+```
+
+The overlay's `post-rollout-reconcile` job only reports the seal status of API
+key secrets. The post-rollout step above encrypts at rest the credentials
+earlier releases kept in plaintext (API key secrets and monitor delivery URLs),
+and earlier releases cannot read the result. It prints one JSON summary and is
+idempotent, so running it again changes nothing. Before a later rollback, see
+[update/README.md](update/README.md#roll-back).
+
+The step leaves Model Hub provider credentials in their current format, which
+this release reads either way. It encrypts them only when
+`FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` reaches it, and production
+containers do not take that setting from `deploy/.env.production`. To include
+them, add `-e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` to the post-rollout
+command above. Before a later rollback to an earlier release, convert them back
+to the format earlier releases read:
+
+```bash
+$COMPOSE run --rm --no-deps \
+  -e SERVICE_TYPE=bootstrap \
+  -e STARTUP_DB_MUTATION_MODE=operator \
+  -e NO_STARTUP_DB_MUTATIONS=false \
+  --entrypoint python post-rollout-reconcile manage.py encrypt_provider_credentials --reverse
 ```
 
 Do not run `up` (or `deploy/setup.sh`) between the pin and the initialization:
@@ -882,7 +916,10 @@ git fetch --tags && git checkout vX.Y.Z
 # the release's initialization jobs, run with the Compose command apply --stage
 # prints (this install's env file and compose files), as above
 ./bin/update --production apply
+# then the post-rollout step of "Upgrading a production install" above
 ```
+
+After `apply`, run the post-rollout step above with the same Compose command.
 
 A plain `--production apply` with nothing staged is refused before the backup.
 `apply --stage` prints the Compose command to run the jobs with; use it rather
@@ -969,7 +1006,8 @@ Compose refuses to start the overlay until each of these is set:
 | `OMEGA_ASSERTION_JWKS_FILE` | Host path of the Omega issuer JWKS file the gateway checks assertions with. |
 | `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the host-events secrets file that Omega EE also reads; `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key (default `selfhost-1`). |
 | `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file. |
-| `OMEGA_CONSOLE_STATIC_DIR` | Host path of the built Omega Console. |
+| `OMEGA_CONSOLE_STATIC_DIR` | Host path of a locally built Omega Console (overrides the `omega_console_static` volume; use this until `omega-console-static` is published). |
+| `OMEGA_CONSOLE_STATIC_IMAGE` | Opt-in `omega-console-static` bundle image used by `--profile omega-console-bundle` (no image is published yet; defaults to local tag `futureagi/omega-console-static:local`; once published by Omega EE's `publish-ee-registry` workflow, set to `us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>` and pin by `@sha256:...` digest). |
 
 `./services/omega-gateway/scripts/init-selfhost.sh` writes a host-events
 secrets file (`mode 0600`), and
@@ -1005,19 +1043,35 @@ so the Console's own CSP decides who may frame it. Without
 `OMEGA_CONSOLE_UPSTREAM`, `/omega/console/` answers 404 JSON, which the Console
 page reports as "not configured".
 
-1. Build the Console from Omega EE with its embed base: `apps/console`'s
-   `build:embed` script sets `OMEGA_CONSOLE_BASE=/omega/console/` and writes
-   `apps/console/dist-embed` (`console.html` is the entry, hashed files are
-   under `assets/`). The build can need more Node heap than the default
-   (`NODE_OPTIONS=--max-old-space-size=12288`). Then point
-   `OMEGA_CONSOLE_STATIC_DIR` in `.env` at that directory:
+1. Provide the embedded Console bundle (base `/omega/console/`):
+   - **Local source build (available today):** in an Omega EE checkout, build
+     `apps/console` with `build:embed` (`OMEGA_CONSOLE_BASE=/omega/console/`,
+     output `apps/console/dist-embed`) and point `OMEGA_CONSOLE_STATIC_DIR` in
+     `.env` at that directory to bind-mount it directly:
 
-   ```bash
-   # In an Omega EE checkout (a pnpm workspace):
-   pnpm install --frozen-lockfile
-   NODE_OPTIONS=--max-old-space-size=12288 pnpm --filter @omega/console build:embed
-   # .env: OMEGA_CONSOLE_STATIC_DIR=/absolute/path/to/omega-ee/apps/console/dist-embed
-   ```
+     ```bash
+     # In an Omega EE checkout (a pnpm workspace):
+     pnpm install --frozen-lockfile
+     NODE_OPTIONS=--max-old-space-size=12288 pnpm --filter @omega/console build:embed
+     # .env: OMEGA_CONSOLE_STATIC_DIR=/absolute/path/to/omega-ee/apps/console/dist-embed
+     ```
+   - **Opt-in bundle image (once published or locally built):** no
+     `omega-console-static` image is published in Artifact Registry yet. Once
+     published by Omega EE's `publish-ee-registry` workflow (or built locally
+     and tagged `futureagi/omega-console-static:local`), enable
+     `--profile omega-console-bundle` alongside `--profile omega` and set
+     `OMEGA_CONSOLE_STATIC_IMAGE` in `.env`. Canonical target coordinates once
+     published:
+
+     - **Registry:** `us-central1-docker.pkg.dev`
+     - **Repository:** `futureagiprimary/omega-ee/omega-console-static`
+     - **Canonical path:** `us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>` (pin by `@sha256:...` digest once published)
+     - **Staging / prerelease target:** `us-central1-docker.pkg.dev/fagi-omega-staging/omega-staging/omega-console-static:<version>`
+
+     Authenticate Docker to the private Artifact Registry first
+     (`gcloud auth configure-docker us-central1-docker.pkg.dev`). The
+     `omega-console-bundle` init container unpacks `/srv/omega-console` into the
+     shared `omega_console_static` volume before `omega-gateway` starts.
 
 2. Leave `OMEGA_CONSOLE_FRAME_ANCESTORS` unset to allow the UI origin in
    `OMEGA_ALLOWED_ORIGINS` (default `http://localhost:${FRONTEND_PORT:-3000}`),
@@ -1035,10 +1089,18 @@ page reports as "not configured".
    The UI's Console page loads this URL in its frame.
 
 This same-origin route is for local installs. In production run the Console on
-its own origin (Helm: `omega.gateway.console.enabled` and
-`omega.gateway.console.host`) and point the UI at it with
-`VITE_OMEGA_CONSOLE_URL=https://<console host>/omega/console/?embed=1` (Helm:
-`frontend.extraEnv.VITE_OMEGA_CONSOLE_URL`).
+its own origin: on Helm, set `omega.gateway.console.enabled=true` and
+`omega.gateway.console.host`. `omega.gateway.console.bundleImage.repository` is
+empty (`""`) by default (opt-in) so installs serving the Console from a gateway
+image via `omega.gateway.console.staticDir` keep working without an
+initContainer or shadowing `emptyDir`. Once `omega-console-static` is published
+by Omega EE's `publish-ee-registry` workflow, opt in by setting
+`omega.gateway.console.bundleImage.repository=futureagiprimary/omega-ee/omega-console-static`
+(registry defaults to `us-central1-docker.pkg.dev`) and pinning
+`omega.gateway.console.bundleImage.digest` (`sha256:...`) or `tag`. The chart
+derives `VITE_OMEGA_CONSOLE=1` and
+`VITE_OMEGA_CONSOLE_URL=https://<console host>/omega/console/?embed=1` on the
+frontend automatically (outside Helm, set `VITE_OMEGA_CONSOLE_URL` directly).
 
 ### Runtime frontend toggle
 
