@@ -666,6 +666,9 @@ def test_the_budget_follows_the_servers_memory():
         0.0,
     )
     assert roomy.memory == 30 * 2**30 // demo_spans.STATEMENT_SHARE
+    # Several processes build and write at once; a small server gets one.
+    assert 1 <= roomy.workers <= demo_spans.ROOMY_WORKERS
+    assert demo_spans.SMALL_BUDGET.workers == 1
     huge = demo_spans.budget_for(client(200 * 2**30))
     assert huge.memory == demo_spans.STATEMENT_MEMORY
     for small in (client(3 * 2**30), client(0), client(fails=True)):

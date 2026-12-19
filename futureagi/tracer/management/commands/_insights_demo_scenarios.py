@@ -35,8 +35,6 @@ import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from django.db.models import Q
-
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -435,19 +433,6 @@ def eval_ids(projects_by_key: dict) -> dict:
             configs.append(eval_config_id(project.id, spec.key))
             templates.append(eval_template_id(project.id, spec.key))
     return {CustomEvalConfig: configs, EvalTemplate: templates}
-
-
-def remove_eval_results(config_ids) -> int:
-    """Takes out the eval results written for the seeded evals (their Error
-    Feed memberships through the service first, as a reset of an Ask run
-    does). Returns how many rows went."""
-    from tracer.services.eval_tasks.entries import soft_delete_eval_results
-
-    results = EvalLogger._base_manager.filter(
-        Q(custom_eval_config_id__in=list(config_ids))
-    )
-    soft_delete_eval_results(results)
-    return results.delete()[0]
 
 
 def eval_results(plan) -> list[tuple[EvalLogger, dict]]:

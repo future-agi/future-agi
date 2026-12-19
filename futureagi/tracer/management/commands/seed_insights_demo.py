@@ -4466,16 +4466,13 @@ def reset(projects: list[Project], batch: int) -> int:
     # An Ask run's answers name their task by id only (no foreign key in the
     # database), so they go by that id first. Their Error Feed memberships are
     # retired through the service; the rows then go, because a reseed writes
-    # the same ids again.
+    # the same ids again. The eval story's re-score runs as an Ask run does:
+    # its results and rows go the same way.
+    from tracer.management.commands import _insights_demo_rescore as rescores
     from tracer.services.eval_tasks.entries import soft_delete_eval_results
 
-    from tracer.management.commands import _insights_demo_rescore as rescores
-
-    # The eval story's re-score runs as an Ask run does: its results and
-    # rows go the same way.
-    tasks = seeded_ask_ids(projects, "task") + rescores.task_ids(
-        by_spec_key(projects)
-    )
+    keyed = by_spec_key(projects)
+    tasks = seeded_ask_ids(projects, "task") + rescores.task_ids(keyed)
     answers = EvalLogger._base_manager.filter(
         eval_task_id__in=[str(task) for task in tasks]
     )
@@ -4484,8 +4481,12 @@ def reset(projects: list[Project], batch: int) -> int:
     removed += InstantEvalAnswer.objects.filter(task_id__in=tasks).delete()[0]
     removed += InstantEvalRow.objects.filter(task_id__in=tasks).delete()[0]
     # The scenarios' eval results go the same way, before their configs.
-    evals = scenarios.eval_ids(by_spec_key(projects))
-    removed += scenarios.remove_eval_results(evals[CustomEvalConfig])
+    evals = scenarios.eval_ids(keyed)
+    results = EvalLogger._base_manager.filter(
+        custom_eval_config_id__in=list(evals[CustomEvalConfig])
+    )
+    soft_delete_eval_results(results)
+    removed += results.delete()[0]
     for project in projects:
         pid = project.id
         # The map's points and the assignments are the only rows that point
