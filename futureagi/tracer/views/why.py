@@ -39,7 +39,7 @@ from typing import NamedTuple
 import structlog
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import TextField
+from django.db.models import Case, TextField, When
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast
 from rest_framework import serializers, status
@@ -1751,11 +1751,20 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
             running = recent.filter(request=asked).first()
         else:
             # The after side's end moves with the hour, so a run around the
-            # same release is matched on everything else.
+            # same release is matched on everything else. A run around it
+            # that finished within the same window is that answer too: a
+            # second click on a chart's release label opens it again rather
+            # than asking a new one. An open run is joined first.
             key = explanations.question_key(asked)
-            same_release = recent.filter(
-                request__compare__marker_id=asked["compare"]["marker_id"]
-            ).order_by("created_at")
+            same_release = WhyExplanation.no_workspace_objects.filter(
+                project=project,
+                status__in=[*OPEN, COMPLETED],
+                created_at__gte=datetime.now(UTC) - explanations.ACTIVE_RUN_WINDOW,
+                request__compare__marker_id=asked["compare"]["marker_id"],
+            ).order_by(
+                Case(When(status__in=OPEN, then=0), default=1),
+                "-created_at",
+            )
             running = next(
                 (
                     row

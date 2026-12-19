@@ -274,6 +274,38 @@ def test_the_same_release_asked_again_in_the_next_hour_joins_the_open_run(
     assert started == [str(first.id), str(shorter.id)]
 
 
+def test_the_same_release_asked_again_opens_its_finished_answer(
+    organization,
+    workspace,
+    user,
+    observe_project,
+    licensed,
+    explainer_on,
+    started,
+    monkeypatch,
+):
+    """A second click on a chart's release label asks the same question: a
+    run around that release that finished within the window is opened
+    again, not asked anew. Once it is older than that, a new one starts."""
+    at = _days_back(0) - timedelta(hours=1)
+    marker = _marker(observe_project, at=at)
+    client = _session(user, organization, workspace)
+    hour = _hour(datetime.now(UTC))
+    monkeypatch.setattr(why_views, "_latest_end", lambda: hour + timedelta(days=1))
+    body = _before(observe_project, marker, 14)
+    first = _asked(client.post(EXPLANATIONS, body, format="json"))
+    WhyExplanation.no_workspace_objects.filter(id=first.id).update(status="completed")
+    again = _asked(client.post(EXPLANATIONS, body, format="json"))
+    assert again.id == first.id
+    assert started == [str(first.id)]
+
+    old = datetime.now(UTC) - explanations.ACTIVE_RUN_WINDOW - timedelta(minutes=1)
+    WhyExplanation.no_workspace_objects.filter(id=first.id).update(created_at=old)
+    fresh = _asked(client.post(EXPLANATIONS, body, format="json"))
+    assert fresh.id != first.id
+    assert started == [str(first.id), str(fresh.id)]
+
+
 # ─── The release is looked up in the caller's project ────────────────────────
 def test_a_release_of_another_project_answers_404(
     organization, workspace, user, observe_project, licensed, explainer_on, started
