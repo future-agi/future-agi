@@ -8,10 +8,8 @@ from unittest.mock import Mock, patch
 import pytest
 
 from simulate.services.harness_capacity import SandboxCapacity
-from simulate.services.hosted_harness_gateway import (
-    HostedHarnessGateway,
-    create_hosted_job,
-)
+from simulate.services.hosted_harness import create_hosted_job
+from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 from simulate.tests.test_hosted_harness_gateway import _Daytona, _payload
 
 _GATEWAY = "simulate.services.hosted_harness_gateway"
@@ -94,7 +92,7 @@ def test_website_build_not_treated_as_builder_session_in_conversation_watchdog(
     from simulate.models import HostedHarnessConversation
     from simulate.services.hosted_harness_conversation import (
         ensure_conversation,
-        reconcile_conversations,
+        recover_stalled_conversations,
     )
 
     payload = _payload()
@@ -116,10 +114,10 @@ def test_website_build_not_treated_as_builder_session_in_conversation_watchdog(
         organization, payload, idempotency_key="website-watchdog-skip"
     )
     conversation = ensure_conversation(job)
-    assert conversation.state == HostedHarnessConversation.State.IDLE
+    assert conversation.state == HostedHarnessConversation.State.COLD
 
     settings.ALK_HOSTED_BUILDER_SESSION = True
     scheduled: list[str] = []
-    counts = reconcile_conversations(schedule=scheduled.append)
+    counts = recover_stalled_conversations(scheduled.append)
     assert str(conversation.id) not in scheduled
     assert counts["restarted"] == 0
