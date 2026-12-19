@@ -5,7 +5,10 @@
 // The page settles when it has not grown for this long.
 export const SETTLE_MS = 600;
 // However long the page keeps growing, the card stops following it then.
-export const FOLLOW_MAX_MS = 10000;
+// A slow page's map and Explore views can still load after 11 seconds.
+export const FOLLOW_MAX_MS = 15000;
+// The least of the card that shows for it to count as in view.
+const SHOWN_PX = 120;
 // A person who scrolls (a wheel, a touch, a key or the scrollbar) takes
 // over.
 const STOP_EVENTS = ["wheel", "touchmove", "keydown", "pointerdown"];
@@ -19,6 +22,15 @@ const MOVED_PX = 2;
 const topOf = (target) => {
   const box = target?.getBoundingClientRect?.();
   return Number.isFinite(box?.top) ? box.top : null;
+};
+
+// Whether the card's top is on screen with some of it below; a card whose
+// place can't be read counts as in view.
+const inView = (target) => {
+  const top = topOf(target);
+  const height = globalThis.innerHeight;
+  if (top === null || !Number.isFinite(height)) return true;
+  return top >= 0 && top <= height - SHOWN_PX;
 };
 
 /**
@@ -52,9 +64,17 @@ export function followIntoView(target, onSettled) {
     stop();
     onSettled?.();
   }
+  // Settled, or out of time: a card left out of sight (a scroll that did
+  // not land, or a section that loaded after the last check) is brought
+  // back once more, so its outline runs where it is seen. A person who
+  // scrolls ends it at once instead, where they scrolled to.
+  const land = () => {
+    if (!done && !inView(target)) scroll("auto");
+    finish();
+  };
   const restart = () => {
     clearTimeout(settle);
-    settle = setTimeout(finish, SETTLE_MS);
+    settle = setTimeout(land, SETTLE_MS);
   };
   scroll("smooth");
   const Observer = globalThis.ResizeObserver;
@@ -81,7 +101,7 @@ export function followIntoView(target, onSettled) {
   }, POLL_MS);
   for (const name of STOP_EVENTS)
     globalThis.addEventListener?.(name, finish, { passive: true });
-  cap = setTimeout(finish, FOLLOW_MAX_MS);
+  cap = setTimeout(land, FOLLOW_MAX_MS);
   restart();
   return stop;
 }
