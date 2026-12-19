@@ -20,6 +20,46 @@ const HEIGHT = 18;
 const NEAR_GAPS = [10, 26, 46, 70];
 const FAR_GAPS = [100, 140, 190];
 const LOOSE_GAPS = [26, 46, 70, 100, 140, 190];
+// Other groups' dots under a spot: the grid's cell, and how many dots of
+// other groups (Other's too) a clean spot may cover.
+const CELL = 12;
+const FOREIGN_DOTS = 2;
+
+/** Dots ({x, y, owner}) by grid cell, to count the ones under a spot. */
+function dotGrid(dots) {
+  const grid = new Map();
+  for (const dot of dots ?? []) {
+    if (!Number.isFinite(dot?.x) || !Number.isFinite(dot?.y)) continue;
+    const key = `${Math.floor(dot.x / CELL)}:${Math.floor(dot.y / CELL)}`;
+    const cell = grid.get(key);
+    if (cell) cell.push(dot);
+    else grid.set(key, [dot]);
+  }
+  return grid;
+}
+
+/** How many dots of groups other than `owner` sit inside `rect`. */
+function dotsUnder(grid, rect, owner) {
+  if (!grid.size) return 0;
+  const inside = (dot) =>
+    dot.owner !== owner &&
+    dot.x > rect[0] &&
+    dot.x < rect[2] &&
+    dot.y > rect[1] &&
+    dot.y < rect[3];
+  const [left, top] = [Math.floor(rect[0] / CELL), Math.floor(rect[1] / CELL)];
+  const [right, bottom] = [
+    Math.floor(rect[2] / CELL),
+    Math.floor(rect[3] / CELL),
+  ];
+  let n = 0;
+  for (let i = left; i <= right; i += 1) {
+    for (let j = top; j <= bottom; j += 1) {
+      n += (grid.get(`${i}:${j}`) ?? []).filter(inside).length;
+    }
+  }
+  return n;
+}
 
 const near = (r, x, y) => {
   const dx = Math.max(r[0] - x, 0, x - r[2]);
@@ -55,21 +95,37 @@ export function labelWidth(name, extra = "") {
 /**
  * Places `candidates` ({ key, x, y, r, w, h, priority, ring, own }) inside
  * a `width` × `height` frame around `obstacles` (halos and rings: { id, x,
- * y, r, ring }). Returns the placed ones with their box and, when it sits
- * apart, its leader line. `memo` keeps each key's chosen spot.
+ * y, r, ring }) and off other groups' `dots` ({ x, y, owner }, Other's
+ * too). Returns the placed ones with their box and, when it sits apart, its
+ * leader line. `memo` keeps each key's chosen side: a label keeps it while
+ * it clashes with no other label, and a side it can't take for now (a
+ * filter, a longer count) is not forgotten.
  */
-export function placeLabels(candidates, obstacles, width, height, memo) {
+export function placeLabels(
+  candidates,
+  obstacles,
+  width,
+  height,
+  memo,
+  dots = null,
+) {
   const placed = [];
   const leads = [];
   const out = [];
+  const grid = dotGrid(dots);
   const sorted = [...candidates].sort((a, b) => b.priority - a.priority);
   // A label's own halo and failing parts never block it.
   const mine = (o, c) =>
     o.id === c.key || o.id === c.owner || (o.owner && o.owner === c.owner);
-  const foreign = (rect, c) => {
+  // `halos`: only other groups' halos count, not their rings (which a
+  // filter redraws).
+  const foreign = (rect, c, halos = false) => {
     const own = near(rect, c.x, c.y) - Math.max(4, c.r);
     return obstacles.some(
-      (o) => !mine(o, c) && near(rect, o.x, o.y) - o.r < own + 4,
+      (o) =>
+        !mine(o, c) &&
+        !(halos && o.ring) &&
+        near(rect, o.x, o.y) - o.r < own + 4,
     );
   };
   // `loose`: only the frame, other labels and their leaders block, for a
@@ -86,6 +142,8 @@ export function placeLabels(candidates, obstacles, width, height, memo) {
     if (placed.some((p) => overlaps(rect, p))) return true;
     if (leads.some((line) => segmentHits(line, rect))) return true;
     if (loose) return false;
+    // Never over another group's dots: a label there reads as theirs.
+    if (dotsUnder(grid, rect, c.owner ?? c.key) > FOREIGN_DOTS) return true;
     return obstacles.some((o) => {
       if (mine(o, c)) return false;
       const gap = near(rect, o.x, o.y);
@@ -139,8 +197,19 @@ export function placeLabels(candidates, obstacles, width, height, memo) {
     let rect = null;
     let lead = null;
     const kept = memo?.get(c.key);
-    if (kept != null && spots[kept] && !blocked(spots[kept], c)) {
+    // A remembered side holds while it is in the frame and on no other
+    // label, so a filter or a count that changes doesn't flip it.
+    if (
+      kept != null &&
+      spots[kept] &&
+      !foreign(spots[kept], c, true) &&
+      !blocked(spots[kept], c, true, true)
+    ) {
       rect = spots[kept];
+    } else if (kept != null && spots[kept]) {
+      // Not this time: another spot, and the side stays remembered.
+      const index = spots.findIndex((spot) => !blocked(spot, c));
+      if (index >= 0) rect = spots[index];
     } else {
       const index = spots.findIndex((spot) => !blocked(spot, c));
       if (index >= 0) {

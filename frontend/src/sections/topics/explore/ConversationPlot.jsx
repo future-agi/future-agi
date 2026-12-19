@@ -422,7 +422,12 @@ export default function ConversationPlot({
         priority: 85,
       });
     }
-    return placeLabels(candidates, obstacles, width, height, sides);
+    // Every drawn dot, by its group: a label never sits over another
+    // group's (Other's too).
+    const dots = projected.flatMap((g) =>
+      g.points.map((p) => ({ x: p.x, y: p.y, owner: g.topic.id })),
+    );
+    return placeLabels(candidates, obstacles, width, height, sides, dots);
   }, [
     sides,
     compact,

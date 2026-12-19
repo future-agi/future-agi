@@ -398,6 +398,66 @@ describe("labels and marks", () => {
     );
   });
 
+  // A filter changes counts and rings, not where the groups sit: a label
+  // keeps its side while it clashes with no other label.
+  it("keeps a label's side when a filter changes what it says", () => {
+    const label = (w) => ({
+      key: "a",
+      owner: "a",
+      x: 300,
+      y: 200,
+      r: 30,
+      w,
+      h: 18,
+      priority: 50,
+      remember: true,
+    });
+    const memo = new Map([["a", 2]]);
+    // A ring a filter drew just below: the remembered side (below) is no
+    // longer clean, but nothing else is there.
+    const ring = [
+      { id: "lobe:x", owner: "b", x: 300, y: 262, r: 14, ring: true },
+    ];
+    const [below] = placeLabels([label(120)], ring, 600, 400, memo);
+    expect(below.top).toBeGreaterThan(200);
+    expect(memo.get("a")).toBe(2);
+    // Another label on that side: it moves for now, and its side is kept.
+    const other = { ...label(120), key: "b", owner: "b", y: 279, priority: 90 };
+    const placed = placeLabels([label(120), other], [], 600, 400, memo);
+    const a = placed.find((item) => item.key === "a");
+    expect(a.top).toBeLessThan(200);
+    expect(memo.get("a")).toBe(2);
+  });
+
+  // A label never sits over another group's dots (Other's too), however
+  // free the spot is of halos.
+  it("keeps a label off other groups' dots", () => {
+    const label = {
+      key: "a",
+      owner: "a",
+      x: 300,
+      y: 200,
+      r: 30,
+      w: 80,
+      h: 18,
+      priority: 50,
+      remember: true,
+    };
+    const clean = placeLabels([label], [], 600, 400, new Map());
+    expect(clean[0].top).toBeLessThan(200);
+    // Other's dots right above the group: the label goes elsewhere.
+    const dots = Array.from({ length: 12 }, (_, i) => ({
+      x: 270 + i * 5,
+      y: 155,
+      owner: "other",
+    }));
+    const [moved] = placeLabels([label], [], 600, 400, new Map(), dots);
+    expect(moved.top).toBeGreaterThan(150);
+    expect(moved.left === clean[0].left && moved.top === clean[0].top).toBe(
+      false,
+    );
+  });
+
   it("rings a part spread through its group dot by dot, not as a circle", () => {
     // Ten dots of the part strewn across a group of radius 50.
     const points = Array.from({ length: 10 }, (_, i) => ({

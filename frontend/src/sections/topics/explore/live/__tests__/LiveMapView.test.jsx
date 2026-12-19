@@ -497,6 +497,11 @@ describe("live conversation map", () => {
       expect(enqueueSnackbar).toHaveBeenCalledWith(ignored, expect.anything()),
     );
     expect(decide.mock.calls[0][0]).toMatchObject({ action: "ignore" });
+    // The island leaves the map at once, before the map reads again: its
+    // dots stay, as Other.
+    expect(
+      screen.queryByRole("button", { name: /Price match request, 1,180/ }),
+    ).toBeNull();
     const [, options] = enqueueSnackbar.mock.calls.find(
       ([text]) => text === ignored,
     );
@@ -504,6 +509,12 @@ describe("live conversation map", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await vi.waitFor(() =>
       expect(decide.mock.calls[1][0]).toMatchObject({ action: "reopen" }),
+    );
+    // Undone, it is an island again at once.
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Price match request, 1,180/ }),
+      ).toBeInTheDocument(),
     );
   });
 
