@@ -785,6 +785,34 @@ InactiveScope.propTypes = {
   projectId: PropTypes.string,
 };
 
+// The date pill of a page that reads one fixed range (All projects reads
+// the past 7 days), muted and inert as above, its tooltip naming the range.
+export function InertDatePill({ label, tip }) {
+  return (
+    <CustomTooltip show describeChild title={tip} arrow placement="bottom">
+      <Box component="span" tabIndex={0} sx={{ display: "flex" }}>
+        <ButtonBase disabled aria-disabled="true" sx={PILL_SX}>
+          <Iconify
+            icon="solar:calendar-linear"
+            width={15}
+            sx={{ color: "text.disabled" }}
+          />
+          {label}
+          <Iconify
+            icon="solar:alt-arrow-down-linear"
+            width={12}
+            sx={{ color: "text.disabled", flexShrink: 0 }}
+          />
+        </ButtonBase>
+      </Box>
+    </CustomTooltip>
+  );
+}
+InertDatePill.propTypes = {
+  label: PropTypes.string.isRequired,
+  tip: PropTypes.string.isRequired,
+};
+
 // Keep the change link separate from Reports so each is independently
 // focusable. It shows only with at least one change: nothing while the
 // count loads, cannot be read, or is zero. Its count is the changes summary

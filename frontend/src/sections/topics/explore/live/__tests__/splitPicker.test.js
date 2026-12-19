@@ -98,7 +98,8 @@ describe("splitPickerProperties", () => {
     expect(reasons).toEqual({
       user_id_type: "Not kept with topics: can’t be split",
       trace_name: "Not kept with topics: can’t be split",
-      input: "Not kept with topics: can’t be split",
+      // A whole message: long text, as the design names it.
+      input: "Free text: can’t be split",
       user: "Per-user ID: can’t be split",
     });
   });

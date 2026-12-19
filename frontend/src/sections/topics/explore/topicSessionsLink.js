@@ -27,11 +27,127 @@ export function topicParam(lens, topicId) {
   return `${group}:${id}`;
 }
 
+// A slice of the topic rides after it in the same parameter, as Explore's
+// views open one: `;outcome=unresolved` (how it ended), `;signal=reasked`
+// (a behaviour users showed), `;attr.prompt_version=v2.4` (one group). The
+// list's server keeps the topic's units in the slice and names it back.
+const SLICE_SEPARATOR = ";";
+const ATTR_PREFIX = "attr.";
+// The list takes a topic parameter of at most this many characters.
+const PARAM_CHARS = 128;
+const SLICE_VALUE_CHARS = 64;
+const ATTR_KEY = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+export const SLICE_OUTCOMES = {
+  resolved: "Resolved",
+  partial: "Partly resolved",
+  escalated: "Escalated",
+  unresolved: "Unresolved",
+  unclear: "Unclear",
+};
+export const SLICE_SIGNALS = {
+  reasked: "Re-asked",
+  corrected: "Corrected the agent",
+  left_mid: "Left mid-conversation",
+  asked_human: "Asked for a human",
+};
+
+const sliceValue = (value) => {
+  const text = String(value ?? "").trim();
+  return text && text.length <= SLICE_VALUE_CHARS && !text.includes(";")
+    ? text
+    : null;
+};
+
+/** The slice's parts as `key=value` strings, in a fixed order. */
+function sliceParts(slice) {
+  if (!slice) return [];
+  const parts = [];
+  if (SLICE_OUTCOMES[slice.outcome]) parts.push(`outcome=${slice.outcome}`);
+  if (SLICE_SIGNALS[slice.signal]) parts.push(`signal=${slice.signal}`);
+  Object.entries(slice.attrs ?? {}).forEach(([key, value]) => {
+    const text = sliceValue(value);
+    if (ATTR_KEY.test(key) && !key.includes("__") && text)
+      parts.push(`${ATTR_PREFIX}${key}=${text}`);
+  });
+  return parts;
+}
+
+/** The topic parameter with its slice; the slice's parts that would make it
+ * too long for the list are left out. */
+export function topicSliceParam(lens, topicId, slice) {
+  const param = topicParam(lens, topicId);
+  if (!param) return null;
+  return sliceParts(slice).reduce((text, part) => {
+    const next = `${text}${SLICE_SEPARATOR}${part}`;
+    return next.length <= PARAM_CHARS ? next : text;
+  }, param);
+}
+
+/** `{outcome, signal, attrs}` of a topic parameter's slice; null with none. */
+export function readTopicSlice(raw) {
+  const [, ...parts] = String(raw ?? "").split(SLICE_SEPARATOR);
+  const slice = {};
+  parts.forEach((part) => {
+    const at = part.indexOf("=");
+    if (at <= 0) return;
+    const key = part.slice(0, at).trim();
+    const value = sliceValue(part.slice(at + 1));
+    if (!value) return;
+    if (key === "outcome" && SLICE_OUTCOMES[value]) slice.outcome = value;
+    else if (key === "signal" && SLICE_SIGNALS[value]) slice.signal = value;
+    else if (key.startsWith(ATTR_PREFIX)) {
+      const name = key.slice(ATTR_PREFIX.length);
+      if (ATTR_KEY.test(name) && !name.includes("__"))
+        slice.attrs = { ...slice.attrs, [name]: value };
+    }
+  });
+  return Object.keys(slice).length ? slice : null;
+}
+
+/** An attribute's name as a chip says it: "prompt_version" → "Prompt version". */
+export function sliceAttrLabel(key) {
+  const words = String(key ?? "")
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return words ? `${words[0].toUpperCase()}${words.slice(1)}` : "";
+}
+
+/** The chips a slice reads as, each with the slice left once it is removed. */
+export function sliceChips(slice) {
+  if (!slice) return [];
+  const chips = [];
+  if (slice.outcome)
+    chips.push({
+      key: "outcome",
+      label: `Ended as = ${SLICE_OUTCOMES[slice.outcome]}`,
+      rest: { ...slice, outcome: undefined },
+    });
+  if (slice.signal)
+    chips.push({
+      key: "signal",
+      label: `Users did: ${SLICE_SIGNALS[slice.signal]}`,
+      rest: { ...slice, signal: undefined },
+    });
+  Object.entries(slice.attrs ?? {}).forEach(([key, value]) => {
+    const attrs = { ...slice.attrs };
+    delete attrs[key];
+    chips.push({
+      key: `attr.${key}`,
+      label: `${sliceAttrLabel(key)} is ${value}`,
+      rest: { ...slice, attrs },
+    });
+  });
+  return chips;
+}
+
 /**
  * The address of the topic's sessions: `{projectId, unit, lens, topicId,
- * name, back}`. `name` is what the chip says before the list answers;
- * `back` is the topic page's own address (a path in this app), for "Back
- * to topic". Null when the topic id can't be sent.
+ * name, back, slice}`. `name` is what the chip says before the list
+ * answers; `back` is the topic page's own address (a path in this app), for
+ * "Back to topic"; `slice` (`{outcome, signal, attrs}`) narrows the list to
+ * part of the topic. Null when the topic id can't be sent.
  */
 export function topicSessionsLink({
   projectId,
@@ -40,8 +156,9 @@ export function topicSessionsLink({
   topicId,
   name,
   back,
+  slice,
 }) {
-  const param = topicParam(lens, topicId);
+  const param = topicSliceParam(lens, topicId, slice);
   if (!projectId || !param) return null;
   const base = `/dashboard/observe/${projectId}`;
   const params = new URLSearchParams();
@@ -71,21 +188,37 @@ export function topicSessionsLink({
 export function readTopicFilter(search) {
   const params = new URLSearchParams(search || "");
   const raw = String(params.get(TOPIC_FILTER_PARAM) || "").trim();
-  const at = raw.lastIndexOf(":");
+  const head = raw.split(SLICE_SEPARATOR)[0];
+  const at = head.lastIndexOf(":");
   if (at <= 0) return null;
-  const lens = raw.slice(0, at);
-  const topicId = raw.slice(at + 1);
-  const param = topicParam(lens, topicId);
+  const lens = head.slice(0, at);
+  const topicId = head.slice(at + 1);
+  const slice = readTopicSlice(raw);
+  const param = topicSliceParam(lens, topicId, slice);
   if (!param) return null;
   const back = params.get(TOPIC_BACK_PARAM) || "";
   return {
     param,
     lens,
     topicId,
+    ...(slice && { slice }),
     name: String(params.get(TOPIC_NAME_PARAM) || "").slice(0, NAME_CHARS),
     back:
       back.startsWith("/dashboard/") && !back.startsWith("//") ? back : null,
   };
+}
+
+/** The address with the topic's slice changed to `slice` (a slice chip's ×
+ * leaves the topic and the rest of its slice). */
+export function withTopicSlice(search, slice) {
+  const params = new URLSearchParams(search || "");
+  const filter = readTopicFilter(search);
+  if (!filter) return search || "";
+  params.set(
+    TOPIC_FILTER_PARAM,
+    topicSliceParam(filter.lens, filter.topicId, slice),
+  );
+  return `?${params}`;
 }
 
 /** The address without the topic filter, as the chip's × leaves it. */

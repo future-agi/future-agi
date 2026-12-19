@@ -61,7 +61,7 @@ function Where() {
   return <div data-testid="where">{location.pathname + location.search}</div>;
 }
 
-const setup = (view, { config, filters = scope.filters } = {}) => {
+const setup = (view, { config, filters = scope.filters, sessionsOf } = {}) => {
   const client = new QueryClient();
   if (config) client.setQueryData(topicsKeys.config("p1"), config);
   const onOpen = vi.fn();
@@ -76,6 +76,7 @@ const setup = (view, { config, filters = scope.filters } = {}) => {
             view={view}
             onView={onView}
             onOpen={onOpen}
+            sessionsOf={sessionsOf}
           />
           <Where />
         </MemoryRouter>
@@ -741,6 +742,34 @@ describe("What to fix first", () => {
     );
   });
 
+  it("opens a row's unresolved sessions when the list can", () => {
+    reads.views.fixfirst = envelope("fixfirst", {
+      items: [
+        {
+          topic_id: "refund",
+          name: "Refund status",
+          lost: 3920,
+          unresolved: 3920,
+          no_tool_escalated: 0,
+          running_share: 0.36,
+          chips: [],
+          ranked: true,
+        },
+      ],
+    });
+    const sessionsOf = vi.fn((t) => `/sessions?topic=want:${t.topic_id}`);
+    const { onOpen } = setup("fixfirst", { sessionsOf });
+    fireEvent.click(screen.getByRole("button", { name: /^Refund status: / }));
+    expect(sessionsOf).toHaveBeenLastCalledWith(
+      expect.objectContaining({ topic_id: "refund" }),
+      { outcome: "unresolved" },
+    );
+    expect(screen.getByTestId("where")).toHaveTextContent(
+      "/sessions?topic=want:refund",
+    );
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
   it("says what lost counts and who is not ranked in the server's words", () => {
     const lostNote =
       "Lost: ended unresolved, plus escalated where the agent has no tool";
@@ -1123,6 +1152,19 @@ describe("Struggles with no error", () => {
       "/sessions?topic=want:promo",
     );
   });
+
+  it("opens only the sessions that showed the signal", () => {
+    reads.views.silent = envelope("silent", {
+      items: silentItems,
+      extra: { signal: "reasked", avg_signal_rate: 0.12, row_lens: "want" },
+    });
+    const sessionsOf = vi.fn(() => "/sessions");
+    setup("silent", { sessionsOf });
+    expect(sessionsOf).toHaveBeenCalledWith(
+      expect.objectContaining({ topic_id: "promo", lens: "want" }),
+      { signal: "reasked" },
+    );
+  });
 });
 
 describe("Evals vs users", () => {
@@ -1426,6 +1468,41 @@ describe("Who is hit hardest, row by row", () => {
       "About 1,368 more not resolved than if it matched the rest",
     );
     expect(tip).toHaveTextContent("Click to open Refund status");
+  });
+
+  it("opens the group's sessions in its topic when the list can", () => {
+    reads.views.hurt = hurt;
+    const sessionsOf = vi.fn((t) => `/sessions?topic=${t.lens}:${t.topic_id}`);
+    setup("hurt", { sessionsOf });
+    const row = screen.getByRole("button", {
+      name: "Refund status, Prompt v2.4: 55% vs 91% for the rest",
+    });
+    fireEvent.click(row);
+    expect(sessionsOf).toHaveBeenLastCalledWith(
+      expect.objectContaining({ topic_id: "refund", lens: "want" }),
+      { attrs: { prompt_version: "v2.4" } },
+    );
+    expect(screen.getByTestId("where")).toHaveTextContent(
+      "/sessions?topic=want:refund",
+    );
+  });
+
+  it("opens the topic for a group that is a range", () => {
+    reads.views.hurt = envelope("hurt", {
+      ...hurt,
+      items: [{ ...item, cut: { lo: 1.2, hi: null }, v: "q4" }],
+    });
+    const sessionsOf = vi.fn(() => "/sessions");
+    const { onOpen } = setup("hurt", { sessionsOf });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Refund status, Prompt v2.4: 55% vs 91% for the rest",
+      }),
+    );
+    expect(onOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ topic_id: "refund" }),
+      undefined,
+    );
   });
 
   it("starts a report asking why the topic is worse for the group", () => {

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   readTopicFilter,
+  sliceChips,
   topicListName,
   topicParam,
   topicSessionsLink,
+  topicSliceParam,
+  withTopicSlice,
   withoutTopicFilter,
 } from "../topicSessionsLink";
 
@@ -71,5 +74,64 @@ describe("topicSessionsLink", () => {
     });
     expect(readTopicFilter("?topic=want:nope")).toBeNull();
     expect(withoutTopicFilter(search)).toBe("?tab=sessions");
+  });
+});
+
+describe("a slice of the topic", () => {
+  const slice = {
+    outcome: "unresolved",
+    signal: "reasked",
+    attrs: { prompt_version: "v2.4" },
+  };
+
+  it("rides after the topic, and reads back with its chips", () => {
+    const link = topicSessionsLink({
+      projectId: "p1",
+      lens: "want",
+      topicId: TID,
+      name: "Refund status",
+      slice,
+    });
+    const param = new URL(link, "https://x.invalid").searchParams.get("topic");
+    expect(param).toBe(
+      `want:${TID};outcome=unresolved;signal=reasked;attr.prompt_version=v2.4`,
+    );
+    const filter = readTopicFilter(`?topic=${encodeURIComponent(param)}`);
+    expect(filter.topicId).toBe(TID);
+    expect(filter.slice).toEqual(slice);
+    expect(sliceChips(filter.slice).map((chip) => chip.label)).toEqual([
+      "Ended as = Unresolved",
+      "Users did: Re-asked",
+      "Prompt version is v2.4",
+    ]);
+  });
+
+  it("leaves out what the list can't take", () => {
+    expect(
+      topicSliceParam("want", TID, {
+        outcome: "sideways",
+        signal: "x",
+        attrs: { a__in: "1", model: "a;b", plan: "x".repeat(65) },
+      }),
+    ).toBe(`want:${TID}`);
+    // A part that would make the parameter too long for the list.
+    const long = topicSliceParam("want", TID, {
+      outcome: "unresolved",
+      attrs: { a: "x".repeat(60), b: "y".repeat(60) },
+    });
+    expect(long.length).toBeLessThanOrEqual(128);
+    expect(long).toContain(";outcome=unresolved");
+  });
+
+  it("drops one part with its chip's ×, keeping the topic and the rest", () => {
+    const param = topicSliceParam("want", TID, slice);
+    const search = `?tab=sessions&topic=${encodeURIComponent(param)}`;
+    const [outcome] = sliceChips(readTopicFilter(search).slice);
+    const next = withTopicSlice(search, outcome.rest);
+    expect(readTopicFilter(next).slice).toEqual({
+      signal: "reasked",
+      attrs: { prompt_version: "v2.4" },
+    });
+    expect(new URLSearchParams(next).get("tab")).toBe("sessions");
   });
 });

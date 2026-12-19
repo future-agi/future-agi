@@ -61,19 +61,32 @@ export async function previewOwnTopic(body, signal) {
  */
 // One read answers both the All projects overview and the pick cards'
 // headlines (``select``): the same key, so they share a single request.
-export function useOrgOverview(range, enabled = true, select = undefined) {
+// `filters` (API filters of System fields) narrow every project; a filtered
+// read keeps the page it replaces on screen until it lands.
+export function useOrgOverview(
+  range,
+  enabled = true,
+  select = undefined,
+  filters = undefined,
+) {
+  const narrowed = filters?.length ? JSON.stringify(filters) : undefined;
   return useQuery({
-    queryKey: topicsKeys.org({ view: "overview", ...range }),
+    queryKey: topicsKeys.org({
+      view: "overview",
+      ...range,
+      ...(narrowed && { filters: narrowed }),
+    }),
     select,
     queryFn: async ({ signal }) =>
       result(
         await axios.get(apiPath("/tracer/topics/org-overview/"), {
-          params: range,
+          params: { ...range, filters: narrowed },
           signal,
         }),
       ),
     enabled: Boolean(enabled),
     staleTime: 60_000,
+    placeholderData: narrowed ? (previous) => previous : undefined,
     retry,
     meta: { errorHandled: true },
   });

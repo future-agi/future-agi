@@ -87,6 +87,27 @@ describe("the topic filter over Sessions", () => {
     expect(screen.getByRole("link", { name: "Open topic" })).toBeVisible();
   });
 
+  it("names the part of the topic Explore opened, each part removable", () => {
+    const sliced = topicSessionsLink({
+      projectId: "p1",
+      lens: "want",
+      topicId: TID,
+      name: "Refund status",
+      slice: { outcome: "unresolved", attrs: { prompt_version: "v2.4" } },
+    });
+    mount(sliced);
+    expect(screen.getByText("Topic is Refund status")).toBeVisible();
+    expect(screen.getByText("Ended as = Unresolved")).toBeVisible();
+    expect(screen.getByText("Prompt version is v2.4")).toBeVisible();
+    // The outcome chip's ×: the topic and the group stay.
+    const [, outcomeClose] = screen.getAllByTestId("CancelIcon");
+    fireEvent.click(outcomeClose);
+    const topic = new URLSearchParams(
+      screen.getByTestId("where").textContent,
+    ).get("topic");
+    expect(topic).toBe(`want:${TID};attr.prompt_version=v2.4`);
+  });
+
   it("removes the filter from its chip, and says so", () => {
     mount();
     fireEvent.click(screen.getByTestId("CancelIcon"));

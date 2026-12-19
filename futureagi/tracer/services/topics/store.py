@@ -281,6 +281,149 @@ def write_centroids(
     return written
 
 
+# ─── What an added topic took ────────────────────────────────────────────────
+# A topic a person added keeps a note, in its origin_ref, of where each
+# session it took was before: the sessions it was made from, and the ones
+# its sorting moved in. Undoing the add, or removing the topic while it
+# sorts, puts each session still in it back there and drops the note. The
+# note groups sessions by the place they came from and names each once, at
+# most MAX_NOTED of them (about 200 KB). The lens's next re-sort drops a
+# note older than the undo window, and the topic's page read leaves it out.
+TOOK = "took"
+TOOK_KEPT = timedelta(hours=24)
+# Topic rows are read whole by the lens's reads, so the note stays small: an
+# added topic whose note names this many sessions takes no more (the
+# re-sort leaves the rest where they are), so its undo stays exact.
+MAX_NOTED = 5000
+# Placed by: the session had no place in the lens before.
+UNPLACED = ""
+_RETURN_CHUNK = 1000
+
+
+def placed_now(rows) -> dict[str, tuple]:
+    """{unit id: (topic id, sub-topic id, placed by, distance)} of assignment
+    rows as they are."""
+    placed = {}
+    for row in rows:
+        topic_id = getattr(row, "topic_id", None)
+        sub_id = getattr(row, "sub_topic_id", None)
+        placed[str(row.unit_id)] = (
+            str(topic_id) if topic_id else None,
+            str(sub_id) if sub_id else None,
+            getattr(row, "assigned_by", None) or UNPLACED,
+            getattr(row, "distance", None),
+        )
+    return placed
+
+
+def took_note(origin_ref) -> dict | None:
+    ref = origin_ref if isinstance(origin_ref, dict) else {}
+    note = ref.get(TOOK)
+    return note if isinstance(note, dict) else None
+
+
+def note_took(origin_ref, moves: dict, now) -> dict:
+    """``origin_ref`` with ``moves`` added to what its topic took: {unit id:
+    (topic id, sub-topic id, placed by, distance)} of where each session was
+    (placed by UNPLACED: it had no place). A session noted already keeps its
+    first place."""
+    ref = dict(origin_ref) if isinstance(origin_ref, dict) else {}
+    note = took_note(ref) or {}
+    groups = [
+        {
+            "topic": group.get("topic"),
+            "sub": group.get("sub"),
+            "by": group.get("by") or UNPLACED,
+            "units": list(group.get("units") or []),
+            "dist": list(group.get("dist") or []),
+        }
+        for group in note.get("from") or []
+        if isinstance(group, dict)
+    ]
+    seen = {unit_id for group in groups for unit_id in group["units"]}
+    index = {(group["topic"], group["sub"], group["by"]): group for group in groups}
+    for raw_id, (topic_id, sub_id, by, distance) in moves.items():
+        unit_id = str(raw_id)
+        if unit_id in seen:
+            continue
+        if len(seen) >= MAX_NOTED:
+            break
+        seen.add(unit_id)
+        key = (topic_id or None, sub_id or None, by or UNPLACED)
+        group = index.get(key)
+        if group is None:
+            group = {
+                "topic": key[0],
+                "sub": key[1],
+                "by": key[2],
+                "units": [],
+                "dist": [],
+            }
+            index[key] = group
+            groups.append(group)
+        group["units"].append(unit_id)
+        group["dist"].append(None if distance is None else round(float(distance), 6))
+    ref[TOOK] = {"at": note.get("at") or now.isoformat(), "from": groups}
+    return ref
+
+
+def note_expired(origin_ref, now) -> bool:
+    """Whether the topic's note is older than the undo window."""
+    note = took_note(origin_ref)
+    if note is None:
+        return False
+    try:
+        at = datetime.fromisoformat(str(note.get("at")))
+    except ValueError:
+        return True
+    return at < now - TOOK_KEPT
+
+
+def give_back(project, lens: str, topic_id, note, taxonomy_version: int, now) -> int:
+    """Puts each session the topic ``topic_id`` still holds of those its
+    ``note`` names back where it was: its topic (None is Other), subtopic,
+    placer and distance. One that had no place loses the one it was given.
+    Returns how many."""
+    pid = _pid(project)
+    returned = 0
+    for group in (note or {}).get("from") or []:
+        if not isinstance(group, dict):
+            continue
+        units = [str(unit_id) for unit_id in group.get("units") or []]
+        distances = dict(zip(units, group.get("dist") or [], strict=False))
+        for start in range(0, len(units), _RETURN_CHUNK):
+            held = TopicAssignment.no_workspace_objects.filter(
+                project_id=pid,
+                lens=lens,
+                topic_id=topic_id,
+                unit_id__in=units[start : start + _RETURN_CHUNK],
+            )
+            if not group.get("by"):
+                returned += held.update(deleted=True, deleted_at=now, updated_at=now)
+                continue
+            rows = list(held.only("id", "unit_id"))
+            for row in rows:
+                row.topic_id = group.get("topic") or None
+                row.sub_topic_id = group.get("sub") or None
+                row.assigned_by = group["by"]
+                row.distance = distances.get(str(row.unit_id))
+                row.taxonomy_version = int(taxonomy_version or 0)
+                row.updated_at = now
+            TopicAssignment.no_workspace_objects.bulk_update(
+                rows,
+                [
+                    "topic",
+                    "sub_topic",
+                    "assigned_by",
+                    "distance",
+                    "taxonomy_version",
+                    "updated_at",
+                ],
+            )
+            returned += len(rows)
+    return returned
+
+
 # ─── Reads ───────────────────────────────────────────────────────────────────
 def facts(
     project,

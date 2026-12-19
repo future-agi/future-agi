@@ -244,6 +244,69 @@ describe("the value picker's keys", () => {
   });
 });
 
+describe("each value's sessions", () => {
+  const modelChoices = (choices) => ({
+    ValuePickerOverride: undefined,
+    properties: [
+      {
+        id: "model",
+        name: "Model",
+        category: "system",
+        type: "string",
+        choices,
+      },
+    ],
+    currentFilters: [modelRow([])],
+  });
+  const open = () =>
+    fireEvent.click(
+      document.querySelector('[data-filter-value-trigger="model"]'),
+    );
+
+  it("stand beside each value the read counted", () => {
+    panel(
+      modelChoices([
+        { value: "gpt-5.1", label: "gpt-5.1", count: 1204 },
+        { value: "o3", label: "o3", count: 0 },
+      ]),
+    );
+    open();
+    const row = document.querySelector('[data-filter-value-option="gpt-5.1"]');
+    expect(row).toHaveTextContent("gpt-5.1");
+    expect(row.querySelector("[data-filter-value-count]")).toHaveTextContent(
+      "1,204",
+    );
+    expect(
+      document
+        .querySelector('[data-filter-value-option="o3"]')
+        .querySelector("[data-filter-value-count]"),
+    ).toHaveTextContent("0");
+  });
+
+  it("are left out where the read gives none", () => {
+    panel(modelChoices(["gpt-5.1", { value: "o3", label: "o3" }]));
+    open();
+    expect(document.querySelector("[data-filter-value-count]")).toBeNull();
+  });
+});
+
+describe("a heading", () => {
+  it("names the panel where its reach needs saying", () => {
+    panel({ title: "Filter all projects" });
+    expect(
+      screen.getByRole("heading", { name: "Filter all projects" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("dialog", { name: "Filter all projects" }),
+    ).toBeVisible();
+  });
+
+  it("is not there by default", () => {
+    panel();
+    expect(screen.queryByRole("heading")).toBeNull();
+  });
+});
+
 describe("the match count", () => {
   const count = { matched: 1204, total: 184230, many: "sessions" };
 

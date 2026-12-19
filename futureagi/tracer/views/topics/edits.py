@@ -14,7 +14,10 @@ points at the topic it went into, so reads show its sessions there.
 Adding a topic, splitting one, and removing a topic that was still sorting
 queue a re-sort of the lens's sessions (``TopicResortWorkflow``); a build
 without it refuses those changes with a 409. Each change can be undone for
-24 hours, unless a newer change touched the same topics.
+24 hours, unless a newer change touched the same topics. An added topic
+notes where each session it took was (the ones it was made from and the ones
+its sorting moved in); undoing the add, or removing the topic while it
+sorts, puts each of them back there, subtopic and placer included.
 
 The hourly alert sweep mutes the alerts of hidden and merged topics. A topic
 shown again (unhide, unmerge, or undoing a hide, merge or split) turns those
@@ -171,6 +174,12 @@ def _sorting(topic) -> bool:
     return bool(progress.get("started_at")) and not progress.get("finished_at")
 
 
+def _adds(topic) -> bool:
+    """A topic a person added (not a part of a split topic): it keeps a note
+    of the sessions it took."""
+    return topic.origin == TopicOrigin.USER and not _ref(topic).get("split_from")
+
+
 def _names(topics) -> dict[str, str]:
     return {str(topic.id): topic.name for topic in topics}
 
@@ -310,6 +319,58 @@ class _Change:
                 taxonomy_version=version,
             )
 
+    def seed(self, topic, unit_ids, version: int) -> int:
+        """Places the sessions ``unit_ids`` in an added ``topic`` as a
+        person's, and notes where each was, so undoing the add or removing
+        the topic gives it back. Returns how many sessions were found."""
+        from tracer.services.topics import store
+
+        facts = self.facts(unit_ids) if unit_ids else []
+        if not facts:
+            return 0
+        found = [str(fact.unit_id) for fact in facts]
+        before = store.placed_now(
+            store.assignments(self.project, self.lens, unit_ids=set(found))
+        )
+        self.place(facts, topic.id, version)
+        unplaced = (None, None, store.UNPLACED, None)
+        moves = {unit_id: before.get(unit_id, unplaced) for unit_id in found}
+        topic.origin_ref = store.note_took(topic.origin_ref, moves, self.now)
+        self._save(topic, "origin_ref")
+        return len(facts)
+
+    def give_back(self, topics) -> int:
+        """Puts every session an added topic still holds of those it took
+        back where it was (its topic, subtopic, placer and distance), and
+        drops the topic's note of them. Returns how many."""
+        from tracer.services.topics import store
+
+        returned = 0
+        for topic in topics:
+            ref = _ref(topic)
+            note = ref.pop(store.TOOK, None)
+            if not isinstance(note, dict):
+                continue
+            returned += store.give_back(
+                self.project, self.lens, topic.id, note, self.next_version(), self.now
+            )
+            topic.origin_ref = ref
+            self._save(topic, "origin_ref")
+        return returned
+
+    def refill(self, topics, removed) -> None:
+        """An added topic removed while it sorted comes back sorting again,
+        with the sessions it was made from (its sessions went back when it
+        was removed)."""
+        for topic in topics:
+            ref = _ref(topic)
+            if str(topic.id) not in removed or not _adds(topic):
+                continue
+            seed = ref.get("seed") if isinstance(ref.get("seed"), dict) else {}
+            self.seed(topic, seed.get("unit_ids") or [], self.next_version())
+            topic.sort_progress = self.sort_progress()
+            self._save(topic, "sort_progress")
+
     def new_topic(self, **fields) -> Topic:
         return Topic.objects.create(
             project=self.project,
@@ -347,6 +408,7 @@ class _Change:
         # A topic still sorting in was never filled: hiding removes it, and
         # its sessions go back to their topics.
         removed = [str(t.id) for t in topics if _sorting(t)]
+        self.give_back([t for t in topics if str(t.id) in removed])
         payload: dict[str, Any] = {
             "topic_ids": [str(t.id) for t in topics],
             "names": _names(topics),
@@ -373,6 +435,7 @@ class _Change:
             topic.status = TopicStatus.ACTIVE
             topic.origin_ref = ref
             self._save(topic, "status", "origin_ref")
+        self.refill(topics, removed)
         payload: dict[str, Any] = {
             "topic_ids": [str(t.id) for t in topics],
             "names": _names(topics),
@@ -477,12 +540,10 @@ class _Change:
             origin_ref={"seed": {"unit_ids": unit_ids}} if unit_ids else {},
             sort_progress=self.sort_progress(),
         )
-        facts = self.facts(unit_ids) if unit_ids else []
-        self.place(facts, topic.id, version)
         payload = {
             "topic_ids": [str(topic.id)],
             "names": {str(topic.id): topic.name},
-            "unit_ids_count": len(facts),
+            "unit_ids_count": self.seed(topic, unit_ids, version),
         }
         return _Done(payload, [str(topic.id)], version, [str(topic.id)])
 
@@ -722,11 +783,13 @@ class _Change:
             topic.status = before.get(str(topic.id)) or TopicStatus.ACTIVE
             topic.origin_ref = ref
             self._save(topic, "status", "origin_ref")
+        self.refill(topics, removed)
         return {"topic_ids": [str(t.id) for t in topics], "status": before}, removed
 
     def _undo_unhide(self, payload):
         topics = self.lock(payload.get("topic_ids") or [])
         removed = [str(i) for i in payload.get("removed") or []]
+        self.give_back([t for t in topics if str(t.id) in removed])
         for topic in topics:
             topic.status = TopicStatus.HIDDEN
             if str(topic.id) in removed:
@@ -769,8 +832,14 @@ class _Change:
         return [str(t.id) for t in topics]
 
     def _undo_add(self, payload):
-        removed = self._remove(self.lock(payload.get("topic_ids") or []))
-        return {"removed": removed}, removed
+        topics = self.lock(payload.get("topic_ids") or [])
+        # Every session the topic took goes straight back where it was. The
+        # re-sort only drops the topic's centroid and sends a session it took
+        # with no note (an add from before notes were kept) to the nearest
+        # kept topic.
+        returned = self.give_back(topics)
+        removed = self._remove(topics)
+        return {"removed": removed, "returned": returned}, removed
 
     def _undo_split(self, payload):
         (source,) = self.lock(payload.get("topic_ids") or [])

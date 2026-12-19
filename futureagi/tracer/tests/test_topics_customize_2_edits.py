@@ -235,7 +235,17 @@ def test_add_with_sessions_places_them_by_hand(auth_client, observe_project, fac
     (made_id,) = result["topic_ids"]
     assert facts.assigned == [("u1", made_id, "human", 1), ("u2", made_id, "human", 1)]
     made = Topic.objects.get(id=made_id)
-    assert made.origin_ref == {"seed": {"unit_ids": ["u1", "u2", "u3"]}}
+    assert made.origin_ref["seed"] == {"unit_ids": ["u1", "u2", "u3"]}
+    # Where each placed session was, so undoing the add gives it back.
+    assert made.origin_ref["took"]["from"] == [
+        {
+            "topic": None,
+            "sub": None,
+            "by": "centroid",
+            "units": ["u1", "u2"],
+            "dist": [None, None],
+        }
+    ]
     assert TopicEdit.objects.get().payload["unit_ids_count"] == 2
 
 

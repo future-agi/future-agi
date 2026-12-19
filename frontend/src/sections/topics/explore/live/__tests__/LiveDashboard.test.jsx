@@ -1,5 +1,13 @@
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import {
   cleanup,
   fireEvent,
@@ -201,6 +209,13 @@ const refresh = () => {
   fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Refresh" }));
 };
+
+// The map is a lazy chunk (the map, its plot and layout): loaded cold, as
+// when the map's test runs alone, its import alone outlasts a test's wait
+// for the page. Loaded once here, a test times what the page does.
+beforeAll(async () => {
+  await import("../LiveMap");
+}, 60000);
 
 beforeEach(() => {
   reads = [];

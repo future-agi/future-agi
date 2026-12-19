@@ -63,6 +63,7 @@ import {
   TYPED_ATTRIBUTE_STRING_FILTER_MAX_UTF8_BYTES,
 } from "src/api/contracts/filter-contract";
 import {
+  getPickerOptionCount,
   getPickerOptionExactMatches,
   getPickerOptionLabel,
   getPickerOptionSearchText,
@@ -4963,6 +4964,7 @@ function ValuePicker({
               showType: metricType === "custom_attribute",
             });
             const isSelected = selectedIndexFor(optionValue, optionType) >= 0;
+            const count = getPickerOptionCount(opt);
             return (
               <Box
                 key={pickerValueKey(optionValue, optionType)}
@@ -5024,6 +5026,20 @@ function ValuePicker({
                     />
                   )}
                 </Box>
+                {count != null && (
+                  <Typography
+                    variant="s1"
+                    component="span"
+                    data-filter-value-count
+                    sx={{
+                      flexShrink: 0,
+                      color: "text.tertiary",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {count.toLocaleString("en-US")}
+                  </Typography>
+                )}
               </Box>
             );
           })}
@@ -5964,6 +5980,9 @@ const TraceFilterPanel = ({
   valueListWords = false,
   // Optional `{ label, fromSearch }`; see PropertyPicker. Off unless passed.
   customProperty,
+  // A heading where the panel's reach needs saying ("Filter all
+  // projects"); it also names the panel. None by default.
+  title,
 }) => {
   const { observeId: routeObserveId } = useParams();
   const skillTracesFlag = useSkillTracesEnabled();
@@ -7080,6 +7099,7 @@ const TraceFilterPanel = ({
       }}
       slotProps={{
         paper: {
+          ...(title && { role: "dialog", "aria-label": title }),
           sx: {
             width: { xs: "calc(100vw - 24px)", sm: panelWidth || 560 },
             maxWidth: "calc(100vw - 24px)",
@@ -7092,6 +7112,15 @@ const TraceFilterPanel = ({
       }}
     >
       <Stack spacing={0}>
+        {title && (
+          <Typography
+            variant="m3"
+            component="h2"
+            sx={{ px: 0.5, pt: 0.25, pb: 1, fontWeight: 500 }}
+          >
+            {title}
+          </Typography>
+        )}
         {/* AI input */}
         {showAi && (
           <>
@@ -7564,6 +7593,7 @@ TraceFilterPanel.propTypes = {
     label: PropTypes.string.isRequired,
     fromSearch: PropTypes.func.isRequired,
   }),
+  title: PropTypes.string,
 };
 
 export default React.memo(TraceFilterPanel);
