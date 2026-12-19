@@ -287,13 +287,21 @@ class CustomUserAdmin(UserAdmin):
                         default_cache.delete(f"refresh_token_{refresh_id}")
                     for access_id in access_ids:
                         default_cache.delete(f"access_token_{access_id}")
-                    invalidate_challenges(self.user)
                 except Exception:  # noqa: BLE001 - DB revocation already committed
                     logging.getLogger(__name__).warning(
                         "admin_password_change_cache_evict_failed user_id=%s",
                         self.user.pk,
                         exc_info=True,
                     )
+                finally:
+                    try:
+                        invalidate_challenges(self.user)
+                    except Exception:  # noqa: BLE001 - DB revocation already committed
+                        logging.getLogger(__name__).warning(
+                            "admin_password_change_challenge_invalidate_failed user_id=%s",
+                            self.user.pk,
+                            exc_info=True,
+                        )
             return self.user
 
     change_password_form = _PasswordOnlyAdminChangeForm

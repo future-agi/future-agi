@@ -185,6 +185,7 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         if revoked_token_ids is not None:
             token_id = self.scope.get("auth_token_id")
             if token_id is not None and str(token_id) in revoked_token_ids:
+                self._guard.closed = True
                 await self.close(code=TOKEN_REVOKED_CLOSE_CODE)
                 await self._stop_subscriber()
             return

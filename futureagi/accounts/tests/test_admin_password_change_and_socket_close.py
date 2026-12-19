@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import importlib
+import logging
 import sys
 import types
 from contextlib import nullcontext, suppress
@@ -144,6 +145,7 @@ def _make_admin_form_save_harness():
             "User": fake_user_model,
             "AuthToken": fake_auth_token,
             "AuthTokenType": _FakeAuthTokenType,
+            "logging": logging,
         },
     )
     return (
@@ -351,3 +353,110 @@ def test_data_consumer_send_data_and_revoked_token_close_guard() -> None:
     asyncio.run(consumer2.membership_changed({"revoked_token_ids": {"tok-99"}}))
     assert consumer2._guard.closed is True
     consumer2.close.assert_awaited_once_with(code=4401)
+
+    # 3. AsyncMock guards (truthy attributes, not bool True) must not suppress send_data.
+    consumer3: Any = object.__new__(cls)
+    consumer3._guard = AsyncMock()
+    consumer3._guard.ensure_live = AsyncMock(return_value=True)
+    consumer3._membership = AsyncMock()
+    consumer3._membership.ensure_member = AsyncMock(return_value=True)
+    consumer3._pending_subscription_frames = []
+    consumer3.organization_id = "org-1"
+    consumer3.current_subscription = None
+    consumer3.send_json = AsyncMock()
+
+    asyncio.run(
+        consumer3.send_data(
+            {
+                "data": {"ok": True},
+                "target": {"kind": "organization", "id": "org-1"},
+            }
+        )
+    )
+    consumer3.send_json.assert_awaited_once_with({"ok": True})
+
+
+def test_simulation_consumer_revoked_token_marks_guard_closed_before_close() -> None:
+    cls = _compile_class_methods(
+        "sockets/simulation_consumer.py",
+        "SimulationUpdateConsumer",
+        ["_socket_closed", "membership_changed", "_forward_epoch_event"],
+        {"TOKEN_REVOKED_CLOSE_CODE": 4401, "logger": MagicMock()},
+    )
+    consumer: Any = object.__new__(cls)
+    consumer._rejected = False
+    consumer._guard = types.SimpleNamespace(
+        revoked=False, closed=False, ensure_live=AsyncMock(return_value=True)
+    )
+    consumer._membership = types.SimpleNamespace(
+        closed=False, ensure_member=AsyncMock(return_value=True)
+    )
+    consumer.scope = {"auth_token_id": "tok-sim-1"}
+    consumer.workspace_id = None
+    consumer.fix_run_id = None
+    consumer.send_json = AsyncMock()
+    consumer._stop_subscriber = AsyncMock()
+
+    observed_closed_during_close: list[bool] = []
+
+    async def fake_close(*, code: int) -> None:
+        assert code == 4401
+        observed_closed_during_close.append(consumer._guard.closed is True)
+        await consumer._forward_epoch_event({"payload": {"type": "epoch_update"}})
+
+    consumer.close = AsyncMock(side_effect=fake_close)
+
+    asyncio.run(consumer.membership_changed({"revoked_token_ids": {"tok-sim-1"}}))
+    assert observed_closed_during_close == [True]
+    assert consumer._guard.closed is True
+    consumer.send_json.assert_not_called()
+    consumer._stop_subscriber.assert_awaited_once()
+
+
+def test_admin_password_change_invalidates_challenges_in_finally_on_cache_error() -> (
+    None
+):
+    (
+        admin_mod,
+        form_cls,
+        calls,
+        fake_auth_token,
+        fake_token_type,
+        fake_user_model,
+        fake_transaction,
+        fake_challenge_mod,
+        fake_membership_mod,
+        _fake_cache_mod,
+    ) = _make_admin_form_save_harness()
+
+    broken_cache_mod = types.ModuleType("django.core.cache")
+    broken_cache_mod.cache = types.SimpleNamespace(  # type: ignore[attr-defined]
+        delete=MagicMock(side_effect=RuntimeError("redis down"))
+    )
+
+    user = MagicMock()
+    user.pk = "user-44"
+    form = object.__new__(form_cls)
+    form.user = user
+    form.cleaned_data = {"password1": "NewStr0ngP@ss!"}
+
+    mod_patches = {
+        "accounts.services.two_factor_challenge": fake_challenge_mod,
+        "sockets.membership": fake_membership_mod,
+        "django.core.cache": broken_cache_mod,
+    }
+    if admin_mod is not None:
+        with (
+            patch.dict(sys.modules, mod_patches),
+            patch.object(admin_mod, "User", fake_user_model),
+            patch.object(admin_mod, "AuthToken", fake_auth_token),
+            patch.object(admin_mod, "AuthTokenType", fake_token_type),
+            patch.object(admin_mod, "transaction", fake_transaction),
+        ):
+            form.save(commit=True)
+    else:
+        with patch.dict(sys.modules, mod_patches):
+            form.save(commit=True)
+
+    # First call inside atomic(), second call in finally even after cache.delete raised.
+    assert calls["challenges"] == ["user-44", "user-44"]

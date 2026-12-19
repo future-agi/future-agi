@@ -148,7 +148,11 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         return await self._membership.ensure_member()
 
     def _socket_closed(self) -> bool:
-        return self._guard.revoked or self._guard.closed or self._membership.closed
+        return (
+            getattr(self._guard, "revoked", False) is True
+            or getattr(self._guard, "closed", False) is True
+            or getattr(self._membership, "closed", False) is True
+        )
 
     def _keep_subscription_frame(self, text_data) -> None:
         """Keep a subscription frame that arrived while a check was pending.
