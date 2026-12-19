@@ -193396,6 +193396,7 @@ export const TracerTopicsOverviewListResponse = zod.object({
         name: zod.string().min(1),
         at: zod.iso.datetime({ offset: true }),
       }),
+      days_with_data: zod.number().optional(),
     }),
     topics: zod.array(
       zod.object({
@@ -194061,6 +194062,8 @@ export const TracerTopicsSplitSuggestCreateResponse = zod.object({
         why: zod.string(),
         top: zod.boolean(),
         distinct: zod.number().optional(),
+        group_value: zod.number().optional(),
+        rest_value: zod.number().optional(),
       }),
     ),
     groupings: zod
@@ -194288,9 +194291,12 @@ export const TracerTopicsSplitCreateResponse = zod.object({
 each with the topic it became and whether it is still sorting. Empty
 while Topics is not live for the project.
  */
+export const tracerTopicsTrackListQueryLensMax = 64;
+
 export const TracerTopicsTrackListQueryParams = zod.object({
   project_id: zod.guid(),
   config_id: zod.guid(),
+  lens: zod.string().min(1).max(tracerTopicsTrackListQueryLensMax).optional(),
 });
 
 export const tracerTopicsTrackListResponseStatusDefault = true;
@@ -194308,6 +194314,17 @@ export const TracerTopicsTrackListResponse = zod.object({
         sorting: zod.boolean(),
       }),
     ),
+    matches: zod
+      .array(
+        zod.object({
+          category_id: zod.string().min(1),
+          topic_id: zod.guid(),
+          name: zod.string().min(1),
+          lens: zod.string().min(1),
+          reason: zod.enum(["same_name"]),
+        }),
+      )
+      .optional(),
   }),
 });
 
@@ -197866,6 +197883,7 @@ export const tracerTraceListVoiceCallsQueryRemoveSimulationCallsDefault = false;
 export const tracerTraceListVoiceCallsQueryCursorMax = 4096;
 
 export const tracerTraceListVoiceCallsQueryCursorModeDefault = false;
+export const tracerTraceListVoiceCallsQueryTopicMax = 128;
 
 export const TracerTraceListVoiceCallsQueryParams = zod.object({
   project_id: zod.guid(),
@@ -197916,6 +197934,13 @@ export const TracerTraceListVoiceCallsQueryParams = zod.object({
     .optional()
     .describe(
       "Omit for backward-compatible complete bounded pages, which may label count as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget.",
+    ),
+  topic: zod
+    .string()
+    .max(tracerTraceListVoiceCallsQueryTopicMax)
+    .optional()
+    .describe(
+      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
     ),
 });
 
@@ -197992,6 +198017,7 @@ export const TracerTraceListVoiceCallsResponse = zod.object({
     .number()
     .min(tracerTraceListVoiceCallsResponseQueryAppliedFilterCountMin)
     .optional(),
+  metadata: zod.record(zod.string(), zod.unknown()).optional(),
 });
 
 /**
@@ -198002,6 +198028,9 @@ Query params:
 - project_id (required)
 - page (1-based, optional, default 1)
 - page_size (optional, default 30)
+- topic (optional): ``<lens>:<topic id>`` narrows the list to the
+  topic's calls, as on the trace list, and names it back in
+  ``metadata.topic_filter``
  */
 export const tracerTraceListVoiceCallsCreateBodyFiltersDefault = `[]`;
 
@@ -198015,6 +198044,7 @@ export const tracerTraceListVoiceCallsCreateBodyRemoveSimulationCallsDefault =
 export const tracerTraceListVoiceCallsCreateBodyCursorMax = 4096;
 
 export const tracerTraceListVoiceCallsCreateBodyCursorModeDefault = false;
+export const tracerTraceListVoiceCallsCreateBodyTopicMax = 128;
 
 export const TracerTraceListVoiceCallsCreateBody = zod.object({
   project_id: zod.guid(),
@@ -198066,6 +198096,13 @@ export const TracerTraceListVoiceCallsCreateBody = zod.object({
     .optional()
     .describe(
       "Omit for backward-compatible complete bounded pages, which may label count as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget.",
+    ),
+  topic: zod
+    .string()
+    .max(tracerTraceListVoiceCallsCreateBodyTopicMax)
+    .optional()
+    .describe(
+      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
     ),
 });
 
@@ -203777,6 +203814,43 @@ export const TracerWhyChangesSummaryListResponse = zod.object({
         }),
       )
       .optional(),
+  }),
+});
+
+/**
+ * One change's same-days check: the explanation's number for the
+sessions or traces that had the change against those on the same
+days that did not.
+ */
+export const tracerWhyCheckCreateBodyEventIdMax = 255;
+
+export const TracerWhyCheckCreateBody = zod.object({
+  explanation_id: zod.guid(),
+  event_id: zod.string().min(1).max(tracerWhyCheckCreateBodyEventIdMax),
+});
+
+export const tracerWhyCheckCreateResponseStatusDefault = true;
+export const tracerWhyCheckCreateResponseResultWithoutNMin = 0;
+
+export const tracerWhyCheckCreateResponseResultDaysMin = 0;
+
+export const tracerWhyCheckCreateResponseResultWithNMin = 0;
+
+export const TracerWhyCheckCreateResponse = zod.object({
+  status: zod.boolean().default(tracerWhyCheckCreateResponseStatusDefault),
+  result: zod.object({
+    without: zod.object({
+      value: zod.number(),
+      n: zod.number().min(tracerWhyCheckCreateResponseResultWithoutNMin),
+    }),
+    effect: zod.number(),
+    p: zod.number(),
+    days: zod.number().min(tracerWhyCheckCreateResponseResultDaysMin),
+    unit: zod.string(),
+    with: zod.object({
+      value: zod.number(),
+      n: zod.number().min(tracerWhyCheckCreateResponseResultWithNMin),
+    }),
   }),
 });
 

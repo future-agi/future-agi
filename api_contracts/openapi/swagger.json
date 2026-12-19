@@ -150330,6 +150330,14 @@
                         "required": true,
                         "type": "string",
                         "format": "uuid"
+                    },
+                    {
+                        "name": "lens",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
                     }
                 ],
                 "responses": {
@@ -153555,7 +153563,7 @@
         "/tracer/trace/list_voice_calls/": {
             "get": {
                 "operationId": "tracer_trace_list_voice_calls",
-                "description": "List voice/conversation traces for a project in an optimized way and\nreturn a response similar to the provided call object schema.\n\nQuery params:\n- project_id (required)\n- page (1-based, optional, default 1)\n- page_size (optional, default 30)",
+                "description": "List voice/conversation traces for a project in an optimized way and\nreturn a response similar to the provided call object schema.\n\nQuery params:\n- project_id (required)\n- page (1-based, optional, default 1)\n- page_size (optional, default 30)\n- topic (optional): ``<lens>:<topic id>`` narrows the list to the\n  topic's calls, as on the trace list, and names it back in\n  ``metadata.topic_filter``",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -153638,6 +153646,14 @@
                         "description": "Omit for backward-compatible complete bounded pages, which may label count as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget.",
                         "required": false,
                         "type": "boolean"
+                    },
+                    {
+                        "name": "topic",
+                        "in": "query",
+                        "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 128
                     }
                 ],
                 "responses": {
@@ -153692,14 +153708,14 @@
             },
             "post": {
                 "operationId": "tracer_trace_list_voice_calls_create",
-                "description": "List voice/conversation traces for a project in an optimized way and\nreturn a response similar to the provided call object schema.\n\nQuery params:\n- project_id (required)\n- page (1-based, optional, default 1)\n- page_size (optional, default 30)",
+                "description": "List voice/conversation traces for a project in an optimized way and\nreturn a response similar to the provided call object schema.\n\nQuery params:\n- project_id (required)\n- page (1-based, optional, default 1)\n- page_size (optional, default 30)\n- topic (optional): ``<lens>:<topic id>`` narrows the list to the\n  topic's calls, as on the trace list, and names it back in\n  ``metadata.topic_filter``",
                 "parameters": [
                     {
                         "name": "data",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/TraceVoiceCallListQuery"
+                            "$ref": "#/definitions/TraceVoiceCallListTopicQuery"
                         }
                     }
                 ],
@@ -157571,6 +157587,72 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/WhyChangesSummaryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/tracer/why/check/": {
+            "post": {
+                "operationId": "tracer_why_check_create",
+                "description": "One change's same-days check: the explanation's number for the\nsessions or traces that had the change against those on the same\ndays that did not.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WhyCheckRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyCheckResponse"
                         }
                     },
                     "400": {
@@ -383135,6 +383217,10 @@
                 },
                 "marker": {
                     "$ref": "#/definitions/OverviewTopicMarker"
+                },
+                "days_with_data": {
+                    "title": "Days with data",
+                    "type": "integer"
                 }
             }
         },
@@ -384660,6 +384746,10 @@
                     "items": {
                         "$ref": "#/definitions/ToolsTopicSplitSuggestion"
                     }
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
                 }
             }
         },
@@ -385389,6 +385479,16 @@
                     "title": "Distinct",
                     "type": "integer",
                     "x-nullable": true
+                },
+                "group_value": {
+                    "title": "Group value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "rest_value": {
+                    "title": "Rest value",
+                    "type": "number",
+                    "x-nullable": true
                 }
             }
         },
@@ -385545,6 +385645,45 @@
                 }
             }
         },
+        "TopicTrackedMatch": {
+            "required": [
+                "category_id",
+                "topic_id",
+                "name",
+                "lens",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "category_id": {
+                    "title": "Category id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "topic_id": {
+                    "title": "Topic id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "lens": {
+                    "title": "Lens",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "same_name"
+                    ]
+                }
+            }
+        },
         "TopicTrackedResult": {
             "required": [
                 "tracked"
@@ -385555,6 +385694,12 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/TopicTrackedItem"
+                    }
+                },
+                "matches": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicTrackedMatch"
                     }
                 }
             }
@@ -390264,10 +390409,15 @@
                     "title": "Query applied filter count",
                     "type": "integer",
                     "minimum": 0
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": true
                 }
             }
         },
-        "TraceVoiceCallListQuery": {
+        "TraceVoiceCallListTopicQuery": {
             "required": [
                 "project_id"
             ],
@@ -390335,6 +390485,12 @@
                     "title": "Allow sampled",
                     "description": "Omit for backward-compatible complete bounded pages, which may label count as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget.",
                     "type": "boolean"
+                },
+                "topic": {
+                    "title": "Topic",
+                    "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },
@@ -396849,6 +397005,99 @@
                 }
             }
         },
+        "WhyCheckRequest": {
+            "required": [
+                "explanation_id",
+                "event_id"
+            ],
+            "type": "object",
+            "properties": {
+                "explanation_id": {
+                    "title": "Explanation id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "event_id": {
+                    "title": "Event id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                }
+            }
+        },
+        "WhyCheckSide": {
+            "required": [
+                "value",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "WhyCheckResult": {
+            "required": [
+                "without",
+                "effect",
+                "p",
+                "days",
+                "unit",
+                "with"
+            ],
+            "type": "object",
+            "properties": {
+                "without": {
+                    "$ref": "#/definitions/WhyCheckSide"
+                },
+                "effect": {
+                    "title": "Effect",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p": {
+                    "title": "P",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "days": {
+                    "title": "Days",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string"
+                },
+                "with": {
+                    "$ref": "#/definitions/WhyCheckSide"
+                }
+            }
+        },
+        "WhyCheckResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyCheckResult"
+                }
+            }
+        },
         "WhyCandidate": {
             "required": [
                 "kind",
@@ -399188,6 +399437,240 @@
                 }
             }
         },
+        "WhyRescoreVersion": {
+            "required": [
+                "label",
+                "version"
+            ],
+            "type": "object",
+            "properties": {
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "WhyRescoreSideCounts": {
+            "required": [
+                "before",
+                "after"
+            ],
+            "type": "object",
+            "properties": {
+                "before": {
+                    "title": "Before",
+                    "type": "integer"
+                },
+                "after": {
+                    "title": "After",
+                    "type": "integer"
+                }
+            }
+        },
+        "WhyRescoreWindow": {
+            "required": [
+                "start",
+                "end"
+            ],
+            "type": "object",
+            "properties": {
+                "start": {
+                    "title": "Start",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "end": {
+                    "title": "End",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "WhyRescoreWindows": {
+            "required": [
+                "before",
+                "after"
+            ],
+            "type": "object",
+            "properties": {
+                "before": {
+                    "$ref": "#/definitions/WhyRescoreWindow"
+                },
+                "after": {
+                    "$ref": "#/definitions/WhyRescoreWindow"
+                }
+            }
+        },
+        "WhyRescoreScore": {
+            "required": [
+                "old",
+                "new",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "old": {
+                    "title": "Old",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "new": {
+                    "title": "New",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                }
+            }
+        },
+        "WhyRescoreScores": {
+            "required": [
+                "before",
+                "after"
+            ],
+            "type": "object",
+            "properties": {
+                "before": {
+                    "$ref": "#/definitions/WhyRescoreScore"
+                },
+                "after": {
+                    "$ref": "#/definitions/WhyRescoreScore"
+                }
+            }
+        },
+        "WhyRescoreDay": {
+            "required": [
+                "old",
+                "new",
+                "n",
+                "t"
+            ],
+            "type": "object",
+            "properties": {
+                "old": {
+                    "title": "Old",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "new": {
+                    "title": "New",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "t": {
+                    "title": "T",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "WhyRescoreSplit": {
+            "required": [
+                "eval",
+                "rows",
+                "reported"
+            ],
+            "type": "object",
+            "properties": {
+                "eval": {
+                    "title": "Eval",
+                    "type": "number"
+                },
+                "rows": {
+                    "title": "Rows",
+                    "type": "number"
+                },
+                "reported": {
+                    "title": "Reported",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyRescoreState": {
+            "required": [
+                "id",
+                "status",
+                "error",
+                "unit",
+                "old",
+                "new",
+                "rows",
+                "answered",
+                "windows",
+                "scores",
+                "days",
+                "split"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "running",
+                        "completed",
+                        "failed"
+                    ]
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "old": {
+                    "$ref": "#/definitions/WhyRescoreVersion"
+                },
+                "new": {
+                    "$ref": "#/definitions/WhyRescoreVersion"
+                },
+                "rows": {
+                    "$ref": "#/definitions/WhyRescoreSideCounts"
+                },
+                "answered": {
+                    "title": "Answered",
+                    "type": "integer"
+                },
+                "windows": {
+                    "$ref": "#/definitions/WhyRescoreWindows"
+                },
+                "scores": {
+                    "$ref": "#/definitions/WhyRescoreScores"
+                },
+                "days": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyRescoreDay"
+                    }
+                },
+                "split": {
+                    "$ref": "#/definitions/WhyRescoreSplit"
+                }
+            }
+        },
         "WhyRescoreResponse": {
             "required": [
                 "result"
@@ -399200,8 +399683,7 @@
                     "default": true
                 },
                 "result": {
-                    "title": "Result",
-                    "type": "object"
+                    "$ref": "#/definitions/WhyRescoreState"
                 }
             }
         },
@@ -399245,9 +399727,60 @@
                 },
                 "result": {
                     "title": "Result",
-                    "description": "The estimate to confirm, or the refusal's message.",
                     "type": "object",
-                    "x-nullable": true
+                    "x-nullable": true,
+                    "x-string-or-object": true,
+                    "description": "The estimate to confirm, or the refusal's message.",
+                    "properties": {
+                        "message": {
+                            "type": "string"
+                        },
+                        "quote": {
+                            "type": "object",
+                            "properties": {
+                                "unit": {
+                                    "type": "string"
+                                },
+                                "rows": {
+                                    "type": "object",
+                                    "properties": {
+                                        "before": {
+                                            "type": "integer"
+                                        },
+                                        "after": {
+                                            "type": "integer"
+                                        }
+                                    }
+                                },
+                                "answers": {
+                                    "type": "integer"
+                                },
+                                "credits_per_answer": {
+                                    "type": "number",
+                                    "x-nullable": true
+                                },
+                                "credits": {
+                                    "type": "number",
+                                    "x-nullable": true
+                                },
+                                "minutes": {
+                                    "type": "integer"
+                                },
+                                "allowed": {
+                                    "type": "boolean"
+                                },
+                                "needs_confirm": {
+                                    "type": "boolean"
+                                }
+                            }
+                        },
+                        "old": {
+                            "type": "string"
+                        },
+                        "new": {
+                            "type": "string"
+                        }
+                    }
                 },
                 "message": {
                     "title": "Message",

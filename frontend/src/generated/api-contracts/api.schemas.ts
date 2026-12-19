@@ -82378,6 +82378,7 @@ export interface TopicCompareApi {
   start: string;
   end: string;
   marker: OverviewTopicMarkerApi;
+  days_with_data?: number;
 }
 
 export interface OverviewTopicOutcomesApi {
@@ -82881,6 +82882,7 @@ export interface ToolsTopicSplitSuggestionApi {
 
 export interface ToolsTopicSplitSuggestResultApi {
   suggestions: ToolsTopicSplitSuggestionApi[];
+  total?: number;
 }
 
 export interface ToolsTopicSplitSuggestResponseApi {
@@ -83202,6 +83204,8 @@ export interface SplitTopicSplitSuggestionApi {
   why: string;
   top: boolean;
   distinct?: number;
+  group_value?: number;
+  rest_value?: number;
 }
 
 export type TopicGroupingPickApiSource =
@@ -83269,8 +83273,27 @@ export interface TopicTrackedItemApi {
   sorting: boolean;
 }
 
+export type TopicTrackedMatchApiReason =
+  (typeof TopicTrackedMatchApiReason)[keyof typeof TopicTrackedMatchApiReason];
+
+export const TopicTrackedMatchApiReason = {
+  same_name: "same_name",
+} as const;
+
+export interface TopicTrackedMatchApi {
+  /** @minLength 1 */
+  category_id: string;
+  topic_id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  lens: string;
+  reason: TopicTrackedMatchApiReason;
+}
+
 export interface TopicTrackedResultApi {
   tracked: TopicTrackedItemApi[];
+  matches?: TopicTrackedMatchApi[];
 }
 
 export interface TopicTrackedResponseApi {
@@ -85171,6 +85194,8 @@ export const TraceVoiceCallListResponseApiQueryAppliedFilterVersion = {
   "canonical-json-sha256-v1": "canonical-json-sha256-v1",
 } as const;
 
+export type TraceVoiceCallListResponseApiMetadata = { [key: string]: unknown };
+
 export interface TraceVoiceCallListResponseApi {
   /** @minimum 0 */
   count: number;
@@ -85209,21 +85234,22 @@ export interface TraceVoiceCallListResponseApi {
   query_applied_filter_sha256?: string;
   /** @minimum 0 */
   query_applied_filter_count?: number;
+  metadata?: TraceVoiceCallListResponseApiMetadata;
 }
 
 /**
  * Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.
  */
-export type TraceVoiceCallListQueryApiSimulationFilter =
-  (typeof TraceVoiceCallListQueryApiSimulationFilter)[keyof typeof TraceVoiceCallListQueryApiSimulationFilter];
+export type TraceVoiceCallListTopicQueryApiSimulationFilter =
+  (typeof TraceVoiceCallListTopicQueryApiSimulationFilter)[keyof typeof TraceVoiceCallListTopicQueryApiSimulationFilter];
 
-export const TraceVoiceCallListQueryApiSimulationFilter = {
+export const TraceVoiceCallListTopicQueryApiSimulationFilter = {
   exclude: "exclude",
   include: "include",
   only: "only",
 } as const;
 
-export interface TraceVoiceCallListQueryApi {
+export interface TraceVoiceCallListTopicQueryApi {
   project_id: string;
   /**
    * JSON-encoded canonical filter list.
@@ -85244,7 +85270,7 @@ export interface TraceVoiceCallListQueryApi {
   page_size?: number;
   remove_simulation_calls?: boolean;
   /** Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls. */
-  simulation_filter?: TraceVoiceCallListQueryApiSimulationFilter;
+  simulation_filter?: TraceVoiceCallListTopicQueryApiSimulationFilter;
   /**
    * Opaque continuation token returned by the previous page. When supplied, do not also send the numbered-page parameter.
    * @minLength 1
@@ -85254,6 +85280,11 @@ export interface TraceVoiceCallListQueryApi {
   cursor_mode?: boolean;
   /** Omit for backward-compatible complete bounded pages, which may label count as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget. */
   allow_sampled?: boolean;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
+   * @maxLength 128
+   */
+  topic?: string;
 }
 
 export type TraceSkillsRequestApiProjection =
@@ -87988,6 +88019,36 @@ export interface WhyChangesSummaryResponseApi {
   result: WhyChangesSummaryApi;
 }
 
+export interface WhyCheckRequestApi {
+  explanation_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  event_id: string;
+}
+
+export interface WhyCheckSideApi {
+  value: number;
+  /** @minimum 0 */
+  n: number;
+}
+
+export interface WhyCheckResultApi {
+  without: WhyCheckSideApi;
+  effect: number;
+  p: number;
+  /** @minimum 0 */
+  days: number;
+  unit: string;
+  with: WhyCheckSideApi;
+}
+
+export interface WhyCheckResponseApi {
+  status?: boolean;
+  result: WhyCheckResultApi;
+}
+
 export type WhyCompareRequestApiUnit =
   (typeof WhyCompareRequestApiUnit)[keyof typeof WhyCompareRequestApiUnit];
 
@@ -88997,11 +89058,83 @@ export interface WhyRescoreRequestApi {
   confirm?: boolean;
 }
 
-export type WhyRescoreResponseApiResult = { [key: string]: unknown };
+export type WhyRescoreStateApiStatus =
+  (typeof WhyRescoreStateApiStatus)[keyof typeof WhyRescoreStateApiStatus];
+
+export const WhyRescoreStateApiStatus = {
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+} as const;
+
+export interface WhyRescoreVersionApi {
+  /** @minLength 1 */
+  label: string;
+  version: number;
+}
+
+export interface WhyRescoreSideCountsApi {
+  before: number;
+  after: number;
+}
+
+export interface WhyRescoreWindowApi {
+  /** @minLength 1 */
+  start: string;
+  /** @minLength 1 */
+  end: string;
+}
+
+export interface WhyRescoreWindowsApi {
+  before: WhyRescoreWindowApi;
+  after: WhyRescoreWindowApi;
+}
+
+export interface WhyRescoreScoreApi {
+  old: number;
+  new: number;
+  n: number;
+}
+
+export interface WhyRescoreScoresApi {
+  before: WhyRescoreScoreApi;
+  after: WhyRescoreScoreApi;
+}
+
+export interface WhyRescoreDayApi {
+  old: number;
+  new: number;
+  n: number;
+  /** @minLength 1 */
+  t: string;
+}
+
+export interface WhyRescoreSplitApi {
+  eval: number;
+  rows: number;
+  reported: number;
+}
+
+export interface WhyRescoreStateApi {
+  /** @minLength 1 */
+  id: string;
+  status: WhyRescoreStateApiStatus;
+  error: string;
+  /** @minLength 1 */
+  unit: string;
+  old: WhyRescoreVersionApi;
+  new: WhyRescoreVersionApi;
+  rows: WhyRescoreSideCountsApi;
+  answered: number;
+  windows: WhyRescoreWindowsApi;
+  scores: WhyRescoreScoresApi;
+  days: WhyRescoreDayApi[];
+  split: WhyRescoreSplitApi;
+}
 
 export interface WhyRescoreResponseApi {
   status?: boolean;
-  result: WhyRescoreResponseApiResult;
+  result: WhyRescoreStateApi;
 }
 
 export type WhyRescoreConfirmResponseApiType =
@@ -89023,10 +89156,31 @@ export const WhyRescoreConfirmResponseApiType = {
   api_error: "api_error",
 } as const;
 
+export type WhyRescoreConfirmResponseApiResultQuoteRows = {
+  before?: number;
+  after?: number;
+};
+
+export type WhyRescoreConfirmResponseApiResultQuote = {
+  unit?: string;
+  rows?: WhyRescoreConfirmResponseApiResultQuoteRows;
+  answers?: number;
+  credits_per_answer?: number;
+  credits?: number;
+  minutes?: number;
+  allowed?: boolean;
+  needs_confirm?: boolean;
+};
+
 /**
  * The estimate to confirm, or the refusal's message.
  */
-export type WhyRescoreConfirmResponseApiResult = { [key: string]: unknown };
+export type WhyRescoreConfirmResponseApiResult = {
+  message?: string;
+  quote?: WhyRescoreConfirmResponseApiResultQuote;
+  old?: string;
+  new?: string;
+};
 
 export type WhyRescoreConfirmResponseApiDetails = { [key: string]: string[] };
 
@@ -102810,6 +102964,11 @@ export type TracerTopicsSimulationsListParams = {
 export type TracerTopicsTrackListParams = {
   project_id: string;
   config_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens?: string;
 };
 
 export type TracerTopicsTranscriptListParams = {
@@ -103397,6 +103556,11 @@ export type TracerTraceListVoiceCallsParams = {
    * Omit for backward-compatible complete bounded pages, which may label count as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget.
    */
   allow_sampled?: boolean;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
+   * @maxLength 128
+   */
+  topic?: string;
 };
 
 export type TracerTraceListVoiceCallsSimulationFilter =

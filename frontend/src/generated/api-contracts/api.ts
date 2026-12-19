@@ -2797,8 +2797,8 @@ import type {
   TraceUiDeleteRequestApi,
   TraceUiDeleteResponseApi,
   TraceVoiceCallDetailResponseApi,
-  TraceVoiceCallListQueryApi,
   TraceVoiceCallListResponseApi,
+  TraceVoiceCallListTopicQueryApi,
   TracerAlertsListParams,
   TracerAlertsOptionsListParams,
   TracerBulkExportsListParams,
@@ -3202,6 +3202,8 @@ import type {
   WhyChangePointsRequestApi,
   WhyChangePointsResponseApi,
   WhyChangesSummaryResponseApi,
+  WhyCheckRequestApi,
+  WhyCheckResponseApi,
   WhyCompareRequestApi,
   WhyCompareResponseApi,
   WhyDecomposeRequestApi,
@@ -169738,6 +169740,9 @@ Query params:
 - project_id (required)
 - page (1-based, optional, default 1)
 - page_size (optional, default 30)
+- topic (optional): ``<lens>:<topic id>`` narrows the list to the
+  topic's calls, as on the trace list, and names it back in
+  ``metadata.topic_filter``
  */
 export const tracerTraceListVoiceCalls = async (
   params: TracerTraceListVoiceCallsParams,
@@ -169818,9 +169823,12 @@ Query params:
 - project_id (required)
 - page (1-based, optional, default 1)
 - page_size (optional, default 30)
+- topic (optional): ``<lens>:<topic id>`` narrows the list to the
+  topic's calls, as on the trace list, and names it back in
+  ``metadata.topic_filter``
  */
 export const tracerTraceListVoiceCallsCreate = async (
-  traceVoiceCallListQueryApi: TraceVoiceCallListQueryApi,
+  traceVoiceCallListTopicQueryApi: TraceVoiceCallListTopicQueryApi,
   options?: RequestInit,
 ): Promise<tracerTraceListVoiceCallsCreateResponse> => {
   return apiMutator<tracerTraceListVoiceCallsCreateResponse>(
@@ -169829,7 +169837,7 @@ export const tracerTraceListVoiceCallsCreate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(traceVoiceCallListQueryApi),
+      body: JSON.stringify(traceVoiceCallListTopicQueryApi),
     },
   );
 };
@@ -174006,6 +174014,84 @@ export const tracerWhyChangesSummaryList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type tracerWhyCheckCreateResponse200 = {
+  data: WhyCheckResponseApi;
+  status: 200;
+};
+
+export type tracerWhyCheckCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyCheckCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyCheckCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyCheckCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyCheckCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyCheckCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
+};
+
+export type tracerWhyCheckCreateResponseSuccess =
+  tracerWhyCheckCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyCheckCreateResponseError = (
+  | tracerWhyCheckCreateResponse400
+  | tracerWhyCheckCreateResponse402
+  | tracerWhyCheckCreateResponse403
+  | tracerWhyCheckCreateResponse404
+  | tracerWhyCheckCreateResponse503
+  | tracerWhyCheckCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyCheckCreateResponse =
+  | tracerWhyCheckCreateResponseSuccess
+  | tracerWhyCheckCreateResponseError;
+
+export const getTracerWhyCheckCreateUrl = () => {
+  return `/tracer/why/check/`;
+};
+
+/**
+ * One change's same-days check: the explanation's number for the
+sessions or traces that had the change against those on the same
+days that did not.
+ */
+export const tracerWhyCheckCreate = async (
+  whyCheckRequestApi: WhyCheckRequestApi,
+  options?: RequestInit,
+): Promise<tracerWhyCheckCreateResponse> => {
+  return apiMutator<tracerWhyCheckCreateResponse>(
+    getTracerWhyCheckCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(whyCheckRequestApi),
     },
   );
 };
