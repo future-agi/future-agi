@@ -220,33 +220,8 @@ def test_prepare_simulation_analysis_input_returns_none_when_no_readable_calls()
         assert agent_optimiser.prepare_simulation_analysis_input(str(te_id)) is None
 
 
+@pytest.mark.unit
 def test_analysis_call_only_fields_exist_on_call_execution_model():
     """Every field in _ANALYSIS_CALL_ONLY_FIELDS must be a real CallExecution field."""
-    import ast
-    from pathlib import Path
-
-    from simulate.utils import agent_optimiser
-
-    model_src = (
-        Path(__file__).resolve().parents[1] / "models" / "test_execution.py"
-    ).read_text()
-    tree = ast.parse(model_src)
-    model_fields: set[str] = {"created_at", "updated_at", "deleted"}
-    for node in tree.body:
-        if isinstance(node, ast.ClassDef) and node.name == "CallExecution":
-            for item in node.body:
-                if isinstance(item, ast.Assign):
-                    for target in item.targets:
-                        if isinstance(target, ast.Name):
-                            model_fields.add(target.id)
-                elif isinstance(item, ast.AnnAssign) and isinstance(
-                    item.target, ast.Name
-                ):
-                    model_fields.add(item.target.id)
-
-    missing = [
-        field
-        for field in agent_optimiser._ANALYSIS_CALL_ONLY_FIELDS
-        if field.split("__")[0] not in model_fields
-    ]
-    assert missing == []
+    for field in agent_optimiser._ANALYSIS_CALL_ONLY_FIELDS:
+        CallExecution._meta.get_field(field.split("__")[0])
