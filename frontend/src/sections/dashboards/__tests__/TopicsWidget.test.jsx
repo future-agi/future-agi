@@ -99,4 +99,28 @@ describe("a Topics widget", () => {
       screen.getByText("Refund status fell 31 points"),
     ).toBeInTheDocument();
   });
+
+  // The Explore card's map, added to a dashboard, answers as the card does.
+  it("draws the conversation map as its answer, read in a few dots", () => {
+    h.live.mockReturnValue({
+      isLoading: false,
+      data: { meta: { answer: { text: "Refund status · 31% unresolved" } } },
+    });
+    show({
+      source: "topics",
+      view: "map",
+      project_id: "p1",
+      params: { lens: "short" },
+    });
+    const call = h.live.mock.calls.find(([kind]) => kind === "map");
+    expect(call[1]).toMatchObject({
+      project_id: "p1",
+      lens: "short",
+      max_points: 100,
+    });
+    expect(call[2]).toBe(true);
+    expect(
+      screen.getByText("Refund status · 31% unresolved"),
+    ).toBeInTheDocument();
+  });
 });

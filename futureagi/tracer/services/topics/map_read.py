@@ -78,6 +78,9 @@ FACT_OUTCOMES = {
 }
 BAD = frozenset({"unresolved", "escalated"})
 CAT_SEQ = (2, 6, 3, 5, 7, 4)
+# Palette slots close enough in hue to read as one colour side by side
+# (amber 4 and orange 6): near groups never take both.
+LOOK_ALIKE = {4: frozenset({6}), 6: frozenset({4})}
 # Groups whose centres are closer than this many times their two radii
 # together count as side by side and never share a colour.
 NEAR_RADII = 2.0
@@ -956,10 +959,11 @@ def _near_pairs(clusters: list[dict]) -> list[tuple[str, str]]:
 def color_indexes(clusters: list[dict]) -> None:
     """Greedy by size: each cluster takes a categorical colour that none of
     its near clusters (its neighbours, the clusters that list it as a
-    neighbour, and those whose halos sit close) already has, the one used
-    least so far, so every colour gets used and two groups side by side never
-    share one. Suggestions get 1, Other gets 8, a merged cluster its
-    target's colour."""
+    neighbour, and those whose halos sit close) already has, nor one that
+    looks like it (``LOOK_ALIKE``), the one used least so far, so every
+    colour gets used and two groups side by side never read as one.
+    Suggestions get 1, Other gets 8, a merged cluster its target's
+    colour."""
     by_id = {c["id"]: c for c in clusters}
     near: dict[str, set] = defaultdict(set)
     for cluster in clusters:
@@ -987,11 +991,16 @@ def color_indexes(clusters: list[dict]) -> None:
             for other in near[cluster["id"]]
             if other in by_id and by_id[other]["color_index"] is not None
         )
-        free = [index for index in CAT_SEQ if index not in used]
-        pool = free or list(CAT_SEQ)
+        # A colour that looks like one used near counts as used too.
+        alike = Counter(used)
+        for index, n in used.items():
+            for twin in LOOK_ALIKE.get(index, ()):
+                alike[twin] += n
+        free = [index for index in CAT_SEQ if index not in alike]
+        pool = free or [index for index in CAT_SEQ if index not in used]
         cluster["color_index"] = min(
-            pool,
-            key=lambda index: (used[index], taken[index], CAT_SEQ.index(index)),
+            pool or list(CAT_SEQ),
+            key=lambda index: (alike[index], taken[index], CAT_SEQ.index(index)),
         )
         taken[cluster["color_index"]] += 1
     for cluster in clusters:
@@ -1181,6 +1190,128 @@ def warm_project(project, config, end: datetime) -> int:
             continue
         kept += int(built["meta"]["state"] == "ok")
     return kept
+
+
+# ─── The units a dot stands for ──────────────────────────────────────────────
+# A move from the map places at most this many units.
+MAX_MOVED_UNITS = 5000
+# Units matched to their nearest dot this many at a time.
+NEAREST_CHUNK = 1024
+
+
+def _cluster_members(project, lens: str) -> tuple[dict[str, list[str]], list[str]]:
+    """``(members, other_ids)`` as ``_build`` groups the lens's topics: each
+    drawn group's id with the ids of the topics that count under it (its
+    subtopics and the topics merged into it), and the topics that count
+    under Other (a catch-all topic, a removed one, and what folds into
+    them)."""
+    from tracer.models.topics import Topic, TopicStatus
+
+    every = list(Topic.no_workspace_objects.filter(project=project, lens=lens))
+    base_resolve = _resolver({str(t.id): t for t in every})
+    shown = {
+        str(s) for s in (TopicStatus.ACTIVE, TopicStatus.CANDIDATE, TopicStatus.HIDDEN)
+    }
+    tops = [t for t in every if t.parent_id is None and str(t.status) in shown]
+    catch_all = {str(t.id) for t in tops if _catch_all(t) or _removed(t)}
+    resolve = _folding(base_resolve, catch_all)
+    members = {str(t.id): [str(t.id)] for t in tops if str(t.id) not in catch_all}
+    for t in every:
+        target = resolve(str(t.id))
+        if target in members and str(t.id) != target:
+            members[target].append(str(t.id))
+    other_ids = sorted(str(t.id) for t in every if base_resolve(str(t.id)) in catch_all)
+    return members, other_ids
+
+
+def _nearest(dots: list[dict], rows: list) -> list[tuple[str, str]]:
+    """``(unit_id, dot id)`` for each ``(unit_id, x, y, z)`` row: the dot
+    nearest it on the map."""
+    import numpy as np
+
+    if not dots or not rows:
+        return []
+    centres = np.array([[d["x"], d["y"], d["z"]] for d in dots], dtype=float)
+    ids = [str(d["id"]) for d in dots]
+    squared = (centres**2).sum(axis=1)
+    out: list[tuple[str, str]] = []
+    for start in range(0, len(rows), NEAREST_CHUNK):
+        chunk = rows[start : start + NEAREST_CHUNK]
+        where = np.array([[r[1], r[2], r[3]] for r in chunk], dtype=float)
+        # |u - d|² less |u|², the same for every dot of a row.
+        distance = squared[None, :] - 2.0 * where @ centres.T
+        best = distance.argmin(axis=1)
+        out.extend((str(r[0]), ids[int(i)]) for r, i in zip(chunk, best, strict=True))
+    return out
+
+
+def represented_units(
+    project, lens: str, dot_ids, *, end: datetime, limit: int = MAX_MOVED_UNITS
+) -> list[str]:
+    """The units the map's dots ``dot_ids`` stand for, the dots' own first,
+    at most ``limit``.
+
+    The dots are read on the grouping's build for the hour ``end`` falls in,
+    the map they were picked on. A dot stands for the units of its group and
+    week whose place on the map is nearer it than any other dot of that
+    group and week, so every unit there is stood for by exactly one dot.
+    A dot of a suggestion's island, a unit not placed on the map, or a
+    grouping with no map drawn stand for their own units only. The groups
+    read are the picked dots' own, one week each, so the read is bounded by
+    those groups' units."""
+    from tracer.models.topics import TopicConfig, TopicMapPoint
+    from tracer.services.topics import store
+
+    picked = list(dict.fromkeys(str(u) for u in dot_ids))
+    chosen = set(picked)
+    config = TopicConfig.no_workspace_objects.filter(project=project).first()
+    layout = latest_layout(project, lens)
+    if config is None or layout is None or not chosen:
+        return picked[:limit]
+    unit = getattr(config, "unit", "") or "sessions"
+    meta = _meta(project, lens, unit, day_names(end - timedelta(days=DAYS)))
+    build = _hour_build(project, config, lens, unit, layout, meta, end)
+    if build["meta"]["state"] != "ok":
+        return picked[:limit]
+    groups: dict[tuple[str, bool], list[dict]] = defaultdict(list)
+    for point in build["points"]:
+        if point.get("day") is not None:
+            groups[(str(point["cluster_id"]), point["day"] >= WEEK)].append(point)
+    members, other_ids = _cluster_members(project, lens)
+    this_start = end - timedelta(days=WEEK)
+    weeks = {True: (this_start, end), False: (end - timedelta(days=DAYS), this_start)}
+    found = list(picked)
+    seen = set(picked)
+    for (key, this_week), dots in groups.items():
+        if len(found) >= limit:
+            break
+        if not any(dot["id"] in chosen for dot in dots):
+            continue
+        rows = store.assignments(project, lens, window=weeks[this_week])
+        if key == OTHER and lens != "short":
+            other = Q(topic_id__isnull=True)
+            if other_ids:
+                other |= Q(topic_id__in=other_ids)
+            rows = rows.filter(other)
+        elif key in members:
+            rows = rows.filter(topic_id__in=members[key])
+        else:
+            # A suggestion's island is carved out of Other by likeness, not
+            # by place: its dots stand for their own units.
+            continue
+        placed = list(
+            TopicMapPoint.no_workspace_objects.filter(
+                project=project,
+                lens=lens,
+                layout_version=layout.layout_version,
+                fact_id__in=rows.values("fact_id"),
+            ).values_list("unit_id", "x", "y", "z")
+        )
+        for unit_id, dot_id in _nearest(dots, placed):
+            if dot_id in chosen and unit_id not in seen:
+                seen.add(unit_id)
+                found.append(unit_id)
+    return found[:limit]
 
 
 def _thin(model: dict, max_points: int) -> dict:
@@ -1915,7 +2046,9 @@ def _island_since(item, day0, days) -> str | None:
 def _island_radii(clusters: list[dict], island_ids: set[str]) -> None:
     """Islands are drawn as big as their share, on the same scale as the
     groups around them (radius ∝ √share), not as big as their few dots
-    spread."""
+    spread. All islands share one scale: when the smallest falls under the
+    floor, every island is raised by the same factor, so they stay in the
+    order of their sizes rather than all meeting at the floor."""
     if not island_ids:
         return
     scales = sorted(
@@ -1929,9 +2062,17 @@ def _island_radii(clusters: list[dict], island_ids: set[str]) -> None:
     if not scales:
         return
     scale = scales[len(scales) // 2]
+    radii = {
+        c["id"]: scale * math.sqrt(c["share"])
+        for c in clusters
+        if c["id"] in island_ids and c["share"] > 0
+    }
+    if not radii:
+        return
+    lift = max(1.0, PART_RADIUS_MIN / min(radii.values()))
     for cluster in clusters:
-        if cluster["id"] in island_ids and cluster["share"] > 0:
-            radius = scale * math.sqrt(cluster["share"])
+        if cluster["id"] in radii:
+            radius = radii[cluster["id"]] * lift
             cluster["radius"] = round(_clamp(radius, PART_RADIUS_MIN, RADIUS_MAX), 3)
 
 

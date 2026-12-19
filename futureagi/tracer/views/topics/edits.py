@@ -311,18 +311,19 @@ class _Change:
         return list(store.facts(self.project, unit=unit, unit_ids=set(unit_ids)))
 
     def place(self, facts, topic_id, version: int) -> None:
-        """A person's placement of ``facts`` in a topic (None for Other)."""
+        """A person's placement of ``facts`` in a topic (None for Other), in
+        one write however many there are (a move from the map can carry
+        thousands)."""
         from tracer.services.topics import store
 
-        for fact in facts:
-            store.assign(
-                self.project,
-                self.lens,
-                fact,
-                str(topic_id) if topic_id else None,
-                assigned_by="human",
-                taxonomy_version=version,
-            )
+        store.assign_many(
+            self.project,
+            self.lens,
+            facts,
+            str(topic_id) if topic_id else None,
+            assigned_by="human",
+            taxonomy_version=version,
+        )
 
     def seed(self, topic, unit_ids, version: int) -> int:
         """Places the sessions ``unit_ids`` in an added ``topic`` as a
@@ -651,6 +652,15 @@ class _Change:
         target = None
         if into:
             target = self.open_target(into, "Choose a topic of this grouping.")
+        # Dots picked on the map (the end of the map's window): each moves
+        # every unit it stands for, not only its own.
+        map_end = self.data.get("map_end")
+        if map_end is not None and unit_ids:
+            from tracer.services.topics import map_read
+
+            unit_ids = map_read.represented_units(
+                self.project, self.lens, unit_ids, end=map_end
+            )
         facts = self.facts(unit_ids)
         if not facts:
             raise _Refused(self.gm.not_found("These sessions aren't sorted yet."))
@@ -1063,5 +1073,12 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
                 "resort": "queued" if done.resort_ids else "none",
                 "topic_ids": done.topic_ids,
                 "undo": None if op == "undo" else {"op": "undo", "edit_id": edit.id},
+                # How many units a move placed (a dot from the map moves
+                # every unit it stands for).
+                "moved": (
+                    len(done.payload.get("unit_ids") or [])
+                    if op == "move_session"
+                    else None
+                ),
             }
         )

@@ -5,7 +5,8 @@ import { prefetchTopicDetail } from "../api/topicApi";
 const loadLiveDetail = () => import("./LiveTopicDetail");
 
 /**
- * A live topic page's code and its read (E10), started as soon as the hub
+ * A live topic page's code and its reads (E10: its header and strip, and
+ * the whole page), started as soon as the hub
  * opens on it, rather than once the project's details, the flags and the
  * page's own code have loaded. Only for a link that names its whole scope
  * (its window and measure, as the Topics list's links do) with no saved

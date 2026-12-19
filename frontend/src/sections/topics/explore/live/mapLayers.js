@@ -15,6 +15,10 @@ export const percent = (x) => `${Math.round(x * 100)}%`;
 
 // The live map's week: the bracket's width, and Play's step.
 export const WEEK = 7;
+// A move's ring holds its dots' nearest share, at most this many times the
+// halo they sit in.
+const MOVE_CORE = 0.8;
+const MOVE_HALO = 1.5;
 
 /** The days a window covers, as people read them: "Nov 25 – Dec 1". */
 export function windowLabel(days, start, length) {
@@ -105,11 +109,28 @@ export function lobeRings(group) {
  */
 export function withoutIslands(groups, decided) {
   if (!decided?.size) return groups;
-  return groups.map((group) =>
-    decided.has(group.topic.id) && group.topic.kind === "emerging"
-      ? { ...group, topic: { ...group.topic, kind: "other", emerging: null } }
-      : group,
+  const gone = groups.filter(
+    (group) => decided.has(group.topic.id) && group.topic.kind === "emerging",
   );
+  if (!gone.length) return groups;
+  // Its dots join Other's group where the map draws one; else the island
+  // itself reads as Other, under that name.
+  const other = groups.find((group) => group.topic.kind === "other");
+  const joined = other
+    ? gone.flatMap((group) =>
+        (group.points ?? []).map((p) => ({ ...p, source: other.topic })),
+      )
+    : [];
+  return groups.flatMap((group) => {
+    if (gone.includes(group)) {
+      if (other) return [];
+      const topic = { ...group.topic, kind: "other", emerging: null };
+      return [{ ...group, topic: { ...topic, name: "Other" } }];
+    }
+    if (group === other && joined.length)
+      return [{ ...group, points: [...(group.points ?? []), ...joined] }];
+    return [group];
+  });
 }
 
 /**
@@ -120,8 +141,12 @@ export function withoutIslands(groups, decided) {
 export function moveRings(projected, moves) {
   if (!moves?.length) return [];
   const where = new Map();
+  const halo = new Map();
   for (const group of projected) {
-    for (const p of group.points) where.set(p.id, p);
+    for (const p of group.points) {
+      where.set(p.id, p);
+      halo.set(p.id, group.radius);
+    }
   }
   const rings = [];
   for (const move of moves) {
@@ -129,7 +154,15 @@ export function moveRings(projected, moves) {
     if (!dots.length) continue;
     const x = dots.reduce((s, p) => s + p.x, 0) / dots.length;
     const y = dots.reduce((s, p) => s + p.y, 0) / dots.length;
-    const r = Math.max(...dots.map((p) => Math.hypot(p.x - x, p.y - y))) + 6;
+    // The ring holds the dots' core (the nearest 80%), never much past the
+    // halo they sit in, so a few loose dots don't stretch it over the map.
+    const far = dots
+      .map((p) => Math.hypot(p.x - x, p.y - y))
+      .sort((a, b) => a - b);
+    const core = far[Math.floor(MOVE_CORE * (far.length - 1))];
+    const own = halo.get(dots[0].id);
+    const cap = Number.isFinite(own) && own > 0 ? own * MOVE_HALO : Infinity;
+    const r = Math.min(core, cap) + 6;
     rings.push({ key: `move:${move.into.id}`, into: move.into, x, y, r });
   }
   return rings;

@@ -27,6 +27,40 @@ export const GROUPING_PICKS = [
     question: "How urgent is what the user needs?",
   },
 ];
+/** A grouping's question as the server matches it: no "?", any case. */
+export const questionKey = (question) =>
+  String(question ?? "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\?+$/, "")
+    .trim()
+    .toLowerCase();
+
+/**
+ * The starting picks, each with how many groups it makes when the
+ * project's own data says so (the suggestions read's `groupings`): the
+ * languages users wrote in, or what a preview of the same question found.
+ */
+export function groupingPicks(result) {
+  const found = result?.groupings ?? [];
+  return GROUPING_PICKS.map((pick) => {
+    const match = found.find(
+      (item) =>
+        (item?.key && item.key === pick.id) ||
+        (item?.question && item.question === questionKey(pick.question)),
+    );
+    const n = match?.groups;
+    if (!Number.isFinite(n) || n < 1) return pick;
+    const groups = `${n} ${n === 1 ? "group" : "groups"}`;
+    return {
+      ...pick,
+      meta: groups,
+      tip: `Found in what users asked · ${groups}`,
+    };
+  });
+}
+
 /**
  * Picks suggested by the project's own attributes: the ones Split by
  * suggests (they set the project's units apart most). Like any grouping,

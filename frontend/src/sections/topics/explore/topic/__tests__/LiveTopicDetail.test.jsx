@@ -689,6 +689,33 @@ describe("live topic page header", () => {
     expect(screen.queryByRole("heading")).toBeNull();
   });
 
+  // The header and strip read first (part=head); the sections, whose order
+  // follows the whole page's story, wait for it.
+  it("draws the header and strip from the first read while the sections wait", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        series: [],
+        markers: [],
+        concentration: [],
+        partial: true,
+      }),
+      partial: true,
+      isLoading: false,
+    });
+    mount();
+    expect(
+      screen.getByRole("heading", { name: "Refund status" }),
+    ).toBeVisible();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    expect(within(strip).getByText("↓ 31 pp")).toBeVisible();
+    expect(
+      screen.getByLabelText("Loading the topic's sections"),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Loading topic metrics")).toBeNull();
+    expect(h.plan).not.toHaveBeenCalled();
+    expect(h.fold).not.toHaveBeenCalled();
+  });
+
   // The fixture's range ends 2026-12-02. Ask reads "7D" and "30D" as the
   // days up to now, so they go only while the range ends about now.
   const JUST_AFTER = "2026-12-02T00:01:00.000Z";

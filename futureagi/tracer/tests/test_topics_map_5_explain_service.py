@@ -790,6 +790,25 @@ def test_neighbours_differ_by_numbers_and_a_word(world, explain):
     assert "charged twice" in billing["keywords"]
 
 
+def test_a_neighbour_row_keeps_a_term_when_none_clears_the_bar():
+    """Every neighbour row names a keyword: with no term clearly more common
+    there than here, the one most held there against here, never a word of
+    the group's own name."""
+
+    def terms(point):
+        return frozenset(point["t"])
+
+    there = [{"t": ["refund", "bank"]}] * 2 + [{"t": ["refund"]}]
+    here = [{"t": ["refund", "bank"]}] * 2 + [{"t": ["refund"]}] * 2
+
+    assert map_explain.keywords(there, here, [], terms=terms) == []
+    assert map_explain.top_term(there, here, [], terms=terms) == "bank"
+    named = map_explain.top_term(there, here, ["Bank transfers"], terms=terms)
+    assert named == "refund"
+    # A term held by fewer than two is none.
+    assert map_explain.top_term([{"t": ["x"]}], here, [], terms=terms) is None
+
+
 def test_links_tally_the_dots_when_the_map_pairs_elsewhere(world, explain):
     result = explain(world, {"cluster_id": world["R"]})
     # The map's want links point at short; the panel wants What the AI did.

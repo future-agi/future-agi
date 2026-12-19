@@ -366,6 +366,11 @@ class TopicLensGroupsPreviewView(TopicsLicenseRequired, APIView):
         denied = model_gate(self._gm, organization)
         if denied:
             return denied
+        config = TopicConfig.objects.filter(project=project).first()
+        # A grouping read with a model that can never be reached here fails
+        # at once, saying why; it spends none of the hour's previews.
+        if setup_preview.models_refused(config):
+            return self._no_model_preview(organization, project)
         if not within_hourly_bound(PREVIEW_BOUND, organization.id, PREVIEWS_PER_HOUR):
             return rate_limited(
                 self._gm, "Too many previews this hour. Try again later."
@@ -384,7 +389,6 @@ class TopicLensGroupsPreviewView(TopicsLicenseRequired, APIView):
             )
         from tracer.services import instant_eval_rows as rows
 
-        config = TopicConfig.objects.filter(project=project).first()
         scope = list(config.scope_filters or []) if config else []
         scope = bind_request_my_annotations_principal(request, scope)
         unit = setup_preview.unit_for(project)
@@ -405,6 +409,7 @@ class TopicLensGroupsPreviewView(TopicsLicenseRequired, APIView):
                 scope_filters=scope,
                 kind=setup_preview.LENS,
                 sessions_per_month=month,
+                question=data["question"],
             )
         except Exception:
             logger.exception("topics_lens_groups_not_recorded")
@@ -431,4 +436,22 @@ class TopicLensGroupsPreviewView(TopicsLicenseRequired, APIView):
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE, PREVIEW_NOT_STARTED
             )
+        return self._gm.success_response({"preview_id": preview_id})
+
+    def _no_model_preview(self, organization, project):
+        """A grouping preview recorded as failed at once ("no_model"), read
+        back as any other, so the drawer says why and offers no retry."""
+        try:
+            preview_id = setup_preview.start(
+                organization_id=organization.id,
+                project_id=project.id,
+                unit=setup_preview.unit_for(project),
+                kind=setup_preview.LENS,
+            )
+        except Exception:
+            logger.exception("topics_lens_groups_not_recorded")
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE, PREVIEW_NOT_STARTED
+            )
+        setup_preview.fail(preview_id, setup_preview.NO_MODEL_CODE)
         return self._gm.success_response({"preview_id": preview_id})

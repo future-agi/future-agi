@@ -70,12 +70,14 @@ import { usePopover } from "src/components/custom-popover";
 import { isolate, legendMarks, mapScale, storyKeys } from "./live/mapScale";
 import {
   ColourBy,
+  CompareWith,
   DotScale,
   GroupList,
   HowButton,
   HowMapIsMade,
   MapLegend,
   MapMore,
+  MapOf,
   ShowMe,
 } from "./live/MapChrome";
 import SuggestionPanel from "./live/MapSuggestion";
@@ -789,6 +791,8 @@ export function MapView({
   range = null,
   releasesOf = null,
   baseline = null,
+  onBaseline = null,
+  mapOf = null,
 }) {
   const { days } = model;
   const theme = useTheme();
@@ -939,6 +943,15 @@ export function MapView({
     );
     return found ?? null;
   }, [baseline, meta.releases]);
+  // The releases a week of rings can be drawn before: in the map's days,
+  // with a day before them.
+  const compareReleases = useMemo(
+    () =>
+      (meta.releases ?? []).filter(
+        (r) => r?.id && r.name && Number.isInteger(r.day) && r.day > 0,
+      ),
+    [meta.releases],
+  );
   const ghostDays = useMemo(() => {
     if (!compare) return null;
     if (release && release.day > 0)
@@ -1297,11 +1310,17 @@ export function MapView({
         else next.delete(id);
         return next;
       }),
-    onMoved: (move, on) =>
+    onMoved: (move, on) => {
       setMoves((now) => {
         const rest = now.filter((m) => m.key !== move.key);
         return on ? [...rest, move] : rest;
-      }),
+      });
+      // A group merged away closes its panel: it reads as its target now.
+      if (on && move.group && selection.id === move.group) {
+        setSelection({});
+        setPanelLobe(null);
+      }
+    },
     onSelect: selectLive,
   });
   const colorOfGroup = (group) =>
@@ -1402,6 +1421,15 @@ export function MapView({
   );
   const lead = spatial && (
     <>
+      {/* The Explore card picks its own grouping; the hub's map takes
+          Group by's, and a topic page draws its topic's. */}
+      {mapOf && (
+        <MapOf
+          value={lens ?? "want"}
+          one={meta.unit_label?.one}
+          onChange={mapOf}
+        />
+      )}
       <ColourBy
         lens={lens}
         value={colorId}
@@ -1440,6 +1468,18 @@ export function MapView({
             }
           />
         </Tooltip>
+      )}
+      {/* The hub's Compare is off the map's toolbar: the map's own offers
+          the releases in its days, as the week its rings draw. */}
+      {size === "full" && onBaseline && compareReleases.length > 0 && (
+        <CompareWith
+          releases={compareReleases}
+          value={release?.id ?? null}
+          onChange={(id) => {
+            onBaseline(id ? `release:${id}` : "prev7");
+            setCompare(true);
+          }}
+        />
       )}
       <Tooltip title="Fit the view (F)" arrow>
         <Button color="inherit" size="small" onClick={fit}>
@@ -2012,6 +2052,11 @@ MapView.propTypes = {
   }),
   // The hub's Compare: "release:<id>" compares with the week before it.
   baseline: PropTypes.string,
+  // Sets the hub's Compare from the map's ("release:<id>" or "prev7").
+  onBaseline: PropTypes.func,
+  // A map that picks its own grouping (the Explore card): Map of, which
+  // calls this with the grouping picked.
+  mapOf: PropTypes.func,
 };
 
 // The existing Explore hook fetches the bounded report sample, 200 rows per

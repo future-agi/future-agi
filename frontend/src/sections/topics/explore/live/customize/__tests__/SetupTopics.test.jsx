@@ -244,6 +244,25 @@ describe("Setting Topics up", () => {
     expect(screen.queryByText("Run report")).toBeNull();
   });
 
+  // No model can read the sample on this install: retrying can't help.
+  it("says why the models can't read the sample, with no retry", async () => {
+    h.preview = {
+      data: {
+        status: "failed",
+        error_code: "no_model",
+        error:
+          "The preview needs a model, and this deployment can't reach one.",
+      },
+    };
+    setup();
+    expect(
+      await screen.findByText(
+        "The preview needs a model, and this deployment can't reach one. You can still set up Topics with Basic reading.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
   it("says no credits are billed when the deployment bills none", async () => {
     h.preview = {
       data: {

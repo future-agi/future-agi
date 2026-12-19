@@ -1684,67 +1684,79 @@ function ScopedTopic({
               )}
             </Box>
           )}
-          {order.map((id) => (
-            <React.Fragment key={id}>{parts[id] || null}</React.Fragment>
-          ))}
-          <TopicConversations
-            projectId={projectId}
-            topicId={topicId}
-            range={range}
-            units={units}
-            unitOne={data.unit_label?.one || "session"}
-            labels={data.outcome_labels}
-            open={open}
-            moved={moved}
-            onRemove={removeConversation}
-            onUndo={undoMove}
-            canEdit={canRun}
-            openAll={openAll}
-            brokeTip={lens === "short" ? topic.name : null}
-          />
-          {parts.map || null}
-          <TopicExploreFold
-            scope={{
-              project_id: projectId,
-              lens,
-              measure,
-              start: range.start,
-              end: range.end,
-              compare,
-              filters: cohort ? filters : [],
-            }}
-            topicId={topicId}
-            measure={{
-              id: measure,
-              unit,
-              label: value?.label,
-              higher_is_better: value?.higher_is_better,
-            }}
-            axes={(data.concentration ?? [])
-              .map((card) => card?.property)
-              .filter((property) => property?.key)}
-            units={units}
-            focus={exploreFocus}
-            onOpenTopic={(item, then) => {
-              // A step of this topic's own sub-topic opens its sessions
-              // ("Topic › sub-topic"), as the Sub-topics card does.
-              const id = item.topic_id || item.id;
-              const sub = !then
-                ? (data.subtopics ?? []).find((s) => s.id === id)
-                : null;
-              const subLink = sub
-                ? sessionsOf(sub.id, `${topic.name} › ${sub.name}`)
-                : null;
-              navigate(
-                subLink ??
-                  liveTopicPath(
-                    scope,
-                    { id, lens: item.lens || lens },
-                    then ?? "explore",
-                  ),
-              );
-            }}
-          />
+          {/* The header and strip read first; the sections below wait for
+              the whole page, as their order follows its story. */}
+          {query.partial ? (
+            <Skeleton
+              variant="rounded"
+              height={240}
+              aria-label="Loading the topic's sections"
+            />
+          ) : (
+            <>
+              {order.map((id) => (
+                <React.Fragment key={id}>{parts[id] || null}</React.Fragment>
+              ))}
+              <TopicConversations
+                projectId={projectId}
+                topicId={topicId}
+                range={range}
+                units={units}
+                unitOne={data.unit_label?.one || "session"}
+                labels={data.outcome_labels}
+                open={open}
+                moved={moved}
+                onRemove={removeConversation}
+                onUndo={undoMove}
+                canEdit={canRun}
+                openAll={openAll}
+                brokeTip={lens === "short" ? topic.name : null}
+              />
+              {parts.map || null}
+              <TopicExploreFold
+                scope={{
+                  project_id: projectId,
+                  lens,
+                  measure,
+                  start: range.start,
+                  end: range.end,
+                  compare,
+                  filters: cohort ? filters : [],
+                }}
+                topicId={topicId}
+                measure={{
+                  id: measure,
+                  unit,
+                  label: value?.label,
+                  higher_is_better: value?.higher_is_better,
+                }}
+                axes={(data.concentration ?? [])
+                  .map((card) => card?.property)
+                  .filter((property) => property?.key)}
+                units={units}
+                focus={exploreFocus}
+                onOpenTopic={(item, then) => {
+                  // A step of this topic's own sub-topic opens its sessions
+                  // ("Topic › sub-topic"), as the Sub-topics card does.
+                  const id = item.topic_id || item.id;
+                  const sub = !then
+                    ? (data.subtopics ?? []).find((s) => s.id === id)
+                    : null;
+                  const subLink = sub
+                    ? sessionsOf(sub.id, `${topic.name} › ${sub.name}`)
+                    : null;
+                  navigate(
+                    subLink ??
+                      liveTopicPath(
+                        scope,
+                        { id, lens: item.lens || lens },
+                        then ?? "explore",
+                      ),
+                  );
+                }}
+              />
+            </>
+          )}
         </>
       )}
       {example && (

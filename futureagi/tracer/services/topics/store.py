@@ -251,6 +251,57 @@ def assign(
     raise RuntimeError("unreachable")  # pragma: no cover
 
 
+def assign_many(
+    project,
+    lens: str,
+    facts,
+    topic_id: str | None,
+    *,
+    assigned_by: str,
+    taxonomy_version: int,
+) -> int:
+    """Places every fact in one topic of the lens (None is Other), as
+    ``assign`` places one, in one update of their rows and one insert of the
+    rows they lack, so a move of thousands of units is a few queries. A
+    person's row is replaced only by another person's. Returns how many
+    facts were placed."""
+    pid = _pid(project)
+    facts = list(facts)
+    if any(str(fact.project_id) != pid or fact.deleted for fact in facts):
+        raise ValueError("Assignments require live facts in this project.")
+    if not facts:
+        return 0
+    by_id = {fact.pk: fact for fact in facts}
+    fields = {
+        "topic_id": topic_id or None,
+        "sub_topic_id": None,
+        "distance": None,
+        "assigned_by": assigned_by,
+        "taxonomy_version": int(taxonomy_version or 0),
+    }
+    with transaction.atomic():
+        rows = TopicAssignment._base_manager.filter(
+            project_id=pid, lens=lens, fact_id__in=list(by_id), deleted=False
+        )
+        held = set(rows.select_for_update().values_list("fact_id", flat=True))
+        movable = rows if assigned_by == HUMAN else rows.exclude(assigned_by=HUMAN)
+        placed = movable.update(**fields, updated_at=timezone.now())
+        new = [
+            TopicAssignment(
+                project_id=pid,
+                lens=lens,
+                fact_id=fact_id,
+                unit_id=fact.unit_id,
+                started_at=fact.started_at,
+                **fields,
+            )
+            for fact_id, fact in by_id.items()
+            if fact_id not in held
+        ]
+        TopicAssignment._base_manager.bulk_create(new, batch_size=1000)
+    return placed + len(new)
+
+
 def write_centroids(
     project, lens: str, taxonomy_version: int, rows, embed_model: str
 ) -> int:

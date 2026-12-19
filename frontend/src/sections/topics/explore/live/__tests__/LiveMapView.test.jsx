@@ -43,9 +43,15 @@ vi.mock("notistack", () => ({
   enqueueSnackbar: vi.fn(),
   closeSnackbar: vi.fn(),
 }));
-const reads = vi.hoisted(() => ({ map: null }));
+const reads = vi.hoisted(() => ({ map: null, error: null, refetch: () => {} }));
 vi.mock("../liveApi", () => ({
-  useLiveRead: () => ({ data: reads.map, isLoading: false, isError: false }),
+  useLiveRead: () => ({
+    data: reads.map,
+    isLoading: false,
+    isError: Boolean(reads.error),
+    error: reads.error,
+    refetch: reads.refetch,
+  }),
 }));
 // The map's explain read: each test says what the server answers.
 const explained = vi.hoisted(() => ({ data: null, asked: [] }));
@@ -374,6 +380,33 @@ describe("live conversation map", () => {
     expect(screen.queryByText("Map of this topic")).toBeNull();
   });
 
+  it("says why the topic's map could not be drawn, with Refresh", () => {
+    const refetch = vi.fn();
+    reads.error = { message: "The map is still being built." };
+    reads.refetch = refetch;
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <TopicMap
+            projectId="p1"
+            lens="want"
+            topicId="t1"
+            range={{ end: "2026-12-14T00:00:00Z" }}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Map of this topic")).toBeVisible();
+    expect(
+      screen.getByText(
+        "The map could not be drawn: the map is still being built.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(refetch).toHaveBeenCalled();
+    reads.error = null;
+  });
+
   it("leaves the topic's map out for a grouping of the project's own", () => {
     reads.map = { meta: { state: "ok" }, clusters: [], points: [] };
     render(
@@ -464,6 +497,11 @@ describe("live conversation map", () => {
       expect(enqueueSnackbar).toHaveBeenCalledWith(ignored, expect.anything()),
     );
     expect(decide.mock.calls[0][0]).toMatchObject({ action: "ignore" });
+    // The island leaves the map at once, before the map reads again: its
+    // dots stay, as Other.
+    expect(
+      screen.queryByRole("button", { name: /Price match request, 1,180/ }),
+    ).toBeNull();
     const [, options] = enqueueSnackbar.mock.calls.find(
       ([text]) => text === ignored,
     );
@@ -471,6 +509,12 @@ describe("live conversation map", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await vi.waitFor(() =>
       expect(decide.mock.calls[1][0]).toMatchObject({ action: "reopen" }),
+    );
+    // Undone, it is an island again at once.
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Price match request, 1,180/ }),
+      ).toBeInTheDocument(),
     );
   });
 
@@ -1027,6 +1071,16 @@ describe("a group's panel and a selection", () => {
         }),
       ),
     );
+    // Merged away, the group reads as its target while the merge is
+    // pending: its panel closes and its own label leaves the map.
+    await vi.waitFor(() =>
+      expect(
+        screen.queryByRole("complementary", { name: "Cluster details" }),
+      ).toBeNull(),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Refunds, 12,480 sessions" }),
+    ).toBeNull();
   });
 
   it("names a selection as a new topic seeded by its units", async () => {
@@ -1088,6 +1142,63 @@ describe("a group's panel and a selection", () => {
         expect.anything(),
       ),
     );
+  });
+
+  it("moves every unit the selected dots stand for when no filters are on", async () => {
+    edits.post.mockReset();
+    edits.post.mockResolvedValue({
+      undo: { op: "undo", edit_id: "e3" },
+      moved: 540,
+    });
+    enqueueSnackbar.mockClear();
+    explained.data = { ...refunds, kind: "selection" };
+    view({ range: { end: "2026-12-14T00:00:00Z", filters: [] } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refunds, 12,480 sessions" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Select it" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "More selection actions" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add to topic" }));
+    const menu = screen.getByRole("menu", { name: "Add to topic" });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /Promo code/ }));
+    // The map's window end goes with the dots: the server finds every unit
+    // each dot stands for on that map.
+    await vi.waitFor(() =>
+      expect(edits.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          op: "move_session",
+          into: "Promo code",
+          map_end: "2026-12-14T00:00:00Z",
+        }),
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Moved 540 sessions to “Promo code”. Their dots move on the map in about 10 minutes.",
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("moves only the dots' own units while filters narrow the map", async () => {
+    edits.post.mockReset();
+    edits.post.mockResolvedValue({ undo: { op: "undo", edit_id: "e3" } });
+    explained.data = { ...refunds, kind: "selection" };
+    view({ range: { end: "2026-12-14T00:00:00Z", filters: [{ id: "f" }] } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refunds, 12,480 sessions" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Select it" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "More selection actions" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add to topic" }));
+    const menu = screen.getByRole("menu", { name: "Add to topic" });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /Promo code/ }));
+    await vi.waitFor(() => expect(edits.post).toHaveBeenCalled());
+    expect(edits.post.mock.calls[0][0]).not.toHaveProperty("map_end");
   });
 
   it("splits the failing part off as a topic and selects its dots", async () => {
@@ -1242,6 +1353,31 @@ describe("the map's days", () => {
     });
     fireEvent.click(screen.getByLabelText("Before Prompt v2.4"));
     expect(screen.getByText("Before")).toBeInTheDocument();
+  });
+
+  // The hub's Compare is off the map's toolbar: the map's own offers the
+  // releases in its days, and sets the hub's Compare with the switch on.
+  it("picks the week before a release from the map's own Compare", () => {
+    const meta = {
+      ...payload.meta,
+      releases: [{ id: "r1", name: "Prompt v2.4", at: "", day: 9 }],
+    };
+    const released = semanticCloud({ ...payload, meta }, 7);
+    const onBaseline = vi.fn();
+    view({
+      model: released,
+      shown: released.groups.map((g) => g.topic),
+      onBaseline,
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Compare with: Last week" }),
+    );
+    const menu = screen.getByRole("menu", { name: "Compare with" });
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: /Before Prompt v2.4/ }),
+    );
+    expect(onBaseline).toHaveBeenCalledWith("release:r1");
+    expect(screen.getByRole("checkbox", { name: "Compare" })).toBeChecked();
   });
 
   it("fades the dots the hub's filters leave out, where they sit", () => {

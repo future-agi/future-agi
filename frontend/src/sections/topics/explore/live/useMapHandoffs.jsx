@@ -31,6 +31,9 @@ import {
 
 // Groups with no topic page of their own.
 const NO_PAGE = new Set(["behaviour", "emerging", "other"]);
+// The most units one move from the map places (the server's
+// MAX_MOVED_UNITS).
+const MAP_MOVE_MAX = 5000;
 
 /**
  * The map's hand-offs and changes for one grouping. `range` is the map's
@@ -97,8 +100,9 @@ export function useMapHandoffs({
     n > MAX_EDIT_IDS
       ? ` (the first ${formatCount(MAX_EDIT_IDS)} of ${formatCount(n)} selected)`
       : "";
-  // A dot stands for many units, but only the dot's own unit can be moved:
-  // the message says how many of those the selection stands for moved.
+  // A dot stands for many units. When only the dots' own units can be moved
+  // (filters on, or a part seeded from its dots), the message says how many
+  // the selection stands for.
   const standsFor = (points) =>
     Math.round(
       points.reduce(
@@ -279,6 +283,9 @@ export function useMapHandoffs({
       key: `move:${topic.id}:${target.id}`,
       ids: new Set(points.map((p) => p.id)),
       into: { id: target.topic_id ?? target.id, name: target.name },
+      // The group merged away: drawn as its target until the map catches
+      // up, and its panel closes.
+      group: topic.id,
     };
     // A real merge rings the group's dots, moving into the target, until
     // the map's own read catches up.
@@ -347,7 +354,23 @@ export function useMapHandoffs({
   };
 
   // Selected units moved into a topic: at once on the server, their dots
-  // ringed in that topic's colour until the map moves them.
+  // ringed in that topic's colour until the map moves them. With no
+  // filters on, the server moves every unit each dot stands for, found on
+  // the same map (its window's end); the message counts what it moved.
+  const whole = Boolean(range?.end) && !range?.filters?.length;
+  const movedText = (moved, sent, points, name) => {
+    const n = Number.isFinite(moved) ? moved : sent;
+    // The server moves at most MAP_MOVE_MAX units at once: a selection
+    // standing for more says so.
+    const all = standsFor(points);
+    const capped =
+      n >= MAP_MOVE_MAX && all > n
+        ? ` (the first ${formatCount(n)} of about ${formatCount(all)})`
+        : "";
+    const note =
+      firstOf(points.length) || capped || (n > sent ? "" : ofAbout(n, points));
+    return `Moved ${formatCount(n)} ${many}${note} to “${name}”. Their dots move on the map in about 10 minutes.`;
+  };
   const addTo = async (points, target) => {
     const ids = points.slice(0, MAX_EDIT_IDS).map((p) => p.id);
     const move = {
@@ -368,8 +391,14 @@ export function useMapHandoffs({
       client,
       projectId,
       lens,
-      body: { op: "move_session", unit_ids: ids, into: target.topic_id },
-      message: `Moved ${formatCount(ids.length)} ${many}${firstOf(points.length) || ofAbout(ids.length, points)} to “${target.name}”. Their dots move on the map in about 10 minutes.`,
+      body: {
+        op: "move_session",
+        unit_ids: ids,
+        into: target.topic_id,
+        ...(whole ? { map_end: range.end } : {}),
+      },
+      message: (result) =>
+        movedText(result?.moved, ids.length, points, target.name),
       onUndone: () => onMoved(move, false),
     });
     if (done) onMoved(move, true);

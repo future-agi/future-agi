@@ -4,9 +4,7 @@ import TopicsActionSlot from "../../TopicsActionSlot";
 import { Alert, Button, Skeleton } from "@mui/material";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
-import { useInsightsConfigs } from "src/sections/projects/Insights/insightsApi";
 import { useTopicsConfig, errorStatus } from "../api/configApi";
-import { isTopicSource } from "../topicsFromInsights";
 import LiveSettings from "./LiveSettings";
 import SetupTopics from "./customize/SetupTopics";
 import TopicsSettingsDrawer from "./customize/TopicsSettingsDrawer";
@@ -32,10 +30,10 @@ const pending = (
 );
 
 // A project whose live config is active always shows the live dashboard;
-// saved reports live under the Reports tab. A project with no report shows
-// what Topics would find and how to set it up. A project that is not live
-// but has a report keeps the report-based view (`children`), with a way to
-// set up live Topics.
+// saved reports live under the Reports tab. A project that is not set up
+// shows what Topics would find and how to set it up, whether or not it has
+// a report. Only a link naming a report's grouping (?lens=) keeps the
+// report-based view (`children`), with a way to set up live Topics.
 //
 // `preview` (?state=loading|error|empty) shows live Topics' own states: its
 // loading placeholder, its error, or the setup page a project without Topics
@@ -73,12 +71,12 @@ export default function LiveBoundary({ projectId, children, preview = null }) {
     item?.status,
   );
   const filtered = params.has("cohort");
-  const checkReports = Boolean(
+  // A project whose Topics is not set up opens on the setup page, whether
+  // or not it has a saved report (reports live under Reports). Only a link
+  // that names a report's grouping (?lens=) opens that report's view.
+  const firstUse = Boolean(
     item && !filtered && !active && !params.has("lens") && !config.isError,
   );
-  const reports = useInsightsConfigs(checkReports ? projectId : null);
-  const firstUse =
-    checkReports && reports.isSuccess && !reports.data?.some(isTopicSource);
   const clearFilters = () =>
     setParams(
       (before) => {
@@ -90,7 +88,7 @@ export default function LiveBoundary({ projectId, children, preview = null }) {
     );
   if (preview === "loading") return pending;
   if (preview === "error") return unavailable(() => config.refetch());
-  if (config.isLoading || (checkReports && reports.isLoading)) return pending;
+  if (config.isLoading) return pending;
   if (preview === "empty")
     return (
       <SetupTopics

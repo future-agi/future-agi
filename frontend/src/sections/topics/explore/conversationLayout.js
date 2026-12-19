@@ -442,6 +442,9 @@ export function semanticCloud(
   };
 }
 
+// How far the islands' one scale is raised, at most, to hold their dots.
+const ISLAND_FIT_MAX = 2;
+
 function layoutCloud(groups, width, height) {
   const all = groups.flatMap((g) => g.points);
   const center = ["x", "y", "z"].map((axis) => {
@@ -461,7 +464,7 @@ function layoutCloud(groups, width, height) {
     1 / wide,
     Math.min((width * 0.44) / wide, (height * 0.38) / deep),
   );
-  return groups.map((g) => {
+  const laid = groups.map((g) => {
     const mean = (axis) =>
       g.points.reduce((s, p) => s + p[axis], 0) / g.points.length;
     const x = (mean("x") - center[0]) * factor,
@@ -474,14 +477,30 @@ function layoutCloud(groups, width, height) {
         ((p.y - center[1]) * factor - y) ** 2,
       0,
     );
-    return {
-      ...g,
-      x,
-      y,
-      z,
-      center,
-      factor,
-      radius: Math.max(8, Math.sqrt(r2 / g.points.length) * 1.25),
-    };
+    const spread = Math.sqrt(r2 / g.points.length) * 1.25;
+    return { ...g, x, y, z, center, factor, radius: spread };
   });
+  // A suggestion's island is as big as its share, on one scale for every
+  // island (the server's radius), so a bigger island always reads bigger;
+  // that scale is raised as far as the widest-spread island needs, so each
+  // ring still holds its dots.
+  const islands = laid.filter(
+    (g) => g.topic?.kind === "emerging" && g.topic?.worldRadius > 0,
+  );
+  // At most ISLAND_FIT_MAX, so one island's scattered dots can't blow up
+  // every ring.
+  const fit = Math.min(
+    ISLAND_FIT_MAX,
+    Math.max(
+      1,
+      ...islands.map((g) => g.radius / (g.topic.worldRadius * factor)),
+    ),
+  );
+  return laid.map((g) => ({
+    ...g,
+    radius: Math.max(
+      8,
+      islands.includes(g) ? g.topic.worldRadius * factor * fit : g.radius,
+    ),
+  }));
 }

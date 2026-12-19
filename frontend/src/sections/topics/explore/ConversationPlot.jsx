@@ -328,6 +328,20 @@ export default function ConversationPlot({
   }, [spatial, extras, world, visible, project]);
   const { drawn: projected, motion } = useRegrouping(target, grouping);
   view.current = { camera, width, height, projected };
+  // A group merged into another while the merge is pending: drawn in its
+  // target's colour, its own labels left to the "Moving into" ring.
+  const mergedAway = useMemo(() => {
+    const out = new Map();
+    for (const move of moves ?? []) {
+      if (!move.group) continue;
+      const into = move.into.id;
+      const target = projected.find(
+        (g) => g.topic.topic_id === into || g.topic.id === into,
+      );
+      if (target) out.set(move.group, target);
+    }
+    return out;
+  }, [projected, moves]);
   // A filter that leaves none of a group's dots keeps its label, dimmed, so
   // the labels do not change with the filters.
   const labelled = useMemo(
@@ -335,8 +349,10 @@ export default function ConversationPlot({
     [projected, loose],
   );
   const showLobes = spatial && scale?.kind !== "ramp" && !isolated;
-  const groupColor = (group) =>
-    scale?.groupColor?.(group) ?? seriesColor(theme, group.index);
+  const groupColor = (group) => {
+    const shown = mergedAway.get(group.topic.id) ?? group;
+    return scale?.groupColor?.(shown) ?? seriesColor(theme, shown.index);
+  };
   const hovered = hover?.group?.topic.id;
   // Merged suggestions, until the sort run moves them: their dots take the
   // target topic's colour inside a dotted ring.
@@ -386,7 +402,9 @@ export default function ConversationPlot({
       width,
       height,
       compare,
-    }).map((c) => ({ ...c, remember: plain && c.remember }));
+    })
+      .filter((c) => !mergedAway.has(c.group?.topic?.id))
+      .map((c) => ({ ...c, remember: plain && c.remember }));
     for (const ring of moving) {
       const name = `Moving into ${ring.into.name}`;
       candidates.push({
@@ -404,7 +422,12 @@ export default function ConversationPlot({
         priority: 85,
       });
     }
-    return placeLabels(candidates, obstacles, width, height, sides);
+    // Every drawn dot, by its group: a label never sits over another
+    // group's (Other's too).
+    const dots = projected.flatMap((g) =>
+      g.points.map((p) => ({ x: p.x, y: p.y, owner: g.topic.id })),
+    );
+    return placeLabels(candidates, obstacles, width, height, sides, dots);
   }, [
     sides,
     compact,
@@ -425,6 +448,7 @@ export default function ConversationPlot({
     size,
     focusTopic,
     moving,
+    mergedAway,
     compare,
   ]);
   // The pinned dot: the one a panel row points at, in any group.

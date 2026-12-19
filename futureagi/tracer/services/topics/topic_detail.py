@@ -85,6 +85,17 @@ SERIES_DAYS = 14
 # read from the copy.
 DETAIL_CACHE_S = 600
 DETAIL_CACHE_PREFIX = "topics-detail:v2"
+# The scope's summary (every unit of the project in the window), shared by
+# every topic's page of the same window.
+SCOPE_CACHE_PREFIX = "topics-detail-scope:v1"
+# The page's first part (``part="head"``): the topic's row, its number strip
+# and its chips, read without the sections below them (the trend and its
+# release marks, the sub-topics, the other grouping and Which groups), so
+# the header and the strip show while those read. Its result says
+# ``partial``; the whole page (``part="all"``) is read beside it.
+PART_ALL = "all"
+PART_HEAD = "head"
+PARTS = (PART_ALL, PART_HEAD)
 COMPARE_DAYS = {"prev7": 7, "prev30": 30}
 # With no compare, the goal reads the period before as the change cards do:
 # the 7 days before a window of up to 8 days, else the 30 days before.
@@ -718,8 +729,49 @@ class _Context:
 
     @_read_once
     def summary_scope(self) -> dict:
-        """Every unit in scope (the project, narrowed as the page is)."""
-        return _summary(self.scope_now, [self.measure_id], scope=True)
+        """Every unit in scope (the project, narrowed as the page is). The
+        same for every topic of the project over the window, so it is kept
+        under the lens's data stamp (``_scope_key``): another topic's page
+        in the same window reads it from there instead of scanning the
+        project again."""
+        key = self._scope_key()
+        if key is not None:
+            try:
+                kept = cache.get(key)
+            except Exception:  # noqa: BLE001 - a cache outage only costs a read
+                kept = None
+            if isinstance(kept, dict) and "n" in kept:
+                return kept
+        found = _summary(self.scope_now, [self.measure_id], scope=True)
+        if key is not None:
+            try:
+                cache.set(key, found, DETAIL_CACHE_S)
+            except Exception:  # noqa: BLE001 - a cache outage only costs a read
+                logger.warning("topic_detail_scope_unkept", exc_info=True)
+        return found
+
+    def _scope_key(self) -> str | None:
+        """Where the scope's summary is kept: the project, the window, the
+        units the filters keep, the measure and the lens's data stamp (which
+        changes with any new read or topic change). None without a stamp."""
+        if self.stamp is None:
+            return None
+        units = (
+            None
+            if self.unit_ids is None
+            else hashlib.sha1(
+                "\n".join(sorted(str(u) for u in self.unit_ids)).encode(),
+                usedforsecurity=False,
+            ).hexdigest()
+        )
+        raw = json.dumps(
+            [_iso(self.window[0]), _iso(self.window[1]), units, self.measure_id],
+            default=str,
+        )
+        digest = hashlib.sha1(
+            f"{self.stamp}:{raw}".encode(), usedforsecurity=False
+        ).hexdigest()
+        return f"{SCOPE_CACHE_PREFIX}:{self.project.id}:{self.unit}:{digest}"
 
     @_read_once
     def n_now(self) -> int:
@@ -2411,12 +2463,41 @@ def story_of(detail: dict) -> str:
     return "default"
 
 
+def _kept(key: str | None):
+    """The page's copy under ``key``, or None (no key, none kept, or the
+    cache could not be read)."""
+    if key is None:
+        return None
+    try:
+        found = cache.get(key)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        return None
+    return found if isinstance(found, dict) and "topic" in found else None
+
+
+def _keep(key: str | None, result: dict) -> None:
+    if key is None:
+        return
+    try:
+        cache.set(key, result, DETAIL_CACHE_S)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        logger.warning("topic_detail_cache_unwritable", exc_info=True)
+
+
 @pg_memory.parallel_fallback()
 def detail(
-    project, topic: Topic, *, window, compare: str, measure_id: str, unit_ids
+    project,
+    topic: Topic,
+    *,
+    window,
+    compare: str,
+    measure_id: str,
+    unit_ids,
+    part: str = PART_ALL,
 ) -> dict:
     """E10's result for ``topic`` over ``window`` (narrowed to ``unit_ids``
-    when the hub filters narrow), compared as ``compare``."""
+    when the hub filters narrow), compared as ``compare``; ``part="head"``
+    reads only the header and the number strip (``_detail_head``)."""
     # The page tests its changes with scipy: imported beside its reads.
     stats = _optional("stats")
     if stats is not None and hasattr(stats, "warm"):
@@ -2432,16 +2513,14 @@ def detail(
     if topic.status == TopicStatus.MERGED:
         return _minimal_merged(ctx)
     key = _detail_key(ctx)
-    cached = None
-    if key is not None:
-        try:
-            cached = cache.get(key)
-        except Exception:  # noqa: BLE001 - a cache outage only costs a read
-            cached = None
+    cached = _kept(key)
+    # A head asked for once the whole page is kept is the whole page.
+    if part == PART_HEAD and cached is None:
+        return _head(ctx, key)
     # The markers are read on every request, outside the copy (a release
     # marked a minute ago shows at once): beside the page's own reads when
     # those run, as neither needs the other.
-    if isinstance(cached, dict) and "topic" in cached:
+    if cached is not None:
         result = cached
         markers = _safe("markers", [], _markers, ctx)
     else:
@@ -2459,17 +2538,40 @@ def detail(
         result, markers = parts["body"], parts["markers"]
         # A page with a part that could not be read is not kept: the next
         # read tries that part again.
-        if key is not None and not failed:
-            try:
-                cache.set(key, result, DETAIL_CACHE_S)
-            except Exception:  # noqa: BLE001 - a cache outage only costs a read
-                logger.warning("topic_detail_cache_unwritable", exc_info=True)
+        if not failed:
+            _keep(key, result)
     # Read on every request, outside the copy: an alert set, a release
     # marked or an explanation saved a minute ago shows at once.
     result["markers"] = markers
+    _live_parts(ctx, result)
+    return result
+
+
+def _live_parts(ctx, result: dict) -> None:
+    """What every read adds outside the copy: the alert, the why links and
+    the story they and the page's parts tell."""
     result["alert"] = _safe("alert", None, _alert, ctx)
     _safe("why", None, _attach_why, ctx, result)
     result["story"] = story_of(result)
+
+
+def _head(ctx, key: str | None) -> dict:
+    """The page's head (``part="head"``), kept beside the whole page's copy
+    under its own key, with ``partial`` set: the sections below the strip
+    are empty until the whole page is read."""
+    head_key = f"{key}:{PART_HEAD}" if key is not None else None
+    result = _kept(head_key)
+    if result is None:
+        failed: list[str] = []
+        token = _FAILED_PARTS.set(failed)
+        try:
+            result = _detail_head(ctx)
+        finally:
+            _FAILED_PARTS.reset(token)
+        if not failed:
+            _keep(head_key, result)
+    _live_parts(ctx, result)
+    result["partial"] = True
     return result
 
 
@@ -2565,6 +2667,46 @@ def _detail_body(ctx) -> dict:
         cross_lens=parts["cross_lens"],
         signals=signals,
         concentration=parts["concentration"],
+    )
+    return result
+
+
+def _detail_head(ctx) -> dict:
+    """The page's header and number strip (``part="head"``): the topic's
+    row, its chips (the silent failure among them), the strip's cells, the
+    signals they read and the cheaper route the header's button names, read
+    as the whole page reads them (``_detail_body``), so the two agree. The
+    trend, its release marks, the sub-topics, the other grouping, Which
+    groups and the goals are left empty."""
+    _ = (ctx.measure, ctx.prev_window)
+    parts = _at_once(
+        {
+            "now": lambda: ctx.summary_now,
+            "prev": lambda: ctx.summary_prev,
+            "scope": lambda: ctx.summary_scope,
+            "row": lambda: _topic_row(ctx),
+        },
+        every=True,
+    )
+    row = parts["row"]
+    signals = _safe("signals", {}, _signals, ctx)
+    late = _at_once(
+        {
+            "silent_failure": lambda: _safe(
+                "silent_failure", False, _silent_failure, ctx, signals
+            ),
+            "route": lambda: _safe("route", None, _route, ctx, row),
+            "metrics": lambda: _safe("metrics", [], _metrics, ctx, row),
+        }
+    )
+    result = _envelope(ctx, row)
+    row["silent_failure"] = late["silent_failure"]
+    row["chips"] = _page_chips(row)
+    result.update(
+        errors=_safe("errors", None, _errors, ctx),
+        route=late["route"],
+        metrics=late["metrics"],
+        signals=signals,
     )
     return result
 

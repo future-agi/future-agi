@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { semanticCloud } from "../../conversationLayout";
+import { layoutClusters, semanticCloud } from "../../conversationLayout";
 import { compareBadge, nextWindow, windowLabel } from "../mapLayers";
 
 // Nov 18 to Dec 1.
@@ -59,5 +59,39 @@ describe("the map's window of days", () => {
     // Only this week's dot counts, and the filtered one is kept apart.
     expect(model.total).toBe(1);
     expect(model.faded.get("c").map((p) => p.id)).toEqual(["left-out"]);
+  });
+
+  // Islands follow their size: one of 1,180 sessions is never drawn
+  // smaller than one of 860, however their few dots spread.
+  it("draws a suggestion's island as big as its share, on the groups' scale", () => {
+    const dots = (cluster, n, spread, cx) =>
+      Array.from({ length: n }, (_, i) => ({
+        id: `${cluster}-${i}`,
+        cluster_id: cluster,
+        x: cx + (i % 2 ? spread : -spread),
+        y: i % 3 ? spread : -spread,
+        z: 0,
+        day: 12,
+      }));
+    const model = semanticCloud(
+      {
+        meta: { days },
+        clusters: [
+          { id: "t", topic_id: "t", kind: "topic", radius: 2 },
+          { id: "sug:a", kind: "emerging", radius: 0.6 },
+          { id: "sug:b", kind: "emerging", radius: 0.5 },
+        ],
+        points: [
+          ...dots("t", 20, 2, 0),
+          ...dots("sug:a", 4, 0.1, 8),
+          ...dots("sug:b", 4, 0.9, -8),
+        ],
+      },
+      7,
+    );
+    const laid = layoutClusters(model.groups, 800, 500);
+    const radius = (id) => laid.find((g) => g.topic.id === id).radius;
+    expect(radius("sug:a")).toBeGreaterThan(radius("sug:b"));
+    expect(radius("sug:a") / radius("sug:b")).toBeCloseTo(0.6 / 0.5, 5);
   });
 });

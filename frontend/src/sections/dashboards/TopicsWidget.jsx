@@ -32,6 +32,10 @@ import { useLiveRead } from "src/sections/topics/explore/live/liveApi";
 // is its projects table; a project's view is its title and answer.
 
 const ROW = { cursor: "pointer" };
+// The map's widget reads its 14 days in a few dots: only its answer shows.
+const DAY = 86400000;
+const MAP_DAYS = 14;
+const MAP_POINTS = 100;
 
 // A number with its change beside it, muted ("183.1k +7%").
 function Figure({ value, change }) {
@@ -145,19 +149,35 @@ function ViewAnswer({ projectId, view, params }) {
     },
     explore,
   );
-  if (!explore) return null;
-  if (query.isLoading)
+  // The conversation map's widget answers as the map's card does, from a
+  // small read of the same map (its 14 days to the hour).
+  const isMap = view === "map";
+  const map = useLiveRead(
+    "map",
+    {
+      project_id: projectId,
+      lens: params?.lens || "want",
+      start: new Date(Date.parse(range.end) - MAP_DAYS * DAY).toISOString(),
+      end: range.end,
+      max_points: MAP_POINTS,
+    },
+    isMap && Boolean(projectId),
+  );
+  if (!explore && !isMap) return null;
+  const read = isMap ? map : query;
+  if (read.isLoading)
     return <ContentSkeleton variant="panel" label="Loading this view" />;
-  if (query.isError)
+  if (read.isError)
     return (
       <ErrorState
         title="Couldn't read this view."
-        onRetry={() => query.refetch()}
+        onRetry={() => read.refetch()}
       />
     );
+  const answer = isMap ? read.data?.meta?.answer : read.data?.answer;
   return (
     <Typography variant="s1">
-      {query.data?.answer?.text || "Nothing stands out this week."}
+      {answer?.text || "Nothing stands out this week."}
     </Typography>
   );
 }

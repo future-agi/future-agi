@@ -398,6 +398,108 @@ describe("labels and marks", () => {
     );
   });
 
+  // A filter changes counts and rings, not where the groups sit: a label
+  // keeps its side while it clashes with no other label.
+  it("keeps a label's side when a filter changes what it says", () => {
+    const label = (w) => ({
+      key: "a",
+      owner: "a",
+      x: 300,
+      y: 200,
+      r: 30,
+      w,
+      h: 18,
+      priority: 50,
+      remember: true,
+    });
+    const memo = new Map([["a", 2]]);
+    // A ring a filter drew just below: the remembered side (below) is no
+    // longer clean, but nothing else is there.
+    const ring = [
+      { id: "lobe:x", owner: "b", x: 300, y: 262, r: 14, ring: true },
+    ];
+    const [below] = placeLabels([label(120)], ring, 600, 400, memo);
+    expect(below.top).toBeGreaterThan(200);
+    expect(memo.get("a")).toBe(2);
+    // Another label on that side: it moves for now, and its side is kept.
+    const other = { ...label(120), key: "b", owner: "b", y: 279, priority: 90 };
+    const placed = placeLabels([label(120), other], [], 600, 400, memo);
+    const a = placed.find((item) => item.key === "a");
+    expect(a.top).toBeLessThan(200);
+    expect(memo.get("a")).toBe(2);
+  });
+
+  // A label never sits over another group's dots (Other's too), however
+  // free the spot is of halos.
+  it("keeps a label off other groups' dots", () => {
+    const label = {
+      key: "a",
+      owner: "a",
+      x: 300,
+      y: 200,
+      r: 30,
+      w: 80,
+      h: 18,
+      priority: 50,
+      remember: true,
+    };
+    const clean = placeLabels([label], [], 600, 400, new Map());
+    expect(clean[0].top).toBeLessThan(200);
+    // Other's dots right above the group: the label goes elsewhere.
+    const dots = Array.from({ length: 12 }, (_, i) => ({
+      x: 270 + i * 5,
+      y: 155,
+      owner: "other",
+    }));
+    const [moved] = placeLabels([label], [], 600, 400, new Map(), dots);
+    expect(moved.top).toBeGreaterThan(150);
+    expect(moved.left === clean[0].left && moved.top === clean[0].top).toBe(
+      false,
+    );
+  });
+
+  // A group's own dots never block its labels (its parts' and subtopics'
+  // too), and a label every spot of which is on others' dots still shows.
+  it("never lets a group's own dots or a crowd of others' drop a label", () => {
+    const group = { topic: { id: "feel" } };
+    const own = Array.from({ length: 40 }, (_, i) => ({
+      x: 280 + (i % 10) * 4,
+      y: 190 + Math.floor(i / 10) * 4,
+      owner: "feel",
+    }));
+    const part = {
+      key: "part:feel:r",
+      owner: "part:feel:r",
+      kind: "sub",
+      group,
+      x: 300,
+      y: 200,
+      r: 6,
+      w: 70,
+      h: 18,
+      priority: 55,
+    };
+    expect(placeLabels([part], [], 600, 400, new Map(), own)).toHaveLength(1);
+    // A callout ringed by Other's dots on every side.
+    const crowd = [];
+    for (let x = 200; x <= 400; x += 4)
+      for (let y = 120; y <= 280; y += 4) crowd.push({ x, y, owner: "other" });
+    const callout = {
+      key: "sug:1",
+      owner: "sug:1",
+      kind: "emerging",
+      group: { topic: { id: "sug:1" } },
+      x: 300,
+      y: 200,
+      r: 12,
+      w: 90,
+      h: 20,
+      priority: 80,
+    };
+    const shown = placeLabels([callout], [], 600, 400, new Map(), crowd);
+    expect(shown).toHaveLength(1);
+  });
+
   it("rings a part spread through its group dot by dot, not as a circle", () => {
     // Ten dots of the part strewn across a group of radius 50.
     const points = Array.from({ length: 10 }, (_, i) => ({
@@ -466,6 +568,24 @@ describe("labels and marks", () => {
     expect(moveRings([{ points }], [])).toEqual([]);
   });
 
+  // A few loose dots never stretch a merge's ring over the map: it holds
+  // the dots' core, at most half again the group's halo.
+  it("sizes a move's ring from its dots' core, within the group's halo", () => {
+    const core = Array.from({ length: 9 }, (_, i) => ({
+      id: `d${i}`,
+      x: 100 + (i % 3) * 4,
+      y: 100 + Math.floor(i / 3) * 4,
+    }));
+    const points = [...core, { id: "loose", x: 400, y: 100 }];
+    const into = { id: "reschedule", name: "Reschedule" };
+    const moves = [{ ids: new Set(points.map((p) => p.id)), into }];
+    const [ring] = moveRings([{ points, radius: 12 }], moves);
+    expect(ring.r).toBeLessThanOrEqual(12 * 1.5 + 6);
+    const [wide] = moveRings([{ points, radius: 500 }], moves);
+    // Without a halo to bound it, the core still leaves the loose dot out.
+    expect(wide.r).toBeLessThan(400 - 100);
+  });
+
   // SPEC-v9-map §6: a suggestion merged or ignored here stops being an
   // island at once; its dots stay, as Other.
   it("draws a suggestion decided on the map as Other at once", () => {
@@ -474,12 +594,24 @@ describe("labels and marks", () => {
     const groups = [island, topic];
     expect(withoutIslands(groups, new Set())).toBe(groups);
     const [plain, kept] = withoutIslands(groups, new Set(["sug:r1", "t1"]));
+    // No Other drawn: the island reads as Other, under that name.
     expect(plain.topic).toEqual({
       id: "sug:r1",
       kind: "other",
+      name: "Other",
       emerging: null,
     });
     expect(kept).toBe(topic);
+    // With Other drawn, its dots join Other's and the island goes.
+    const other = { topic: { id: "other", kind: "other" }, points: [] };
+    const named = {
+      topic: { id: "sug:r1", kind: "emerging", name: "Price match" },
+      points: [{ id: "d1" }, { id: "d2" }],
+    };
+    const after = withoutIslands([named, topic, other], new Set(["sug:r1"]));
+    expect(after.map((g) => g.topic.id)).toEqual(["t1", "other"]);
+    expect(after[1].points.map((p) => p.id)).toEqual(["d1", "d2"]);
+    expect(after[1].points[0].source).toBe(other.topic);
   });
 
   it("draws recent dots hollow and keeps cards clear of the label", () => {

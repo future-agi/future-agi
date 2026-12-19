@@ -266,6 +266,140 @@ ColourBy.propTypes = {
   onChange: PropTypes.func.isRequired,
 };
 
+/**
+ * The groupings a map can draw, as Map of names them (the design's four,
+ * What the AI did marked New), each saying what it groups in `one` units.
+ */
+function mapOfOptions(one = "session") {
+  return [
+    {
+      id: "want",
+      label: "What users want",
+      detail: `Every ${one}, grouped by what the user came to do`,
+    },
+    {
+      id: "short",
+      label: "Where AI falls short",
+      detail: `Only ${one}s where something went wrong`,
+    },
+    {
+      id: "feel",
+      label: "How users feel",
+      detail: `Every ${one}, grouped by how the user felt at the end`,
+    },
+    {
+      id: "did",
+      label: "What the AI did",
+      detail: `Every ${one}, grouped by the agent's own steps: tools, retries, hand-overs`,
+      note: "New",
+    },
+  ];
+}
+
+/** Map of: the grouping a map that is not the hub's own draws. */
+export function MapOf({ value, one, onChange }) {
+  const [anchor, setAnchor] = useState(null);
+  const options = mapOfOptions(one);
+  const found = options.find((o) => o.id === value) ?? options[0];
+  return (
+    <>
+      <ChoiceButton
+        label="Map of"
+        value={found.label}
+        open={Boolean(anchor)}
+        onClick={(event) => setAnchor(event.currentTarget)}
+      />
+      <Menu
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={() => setAnchor(null)}
+        MenuListProps={{ "aria-label": "Map of" }}
+      >
+        {options.map((option) => (
+          <MenuItem
+            key={option.id}
+            selected={option.id === found.id}
+            onClick={() => {
+              setAnchor(null);
+              if (option.id !== found.id) onChange(option.id);
+            }}
+          >
+            <MenuRow
+              label={option.label}
+              detail={option.detail}
+              note={option.note}
+            />
+          </MenuItem>
+        ))}
+      </Menu>
+    </>
+  );
+}
+
+MapOf.propTypes = {
+  value: PropTypes.string.isRequired,
+  one: PropTypes.string,
+  onChange: PropTypes.func.isRequired,
+};
+
+/**
+ * What the map's Compare draws as its rings: last week, or the week before
+ * one of the releases in the map's days ("Before Prompt v2.4"), which sets
+ * the hub's Compare too.
+ */
+export function CompareWith({ releases, value, onChange }) {
+  const [anchor, setAnchor] = useState(null);
+  const current = releases.find((r) => r.id === value);
+  const options = [
+    {
+      id: null,
+      label: "Last week",
+      detail: "The 7 days before the week shown",
+    },
+    ...releases.map((r) => ({
+      id: r.id,
+      label: `Before ${r.name}`,
+      detail: `The week before ${r.name} was released`,
+    })),
+  ];
+  return (
+    <>
+      <ChoiceButton
+        label="Compare with"
+        value={current ? `Before ${current.name}` : "Last week"}
+        open={Boolean(anchor)}
+        onClick={(event) => setAnchor(event.currentTarget)}
+      />
+      <Menu
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={() => setAnchor(null)}
+        MenuListProps={{ "aria-label": "Compare with" }}
+      >
+        {options.map((option) => (
+          <MenuItem
+            key={option.id ?? "week"}
+            selected={(option.id ?? null) === (current?.id ?? null)}
+            onClick={() => {
+              setAnchor(null);
+              onChange(option.id);
+            }}
+          >
+            <MenuRow label={option.label} detail={option.detail} />
+          </MenuItem>
+        ))}
+      </Menu>
+    </>
+  );
+}
+
+CompareWith.propTypes = {
+  // The releases in the map's days: [{id, name, day}].
+  releases: PropTypes.array.isRequired,
+  value: PropTypes.string,
+  onChange: PropTypes.func.isRequired,
+};
+
 /** "1 dot ≈ 90", or "12,480 sessions · 1 dot ≈ 90" off the hub, with what a
  * dot stands for in its tooltip. */
 export function DotScale({ meta, shown, total, hosted }) {
