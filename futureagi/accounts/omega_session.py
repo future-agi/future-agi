@@ -119,6 +119,10 @@ def delegation_role(org_level, workspace_level):
         return "admin"
     if org_level == 3 and workspace_level in (3, 8):
         return "member"
+    if (org_level == 3 and workspace_level == 2) or (
+        org_level == 2 and workspace_level in (2, 3, 8)
+    ):
+        return "operator"
     # Viewers have no equally restricted counterpart in Omega's role vocabulary.
     raise ValueError("No compatible delegation role")
 
@@ -242,7 +246,7 @@ class HostAssertionSigner:
         if not all(
             isinstance(value, str) and _ID.fullmatch(value)
             for value in (subject, organization_id, workspace_id)
-        ) or role not in ("owner", "admin", "member"):
+        ) or role not in ("owner", "admin", "member", "operator"):
             raise ValueError("Invalid delegation identity")
         binding_claim = (
             AUTH_METHODS.get(auth_method) if isinstance(auth_method, str) else None
