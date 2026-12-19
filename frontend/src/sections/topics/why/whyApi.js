@@ -2548,8 +2548,84 @@ export function causeRows(
         notes: single ? releaseNotes(event) : [],
         tools: single ? releaseTools(event) : { added: [], removed: [] },
         dose: single ? doseModel(result, eventId, model, request) : null,
+        // A new kind of request that caused it: which requests came in.
+        shares: single ? mixShares(result, eventId) : [],
       };
     });
+}
+
+// ---- Different requests: a number over every topic, split by who asked ---
+
+// The split by kind of request the server keeps for a users verdict
+// ("mix"): the part new topics carry, the part the topics already asked
+// carry, the number had the earlier kinds of requests come in, and each
+// topic's share of the sessions on both sides. Null on any other verdict.
+function mixOf(result) {
+  const mix = result?.decompose?.mix;
+  if (result?.verdict?.kind !== "mix" || !isRow(mix)) return null;
+  return isNumber(mix.new_part) && isNumber(mix.same_part) ? mix : null;
+}
+
+/**
+ * The "Different requests" hero, as the design draws it under the chart:
+ * `{ parts, counterfactual }`. `parts` are the new kinds of request and the
+ * same ones, each `{ key, label, short, value }` ("Different requests came
+ * in" / "New requests", "Same requests handled worse" / "Same requests");
+ * which way the same requests went is read against `worse`, whether the
+ * whole change is for the worse. `counterfactual` is the number had last
+ * week's kinds of requests come in, or null. Null on any other verdict.
+ */
+export function mixModel(result, worse = null) {
+  const mix = mixOf(result);
+  if (!mix) return null;
+  const delta = isNumber(mix.delta) ? mix.delta : mix.new_part + mix.same_part;
+  // The same requests went the change's way: worse when it is worse.
+  const sameWay = mix.same_part * delta > 0;
+  const sameWorse = worse === null ? mix.same_part < 0 : sameWay === worse;
+  return {
+    parts: [
+      {
+        key: "new",
+        label: "Different requests came in",
+        short: "New requests",
+        value: mix.new_part,
+      },
+      {
+        key: "same",
+        label: `Same requests handled ${sameWorse ? "worse" : "better"}`,
+        short: "Same requests",
+        value: mix.same_part,
+        worse: sameWorse,
+      },
+    ],
+    counterfactual: isNumber(mix.counterfactual) ? mix.counterfactual : null,
+  };
+}
+
+/**
+ * Which requests, in a new kind of request's cause row: each topic's share
+ * of the sessions before and after the change, in percent, the largest
+ * first, as `{ key, name, before, after, isNew }`. Empty on any other
+ * verdict or row.
+ */
+export function mixShares(result, eventId) {
+  const mix = mixOf(result);
+  if (!mix || !eventId || eventId !== result?.cause_event_id) return [];
+  return listOf(mix.shares)
+    .filter(
+      (row) =>
+        isRow(row) &&
+        isText(row.name) &&
+        isNumber(row.before) &&
+        isNumber(row.after),
+    )
+    .map((row, index) => ({
+      key: String(row.topic_id ?? `${row.name}-${index}`),
+      name: row.name,
+      before: row.before,
+      after: row.after,
+      isNew: row.new === true,
+    }));
 }
 
 // The time of day in a formatWhen string, "22:10".

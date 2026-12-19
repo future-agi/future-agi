@@ -1388,10 +1388,10 @@ describe("Evals vs users, drawn", () => {
 
   it("counts as missed only the gap a release opened", () => {
     // The eval sat 12 points over users before Prompt v2.4; after it users
-    // fall 5 points more: a gap the eval always had, not one it missed.
+    // fall 6 points more: a gap the eval always had, not one it missed.
     const kept = DAYS.map((date, i) => ({
       date,
-      outcome: i < 7 ? 0.8 : 0.75,
+      outcome: i < 7 ? 0.8 : 0.74,
       eval: 0.92,
     }));
     releases.list = [RELEASE];

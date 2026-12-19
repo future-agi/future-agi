@@ -87,7 +87,9 @@ export function releaseStep(series, marks) {
     if (index <= 0 || index >= days.length) continue;
     const before = mean(outcomes(days.slice(0, index)));
     const after = mean(outcomes(days.slice(index)));
-    if (before !== null && after !== null && before - after >= RELEASE_STEP) {
+    // Rounding in the means never decides a step.
+    const fell = before !== null && after !== null ? before - after : null;
+    if (fell !== null && fell >= RELEASE_STEP - 1e-9) {
       return { index, mark };
     }
   }

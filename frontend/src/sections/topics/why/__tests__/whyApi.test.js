@@ -47,6 +47,8 @@ import {
   markExpected,
   measureRequest,
   metricLabel,
+  mixModel,
+  mixShares,
   oddsTiles,
   pollInterval,
   previousDaysRequest,
@@ -2616,5 +2618,104 @@ describe("verdictSentence", () => {
     expect(verdictSentence(rate)).toBe(
       "Error rate on Dec 1 is inside its normal range, 3.1% to 4.2%.",
     );
+  });
+});
+
+describe("A number over every topic that moved with who asked", () => {
+  // The design's story C: 75.1% → 70.7%; new topics −2.5 points, the
+  // topics already asked −1.9; had last week's requests come in, 73.2%.
+  const MIX = {
+    before: 75.1,
+    after: 70.7,
+    delta: -4.4,
+    new_part: -2.5,
+    same_part: -1.9,
+    counterfactual: 73.2,
+    shares: [
+      {
+        topic_id: "refund",
+        name: "Refund status",
+        before: 31,
+        after: 28,
+        new: false,
+      },
+      {
+        topic_id: "cancel",
+        name: "Cancel subscription",
+        before: 0,
+        after: 6,
+        new: true,
+      },
+      { topic_id: "odd", name: "", before: 1, after: 1 },
+    ],
+  };
+  const mixed = (mix = MIX, kind = "mix") => ({
+    verdict: { kind },
+    cause_event_id: "traffic:cancel",
+    decompose: { mix },
+  });
+
+  it("splits the move into new and same requests, with the what-if", () => {
+    expect(mixModel(mixed(), true)).toEqual({
+      parts: [
+        {
+          key: "new",
+          label: "Different requests came in",
+          short: "New requests",
+          value: -2.5,
+        },
+        {
+          key: "same",
+          label: "Same requests handled worse",
+          short: "Same requests",
+          value: -1.9,
+          worse: true,
+        },
+      ],
+      counterfactual: 73.2,
+    });
+  });
+
+  it("says the same requests were handled better when they went the other way", () => {
+    const model = mixModel(
+      mixed({ ...MIX, same_part: 0.4, delta: -2.1 }),
+      true,
+    );
+    expect(model.parts[1].label).toBe("Same requests handled better");
+    expect(model.parts[1].worse).toBe(false);
+    // With no tone given, a fall is worse.
+    expect(mixModel(mixed()).parts[1].label).toBe(
+      "Same requests handled worse",
+    );
+  });
+
+  it("draws nothing on any other verdict or without both parts", () => {
+    expect(mixModel(mixed(MIX, "cause"), true)).toBeNull();
+    expect(mixModel(mixed({ ...MIX, same_part: null }), true)).toBeNull();
+    expect(mixModel({ verdict: { kind: "mix" } }, true)).toBeNull();
+    expect(
+      mixModel(mixed({ ...MIX, counterfactual: null }), true).counterfactual,
+    ).toBeNull();
+  });
+
+  it("lists which requests came in, in the cause's row only", () => {
+    expect(mixShares(mixed(), "traffic:cancel")).toEqual([
+      {
+        key: "refund",
+        name: "Refund status",
+        before: 31,
+        after: 28,
+        isNew: false,
+      },
+      {
+        key: "cancel",
+        name: "Cancel subscription",
+        before: 0,
+        after: 6,
+        isNew: true,
+      },
+    ]);
+    expect(mixShares(mixed(), "prompt:v24")).toEqual([]);
+    expect(mixShares(mixed(MIX, "cause"), "traffic:cancel")).toEqual([]);
   });
 });

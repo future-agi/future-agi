@@ -12,6 +12,7 @@ import Iconify from "src/components/iconify";
 import CheckedStrip from "./CheckedStrip";
 import FactorBars from "./FactorBars";
 import ForkChart from "./ForkChart";
+import MixBar from "./MixBar";
 import NumberTiles from "./NumberTiles";
 import { useRecentChanges } from "./whatChanged";
 import {
@@ -21,6 +22,7 @@ import {
   costFactorsModel,
   headlineOf,
   howChecks,
+  mixModel,
   oddsTiles,
   verdictSentence,
   waterfallModel,
@@ -147,6 +149,7 @@ export default function Hero({
   const factors = costFactorsModel(explanation);
   // The same model the waterfall draws, so the cause's points match it.
   const model = useMemo(() => waterfallModel(saved), [saved]);
+  const mix = mixModel(result, worse);
   // The verdict's own headline for every kind: a run that found no cause
   // says so ("Not sure yet · 2 changes fit by timing"), and never leads with
   // one change's rollout share, which the change history below shows.
@@ -247,6 +250,14 @@ export default function Hero({
             onFocusLead ? (eventId) => onFocusLead({ eventId }) : undefined
           }
         />
+        {/* A users verdict: the move split into new and same requests. */}
+        {mix && (
+          <MixBar
+            model={mix}
+            unit={model?.unit ?? ""}
+            digits={model?.partDecimals ?? 1}
+          />
+        )}
       </Box>
       {factors ? (
         // Changes that landed together on cost: the cost split and the

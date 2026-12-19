@@ -91,8 +91,8 @@ describe("missedRuns", () => {
 
   it("after a release step, counts only the gap that opened since", () => {
     // The eval sat 12 points over users from the start; after the release
-    // users fall 5 more points, so the gap grows by 5, not 10.
-    const series = stepped(0.8, 0.75, 0.92);
+    // users fall 6 more points, so the gap grows by 6, not 10.
+    const series = stepped(0.8, 0.74, 0.92);
     const step = releaseStep(series, chartMarks(series, [RELEASE], null));
     expect(step?.index).toBe(7);
     expect(missedRuns(series)).toEqual([DAYS.map((_, i) => i)]);
