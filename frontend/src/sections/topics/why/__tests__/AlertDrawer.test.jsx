@@ -444,11 +444,10 @@ describe("Alerts from an explanation", () => {
     expect(within(drawer).getByTestId("why-alert-name")).toHaveTextContent(
       "Cost averaging above $22.69 an hour",
     );
-    expect(
-      within(drawer).getByText(
-        "Checked every hour, on the last 24 hours: above $544.56 in all",
-      ),
-    ).toBeInTheDocument();
+    const checked = within(drawer).getByText(
+      "Checked every hour, on the last 24 hours",
+    );
+    expect(countWords(checked.textContent)).toBeLessThanOrEqual(8);
     expect(within(drawer).queryByRole("textbox")).toBeNull();
     create(drawer);
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));

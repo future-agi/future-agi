@@ -272,7 +272,8 @@ function roundCost(value) {
  * hour. A day's cost is that number itself. An hour's cost is read as the
  * average hour of those 24: the day's spend passes 24 times an hourly level
  * only when its hours average past it, so `threshold` is 24 times `value`
- * and the name says "averaging". Cost is worse when it rises, so the alert
+ * and the name says "averaging"; the drawer says the check reads the last
+ * 24 hours (`checked`). Cost is worse when it rises, so the alert
  * watches for the spend going above the level (watchedLevel). A cost of the
  * project read inside filters gets none, nor does a level of no cost.
  */
@@ -285,16 +286,11 @@ export function costAlertPlan(explanation) {
   if (!watched) return null;
   const value = roundCost(watched.raw);
   if (value === null || value <= 0) return null;
-  const threshold = roundCost(value * hours);
   const level = formatValue(value, COST_UNIT);
   const name =
     hours === 1
       ? `Cost above ${level} a day`
       : `Cost averaging above ${level} an hour`;
-  const checked =
-    hours === 1
-      ? TOPIC_CHECKED
-      : `${TOPIC_CHECKED}: above ${formatValue(threshold, COST_UNIT)} in all`;
   return {
     kind: watched.kind,
     label: ALERT_LABEL[watched.kind],
@@ -306,11 +302,13 @@ export function costAlertPlan(explanation) {
     },
     operator: "greater_than",
     value,
-    threshold,
+    threshold: roundCost(value * hours),
     name,
     every,
     frequency: ALERT_EVERY_MINUTES.hour,
-    checked,
+    // Within the drawer's eight words; the name says it is an hour's
+    // average when it is.
+    checked: TOPIC_CHECKED,
   };
 }
 

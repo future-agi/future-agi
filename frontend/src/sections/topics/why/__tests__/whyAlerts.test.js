@@ -527,7 +527,7 @@ describe("cost alerts", () => {
       value: 22.69,
       threshold: 544.56,
       name: "Cost averaging above $22.69 an hour",
-      checked: `${TOPIC_CHECKED}: above $544.56 in all`,
+      checked: TOPIC_CHECKED,
       every: "hour",
       frequency: 60,
     });
@@ -569,7 +569,7 @@ describe("cost alerts", () => {
       value: 92,
       threshold: 2208,
       name: "Cost averaging above $92 an hour",
-      checked: `${TOPIC_CHECKED}: above $2,208 in all`,
+      checked: TOPIC_CHECKED,
     });
   });
 
