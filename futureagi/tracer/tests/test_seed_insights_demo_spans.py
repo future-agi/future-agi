@@ -7,12 +7,13 @@ app's tombstone helper and the Ask sampler are replaced at their seams.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import re
 import uuid
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -645,6 +646,23 @@ def test_every_unit_is_the_default(organization, workspace, every_clickhouse):
     assert support.metadata[demo_spans.EVERY_KEY] is True
 
 
+def test_a_roomy_burial_merges_each_day_it_touched():
+    """After a burial a read without FINAL counts a buried span until its
+    day is merged: on a roomy server each day is merged at once, on a small
+    one none is."""
+    commands = []
+    client = SimpleNamespace(command=lambda sql, **_: commands.append(sql))
+    days = {date(2026, 12, 2), date(2026, 12, 1)}
+    roomy = dataclasses.replace(demo_spans.SMALL_BUDGET, merge=True)
+    assert demo_spans.merge_buried(client, days, roomy) == 2
+    assert commands == [
+        "OPTIMIZE TABLE spans PARTITION '2026-12-01' FINAL",
+        "OPTIMIZE TABLE spans PARTITION '2026-12-02' FINAL",
+    ]
+    assert demo_spans.merge_buried(client, days, demo_spans.SMALL_BUDGET) == 0
+    assert len(commands) == 2
+
+
 def test_the_budget_follows_the_servers_memory():
     """A ClickHouse allowed 8 GiB or more takes larger, unpaused statements,
     each capped at an eighth of its memory (4 GiB at most); a smaller one,
@@ -666,8 +684,10 @@ def test_the_budget_follows_the_servers_memory():
         0.0,
     )
     assert roomy.memory == 30 * 2**30 // demo_spans.STATEMENT_SHARE
-    # Several processes build and write at once; a small server gets one.
+    # Several processes build and write at once, and the days a burial
+    # touched are merged; a small server gets one process and no merge.
     assert 1 <= roomy.workers <= demo_spans.ROOMY_WORKERS
+    assert roomy.merge and not demo_spans.SMALL_BUDGET.merge
     assert demo_spans.SMALL_BUDGET.workers == 1
     huge = demo_spans.budget_for(client(200 * 2**30))
     assert huge.memory == demo_spans.STATEMENT_MEMORY

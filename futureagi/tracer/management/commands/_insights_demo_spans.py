@@ -1026,6 +1026,9 @@ class Budget:
     pause: float
     # Processes building and writing the units' rows at once (1: this one).
     workers: int = 1
+    # Whether each day of spans a burial touched is merged at once
+    # (``merge_buried``).
+    merge: bool = False
 
 
 # A small ClickHouse (the e2e stack gives it 3 GiB): small statements, with a
@@ -1071,7 +1074,30 @@ def budget_for(client) -> Budget:
         memory=memory,
         pause=0.0,
         workers=workers,
+        merge=True,
     )
+
+
+# A buried span and its tombstone sit in different parts until ClickHouse
+# merges them, which may take hours, and a read without FINAL counts the
+# span meanwhile: after a reseed, Ask counted twice the traces Topics did.
+# On a roomy server each day (partition) of spans a burial touched is merged
+# at once, which leaves the tombstone alone. One day takes about 15 s.
+MERGE_SPANS = "OPTIMIZE TABLE spans PARTITION '{day}' FINAL"
+
+
+def merge_buried(client, days, budget: Budget) -> int:
+    """Merges each day of spans in ``days`` (dates) at once, as
+    ``MERGE_SPANS`` says, when the budget allows it. Returns how many days
+    were merged."""
+    if not budget.merge:
+        return 0
+    for day in sorted(days):
+        client.command(
+            MERGE_SPANS.format(day=day.isoformat()),
+            settings={"max_memory_usage": budget.memory},
+        )
+    return len(days)
 
 
 def _bury_sql(table: str, columns: tuple[str, ...]) -> str:
@@ -1140,8 +1166,9 @@ def bury_project(client, project_id: str, budget: Budget = SMALL_BUDGET) -> int:
     again deleted, in ClickHouse itself: an INSERT ... SELECT for each
     window of about ``budget.bury`` rows a table holds (``_bury_windows``),
     scoped to the project, so each statement stays within the budget; then
-    removes the project's traces (``PURGE_TRACES``). Returns the spans
-    buried."""
+    removes the project's traces (``PURGE_TRACES``) and, when the budget
+    allows, merges each day of spans it touched (``merge_buried``). Returns
+    the spans buried."""
     from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
     from tracer.services.clickhouse.v2.curated_writer import (
         _END_USER_COLUMNS,
@@ -1160,9 +1187,15 @@ def bury_project(client, project_id: str, budget: Budget = SMALL_BUDGET) -> int:
         ("end_users", _END_USER_COLUMNS),
     )
     settings = {**BURY_SETTINGS, "max_memory_usage": budget.memory}
+    days: set = set()
     for table, columns in tables:
         sql = _bury_sql(table, columns)
         for low, high in _bury_windows(client, table, project_id, budget.bury):
+            if table == "spans":
+                day = low.date()
+                while day <= (high - timedelta(microseconds=1)).date():
+                    days.add(day)
+                    day += timedelta(days=1)
             client.command(
                 sql,
                 parameters={
@@ -1179,6 +1212,7 @@ def bury_project(client, project_id: str, budget: Budget = SMALL_BUDGET) -> int:
         parameters={"project": project_id},
         settings={**PURGE_SETTINGS, "max_memory_usage": budget.memory},
     )
+    merge_buried(client, days, budget)
     return int(found[0][0]) if found else 0
 
 

@@ -149,9 +149,7 @@ def test_full_scale_volumes_match_the_design():
     assert min(login[11:]) > 2 * max(login[seed.WEEK : 11])
 
 
-def test_no_session_of_the_week_before_reaches_into_this_week(
-    organization, workspace
-):
+def test_no_session_of_the_week_before_reaches_into_this_week(organization, workspace):
     """A session of the week before ends before this week's window starts,
     so a view of the last seven days that reads any of a session's spans
     (Ask's sampler) reads exactly the sessions Topics counts this week."""
