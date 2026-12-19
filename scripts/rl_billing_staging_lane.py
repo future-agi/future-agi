@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
 """RL billing Cloud-mode staging fixture verification lane.
 
-Verifies the RL billing settlement contract (`delta = active_sec * rate +
-model_credits` after `active_sec >= 120`) and the low-balance HTTP `402`
-refusal path. Defaults to `--dry-run` (deterministic fake clock + mock ledger,
-zero network calls, $0 LLM API spend). Live staging execution requires explicit
-`--mode live` opt-in and operator-supplied staging credentials.
+Verifies Cloud-mode RL billing settlement and low-balance HTTP `402` admission
+refusals against a staging deployment.
+
+- Default execution (`--dry-run`) uses a deterministic fake clock and an
+  in-memory credit ledger that debits the expected amount and checks it. It
+  makes zero network calls ($0 LLM API spend) and verifies only this script's
+  own fixture config validation, refusal-path handling, and delta arithmetic.
+- Live staging execution (`--mode live`) reads real organization balances from
+  `GET /usage/ledger/v1/balance/`, opens a funded RL session, runs one real
+  train-split episode (`create_session` -> `tasks` -> `create` -> `prompt` ->
+  `delete` -> `delete_session` in `try/finally`), verifies a real non-zero
+  ledger drawdown on the funded org, and verifies HTTP `402` with unchanged
+  real ledger balance on the low-balance org.
 """
 
 from __future__ import annotations
@@ -14,18 +22,22 @@ import argparse
 import json
 import os
 import sys
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Protocol
 from urllib import error as urllib_error
 from urllib import request as urllib_request
 from urllib.parse import urlsplit
 
-MIN_SETTLEMENT_ACTIVE_SECONDS = Decimal(120)
+MICROS_PER_CREDIT = Decimal(1_000_000)
 DEFAULT_DELTA_TOLERANCE_CREDITS = Decimal("0.01")
 DEFAULT_HTTP_TIMEOUT_SECONDS = 30.0
+DEFAULT_BOOT_TIMEOUT_SECONDS = 120.0
+DEFAULT_SETTLE_TIMEOUT_SECONDS = 30.0
+DEFAULT_POLL_INTERVAL_SECONDS = 2.0
 CLOUD_DEPLOYMENTS = frozenset({"DEV", "US", "EU"})
 ALLOWED_LOW_BALANCE_CODES = frozenset(
     {
@@ -68,14 +80,19 @@ class StagingFixtureConfig:
 
 @dataclass(frozen=True)
 class BillingDeltaCheck:
-    """Result of verifying ledger drawdown against `active_sec * rate + model_credits`."""
+    """Result of verifying funded organization ledger drawdown."""
 
     active_sec: str
     sandbox_rate_per_sec: str
-    model_credits: str
-    expected_delta: str
+    balance_before: str
+    balance_after: str
     observed_delta: str
+    expected_sandbox_delta: str
+    model_credits: str | None
+    expected_delta: str | None
     tolerance_credits: str
+    session_id: str | None
+    session_closed: bool
     passed: bool
 
 
@@ -154,6 +171,7 @@ class InMemoryCreditLedger:
             return (
                 402,
                 {
+                    "error": "out_of_credits",
                     "code": "out_of_credits",
                     "detail": (
                         "Out of credits: available balance is below minimum "
@@ -260,8 +278,8 @@ def compute_expected_rl_billing_delta(
     model_credits: Decimal,
 ) -> Decimal:
     """Compute expected RL billing delta: `active_sec * rate + model_credits`."""
-    if active_sec < Decimal(0):
-        raise StagingLaneError("active_sec must be non-negative.")
+    if active_sec <= Decimal(0):
+        raise StagingLaneError("active_sec must be positive.")
     if sandbox_rate_per_sec <= Decimal(0):
         raise StagingLaneError("sandbox_rate_per_sec must be positive.")
     if model_credits < Decimal(0):
@@ -275,40 +293,76 @@ def verify_ledger_delta(
     *,
     active_sec: Decimal,
     sandbox_rate_per_sec: Decimal,
-    model_credits: Decimal,
+    model_credits: Decimal | None = None,
     tolerance_credits: Decimal = DEFAULT_DELTA_TOLERANCE_CREDITS,
+    session_id: str | None = None,
+    session_closed: bool = True,
 ) -> BillingDeltaCheck:
-    """Verify ledger drawdown matches `active_sec * rate + model_credits` after >=120s."""
-    if active_sec < MIN_SETTLEMENT_ACTIVE_SECONDS:
+    """Verify funded org ledger drawdown for any positive-duration RL episode.
+
+    Any episode with `active_sec > 0` is billable (`SANDBOX_FINAL_TICK_GRACE_SECONDS`
+    in `simulate/services/harness_usage.py` caps the effective end time after
+    `last_alive_at` and is not a minimum episode runtime).
+
+    - Always requires `observed_delta = balance_before - balance_after > 0`.
+    - When `model_credits` is provided, checks exact formula
+      `abs(observed_delta - (active_sec * rate + model_credits)) <= tolerance`.
+    - When `model_credits` is `None` (dynamic live episode spend), verifies
+      `observed_delta > 0` and `observed_delta + tolerance >= active_sec * rate`.
+    """
+    if active_sec <= Decimal(0):
         raise StagingLaneError(
-            f"RL billing settlement requires active_sec >= {MIN_SETTLEMENT_ACTIVE_SECONDS}s "
-            f"(observed {active_sec}s)."
+            f"RL billing settlement requires active_sec > 0s (observed {active_sec}s)."
         )
+    if sandbox_rate_per_sec <= Decimal(0):
+        raise StagingLaneError("sandbox_rate_per_sec must be positive.")
     if tolerance_credits < Decimal(0):
         raise StagingLaneError("tolerance_credits must be non-negative.")
-    expected = compute_expected_rl_billing_delta(
-        active_sec=active_sec,
-        sandbox_rate_per_sec=sandbox_rate_per_sec,
-        model_credits=model_credits,
-    )
+
+    expected_sandbox = active_sec * sandbox_rate_per_sec
     observed = balance_before_credits - balance_after_credits
     if observed < Decimal(0):
         raise StagingLaneError(
             f"Observed credit balance increased unexpectedly: before={balance_before_credits}, "
             f"after={balance_after_credits}."
         )
-    if abs(observed - expected) > tolerance_credits:
+    if observed <= Decimal(0):
         raise StagingLaneError(
-            f"Ledger delta mismatch: observed={observed}, expected={expected}, "
+            "Expected positive credit debit for funded episode, but balance did not "
+            f"decrease: before={balance_before_credits}, after={balance_after_credits}."
+        )
+
+    expected: Decimal | None = None
+    if model_credits is not None:
+        expected = compute_expected_rl_billing_delta(
+            active_sec=active_sec,
+            sandbox_rate_per_sec=sandbox_rate_per_sec,
+            model_credits=model_credits,
+        )
+        if abs(observed - expected) > tolerance_credits:
+            raise StagingLaneError(
+                f"Ledger delta mismatch: observed={observed}, expected={expected}, "
+                f"tolerance={tolerance_credits}."
+            )
+    elif observed + tolerance_credits < expected_sandbox:
+        raise StagingLaneError(
+            "Observed credit debit below expected sandbox compute floor: "
+            f"observed={observed}, expected_sandbox={expected_sandbox}, "
             f"tolerance={tolerance_credits}."
         )
+
     return BillingDeltaCheck(
         active_sec=str(active_sec),
         sandbox_rate_per_sec=str(sandbox_rate_per_sec),
-        model_credits=str(model_credits),
-        expected_delta=str(expected),
+        balance_before=str(balance_before_credits),
+        balance_after=str(balance_after_credits),
         observed_delta=str(observed),
+        expected_sandbox_delta=str(expected_sandbox),
+        model_credits=str(model_credits) if model_credits is not None else None,
+        expected_delta=str(expected) if expected is not None else None,
         tolerance_credits=str(tolerance_credits),
+        session_id=session_id,
+        session_closed=session_closed,
         passed=True,
     )
 
@@ -351,13 +405,18 @@ def run_dry_run_lane(
     *,
     clock: FakeClock | None = None,
     ledger: InMemoryCreditLedger | None = None,
-    active_sec: Decimal = Decimal(125),
+    active_sec: Decimal = Decimal(30),
     model_credits: Decimal = Decimal("0.42"),
     funded_seed_credits: Decimal = Decimal("25.00"),
     low_balance_seed_credits: Decimal = Decimal("0.00"),
     min_admission_credits: Decimal = Decimal("0.50"),
 ) -> LaneRunReport:
-    """Run deterministic dry-run verification using a fake clock and mock ledger."""
+    """Run deterministic dry-run verification using a fake clock and mock ledger.
+
+    Because the in-memory ledger debits the computed expected delta and checks it,
+    this dry-run verifies only this script's own fixture validation, refusal-path
+    checks, and delta arithmetic (not live server billing).
+    """
     active_clock = clock or FakeClock()
     active_ledger = ledger or InMemoryCreditLedger()
 
@@ -371,7 +430,7 @@ def run_dry_run_lane(
         low_org_id, low_balance_seed_credits, idempotency_key="dry-run-low-seed"
     )
 
-    # 1. Funded episode settlement (>= 120s active runtime via fake clock).
+    # 1. Funded episode arithmetic check (fake clock + in-memory ledger).
     admit_status, _admit_body = active_ledger.admit_episode(
         funded_org_id, min_required_credits=min_admission_credits
     )
@@ -399,6 +458,8 @@ def run_dry_run_lane(
         sandbox_rate_per_sec=config.sandbox_rate_per_sec,
         model_credits=model_credits,
         tolerance_credits=config.tolerance_credits,
+        session_id=None,
+        session_closed=True,
     )
 
     # 2. Low-balance HTTP 402 refusal variant.
@@ -428,7 +489,7 @@ def run_dry_run_lane(
     )
 
 
-def _http_json(
+def _http_raw(
     url: str,
     *,
     method: str,
@@ -436,8 +497,8 @@ def _http_json(
     payload: Mapping[str, object] | None = None,
     timeout: float = DEFAULT_HTTP_TIMEOUT_SECONDS,
     opener: HttpOpener | None = None,
-) -> tuple[int, dict[str, object]]:
-    """Perform a single JSON HTTP call with a finite timeout."""
+) -> tuple[int, bytes]:
+    """Perform a single HTTP call with a finite timeout and return `(status, raw_bytes)`."""
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req_headers = {"Accept": "application/json", **headers}
     if data is not None:
@@ -452,23 +513,171 @@ def _http_json(
     active_opener = opener or _default_open
     try:
         resp = active_opener(req, timeout)
-        status = int(getattr(resp, "status", 200))
-        raw = resp.read()
+        try:
+            status = int(getattr(resp, "status", 200))
+            raw = resp.read()
+        finally:
+            close_fn = getattr(resp, "close", None)
+            if callable(close_fn):
+                close_fn()
     except urllib_error.HTTPError as exc:
-        status = int(exc.code)
-        raw = exc.read() if hasattr(exc, "read") else b""
+        try:
+            status = int(exc.code)
+            raw = exc.read() if hasattr(exc, "read") else b""
+        finally:
+            close_fn = getattr(exc, "close", None)
+            if callable(close_fn):
+                close_fn()
     except OSError as exc:
         raise StagingLaneError(f"HTTP request failed for {url}: {exc}") from exc
+    return status, raw
 
+
+def _decode_json_body(raw: bytes) -> dict[str, object]:
+    """Decode raw HTTP bytes into a JSON dictionary."""
     if not raw:
-        return status, {}
+        return {}
     try:
         decoded = json.loads(raw.decode("utf-8"))
     except ValueError:
-        return status, {"raw": raw.decode("utf-8", errors="replace")}
+        return {"raw": raw.decode("utf-8", errors="replace")}
     if isinstance(decoded, dict):
-        return status, decoded
-    return status, {"data": decoded}
+        return decoded
+    return {"data": decoded}
+
+
+def _http_json(
+    url: str,
+    *,
+    method: str,
+    headers: Mapping[str, str],
+    payload: Mapping[str, object] | None = None,
+    timeout: float = DEFAULT_HTTP_TIMEOUT_SECONDS,
+    opener: HttpOpener | None = None,
+) -> tuple[int, dict[str, object]]:
+    """Perform a single JSON HTTP call with a finite timeout."""
+    status, raw = _http_raw(
+        url,
+        method=method,
+        headers=headers,
+        payload=payload,
+        timeout=timeout,
+        opener=opener,
+    )
+    return status, _decode_json_body(raw)
+
+
+def _parse_session_id(raw: bytes) -> str:
+    """Parse `session_id` from `create_session` SSE (`event: task_id\\ndata: <id>`) or JSON."""
+    text = raw.decode("utf-8", errors="replace").strip()
+    if not text:
+        raise StagingLaneError(
+            "create_session returned an empty body without a session ID."
+        )
+
+    # First check JSON payloads (proxies or test adapters).
+    try:
+        decoded = json.loads(text)
+    except ValueError:
+        decoded = None
+    if isinstance(decoded, dict):
+        for key in ("task_id", "sid", "session_id"):
+            val = decoded.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+
+    # Standard ORS SSE response from CreateSessionView:
+    #   event: task_id
+    #   data: <session_id>
+    current_event = ""
+    fallback_data = ""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            current_event = ""
+            continue
+        if stripped.startswith("event:"):
+            current_event = stripped.partition(":")[2].strip()
+        elif stripped.startswith("data:"):
+            data_val = stripped.partition(":")[2].strip()
+            if current_event == "task_id" and data_val:
+                return data_val
+            if data_val and not fallback_data:
+                fallback_data = data_val
+    if fallback_data:
+        return fallback_data
+    raise StagingLaneError(
+        "Could not parse session ID from create_session response body."
+    )
+
+
+def read_ledger_balance_credits(
+    base_url: str,
+    *,
+    api_key: str,
+    secret_key: str,
+    org_label: str,
+    timeout: float = DEFAULT_HTTP_TIMEOUT_SECONDS,
+    opener: HttpOpener | None = None,
+) -> Decimal:
+    """Read real net credit balance from `GET /usage/ledger/v1/balance/`."""
+    url = f"{base_url}/usage/ledger/v1/balance/"
+    status, body = _http_json(
+        url,
+        method="GET",
+        headers={
+            "X-Api-Key": api_key.strip(),
+            "X-Secret-Key": secret_key.strip(),
+        },
+        timeout=timeout,
+        opener=opener,
+    )
+    if status in (401, 403):
+        raise StagingLaneError(
+            f"Ledger balance read for {org_label} org failed with HTTP {status}: "
+            "/usage/ledger/v1/balance/ requires an organization Admin API key "
+            "(set FI_LEDGER_API_KEY/FI_LEDGER_SECRET_KEY or "
+            "FI_LOW_BALANCE_LEDGER_API_KEY/FI_LOW_BALANCE_LEDGER_SECRET_KEY if "
+            "your FI_RL_* keys are scoped rl_trainer keys)."
+        )
+    if status != 200:
+        raise StagingLaneError(
+            f"Ledger balance read for {org_label} org failed with HTTP {status}: {body}"
+        )
+    balance_micros = body.get("balance_micros")
+    debt_micros = body.get("debt_micros", 0)
+    if isinstance(balance_micros, bool) or not isinstance(balance_micros, int):
+        raise StagingLaneError(
+            f"Ledger balance response for {org_label} org missing integer 'balance_micros': {body}"
+        )
+    if isinstance(debt_micros, bool) or not isinstance(debt_micros, int):
+        raise StagingLaneError(
+            f"Ledger balance response for {org_label} org has invalid 'debt_micros': {body}"
+        )
+    return (Decimal(balance_micros) - Decimal(debt_micros)) / MICROS_PER_CREDIT
+
+
+def _close_rl_session(
+    rl_base: str,
+    *,
+    session_id: str,
+    headers: Mapping[str, str],
+    timeout: float = DEFAULT_HTTP_TIMEOUT_SECONDS,
+    opener: HttpOpener | None = None,
+) -> None:
+    """Close an open RL session via `POST /simulate/api/rl/v1/delete_session`."""
+    status, body = _http_json(
+        f"{rl_base}/delete_session",
+        method="POST",
+        headers={**headers, "X-Session-ID": session_id},
+        timeout=timeout,
+        opener=opener,
+    )
+    if not (200 <= status < 300):
+        raise StagingLaneError(
+            f"Failed to close RL session {session_id} via /delete_session "
+            f"(HTTP {status}): {body}"
+        )
 
 
 def run_live_staging_lane(
@@ -478,14 +687,31 @@ def run_live_staging_lane(
     funded_secret_key: str,
     low_balance_api_key: str,
     low_balance_secret_key: str,
-    balance_before_credits: Decimal,
-    balance_after_credits: Decimal,
-    active_sec: Decimal,
-    model_credits: Decimal,
+    funded_ledger_api_key: str = "",
+    funded_ledger_secret_key: str = "",
+    low_balance_ledger_api_key: str = "",
+    low_balance_ledger_secret_key: str = "",
+    model_credits: Decimal | None = None,
     timeout: float = DEFAULT_HTTP_TIMEOUT_SECONDS,
+    boot_timeout: float = DEFAULT_BOOT_TIMEOUT_SECONDS,
+    settle_timeout: float = DEFAULT_SETTLE_TIMEOUT_SECONDS,
+    poll_interval: float = DEFAULT_POLL_INTERVAL_SECONDS,
     opener: HttpOpener | None = None,
+    monotonic: Callable[[], float] | None = None,
+    sleep: Callable[[float], None] | None = None,
 ) -> LaneRunReport:
-    """Verify live staging endpoints using HARNESS_PUBLIC_BASE_URL and finite timeouts."""
+    """Run live staging RL billing verification against `HARNESS_PUBLIC_BASE_URL`.
+
+    1. Reads funded org ledger balance before via `GET /usage/ledger/v1/balance/`.
+    2. Opens funded RL session (`POST /simulate/api/rl/v1/create_session`), runs
+       one train-split episode (`tasks` -> `create` -> `prompt` -> `delete`), and
+       always closes the session (`delete_session`) inside `try/finally`.
+    3. Reads funded org ledger balance after (polling until settled or timeout)
+       and asserts a real positive credit debit.
+    4. Reads low-balance org ledger balance before, attempts `create_session`,
+       reads low-balance org ledger balance after, and asserts HTTP `402` with
+       zero credit debit.
+    """
     if not (funded_api_key.strip() and funded_secret_key.strip()):
         raise StagingLaneError(
             "FI_RL_API_KEY and FI_RL_SECRET_KEY are required for live mode."
@@ -495,50 +721,227 @@ def run_live_staging_lane(
             "FI_RL_LOW_BALANCE_API_KEY and FI_RL_LOW_BALANCE_SECRET_KEY are required for live mode."
         )
 
+    eff_funded_ledger_key = funded_ledger_api_key.strip() or funded_api_key.strip()
+    eff_funded_ledger_secret = (
+        funded_ledger_secret_key.strip() or funded_secret_key.strip()
+    )
+    eff_low_ledger_key = (
+        low_balance_ledger_api_key.strip() or low_balance_api_key.strip()
+    )
+    eff_low_ledger_secret = (
+        low_balance_ledger_secret_key.strip() or low_balance_secret_key.strip()
+    )
+
+    clock_fn = monotonic or time.monotonic
+    sleep_fn = sleep or time.sleep
     rl_base = f"{config.harness_public_base_url}/simulate/api/rl/v1"
 
-    # 1. Probe funded session admission and verify settled ledger delta (>= 120s).
-    funded_status, _funded_body = _http_json(
+    funded_rl_headers = {
+        "X-Api-Key": funded_api_key.strip(),
+        "X-Secret-Key": funded_secret_key.strip(),
+        "X-Deployment": config.env_name,
+    }
+    low_rl_headers = {
+        "X-Api-Key": low_balance_api_key.strip(),
+        "X-Secret-Key": low_balance_secret_key.strip(),
+        "X-Deployment": config.env_name,
+    }
+
+    # 1. Read real funded org balance before episode.
+    balance_before = read_ledger_balance_credits(
+        config.harness_public_base_url,
+        api_key=eff_funded_ledger_key,
+        secret_key=eff_funded_ledger_secret,
+        org_label="funded",
+        timeout=timeout,
+        opener=opener,
+    )
+
+    # 2. Open funded session, run one real train episode, and close session in finally.
+    funded_status, funded_raw = _http_raw(
         f"{rl_base}/create_session",
         method="POST",
-        headers={
-            "X-Api-Key": funded_api_key.strip(),
-            "X-Secret-Key": funded_secret_key.strip(),
-            "X-Deployment": config.env_name,
-        },
+        headers=funded_rl_headers,
         timeout=timeout,
         opener=opener,
     )
     if not (200 <= funded_status < 300):
         raise StagingLaneError(
-            f"Funded staging create_session failed with HTTP {funded_status}."
+            f"Funded staging create_session failed with HTTP {funded_status}: "
+            f"{_decode_json_body(funded_raw)}"
         )
+    session_id = _parse_session_id(funded_raw)
+    session_headers = {**funded_rl_headers, "X-Session-ID": session_id}
+
+    episode_started: float | None = None
+    session_closed = False
+    close_error: StagingLaneError | None = None
+    try:
+        tasks_status, tasks_body = _http_json(
+            f"{rl_base}/tasks",
+            method="POST",
+            headers=session_headers,
+            payload={"split": "train"},
+            timeout=timeout,
+            opener=opener,
+        )
+        if not (200 <= tasks_status < 300):
+            raise StagingLaneError(
+                f"Funded staging /tasks failed with HTTP {tasks_status}: {tasks_body}"
+            )
+        tasks = tasks_body.get("tasks")
+        if isinstance(tasks, list) and tasks:
+            create_payload: dict[str, object] = {"task_spec": tasks[0]}
+        else:
+            create_payload = {"split": "train", "index": 0}
+
+        boot_deadline = clock_fn() + boot_timeout
+        while True:
+            ep_status, ep_body = _http_json(
+                f"{rl_base}/create",
+                method="POST",
+                headers=session_headers,
+                payload=create_payload,
+                timeout=timeout,
+                opener=opener,
+            )
+            if 200 <= ep_status < 300 and ep_status != 202:
+                episode_started = clock_fn()
+                break
+            if ep_status == 202:
+                if clock_fn() >= boot_deadline:
+                    raise StagingLaneError(
+                        "Funded staging episode /create timed out after "
+                        f"{boot_timeout}s waiting for sandbox boot."
+                    )
+                sleep_fn(poll_interval)
+                continue
+            raise StagingLaneError(
+                f"Funded staging episode /create failed with HTTP {ep_status}: {ep_body}"
+            )
+
+        prompt_status, prompt_raw = _http_raw(
+            f"{rl_base}/prompt",
+            method="GET",
+            headers=session_headers,
+            timeout=timeout,
+            opener=opener,
+        )
+        if not (200 <= prompt_status < 300):
+            raise StagingLaneError(
+                f"Funded staging episode /prompt failed with HTTP {prompt_status}: "
+                f"{_decode_json_body(prompt_raw)}"
+            )
+
+        del_status, del_body = _http_json(
+            f"{rl_base}/delete",
+            method="POST",
+            headers=session_headers,
+            timeout=timeout,
+            opener=opener,
+        )
+        if not (200 <= del_status < 300):
+            raise StagingLaneError(
+                f"Funded staging episode /delete failed with HTTP {del_status}: {del_body}"
+            )
+    finally:
+        try:
+            _close_rl_session(
+                rl_base,
+                session_id=session_id,
+                headers=funded_rl_headers,
+                timeout=timeout,
+                opener=opener,
+            )
+            session_closed = True
+        except StagingLaneError as exc:
+            close_error = exc
+
+    if close_error is not None:
+        raise close_error
+
+    episode_ended = clock_fn()
+    elapsed_sec = max(
+        0.001,
+        episode_ended
+        - (episode_started if episode_started is not None else episode_ended),
+    )
+    active_sec = Decimal(f"{elapsed_sec:.3f}")
+
+    # 3. Poll real funded org balance after session close until debit lands or timeout.
+    settle_deadline = clock_fn() + settle_timeout
+    balance_after = read_ledger_balance_credits(
+        config.harness_public_base_url,
+        api_key=eff_funded_ledger_key,
+        secret_key=eff_funded_ledger_secret,
+        org_label="funded",
+        timeout=timeout,
+        opener=opener,
+    )
+    while balance_after >= balance_before and clock_fn() < settle_deadline:
+        sleep_fn(poll_interval)
+        balance_after = read_ledger_balance_credits(
+            config.harness_public_base_url,
+            api_key=eff_funded_ledger_key,
+            secret_key=eff_funded_ledger_secret,
+            org_label="funded",
+            timeout=timeout,
+            opener=opener,
+        )
+
     funded_check = verify_ledger_delta(
-        balance_before_credits,
-        balance_after_credits,
+        balance_before,
+        balance_after,
         active_sec=active_sec,
         sandbox_rate_per_sec=config.sandbox_rate_per_sec,
         model_credits=model_credits,
         tolerance_credits=config.tolerance_credits,
+        session_id=session_id,
+        session_closed=session_closed,
     )
 
-    # 2. Verify low-balance org receives HTTP 402 with zero balance change.
-    low_status, low_body = _http_json(
+    # 4. Read real low-balance org balance before & after create_session refusal.
+    low_before = read_ledger_balance_credits(
+        config.harness_public_base_url,
+        api_key=eff_low_ledger_key,
+        secret_key=eff_low_ledger_secret,
+        org_label="low-balance",
+        timeout=timeout,
+        opener=opener,
+    )
+    low_status, low_raw = _http_raw(
         f"{rl_base}/create_session",
         method="POST",
-        headers={
-            "X-Api-Key": low_balance_api_key.strip(),
-            "X-Secret-Key": low_balance_secret_key.strip(),
-            "X-Deployment": config.env_name,
-        },
+        headers=low_rl_headers,
+        timeout=timeout,
+        opener=opener,
+    )
+    if 200 <= low_status < 300:
+        # Clean up unexpectedly admitted session so nothing leaks before failing.
+        try:
+            leaked_sid = _parse_session_id(low_raw)
+            _close_rl_session(
+                rl_base,
+                session_id=leaked_sid,
+                headers=low_rl_headers,
+                timeout=timeout,
+                opener=opener,
+            )
+        except StagingLaneError:
+            pass
+    low_after = read_ledger_balance_credits(
+        config.harness_public_base_url,
+        api_key=eff_low_ledger_key,
+        secret_key=eff_low_ledger_secret,
+        org_label="low-balance",
         timeout=timeout,
         opener=opener,
     )
     low_balance_check = verify_low_balance_refusal(
         low_status,
-        low_body,
-        balance_before_credits=Decimal(0),
-        balance_after_credits=Decimal(0),
+        _decode_json_body(low_raw),
+        balance_before_credits=low_before,
+        balance_after_credits=low_after,
     )
 
     gateway_host = _hostname(
@@ -560,7 +963,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Verify the Cloud-mode RL billing staging fixture "
-            "(delta = active_sec * rate + model_credits after >=120s and low-balance 402)."
+            "(funded episode ledger drawdown and low-balance HTTP 402 refusal)."
         )
     )
     parser.add_argument(
@@ -576,8 +979,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--active-sec",
-        default="125",
-        help="Active episode runtime in seconds (must be >= 120).",
+        default="30",
+        help="Simulated active episode runtime in seconds for --dry-run (must be > 0).",
     )
     parser.add_argument(
         "--sandbox-rate-per-sec",
@@ -586,18 +989,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--model-credits",
-        default="0.42",
-        help="Model credits consumed by the episode.",
+        default="",
+        help=(
+            "Expected model credits consumed by the episode "
+            "(defaults to 0.42 in --dry-run; optional exact-match check in --mode live)."
+        ),
     )
     parser.add_argument(
-        "--balance-before",
-        default="",
-        help="Observed funded org balance before live episode (live mode).",
+        "--boot-timeout-sec",
+        type=float,
+        default=DEFAULT_BOOT_TIMEOUT_SECONDS,
+        help="Max seconds to poll /create while sandbox is starting in live mode.",
     )
     parser.add_argument(
-        "--balance-after",
-        default="",
-        help="Observed funded org balance after live episode (live mode).",
+        "--settle-timeout-sec",
+        type=float,
+        default=DEFAULT_SETTLE_TIMEOUT_SECONDS,
+        help="Max seconds to poll /usage/ledger/v1/balance/ after session close in live mode.",
+    )
+    parser.add_argument(
+        "--poll-interval-sec",
+        type=float,
+        default=DEFAULT_POLL_INTERVAL_SECONDS,
+        help="Polling interval in seconds for sandbox boot and ledger settlement in live mode.",
     )
     return parser
 
@@ -648,16 +1062,18 @@ def main(
             sandbox_rate_per_sec=Decimal(raw_rate),
         )
         if mode == "dry-run":
+            dry_model_credits = (
+                Decimal(args.model_credits) if args.model_credits else Decimal("0.42")
+            )
             report = run_dry_run_lane(
                 config,
                 active_sec=Decimal(args.active_sec),
-                model_credits=Decimal(args.model_credits),
+                model_credits=dry_model_credits,
             )
         else:
-            if not (args.balance_before and args.balance_after):
-                raise StagingLaneError(
-                    "--balance-before and --balance-after are required in live mode."
-                )
+            live_model_credits = (
+                Decimal(args.model_credits) if args.model_credits else None
+            )
             report = run_live_staging_lane(
                 config,
                 funded_api_key=effective_env.get("FI_RL_API_KEY", ""),
@@ -666,12 +1082,20 @@ def main(
                 low_balance_secret_key=effective_env.get(
                     "FI_RL_LOW_BALANCE_SECRET_KEY", ""
                 ),
-                balance_before_credits=Decimal(args.balance_before),
-                balance_after_credits=Decimal(args.balance_after),
-                active_sec=Decimal(args.active_sec),
-                model_credits=Decimal(args.model_credits),
+                funded_ledger_api_key=effective_env.get("FI_LEDGER_API_KEY", ""),
+                funded_ledger_secret_key=effective_env.get("FI_LEDGER_SECRET_KEY", ""),
+                low_balance_ledger_api_key=effective_env.get(
+                    "FI_LOW_BALANCE_LEDGER_API_KEY", ""
+                ),
+                low_balance_ledger_secret_key=effective_env.get(
+                    "FI_LOW_BALANCE_LEDGER_SECRET_KEY", ""
+                ),
+                model_credits=live_model_credits,
+                boot_timeout=args.boot_timeout_sec,
+                settle_timeout=args.settle_timeout_sec,
+                poll_interval=args.poll_interval_sec,
             )
-    except StagingLaneError as exc:
+    except (StagingLaneError, InvalidOperation) as exc:
         sys.stderr.write(json.dumps({"passed": False, "error": str(exc)}) + "\n")
         return 2
 

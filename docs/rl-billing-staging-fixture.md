@@ -5,13 +5,19 @@ RL environment billing settlement and low-balance admission refusals.
 
 ## Scope and Cost Guardrail
 
-- Default execution (`--dry-run`) uses a deterministic fake clock (`>= 120s`)
-  and an in-memory credit ledger. It makes **zero** network requests and incurs
-  **$0** LLM API spend.
-- Live staging verification (`--mode live`) submits a real episode against a
-  staging deployment and **must only be run manually** by an operator with
-  staging credentials and explicit paid-API authorization. Never run `--mode
-  live` in CI or against production.
+- Default execution (`--dry-run`) uses a deterministic fake clock and an
+  in-memory credit ledger that debits the computed expected amount and then
+  checks it. It makes **zero** network requests, incurs **$0** LLM API spend,
+  and verifies **only this script's own fixture config validation, refusal-path
+  checks, and delta arithmetic** (it does not exercise live server billing).
+- Live staging verification (`--mode live`) reads real organization credit
+  balances from `GET /usage/ledger/v1/balance/`, runs one real train-split
+  episode against a staging deployment (always closing the session via
+  `delete_session` in `try/finally`), verifies a real positive ledger debit on
+  the funded organization, and verifies HTTP `402` with unchanged real ledger
+  balance on the low-balance organization. It **must only be run manually** by
+  an operator with staging credentials and explicit paid-API authorization.
+  Never run `--mode live` in CI or against production.
 
 ## Staging Fixture Requirements
 
@@ -27,7 +33,7 @@ live smoke:
 3. **Platform organization and shared gateway host:** The platform
    organization owns the simulator provider credentials, and
    `ALK_HOSTED_AGENTCC_BASE_URL` and `AGENTCC_GATEWAY_INTERNAL_URL` resolve to
-   the same hostname so `simulate.services.rl_gateway_metering.shares_gateway_host()`
+   the same hostname so `simulate.services.rl_gateway_metering.gateways_match()`
    enables per-session ephemeral metering keys.
 4. **Ledger-seeded staging organizations:** Provision two dedicated staging
    organizations via `ee.usage.services.managed_credits.grant(...)`:
@@ -36,6 +42,12 @@ live smoke:
    - **Low-balance org:** Create with `_skip_signup_credit = True` and `$0.00`
      (or below-floor) balance so admission returns HTTP `402` without a
      one-time signup grant masking the refusal.
+
+> **Sandbox runtime billing note:** Any positive active runtime (`active_sec > 0`)
+> is billable. `SANDBOX_FINAL_TICK_GRACE_SECONDS = 120` in
+> `simulate/services/harness_usage.py` is the final-tick grace cap added to
+> `last_alive_at` when computing `effective_end` for sandbox shutdowns; it is
+> **not** a minimum episode runtime.
 
 ## Step 1 — Preflight Check
 
@@ -76,15 +88,14 @@ low_balance_org.save()
 python3 scripts/rl_billing_staging_lane.py --dry-run
 ```
 
-The dry-run lane verifies:
+The dry-run lane makes zero network requests and verifies only the script's own:
 
-- Staging fixture validation (`HARNESS_PUBLIC_BASE_URL`, Cloud billing flag,
-  platform org, shared gateway host).
-- Funded episode ledger settlement after `active_sec >= 120`
-  (`SANDBOX_FINAL_TICK_GRACE_SECONDS = 120`):
-  `delta = active_sec * rate + model_credits`.
-- Low-balance admission refusal: HTTP `402` (`out_of_credits` /
-  `managed_credits_exhausted`) with zero credit debit.
+- Staging fixture configuration validation (`HARNESS_PUBLIC_BASE_URL`, Cloud
+  deployment flag, platform org, shared gateway host).
+- Ledger delta formula arithmetic (`delta = active_sec * rate + model_credits`
+  for any positive `active_sec > 0`).
+- Low-balance refusal validation (`HTTP 402` with a recognized credit refusal
+  code and zero credit debit).
 
 ## Step 4 — Operator-Gated Live Staging Smoke
 
@@ -97,21 +108,37 @@ export ALK_HOSTED_AGENTCC_BASE_URL="https://gateway.staging.example.com"
 export AGENTCC_GATEWAY_INTERNAL_URL="https://gateway.staging.example.com"
 export RL_PLATFORM_ORG_ID="<platform-org-uuid>"
 export RL_ENV_NAME="<locked-staging-env-name>"
-export FI_RL_API_KEY="<funded-org-rl-trainer-api-key>"
-export FI_RL_SECRET_KEY="<funded-org-rl-trainer-secret-key>"
-export FI_RL_LOW_BALANCE_API_KEY="<low-balance-org-rl-trainer-api-key>"
-export FI_RL_LOW_BALANCE_SECRET_KEY="<low-balance-org-rl-trainer-secret-key>"
+export FI_RL_API_KEY="<funded-org-admin-api-key>"
+export FI_RL_SECRET_KEY="<funded-org-admin-secret-key>"
+export FI_RL_LOW_BALANCE_API_KEY="<low-balance-org-admin-api-key>"
+export FI_RL_LOW_BALANCE_SECRET_KEY="<low-balance-org-admin-secret-key>"
 export RL_SANDBOX_RATE_PER_SEC="<catalog-sandbox-rate-per-second>"
 
 python3 scripts/rl_billing_staging_lane.py --mode live
 ```
 
-The live lane checks both:
+> **API key scopes:** `GET /usage/ledger/v1/balance/` requires an organization
+> Admin API key (`Level.ADMIN`), which also works on `/simulate/api/rl/v1/*`.
+> If you prefer scoped `rl_trainer` keys in `FI_RL_*` (accepted only on RL
+> endpoints), also export organization Admin keys in `FI_LEDGER_API_KEY` /
+> `FI_LEDGER_SECRET_KEY` and `FI_LOW_BALANCE_LEDGER_API_KEY` /
+> `FI_LOW_BALANCE_LEDGER_SECRET_KEY` for the ledger balance reads.
 
-1. **Funded episode (`>= 120s`):** Records ledger balance before and after a
-   single train-split episode whose active runtime is at least `120s`, then
-   verifies `balance_before - balance_after == active_sec * rate + model_credits`
-   within tolerance.
-2. **Low-balance refusal (`402`):** Attempts session creation with the
-   low-balance organization credentials and verifies HTTP `402` with a
-   recognized credit refusal code and unchanged ledger balance.
+The live lane executes both end-to-end checks automatically (no manual balance
+flags required):
+
+1. **Funded episode (`active_sec > 0`):** Reads real funded org balance before
+   from `GET /usage/ledger/v1/balance/`, opens an RL session
+   (`POST /simulate/api/rl/v1/create_session`), runs one train-split episode
+   (`tasks` -> `create` -> `prompt` -> `delete`), always closes the session
+   (`POST /simulate/api/rl/v1/delete_session`) in `try/finally`, polls
+   `GET /usage/ledger/v1/balance/` until settlement lands, and verifies a real
+   positive credit drawdown (`observed_delta > 0`, meeting the sandbox compute
+   floor, or exact formula match if `--model-credits` is passed).
+2. **Low-balance refusal (`402`):** Reads real low-balance org balance before
+   from `GET /usage/ledger/v1/balance/`, attempts `create_session` with the
+   low-balance organization credentials, reads real low-balance org balance
+   after from `GET /usage/ledger/v1/balance/`, and verifies HTTP `402` with a
+   recognized credit refusal code (`out_of_credits`,
+   `managed_credits_exhausted`, `managed_credits_insufficient`, or
+   `usage_limit`) and unchanged ledger balance.
