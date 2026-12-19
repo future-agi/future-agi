@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -50,12 +50,18 @@ vi.mock("src/auth/hooks", () => ({
 vi.mock("react-router", () => ({
   useParams: () => ({ agentDefinitionId: "agent-1" }),
 }));
+// The capabilities the component reads from the deployment. The real hook asks
+// the server (and the axios mock below has no `get`), so each test sets its own.
+const capabilities = vi.hoisted(() => ({ current: null, read: null }));
+vi.mock("src/hooks/useCapabilities", () => ({
+  useCapabilities: (...args) => capabilities.read(...args),
+}));
 vi.mock("src/utils/axios", () => ({
   default: { post: vi.fn() },
   endpoints: { agentDefinitions: { fetchAssistantFromProvider: "/fetch" } },
 }));
 
-function Harness({ provider }) {
+function Harness({ provider, agentKind = "source" }) {
   const form = useForm({
     defaultValues: {
       agentType: "voice",
@@ -74,19 +80,68 @@ function Harness({ provider }) {
       setValue={form.setValue}
       getValues={form.getValues}
       clearErrors={form.clearErrors}
-      agentKind="source"
+      agentKind={agentKind}
     />
   );
 }
 
-Harness.propTypes = { provider: PropTypes.string };
+Harness.propTypes = {
+  provider: PropTypes.string,
+  agentKind: PropTypes.string,
+};
 
-const renderWith = (provider) =>
+const renderWith = (provider, agentKind) =>
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <Harness provider={provider} />
+      <Harness provider={provider} agentKind={agentKind} />
     </QueryClientProvider>,
   );
+
+const importEnabled = {
+  data: { voice_provider_import_enabled: true },
+  isLoading: false,
+  isError: false,
+};
+
+beforeEach(() => {
+  capabilities.read = vi.fn(() => importEnabled);
+});
+
+describe("EditAgentDetails provider-import observability", () => {
+  // A provider-synced agent can only be observed where the deployment pulls
+  // provider calls in; what the capabilities say decides the explanation.
+  it("reads the deployment's capabilities", () => {
+    renderWith("vapi", "existing");
+    expect(capabilities.read).toHaveBeenCalled();
+    expect(
+      screen.getByText("Enable if you want to monitor this agent"),
+    ).toBeInTheDocument();
+  });
+
+  it("explains an unavailable deployment", () => {
+    capabilities.read = vi.fn(() => ({
+      data: { voice_provider_import_enabled: false },
+      isLoading: false,
+      isError: false,
+    }));
+    renderWith("vapi", "existing");
+    expect(
+      screen.getByText(/Provider-import observability is unavailable/),
+    ).toBeInTheDocument();
+  });
+
+  it("says so when the capabilities could not be read", () => {
+    capabilities.read = vi.fn(() => ({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+    }));
+    renderWith("vapi", "existing");
+    expect(
+      screen.getByText(/Unable to verify whether provider-import/),
+    ).toBeInTheDocument();
+  });
+});
 
 describe("EditAgentDetails sync with provider", () => {
   // The form seeds an empty string for an agent with no provider; the API gives
