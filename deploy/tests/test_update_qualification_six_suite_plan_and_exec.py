@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +17,7 @@ except ImportError:  # the contracts (3.9) job has no PyYAML
     yaml = None
 
 from deploy.tests.test_update_qualify_assembly import SyntheticExecutor, all_assertions
+from deploy.update.manifest import canonical_json
 from deploy.update.settings import load_settings
 from deploy.update.trust import Verifier
 from scripts import build_update_compatibility_proof as proof_builder
@@ -283,3 +285,263 @@ class SixSuiteQualificationPlanAndExecTests(unittest.TestCase):
         ).read_text()
         self.assertIn("scripts/update_rehearsal_qualification.py", proof_wf)
         self.assertIn("test_update_qualification_*.py", proof_wf)
+        self.assertNotIn("Until that plan exists this job refuses.", proof_wf)
+
+    def _run_product_cli(
+        self,
+        driver_cls,
+        executor: SyntheticExecutor,
+        *,
+        run_id: int = 888,
+    ) -> tuple[int, dict[str, bytes], Path]:
+        with tempfile.TemporaryDirectory(dir=str(Path.home())) as tmp:
+            root = Path(tmp)
+            candidate_path = root / "candidate.json"
+            candidate_path.write_bytes(canonical_json(executor.target))
+            workspace = root / "rehearsal-workspace"
+            output = root / "evidence"
+            env_patch = {
+                "GITHUB_ACTIONS": "true",
+                "RUNNER_ARCH": "X64",
+                "GITHUB_REPOSITORY": producer.REPOSITORY,
+                "GITHUB_RUN_ID": str(run_id),
+                "GITHUB_REF": f"refs/tags/{executor.target['version']}",
+                "GITHUB_SHA": executor.target["source_sha"],
+                "GITHUB_EVENT_NAME": "push",
+            }
+            with (
+                mock.patch.dict(os.environ, env_patch, clear=False),
+                mock.patch.object(producer, "_validate_context"),
+                mock.patch.object(producer.Verifier, "require_host"),
+                mock.patch.object(
+                    producer, "select_predecessors", return_value=[executor.row]
+                ),
+                mock.patch(
+                    "scripts.update_rehearsal_resources._native_amd64_actions",
+                    return_value=True,
+                ),
+                mock.patch.object(qualification, "QualificationRehearsal", driver_cls),
+            ):
+                code = producer.main(
+                    [
+                        "--target",
+                        str(candidate_path),
+                        "--workspace",
+                        str(workspace),
+                        "--output",
+                        str(output),
+                        "--run-id",
+                        str(run_id),
+                        "--docker-context",
+                        "default",
+                        "--platform",
+                        "linux/amd64",
+                        "--purpose",
+                        "product",
+                        "--startup-timeout-seconds",
+                        "4200",
+                        "--rehearsal-timeout-seconds",
+                        "19800",
+                    ]
+                )
+            # Snapshot outputs before TemporaryDirectory exits.
+            out_copy = {
+                p.name: p.read_bytes() for p in sorted(output.iterdir()) if p.is_file()
+            }
+            return code, out_copy, output
+
+    def test_product_cli_emits_passing_evidence_and_packages_proof(self) -> None:
+        executor = SyntheticExecutor()
+        executed_suites: list[str] = []
+
+        class PassingDriver:
+            def __init__(self, args: SimpleNamespace) -> None:
+                self.args = args
+                self.cleanup_verified = False
+                self._diagnostic_data = {
+                    "active_phase": "complete",
+                    "phase_timings": [
+                        {"phase": suite, "outcome": "passed"}
+                        for suite in producer.SUITES
+                    ],
+                }
+
+            def execute(self) -> None:
+                sink = self.args.qualification
+                sink.prepare_reference(executor)
+                all_assertions(sink)
+                executed_suites.extend(
+                    suite
+                    for suite in producer.SUITES
+                    if sink.executed_cases.cases[suite]
+                )
+                sink.capture(executor)
+
+            def cleanup(self) -> None:
+                executor.cleanup_verified = True
+                self.cleanup_verified = True
+
+        with tempfile.TemporaryDirectory(dir=str(Path.home())) as tmp:
+            root = Path(tmp)
+            candidate_path = root / "candidate.json"
+            candidate_path.write_bytes(canonical_json(executor.target))
+            workspace = root / "rehearsal-workspace"
+            output = root / "evidence"
+            run_id = 888
+            env_patch = {
+                "GITHUB_ACTIONS": "true",
+                "RUNNER_ARCH": "X64",
+                "GITHUB_REPOSITORY": producer.REPOSITORY,
+                "GITHUB_RUN_ID": str(run_id),
+                "GITHUB_REF": f"refs/tags/{executor.target['version']}",
+                "GITHUB_SHA": executor.target["source_sha"],
+                "GITHUB_EVENT_NAME": "push",
+            }
+            with (
+                mock.patch.dict(os.environ, env_patch, clear=False),
+                mock.patch.object(producer, "_validate_context"),
+                mock.patch.object(producer.Verifier, "require_host"),
+                mock.patch.object(
+                    producer, "select_predecessors", return_value=[executor.row]
+                ),
+                mock.patch(
+                    "scripts.update_rehearsal_resources._native_amd64_actions",
+                    return_value=True,
+                ),
+                mock.patch.object(
+                    qualification, "QualificationRehearsal", PassingDriver
+                ),
+            ):
+                code = producer.main(
+                    [
+                        "--target",
+                        str(candidate_path),
+                        "--workspace",
+                        str(workspace),
+                        "--output",
+                        str(output),
+                        "--run-id",
+                        str(run_id),
+                        "--docker-context",
+                        "default",
+                        "--platform",
+                        "linux/amd64",
+                        "--purpose",
+                        "product",
+                        "--startup-timeout-seconds",
+                        "4200",
+                        "--rehearsal-timeout-seconds",
+                        "19800",
+                    ]
+                )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(executed_suites, list(producer.SUITES))
+            self.assertFalse((output / "manual.json").exists())
+            self.assertFalse((output / "failure.json").exists())
+            self.assertTrue((output / "evidence.json").is_file())
+            self.assertTrue((output / "policy.json").is_file())
+
+            evidence_doc = json.loads((output / "evidence.json").read_bytes())
+            self.assertEqual(evidence_doc["run_id"], run_id)
+            self.assertEqual(len(evidence_doc["rows"]), 1)
+            policy_doc = json.loads((output / "policy.json").read_bytes())
+            self.assertTrue(policy_doc["compatibility"]["automatic_apply"])
+
+            verifier = Verifier(load_settings(ROOT, environ={}), host_only=True)
+            with mock.patch.object(
+                verifier, "verify", return_value=SimpleNamespace(verified=True)
+            ):
+                proof_raw, manifest_raw = proof_builder.build(
+                    executor.target,
+                    policy_doc,
+                    output,
+                    run_id=run_id,
+                    verifier=verifier,
+                )
+            self.assertEqual(json.loads(proof_raw)["schema_version"], 2)
+            self.assertTrue(
+                json.loads(manifest_raw)["compatibility"]["automatic_apply"]
+            )
+
+    def test_product_cli_propagates_suite_failure_and_never_emits_evidence(
+        self,
+    ) -> None:
+        executor = SyntheticExecutor()
+
+        class FailingSuiteDriver:
+            def __init__(self, args: SimpleNamespace) -> None:
+                self.args = args
+                self.cleanup_verified = False
+                self._diagnostic_data = {
+                    "active_phase": "source_assertions",
+                    "phase_timings": [],
+                }
+
+            def execute(self) -> None:
+                sink = self.args.qualification
+                sink.prepare_reference(executor)
+                layout = producer.topology_profile("standalone", ())
+                first_case = min(producer.required_cases(producer.SUITES[0], layout))
+
+                def broken() -> None:
+                    raise producer.RehearsalError("synthetic suite assertion failed")
+
+                sink.check(producer.SUITES[0], first_case, broken)
+
+            def cleanup(self) -> None:
+                executor.cleanup_verified = True
+                self.cleanup_verified = True
+
+        code, files, _ = self._run_product_cli(FailingSuiteDriver, executor, run_id=889)
+        self.assertEqual(code, 2)
+        self.assertNotIn("evidence.json", files)
+        self.assertNotIn("policy.json", files)
+        self.assertIn("manual.json", files)
+        self.assertIn("failure.json", files)
+        self.assertIn("diagnostics.json", files)
+
+        manual = json.loads(files["manual.json"])
+        failure = json.loads(files["failure.json"])
+        self.assertFalse(manual["eligible"])
+        self.assertEqual(manual["reason"], "suite_failed")
+        self.assertEqual(failure["reason"], "suite_failed")
+        self.assertEqual(failure["suites"][producer.SUITES[0]], "failed")
+        self.assertEqual(failure["stage"], "source_assertions")
+        self.assertEqual(
+            failure["milestone_outcome"]["failure"]["stage"], "source_assertions"
+        )
+
+    def test_product_cli_preserves_timeout_reason_and_pre_reference_stage(self) -> None:
+        executor = SyntheticExecutor()
+
+        class TimedOutDriver:
+            def __init__(self, args: SimpleNamespace) -> None:
+                self.args = args
+                self.cleanup_verified = False
+                self._diagnostic_data = {
+                    "active_phase": "install_and_boot_source",
+                    "phase_timings": [],
+                }
+
+            def execute(self) -> None:
+                raise producer.ManualRelease("suite_timed_out")
+
+            def cleanup(self) -> None:
+                self.cleanup_verified = True
+
+        code, files, _ = self._run_product_cli(TimedOutDriver, executor, run_id=890)
+        self.assertEqual(code, 2)
+        self.assertNotIn("evidence.json", files)
+        self.assertNotIn("policy.json", files)
+        manual = json.loads(files["manual.json"])
+        failure = json.loads(files["failure.json"])
+        diagnostics = json.loads(files["diagnostics.json"])
+        self.assertEqual(manual["reason"], "suite_timed_out")
+        self.assertEqual(failure["reason"], "suite_timed_out")
+        self.assertEqual(failure["refusal_code"], "suite_timed_out")
+        self.assertEqual(failure["stage"], "install_and_boot_source")
+        self.assertEqual(
+            diagnostics["product"]["milestone_outcome"]["failure"]["stage"],
+            "install_and_boot_source",
+        )

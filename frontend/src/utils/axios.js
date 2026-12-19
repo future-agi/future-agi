@@ -1748,6 +1748,14 @@ export const endpoints = {
       // sections/common/Analysis/workbench/w5Api.js.
       // GET two runs' rows matched by a key
       resultsMatch: apiPath("/model-hub/results/match/"),
+      // POST promote a dataset preview evaluation into a persisted ranked ExperimentRun
+      promotePreviewRun: (datasetId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/experiment-runs/promote-preview/",
+          {
+            dataset_id: datasetId,
+          },
+        ),
       // GET · POST leaderboards across datasets
       leaderboards: apiPath("/model-hub/leaderboards/"),
       // GET · PATCH · DELETE one leaderboard

@@ -7635,6 +7635,12 @@ export type AgentccOrgConfigApiModelDatabase = { [key: string]: unknown };
 
 export type AgentccOrgConfigApiModelMap = { [key: string]: unknown };
 
+export type AgentccOrgConfigApiManagedModels = { [key: string]: unknown };
+
+export type AgentccOrgConfigApiTools = { [key: string]: unknown };
+
+export type AgentccOrgConfigApiIdentity = { [key: string]: unknown };
+
 export interface AgentccOrgConfigApi {
   readonly id?: string;
   readonly organization?: string;
@@ -7654,6 +7660,9 @@ export interface AgentccOrgConfigApi {
   audit?: AgentccOrgConfigApiAudit;
   model_database?: AgentccOrgConfigApiModelDatabase;
   model_map?: AgentccOrgConfigApiModelMap;
+  managed_models?: AgentccOrgConfigApiManagedModels;
+  tools?: AgentccOrgConfigApiTools;
+  identity?: AgentccOrgConfigApiIdentity;
   readonly is_active?: boolean;
   readonly created_by?: string;
   change_description?: string;
@@ -16587,6 +16596,58 @@ export interface DatasetRunsResponseApi {
   result: DatasetRunsResultApi;
 }
 
+export type DatasetPreviewPromoteRequestApiColumnMapping = {
+  [key: string]: string;
+};
+
+export interface DatasetPreviewPromoteRequestApi {
+  /** @maxLength 255 */
+  name?: string;
+  eval_template_id?: string;
+  custom_eval_config_id?: string;
+  dataset_version_id?: string;
+  column_mapping?: DatasetPreviewPromoteRequestApiColumnMapping;
+  /** @maxItems 500 */
+  row_ids?: string[];
+  run_id?: string;
+}
+
+export interface DatasetPreviewPromoteProgressApi {
+  /** @minLength 1 */
+  status: string;
+  total_rows: number;
+  scored_rows: number;
+  failed_rows: number;
+  pending_rows: number;
+  percent_complete: number;
+}
+
+export interface DatasetPreviewPromoteResultApi {
+  id: string;
+  run_id: string;
+  ordinal: number;
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  dataset_id: string;
+  dataset_version_id: string;
+  evaluator_metric_id: string;
+  evaluator_version_id: string;
+  metric_key: string;
+  /** @minLength 1 */
+  app_url: string;
+  persisted_score: number;
+  progress: DatasetPreviewPromoteProgressApi;
+}
+
+export interface DatasetPreviewPromoteResponseApi {
+  status: boolean;
+  result: DatasetPreviewPromoteResultApi;
+}
+
 export interface ExperimentTrendRunApi {
   run_id: string;
   /** @minLength 1 */
@@ -19609,14 +19670,14 @@ export interface DatasetCreationProgressResultApi {
   is_processing: boolean;
   is_completed: boolean;
   is_failed: boolean;
-  original_filename?: string;
-  estimated_rows?: number;
-  estimated_columns?: number;
-  queued_at?: string;
-  started_at?: string;
-  completed_at?: string;
-  failed_at?: string;
-  error_message?: string;
+  original_filename?: string | null;
+  estimated_rows?: number | null;
+  estimated_columns?: number | null;
+  queued_at?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  failed_at?: string | null;
+  error_message?: string | null;
 }
 
 export interface DatasetCreationProgressResponseApi {
@@ -20348,20 +20409,16 @@ export interface DatasetTableColumnApi {
   /** @minLength 1 */
   id: string;
   name: string;
-  /** @minLength 1 */
-  data_type: string;
+  data_type: string | null;
   is_visible: boolean;
-  is_frozen: boolean;
+  is_frozen: boolean | null;
   /** @minLength 1 */
   source_type: string;
-  /** @minLength 1 */
-  origin_type: string;
-  /** @minLength 1 */
-  source_id: string;
+  origin_type: string | null;
+  source_id: string | null;
   order_index: number;
-  /** @minLength 1 */
-  status: string;
-  average_score: number;
+  status: string | null;
+  average_score: number | null;
   reason_column: boolean;
   is_numeric_eval: boolean;
   is_numeric_eval_percentage: boolean;
@@ -24718,6 +24775,12 @@ export const ExperimentDetailV2ApiStatus = {
   Cancelled: "Cancelled",
 } as const;
 
+export interface RunsAvailabilityApi {
+  available: boolean;
+  status: number;
+  reason: string;
+}
+
 export interface ExperimentDetailV2Api {
   readonly id?: string;
   /**
@@ -24735,6 +24798,11 @@ export interface ExperimentDetailV2Api {
   readonly agent_configs?: string;
   readonly user_eval_metrics?: string;
   readonly created_at?: string;
+  readonly runs?: readonly CanonicalRunApi[];
+  readonly runs_total?: number;
+  readonly runs_has_more?: boolean;
+  readonly runs_next?: number;
+  runs_availability?: RunsAvailabilityApi;
 }
 
 export interface ExperimentV2DetailResponseApi {
@@ -38135,10 +38203,37 @@ export interface VersionEvaluationCreatedApi {
   evaluatorDigest: string;
 }
 
-export type VersionEvaluationErrorApiError = { [key: string]: string };
+export type VersionEvaluationErrorApiType =
+  (typeof VersionEvaluationErrorApiType)[keyof typeof VersionEvaluationErrorApiType];
+
+export const VersionEvaluationErrorApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type VersionEvaluationErrorApiDetails = { [key: string]: string[] };
 
 export interface VersionEvaluationErrorApi {
-  error: VersionEvaluationErrorApiError;
+  status?: boolean;
+  type?: VersionEvaluationErrorApiType;
+  code?: string;
+  detail?: string;
+  result?: string;
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: VersionEvaluationErrorApiDetails;
 }
 
 export interface VersionEvaluationEndpointOriginApi {
@@ -91921,6 +92016,19 @@ export type ModelHubExperimentsV2ListList200 = {
   next?: string;
   previous?: string;
   results: ExperimentListV2Api[];
+};
+
+export type ModelHubExperimentsV2ReadParams = {
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  offset?: number;
 };
 
 export type ExperimentCiSummaryParams = {

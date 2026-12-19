@@ -635,6 +635,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/datasets/{dataset_id}/duplicate/": ["post"],
       "/model-hub/datasets/{dataset_id}/execute-code/": ["post"],
       "/model-hub/datasets/{dataset_id}/experiment-runs/": ["get"],
+      "/model-hub/datasets/{dataset_id}/experiment-runs/promote-preview/": [
+        "post",
+      ],
       "/model-hub/datasets/{dataset_id}/experiment-trend/": ["get"],
       "/model-hub/datasets/{dataset_id}/external-metrics/": ["get", "post"],
       "/model-hub/datasets/{dataset_id}/extract-entities/": ["post"],
@@ -3228,6 +3231,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/datasets/{dataset_id}/duplicate/": ["post"],
   "/model-hub/datasets/{dataset_id}/execute-code/": ["post"],
   "/model-hub/datasets/{dataset_id}/experiment-runs/": ["get"],
+  "/model-hub/datasets/{dataset_id}/experiment-runs/promote-preview/": ["post"],
   "/model-hub/datasets/{dataset_id}/experiment-trend/": ["get"],
   "/model-hub/datasets/{dataset_id}/external-metrics/": ["get", "post"],
   "/model-hub/datasets/{dataset_id}/extract-entities/": ["post"],

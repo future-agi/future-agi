@@ -1351,8 +1351,10 @@ def _run_single_evaluation(
                     ):
                         call_execution.save(update_fields=["eval_outputs"])
 
-                eval_config.status = StatusType.FAILED.value
-                eval_config.save(update_fields=["status", "updated_at"])
+                if getattr(eval_config, "status", None) != StatusType.FAILED.value:
+                    eval_config.status = StatusType.FAILED.value
+                    eval_config.save(update_fields=["status", "updated_at"])
+
                 raise EvalConfigError(error_message)
 
         # A recording variable that resolved empty (e.g. stereo on a
@@ -1525,8 +1527,9 @@ def _run_single_evaluation(
                         error=str(e),
                     )
 
-            eval_config.status = StatusType.COMPLETED.value
-            eval_config.save(update_fields=["status", "updated_at"])
+            if getattr(eval_config, "status", None) != StatusType.COMPLETED.value:
+                eval_config.status = StatusType.COMPLETED.value
+                eval_config.save(update_fields=["status", "updated_at"])
 
     except EvaluationDenied as denial:
         record_evaluation_denial(
@@ -1602,8 +1605,10 @@ def _run_single_evaluation(
             ):
                 call_execution.save(update_fields=["eval_outputs"])
 
-        eval_config.status = StatusType.FAILED.value
-        eval_config.save(update_fields=["status", "updated_at"])
+        if getattr(eval_config, "status", None) != StatusType.FAILED.value:
+            eval_config.status = StatusType.FAILED.value
+            eval_config.save(update_fields=["status", "updated_at"])
+
         raise
 
 

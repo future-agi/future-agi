@@ -91,6 +91,14 @@ describe("known Sentry protocol URL fields", () => {
     [`/auth/jwt/login#aws_link_code=${late}`, "/auth/jwt/login"],
     [`/auth/jwt/register?onboarding_token=${late}`, "/auth/jwt/register"],
     [`/auth/jwt/register?onboarding_gcp_token=${late}`, "/auth/jwt/register"],
+    [
+      `/dashboard/develop?challenge_token=${late}&keep=1`,
+      "/dashboard/develop?keep=1",
+    ],
+    [
+      `https://app.owned.invalid/dashboard/develop#requires_two_factor=true&challenge_token=${late}`,
+      "https://app.owned.invalid/dashboard/develop#requires_two_factor=true",
+    ],
   ])("redacts structured protocol URL %s", (input, expected) => {
     expect(scrubProtocolUrl(input)).toBe(expected);
     expect(scrubProtocolUrl(expected)).toBe(expected);

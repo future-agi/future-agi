@@ -33,22 +33,13 @@ def _fresh_catalog_cache():
     cache.delete(CATALOG_CACHE_KEY)
 
 
-@pytest.fixture
-def opted_in(monkeypatch):
-    """Stand in for the org config's managed_models section (it arrives with
-    the control-plane schema port): every config row reads as opted in, so a
-    test shows which organization's row the status reads."""
-    monkeypatch.setattr(
-        AgentccOrgConfig,
-        "managed_models",
-        property(lambda self: {"enabled": True}),
-        raising=False,
-    )
-
-
-def _active_config(org, *, is_active=True, deleted=False):
+def _active_config(org, *, is_active=True, deleted=False, managed_models=None):
     return AgentccOrgConfig.no_workspace_objects.create(
-        organization=org, version=1, is_active=is_active, deleted=deleted
+        organization=org,
+        version=1,
+        is_active=is_active,
+        deleted=deleted,
+        managed_models=managed_models if managed_models is not None else {},
     )
 
 
@@ -98,8 +89,8 @@ def other_org_client(db):
 @pytest.mark.integration
 @pytest.mark.api
 class TestManagedModelsStatus:
-    def test_reports_offer_opt_in_and_balance(self, auth_client, user, opted_in):
-        _active_config(user.organization)
+    def test_reports_offer_opt_in_and_balance(self, auth_client, user):
+        _active_config(user.organization, managed_models={"enabled": True})
         client = MagicMock()
         client.get_org_credits.return_value = {"balance_usd": 12.5}
         with patch(CLIENT, return_value=client):
@@ -127,9 +118,16 @@ class TestManagedModelsStatus:
             "balance_usd": 0,
         }
 
-    def test_inactive_or_deleted_config_is_ignored(self, auth_client, user, opted_in):
-        _active_config(user.organization, is_active=False)
-        _active_config(user.organization, is_active=True, deleted=True)
+    def test_inactive_or_deleted_config_is_ignored(self, auth_client, user):
+        _active_config(
+            user.organization, is_active=False, managed_models={"enabled": True}
+        )
+        _active_config(
+            user.organization,
+            is_active=True,
+            deleted=True,
+            managed_models={"enabled": True},
+        )
         client = MagicMock()
         client.get_org_credits.return_value = {"balance_usd": 5.0}
         with patch(CLIENT, return_value=client):
@@ -186,10 +184,10 @@ class TestManagedModelsStatus:
         assert response.json()["status"] is False
 
     def test_other_organization_config_and_balance_are_never_read(
-        self, auth_client, user, other_org_client, opted_in
+        self, auth_client, user, other_org_client
     ):
         other_org, other = other_org_client
-        _active_config(user.organization)
+        _active_config(user.organization, managed_models={"enabled": True})
         client = MagicMock()
         client.get_org_credits.return_value = {"balance_usd": 40}
         with patch(CLIENT, return_value=client):

@@ -22,6 +22,18 @@ SUPPORTED_MODELS = [
     "huggingface",
 ]
 
+# Server-owned allowlist for the customer-selectable "huggingface" loader
+# (POST /model/v1/infer/huggingface, model_params["model"]). Exact strings
+# only; mirrored in model_hub/serializers/contracts.py APPROVED_HUGGINGFACE_EMBEDDING_MODELS.
+APPROVED_HUGGINGFACE_MODELS = frozenset(
+    {
+        "all-mpnet-base-v2",
+        "sentence-transformers/all-mpnet-base-v2",
+        "all-MiniLM-L6-v2",
+        "sentence-transformers/all-MiniLM-L6-v2",
+    }
+)
+
 MODEL_NAME_TO_CLASS_MAPPING = {
     "embedding": EmbeddingModel,
     "text_embedding": TextEmbeddingModel,
