@@ -139,6 +139,9 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/usage/webhook/",
     "/usage/v2/stripe-webhook/",
     "/usage/webhooks/stripe/",
+    # Skills webhook settings: the destination URL can carry a receiver token,
+    # and a create response returns the one-time signing secret.
+    "/model-hub/skills/webhooks/",
 )
 # Collection paths whose bodies are never recorded, matched as the path itself
 # only: the list and query actions routed below each one are still recorded.
