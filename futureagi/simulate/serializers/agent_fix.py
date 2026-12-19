@@ -166,22 +166,6 @@ class AgentFixLaunchSerializer(serializers.Serializer):
             raise serializers.ValidationError("must be a number more than 0")
         return value
 
-    def validate(self, attrs):
-        attrs = super().validate(attrs)
-        targets = attrs.get("target_scenario_keys") or []
-        protected = attrs.get("protected_scenario_keys") or []
-        overlap = sorted(set(targets) & set(protected))
-        if overlap:
-            raise serializers.ValidationError(
-                {
-                    "protected_scenario_keys": (
-                        "protected_scenario_keys must be disjoint from "
-                        f"target_scenario_keys (overlapping: {', '.join(overlap[:5])})."
-                    )
-                }
-            )
-        return attrs
-
 
 class AgentFixListQuerySerializer(serializers.Serializer):
     environment_id = serializers.UUIDField(
