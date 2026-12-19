@@ -139,29 +139,27 @@ class TestEpochWebsocketNotifications:
             eval_grading=None,
         )
 
-        expected_event = (
-            {
+        expected_event = {
+            "type": "epoch_update",
+            "payload": {
                 "type": "epoch_update",
-                "payload": {
-                    "type": "epoch_update",
-                    "data": {
-                        "event": "state_changed",
-                        "fix_run_id": str(fix_id),
-                        "environment_id": str(env_id),
-                        "workspace_id": str(ws_id),
-                        "state": "running",
-                        "stage": "reproduce",
-                        "step": "reproduce",
-                        "queue": {
-                            "position": 1,
-                            "ahead": 0,
-                            "reason": "platform_capacity",
-                        },
-                        "eval_grading": None,
+                "data": {
+                    "event": "state_changed",
+                    "fix_run_id": str(fix_id),
+                    "environment_id": str(env_id),
+                    "workspace_id": str(ws_id),
+                    "state": "running",
+                    "stage": "reproduce",
+                    "step": "reproduce",
+                    "queue": {
+                        "position": 1,
+                        "ahead": 0,
+                        "reason": "platform_capacity",
                     },
+                    "eval_grading": None,
                 },
             },
-        )
+        }
         assert layer.group_send.await_count == 2
         layer.group_send.assert_any_await(
             f"epoch_updates_org-1_env_{env_id}", expected_event
@@ -299,20 +297,18 @@ class TestEpochWebsocketNotifications:
             workspace_id="ws-1",
             fix_run_id="fix-1",
         )
-        expected_issue_event = (
-            {
+        expected_issue_event = {
+            "type": "issue_epoch_update",
+            "payload": {
                 "type": "issue_epoch_update",
-                "payload": {
-                    "type": "issue_epoch_update",
-                    "data": {
-                        "job_id": "job-1",
-                        "environment_id": "env-1",
-                        "workspace_id": "ws-1",
-                        "fix_run_id": "fix-1",
-                    },
+                "data": {
+                    "job_id": "job-1",
+                    "environment_id": "env-1",
+                    "workspace_id": "ws-1",
+                    "fix_run_id": "fix-1",
                 },
             },
-        )
+        }
         assert layer.group_send.await_count == 2
         layer.group_send.assert_any_await(
             "epoch_updates_org-1_env_env-1", expected_issue_event
