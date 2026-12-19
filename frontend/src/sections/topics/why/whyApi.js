@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
-import { apiPath } from "src/api/contracts/api-surface";
+import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import {
   INTERACTIVE_REQUEST_TIMEOUT_MS,
   PROPERTY_CATALOG_LEGACY_PAGE_SIZE,
@@ -5422,6 +5422,9 @@ const CHECKABLE_METRICS = ["system_metric", "eval_metric"];
 // The lanes a topic's sessions record what they ran on: a prompt version,
 // a model, or a release.
 const TOPIC_CHECK_LANES = ["prompt", "model", "agent"];
+// One change's check over a topic's sessions, offered once the generated
+// API contract lists it.
+const TOPIC_CHECK_PATH = "/tracer/why/check/";
 
 /**
  * The body of the request that runs the same-days check for one change the
@@ -5432,11 +5435,13 @@ const TOPIC_CHECK_LANES = ["prompt", "model", "agent"];
  * /tracer/why/compare/ for a prompt version or a model, over the days the
  * run compares a change on (from 3 days before it landed to a week after
  * the start, inside the window). Null for anything else: a saved report's
- * sample, a filtered scope, another lane, or no start.
+ * sample, a filtered scope, another lane, no start, or a topic's check
+ * before the API contract lists its route.
  */
 export function checkItRequest(explanation, event) {
   const metric = explanation?.request?.metric ?? explanation?.metric;
   if (metric?.type === "topic_measure") {
+    if (!isContractedApiPath(TOPIC_CHECK_PATH)) return null;
     const id = explanation?.id;
     if (id === undefined || id === null || !isText(String(id))) return null;
     if (metric.run_id || !TOPIC_CHECK_LANES.includes(event?.kind)) {
@@ -5481,9 +5486,7 @@ export function checkItRequest(explanation, event) {
  * comparison, or null.
  */
 export async function checkSameDays(body) {
-  const path = body?.explanation_id
-    ? "/tracer/why/check/"
-    : "/tracer/why/compare/";
+  const path = body?.explanation_id ? TOPIC_CHECK_PATH : "/tracer/why/compare/";
   const response = await axios.post(apiPath(path), body);
   return response?.data?.result ?? null;
 }

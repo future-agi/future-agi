@@ -13,7 +13,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import axios from "src/utils/axios";
 
-const state = vi.hoisted(() => ({ query: null }));
+const state = vi.hoisted(() => ({ query: null, checkListed: true }));
+const CHECK_PATH = "/tracer/why/check/";
+
+// The topic check's route as the regenerated API contract lists it, or,
+// with `checkListed` false, as a contract from before it.
+vi.mock("src/api/contracts/api-surface", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    isContractedApiPath: (template) =>
+      template === "/tracer/why/check/"
+        ? state.checkListed
+        : actual.isContractedApiPath(template),
+    apiPath: (template, params) =>
+      template === "/tracer/why/check/" && state.checkListed
+        ? template
+        : actual.apiPath(template, params),
+  };
+});
 
 vi.mock("react-apexcharts", () => ({ default: () => null }));
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
@@ -100,6 +118,7 @@ beforeEach(() => {
   setTopicsTabOverride(true);
   setWhyExplainerOverride(true);
   vi.mocked(enqueueSnackbar).mockClear();
+  state.checkListed = true;
   post = vi.spyOn(axios, "post");
 });
 
@@ -297,10 +316,10 @@ describe("Check it on a topic's measure", () => {
     const button = screen.getByRole("button", { name: "Check it" });
     expect(button).toBeEnabled();
     fireEvent.click(button);
-    expect(post).toHaveBeenCalledWith(
-      expect.stringContaining("/tracer/why/check/"),
-      { explanation_id: "e1", event_id: MODEL_EVENT },
-    );
+    expect(post).toHaveBeenCalledWith(expect.stringContaining(CHECK_PATH), {
+      explanation_id: "e1",
+      event_id: MODEL_EVENT,
+    });
     const answer =
       "With it 56% vs without 92%, same days, 10,608 vs 1,872 sessions.";
     const shown = await screen.findByTestId("why-check-it-result");
@@ -321,6 +340,16 @@ describe("Check it on a topic's measure", () => {
       },
     });
     expect(screen.getByRole("button", { name: "Check it" })).toBeDisabled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("stays disabled until the API contract lists the check", () => {
+    state.checkListed = false;
+    renderChip(topicUnchecked());
+    expect(screen.getByRole("button", { name: "Check it" })).toBeDisabled();
+    const data = topicUnchecked();
+    const model = eventById(data.result, MODEL_EVENT);
+    expect(checkItRequest(data, model)).toBeNull();
     expect(post).not.toHaveBeenCalled();
   });
 });
