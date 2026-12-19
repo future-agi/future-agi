@@ -237,22 +237,25 @@ ALLOWED_HOSTS = _split_env("ALLOWED_HOSTS", "*")
 RL_API_HOSTS = parse_rl_api_hosts(_split_env("RL_API_HOSTS"))
 
 # ── CORS (django-cors-headers) ────────────────────────────────────────────
-# Default: permissive — any browser origin can hit the API. Production
-# self-hosters should set CORS_ALLOWED_ORIGINS (comma-separated) to flip
-# CORS_ALLOW_ALL_ORIGINS off when explicit origins are configured.
-_cors_origins = _split_env("CORS_ALLOWED_ORIGINS")
-if _cors_origins:
-    CORS_ALLOW_ALL_ORIGINS = False
-    CORS_ALLOWED_ORIGINS = _cors_origins
-else:
-    CORS_ALLOW_ALL_ORIGINS = True
+# Default: fail closed when CORS_ALLOWED_ORIGINS / CORS_ALLOWED_ORIGIN_REGEXES
+# are unset so unlisted cross-origin callers do not receive credentialed CORS
+# headers. Explicit origins enable credentials; "*" opts into uncredentialed
+# wildcard access.
+from tfc.settings.cors import resolve_cors_settings as _resolve_cors_settings  # noqa: E402
+
+_cors_settings = _resolve_cors_settings(
+    _split_env("CORS_ALLOWED_ORIGINS"),
+    _split_env("CORS_ALLOWED_ORIGIN_REGEXES"),
+)
+CORS_ALLOW_ALL_ORIGINS = bool(_cors_settings["CORS_ALLOW_ALL_ORIGINS"])
+CORS_ALLOWED_ORIGINS = list(_cors_settings["CORS_ALLOWED_ORIGINS"])
 # Legacy alias (django-cors-headers pre-4.0)
 CORS_ORIGIN_ALLOW_ALL = CORS_ALLOW_ALL_ORIGINS
 
-CORS_ALLOWED_ORIGIN_REGEXES = _split_env("CORS_ALLOWED_ORIGIN_REGEXES")
+CORS_ALLOWED_ORIGIN_REGEXES = list(_cors_settings["CORS_ALLOWED_ORIGIN_REGEXES"])
 CORS_ORIGIN_REGEX_WHITELIST = CORS_ALLOWED_ORIGIN_REGEXES  # legacy alias
 
-CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_CREDENTIALS = bool(_cors_settings["CORS_ALLOW_CREDENTIALS"])
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
 # Scope the CORS middleware to API / ingest paths only. Admin pages, static
