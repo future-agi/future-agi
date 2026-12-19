@@ -574,17 +574,20 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
     const cells = new Map(
       (splitRows.get(topic.id)?.cells ?? []).map((c) => [c.v, c]),
     );
-    // A story that counts (falls short's "2× as often"): its number is units
-    // a day against a count goal, not the measure.
-    const countStory = hero && counts && card.kind === "regression";
+    // A story that counts (falls short's "2× as often", or a peak the
+    // server made the hero, framed in units a day): its number is units a
+    // day against a count goal, not the measure.
+    const countStory = hero && counts;
     return {
       ...topic,
       // Read from the server's live tables, not from a saved report.
       live: true,
       // The server picked this card as the one worth fixing first.
       hero,
-      // The card's own number (a peak's share of one ask against all).
+      // The card's own number (a peak's share of one ask against all) and
+      // its title ("Billing question: worst on Concierge 3.1").
       cardValue: card?.value ?? null,
+      cardTitle: card?.title ?? null,
       countValue: countStory ? card.value : null,
       countGoal: countStory && Number.isFinite(card.goal) ? card.goal : null,
       basic,
@@ -870,6 +873,18 @@ export function smoothPath(points, from = 0, to = points.length - 1) {
     path += ` C${xy(start)} ${xy(end)} ${xy(points[i + 1])}`;
   }
   return path;
+}
+
+// Error Feed's own time ranges, in days ("" is all time).
+const ERROR_FEED_RANGES = [1, 7, 14, 30, 90];
+
+/**
+ * The Error Feed range a page's period of `days` opens on: the shortest of
+ * Error Feed's own that holds it ("7" for Past 7D), else all time.
+ */
+export function errorFeedRange(days) {
+  const range = ERROR_FEED_RANGES.find((n) => days <= n);
+  return range ? String(range) : "";
 }
 
 // The text "Copy feature request" puts on the clipboard (overview.js:1290,

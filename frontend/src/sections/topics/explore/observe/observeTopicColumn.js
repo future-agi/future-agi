@@ -166,11 +166,17 @@ export function pickTopicEntry(entries, lens) {
 /** The unit id a list's row is looked up by, as Topics counts units. */
 export function topicUnitIdOf(row, { list, unit }) {
   if (!row) return null;
-  if (list === "sessions") return row.session_id || null;
+  if (list === "sessions") return sessionIdOf(row);
   // A Trace row on a project whose Topics counts sessions shows its
   // session's topic.
-  if (unit === "sessions") return row.session_id || null;
+  if (unit === "sessions") return sessionIdOf(row);
   return row.trace_id || null;
+}
+
+// A row's session: Sessions rows say `session_id`, while Trace's rows
+// (list_traces_of_session) carry the span attribute's dotted `session.id`.
+function sessionIdOf(row) {
+  return row.session_id || row["session.id"] || null;
 }
 
 const visibilityKey = (list) => `observe-topic-column:${list}`;

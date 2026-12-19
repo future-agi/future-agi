@@ -55,6 +55,9 @@ CONCENTRATION_GAP = -0.08
 CONCENTRATION_TOPICS = 2
 GENERIC_DROPS = 2
 GENERIC_PEAKS = 2
+# How a drop's "picked by" line ends on a card whose fix Simulate can test;
+# a card that only opens its topic leaves it out.
+FIX_TESTED = ", where a fix can be tested"
 
 KIND_CHIP = {
     "regression": "got_worse",
@@ -951,7 +954,7 @@ def _cards_body(
             tooltip=(
                 f"{m_label} {fmt(change['previous'], m_unit)} to {fmt(change['value'], m_unit)} "
                 f"{this_period}. Biggest {move} {this_period}: picked by the {move} in "
-                f"{m_label.lower()} times {words['many']}, where a fix can be tested."
+                f"{m_label.lower()} times {words['many']}{FIX_TESTED}."
             ),
             value={
                 "now": change["value"],
@@ -1343,7 +1346,9 @@ def _cards_body(
         row = card.pop("_row")
         bad = card.pop("_bad")
         fr = card.pop("_frame")
-        # The catch-all Other is not a kind of request anyone can fix.
+        # The catch-all Other is not a kind of request anyone can fix, and a
+        # topic that clearly got better is not the one to fix first, even
+        # below its goal (voice's Billing question, up 21 points).
         eligible = (
             lens != "feel"
             and card["kind"] not in NOT_HERO
@@ -1351,6 +1356,7 @@ def _cards_body(
             and not analytics._is_other(row)
             and share(card["topic_id"], "no_tool") < analytics.NO_TOOL_SHARE
             and bad
+            and not _improved(row, hib, fr)
         )
         if eligible and hero_id is None:
             hero_id = card_id
@@ -1364,10 +1370,31 @@ def _cards_body(
                 if eligible
                 else {"id": "open_topic", "label": "Open topic"}
             )
+        # Only a card whose fix can be simulated says one can be tested.
+        if card["action"]["id"] != "simulate_fix" and card.get("tooltip"):
+            card["tooltip"] = card["tooltip"].replace(FIX_TESTED, "")
         if card["kind"] == "regression":
             card["why"] = refs.get(card["topic_id"])
         out.append({"id": card_id, **card})
     return {"hero_id": hero_id, "cards": out}
+
+
+def _improved(row: dict, hib: bool, fr: dict | None = None) -> bool:
+    """Whether the topic clearly moved the right way this period. On a frame
+    that counts (Where AI falls short) the count is the story: its units a
+    day fell to two thirds or fewer. Otherwise its measure changed
+    significantly, and not for the worse."""
+    if fr and fr.get("count"):
+        per, prev_per = fr.get("per"), fr.get("prev_per")
+        return bool(prev_per) and per is not None and per * COUNT_RATIO <= prev_per
+    measure = row.get("measure") or {}
+    delta = measure.get("delta")
+    return (
+        bool(measure.get("significant"))
+        and delta is not None
+        and abs(delta) > 1e-12
+        and not analytics.is_worse(delta, hib)
+    )
 
 
 def _hero_frame(card: dict, row: dict, fr: dict, m_unit: str, series_of) -> None:
@@ -1434,6 +1461,12 @@ def _concentration_cards(
         value = (
             group.split(" = ", 1)[1] if " = " in group else group or item.get("label")
         )
+        # The card draws the group against the rest of its topic ("47% vs
+        # 80% for the rest"), as a peak draws its ask against all; without
+        # the group's own values it keeps the topic's.
+        group_value = item.get("group_value")
+        rest_value = item.get("rest_value")
+        compared = group_value is not None and rest_value is not None
         candidates["concentration"].append(
             {
                 "kind": "concentration",
@@ -1442,9 +1475,9 @@ def _concentration_cards(
                 "title": f"{by_id[tid]['name']}: worst on {value}",
                 "tooltip": why or item.get("gap_label") or "",
                 "value": {
-                    "now": by_id[tid]["measure"]["value"],
-                    "before": None,
-                    "unit": measures.PCT,
+                    "now": group_value if compared else by_id[tid]["measure"]["value"],
+                    "before": rest_value if compared else None,
+                    "unit": measures.unit_of(measure_id) if compared else measures.PCT,
                     "delta": item.get("gap"),
                 },
                 "volume": False,

@@ -1902,7 +1902,13 @@ def _score(key, kind, value_type, units, measure: _Measure, value_of) -> dict | 
             weighted += cell["sessions"] * cell["gap"] ** 2
             total += cell["sessions"]
             if cell["worse"] and (best is None or cell["gap"] < best[0] - EPS):
-                best = (cell["gap"], row["topic_id"], by_v[cell["v"]])
+                best = (
+                    cell["gap"],
+                    row["topic_id"],
+                    by_v[cell["v"]],
+                    cell["value"],
+                    cell.get("rest"),
+                )
     if best is None:
         return None
     return {
@@ -1945,7 +1951,7 @@ def _suggestions(scored: list[dict], measure: _Measure, names: dict) -> list[dic
     arrow = "↓" if measure.hib else "↑"
     items = []
     for index, entry in enumerate(scored[:SUGGEST_LIMIT]):
-        gap, topic_id, value = entry["best"]
+        gap, topic_id, value, group_value, rest_value = entry["best"]
         key = entry["key"]
         # The reason names the key as the label does ("Plan tier").
         name = property_label(key)
@@ -1963,6 +1969,10 @@ def _suggestions(scored: list[dict], measure: _Measure, names: dict) -> list[dic
                 "why": f"{_group_text(name, value)} is {points}{unit_word}{direction} on {topic_name}",
                 "top": index == 0,
                 "distinct": entry.get("distinct"),
+                # The worst group's own value and the rest of its topic's,
+                # for a card that draws the one against the other.
+                "group_value": _r4(group_value),
+                "rest_value": _r4(rest_value),
             }
         )
     return items

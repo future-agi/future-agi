@@ -758,6 +758,10 @@ def test_suggestions_rank_by_how_much_they_explain(observe_project, monkeypatch)
     assert [item["label"] for item in items] == ["Plan tier", "Region"]
     # How many values each holds ("Plan tier · 2 values" in New grouping).
     assert [item["distinct"] for item in items] == [2, 2]
+    # The worst group's own value and the rest of its topic's, for a card
+    # that draws the one against the other (business 50% vs free 90%).
+    assert items[0]["group_value"] == pytest.approx(0.5)
+    assert items[0]["rest_value"] == pytest.approx(0.9)
 
 
 def test_property_labels_are_sentence_case():

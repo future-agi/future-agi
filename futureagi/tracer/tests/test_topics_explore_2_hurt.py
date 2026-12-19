@@ -219,6 +219,31 @@ def _fact(project, at, attrs):
 
 
 @pytest.mark.django_db
+def test_the_topics_checked_are_the_lists_top_level_ones(observe_project):
+    from tracer.models.topics import Topic
+
+    def make(name, **fields):
+        return Topic.objects.create(
+            project=observe_project, lens="want", name=name, status="active", **fields
+        )
+
+    refunds = make("Refund status")
+    late = make("Late refund", parent=refunds)
+    nurse = make("Speak to a nurse", expected_handoff=True)
+    make("Symptoms after a visit", parent=nurse)
+
+    # A sub-topic counts under its topic, and a hand-off topic's sub-topics
+    # never rank on their own.
+    assert hurt.load_topics(observe_project, "want", None) == {
+        str(refunds.id): "Refund status"
+    }
+    # A topic page's own read keeps the topic it asks for.
+    assert hurt.load_topics(observe_project, "want", str(late.id)) == {
+        str(late.id): "Late refund"
+    }
+
+
+@pytest.mark.django_db
 def test_a_value_that_reads_empty_without_evidence_is_not_set(observe_project):
     at = datetime(2026, 12, 3, tzinfo=UTC)
     # Cut short, so nothing of it can be shown free of evidence.

@@ -170,6 +170,12 @@ describe("Worth your attention on live Topics", () => {
     expect(screen.getByText("Goal")).toBeInTheDocument();
     expect(screen.queryByText(/Suggested goal ·/)).toBeNull();
     expect(screen.getByText("Prompt v2.4")).toBeInTheDocument();
+    // The line turns red at the release's own day (Nov 25), where its
+    // marker stands, not on the day before it.
+    expect(screen.getByTestId("hero-line-now")).toHaveAttribute(
+      "data-from",
+      "2026-11-25",
+    );
     // The title already says it dropped.
     expect(screen.queryByText("Got worse")).toBeNull();
     expect(screen.getByRole("button", { name: "Simulate fix" })).toBeEnabled();
@@ -502,6 +508,86 @@ describe("Worth your attention on live Topics", () => {
     expect(within(card).getByText("vs 4% across all")).toBeVisible();
   });
 
+  // A concentration card showed only the topic's own rate and its week's
+  // change (a green rise on a card flagged Concentrated).
+  it("shows a concentration's group against the rest of its topic", () => {
+    const refill = {
+      ...address,
+      id: "refill",
+      name: "Prescription refill",
+      kind: "concentration",
+      chip: "concentrated",
+      action: { id: "open_topic", label: "Open topic" },
+      tooltip:
+        "Version = Concierge 3.1 is 33 points lower on Prescription refill",
+      cardTitle: "Prescription refill: worst on Concierge 3.1",
+      cardValue: { now: 0.47, before: 0.8, unit: "pct", delta: -0.33 },
+    };
+    renderCards({ ranked: [refund, refill] });
+    const card = screen.getByRole("button", {
+      name: "Open topic: Prescription refill",
+    });
+    expect(
+      within(card).getByText("Prescription refill: worst on Concierge 3.1"),
+    ).toBeVisible();
+    expect(within(card).getByTestId("card-number")).toHaveTextContent("47%");
+    expect(within(card).getByText("vs 80% for the rest")).toBeVisible();
+    expect(within(card).getByText("Concierge 3.1")).toBeVisible();
+    expect(within(card).getByText("Rest")).toBeVisible();
+  });
+
+  // How users feel's generated drops (74% to 71%) showed only "71%
+  // resolution rate" with an outcome bar: nothing said they dropped.
+  it("shows a generated drop's fall: its title, the value now and what it was, and its line", async () => {
+    const neutral = {
+      ...refund,
+      id: "neutral",
+      name: "Neutral",
+      lens: "feel",
+      hero: false,
+      chips: [],
+      action: { id: "open_topic", label: "Open topic" },
+      tooltip:
+        "Resolution rate 74% to 71% this week. Biggest drop this week: picked by the drop in resolution rate times sessions.",
+      measure: { value: 0.71, previous: 0.74, delta: -0.03 },
+      cardValue: { now: 0.71, before: 0.74, unit: "pct", delta: -0.03 },
+      daily: days([
+        0.75, 0.74, 0.74, 0.73, 0.74, 0.74, 0.74, 0.72, 0.71, 0.71, 0.7, 0.71,
+        0.71, 0.71,
+      ]),
+      goal: null,
+      marker: null,
+    };
+    renderCards({ ranked: [neutral, cancel, address] });
+    const card = screen.getByRole("button", { name: "Open topic: Neutral" });
+    const title = within(card).getByText("Neutral down 3 points");
+    expect(within(card).getByTestId("card-number")).toHaveTextContent("71%");
+    expect(within(card).getByText("now")).toBeVisible();
+    expect(within(card).getByTestId("card-drop-was")).toHaveTextContent("74%");
+    expect(within(card).getByTestId("card-drop-line")).toHaveAttribute(
+      "aria-label",
+      "Resolution rate a day: from 74% to 71% now",
+    );
+    // The drop is the title: no "Got worse" chip and no outcome bar.
+    expect(within(card).queryByText("Got worse")).toBeNull();
+    const tips = () =>
+      screen.queryAllByRole("tooltip").map((tip) => tip.textContent);
+    fireEvent.mouseOver(within(card).getByTestId("card-number"));
+    await waitFor(() =>
+      expect(tips()).toContain("Resolution rate · Was 74% (previous 7 days)"),
+    );
+    fireEvent.mouseOver(title);
+    await waitFor(() =>
+      expect(
+        tips().some((tip) =>
+          tip.startsWith(
+            "Neutral down 3 points: Resolution rate 74% to 71% this week.",
+          ),
+        ),
+      ).toBe(true),
+    );
+  });
+
   it("shows no section when the server has no story", () => {
     renderCards({ ranked: [] });
     expect(
@@ -757,33 +843,15 @@ describe("a side card's action and the row it marks", () => {
     ).toBeNull();
   });
 
-  it("offers the fix plan, not Simulate fix, where no environment can replay the cases", async () => {
+  // Simulate fix stays the action until Simulate has tried the fix: the
+  // topic's simulate step says when no environment can replay the cases
+  // yet (the cards offered Fix plan in its place before).
+  it("keeps Simulate fix on a live lead until a run tried the fix", () => {
     const onFixPlan = vi.fn();
-    renderCards({
-      ranked: [cancel, refund, address],
-      onFixPlan,
-      simulateReady: false,
-    });
-    expect(
-      screen.queryByRole("button", { name: "Simulate fix: Refund status" }),
-    ).toBeNull();
-    const plan = screen.getByRole("button", {
-      name: "Fix plan: Refund status",
-    });
-    fireEvent.mouseOver(plan);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "No environment can replay its sessions yet",
-    );
-    fireEvent.click(plan);
-    expect(onFixPlan).toHaveBeenCalledWith(refund);
-  });
-
-  it("puts the fix plan on a live lead where nothing can be simulated", () => {
-    const onFixPlan = vi.fn();
-    renderCards({ onFixPlan, simulateReady: false });
-    expect(screen.queryByRole("button", { name: "Simulate fix" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Fix plan" }));
-    expect(onFixPlan).toHaveBeenCalledWith(refund);
+    const { onFix } = renderCards({ onFixPlan });
+    fireEvent.click(screen.getByRole("button", { name: "Simulate fix" }));
+    expect(onFix).toHaveBeenCalledWith(refund);
+    expect(screen.queryByRole("button", { name: "Fix plan" })).toBeNull();
   });
 
   it("offers no fix on a side card when the page cannot write", () => {
@@ -896,6 +964,20 @@ describe("a card whose fix Simulate has tried", () => {
         name: "Simulate fix: Promo code not working",
       }),
     ).toBeEnabled();
+  });
+
+  // "fix 88%" beside "1,257 sessions a day · goal < 650" read as a count.
+  it("words a counting lead's result as the rate it is", () => {
+    const counting = {
+      ...refund,
+      countValue: { unit: "count", now: 1257, before: 657 },
+      countGoal: 650,
+      simulation: { ...tried, topic_id: "refund" },
+    };
+    renderCards({ topics: [counting, cancel], ranked: [counting, cancel] });
+    expect(screen.getByTestId("hero-simulation")).toHaveTextContent(
+      "88% of its cases pass with the fix",
+    );
   });
 
   it("says the lead's result beside its goal and leads to its fix plan", () => {

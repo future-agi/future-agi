@@ -4,6 +4,7 @@ import { Box, Chip, Stack, Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { metric, shortDay } from "../exploreModel";
+import { isUnsorted } from "./topicChips";
 
 // Under the topic's name: three plain facts (live, how many sessions and
 // their share of traffic, since when), then at most two state chips. The
@@ -13,6 +14,7 @@ import { metric, shortDay } from "../exploreModel";
 // metric strip shows that). At most one of these shows, the first that
 // applies. A topic still sorting also says where it came from; then
 // whether an alert watches it.
+// eslint-disable-next-line react-refresh/only-export-components
 export const FLAGS = [
   [
     "silent_failure",
@@ -26,30 +28,42 @@ export const FLAGS = [
     "Users ask for it, but the agent has no tool that can do it",
   ],
 ];
+// eslint-disable-next-line react-refresh/only-export-components
 export const ORIGINS = {
   from_reports: "From Reports",
   from_review: "From review",
   from_ask: "From Ask",
 };
+// eslint-disable-next-line react-refresh/only-export-components
 export const MAX_CHIPS = 2;
 
 /** Whether the topic's past sessions are still being sorted into it. */
+// eslint-disable-next-line react-refresh/only-export-components
 export const isSorting = (topic) =>
   Boolean(topic?.sorting) || (topic?.chips ?? []).includes("sorting");
 
 /** Whether an alert watches the topic now: a muted or disabled one does not. */
+// eslint-disable-next-line react-refresh/only-export-components
 export const alertOn = (alert) =>
   Boolean(alert) && (alert.status ?? "on") === "on";
 
 // `silentTip` words the No errors chip from what users did ("No errors in
 // Error Feed, but 38% of users asked again"); without one it keeps the
 // general words.
+// eslint-disable-next-line react-refresh/only-export-components
 export function headerChips(topic, alert, { silentTip = null } = {}) {
   const chips = topic?.chips ?? [];
   const has = (id) =>
     chips.includes(id) ||
     (id === "silent_failure" && topic?.silent_failure === true);
   const found = [];
+  // A topic nothing could be sorted into says so first.
+  if (isUnsorted(topic))
+    found.push({
+      id: "unsorted",
+      label: "Couldn't sort",
+      tip: "Topics couldn't match this topic to your sessions here, so it holds none: its words alone can't be compared with them. Add it again from example sessions, or remove it.",
+    });
   const flag = FLAGS.find(([id]) => has(id));
   if (flag) {
     const [id, label, tip] = flag;
@@ -98,7 +112,13 @@ export default function TopicFacts({
   onAlert,
 }) {
   const facts = [];
-  if (configStatus === "live" && !isSorting(topic) && !topic.hidden)
+  // A topic nothing could be sorted into never fills, so it is not live.
+  if (
+    configStatus === "live" &&
+    !isSorting(topic) &&
+    !isUnsorted(topic) &&
+    !topic.hidden
+  )
     facts.push({
       id: "live",
       label: "Live",

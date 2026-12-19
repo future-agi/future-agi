@@ -1,0 +1,149 @@
+// How users feel, by request (overview.js:2085-2128): on the feel grouping
+// the picture's rows are the requests (What users want), each bar split by
+// how the user felt at the end, under one bar of every session by feeling.
+// The Measure is a feeling's share; the server reads it per request
+// (frustrated_share and its kin), with the average across every session as
+// the read's total.
+
+// The four feelings, in the bar's order.
+export const FEELINGS = [
+  { id: "satisfied", label: "Satisfied" },
+  { id: "neutral", label: "Neutral" },
+  { id: "confused", label: "Confused" },
+  { id: "frustrated", label: "Frustrated" },
+];
+
+// The feel picture's measures, in the design's order (overview.js:2087).
+export const FEEL_SHARES = [
+  {
+    id: "frustrated_share",
+    feeling: "frustrated",
+    label: "Frustrated share",
+    detail: "Share of these sessions where the user ended frustrated",
+  },
+  {
+    id: "satisfied_share",
+    feeling: "satisfied",
+    label: "Satisfied share",
+    detail: "Share where the user ended satisfied",
+  },
+  {
+    id: "confused_share",
+    feeling: "confused",
+    label: "Confused share",
+    detail: "Share where the user ended confused",
+  },
+];
+
+// A request is called out 5 points or more past the average, the wrong way.
+export const CALL_OUT_POINTS = 5;
+
+/**
+ * The feel picture's Measure menu: the three shares, each with what it
+ * reads in the project's words where the measures catalog has them.
+ */
+export function feelShareOptions(catalog) {
+  const items = new Map(
+    (catalog?.groups ?? [])
+      .flatMap((group) => group.items ?? [])
+      .map((item) => [item.id, item]),
+  );
+  return FEEL_SHARES.map((share) => ({
+    id: share.id,
+    label: items.get(share.id)?.label || share.label,
+    detail: items.get(share.id)?.hint || share.detail,
+  }));
+}
+
+/** The share the address asks for, else Frustrated share. */
+export function feelShareOf(id) {
+  return FEEL_SHARES.find((share) => share.id === id) ?? FEEL_SHARES[0];
+}
+
+/**
+ * The top bar: every session in scope by feeling (the feel grouping's
+ * totals), each with its share, and the feel topic it opens.
+ */
+export function feelingTotals(feelings, feelTopics = []) {
+  const byName = new Map(
+    (feelTopics ?? []).map((topic) => [
+      String(topic.name ?? "").toLowerCase(),
+      topic,
+    ]),
+  );
+  const parts = FEELINGS.map(({ id, label }) => ({
+    id,
+    label,
+    count: Number(feelings?.[id]) || 0,
+    topic: byName.get(id) ?? null,
+  }));
+  const total = parts.reduce((sum, part) => sum + part.count, 0);
+  return {
+    total,
+    parts: parts.map((part) => ({
+      ...part,
+      share: total ? part.count / total : 0,
+    })),
+  };
+}
+
+// The catch-all Other goes last.
+const otherLast = (topic) => (topic.id === "other" || topic.is_other ? 1 : 0);
+
+/**
+ * The rows: each request with its feelings, its share of the chosen
+ * feeling and whether it sits 5 points or more past the average the wrong
+ * way (above it, or below it for Satisfied). Other goes last; the server's
+ * order is kept otherwise.
+ */
+export function feelRows(topics, share, average) {
+  const better = share.feeling === "satisfied";
+  const rows = (topics ?? [])
+    .filter((topic) => topic.sessions > 0)
+    .map((topic) => {
+      const counts = FEELINGS.map(
+        ({ id }) => Number(topic.feelings?.[id]) || 0,
+      );
+      const read = counts.reduce((sum, n) => sum + n, 0);
+      const own = Number(topic.feelings?.[share.feeling]) || 0;
+      const value = Number.isFinite(topic.measure?.value)
+        ? topic.measure.value
+        : read
+          ? own / read
+          : null;
+      const gap =
+        Number.isFinite(value) && Number.isFinite(average)
+          ? Math.round(100 * (better ? average - value : value - average))
+          : null;
+      return {
+        topic,
+        read,
+        parts: FEELINGS.map(({ id, label }, i) => ({
+          id,
+          label,
+          count: counts[i],
+          share: read ? counts[i] / read : 0,
+        })),
+        value,
+        callOut: gap !== null && gap >= CALL_OUT_POINTS ? gap : null,
+      };
+    });
+  return rows
+    .map((row, i) => ({ row, i }))
+    .sort(
+      (a, b) => otherLast(a.row.topic) - otherLast(b.row.topic) || a.i - b.i,
+    )
+    .map(({ row }) => row);
+}
+
+/**
+ * Where the dashed average sits on a request's bar: Frustrated at the end
+ * of the bar, so 100% less the average; Satisfied at its start; none for
+ * Confused, which sits inside the bar.
+ */
+export function averageAt(share, average) {
+  if (!Number.isFinite(average)) return null;
+  if (share.feeling === "frustrated") return 1 - average;
+  if (share.feeling === "satisfied") return average;
+  return null;
+}

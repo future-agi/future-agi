@@ -8,7 +8,9 @@ import {
   Button,
   ButtonBase,
   Checkbox,
+  IconButton,
   Link,
+  ListItemIcon,
   ListItemText,
   Menu,
   MenuItem,
@@ -29,6 +31,11 @@ import { useErrorFeedStore } from "src/pages/dashboard/error-feed/store";
 import { seriesColor } from "src/theme/data-colors";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { askLink } from "src/sections/projects/observeHandoff";
+import { actionErrorMessage } from "src/sections/projects/requestErrors";
+import {
+  WEEKLY_REVIEW,
+  addTopicsWidget,
+} from "src/sections/insights-hub/dashboardWidgetApi";
 import {
   formatCount,
   formatPercent,
@@ -49,7 +56,6 @@ import {
   waterfall,
 } from "../exploreModel";
 import { topicsKeys } from "../api/topicsKeys";
-import { useSimulateReady } from "../topic/loop/useLoopSteps";
 import { useLiveRead } from "./liveApi";
 import {
   chartMarks,
@@ -63,6 +69,7 @@ import {
   CHIP_TIPS,
   DIAGNOSTICS,
   compactCount,
+  errorFeedRange,
   featureRequest,
 } from "./liveModel";
 
@@ -185,6 +192,13 @@ const fadeOthers = {
   "&:hover > *:not(:hover), &:focus-within > *:not(:focus-within)": {
     opacity: 0.45,
   },
+};
+// A topic where handing over is expected: faded, as the design fades it in
+// every Explore view, and lifted to full strength under the pointer or in
+// focus, as any hovered row is.
+const handoffFaded = {
+  opacity: 0.45,
+  "&:hover, &:focus-within": { opacity: 1 },
 };
 
 /**
@@ -400,7 +414,6 @@ function WaterfallColumn({
           height: CHART_HEIGHT,
           borderBottom: "1px solid",
           borderColor: "divider",
-          opacity: expected ? 0.5 : 1,
         }}
       >
         <Box
@@ -494,7 +507,8 @@ function WaterfallColumn({
       )}
     </>
   );
-  // The steps share the card's whole width, as the design's bridge does.
+  // The steps share the card's whole width, as the design's bridge does. A
+  // step handed to a person by design is faded, and lifts when hovered.
   const sx = {
     flex: "1 1 0",
     minWidth: 72,
@@ -504,6 +518,7 @@ function WaterfallColumn({
     justifyContent: "flex-start",
     p: 0.5,
     borderRadius: "6px",
+    ...(expected && handoffFaded),
   };
   const label = `${column.name}: ${text}${tone ? `, ${tone}` : ""}`;
   if (!onClick)
@@ -1685,27 +1700,9 @@ function FixAction({ item, open, ask }) {
     return ask && item.topic_id ? (
       <AskTopicButton item={item} ask={ask} className="row-action" />
     ) : null;
-  // Where no environment can replay the cases yet, the topic's fix plan
-  // stands in for Simulate fix.
-  if (id === "simulate_fix" && item.simulate_waits)
-    return (
-      <Tooltip
-        title="No environment can replay these sessions yet: opens the topic's fix plan"
-        arrow
-        describeChild
-      >
-        <Button
-          size="small"
-          color="inherit"
-          className="row-action"
-          onClick={() => open(item, "fix")}
-          aria-label={`Fix plan: ${item.name}`}
-          sx={sx}
-        >
-          Fix plan
-        </Button>
-      </Tooltip>
-    );
+  // Simulate fix opens the topic's simulate step, as the design's does;
+  // where no environment can replay the cases yet, that step says so and
+  // shows what to set up.
   if (id === "simulate_fix")
     return (
       <Tooltip title="Replays 200 sessions in Simulate" arrow describeChild>
@@ -2191,7 +2188,7 @@ function SpendView({ data, items, open }) {
                   ...rowStyle(SPEND_COLUMNS),
                   // Handing over is expected here: faded, as the design
                   // fades it in every Explore view.
-                  ...(item.handoff_expected && { opacity: 0.45 }),
+                  ...(item.handoff_expected && handoffFaded),
                 }}
               >
                 <Stack
@@ -2292,6 +2289,7 @@ function SilentView({
   sessionsOf,
   projectId,
   units,
+  periodDays,
 }) {
   const navigate = useNavigate();
   const extra = data.extra ?? {};
@@ -2432,11 +2430,13 @@ function SilentView({
               >
                 <ButtonBase
                   onClick={() => {
-                    // Error Feed opens on this project, not every project.
-                    if (projectId)
-                      useErrorFeedStore
-                        .getState()
-                        .setSelectedProject(projectId);
+                    // Error Feed opens on this project, not every project,
+                    // over the page's period (its nearest range that holds
+                    // it), not its own last 30 days.
+                    const feed = useErrorFeedStore.getState();
+                    if (projectId) feed.setSelectedProject(projectId);
+                    if (Number.isFinite(periodDays))
+                      feed.setTimeRange?.(errorFeedRange(periodDays));
                     navigate(paths.dashboard.errorFeed.root);
                   }}
                   aria-label={`${item.name}: ${formatPercent(item.error_rate)} with an error. Open Error Feed`}
@@ -2515,9 +2515,10 @@ function SilentView({
                       height: 10,
                       width: at(item.signal_rate, 90),
                       borderRadius: "0 2px 2px 0",
-                      // Expected here: hatched and faded, never a problem.
+                      // Expected here: hatched (its row is faded), never a
+                      // problem.
                       ...(item.expected
-                        ? { backgroundImage: hatch, opacity: 0.45 }
+                        ? { backgroundImage: hatch }
                         : { bgcolor: "status.info.solid" }),
                     }}
                   />
@@ -2543,7 +2544,15 @@ function SilentView({
           );
           return (
             <React.Fragment key={item.topic_id}>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              <Box
+                data-expected={item.expected ? "true" : undefined}
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 1,
+                  ...(item.expected && handoffFaded),
+                }}
+              >
                 {row}
                 {ask && (
                   <Box sx={actionColumn}>
@@ -2577,6 +2586,8 @@ SilentView.propTypes = {
   sessionsOf: PropTypes.func,
   projectId: PropTypes.string,
   units: PropTypes.object,
+  // The page's period in days: Error Feed opens over it.
+  periodDays: PropTypes.number,
 };
 
 // ---- Did your evals notice where users lost out? ------------------------
@@ -3331,6 +3342,90 @@ const VIEWS = {
   evals: EvalsView,
 };
 
+// The card's ⋯ (explore.js:431-435): Add to dashboard puts the view on
+// Dashboards › Weekly AI review, drawn there with the same Topics read, as
+// the map card's and a topic's Explore fold's buttons do. Picking a tile
+// already opens a view full width, so the ⋯ has no Open full width.
+function ExploreMore({ view, scope, measureId, title }) {
+  const navigate = useNavigate();
+  const [anchor, setAnchor] = useState(null);
+  const [pending, setPending] = useState(false);
+  const add = async () => {
+    setAnchor(null);
+    if (pending) return;
+    setPending(true);
+    try {
+      const added = await addTopicsWidget({
+        view: `explore:${view}`,
+        projectId: scope.project_id,
+        params: { lens: scope.lens, measure: measureId },
+      });
+      const where = `Dashboards › ${added?.dashboard_name || WEEKLY_REVIEW}`;
+      enqueueSnackbar(
+        title ? `Added to ${where}: “${title}”` : `Added to ${where}`,
+        {
+          variant: "success",
+          action: added?.url
+            ? () => (
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => navigate(added.url)}
+                >
+                  Open Dashboards
+                </Button>
+              )
+            : undefined,
+        },
+      );
+    } catch (error) {
+      enqueueSnackbar(
+        actionErrorMessage(error, {
+          fallback: "Couldn't add this view to a dashboard.",
+        }),
+        { variant: "error" },
+      );
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <>
+      <Tooltip title="More actions" arrow>
+        <IconButton
+          size="small"
+          aria-label="More actions"
+          aria-haspopup="menu"
+          aria-expanded={Boolean(anchor)}
+          onClick={(event) => setAnchor(event.currentTarget)}
+        >
+          <Iconify icon="solar:menu-dots-bold" width={16} />
+        </IconButton>
+      </Tooltip>
+      <Menu
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+      >
+        <MenuItem onClick={add} disabled={pending}>
+          <ListItemIcon>
+            <Iconify icon="solar:add-square-linear" width={16} />
+          </ListItemIcon>
+          <ListItemText>Add to dashboard</ListItemText>
+        </MenuItem>
+      </Menu>
+    </>
+  );
+}
+ExploreMore.propTypes = {
+  view: PropTypes.string.isRequired,
+  scope: PropTypes.object.isRequired,
+  measureId: PropTypes.string,
+  title: PropTypes.string,
+};
+
 export default function LiveInsights({
   scope,
   view,
@@ -3367,11 +3462,6 @@ export default function LiveInsights({
   );
   const data = query.data;
   const extra = data?.extra ?? {};
-  // Fix first's Simulate fix waits for an environment that can replay the
-  // cases; until then a row offers the topic's fix plan.
-  const simulateReady = useSimulateReady(scope.project_id, {
-    enabled: view === "fixfirst",
-  });
   // A Fix first row's feature request names its period as the cards do
   // ("this week" over 7 days).
   const periodDays = Math.round(
@@ -3379,17 +3469,7 @@ export default function LiveInsights({
   );
   const rows = (data?.items ?? [])
     .filter((item) => item.topic_id || item.kind === "others")
-    .map((item) =>
-      view !== "fixfirst"
-        ? item
-        : {
-            ...item,
-            periodDays,
-            ...(!simulateReady && item.action?.id === "simulate_fix"
-              ? { simulate_waits: true }
-              : {}),
-          },
-    );
+    .map((item) => (view !== "fixfirst" ? item : { ...item, periodDays }));
   const lens = scope.lens === "short" ? "short" : "want";
   const open = (item, action) => onOpen({ ...item, lens }, action);
   // A topic row's "Ask these sessions" (Fix first, Silent failures).
@@ -3517,6 +3597,15 @@ export default function LiveInsights({
             caption="For this card only; the toolbar keeps its measure."
           />
         )}
+        {/* A topic page's fold has its own Add to dashboard. */}
+        {onView && (
+          <ExploreMore
+            view={view}
+            scope={scope}
+            measureId={scope.measure}
+            title={title}
+          />
+        )}
       </Stack>
       {query.isError ? (
         <Alert severity="warning" action={retry}>
@@ -3573,6 +3662,7 @@ export default function LiveInsights({
               sessionsOf={sessionsOf}
               projectId={scope.project_id}
               units={units}
+              periodDays={periodDays}
               onSort={
                 onView
                   ? () => onView("bars", { sort: "unresolved" })

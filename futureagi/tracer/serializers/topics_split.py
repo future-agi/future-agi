@@ -179,6 +179,10 @@ class TopicSplitSuggestionSerializer(serializers.Serializer):
     top = serializers.BooleanField()
     # How many values the property holds among the scope's newest units.
     distinct = serializers.IntegerField(required=False, allow_null=True)
+    # The worst group's own value on the measure, and the rest of its
+    # topic's (the gap is the one against the other).
+    group_value = serializers.FloatField(required=False, allow_null=True)
+    rest_value = serializers.FloatField(required=False, allow_null=True)
 
 
 class TopicGroupingPickSerializer(serializers.Serializer):

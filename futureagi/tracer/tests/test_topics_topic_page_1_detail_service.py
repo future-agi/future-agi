@@ -1379,6 +1379,51 @@ def test_a_finished_sort_reads_as_settled(observe_project, config):
 
     assert topic["sorting"] is None
     assert "sorting" not in topic["chips"]
+    assert "unsorted" not in topic["chips"]
+
+
+def test_an_added_topic_nothing_could_seed_says_it_could_not_sort(
+    observe_project, config
+):
+    # Added by hand, its sort finished with nothing to seed it from: it
+    # holds no session, and the page offers to remove it.
+    added = make_topic(
+        observe_project,
+        "Price match request",
+        status=TopicStatus.CANDIDATE,
+        origin="user",
+        sort_progress={
+            "done": 0,
+            "total": 0,
+            "started_at": timezone.now().isoformat(),
+            "finished_at": timezone.now().isoformat(),
+            "error": "no_seed",
+        },
+    )
+
+    topic = read(observe_project, added)["topic"]
+
+    assert topic["sessions"] == 0
+    assert topic["sorting"] is None
+    assert topic["chips"][0] == "unsorted"
+    assert topic["chips"].count("unsorted") == 1
+
+
+def test_a_found_topic_never_reads_as_unsorted(observe_project, config):
+    found = make_topic(
+        observe_project,
+        "Refund status",
+        origin="discovered",
+        sort_progress={
+            "started_at": timezone.now().isoformat(),
+            "finished_at": timezone.now().isoformat(),
+            "error": "no_seed",
+        },
+    )
+
+    topic = read(observe_project, found)["topic"]
+
+    assert "unsorted" not in topic["chips"]
 
 
 def test_the_page_opens_without_the_optional_modules(

@@ -47,10 +47,6 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => true,
 }));
-// An environment can replay a topic's cases: the cards offer Simulate fix.
-vi.mock("../../topic/loop/useLoopSteps", () => ({
-  useSimulateReady: () => true,
-}));
 vi.mock("src/sections/projects/Insights/insightsApi", () => ({
   useInsightsConfigs: () => ({ data: [], isSuccess: true }),
 }));
@@ -613,6 +609,14 @@ describe("the status line", () => {
     expect(status()).toHaveTextContent(/^184k sessions$/);
   });
 
+  // Counts under 10,000 were exact ("6,233 runs"); the design compacts
+  // from 1,000 up.
+  it("compacts a count from a thousand up, as the design does", async () => {
+    setup({ config: { coverage: { sessions_sorted: 6233 } } });
+    await table();
+    expect(status()).toHaveTextContent(/^6\.2k sessions$/);
+  });
+
   it("says Sorting while a grouping is sorted again, never every one counted", async () => {
     setup({
       config: {
@@ -1075,6 +1079,54 @@ describe("the toolbar's menus", () => {
     ).toBeVisible();
   });
 
+  // The design's full-width views hide the controls they ignore: Measure
+  // on Trends, Spend, Fix first, Silent and Evals, Compare everywhere but
+  // What moved, Split by everywhere but Who is hit hardest.
+  it.each([
+    ["trends", "New, growing or fading"],
+    ["spend", "Where the money goes"],
+    ["fixfirst", "What to fix first"],
+    ["silent", "Struggles with no error"],
+    ["evals", "Evals vs users"],
+  ])("hides Measure, Split by and Compare on %s", async (id, title) => {
+    setup({ entry: `/?view=${id}` });
+    expect(
+      await screen.findByRole("button", { name: `View: ${title}` }),
+    ).toBeVisible();
+    await waitFor(() => expect(readsOf("measures")).toBeGreaterThan(0));
+    await settle();
+    expect(screen.queryByRole("button", { name: /^Measure: / })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Compare: / })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Split by/ })).toBeNull();
+  });
+
+  it("keeps Measure but not Compare on Who is hit hardest", async () => {
+    setup({ entry: "/?view=hurt" });
+    expect(
+      await screen.findByRole(
+        "button",
+        { name: /^Measure: / },
+        { timeout: 8000 },
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Compare: / })).toBeNull();
+  });
+
+  it("keeps Measure and Compare but not Split by on What moved", async () => {
+    setup({ entry: "/?view=moved" });
+    expect(
+      await screen.findByRole(
+        "button",
+        { name: /^Measure: / },
+        { timeout: 8000 },
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Compare: Previous 7 days" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Split by/ })).toBeNull();
+  });
+
   it("leaves Split by off the map's toolbar", async () => {
     setup({
       entry: "/?view=map",
@@ -1089,6 +1141,188 @@ describe("the toolbar's menus", () => {
       await screen.findByRole("button", { name: "View: Map" }),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Split by/ })).toBeNull();
+  });
+});
+
+// How users feel was drawn as an ordinary grouping (four feelings, by
+// resolution rate); the design draws the requests split by feeling.
+describe("How users feel, by request", () => {
+  const feelTopic = (id, name, sessions) => ({
+    ...REFUNDS,
+    id,
+    lens: "feel",
+    name,
+    sessions,
+  });
+  const wantTopic = (id, name, value, feelings) => ({
+    ...REFUNDS,
+    id,
+    lens: "want",
+    name,
+    sessions: 500,
+    feelings,
+    measure: { value, previous: null, delta: null, significant: false },
+  });
+  const FEELINGS = {
+    satisfied: 600,
+    neutral: 250,
+    confused: 50,
+    frustrated: 100,
+  };
+  const answerFeel = () =>
+    state.get.mockImplementation((url, config) => {
+      reads.push(url);
+      const kind = url.split("/").filter(Boolean).pop();
+      if (kind === "overview" && config?.params?.lens === "want")
+        return ok(
+          overviewOf(
+            [
+              wantTopic("refunds", "Refunds", 0.3, {
+                satisfied: 200,
+                neutral: 100,
+                confused: 50,
+                frustrated: 150,
+              }),
+              wantTopic("track", "Track an order", 0.1, {
+                satisfied: 400,
+                neutral: 50,
+                confused: 0,
+                frustrated: 50,
+              }),
+            ],
+            {
+              sessions: 1000,
+              matched_sessions: 1000,
+              measure: { value: 0.2 },
+            },
+          ),
+        );
+      if (kind === "overview")
+        return ok({
+          ...overviewOf([
+            feelTopic("sat", "Satisfied", 600),
+            feelTopic("neu", "Neutral", 250),
+            feelTopic("con", "Confused", 50),
+            feelTopic("fru", "Frustrated", 100),
+          ]),
+          feelings: FEELINGS,
+        });
+      return answers[kind] ? answers[kind]() : fail();
+    });
+  const feelConfig = {
+    lenses: [
+      { id: "want", name: "What users want" },
+      { id: "feel", name: "How users feel" },
+    ],
+  };
+
+  it("draws every session by feeling, then each request split by feeling with its share", async () => {
+    answerFeel();
+    setup({ entry: "/?lens=feel", config: feelConfig });
+    const picture = await screen.findByRole(
+      "region",
+      { name: "How users feel, by request" },
+      { timeout: 8000 },
+    );
+    expect(within(picture).getByText("All 1,000 sessions")).toBeVisible();
+    const refunds = await within(picture).findByRole("link", {
+      name: "Refunds: 30% frustrated",
+    });
+    // 10 points above the 20% average.
+    expect(within(refunds).getByTestId("feel-call-out")).toHaveTextContent(
+      "↑10",
+    );
+    const track = within(picture).getByRole("link", {
+      name: "Track an order: 10% frustrated",
+    });
+    expect(within(track).queryByTestId("feel-call-out")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Measure: Frustrated share" }),
+    ).toBeVisible();
+    // The requests are read with the feeling's share, highest first.
+    expect(
+      state.get.mock.calls.some(
+        ([url, config]) =>
+          url.endsWith("/overview/") &&
+          config?.params?.lens === "want" &&
+          config.params.measure === "frustrated_share" &&
+          config.params.sort === "measure",
+      ),
+    ).toBe(true);
+  });
+
+  it("reads the other built-in groupings ahead once this one has landed", async () => {
+    answerFeel();
+    setup({ entry: "/?lens=feel", config: feelConfig });
+    await screen.findByRole(
+      "region",
+      { name: "How users feel, by request" },
+      { timeout: 8000 },
+    );
+    // What users want's own list and cards, with its default measure, so
+    // switching Group by finds them read.
+    await waitFor(() =>
+      expect(
+        state.get.mock.calls.some(
+          ([url, config]) =>
+            url.endsWith("/changes/") && config?.params?.lens === "want",
+        ),
+      ).toBe(true),
+    );
+    expect(
+      state.get.mock.calls.some(
+        ([url, config]) =>
+          url.endsWith("/overview/") &&
+          config?.params?.lens === "want" &&
+          config.params.measure === "resolution_rate",
+      ),
+    ).toBe(true);
+    // A refetch of this grouping reads nothing ahead again.
+    const wantCards = () =>
+      state.get.mock.calls.filter(
+        ([url, config]) =>
+          url.endsWith("/changes/") && config?.params?.lens === "want",
+      ).length;
+    expect(wantCards()).toBe(1);
+    refresh();
+    await waitFor(() => expect(readsOf("changes")).toBeGreaterThan(2));
+    await settle();
+    expect(wantCards()).toBe(1);
+  });
+
+  it("re-reads the requests by the share picked in Measure", async () => {
+    answerFeel();
+    setup({
+      entry: "/?lens=feel&measure=satisfied_share",
+      config: feelConfig,
+    });
+    await screen.findByRole(
+      "region",
+      { name: "How users feel, by request" },
+      { timeout: 8000 },
+    );
+    expect(
+      screen.getByRole("button", { name: "Measure: Satisfied share" }),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        state.get.mock.calls.some(
+          ([url, config]) =>
+            url.endsWith("/overview/") &&
+            config?.params?.lens === "want" &&
+            config.params.measure === "satisfied_share",
+        ),
+      ).toBe(true),
+    );
+    // The feelings' own read keeps the page's measure.
+    expect(
+      state.get.mock.calls.some(
+        ([url, config]) =>
+          url.endsWith("/overview/") &&
+          config?.params?.lens === "feel" &&
+          config.params.measure === "satisfied_share",
+      ),
+    ).toBe(false);
   });
 });
 

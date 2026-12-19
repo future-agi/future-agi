@@ -118,7 +118,7 @@ vi.mock("../loop/LiveCloseLoop", () => ({
     return <section aria-label="Close the loop" />;
   },
 }));
-// No environment can replay the cases: three steps.
+// Three steps, as where Ask is denied and Create eval is left out.
 vi.mock("../loop/useLoopSteps", () => ({
   useLoopSteps: () => ({ steps: ["eval", "dataset", "watch"] }),
 }));
@@ -1088,6 +1088,49 @@ describe("live topic facts", () => {
       screen.queryByText("No sorted sessions in this time range."),
     ).toBeNull();
     expect(screen.getByRole("button", { name: "Remove topic" })).toBeVisible();
+  });
+
+  // An added topic nothing could be sorted into could only be hidden,
+  // although its chip tells the person to remove it.
+  it("offers Remove topic for an added topic nothing could be sorted into", async () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          name: "Price match request",
+          status: "candidate",
+          origin: "user",
+          sessions: 0,
+          chips: ["unsorted", "new"],
+          sorting: null,
+        },
+      }),
+    });
+    mount();
+    expect(screen.getByText("Couldn't sort")).toBeVisible();
+    // It never fills, so it is not live.
+    expect(screen.queryByText("Live")).toBeNull();
+    expect(
+      screen.getByText(/^Topics couldn't match this topic to your sessions/),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Remove topic" })).toBeVisible();
+    // The page's ⋯ offers it in Hide topic's place.
+    openMenu();
+    expect(screen.queryByRole("menuitem", { name: "Hide topic" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove topic" }));
+    await waitFor(() =>
+      expect(h.edit).toHaveBeenCalledWith({
+        project_id: "p1",
+        lens: "want",
+        op: "hide",
+        topic_ids: ["t1"],
+      }),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        'Removed "Price match request". Nothing was sorted into it.',
+        expect.objectContaining({ variant: "success" }),
+      ),
+    );
   });
 
   it("leaves the share out when the server has none", () => {

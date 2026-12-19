@@ -178,6 +178,32 @@ describe("live topics table", () => {
     expect(within(added).getByText("From Reports")).toBeVisible();
     expect(within(added).getByText("Sorting")).toBeVisible();
     expect(within(added).queryByRole("img")).toBeNull();
+    // The heading counts it apart, as the design does.
+    expect(
+      screen.getByRole("heading", {
+        name: "What users want · 4 topics · 1 sorting",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  // A topic that couldn't sort read like a normal row with a count of 0 and
+  // counted as a topic.
+  it("mutes a topic that couldn't sort, with no count, and counts it apart", () => {
+    renderTable({ source: "live" }, [
+      ...topics,
+      row("probe", "Price match request", 0, 0, 0, {
+        chips: ["unsorted", "new"],
+      }),
+    ]);
+    const probe = rowOf("Price match request");
+    expect(probe).toHaveAttribute("data-unsorted", "true");
+    expect(within(probe).getByTestId("unsorted-count")).toBeEmptyDOMElement();
+    expect(within(probe).getByText("Couldn't sort")).toBeVisible();
+    expect(
+      screen.getByRole("heading", {
+        name: "What users want · 4 topics · 1 couldn't sort",
+      }),
+    ).toBeInTheDocument();
   });
 
   it("puts the sessions with no problem under Where AI falls short", () => {
@@ -243,8 +269,13 @@ describe("live topics table", () => {
   it("draws Over time as small charts, the changed ones first", () => {
     renderTable({ source: "live" }, topics, "time");
     const grid = screen.getByRole("region", { name: "Topics over time" });
+    // The design's header and key (it counted "0 got better" and had no
+    // key before).
     expect(within(grid).getByTestId("time-grid-header")).toHaveTextContent(
-      "1 got worse, 0 got better vs the period before",
+      "1 got worse, 1 new vs the period before. Changes first. Faint bars are sessions a day.",
+    );
+    expect(within(grid).getByTestId("time-grid-key")).toHaveTextContent(
+      "WorseBetterNewSame",
     );
     const cards = within(grid).getAllByRole("link");
     expect(cards.map((card) => card.getAttribute("data-tone"))).toEqual([

@@ -26,6 +26,7 @@ import TopicTrend from "./TopicTrend";
 import TopicTimeline from "./TopicTimeline";
 import { metric, shortDay } from "./exploreModel";
 import { silentChipTip } from "./topic/topicPageModel";
+import { isUnsorted } from "./topic/topicChips";
 import { Delta, TopicChip, panel, titleStyle } from "./TopicAttention";
 import {
   compactCount,
@@ -86,6 +87,24 @@ const isSortingRow = (topic) =>
 // Stripes for a bar with nothing to draw yet, and for "No problem".
 const stripes = (theme) =>
   `repeating-linear-gradient(135deg, ${theme.palette.action.selected} 0 4px, ${theme.palette.action.hover} 4px 8px)`;
+
+// The heading's count, as the design words it: "14 topics · 1 sorting". A
+// topic still sorting, or one that couldn't sort, is not one of the topics
+// counted yet.
+function topicsCount(topics, live) {
+  const sorting = live ? topics.filter(isSortingRow).length : 0;
+  const unsorted = live
+    ? topics.filter((t) => !isSortingRow(t) && isUnsorted(t)).length
+    : 0;
+  const counted = topics.length - sorting - unsorted;
+  return [
+    `${formatCount(counted)} ${counted === 1 ? "topic" : "topics"}`,
+    sorting ? `${formatCount(sorting)} sorting` : null,
+    unsorted ? `${formatCount(unsorted)} couldn't sort` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 // A sorting topic's placeholder bar.
 function SortingBar() {
@@ -448,6 +467,8 @@ function TopicGrid({
             // A topic still sorting its last 30 days reads greyed, with a
             // striped bar and "Sorting" where its value will be.
             const sorting = live && isSortingRow(topic);
+            // One that couldn't sort holds nothing: muted, with no count.
+            const unsorted = live && !sorting && isUnsorted(topic);
             // On live rows the change chip already says the topic got worse.
             const chips = shownChips(topic.chips, [
               ...(live && strong ? ["got_worse"] : []),
@@ -498,12 +519,14 @@ function TopicGrid({
                   component={RouterLink}
                   to={topicPath(topic)}
                   data-sorting={sorting ? "true" : undefined}
+                  data-unsorted={unsorted ? "true" : undefined}
                   sx={{
                     ...grid,
                     py: 1,
                     flex: 1,
                     typography: "s1",
-                    color: sorting ? "text.secondary" : "text.primary",
+                    color:
+                      sorting || unsorted ? "text.secondary" : "text.primary",
                     textDecoration: "none",
                     minHeight: 40,
                     "&:focus-visible": {
@@ -545,9 +568,15 @@ function TopicGrid({
                     />
                   ) : (
                     <>
-                      {live && bars && sorting ? (
-                        // No count until its sorting finishes.
-                        <Box sx={right} data-testid="sorting-count" />
+                      {live && bars && (sorting || unsorted) ? (
+                        // No count until its sorting finishes, and none for
+                        // a topic that couldn't sort.
+                        <Box
+                          sx={right}
+                          data-testid={
+                            sorting ? "sorting-count" : "unsorted-count"
+                          }
+                        />
                       ) : live && bars ? (
                         <Box
                           sx={{ ...right, color: "text.secondary" }}
@@ -754,8 +783,7 @@ export function Results({ lens, releases, crossScope = null, ...props }) {
     </Typography>
   ) : (
     <Typography component="h2" sx={titleStyle}>
-      {title} · {formatCount(topics.length)}{" "}
-      {topics.length === 1 ? "topic" : "topics"}
+      {title} · {topicsCount(topics, model.source === "live")}
     </Typography>
   );
   return (

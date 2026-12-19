@@ -58,7 +58,7 @@ import { useTopicsRefetchInterval } from "../useTopicsRefetchInterval";
 import TopicAttention, { titleStyle } from "../TopicAttention";
 import { Results } from "../TopicViews";
 import { VIEWS, highlights } from "../exploreModel";
-import { useLiveRead } from "./liveApi";
+import { liveReadKey, prefetchLiveRead, useLiveRead } from "./liveApi";
 import {
   periodChoices,
   periodDays,
@@ -93,6 +93,8 @@ import {
 } from "./liveModel";
 import ReviewDrawer from "./customize/ReviewDrawer";
 import LiveTiles from "./LiveTiles";
+import LiveFeelView from "./LiveFeelView";
+import { feelShareOf, feelShareOptions } from "./feelModel";
 import LiveInsights from "./LiveInsights";
 import LiveSplitView from "./LiveSplitView";
 import { rowsWithoutSplitKey } from "./splitView";
@@ -108,7 +110,6 @@ import { fetchTopicUnits } from "../api/topicApi";
 import { REPORT_HANDOVER, liveReportSeed } from "../topicHandoffs";
 import { insightsReportLink } from "src/sections/projects/observeHandoff";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
-import { useSimulateReady } from "../topic/loop/useLoopSteps";
 import LensSorting from "./customize/LensSorting";
 import {
   ADD_GROUPING,
@@ -140,6 +141,8 @@ const loading = (
 const fields = (config) => config.lenses?.some((l) => l.map_only);
 // The groupings the map draws: the built-in ones (tracer map view).
 const MAPPED_LENSES = new Set(["want", "short", "feel"]);
+// The built-in groupings, read ahead once one of them has settled.
+const BUILT_IN = MAPPED_LENSES;
 const selected = (list, id) => list.find((i) => i.id === id) ?? list[0];
 const asNumber = (n) => (Number.isFinite(n) ? formatCount(n) : "–");
 const COMPACT = [0, 1].map(
@@ -149,14 +152,15 @@ const COMPACT = [0, 1].map(
       maximumFractionDigits: digits,
     }),
 );
-// "508", "9,870", "12.5k", "184k", "1.2m": exact below 10,000, short above
-// it, with no decimal once three whole digits show.
+// "508", "1.4k", "6.2k", "12.5k", "184k", "1.2M", as the design's compact
+// counts: exact below 1,000, short from there, with no decimal once three
+// whole digits show.
 const compactCount = (n) => {
   if (!Number.isFinite(n)) return "–";
   const size = Math.abs(n);
-  if (size < 10000) return formatCount(n);
+  if (size < 1000) return formatCount(n);
   const lead = size / 1000 ** Math.floor(Math.log10(size) / 3);
-  return COMPACT[lead >= 100 ? 0 : 1].format(n).toLowerCase();
+  return COMPACT[lead >= 100 ? 0 : 1].format(n).replace(/K$/, "k");
 };
 
 // A read's parameters apart from where its window ends. The window's length
@@ -211,6 +215,19 @@ function useHeld(query, key, cached) {
 
 // Whether the page shows the default scope: Past 7D and no filters.
 const defaultScope = (view) => !view || (view.days === "7" && !view.filtered);
+
+// The Explore views a toolbar control leaves as they are hide it, as the
+// design's full-width views do: switching Measure leaves these five
+// unchanged (each counts by its own number), only What moved reads Compare,
+// and only Who is hit hardest reads Split by. The pictures keep all three.
+const NO_MEASURE_VIEWS = new Set([
+  "trends",
+  "spend",
+  "fixfirst",
+  "silent",
+  "evals",
+]);
+const COMPARE_VIEWS = new Set(["moved"]);
 
 // What the filter panel's footer counts: the applied filters' matches of
 // every unit in the period, or that the count is on its way.
@@ -905,6 +922,26 @@ function ReadyDashboard({
     () => cachedRead(client, "overview", overviewParams),
   );
   const showHero = view === "bars" && !split && !topicQuery(query) && !editing;
+  // How users feel draws its own picture on the bars (overview.js:2085):
+  // the requests (What users want), each split by feeling and measured by a
+  // feeling's share, which the server reads per request with the average
+  // across every session as the read's total.
+  const feelPicture = lensId === "feel" && showHero && !basic;
+  const feelShare = feelShareOf(params.get("measure"));
+  const showMeasure =
+    !map && !feelPicture && !NO_MEASURE_VIEWS.has(view) && measures.length > 0;
+  const feelRead = useLiveRead(
+    "overview",
+    {
+      ...scope,
+      lens: "want",
+      measure: feelShare.id,
+      // Highest share first (lowest for Satisfied), unless the Sort asks
+      // for most sessions or A to Z.
+      sort: ["sessions", "name"].includes(sort?.id) ? sort.id : "measure",
+    },
+    enabled && feelPicture,
+  );
   // Basic error counts already rank the attention cards from the overview,
   // so the change read stays off there; while the first 30 days are still
   // sorting there is nothing to compare yet (the read answers 409).
@@ -919,6 +956,56 @@ function ReadyDashboard({
   const heldChanges = useHeld(changes, sameScope, () =>
     cachedRead(client, "changes", scope),
   );
+  // Once this grouping's list and cards have landed, the other built-in
+  // groupings' first reads (their measures, list and cards) start in the
+  // background, so switching Group by finds them read rather than paying a
+  // cold read of several seconds (How users feel's cards on a large
+  // project); the server keeps its copy for the next viewer too. Only the
+  // landing's own scope (Past 7D against the previous 7 days, no filters),
+  // once per scope: a refetch of this grouping (Refresh, auto refresh, a
+  // sorting topic's poll) reads nothing ahead again, and a read already
+  // held is not asked for again.
+  const settled =
+    Boolean(source) && !overview.isFetching && !changes.isFetching;
+  const landingScope =
+    periods.id === "7" &&
+    compare.id === "prev7" &&
+    filters.length === 0 &&
+    !cohort &&
+    !basic &&
+    !map;
+  const readAhead = useRef(null);
+  useEffect(() => {
+    if (!settled || !landingScope || readAhead.current === sameScope) return;
+    readAhead.current = sameScope;
+    const ahead = (kind, params) =>
+      client.getQueryData(liveReadKey(kind, params)) !== undefined
+        ? undefined
+        : prefetchLiveRead(client, kind, params);
+    lenses
+      .filter((other) => other.id !== lensId && BUILT_IN.has(other.id))
+      .forEach(async (other) => {
+        const ask = { project_id: projectId, lens: other.id };
+        await ahead("measures", ask);
+        const read = client.getQueryData(liveReadKey("measures", ask));
+        const otherScope = scopeParams({
+          projectId,
+          lens: other.id,
+          range: date,
+          measure: read?.default || defaultMeasureId(other.id),
+          filters,
+          compare: compare.id,
+        });
+        ahead("overview", {
+          ...otherScope,
+          sort: sort?.id,
+          with_why: why.on ? 1 : 0,
+        });
+        ahead("changes", otherScope);
+      });
+    // Once per scope this grouping settles on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settled, sameScope]);
   // What Simulate found when it tried each topic's fix: a card with a result
   // says it and offers the topic's fix plan. Without one (none run, or the
   // read failed) the cards stay as they are.
@@ -975,15 +1062,6 @@ function ReadyDashboard({
     () => withSimulations(rankedHighlights(shown, cards, measure), simulated),
     [shown, cards, measure, simulated],
   );
-  // Simulate fix only where an environment can replay the cases; else the
-  // cards offer the topic's fix plan. Read only when a card offers it.
-  const offersSimulate =
-    canWrite &&
-    Array.isArray(goalCards) &&
-    goalCards.some((card) => card?.action?.id === "simulate_fix");
-  const simulateReady = useSimulateReady(projectId, {
-    enabled: offersSimulate,
-  });
   // The lead card offers to explain its change only when it shows one: the
   // same lead and the same size of change that the card draws.
   const lead = showHero
@@ -1586,7 +1664,6 @@ function ReadyDashboard({
               onFix={canWrite ? (t) => open(t, "simulate") : undefined}
               // Close the loop shows only to people who can start its steps.
               onFixPlan={canWrite ? (t) => open(t, "fix") : undefined}
-              simulateReady={simulateReady}
               onMore={jump}
               filtered={narrowed}
               onHover={setHovered}
@@ -1599,6 +1676,15 @@ function ReadyDashboard({
         )}
         {breakdown ? (
           splitView
+        ) : feelPicture ? (
+          <LiveFeelView
+            feelings={source?.feelings}
+            feelTopics={topics}
+            read={feelRead}
+            share={feelShare}
+            units={counted}
+            topicPath={topicPath}
+          />
         ) : (
           <Results
             key={lensId + view}
@@ -1684,9 +1770,22 @@ function ReadyDashboard({
             caption="Pictures of the same topics; each Explore view answers one question."
           />
           {map && <Box ref={setMapLead} sx={{ display: "contents" }} />}
-          {/* Measure and Compare stay on every view but the map; where one
-              has no effect its menu's "Does not change" line says so. */}
-          {!map && measures.length > 0 && (
+          {/* How users feel's picture is measured by a feeling's share
+              (overview.js:1187-1189), and its rows sort by it. */}
+          {feelPicture && (
+            <Choice
+              label="Measure"
+              value={feelShare.id}
+              options={feelShareOptions(choices.data)}
+              onSelect={(id) => change({ measure: id })}
+              caption="A feeling's share of each request's sessions; the requests sort by it."
+            />
+          )}
+          {/* Measure stays on the pictures, What moved and Who is hit
+              hardest; the other Explore views hide it, as they count by
+              their own numbers. On the pictures its menu's "Does not
+              change" line names the views it leaves as they are. */}
+          {showMeasure && (
             <Choice
               label="Measure"
               value={measure}
@@ -1716,7 +1815,9 @@ function ReadyDashboard({
               />
             </Suspense>
           )}
-          {!map && !split && (
+          {/* Compare on the pictures and What moved, the one Explore view
+              that reads it. */}
+          {!map && !split && (!diagnostic || COMPARE_VIEWS.has(view)) && (
             <Choice
               label="Compare"
               options={baselines}
@@ -1734,10 +1835,16 @@ function ReadyDashboard({
             </>
           )}
           {/* The row's end: the live status and its changes, Sort and Find,
-              as the design's one toolbar row ends. */}
+              as the design's one toolbar row ends; they wrap as one group
+              (the design's .ov-tb-end), never apart. */}
           {!map && (
-            <>
-              <Box sx={{ flex: 1 }} />
+            <Stack
+              direction="row"
+              alignItems="center"
+              gap={1}
+              data-testid="topics-toolbar-end"
+              sx={{ ml: "auto", flexShrink: 0 }}
+            >
               <StatusItem config={config} view={statusView} />
               {why.on && <ChangesPill projectId={projectId} />}
               {grid && (
@@ -1767,7 +1874,7 @@ function ReadyDashboard({
                   }}
                 />
               )}
-            </>
+            </Stack>
           )}
           <TopicsActionSlot name="scopeActions">
             <Choice

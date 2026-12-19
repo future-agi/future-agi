@@ -512,6 +512,32 @@ def test_hiding_a_topic_still_sorting_removes_it(auth_client, observe_project, r
     assert payload["from_status"] == {str(fresh.id): "active"}
 
 
+def test_removing_a_topic_that_could_not_sort_removes_it(
+    auth_client, observe_project, resorts
+):
+    # It holds nothing ("Couldn't sort"): Remove topic takes it off as
+    # removed, with nothing to give back or sort again (it was only hidden).
+    probe = topic(
+        observe_project,
+        "Price match request",
+        origin="user",
+        sort_progress={
+            "done": 0,
+            "total": 0,
+            "started_at": "2026-12-01T00:00:00+00:00",
+            "finished_at": "2026-12-01T00:00:02+00:00",
+            "error": "no_seed",
+        },
+    )
+    result = ok(edit(auth_client, observe_project, "hide", topic_ids=ids(probe)))
+    probe.refresh_from_db()
+    assert probe.status == TopicStatus.HIDDEN
+    assert probe.origin_ref["removed"] is True
+    assert result["resort"] == "none"
+    assert resorts.calls == []
+    assert TopicEdit.objects.get().payload["removed"] == [str(probe.id)]
+
+
 def test_a_plain_hide_queues_nothing(auth_client, observe_project, resorts):
     done = topic(observe_project, "Refunds")
     result = ok(edit(auth_client, observe_project, "hide", topic_ids=ids(done)))

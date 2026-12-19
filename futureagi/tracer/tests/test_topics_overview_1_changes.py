@@ -211,6 +211,8 @@ def test_a_drop_after_an_attributed_release_is_the_hero(observe_project, monkeyp
     assert all(point["measure"] == point["value"] for point in first["series"])
     assert first["filtered_note"] is None
     assert first["tooltip"].startswith("Resolution rate 92% to 61% this week.")
+    # Its fix can be simulated, and the tooltip says so.
+    assert first["tooltip"].endswith(", where a fix can be tested.")
 
 
 def test_a_short_window_still_names_the_release_its_chart_shows(
@@ -318,6 +320,47 @@ def test_an_expected_handoff_is_never_concentrated_or_the_hero(
         assert card["kind"] == "concentration"
         assert card["title"] == "Speak to a nurse: worst on English"
         assert result["hero_id"] == card["id"]
+
+
+def test_a_concentrated_card_draws_the_group_against_the_rest(
+    observe_project, monkeypatch
+):
+    # It showed only the topic's own rate and its week's change; the group
+    # against the rest of its topic is what it is about.
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    refill = topic(observe_project, "Prescription refill")
+    booking = topic(observe_project, "Book an appointment")
+    many(observe_project, refunds, 100, 61)
+    many(observe_project, refunds, 100, 92, started_at=LAST_WEEK)
+    many(observe_project, refill, 100, 20)
+    many(observe_project, refill, 100, 20, started_at=LAST_WEEK)
+    many(observe_project, booking, 100, 95)
+    many(observe_project, booking, 100, 95, started_at=LAST_WEEK)
+    monkeypatch.setattr(
+        split,
+        "suggest",
+        lambda *args, **kwargs: [
+            {
+                "gap": -0.2,
+                "why": "Version = Concierge 3.1 is 20 points lower on Prescription refill",
+                "label": "Version",
+                "group_value": 0.1,
+                "rest_value": 0.3,
+            }
+        ],
+    )
+
+    result = cards(observe_project)
+    card = by_topic(result)[str(refill.id)]
+    assert card["kind"] == "concentration"
+    assert result["hero_id"] != card["id"]
+    assert card["value"] == {
+        "now": pytest.approx(0.1),
+        "before": pytest.approx(0.3),
+        "unit": "pct",
+        "delta": pytest.approx(-0.2),
+    }
 
 
 def test_the_catch_all_other_is_never_concentrated_or_the_hero(
@@ -474,6 +517,22 @@ def test_the_cost_card_without_a_cheaper_model_has_no_estimate(observe_project):
     assert card["value"]["before"] is None
 
 
+def test_a_count_story_leads_though_its_rate_fell(observe_project):
+    # Two and a half times as many a day, though fewer of them end badly:
+    # on falls short the count is the story, so it still leads with
+    # Simulate fix (only a count that fell would not).
+    live(observe_project)
+    broke = topic(observe_project, "Said done, tool failed", lens="short")
+    many(observe_project, broke, 100, 50, lens="short")
+    many(observe_project, broke, 40, 4, lens="short", started_at=LAST_WEEK)
+    result = cards(observe_project, lens="short")
+    first = result["cards"][0]
+    assert first["kind"] == "regression"
+    assert first["value"]["unit"] == "count"
+    assert result["hero_id"] == first["id"]
+    assert first["action"]["id"] == "simulate_fix"
+
+
 def test_a_count_drop_on_falls_short(observe_project):
     live(observe_project)
     broke = topic(observe_project, "Said done, tool failed", lens="short")
@@ -548,6 +607,24 @@ def test_at_most_three_cards_each_topic_once(observe_project):
     assert [card["id"] for card in result["cards"]] == ["c1", "c2", "c3"]
 
 
+def test_a_topic_that_clearly_got_better_is_never_the_hero(observe_project):
+    # Still below the project's level, but up 30 points on the week before:
+    # it is not the one to fix first, and offers no Simulate fix.
+    live(observe_project)
+    billing = topic(observe_project, "Billing question")
+    login = topic(observe_project, "Login")
+    many(observe_project, billing, 100, 40)
+    many(observe_project, billing, 100, 10, started_at=LAST_WEEK)
+    many(observe_project, login, 100, 95)
+    many(observe_project, login, 100, 95, started_at=LAST_WEEK)
+
+    result = cards(observe_project)
+    card = by_topic(result).get(str(billing.id))
+    assert card is not None
+    assert result["hero_id"] is None
+    assert card["action"]["id"] == "open_topic"
+
+
 def test_feel_cards_are_never_the_hero(observe_project):
     live(observe_project)
     calm = topic(observe_project, "Calm", lens="feel")
@@ -557,6 +634,10 @@ def test_feel_cards_are_never_the_hero(observe_project):
     assert result["cards"][0]["kind"] == "regression"
     assert result["hero_id"] is None
     assert result["cards"][0]["action"]["id"] == "open_topic"
+    # It only opens its topic, so it never says a fix can be tested there.
+    tooltip = result["cards"][0]["tooltip"]
+    assert "where a fix can be tested" not in tooltip
+    assert tooltip.endswith("times sessions.")
 
 
 # ── Filtered notes (F123) ───────────────────────────────────────────────────

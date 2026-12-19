@@ -13,9 +13,10 @@ import MapTilePreview from "./MapTilePreview";
 // from what the overview already holds and with no numbers, so a thumbnail
 // never contradicts its view. One mark per tile is red, the rest quiet.
 // Never generate or retrieve a map, evals or a cohort query just to draw a
-// tile: Evals and Silent failures have nothing in the overview, so their
-// tiles draw a fixed sketch of their chart in quiet ink; the Map tile draws
-// its icon until the caller knows a layout exists.
+// tile: Silent failures draws the topics the overview already flags as
+// failing with no error (a fixed sketch when none is), Evals has nothing in
+// the overview, so it draws a fixed sketch of its chart in quiet ink; the
+// Map tile draws its icon until the caller knows a layout exists.
 const icons = {
   moved: "solar:sort-vertical-linear",
   hurt: "solar:users-group-rounded-linear",
@@ -128,6 +129,25 @@ function spendPairs(topics) {
   return { rows, hot: top && top.ratio >= 1.5 ? top : null };
 }
 
+// The quiet topics' struggle signal, from the overview's No errors read
+// (`silent`: the topic's rate and the project's), strongest first; the
+// strongest is red. They logged no errors, so nothing shows left of the
+// centre line.
+function silentRows(topics) {
+  const rows = topics
+    .filter((t) => t.sessions > 0 && Number.isFinite(t.silent?.rate))
+    .map((t) => ({
+      id: t.id,
+      rate: t.silent.rate,
+      base: Number.isFinite(t.silent.project_rate)
+        ? t.silent.project_rate
+        : null,
+    }))
+    .sort((a, b) => b.rate - a.rate)
+    .slice(0, 5);
+  return rows.length ? rows : null;
+}
+
 // The fixed sketches: Evals is an eval line (dashed) over a users line that
 // drops away from it; Silent failures is errors to the left of a centre
 // line and the struggle signal to the right.
@@ -237,6 +257,53 @@ function Preview({ id, topics, measure, mapReady, mapClusters }) {
   const hot = theme.palette.status.danger.solid;
   const mute = theme.palette.text.disabled;
   const line = seriesColor(theme, 0);
+  // Silent failures draws the project's quiet topics when the overview
+  // flags any; Evals has nothing in the overview, so it keeps its sketch.
+  const quietRows = id === "silent" ? silentRows(topics) : null;
+  if (quietRows) {
+    const peak = Math.max(0.0001, ...quietRows.map((r) => r.rate));
+    const mid = W / 2;
+    const x = (v) => mid + 1 + (v / peak) * (mid - 2);
+    const step = H / quietRows.length;
+    return (
+      <Frame id={id}>
+        <line
+          x1={mid}
+          x2={mid}
+          y1="0"
+          y2={H}
+          stroke={theme.palette.divider}
+          vectorEffect="non-scaling-stroke"
+        />
+        {quietRows.map((row, i) => {
+          const y = step * i + (step - 5) / 2;
+          const red = i === 0;
+          return (
+            <g key={row.id} data-tone={red ? "worse" : "muted"}>
+              <rect
+                x={mid + 1}
+                y={y}
+                width={Math.max(3, x(row.rate) - mid - 1)}
+                height={5}
+                rx={1.5}
+                fill={red ? hot : mute}
+              />
+              {row.base !== null && (
+                <line
+                  x1={x(Math.min(row.base, peak))}
+                  x2={x(Math.min(row.base, peak))}
+                  y1={y - 1}
+                  y2={y + 6}
+                  stroke={theme.palette.text.tertiary}
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+            </g>
+          );
+        })}
+      </Frame>
+    );
+  }
   if (id === "evals" || id === "silent") return <Sketch id={id} />;
   if (id === "map" && mapReady && topics.some((topic) => topic.sessions > 0)) {
     const peak = Math.max(...topics.map((topic) => topic.sessions));

@@ -74,11 +74,10 @@ describe("Close the loop's words and numbers", () => {
       "simulate",
       "watch",
     ]);
-    expect(stepOrder({ route: { model: "m" } })[0]).toBe("route");
-    // No environment to replay the cases: no Simulate fix.
-    expect(stepOrder({ route: null, simulate: false })).toEqual([
-      "eval",
+    expect(stepOrder({ route: { model: "m" } })).toEqual([
+      "route",
       "dataset",
+      "simulate",
       "watch",
     ]);
   });

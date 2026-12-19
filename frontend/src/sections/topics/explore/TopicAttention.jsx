@@ -423,8 +423,12 @@ function Trend({ topic, measure, units }) {
     cut = points.reduce((at, p, i) => (fine(p.value) ? i : at), -1) + 1;
   }
   const marked = Boolean(onset) && cut > 0;
-  // Start the highlighted segment at the last reading before the change.
-  const beforeChange = Math.min(last, Math.max(0, cut - 1));
+  // A release turns the line at its own day, where its marker stands (it
+  // turned a day early before); else the highlighted segment starts at the
+  // last reading on the right side.
+  const beforeChange = marked
+    ? Math.min(last, cut)
+    : Math.min(last, Math.max(0, cut - 1));
   const fraction = (p) => `${(100 * x(p)) / 600}%`;
   // The goal is a stat beside the title and a label on its line, so the
   // caption row names only the chart's span. The row stays as it is while
@@ -643,6 +647,8 @@ function Trend({ topic, measure, units }) {
             )}
             <path
               d={smoothPath(coordinates, beforeChange, last)}
+              data-testid="hero-line-now"
+              data-from={points[beforeChange]?.date}
               stroke={line}
               strokeWidth="2"
               strokeLinejoin="round"
@@ -852,24 +858,152 @@ DayBars.propTypes = {
 // opening it never opens the topic.
 const stop = (event) => event.stopPropagation();
 
-// A peak's two bars: the share of that ask, then of everyone.
-function PeakBars({ peak }) {
+// A side card's big number, with what it is in its tooltip.
+function BigNumber({ tip = null, children }) {
+  const value = (
+    <Box sx={number} data-testid="card-number">
+      {children}
+    </Box>
+  );
+  if (!tip) return value;
+  return (
+    <Tooltip title={tip} arrow describeChild slotProps={KEEP_IN_VIEW}>
+      {value}
+    </Tooltip>
+  );
+}
+BigNumber.propTypes = {
+  tip: PropTypes.string,
+  children: PropTypes.node,
+};
+
+// A drop's title, as the design heads a grouping's generated drop card:
+// "Neutral down 3 points" on a rate, the size of the change otherwise.
+function dropTitle(name, value) {
+  const delta = Number.isFinite(value.delta)
+    ? value.delta
+    : value.now - value.before;
+  const way = delta < 0 ? "down" : "up";
+  if (value.unit !== "pct")
+    return `${name} ${way} ${metric(Math.abs(delta), value.unit)}`;
+  const n = Math.round(Math.abs(delta) * 100);
+  return `${name} ${way} ${n} ${n === 1 ? "point" : "points"}`;
+}
+
+// A drop's line, as the design's side card draws it: the measure a day
+// across the card in red, what it was before printed at its start and a
+// dot on the last day (the value now is the card's big number).
+const DROP_W = 100;
+const DROP_H = 32;
+function DropLine({ days, before, unit, label }) {
+  const theme = useTheme();
+  const points = days
+    .map((d, i) => [d.value, i])
+    .filter(([value]) => Number.isFinite(value));
+  if (points.length < 2) return null;
+  const read = points.map(([value]) => value);
+  if (Number.isFinite(before)) read.push(before);
+  const pad = (Math.max(...read) - Math.min(...read)) * 0.1 || 0.01;
+  const lo = Math.min(...read) - pad;
+  const hi = Math.max(...read) + pad;
+  const x = (i) => (DROP_W * i) / Math.max(1, days.length - 1);
+  const y = (value) => (DROP_H * (hi - value)) / (hi - lo);
+  const [lastValue, lastIndex] = points.at(-1);
+  const red = theme.palette.error.main;
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      gap={0.75}
+      role="img"
+      aria-label={label}
+      data-testid="card-drop-line"
+      sx={{ width: "100%" }}
+    >
+      {Number.isFinite(before) && (
+        <Box sx={{ ...caption, flexShrink: 0 }} data-testid="card-drop-was">
+          {metric(before, unit)}
+        </Box>
+      )}
+      <Box sx={{ position: "relative", flex: 1, height: DROP_H }}>
+        <Box
+          component="svg"
+          viewBox={`0 0 ${DROP_W} ${DROP_H}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          sx={{ width: "100%", height: DROP_H, display: "block" }}
+        >
+          <path
+            d={smoothPath(points.map(([value, i]) => [x(i), y(value)]))}
+            fill="none"
+            stroke={red}
+            strokeWidth={2}
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        </Box>
+        <Box
+          aria-hidden="true"
+          sx={{
+            position: "absolute",
+            left: `${(100 * x(lastIndex)) / DROP_W}%`,
+            top: `${(100 * y(lastValue)) / DROP_H}%`,
+            width: 6,
+            height: 6,
+            borderRadius: "50%",
+            bgcolor: "error.main",
+            transform: "translate(-50%, -50%)",
+          }}
+        />
+      </Box>
+    </Stack>
+  );
+}
+DropLine.propTypes = {
+  // The measure a day: `{ date, value }`.
+  days: PropTypes.array.isRequired,
+  before: PropTypes.number,
+  unit: PropTypes.string,
+  label: PropTypes.string,
+};
+
+// A peak's two bars: the share of that ask, then of everyone (or a group's
+// value, then the rest of its topic's).
+function PeakBars({ peak, labels = ["That ask", "All"] }) {
   const rows = [
-    ["That ask", peak.now, "status.danger.solid"],
-    ["All", peak.before, "border.strong"],
+    [labels[0], peak.now, "status.danger.solid"],
+    [labels[1], peak.before, "border.strong"],
   ];
+  // A rate fills its share of the track; any other value its part of the
+  // larger of the two.
+  const top =
+    peak.unit && peak.unit !== "pct"
+      ? Math.max(Math.abs(peak.now) || 0, Math.abs(peak.before) || 0) || 1
+      : 1;
   return (
     <Stack gap={0.25} sx={{ width: "100%" }}>
       {rows.map(([label, value, color]) => (
         <Stack key={label} direction="row" alignItems="center" gap={0.75}>
-          <Box sx={{ ...caption, width: 52, flexShrink: 0 }}>{label}</Box>
+          <Box
+            title={label}
+            sx={{
+              ...caption,
+              width: 52,
+              flexShrink: 0,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {label}
+          </Box>
           <Box sx={{ flex: 1, height: 6, bgcolor: "action.hover" }}>
             <Box
               sx={{
                 height: 6,
                 borderRadius: "2px",
                 bgcolor: color,
-                width: `${Math.min(100, 100 * (Number(value) || 0))}%`,
+                width: `${Math.min(100, (100 * Math.abs(Number(value) || 0)) / top)}%`,
               }}
             />
           </Box>
@@ -878,7 +1012,11 @@ function PeakBars({ peak }) {
     </Stack>
   );
 }
-PeakBars.propTypes = { peak: PropTypes.object.isRequired };
+PeakBars.propTypes = {
+  peak: PropTypes.object.isRequired,
+  // The two bars' names: the group, then what it is set against.
+  labels: PropTypes.arrayOf(PropTypes.string),
+};
 
 function CardMenu({ topic }) {
   const [anchor, setAnchor] = useState(null);
@@ -970,7 +1108,6 @@ function Side({
   units,
   onFix,
   onFixPlan,
-  simulateReady = true,
   onHover,
 }) {
   const theme = useTheme();
@@ -1011,12 +1148,73 @@ function Side({
     live && kind === "peaks" && Number.isFinite(topic.cardValue?.now)
       ? topic.cardValue
       : null;
+  // A drop the server found (a rate down 3 points or more, as a grouping's
+  // generated cards on How users feel are): the design's card line. Its
+  // title says the drop, its number is the value now with what it was in
+  // its tooltip, and its chart is the measure a day from what it was.
+  const drop =
+    live &&
+    kind === "regression" &&
+    topic.cardValue?.unit !== "count" &&
+    Number.isFinite(topic.cardValue?.now) &&
+    Number.isFinite(topic.cardValue?.before)
+      ? topic.cardValue
+      : null;
+  const dropDays = drop
+    ? (topic.daily ?? []).filter((d) => Number.isFinite(d.value))
+    : [];
+  // A concentration (one group worse than the rest of its topic) shows the
+  // comparison it exists for, as a peak does: the group's value against the
+  // rest's, under the server's title ("…: worst on Concierge 3.1").
+  const concentrated =
+    live &&
+    kind === "concentration" &&
+    Number.isFinite(topic.cardValue?.now) &&
+    Number.isFinite(topic.cardValue?.before)
+      ? topic.cardValue
+      : null;
+  const group = concentrated
+    ? String(topic.cardTitle ?? "").split(": worst on ")[1] || "This group"
+    : null;
+  const title = drop
+    ? dropTitle(topic.name, drop)
+    : concentrated && topic.cardTitle
+      ? topic.cardTitle
+      : topic.name;
+  // What the big number is, for its tooltip.
+  const period = topic.periodDays === 7 ? "this week" : "in this period";
+  let figureTip = live
+    ? `${formatCount(topic.sessions)} ${units.many} ${period}`
+    : null;
   if (peak) {
     figure = [
       metric(peak.now, "pct"),
       `vs ${metric(peak.before, "pct")} across all`,
     ];
     chart = <PeakBars peak={peak} />;
+    figureTip = null;
+  } else if (concentrated) {
+    const unit = concentrated.unit || measure.unit;
+    figure = [
+      metric(concentrated.now, unit),
+      `vs ${metric(concentrated.before, unit)} for the rest`,
+    ];
+    figureTip = `${measure.label} · ${group} against the rest of ${topic.name}`;
+    chart = <PeakBars peak={concentrated} labels={[group, "Rest"]} />;
+  } else if (drop) {
+    figure = [metric(drop.now, drop.unit), "now"];
+    figureTip = [
+      measure.label,
+      `Was ${metric(drop.before, drop.unit)}${topic.comparison ? ` (${topic.comparison.toLowerCase()})` : ""}`,
+    ].join(" · ");
+    chart = dropDays.length > 1 && (
+      <DropLine
+        days={topic.daily}
+        before={drop.before}
+        unit={drop.unit}
+        label={`${measure.label} a day: from ${metric(drop.before, drop.unit)} to ${metric(drop.now, drop.unit)} now`}
+      />
+    );
   } else if (fresh) {
     const { last, days: seen, partial } = newTopicDays(days);
     figure = last
@@ -1047,6 +1245,15 @@ function Side({
   } else if (counted) {
     figure = [formatCount(topic.sessions), units.many];
   }
+  // The measure's own number: what it is, and what it was before.
+  if (!figure && live)
+    figureTip = [
+      measure.label,
+      Number.isFinite(topic.measure.previous) &&
+        `Was ${metric(topic.measure.previous, measure.unit)}${topic.comparison ? ` (${topic.comparison.toLowerCase()})` : ""}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   if (!chart && !fresh)
     chart =
       counted && values.length > 1 ? (
@@ -1085,14 +1292,12 @@ function Side({
   // What Simulate found for this topic's fix, once a run has a result.
   const tried = live ? topic.simulation ?? null : null;
   // The card's one action: Simulate fix where the server says a fix can be
-  // tried (it opens the topic's simulate step); once tried, Fix plan (the
+  // tried (it opens the topic's simulate step, which says so where no
+  // environment can replay the cases yet); once tried, Fix plan (the
   // topic's Close the loop); else Open topic.
-  // Where no environment can replay the cases yet, Fix plan stands in for
-  // Simulate fix, as the topic's own card leaves the step out.
   const fixable = Boolean(live) && FIX_ACTIONS.has(topic.action?.id);
-  const simulate = fixable && !tried && Boolean(onFix) && simulateReady;
-  const planned =
-    fixable && (Boolean(tried) || !simulateReady) && Boolean(onFixPlan);
+  const simulate = fixable && !tried && Boolean(onFix);
+  const planned = fixable && Boolean(tried) && Boolean(onFixPlan);
   // Hovering a card marks its topic's row in the list below.
   const hover = onHover
     ? {
@@ -1126,13 +1331,17 @@ function Side({
       >
         <Stack {...horizontal} sx={{ pr: menu ? 3.5 : 0 }}>
           {/* The title carries the card's story too, as its chip does. */}
-          <Typography
-            noWrap
-            title={story ? `${topic.name}: ${story}` : topic.name}
-            sx={{ ...titleStyle, flex: 1 }}
+          <Tooltip
+            title={story ? `${title}: ${story}` : title}
+            arrow
+            describeChild
+            placement="top-start"
+            slotProps={KEEP_IN_VIEW}
           >
-            {topic.name}
-          </Typography>
+            <Typography noWrap sx={{ ...titleStyle, flex: 1 }}>
+              {title}
+            </Typography>
+          </Tooltip>
           {chips.map((id) => (
             <TopicChip
               key={id}
@@ -1149,14 +1358,14 @@ function Side({
           <Stack {...horizontal} alignItems="baseline">
             {figure ? (
               <>
-                <Box sx={number}>{figure[0]}</Box>
+                <BigNumber tip={figureTip}>{figure[0]}</BigNumber>
                 <Box sx={caption}>{figure[1]}</Box>
               </>
             ) : (
               <>
-                <Box sx={number}>
+                <BigNumber tip={figureTip}>
                   {metric(topic.measure.value, measure.unit)}
-                </Box>
+                </BigNumber>
                 <Box sx={caption}>{measure.label.toLowerCase()}</Box>
                 {change && (
                   <Delta
@@ -1198,11 +1407,7 @@ function Side({
       {planned && (
         <Box sx={{ position: "absolute", bottom: 10, left: 10 }}>
           <Tooltip
-            title={
-              tried || simulateReady
-                ? `${topic.name} at Close the loop: the fix plan`
-                : `${topic.name} at Close the loop: the fix plan. No environment can replay its ${units.many} yet, so there is nothing to simulate.`
-            }
+            title={`${topic.name} at Close the loop: the fix plan`}
             arrow
             describeChild
           >
@@ -1256,8 +1461,6 @@ Side.propTypes = {
   onFix: PropTypes.func,
   // Opens the topic's Close the loop (a card whose fix Simulate has tried).
   onFixPlan: PropTypes.func,
-  // False where no environment can replay the cases: Fix plan instead.
-  simulateReady: PropTypes.bool,
   // (topic id | null): the card under the pointer or in focus.
   onHover: PropTypes.func,
 };
@@ -1365,7 +1568,6 @@ export default function TopicAttention({
   onWhy,
   onFix,
   onFixPlan,
-  simulateReady = true,
   busy,
   onMore,
   filtered,
@@ -1419,7 +1621,6 @@ export default function TopicAttention({
               units={units}
               onFix={onFix}
               onFixPlan={onFixPlan}
-              simulateReady={simulateReady}
               onHover={onHover}
             />
           ))}
@@ -1472,20 +1673,19 @@ export default function TopicAttention({
   // What Simulate found for the lead's fix, once a run has a result.
   const tried = live ? lead.simulation ?? null : null;
   // A live card offers Simulate fix only where the server says a fix can be
-  // tried, and Fix plan once Simulate has tried it; a saved report's, by
-  // its kind.
-  // Where no environment can replay the cases yet, a live lead offers Fix
-  // plan in its place.
+  // tried (the topic's simulate step says so where no environment can
+  // replay the cases yet), and Fix plan once Simulate has tried it; a saved
+  // report's, by its kind.
   const simulate =
     Boolean(onFix) &&
     (live
-      ? lead.action?.id === "simulate_fix" && !tried && simulateReady
+      ? lead.action?.id === "simulate_fix" && !tried
       : !NO_SIMULATION.has(lead.kind));
   const planned =
     live &&
     Boolean(onFixPlan) &&
     FIX_ACTIONS.has(lead.action?.id) &&
-    (Boolean(tried) || !simulateReady);
+    Boolean(tried);
   // The big number's tip: what it is, and what it was before.
   const valueTip = perDay
     ? `${capital(units.many)} a day${Number.isFinite(perDay.before) ? ` · Was ${formatCount(Math.round(perDay.before))} a day` : ""}`
@@ -1632,7 +1832,11 @@ export default function TopicAttention({
                   whiteSpace: "nowrap",
                 }}
               >
-                {`fix ${metric(tried.with_fix, "pct")}`}
+                {/* A hero that counts a day says what the rate is, so it
+                    never reads as a count. */}
+                {perDay
+                  ? `${metric(tried.with_fix, "pct")} of its cases pass with the fix`
+                  : `fix ${metric(tried.with_fix, "pct")}`}
               </Box>
             )}
           </Stack>
@@ -1672,11 +1876,7 @@ export default function TopicAttention({
             )}
             {planned && (
               <Tooltip
-                title={
-                  tried || simulateReady
-                    ? "The fix plan on the topic page"
-                    : `The fix plan on the topic page. No environment can replay these ${units.many} yet, so there is nothing to simulate.`
-                }
+                title="The fix plan on the topic page"
                 arrow
                 describeChild
               >
@@ -1783,7 +1983,6 @@ export default function TopicAttention({
                 units={units}
                 onFix={onFix}
                 onFixPlan={onFixPlan}
-                simulateReady={simulateReady}
                 onHover={onHover}
               />
             ))}
@@ -1801,9 +2000,6 @@ TopicAttention.propTypes = {
   onFix: PropTypes.func,
   // Opens a topic's Close the loop once Simulate has tried its fix.
   onFixPlan: PropTypes.func,
-  // False where no environment of the project can replay a topic's cases:
-  // the cards offer Fix plan, never a Simulate fix that has nothing to run.
-  simulateReady: PropTypes.bool,
   onWhy: PropTypes.func,
   // Live Topics' server-ranked cards; null while they load.
   ranked: PropTypes.array,

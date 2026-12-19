@@ -15,7 +15,7 @@ vi.mock("../../api/configApi", () => ({
 vi.mock("../liveCohort", () => ({ cohortCacheParams: (params) => params }));
 
 import axios from "src/utils/axios";
-import { useLiveRead } from "../liveApi";
+import { SORTING_POLL_MS, sortingPoll, useLiveRead } from "../liveApi";
 
 function wrapper({ children }) {
   const client = new QueryClient();
@@ -59,6 +59,31 @@ describe("useLiveRead freshness", () => {
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.isStale).toBe(false);
+  });
+});
+
+// A topic just added kept "Sorting" on its row after the server had
+// finished: the list was not read again until a reload.
+describe("the Topics list while a topic sorts in", () => {
+  const state = (sorting, dataUpdateCount = 1, error = null) => ({
+    data: {
+      topics: [
+        { id: "t1", sorting },
+        { id: "t2", sorting: null },
+      ],
+    },
+    dataUpdateCount,
+    error,
+  });
+
+  it("reads the list again until no topic is sorting", () => {
+    const sorting = { done: 0, total: 0, pct: 0 };
+    expect(sortingPoll("overview", state(sorting))).toBe(SORTING_POLL_MS);
+    expect(sortingPoll("overview", state(null))).toBe(false);
+    // Only the list polls, never while its read fails, and not forever.
+    expect(sortingPoll("changes", state(sorting))).toBe(false);
+    expect(sortingPoll("overview", state(sorting, 1, new Error()))).toBe(false);
+    expect(sortingPoll("overview", state(sorting, 60))).toBe(false);
   });
 });
 

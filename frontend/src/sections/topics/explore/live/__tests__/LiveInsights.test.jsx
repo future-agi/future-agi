@@ -14,6 +14,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import { readHandoff } from "src/sections/projects/observeHandoff";
+import { useErrorFeedStore } from "src/pages/dashboard/error-feed/store";
 import { topicsKeys } from "../../api/topicsKeys";
 import LiveInsights from "../LiveInsights";
 
@@ -26,11 +27,6 @@ const reads = vi.hoisted(() => ({
   calls: [],
   error: false,
   refetch: vi.fn(),
-  // Whether an environment can replay a topic's cases (Simulate fix).
-  simulateReady: true,
-}));
-vi.mock("../../topic/loop/useLoopSteps", () => ({
-  useSimulateReady: () => reads.simulateReady,
 }));
 vi.mock("src/utils/copyToClipboard", () => ({
   copyToClipboard: vi.fn(async () => true),
@@ -54,6 +50,12 @@ vi.mock("src/hooks/useCapabilities", () => ({
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+// Add to dashboard's write: what it was asked to add.
+const widgets = vi.hoisted(() => ({ add: vi.fn() }));
+vi.mock("src/sections/insights-hub/dashboardWidgetApi", () => ({
+  WEEKLY_REVIEW: "Weekly AI review",
+  addTopicsWidget: (...args) => widgets.add(...args),
+}));
 // The project's releases the charts read: none unless a test sets them.
 const releases = vi.hoisted(() => ({ list: [], asked: [] }));
 vi.mock("src/sections/topics/why/releaseMarkers", async (importOriginal) => ({
@@ -132,7 +134,6 @@ beforeEach(() => {
   reads.grid = null;
   reads.calls = [];
   reads.error = false;
-  reads.simulateReady = true;
   reads.refetch.mockReset();
   releases.list = [];
   releases.asked = [];
@@ -184,6 +185,32 @@ describe("Explore view states", () => {
       screen.getByText(/Topics are still sorting these sessions/),
     ).toBeVisible();
     expect(screen.queryByText(EMPTY)).toBeNull();
+  });
+
+  // A full-width view had no ⋯ and no way onto a dashboard.
+  it("adds the view to Dashboards from its ⋯", async () => {
+    widgets.add.mockResolvedValue({
+      dashboard_name: "Weekly AI review",
+      url: "/dashboard/dashboards/d1",
+    });
+    reads.views.spend = envelope("spend", { title: "Where the money goes" });
+    setup("spend");
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add to dashboard" }));
+    await waitFor(() =>
+      expect(widgets.add).toHaveBeenCalledWith({
+        view: "explore:spend",
+        projectId: "p1",
+        params: { lens: "want", measure: "resolution_rate" },
+      }),
+    );
+    const { enqueueSnackbar } = await import("notistack");
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Added to Dashboards › Weekly AI review: “Where the money goes”",
+        expect.objectContaining({ variant: "success" }),
+      ),
+    );
   });
 
   it("still calls an ok view with nothing in it empty, and shows the sorting footnote", () => {
@@ -401,6 +428,8 @@ describe("What moved", () => {
     setup("moved");
     const refund = screen.getByRole("button", { name: /^Refund status/ });
     expect(within(refund).getByText("Expected here")).toBeVisible();
+    // The whole step is faded (it lifts when hovered, as any step does).
+    expect(refund).toHaveStyle({ opacity: "0.45" });
   });
 });
 
@@ -939,6 +968,37 @@ describe("Struggles with no error", () => {
     expect(lastParams("silent").signal).toBe("left_mid");
   });
 
+  // The expected row was hatched but drawn at full strength, unlike Spend.
+  it("fades a topic where handing over is expected, as Spend does", () => {
+    reads.views.silent = envelope("silent", {
+      items: [
+        ...silentItems,
+        {
+          topic_id: "human",
+          name: "Talk to a human",
+          error_rate: 0,
+          signal_rate: 0.96,
+          silent: false,
+          expected: true,
+        },
+      ],
+      extra: { signal: "asked_human", avg_signal_rate: 0.12 },
+    });
+    setup("silent", { filters: [] });
+    const human = screen.getByRole("button", {
+      name: /^Talk to a human: 96% [^,]+, 0% with an error$/,
+    });
+    expect(within(human).getByText("Expected here")).toBeVisible();
+    const row = human.closest("[data-expected]");
+    expect(row).toHaveStyle({ opacity: "0.45" });
+    // Nothing to ask of it: a hand-off there is the right outcome.
+    expect(
+      screen.queryByRole("button", {
+        name: "Ask these sessions: Talk to a human",
+      }),
+    ).toBeNull();
+  });
+
   it("heads the topics after the quiet ones with the server's label", () => {
     reads.views.silent = envelope("silent", {
       items: silentItems,
@@ -1045,6 +1105,11 @@ describe("Struggles with no error", () => {
     expect(screen.getByTestId("where")).toHaveTextContent(
       "/dashboard/error-feed",
     );
+    // On the project, over the page's 7 days (it opened on its own last
+    // 30 days before).
+    const feed = useErrorFeedStore.getState();
+    expect(feed.selectedProject).toBe("p1");
+    expect(feed.timeRange).toBe("7");
   });
 
   it("says when its rows come from the other grouping, and links a quiet topic there", () => {
@@ -1846,31 +1911,6 @@ describe("What to fix first, by the kind of fix", () => {
         name: "Others (4): 250 lost in hidden topics",
       }),
     ).toBeVisible();
-  });
-
-  it("offers the fix plan in Simulate fix's place where nothing can replay the cases", () => {
-    reads.simulateReady = false;
-    reads.views.fixfirst = envelope("fixfirst", {
-      items: [
-        row({
-          topic_id: "refund",
-          name: "Refund status",
-          chips: ["got_worse"],
-          action: { id: "simulate_fix", label: "Simulate fix" },
-        }),
-      ],
-    });
-    const { onOpen } = setup("fixfirst");
-    expect(
-      screen.queryByRole("button", { name: "Simulate fix: Refund status" }),
-    ).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Fix plan: Refund status" }),
-    );
-    expect(onOpen).toHaveBeenLastCalledWith(
-      expect.objectContaining({ topic_id: "refund" }),
-      "fix",
-    );
   });
 
   it("names a week as this week in a Fix first feature request", async () => {

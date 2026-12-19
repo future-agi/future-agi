@@ -33,15 +33,16 @@ export const STEP_IDS = Object.freeze({
 export const STEP_ACTIONS = new Set(["eval", "route", "dataset", "simulate"]);
 
 /**
- * The steps in order: Cheaper model replaces Create eval on a route, and
- * Simulate fix shows only where an environment can replay the cases (the
- * design hides it without an agent to run against).
+ * The design's four steps in order: Cheaper model replaces Create eval on a
+ * route. Simulate fix is always one of them; where no environment can
+ * replay the cases yet, its drawer says so and its hand-off shows what to
+ * set up.
  */
-export function stepOrder({ route, simulate = true }) {
+export function stepOrder({ route }) {
   return [
     route ? STEP_IDS.route : STEP_IDS.eval,
     STEP_IDS.dataset,
-    ...(simulate ? [STEP_IDS.simulate] : []),
+    STEP_IDS.simulate,
     STEP_IDS.watch,
   ];
 }
