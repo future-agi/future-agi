@@ -134,10 +134,10 @@ def resolve_topic_scope(
         )
         unit_ids = [str(unit_id) for unit_id in kept]
     elif limit > 0 and count:
-        newest, _more = store.unit_ids_for_topic(
+        newest_ids, _more = store.unit_ids_for_topic(
             project, lens, live_id, window=window, limit=limit
         )
-        unit_ids = [str(unit_id) for unit_id in newest]
+        unit_ids = [str(unit_id) for unit_id in newest_ids]
     return TopicScope(
         topic_id=live_id,
         lens=lens,

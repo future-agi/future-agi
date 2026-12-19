@@ -58,7 +58,12 @@ import {
 } from "src/sections/topics/explore/track/TrackAsTopicMenuItems";
 import { ANSWER_TYPES, readOption } from "../instantEvalPayloads";
 import { answerText, quoted } from "../instantEvalAnswers";
-import { formatCount, formatWhen, unitMeta } from "../instantEvalUnits";
+import {
+  formatCount,
+  formatWhen,
+  hubUnitMeta,
+  unitMeta,
+} from "../instantEvalUnits";
 import {
   AI_PROVIDERS_SETTINGS_PATH,
   AskBusy,
@@ -115,6 +120,8 @@ import {
   SUMMARY_POLL_MS,
   isNotFound,
   isUnavailable,
+  markRunDeleted,
+  runQueryFilter,
 } from "./useAskRun";
 import {
   GRID_LINK_MAX,
@@ -1052,7 +1059,7 @@ export default function AskRunView({
   // Run again needs Jev, as Ask does: without a key it is disabled and says
   // why, rather than failing after the press.
   const jev = useJevAvailability();
-  const { inHub } = useInsightsHub();
+  const { inHub, unitWord } = useInsightsHub();
   const { user } = useSafeAuthContext();
   // The rows table, which a pattern's Show brings into view in the hub.
   const rowsRef = useRef(null);
@@ -1869,8 +1876,9 @@ export default function AskRunView({
   });
   const here = `${globalThis.location?.pathname || ""}${globalThis.location?.search || ""}`;
   // The new question's way back names this run, and a toast says what was
-  // filled in, as the design does.
+  // filled in, as the design does, in the hub's words (an agent's runs).
   const askOnSample = () => {
+    const words = hubUnitMeta(unit, unitWord);
     navigate(
       askLink(
         projectId,
@@ -1879,7 +1887,7 @@ export default function AskRunView({
           check: "resolution",
           origin: {
             kind: "ask",
-            label: sourceRunLabel(run, meta),
+            label: sourceRunLabel(run, words),
             href: here,
           },
         },
@@ -1887,7 +1895,7 @@ export default function AskRunView({
       ),
     );
     enqueueSnackbar(
-      `Same question, on a random 1,000 of all ${meta.plural}. Check it and press Ask.`,
+      `Same question, on a random 1,000 of all ${words.plural}. Check it and press Ask.`,
     );
   };
   let larger = null;
@@ -1909,6 +1917,10 @@ export default function AskRunView({
   const deleteRun = async () => {
     setDeleting(true);
     setActionError(null);
+    // Its reads stop before the delete is sent: a summary read landing
+    // after it would be answered 404.
+    markRunDeleted(run.taskId);
+    queryClient.cancelQueries(runQueryFilter(projectId, run.taskId));
     try {
       await deleteAskRun(run.taskId);
       if (onDeleted) {
@@ -1921,6 +1933,7 @@ export default function AskRunView({
     } catch (error) {
       // Refused: it may have been resumed since the dialog opened. It is read
       // again so the page shows where it stands, and nothing else is tried.
+      markRunDeleted(run.taskId, false);
       run.refetch?.();
       setActionError(
         getSafeActionErrorMessage(error, "The run couldn't be deleted."),
