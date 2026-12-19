@@ -627,6 +627,22 @@ def _chunks_until(chunks: Iterator[bytes], stop_at: float) -> Iterator[bytes]:
         abandoned.set()
 
 
+def _retire_stale_chat_lease(lease: HostedHarnessConversationLease | None) -> str:
+    """Under the conversation's lock: expire a chat sandbox of its own that is no
+    longer live or wanted. Returns the provider ref to delete, or "" for none."""
+    state = HostedHarnessConversationLease.State
+    if (
+        lease is None
+        or lease.attempt_id is not None
+        or lease.state not in (state.ACTIVE, state.STARTING)
+    ):
+        return ""
+    lease.state = state.EXPIRED
+    lease.save(update_fields=["state", "updated_at"])
+    ref = str(lease.provider_ref or "")
+    return "" if ref.startswith("pending:") else ref
+
+
 def _empty_workspace_archive() -> bytes:
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz"):
@@ -9839,6 +9855,7 @@ class HostedHarnessGateway:
         conversation: HostedHarnessConversation,
         endpoint_base_url: str,
         claim_again: bool = True,
+        _allow_late_give_up: bool = True,
     ) -> HostedHarnessConversationLease | None:
         """Keep one live ALK conversation process for this environment, or wait for a home.
 
@@ -9858,14 +9875,52 @@ class HostedHarnessGateway:
             HostedHarnessJob.State.CANCELED,
         }
         from simulate.services.harness_versioning import rebuild
+        from simulate.services.hosted_harness_conversation import (
+            give_up_platform_landing,
+            platform_landing_pending,
+            settle_stop_only_queue,
+        )
 
         attempt = None
         wanted = None
+        skipped_give_up = False
         if job.environment_id is None and job.state in terminal_states:
             if rebuild.landing_pending(job):
                 # A rebuild's result is landing; chat restarts once it has.
                 return None
             wanted = rebuild.wanted_agent_version(job, conversation)
+            kept = HostedHarnessConversationLease.no_workspace_objects.filter(
+                conversation=conversation
+            ).first()
+            reuses_live = (
+                kept is not None
+                and runtime_is_live(kept)
+                and kept.attempt_id is None
+                and (
+                    rebuild.runs_as_wanted_agent(kept, wanted)
+                    or bool(
+                        HostedHarnessConversation.no_workspace_objects.filter(
+                            id=conversation.id
+                        )
+                        .values_list("active_invocation_id", flat=True)
+                        .first()
+                    )
+                    or _unacked_commands(conversation)
+                    .filter(state=HostedHarnessConversationMessage.State.DELIVERED)
+                    .exists()
+                )
+            )
+            has_waiting = (
+                False if reuses_live else _unacked_commands(conversation).exists()
+            )
+            skipped_give_up = reuses_live or not has_waiting
+            if not skipped_give_up:
+                give_up_platform_landing(job=job, conversation=conversation)
+            if not reuses_live and platform_landing_pending(
+                job=job, conversation=conversation
+            ):
+                # The build check's files are still publishing; chat starts once they settle.
+                return None
         if job.state not in terminal_states:
             attempt = (
                 HostedHarnessAttempt.no_workspace_objects.filter(
@@ -9895,6 +9950,10 @@ class HostedHarnessGateway:
         start_fence = secrets.token_urlsafe(32)
         fence_hash = hash_secret(start_fence)
         retired_ref = ""
+        live: HostedHarnessConversationLease | None = None
+        keeps_warm = bool(attempt is not None)
+        nothing_to_start = False
+        gave_up_late = False
         with transaction.atomic():
             locked_chat = (
                 HostedHarnessConversation.no_workspace_objects.select_for_update()
@@ -9927,6 +9986,24 @@ class HostedHarnessGateway:
                 live = lease
             elif runtime_start_pending(lease, now=now):
                 return lease
+            elif (
+                not keeps_warm
+                and not runtime_is_live(lease, now=now)
+                and settle_stop_only_queue(conversation)
+            ) or (
+                not keeps_warm
+                and not _unacked_commands(conversation).exists()
+                and conversation.messages.filter(
+                    role=HostedHarnessConversationMessage.Role.USER
+                ).exists()
+            ):
+                # Retire any stale own-chat lease without starting an idle sandbox.
+                retired_ref = _retire_stale_chat_lease(lease)
+                nothing_to_start = True
+            elif skipped_give_up and _unacked_commands(conversation).exists():
+                # Live sandbox went stale or a command arrived before this lock;
+                # give up outside the lock to preserve lock order.
+                gave_up_late = True
             else:
                 live = None
                 # A chat sandbox of its own is retired here; an attempt's sandbox belongs to
@@ -9965,6 +10042,23 @@ class HostedHarnessGateway:
                         "updated_at",
                     ]
                 )
+        if gave_up_late:
+            give_up_platform_landing(job=job, conversation=conversation)
+            if not _allow_late_give_up or platform_landing_pending(
+                job=job, conversation=conversation
+            ):
+                return None
+            return self.ensure_conversation_runtime(
+                job,
+                conversation=conversation,
+                endpoint_base_url=endpoint_base_url,
+                claim_again=False,
+                _allow_late_give_up=False,
+            )
+        if nothing_to_start:
+            if retired_ref:
+                self._retire_deleted_or_handoff(conversation.id, retired_ref)
+            return None
         if live is not None:
             if attempt is None and not self._renew_chat_idle_window(live):
                 if claim_again:
@@ -9979,24 +10073,7 @@ class HostedHarnessGateway:
                 return None
             return live
         if retired_ref:
-            try:
-                retired_deleted = self._delete_chat_sandbox(
-                    retired_ref, conversation.id
-                )
-            except Exception:
-                logger.exception(
-                    "retired conversation sandbox deletion raised conversation=%s",
-                    conversation.id,
-                )
-                retired_deleted = False
-            if not retired_deleted:
-                try:
-                    stop_detached_sandbox(conversation.id, retired_ref)
-                except Exception:
-                    logger.exception(
-                        "retired conversation sandbox handoff failed conversation=%s",
-                        conversation.id,
-                    )
+            self._retire_deleted_or_handoff(conversation.id, retired_ref)
         try:
             if attempt is not None:
                 return self._start_chat_in_sandbox(
@@ -10213,6 +10290,26 @@ class HostedHarnessGateway:
                     "unclaimed_chat_slot_release_deferred",
                     slot_id=str(slot_id),
                     exc_info=True,
+                )
+
+    def _retire_deleted_or_handoff(
+        self, conversation_id: Any, retired_ref: str
+    ) -> None:
+        try:
+            retired_deleted = self._delete_chat_sandbox(retired_ref, conversation_id)
+        except Exception:
+            logger.exception(
+                "retired conversation sandbox deletion raised conversation=%s",
+                conversation_id,
+            )
+            retired_deleted = False
+        if not retired_deleted:
+            try:
+                stop_detached_sandbox(conversation_id, retired_ref)
+            except Exception:
+                logger.exception(
+                    "retired conversation sandbox handoff failed conversation=%s",
+                    conversation_id,
                 )
 
     def _delete_chat_sandbox(
