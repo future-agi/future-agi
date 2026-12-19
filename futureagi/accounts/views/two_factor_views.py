@@ -65,6 +65,7 @@ from accounts.services.totp_service import (
     verify_totp_code,
 )
 from accounts.services.two_factor_challenge import (
+    clear_login_attempts_for_challenge,
     consume_challenge,
     hashed_user_id,
     log_challenge_outcome,
@@ -78,7 +79,7 @@ from model_hub.models.api_key import mask_key
 from tfc.constants.roles import OrganizationRoles
 from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
+from tfc.utils.client_ip import get_auth_peer, get_client_ip, trusted_proxies_configured
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -339,8 +340,10 @@ class TwoFactorVerifyTOTPView(APIView):
         except User.DoesNotExist:
             return self._gm.bad_request("Invalid verification session.")
 
-        # Verify TOTP code
-        if not verify_totp_code(user, code):
+        # Verify TOTP code (challenges from an unverified password never pass)
+        if not challenge_data.get("password_verified", True) or not verify_totp_code(
+            user, code
+        ):
             log_challenge_outcome("failed", user.id, method="totp")
             return self._gm.bad_request("Invalid code. Please try again.")
 
@@ -351,6 +354,9 @@ class TwoFactorVerifyTOTPView(APIView):
         except CredentialStateChanged:
             log_challenge_outcome("failed", user.id, method="totp")
             return self._gm.bad_request("Credentials changed; sign in again.")
+        clear_login_attempts_for_challenge(
+            challenge_data, user, fallback_client_ip=get_auth_peer(request)
+        )
         log_challenge_outcome("passed", user.id, method="totp")
         return Response({**tokens, "new_org": _compute_new_org_flag(user)})
 
@@ -386,7 +392,9 @@ class TwoFactorVerifyRecoveryView(APIView):
         try:
             with transaction.atomic():
                 user = lock_current_user(user)
-                if not verify_recovery_code(user, code):
+                if not challenge_data.get(
+                    "password_verified", True
+                ) or not verify_recovery_code(user, code):
                     log_challenge_outcome("failed", user.id, method="recovery")
                     return self._gm.bad_request(
                         "Invalid or already used recovery code."
@@ -397,6 +405,9 @@ class TwoFactorVerifyRecoveryView(APIView):
             consume_challenge(challenge_id)
             log_challenge_outcome("failed", user.id, method="recovery")
             return self._gm.bad_request("Credentials changed; sign in again.")
+        clear_login_attempts_for_challenge(
+            challenge_data, user, fallback_client_ip=get_auth_peer(request)
+        )
         log_challenge_outcome("passed", user.id, method="recovery")
 
         # Add warning if low on recovery codes
@@ -492,6 +503,12 @@ class TwoFactorVerifyPasskeyView(APIView):
         # succeeds, and narrows the replay window to a single request.
         cache.delete(challenge_cache_key)
 
+        # Refuse unverified-password challenges before WebAuthn verification so
+        # no passkey sign_count or last_used_at database state is mutated.
+        if not challenge_data.get("password_verified", True):
+            log_challenge_outcome("failed", user.id, method="passkey")
+            return self._gm.bad_request("Passkey verification failed.")
+
         try:
             webauthn_challenge_data = json.loads(raw_challenge_data)
             expected_challenge = base64url_to_bytes(
@@ -513,6 +530,9 @@ class TwoFactorVerifyPasskeyView(APIView):
         except CredentialStateChanged:
             log_challenge_outcome("failed", user.id, method="passkey")
             return self._gm.bad_request("Credentials changed; sign in again.")
+        clear_login_attempts_for_challenge(
+            challenge_data, user, fallback_client_ip=get_auth_peer(request)
+        )
         log_challenge_outcome("passed", user.id, method="passkey")
         return Response({**tokens, "new_org": _compute_new_org_flag(user)})
 

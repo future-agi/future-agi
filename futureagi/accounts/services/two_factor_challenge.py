@@ -28,6 +28,8 @@ def hashed_user_id(user_id) -> str:
 
 CHALLENGE_TTL = getattr(settings, "TWO_FACTOR_CHALLENGE_TTL", 300)
 MAX_ATTEMPTS = 5
+VERIFIED_CHALLENGE_PREFIX = "2fa_challenge:"
+UNVERIFIED_CHALLENGE_PREFIX = "2fa_unverified_challenge:"
 
 # Per account, across all of its challenges: (attempts, window in seconds).
 ACCOUNT_LIMITS = (
@@ -98,23 +100,38 @@ def log_challenge_outcome(
         logger.info("2fa_challenge_event", **fields)
 
 
-def create_challenge(user, available_methods):
+def create_challenge(
+    user,
+    available_methods,
+    *,
+    password_verified: bool = True,
+    client_ip: str | None = None,
+    email: str | None = None,
+):
     """Create a 2FA challenge token in Redis.
     Returns the challenge ID (UUID string).
     """
     challenge_id = str(uuid.uuid4())
     challenge_data = {
         "user_id": str(user.id),
-        "email": getattr(user, "email", ""),
+        "email": email or getattr(user, "email", ""),
         "methods": available_methods,
+        "password_verified": bool(password_verified),
         # No longer read here. Kept for one release: the previous version reads
         # it, so a pod still running that version during a rollout or a revert
         # can verify a challenge this version created.
         "attempts": 0,
         "created_at": time.time(),
     }
+    if client_ip:
+        challenge_data["client_ip"] = client_ip
+    # Unverified-password challenges live under a separate key prefix so pods
+    # without password_verified awareness never accept them as valid sessions.
+    prefix = (
+        VERIFIED_CHALLENGE_PREFIX if password_verified else UNVERIFIED_CHALLENGE_PREFIX
+    )
     cache.set(
-        f"2fa_challenge:{challenge_id}",
+        f"{prefix}{challenge_id}",
         json.dumps(challenge_data),
         timeout=CHALLENGE_TTL,
     )
@@ -129,8 +146,11 @@ def validate_challenge(challenge_id, count_attempt=True):
     against its account's limits. If count_attempt is False, only checks
     validity without counting (read-only).
     """
-    cache_key = f"2fa_challenge:{challenge_id}"
+    cache_key = f"{VERIFIED_CHALLENGE_PREFIX}{challenge_id}"
     raw = cache.get(cache_key)
+    if not raw:
+        cache_key = f"{UNVERIFIED_CHALLENGE_PREFIX}{challenge_id}"
+        raw = cache.get(cache_key)
     if not raw:
         if count_attempt:
             log_challenge_outcome("expired")
@@ -186,6 +206,40 @@ def invalidate_challenges(user):
     cache.set(_invalid_before_key(user.id), time.time(), timeout=CHALLENGE_TTL)
 
 
+def clear_login_attempts_for_challenge(
+    challenge_data, user, fallback_client_ip: str | None = None
+) -> None:
+    """Clear password-step failure counters once two-factor sign-in succeeds."""
+    from accounts.services.auth_security_rate import (
+        account_attempt_keys,
+        login_attempt_keys,
+    )
+
+    email = (
+        ((challenge_data or {}).get("email") or getattr(user, "email", "") or "")
+        .strip()
+        .lower()
+    )
+    if not email:
+        return
+    account_attempts_key, _ = account_attempt_keys(email)
+    keys = [account_attempts_key]
+    peers = {
+        peer
+        for peer in ((challenge_data or {}).get("client_ip"), fallback_client_ip)
+        if peer
+    }
+    for peer in peers:
+        attempts_key, block_key = login_attempt_keys(email, peer)
+        keys.extend([attempts_key, block_key])
+    cache.delete_many(keys)
+
+
 def consume_challenge(challenge_id):
     """Delete the challenge token from Redis (single-use)."""
-    cache.delete(f"2fa_challenge:{challenge_id}")
+    cache.delete_many(
+        [
+            f"{VERIFIED_CHALLENGE_PREFIX}{challenge_id}",
+            f"{UNVERIFIED_CHALLENGE_PREFIX}{challenge_id}",
+        ]
+    )
