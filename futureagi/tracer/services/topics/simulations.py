@@ -12,9 +12,10 @@ An import belongs to the topic of the lens that holds at least half of its
 sources; each topic shows its newest such run. Nothing is written for this:
 the link is read from the import's sources and the lens's assignments.
 
-Read-only, with no model call. Bounded: the project's newest ``MAX_RUNS``
-runs with a winner, at most ``MAX_SOURCES`` sources of each one's import,
-and one assignment read for those sources.
+Read-only, with no model call. Bounded: the project's newest ``MAX_JOBS``
+Run Epoch jobs and their retries, the newest ``MAX_RUNS`` of those runs
+with a winner, at most ``MAX_SOURCES`` sources of each one's import, and
+one assignment read for those sources.
 """
 
 from __future__ import annotations
@@ -25,6 +26,10 @@ from tracer.services.topics import store
 
 # The newest runs with a winning change read for a project.
 MAX_RUNS = 20
+# The newest Run Epoch jobs of a project whose runs are read, and how many
+# retries deep each job's epoch is followed.
+MAX_JOBS = 50
+MAX_RETRIES = 10
 # The sources of one import read to find its topic (Simulate fix hands over
 # at most 200).
 MAX_SOURCES = 200
@@ -40,6 +45,40 @@ def _rate(value) -> float | None:
     return float(value) if 0.0 <= value <= 1.0 else None
 
 
+def _epoch_imports(project) -> dict[str, str]:
+    """``{run id: import id}`` for the epochs the project's newest Run Epoch
+    jobs ran on imports of its units, retries included: a job names the
+    epoch it launched, and a retry is a new run naming the one it restarts."""
+    from simulate.models.agent_fix import AgentFixIssueJob, AgentFixRun
+
+    jobs = (
+        AgentFixIssueJob.no_workspace_objects.filter(
+            organization_id=project.organization_id,
+            fix_run__isnull=False,
+            evidence_import__deleted=False,
+            evidence_import__project_id=project.id,
+            evidence_import__source_kind__in=UNIT_SOURCES,
+        )
+        .order_by("-created_at")
+        .values_list("fix_run_id", "evidence_import_id")[:MAX_JOBS]
+    )
+    owner = {str(run_id): str(import_id) for run_id, import_id in jobs}
+    frontier = set(owner)
+    for _ in range(MAX_RETRIES):
+        if not frontier:
+            break
+        retries = AgentFixRun.no_workspace_objects.filter(
+            retried_from_id__in=list(frontier)
+        ).values_list("pk", "retried_from_id")
+        frontier = set()
+        for run_id, parent_id in retries:
+            key = str(run_id)
+            if key not in owner:
+                owner[key] = owner[str(parent_id)]
+                frontier.add(key)
+    return owner
+
+
 def _finished_runs(project) -> list[dict]:
     """The project's newest runs that found a winning change, newest first:
     ``{fix_run_id, import_id, environment_id, finished_at, with_fix, was,
@@ -48,18 +87,17 @@ def _finished_runs(project) -> list[dict]:
         from simulate.models.agent_fix import AgentFixCandidate
     except ImportError:
         return []
+    owner = _epoch_imports(project)
+    if not owner:
+        return []
     rows = (
         AgentFixCandidate.no_workspace_objects.filter(
+            fix_run_id__in=list(owner),
             outcome=AgentFixCandidate.Outcome.WINNER,
             verdict__isnull=False,
             fix_run__deleted=False,
             fix_run__closed_as="",
             fix_run__finished_at__isnull=False,
-            fix_run__organization_id=project.organization_id,
-            fix_run__issue_job__deleted=False,
-            fix_run__issue_job__evidence_import__deleted=False,
-            fix_run__issue_job__evidence_import__project_id=project.id,
-            fix_run__issue_job__evidence_import__source_kind__in=UNIT_SOURCES,
         )
         .order_by("-fix_run__finished_at")
         .values(
@@ -68,7 +106,6 @@ def _finished_runs(project) -> list[dict]:
             "fix_run__finished_at",
             "fix_run__environment_id",
             "fix_run__plan",
-            "fix_run__issue_job__evidence_import_id",
         )[:MAX_RUNS]
     )
     runs: list[dict] = []
@@ -89,7 +126,7 @@ def _finished_runs(project) -> list[dict]:
         runs.append(
             {
                 "fix_run_id": str(row["fix_run_id"]),
-                "import_id": str(row["fix_run__issue_job__evidence_import_id"]),
+                "import_id": owner[str(row["fix_run_id"])],
                 "environment_id": str(row["fix_run__environment_id"]),
                 "finished_at": row["fix_run__finished_at"],
                 "with_fix": round(with_fix, 4),

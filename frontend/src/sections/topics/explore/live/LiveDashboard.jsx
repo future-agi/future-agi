@@ -1558,7 +1558,8 @@ function ReadyDashboard({
               onOpen={(t) => open(t)}
               onWhy={whyOn && leadMoved ? handoffs.explain : undefined}
               onFix={canWrite ? (t) => open(t, "simulate") : undefined}
-              onFixPlan={(t) => open(t, "fix")}
+              // Close the loop shows only to people who can start its steps.
+              onFixPlan={canWrite ? (t) => open(t, "fix") : undefined}
               onMore={jump}
               filtered={narrowed}
               onHover={setHovered}

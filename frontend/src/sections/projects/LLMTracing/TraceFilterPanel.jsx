@@ -2691,7 +2691,7 @@ export function PropertyPicker({
         sourceScope: source,
       },
     ).filter((property) => property.category === "system");
-    return mergeCatalogSearchProperties({
+    const merged = mergeCatalogSearchProperties({
       baseProperties: properties.filter(
         (property) => property.category === "system",
       ),
@@ -2700,7 +2700,16 @@ export function PropertyPicker({
         : nativeProperties,
       search: "",
     });
-  }, [systemCatalog.metrics, isSimulator, source, properties, propertyFilter]);
+    // The designed picker counts and lists each system field once.
+    return designed ? designedPickerProperties(merged) : merged;
+  }, [
+    systemCatalog.metrics,
+    isSimulator,
+    source,
+    properties,
+    propertyFilter,
+    designed,
+  ]);
   const searchedCatalogProperties = useMemo(() => {
     const catalogProperties = buildTraceFilterProperties(
       searchedCatalog.metrics || [],
@@ -3025,28 +3034,30 @@ export function PropertyPicker({
     usesRetainedAttributePages,
   ]);
 
-  const filtered = useMemo(
-    () =>
-      filterPropertiesForPicker({
-        properties: propertiesWithExactAttribute,
-        category,
-        search,
-        hasCategorySidebar,
-        catalogSearchMatches:
-          searchedCatalogOwnsResults && trimmedSearch
-            ? searchedCatalogProperties
-            : [],
-      }),
-    [
-      propertiesWithExactAttribute,
+  const filtered = useMemo(() => {
+    const listed = filterPropertiesForPicker({
+      properties: propertiesWithExactAttribute,
       category,
       search,
       hasCategorySidebar,
-      searchedCatalogOwnsResults,
-      searchedCatalogProperties,
-      trimmedSearch,
-    ],
-  );
+      catalogSearchMatches:
+        searchedCatalogOwnsResults && trimmedSearch
+          ? searchedCatalogProperties
+          : [],
+    });
+    // A search's catalog rows can bring back a field the designed picker
+    // lists once ("Session" beside "Session ID"): the list is read again.
+    return designed ? designedPickerProperties(listed) : listed;
+  }, [
+    propertiesWithExactAttribute,
+    category,
+    search,
+    hasCategorySidebar,
+    searchedCatalogOwnsResults,
+    searchedCatalogProperties,
+    trimmedSearch,
+    designed,
+  ]);
 
   // The recovered rows belong to the search, not to the selected category.
   // Once the read has run for this settled search, keep counting its cached
@@ -3559,10 +3570,15 @@ export function PropertyPicker({
   const typedState = rowState("typed");
   // Split by counts only while searching; its rail shows no totals, since
   // the catalog's totals count properties it can't use.
+  // The resting totals stand in once every one is read; a search started
+  // before then shows the search's own, never a frozen loading mark.
+  const restingRead =
+    Boolean(restingCounts) &&
+    Object.values(restingCounts).every((count) => count !== null);
   const railCounts = splitMode
     ? {}
-    : designed
-      ? restingCounts ?? counts
+    : designed && restingRead
+      ? restingCounts
       : counts;
   // A rail entry's number: a count, or its loading or unavailable mark. The
   // designed rail shows none for an empty category.
