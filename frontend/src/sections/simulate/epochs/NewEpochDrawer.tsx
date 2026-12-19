@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   useInfiniteQuery,
   useIsFetching,
+  useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -28,6 +29,7 @@ import {
   useFixLaunchOptions,
 } from "src/api/simulate-environments/fixRuns";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
+import { listRunTestExecutions } from "src/api/simulate-environments/runs";
 import useConnectAgentPath from "src/sections/agent-playground/useConnectAgentPath";
 import BuildEnvironmentDialog from "src/sections/agent-playground/connected/detail/BuildEnvironmentDialog";
 import { pickerReasonFor } from "src/sections/agent-playground/connected/detail/agentEpochsHelpers";
@@ -89,7 +91,12 @@ interface AgentEnvironment {
   status: string;
   epoch_pickable: boolean;
   created_at: string;
-  last_run: { test_execution_id: string; run_number: number | null } | null;
+  last_run: {
+    test_execution_id: string;
+    run_test_id?: string | null;
+    run_number: number | null;
+    status?: string | null;
+  } | null;
 }
 
 interface EnvironmentsPage {
@@ -358,10 +365,42 @@ export default function NewEpochDrawer({
     pickable.find((env) => env.id === picked) ??
     pickable.find(isBuilt) ??
     pickable[0];
-  const sourceRunId = environment?.last_run?.test_execution_id;
+  const lastRun = environment?.last_run ?? null;
+  const lastRunStatus = String(lastRun?.status ?? "").toLowerCase();
+  const lastRunNeedsFallback = Boolean(
+    lastRun && lastRunStatus && lastRunStatus !== "completed",
+  );
+  const runTestId = lastRun?.run_test_id ?? null;
+  const fallbackRunsQuery = useQuery({
+    queryKey: ["epochs-page", "fallback-finished-run", runTestId],
+    queryFn: () =>
+      listRunTestExecutions(runTestId, { page: 1, limit: 20, summary: true }),
+    enabled:
+      open && lastRunNeedsFallback && Boolean(runTestId) && !loading && !failed,
+  });
+  const finishedFallbackRun = useMemo(() => {
+    const raw = fallbackRunsQuery.data;
+    const results = Array.isArray(raw?.results)
+      ? raw.results
+      : Array.isArray(raw)
+        ? raw
+        : [];
+    return (
+      results.find(
+        (item: { id?: string; status?: string }) =>
+          item?.id && String(item.status ?? "").toLowerCase() === "completed",
+      ) ?? null
+    );
+  }, [fallbackRunsQuery.data]);
+  const resolvingFallbackRun =
+    lastRunNeedsFallback && Boolean(runTestId) && fallbackRunsQuery.isLoading;
+  const sourceRunId = lastRunNeedsFallback
+    ? (finishedFallbackRun?.id ?? lastRun?.test_execution_id)
+    : lastRun?.test_execution_id;
   // Read once every page is in, so it is the main environment's run, not a newer one's.
   const { options, error: optionsError } = useFixLaunchOptions(sourceRunId, {
-    enabled: open && !!sourceRunId && !loading && !failed,
+    enabled:
+      open && !!sourceRunId && !loading && !failed && !resolvingFallbackRun,
   });
   // An epoch already runs there: the newest live one of the environment is it,
   // since only one runs at a time.
@@ -519,7 +558,7 @@ export default function NewEpochDrawer({
     !failed &&
     ((all.length > 0 && !pickable.length) ||
       (noEnvironment && isExternalAgentSource(agent.source)));
-  const settled = !!options || !!optionsError;
+  const settled = !resolvingFallbackRun && (!!options || !!optionsError);
   // The setup, once its run's options are read and nothing runs there.
   const ready =
     !!agent &&

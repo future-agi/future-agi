@@ -110,6 +110,14 @@ vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
     return Promise.resolve({ count: all.length, next, results });
   },
 }));
+const fallbackExecutions = vi.hoisted(() => ({
+  byRunTest: {} as Record<string, Array<{ id: string; status: string; run_number?: number }>>,
+}));
+vi.mock("src/api/simulate-environments/runs", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  listRunTestExecutions: (runTestId: string) =>
+    Promise.resolve({ results: fallbackExecutions.byRunTest[runTestId] ?? [] }),
+}));
 vi.mock("src/sections/agent-playground/useConnectAgentPath", () => ({
   default: () => "/dashboard/agents/connect",
 }));
@@ -207,6 +215,7 @@ const optionsAskedFor = () =>
 describe("NewEpochDrawer", () => {
   beforeEach(() => {
     resetFixRunFixtures();
+  fallbackExecutions.byRunTest = {};
     navigate.mockReset();
     axios.post.mockClear();
     axios.get.mockClear();
@@ -734,5 +743,44 @@ describe("NewEpochDrawer", () => {
     expect(
       screen.getByRole("option", { name: new RegExp(BOOKING.name) }),
     ).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("falls back to the newest completed run when last_run is still running", async () => {
+    const user = userEvent.setup();
+    environments[RETURNS.id] = [
+      {
+        id: "env-returns-1",
+        name: "Returns line",
+        status: "completed",
+        epoch_pickable: true,
+        created_at: "2026-11-01T10:00:00Z",
+        last_run: {
+          test_execution_id: "exec-running-2",
+          run_test_id: "rt-returns-1",
+          run_number: 2,
+          status: "running",
+        } as unknown as ReturnType<typeof run>,
+      },
+    ];
+    fallbackExecutions.byRunTest["rt-returns-1"] = [
+      { id: "exec-running-2", status: "running", run_number: 2 },
+      { id: "exec-finished-1", status: "completed", run_number: 1 },
+    ];
+    fixtureLaunchOptions("exec-running-2", {
+      blocked: { code: "fix_source_running", message: "This run is still going." },
+    });
+    fixtureLaunchOptions("exec-finished-1", {
+      blocked: null,
+      run: { id: "exec-finished-1", number: 1 },
+    });
+
+    show(RETURNS);
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /run epoch/i })).toBeEnabled(),
+    );
+    expect(screen.queryByText("This run is still going.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /run epoch/i }));
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
   });
 });
