@@ -4,7 +4,7 @@ from datetime import timedelta
 from typing import Any
 
 import structlog
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from tfc.ee_stub import _ee_stub
@@ -44,6 +44,8 @@ _ANALYSIS_CALL_CHUNK_SIZE = 200
 _ANALYSIS_CALL_ONLY_FIELDS: tuple[str, ...] = (
     "id",
     "status",
+    "error_message",
+    "error_reason",
     "call_metadata",
     "simulation_call_type",
     "customer_latency_metrics",
@@ -269,6 +271,23 @@ def _build_fix_your_agent_eval_templates(
     )
 
 
+def _analysis_readable_call_filter() -> Q:
+    """Match terminal calls that carry analyzable results.
+
+    Includes completed and failed calls plus cancelled calls that connected
+    (reusing Debug failures' ``CONNECTED`` rule so never-connected cancels with
+    zero duration and null scores are excluded).
+    """
+    from simulate.selectors.debug_failures import CONNECTED
+
+    return Q(
+        status__in=(
+            CallExecution.CallStatus.COMPLETED,
+            CallExecution.CallStatus.FAILED,
+        )
+    ) | (Q(status=CallExecution.CallStatus.CANCELLED) & CONNECTED)
+
+
 def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
     """
     Prepare input data for simulation analysis agent.
@@ -301,7 +320,8 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
         test_execution = TestExecution.objects.get(id=test_execution_id)
 
         call_executions = CallExecution.objects.filter(
-            test_execution=test_execution, status="completed"
+            _analysis_readable_call_filter(),
+            test_execution=test_execution,
         )
 
         call_count = call_executions.count()
@@ -454,23 +474,26 @@ def construct_scenarios_from_calls(
                 "conversation_branch", "Unknown"
             )
 
+            raw_status = getattr(call, "status", None)
+            call_status = raw_status if isinstance(raw_status, str) else ""
             scenario_data = {
                 # Include `call_execution_id` so downstream analysis can reference
                 # specific calls when reporting issues.
                 "call_execution_id": str(call.id),
+                "status": call_status,
                 "simulation_type": str(
                     getattr(call, "simulation_call_type", "") or "voice"
                 ).lower(),
                 "metrics": {
                     "customer_latency_metrics": call.customer_latency_metrics or {},
                     "customer_cost_breakdown": call.customer_cost_breakdown or {},
-                    "customer_cost_cents": call.customer_cost_cents or 0,
-                    "avg_agent_latency_ms": call.avg_agent_latency_ms or 0,
-                    "response_time_ms": call.response_time_ms or 0,
-                    "agent_interruption_count": call.ai_interruption_count or 0,
-                    "user_interruption_count": call.user_interruption_count or 0,
-                    "talk_ratio": call.talk_ratio or 0.0,
-                    "csat": call.overall_score or 0.0,
+                    "customer_cost_cents": call.customer_cost_cents,
+                    "avg_agent_latency_ms": call.avg_agent_latency_ms,
+                    "response_time_ms": call.response_time_ms,
+                    "agent_interruption_count": call.ai_interruption_count,
+                    "user_interruption_count": call.user_interruption_count,
+                    "talk_ratio": call.talk_ratio,
+                    "csat": call.overall_score,
                 },
                 "conversation_branch": branch,
                 "branch_category": call.call_metadata.get("row_data", {}).get(
@@ -486,6 +509,12 @@ def construct_scenarios_from_calls(
                     "situation", ""
                 ),
             }
+            error_message = getattr(call, "error_message", None)
+            if isinstance(error_message, str) and error_message:
+                scenario_data["error_message"] = error_message
+            error_reason = getattr(call, "error_reason", None)
+            if isinstance(error_reason, str) and error_reason:
+                scenario_data["error_reason"] = error_reason
 
             # For chat simulations, include per-call chat metrics stored on the call.
             if str(getattr(call, "simulation_call_type", "") or "").lower() in {
