@@ -787,6 +787,9 @@ export default function ChangeMarkers({
   // How far from the row's left a label may run, so it stays clear of "All
   // changes (N)"; null until the row and the button have a width.
   const [limit, setLimit] = useState(null);
+  // Measured after every render, as any of them can change the row's or
+  // the button's width; the limit is set only when it moved.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const row = rowRef.current?.offsetWidth ?? 0;
     const button = buttonRef.current?.offsetWidth ?? 0;
