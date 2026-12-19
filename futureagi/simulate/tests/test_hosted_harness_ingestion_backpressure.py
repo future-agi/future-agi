@@ -748,8 +748,8 @@ def test_prefetch_runs_only_after_current_attempt_check_and_fetches_newest_per_k
     )
     with (
         patch(
-            "simulate.services.hosted_harness_ingestion.HostedHarnessArtifact.no_workspace_objects",
-            _FakeArtifactQS(),
+            "simulate.services.hosted_harness_ingestion.HostedHarnessArtifact",
+            SimpleNamespace(no_workspace_objects=_FakeArtifactQS()),
         ),
         patch(
             "simulate.services.hosted_harness_ingestion._rerun_started_at",
@@ -809,8 +809,8 @@ def test_locked_apply_path_latest_tool_trace_performs_zero_storage_reads_when_pr
             return_value=None,
         ),
         patch(
-            "simulate.services.hosted_harness_ingestion.HostedHarnessArtifact.no_workspace_objects",
-            art_qs,
+            "simulate.services.hosted_harness_ingestion.HostedHarnessArtifact",
+            SimpleNamespace(no_workspace_objects=art_qs),
         ),
         patch(
             "simulate.services.hosted_harness_ingestion.get_storage_client"
