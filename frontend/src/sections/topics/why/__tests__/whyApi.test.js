@@ -70,6 +70,7 @@ import {
   topicMeasureOptions,
   unsaveExplanation,
   verdictCause,
+  verdictSentence,
   waterfallModel,
   guardNextVersion,
   guardOffer,
@@ -2404,5 +2405,54 @@ describe("laneLabelFor", () => {
     expect(laneLabelFor("model")).toBe("Model & provider");
     expect(laneLabelFor("prompt", true)).toBe("Prompts");
     expect(laneLabelFor("nope")).toBe("");
+  });
+});
+
+describe("verdictSentence", () => {
+  const noise = (unit, lo, hi, sentence) =>
+    explanation({
+      result: {
+        series: { unit, points: [] },
+        verdict: { kind: "noise", headline: "Not a real change", sentence },
+        change: {
+          onset: null,
+          segments: [],
+          normal_band: { lo, hi, method: "same_weekday_4w" },
+          is_noise: true,
+        },
+      },
+    });
+
+  it("ends a saved noise sentence on the range the unit can read", () => {
+    const cost = noise(
+      "USD",
+      -20.34,
+      22.69,
+      "Cost on Dec 1 is inside its normal range for a Sunday, -$20.34 to $22.69.",
+    );
+    expect(verdictSentence(cost)).toBe(
+      "Cost on Dec 1 is inside its normal range for a Sunday, $0–$22.69.",
+    );
+    const count = noise(
+      "count",
+      -4668,
+      5207,
+      "Span count on Dec 1 is inside its normal range, -4,668 to 5,207.",
+    );
+    expect(verdictSentence(count)).toBe(
+      "Span count on Dec 1 is inside its normal range, 0–5,207.",
+    );
+  });
+
+  it("keeps a range the unit can already read as the server wrote it", () => {
+    const rate = noise(
+      "%",
+      3.1,
+      4.2,
+      "Error rate on Dec 1 is inside its normal range, 3.1% to 4.2%.",
+    );
+    expect(verdictSentence(rate)).toBe(
+      "Error rate on Dec 1 is inside its normal range, 3.1% to 4.2%.",
+    );
   });
 });

@@ -4472,7 +4472,38 @@ export function restoreLine(explanation) {
 export function verdictSentence(explanation) {
   const sentence = explanation?.result?.verdict?.sentence;
   if (!isText(sentence)) return "";
-  return [sentence.trim(), restoreLine(explanation)].filter(Boolean).join(" ");
+  return [
+    heldSentence(sentence.trim(), explanation.result),
+    restoreLine(explanation),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+// A noise verdict's sentence ends on the normal range it read (", −$20.34
+// to $22.69."). A snapshot saved before the server held that range to what
+// the unit can read keeps it raw: the sentence then ends on the held range,
+// as the tile and band beside it read it ("$0–$22.69").
+// A comma inside the range only ever groups digits ("−4,668 to 5,207").
+const RANGE_TAIL = /, (?:[^,]|,\d)+ to (?:[^,]|,\d)+\.$/;
+
+function heldSentence(sentence, result) {
+  const band = result?.change?.normal_band;
+  if (
+    result?.verdict?.kind !== "noise" ||
+    !isNumber(band?.lo) ||
+    !isNumber(band?.hi) ||
+    !RANGE_TAIL.test(sentence)
+  ) {
+    return sentence;
+  }
+  const unit = unitOf(result);
+  const held = heldRange(band.lo, band.hi, unit);
+  if (held.lo === band.lo && held.hi === band.hi) return sentence;
+  return sentence.replace(
+    RANGE_TAIL,
+    `, ${rangeText(held.lo, held.hi, unit)}.`,
+  );
 }
 
 /**
