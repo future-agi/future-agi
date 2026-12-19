@@ -4751,6 +4751,7 @@ class TestExecutor:
                 from simulate.services.voice_billing import (
                     billable_voice_sim_minutes,
                     billable_voice_sim_seconds,
+                    emit_native_voice_model_usage,
                 )
 
                 billable_secs = billable_voice_sim_seconds(
@@ -4759,7 +4760,13 @@ class TestExecutor:
                 billable_mins = billable_voice_sim_minutes(
                     call_execution.duration_seconds
                 )
-                if billable_secs > 0 and billable_mins > 0:
+                if (
+                    billable_secs > 0
+                    and billable_mins > 0
+                    and emit is not None
+                    and UsageEvent is not None
+                    and BillingEventType is not None
+                ):
                     emit(
                         UsageEvent(
                             event_id=voice_call_usage_event_id(call_execution),
@@ -4776,6 +4783,17 @@ class TestExecutor:
                             },
                         )
                     )
+                if billable_secs > 0:
+                    try:
+                        emit_native_voice_model_usage(
+                            call_execution,
+                            org_id=str(organization.id),
+                        )
+                    except Exception:
+                        logger.exception(
+                            "native_voice_model_usage_emit_failed",
+                            call_execution_id=str(call_execution.id),
+                        )
             except Exception:
                 pass
 

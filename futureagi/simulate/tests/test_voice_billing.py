@@ -106,3 +106,182 @@ def test_native_run_usage_sums_seconds_before_dividing():
         usage = harness_usage.native_sim_usage("exec")
     # 10 + 61 + 10 (floor) = 81 seconds, not 1 + 2 + 1 whole minutes.
     assert usage["voice_sim_minutes"] == Decimal("1.350000")
+
+
+def test_native_voice_component_provider_cost_priority():
+    """Measured STT+LLM+TTS costs take priority over cents and duration fallback."""
+    from simulate.services.voice_billing import (
+        native_voice_call_provider_cost_usd,
+        native_voice_fallback_provider_cost_usd,
+    )
+
+    # 1. Sub-cent customer_cost_breakdown floats
+    call_breakdown = SimpleNamespace(
+        duration_seconds=60,
+        customer_cost_breakdown={
+            "stt": {"cost": 0.00768},
+            "llm": {"cost": 0.01234},
+            "tts": {"cost": 0.00880},
+        },
+        provider_call_data={},
+        stt_cost_cents=0,
+        llm_cost_cents=1,
+        tts_cost_cents=0,
+        cost_cents=1,
+    )
+    assert native_voice_call_provider_cost_usd(call_breakdown) == Decimal("0.028820")
+
+    # 2. provider_call_data costBreakdown floats
+    call_provider_data = SimpleNamespace(
+        duration_seconds=60,
+        customer_cost_breakdown=None,
+        provider_call_data={
+            "vapi": {"costBreakdown": {"stt": 0.01, "llm": 0.02, "tts": 0.015}}
+        },
+        stt_cost_cents=0,
+        llm_cost_cents=0,
+        tts_cost_cents=0,
+        cost_cents=0,
+    )
+    assert native_voice_call_provider_cost_usd(call_provider_data) == Decimal(
+        "0.045000"
+    )
+
+    # 3. Stored integer cent fields (STT + LLM + TTS)
+    call_cents = SimpleNamespace(
+        duration_seconds=60,
+        customer_cost_breakdown=None,
+        provider_call_data={},
+        stt_cost_cents=2,
+        llm_cost_cents=3,
+        tts_cost_cents=1,
+        cost_cents=9,
+    )
+    assert native_voice_call_provider_cost_usd(call_cents) == Decimal("0.060000")
+
+    # 4. Total cost_cents fallback when per-stage cents absent
+    call_total_only = SimpleNamespace(
+        duration_seconds=60,
+        customer_cost_breakdown=None,
+        provider_call_data={},
+        stt_cost_cents=0,
+        llm_cost_cents=0,
+        tts_cost_cents=0,
+        cost_cents=7,
+    )
+    assert native_voice_call_provider_cost_usd(call_total_only) == Decimal("0.070000")
+
+    # 5. Duration fallback when provider breakdown is absent (10s floor applies)
+    call_duration_only = SimpleNamespace(
+        duration_seconds=5,
+        customer_cost_breakdown=None,
+        provider_call_data={},
+        stt_cost_cents=None,
+        llm_cost_cents=None,
+        tts_cost_cents=None,
+        cost_cents=None,
+    )
+    assert native_voice_call_provider_cost_usd(
+        call_duration_only
+    ) == native_voice_fallback_provider_cost_usd(10)
+    assert native_voice_call_provider_cost_usd(call_duration_only) > Decimal("0")
+
+    # 6. Disconnected call with 0 duration and no costs bills $0
+    call_zero = SimpleNamespace(
+        duration_seconds=0,
+        customer_cost_breakdown=None,
+        provider_call_data={},
+        stt_cost_cents=None,
+        llm_cost_cents=None,
+        tts_cost_cents=None,
+        cost_cents=None,
+    )
+    assert native_voice_call_provider_cost_usd(call_zero) == Decimal("0")
+
+
+def test_emit_native_voice_model_usage_only_when_v2_per_minute_retired(monkeypatch):
+    """Native voice emits rl_environment_model_micros under V2 retirement, never on V1."""
+    import sys
+    import types
+    import uuid
+    from datetime import UTC, datetime
+
+    from simulate.services import harness_usage, voice_billing
+
+    emitted = []
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+
+    call = SimpleNamespace(
+        id=uuid.uuid4(),
+        started_at=datetime(2026, 4, 1, 12, 0, 0, tzinfo=UTC),
+        duration_seconds=120,
+        customer_cost_breakdown={
+            "stt": {"cost": 0.02},
+            "llm": {"cost": 0.05},
+            "tts": {"cost": 0.03},
+        },
+        provider_call_data={},
+        stt_cost_cents=2,
+        llm_cost_cents=5,
+        tts_cost_cents=3,
+        cost_cents=10,
+        test_execution=SimpleNamespace(
+            run_test=SimpleNamespace(workspace_id=uuid.uuid4())
+        ),
+    )
+
+    # Case A: V2 catalog with retired voice_sim_minutes -> emits 100,000 micros ($0.10).
+    retired_cat = SimpleNamespace(
+        usage_rates={
+            "rl_environment_model_usd": SimpleNamespace(
+                plan_usd={}, usd=Decimal("1"), tiers=()
+            )
+        }
+    )
+    pv2_retired = types.ModuleType("ee.cloud.billing.pricing_v2")
+    pv2_retired.load_catalog = lambda: retired_cat
+    pv2_retired.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
+    consumer_v2 = types.ModuleType("ee.cloud.billing.consumer")
+    consumer_v2._org_uses_v2_first = lambda _org_id: True
+    billing_pkg = types.ModuleType("ee.cloud.billing")
+    billing_pkg.pricing_v2 = pv2_retired
+    billing_pkg.consumer = consumer_v2
+    cloud_pkg = types.ModuleType("ee.cloud")
+    cloud_pkg.billing = billing_pkg
+
+    monkeypatch.setitem(sys.modules, "ee.cloud", cloud_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing", billing_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_retired)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.consumer", consumer_v2)
+
+    assert voice_billing.emit_native_voice_model_usage(call, org_id="org-v2") is True
+    assert len(emitted) == 1
+    assert emitted[0].event_type == "rl_environment_model_micros"
+    assert emitted[0].amount == 100_000
+    assert emitted[0].event_id == voice_billing.native_voice_model_usage_event_id(call)
+    assert emitted[0].properties["call_type"] == "native_voice"
+
+    # Case B: Legacy V1 paid org -> must NOT emit model credits (no double-charging).
+    emitted.clear()
+    consumer_v2._org_uses_v2_first = lambda _org_id: False
+    assert voice_billing.emit_native_voice_model_usage(call, org_id="org-v1") is False
+    assert emitted == []
+
+    # Case C: Pre-retirement V2 catalog (voice_sim_minutes still priced > 0) -> no double-charging.
+    emitted.clear()
+    consumer_v2._org_uses_v2_first = lambda _org_id: True
+    active_voice_cat = SimpleNamespace(
+        usage_rates={
+            "voice_sim_minutes": SimpleNamespace(
+                plan_usd={}, usd=Decimal("0.25"), tiers=()
+            ),
+            "rl_environment_model_usd": SimpleNamespace(
+                plan_usd={}, usd=Decimal("1"), tiers=()
+            ),
+        }
+    )
+    pv2_retired.load_catalog = lambda: active_voice_cat
+    pv2_retired.V2_RETIRED_LEGACY_DIMENSIONS = frozenset()
+    assert voice_billing.emit_native_voice_model_usage(call, org_id="org-v2") is False
+    assert emitted == []

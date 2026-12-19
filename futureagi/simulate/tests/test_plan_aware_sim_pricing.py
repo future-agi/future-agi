@@ -31,6 +31,7 @@ def _install_fake_v2_billing(
     sandbox_vcpu_usd: float = 0.048,
     sandbox_ram_usd: float = 0.015,
     text_usd: float = 0.000002,
+    model_credit_usd: float = 1.0,
 ):
     """Install lightweight fake ee.cloud.billing modules for Pricing V2 uniform simulation pricing.
 
@@ -40,11 +41,13 @@ def _install_fake_v2_billing(
     vcpu_rate = SimpleNamespace(plan_usd=None, usd=sandbox_vcpu_usd, tiers=None)
     ram_rate = SimpleNamespace(plan_usd=None, usd=sandbox_ram_usd, tiers=None)
     text_rate = SimpleNamespace(plan_usd=None, usd=text_usd, tiers=None)
+    model_rate = SimpleNamespace(plan_usd=None, usd=model_credit_usd, tiers=None)
     catalog = SimpleNamespace(
         usage_rates={
             "sandbox_vcpu_hours": vcpu_rate,
             "sandbox_ram_gib_hours": ram_rate,
             "simulate_text_tokens": text_rate,
+            "rl_environment_model_usd": model_rate,
         },
     )
 
@@ -165,7 +168,10 @@ def test_provisional_batch_and_native_sim_usd_use_uniform_v2_simulation_pricing(
         attempt_number=1,
         expires_at=timezone.now() + timedelta(hours=1),
         usage_report={
-            "records": [{"action": "voice_call", "amount": 2, "outcome": "completed"}]
+            "records": [
+                {"action": "voice_call", "amount": 2, "outcome": "completed"},
+                {"action": "text_call", "amount": 10000, "outcome": "completed"},
+            ]
         },
         sandbox_runtime=sandbox_runtime,
     )
@@ -195,23 +201,27 @@ def test_provisional_batch_and_native_sim_usd_use_uniform_v2_simulation_pricing(
         sandbox_runtime=sandbox_runtime,
     )
 
+    # dev_job: 10,000 text tokens ($0.0200) + 1 hr sandbox ($0.1560) = $0.1760;
+    # voice_call per-minute rate is $0 under V2.
     dev_usd, _ = harness_usage.provisional_sim_usd(dev_job)
     biz_usd, _ = harness_usage.provisional_sim_usd(biz_job)
-    assert dev_usd == Decimal("0.1560")
+    assert dev_usd == Decimal("0.1760")
     assert biz_usd == Decimal("0.1560")
 
     batch = harness_usage.provisional_sim_usd_batch([dev_job, biz_job])
-    assert batch[dev_job.id][0] == Decimal("0.1560")
+    assert batch[dev_job.id][0] == Decimal("0.1760")
     assert batch[biz_job.id][0] == Decimal("0.1560")
 
     dev_rated = harness_usage.rated_run_cost(dev_job, provisional=True)
     biz_rated = harness_usage.rated_run_cost(biz_job, provisional=True)
-    assert dev_rated["sim_only_usd"] == Decimal("0.0000")
+    assert dev_rated["sim_only_usd"] == Decimal("0.0200")
     assert dev_rated["sandbox_usd"] == Decimal("0.1560")
-    assert dev_rated["sim_usd"] == Decimal("0.1560")
+    assert dev_rated["sim_usd"] == Decimal("0.1760")
+    assert biz_rated["sim_only_usd"] == Decimal("0.0000")
     assert biz_rated["sim_usd"] == Decimal("0.1560")
 
-    # Native voice execution still tracks voice_sim_minutes telemetry but bills $0 per-minute under V2.
+    # Native voice execution tracks voice_sim_minutes telemetry AND prices its
+    # simulator component provider cost (STT + LLM + TTS) as model credits under V2.
     agent = AgentDefinition.no_workspace_objects.create(
         organization=business_org,
         workspace=business_ws,
@@ -250,7 +260,45 @@ def test_provisional_batch_and_native_sim_usd_use_uniform_v2_simulation_pricing(
     )
     native_usd, native_usage = harness_usage.native_sim_usd(native_exec.id)
     assert native_usage["voice_sim_minutes"] == Decimal("2")
-    assert native_usd == Decimal("0.0000")
+    assert native_usage["rl_environment_model_usd"] == Decimal("0.060000")
+    assert native_usd == Decimal("0.0600")
+
+    # Native voice call with measured STT + LLM + TTS breakdown prices exact component cost
+    # and trips per-run max_credits enforcement on voice-only runs.
+    measured_exec = TestExecution.no_workspace_objects.create(
+        run_test=run_test,
+        agent_definition=agent,
+        status=TestExecution.ExecutionStatus.RUNNING,
+        execution_metadata={
+            harness_usage.NATIVE_RUN_BUDGET_KEY: {
+                "max_credits": 0.05,
+                "eval_cost_usd": "0.0000",
+            }
+        },
+    )
+    CallExecution.no_workspace_objects.create(
+        test_execution=measured_exec,
+        scenario=scenario,
+        phone_number="+15550001234",
+        simulation_call_type=CallExecution.SimulationCallType.VOICE,
+        status=CallExecution.CallStatus.COMPLETED,
+        duration_seconds=90,
+        customer_cost_breakdown={
+            "stt": {"cost": 0.015},
+            "llm": {"cost": 0.045},
+            "tts": {"cost": 0.020},
+        },
+    )
+    measured_usd, measured_usage = harness_usage.native_sim_usd(measured_exec.id)
+    assert measured_usage["voice_sim_minutes"] == Decimal("1.500000")
+    assert measured_usage["rl_environment_model_usd"] == Decimal("0.080000")
+    assert measured_usd == Decimal("0.0800")
+
+    monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: True)
+    run_decision = harness_usage.check_native_run_usage(measured_exec.id)
+    assert run_decision["allowed"] is False
+    assert run_decision["error_code"] == "RUN_CREDIT_LIMIT"
+    assert run_decision["current_usage"] == 0.08
 
 
 def test_v2_dimension_unit_usd_catches_catalog_error_and_falls_back(monkeypatch):
@@ -437,13 +485,13 @@ def test_run_cost_and_native_run_budget_forward_org_id(
         seen_calls.append((dimension, org_id))
         if dimension == "voice_sim_minutes":
             return Decimal("0")
-        if dimension == "sandbox_vcpu_hours":
-            return Decimal("0.048")
+        if dimension == "rl_environment_model_usd":
+            return Decimal("1")
         return Decimal("0")
 
     monkeypatch.setattr(run_cost, "is_cloud_billing_active", lambda: True)
     monkeypatch.setattr(run_cost, "workspace_max_run_credits", lambda _ws: None)
-    monkeypatch.setattr(run_cost, "dimension_unit_usd", _capture_unit_usd)
+    monkeypatch.setattr(harness_usage, "dimension_unit_usd", _capture_unit_usd)
 
     env = SimpleNamespace(
         id=uuid.uuid4(),
@@ -454,7 +502,7 @@ def test_run_cost_and_native_run_budget_forward_org_id(
     assert est["reason"] == "no_history"
     assert seen_calls == [
         ("voice_sim_minutes", str(organization.id)),
-        ("sandbox_vcpu_hours", str(organization.id)),
+        ("rl_environment_model_usd", str(organization.id)),
     ]
 
     native_calls: list[tuple[object, str | None]] = []
@@ -463,11 +511,14 @@ def test_run_cost_and_native_run_budget_forward_org_id(
         execution_id, *, org_id: str | None = None, config=None
     ):
         native_calls.append((execution_id, org_id))
-        return Decimal("0.0000"), {"voice_sim_minutes": Decimal("2")}
+        return Decimal("0.1200"), {
+            "voice_sim_minutes": Decimal("2"),
+            "rl_environment_model_usd": Decimal("0.120000"),
+        }
 
     monkeypatch.setattr(native_run_budget, "native_sim_usd", _capture_native_sim_usd)
     spent = native_run_budget._native_spent_credits(
         uuid.uuid4(), {"eval_cost_usd": "0"}, org_id=str(organization.id)
     )
-    assert spent == 0.0
+    assert spent == 0.12
     assert native_calls[0][1] == str(organization.id)

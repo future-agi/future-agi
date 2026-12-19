@@ -1499,7 +1499,11 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         except ImportError:
             return
 
-        from simulate.services.voice_billing import billable_voice_sim_seconds
+        from simulate.services.voice_billing import (
+            billable_voice_sim_seconds,
+            emit_native_voice_model_usage,
+            native_voice_model_usage_event_id,
+        )
 
         org_id = str(call.test_execution.run_test.organization_id)
 
@@ -1507,6 +1511,9 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         # it, and a rerun that reuses the row gets its own.
         run_id = activity.info().workflow_run_id
         event_id = str(uuid5(NAMESPACE_URL, f"simulate:call-usage:{call.id}:{run_id}"))
+        model_event_id = str(
+            uuid5(NAMESPACE_URL, f"simulate:call-model-usage:{call.id}:{run_id}")
+        )
         billable_secs = billable_voice_sim_seconds(call.duration_seconds)
         billable_mins = billable_voice_sim_minutes(call.duration_seconds)
         if billable_secs <= 0 or billable_mins <= 0:
@@ -1521,6 +1528,7 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         voice_event_id = event_id
         if call.started_at is not None:
             voice_event_id = voice_call_usage_event_id(call)
+            model_event_id = native_voice_model_usage_event_id(call)
             if activity.info().attempt <= 1:
                 claimed = await sync_to_async(claim_voice_call_charge)(call)
                 if not claimed:
@@ -1544,6 +1552,11 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
                     },
                 )
             )
+        await sync_to_async(emit_native_voice_model_usage)(
+            call,
+            org_id=org_id,
+            event_id=model_event_id,
+        )
 
         activity.logger.info(
             "Emitted voice_call usage: "
