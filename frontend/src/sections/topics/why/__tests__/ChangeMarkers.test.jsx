@@ -385,6 +385,53 @@ describe("placeLabels", () => {
     expect(free.onLeft).toBe(false);
   });
 
+  it("turns the main label left when only that keeps a change a day after", () => {
+    // A saved explanation's own numbers: the drop starts Dec 12, the cause
+    // landed the minute before, and a new kind of request came a day after.
+    const result = {
+      change: { onset: { t: "2026-12-12T00:00:00+00:00", direction: "down" } },
+      cause_event_id: "prompt:v24",
+      events: [
+        change(
+          "prompt:v24",
+          "prompt",
+          "2026-12-11T23:59:00+00:00",
+          "Prompt v2.4",
+        ),
+        change(
+          "traffic:cancel",
+          "traffic",
+          "2026-12-13T00:00:00+00:00",
+          "Cancel subscription",
+        ),
+      ],
+      sources: [
+        { source: "prompt", state: "cause", event_id: "prompt:v24" },
+        { source: "traffic", state: "after", event_id: "traffic:cancel" },
+      ],
+    };
+    const range = {
+      from: Date.parse("2026-12-05T00:00:00Z"),
+      to: Date.parse("2026-12-19T00:00:00Z"),
+    };
+    const markers = changeMarkers(result, range);
+    expect(markers.map((m) => m.label)).toEqual([
+      "Prompt v2.4",
+      "Cancel subscription",
+    ]);
+    // The chart's plot, about 72px a day: right of the cause's dot, its
+    // label leaves the next day's change no room on either side.
+    const placed = placeLabels(markers, { left: 48, width: 1016, limit: 1180 });
+    expect(placed.map((m) => [m.label, m.onLeft])).toEqual([
+      ["Prompt v2.4", true],
+      ["Cancel subscription", false],
+    ]);
+    expect(placed[1].events[0].state).toBe("Came after");
+    // With room for both to the right, the main label stays right.
+    const wide = placeLabels(markers, { left: 48, width: 2400 });
+    expect(wide.map((m) => m.onLeft)).toEqual([false, false]);
+  });
+
   it("places dots on the plot's edges", () => {
     const [last] = placeLabels([marker("cause", 1, "Prompt v2.4", true)], PLOT);
     expect(last.onLeft).toBe(true);

@@ -2625,10 +2625,10 @@ describe("How we work this out", () => {
       "What changed: changes from 3 days before to just after it started.",
       "Timing fits: the change landed before it started.",
       "Same days: sessions with the change against those without.",
-      // The design's steps the page now runs: a change to the eval named
-      // apart from the agent's, and new kinds of request split from the
-      // rest over every topic.
-      "Eval or agent: a change to the eval itself is named apart.",
+      // The design's steps the page now runs: re-scoring old sessions when
+      // the eval itself changed (the ⋯ menu's "Re-score with v4"), and new
+      // kinds of request split from the rest over every topic.
+      "Eval or agent: re-score old sessions; if they move, the eval changed.",
       "Different requests: over every topic, new kinds split from the rest.",
       // The split by the attribute the change sits most unevenly across.
       "Where: the group of sessions it moved most unevenly in.",

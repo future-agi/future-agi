@@ -12,8 +12,9 @@ export const METHOD_TITLE = "How we work this out";
 
 // The design's steps the page runs: what changed is read from 3 days
 // before the start to the end of its hour or day (a change after that is
-// "Came after"); a change to the eval itself is named apart from the
-// agent's (re-scoring old sessions with it joins once the page runs it); a
+// "Came after"); when the eval itself changed, the page offers to re-score
+// old sessions with both versions ("Re-score with v4" in its ⋯ menu), and
+// old sessions that move too mean the eval changed, not the agent; a
 // number over every topic is split into new kinds of request and the
 // rest. Replay joins the list once the page runs it. A comparison around a
 // release searches for no start: it splits at the release time, so the
@@ -24,7 +25,7 @@ export const METHOD_STEPS = [
   "What changed: changes from 3 days before to just after it started.",
   "Timing fits: the change landed before it started.",
   "Same days: sessions with the change against those without.",
-  "Eval or agent: a change to the eval itself is named apart.",
+  "Eval or agent: re-score old sessions; if they move, the eval changed.",
   "Different requests: over every topic, new kinds split from the rest.",
   "Where: the group of sessions it moved most unevenly in.",
 ];

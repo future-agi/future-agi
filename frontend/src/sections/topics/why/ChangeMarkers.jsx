@@ -411,12 +411,23 @@ const labelWidth = (label) => label.length * CHAR_PX;
  * label or past the plot. With `limit` (px from the row's left), no label
  * runs past it either, so it stays clear of what sits at the row's right
  * end. The main dot is placed first and always kept, its label cut if it
- * must be; any other dot with no room for its whole label is left out. Each
+ * must be; any other dot with no room for its whole label is left out. The
+ * main label goes right of its dot, or left of it when only that leaves
+ * room for more of the other labels (a change a day after the start). Each
  * kept marker gains `x` (its centre, px), `onLeft` and `maxWidth` (px),
  * left to right.
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export function placeLabels(markers, plot) {
+  const rightFirst = arrangeLabels(markers, plot, false);
+  if (rightFirst.length === markers.length) return rightFirst;
+  const leftFirst = arrangeLabels(markers, plot, true);
+  return leftFirst.length > rightFirst.length ? leftFirst : rightFirst;
+}
+
+// placeLabels with the main label put left of its dot first, when
+// `mainLeft` and it fits there whole.
+function arrangeLabels(markers, plot, mainLeft) {
   const lo = plot.left - 2;
   const hi = isFiniteNumber(plot.limit)
     ? Math.min(plot.left + plot.width, plot.limit)
@@ -439,7 +450,7 @@ export function placeLabels(markers, plot) {
       const right = [Math.max(lo, x - R - 1), x + R + 6 + width];
       const left = [x - R - 6 - width, Math.min(hi, x + R + 1)];
       if (free(right) || free(left)) {
-        const onLeft = !free(right);
+        const onLeft = marker.main && mainLeft ? free(left) : !free(right);
         taken.push(onLeft ? left : right);
         placed.set(marker.key, {
           ...marker,
