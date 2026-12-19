@@ -241,7 +241,11 @@ export function PairedBars({
             <Typography
               variant="s3"
               noWrap
-              sx={{ width: compact ? 48 : 96, color: "text.secondary" }}
+              // A model's own name needs the wider column.
+              sx={{
+                width: compact && lane !== "model" ? 48 : 96,
+                color: "text.secondary",
+              }}
             >
               {compact ? row.short : row.name}
             </Typography>

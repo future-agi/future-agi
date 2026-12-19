@@ -2724,16 +2724,19 @@ export function releasedAs(event) {
 const VERSION_TAIL = /(?:^|\s)(v?\d+(?:\.\d+)*[a-z]?)$/i;
 
 /**
- * The paired bars' one-word names in a row that already names the change:
- * a prompt version's own version ("v2.4") beside "Earlier" (the template's
- * other versions), else "With" and "Without".
+ * The paired bars' short names in a row that already names the change: a
+ * prompt version's own version ("v2.4") beside "Earlier" (the template's
+ * other versions), a model by its own name ("claude-haiku-5-5", without its
+ * provider) beside "Other models", as the design names the bars; else
+ * "With" and "Without".
  */
 export function compactNames(lane, label) {
-  const version =
-    lane === "prompt" ? VERSION_TAIL.exec(String(label ?? "").trim()) : null;
-  return version
-    ? { with: version[1], without: "Earlier" }
-    : { with: "With", without: "Without" };
+  const text = String(label ?? "").trim();
+  const version = lane === "prompt" ? VERSION_TAIL.exec(text) : null;
+  if (version) return { with: version[1], without: "Earlier" };
+  const model = lane === "model" ? text.split("/").pop().trim() : "";
+  if (model) return { with: model, without: OTHER_GROUP.model };
+  return { with: "With", without: "Without" };
 }
 
 /**
@@ -2747,11 +2750,12 @@ export function notItReason(result, eventId, lane) {
     return null;
   }
   const unit = unitOf(result);
-  const [withoutText, withText] = formatPair(
-    cmp.withoutValue,
-    cmp.withValue,
-    unit,
-  );
+  // One rule for a rate, as the design writes it: whole percent, so the
+  // two sides read alike on every page ("75% with it, 74% ...").
+  const [withoutText, withText] =
+    unit === "%"
+      ? [cmp.withoutValue, cmp.withValue].map((v) => formatValue(v, unit, 0))
+      : formatPair(cmp.withoutValue, cmp.withValue, unit);
   const others = (OTHER_GROUP[lane] ?? "The rest").toLowerCase();
   const sides = [
     `On the same days: ${withText} with it,`,
@@ -2811,7 +2815,8 @@ export function ruledOutRows(result, sources = stripSources(result)) {
 // the tool lane leaves such hours out the same way.
 const TOOL_MIN_CALLS = 5;
 const TOOL_TITLE = {
-  latency: "Slowest 1 in 20 calls",
+  // The design's caption, word for word.
+  latency: "Tool speed, slowest 1 in 20 replies",
   errors: "Tool calls that failed",
 };
 const TOOL_HELD_WHILE = {

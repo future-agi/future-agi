@@ -1001,7 +1001,8 @@ describe("Checked, not the cause", () => {
     expect(button).toHaveAttribute("aria-expanded", "true");
     const proof = within(row).getByTestId("why-proof");
     expect(proof).toHaveAttribute("id", button.getAttribute("aria-controls"));
-    expect(within(proof).getByText("Without")).toBeInTheDocument();
+    // The bars are named by model, as the design names them.
+    expect(within(proof).getByText("Other models")).toBeInTheDocument();
     expect(within(proof).getByText("60%")).toBeInTheDocument();
     expect(within(proof).getByText("61%")).toBeInTheDocument();
     // The counts are in the bars' tooltip, not a grey sentence.

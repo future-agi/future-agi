@@ -48,6 +48,8 @@ import {
 const themeOf = (mode = "light") => createTheme({ palette: palette(mode) });
 const URL = "/dashboard/insights/p1/reports/why/e1";
 const OTHER_URL = "/dashboard/insights/p1/reports/why/e2";
+// The tool speed picture's caption, as the design words it.
+const SPEED_CAPTION = "Tool speed, slowest 1 in 20 replies";
 
 // A button that moves the page to another explanation of the project.
 function GoToOther() {
@@ -163,7 +165,7 @@ afterEach(() => {
 describe("toolProofOf", () => {
   it("reads the hours with enough calls, the step and what held", () => {
     const proof = toolProofOf(toolExplanation().result, TOOL_EVENT);
-    expect(proof.title).toBe("Slowest 1 in 20 calls");
+    expect(proof.title).toBe(SPEED_CAPTION);
     expect(proof.points.map((p) => p.y)).toEqual([
       1180, 1220, 1200, 2980, 3050, 3150,
     ]);
@@ -317,7 +319,7 @@ describe("ToolSpeedProof", () => {
   it("shows the tool's speed beside the sessions that held", () => {
     renderIn(<ToolSpeedProof proof={proof()} />);
     const speed = screen.getByTestId("why-tool-speed");
-    expect(within(speed).getByText("Slowest 1 in 20 calls")).toBeVisible();
+    expect(within(speed).getByText(SPEED_CAPTION)).toBeVisible();
     expect(within(speed).getByText("3.1 s, was 1.2 s")).toBeVisible();
     expect(
       within(speed).getByRole("img", { name: "The tool's speed per hour" }),
@@ -391,17 +393,19 @@ describe("ToolSpeedProof", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("keeps each picture's words within 10, and the title within 6", () => {
+  // The owner chose the design's caption, "Tool speed, slowest 1 in 20
+  // replies" (7 words), over the earlier 6-word title budget: the speed
+  // picture holds it and its values within 12.
+  it("keeps each picture's words within 12, and the title within 7", () => {
     renderIn(<ToolSpeedProof proof={proof()} />);
     expect(wordsIn(screen.getByTestId("why-tool-speed"))).toBeLessThanOrEqual(
-      10,
+      12,
     );
     expect(wordsIn(screen.getByTestId("why-tool-held"))).toBeLessThanOrEqual(
       10,
     );
-    expect(
-      countWords(screen.getByText("Slowest 1 in 20 calls").textContent),
-    ).toBeLessThanOrEqual(6);
+    const title = screen.getByText(SPEED_CAPTION);
+    expect(countWords(title.textContent)).toBeLessThanOrEqual(7);
   });
 
   it.each([
@@ -517,9 +521,7 @@ describe("The tool chip's popover", () => {
     fireEvent.click(toolChip());
     const popover = screen.getByTestId("why-chip-popover");
     const proof = within(popover).getByTestId("why-tool-proof");
-    expect(
-      within(proof).getByText("Slowest 1 in 20 calls"),
-    ).toBeInTheDocument();
+    expect(within(proof).getByText(SPEED_CAPTION)).toBeInTheDocument();
     expect(
       within(proof).getByText("Held at 91% as the tool slowed"),
     ).toBeInTheDocument();

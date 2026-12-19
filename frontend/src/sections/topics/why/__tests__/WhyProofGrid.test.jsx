@@ -930,21 +930,25 @@ describe("The balance check", () => {
     );
   });
 
-  it("notes it in a ruled-out change's proof too", () => {
+  // The owner chose the design: a ruled-out change's proof is its reason
+  // and the bars, with nothing between them; the gaps and the balance
+  // check stay in the change's popover.
+  it("keeps a ruled-out change's proof to its reason and bars", () => {
     state.query = loaded(withModel(unbalanced));
     renderPage();
     openModelProof();
     const proof = screen.getByTestId("why-proof");
-    expect(within(proof).getByTestId("why-unbalanced")).toBeInTheDocument();
-    expect(within(proof).getByTestId("why-reweighted")).toHaveTextContent(
-      "Gap −1 · −0.4 reweighted",
+    expect(within(proof).queryByTestId("why-balance")).toBeNull();
+    expect(within(proof).queryByTestId("why-reweighted")).toBeNull();
+    expect(within(proof).getByTestId("why-ruled-out-reason")).toHaveTextContent(
+      "On the same days:",
     );
   });
 
   it("says which gap the ranges describe in the tooltip", async () => {
     state.query = loaded(withModel(unbalanced));
     renderPage();
-    openModelProof();
+    openModelChip();
     fireEvent.mouseOver(screen.getByTestId("why-reweighted"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "The ranges and odds are for this gap.",
@@ -959,10 +963,10 @@ describe("The balance check", () => {
       }),
     );
     renderPage();
-    openModelProof();
-    const proof = screen.getByTestId("why-proof");
-    expect(within(proof).queryByTestId("why-unbalanced")).toBeNull();
-    expect(within(proof).getByTestId("why-reweighted")).toBeInTheDocument();
+    openModelChip();
+    const popover = screen.getByTestId("why-chip-popover");
+    expect(within(popover).queryByTestId("why-unbalanced")).toBeNull();
+    expect(within(popover).getByTestId("why-reweighted")).toBeInTheDocument();
   });
 
   // A rollout where the groups' plain averages sit 32 points apart, though
@@ -980,22 +984,15 @@ describe("The balance check", () => {
       }),
     );
     renderPage();
-    openModelProof();
-    const proof = screen.getByTestId("why-proof");
-    expect(within(proof).queryByTestId("why-unbalanced")).toBeNull();
-    const gap = within(proof).getByTestId("why-reweighted");
+    openModelChip();
+    const popover = screen.getByTestId("why-chip-popover");
+    expect(within(popover).queryByTestId("why-unbalanced")).toBeNull();
+    const gap = within(popover).getByTestId("why-reweighted");
     expect(gap).toHaveTextContent(/^Within-day gap: 0 points$/);
     fireEvent.mouseOver(gap);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "The gap inside each day",
     );
-    // The same note in the chip's popover.
-    openModelChip();
-    expect(
-      within(screen.getByTestId("why-chip-popover")).getByTestId(
-        "why-reweighted",
-      ),
-    ).toHaveTextContent("Within-day gap: 0 points");
   });
 
   it("shows nothing for alike groups whose gap reads the same reweighted", () => {
@@ -1015,10 +1012,10 @@ describe("The balance check", () => {
   it("shows only the note when the run kept no reweighted gap", () => {
     state.query = loaded(withModel({ ...unbalanced, reweighted_effect: null }));
     renderPage();
-    openModelProof();
-    const proof = screen.getByTestId("why-proof");
-    expect(within(proof).getByTestId("why-unbalanced")).toBeInTheDocument();
-    expect(within(proof).queryByTestId("why-reweighted")).toBeNull();
+    openModelChip();
+    const popover = screen.getByTestId("why-chip-popover");
+    expect(within(popover).getByTestId("why-unbalanced")).toBeInTheDocument();
+    expect(within(popover).queryByTestId("why-reweighted")).toBeNull();
   });
 
   it("shows nothing when the run kept no balance check", () => {
@@ -1069,12 +1066,14 @@ describe("Word caps", () => {
     expect(
       wordsIn(within(proof).getByTestId("why-grid").querySelector("p")),
     ).toBeLessThanOrEqual(10);
-    expect(
-      wordsIn(within(proof).getByTestId("why-balance")),
-    ).toBeLessThanOrEqual(6);
     for (const cell of within(proof).getAllByTestId("why-grid-cell")) {
       expect(wordsIn(cell)).toBeLessThanOrEqual(1);
     }
+    // The balance line is the popover's, and stays short there.
+    openModelChip();
+    const popover = screen.getByTestId("why-chip-popover");
+    const balance = within(popover).getByTestId("why-balance");
+    expect(wordsIn(balance)).toBeLessThanOrEqual(6);
   });
 
   it("keeps the model table's title and rows short", () => {
