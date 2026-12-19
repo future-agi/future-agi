@@ -5,7 +5,7 @@ counts keyed by an opaque task id; never a task name, transcript, or judge reaso
 
 * ``hosted_agent`` (a Path B checkpoint): the organization's own source-built chat agent runs
   the whole test split as one hosted run, its model calls relayed to the checkpoint, each trial
-  scored with the train reward rule (``rl_runs.reward``).
+  scored with the train reward rule (``rl_runs.receipt_reward``).
 * ``policy_only`` (a Path A checkpoint): our worker plays each (test task, trial) as its own RL
   session, exactly as a Path A trainer plays a train task, calling the checkpoint for each turn.
 
@@ -208,6 +208,8 @@ _TRAINER_SIDE_CODES = [
     "checkpoint_unreadable",
     "policy_not_called",
     "not_graded",
+    "no_score",
+    "inconclusive",
     "out_of_credits",
 ]
 

@@ -344,9 +344,10 @@ def start_verify(
     environment: HostedHarnessJob, *, agent_version_id: UUID, trials: int
 ) -> HostedHarnessJob:
     """Run ``agent_version_id`` on the held-back cases of the default suite, pinned to
-    that suite. A live or completed verify is final: asking again returns it, whatever
-    its trials, so the held-back cases cannot be sampled twice. After one that failed
-    or was canceled, asking again starts a new one.
+    that suite. A live verify or a completed verify with at least one measured execution
+    is final: asking again returns it, whatever its trials, so the held-back cases cannot
+    be sampled twice. After one that failed, was canceled, or completed with zero
+    measured executions (up to the retry cap), asking again starts a new one.
 
     The advisory lock and ``version_verify`` keep a repeated request to one verify;
     the idempotency key is unique per verify, so no run a caller names can stand in

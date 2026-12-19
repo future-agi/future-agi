@@ -55,10 +55,14 @@ POLICY_SECRET_PURPOSE = "policy_endpoint"
 # As agent-learning-kit ``fi/alk/harness/terminal_verdict.py`` defines them (the web backend does
 # not ship that package): ``reward_for`` gives 1 to passed, 0 to failed and None to anything else,
 # and every reward names the definition that scored it.
-REWARD_DEFINITION = "futureagi.reward.v2"
-# The definitions whose verdicts this mapping turns into rewards. v2 (TH-12811) changed only which
-# off-script trials are graded, not what a verdict earns, so a receipt ALK stamped v1 keeps its reward.
-KNOWN_REWARD_DEFINITIONS = frozenset({"futureagi.reward.v1", REWARD_DEFINITION})
+# v3 scores agent-domain errored trials with policy calls as 0.0 and leaves all-not_applicable or
+# proof-withheld passes ungraded (None with code ``no_score`` or ``inconclusive``).
+REWARD_DEFINITION = "futureagi.reward.v3"
+# The definitions whose verdicts this mapping turns into rewards. Prior v1/v2 receipts remain
+# accepted so historical runs keep their recorded rewards alongside v3.
+KNOWN_REWARD_DEFINITIONS = frozenset(
+    {"futureagi.reward.v1", "futureagi.reward.v2", REWARD_DEFINITION}
+)
 REWARDS = {"passed": 1.0, "failed": 0.0}
 POLICY_NOT_CALLED = "policy_not_called"
 POLICY_NOT_ROUTED = "policy_not_routed"
