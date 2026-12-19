@@ -24,6 +24,42 @@ const VIEW_TITLES = {
 const LiveInsights = lazy(() => import("../live/LiveInsights"));
 const OUTLINE_MS = 2400;
 
+// "One group, or two together?": the grid crosses the Which groups cards'
+// attributes; with fewer than two, the attributes Split by suggests for this
+// topic fill in. Drawn only while the fold is open, so a closed fold reads
+// nothing.
+function PairGrid({ scope, topicId, measure, axes, units }) {
+  const suggested = useLiveRead(
+    "suggestions",
+    {
+      project_id: scope.project_id,
+      lens: scope.lens,
+      measure: measure.id,
+      start: scope.start,
+      end: scope.end,
+      topic_id: topicId,
+    },
+    axes.length < 2,
+  );
+  const gridAxes = pairAxes(axes, suggested.data?.suggested);
+  if (gridAxes.length < 2) return null;
+  return (
+    <TopicPairGrid
+      scope={scope}
+      topicId={topicId}
+      axes={gridAxes}
+      units={units}
+    />
+  );
+}
+PairGrid.propTypes = {
+  scope: PropTypes.object.isRequired,
+  topicId: PropTypes.string.isRequired,
+  measure: PropTypes.object.isRequired,
+  axes: PropTypes.array.isRequired,
+  units: PropTypes.string,
+};
+
 export default function TopicExploreFold({
   scope,
   topicId,
@@ -50,21 +86,6 @@ export default function TopicExploreFold({
     };
   }, [open, focus]);
   const topicScope = { ...scope, topic_id: topicId };
-  // The grid crosses the Which groups cards' attributes; with fewer than
-  // two, the attributes Split by suggests for this topic fill in.
-  const suggested = useLiveRead(
-    "suggestions",
-    {
-      project_id: scope.project_id,
-      lens: scope.lens,
-      measure: measure.id,
-      start: scope.start,
-      end: scope.end,
-      topic_id: topicId,
-    },
-    open && axes.length < 2,
-  );
-  const gridAxes = pairAxes(axes, suggested.data?.suggested);
   const view = (name) => (
     <Stack gap={0.5}>
       {/* explore.js:393-394: each view can be added to a dashboard. */}
@@ -116,14 +137,13 @@ export default function TopicExploreFold({
       {open && (
         <>
           {view("moved")}
-          {gridAxes.length >= 2 && (
-            <TopicPairGrid
-              scope={scope}
-              topicId={topicId}
-              axes={gridAxes}
-              units={units}
-            />
-          )}
+          <PairGrid
+            scope={scope}
+            topicId={topicId}
+            measure={measure}
+            axes={axes}
+            units={units}
+          />
           <Box
             ref={evals}
             data-testid="topic-explore-evals"

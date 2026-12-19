@@ -326,7 +326,9 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   // one saved, so it stays picked when it has gone quiet.
   const named = (environments.data ?? []).map((item) => item.value);
   const saved = (config.environment ?? "").trim();
-  const environmentChoices = [...new Set([...named, ...(saved ? [saved] : [])])];
+  const environmentChoices = [
+    ...new Set([...named, ...(saved ? [saved] : [])]),
+  ];
   const readLabel = `${unitWord} from ${environment.trim() || "all environments"}${Number.isFinite(week.total) ? ` · ${compactCount(week.total)} in the last 7 days` : ""}`;
 
   const next = async () => {

@@ -1,3 +1,6 @@
+// The plans and hooks Ask's run view reads sit beside the menu items they
+// describe.
+/* eslint-disable react-refresh/only-export-components */
 import React, { forwardRef, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router-dom";

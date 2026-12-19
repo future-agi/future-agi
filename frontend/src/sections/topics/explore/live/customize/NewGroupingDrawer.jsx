@@ -434,6 +434,9 @@ export default function NewGroupingDrawer({
                 autoFocus
                 onChange={(event) => {
                   setQuestion(event.target.value);
+                  // A pick's name goes with its question: your own is
+                  // named after what you type, unless you name it.
+                  if (pick) setName("");
                   setPick(null);
                 }}
                 onKeyDown={(event) => {

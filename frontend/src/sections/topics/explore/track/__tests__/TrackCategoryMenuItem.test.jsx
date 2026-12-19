@@ -244,7 +244,7 @@ describe("TrackCategoryMenuItem", () => {
     const again = renderItem({}, client);
     expect(openItem()).toHaveAttribute(
       "title",
-      "Topics already counts this as “Card declined” in Where it falls short. Opens that topic.",
+      "Topics already counts this as “Card declined” in Where AI falls short. Opens that topic.",
     );
     fireEvent.click(openItem());
     expect(track.mutateAsync).toHaveBeenCalledTimes(1);
