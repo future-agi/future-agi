@@ -37,6 +37,7 @@ import {
   waterfallDigits,
   waterfallModel,
   whereModel,
+  wholePoints,
   windowLabel,
 } from "../whyApi";
 import {
@@ -54,6 +55,13 @@ import {
 } from "./whyFixtures";
 
 const resultWith = (result) => breakdownExplanation({ result }).result;
+// The same on a score, which keeps the headline's rounding at any size; a
+// rate that moved 10 points or more is written in whole points instead.
+const scoreWith = (result) =>
+  resultWith({
+    ...result,
+    series: { ...explanation().result.series, unit: "" },
+  });
 
 const step = (label, d, eventId, source) => ({
   kind: "step",
@@ -202,8 +210,8 @@ describe("one string for the cause's points", () => {
     [82.2, -10.45, 0.65, "Prompt v2.4 · 10.4 of 9.8 points", "10.45"],
     // A cause of −10.4 beside +0.65: padded to "10.40".
     [82.25, -10.4, 0.65, "Prompt v2.4 · 10.4 of 9.75 points", "10.40"],
-    // Already the same: the headline is left as saved.
-    [61, -30.24, -0.76, "Prompt v2.4 · 30.2 of 31 points", "30.2"],
+    // A rate that moved 31 points: whole points, as the title writes it.
+    [61, -30.24, -0.76, "Prompt v2.4 · 30.2 of 31 points", "30"],
   ])(
     "writes the headline's cause as the bar does (after %s, cause %s)",
     (after, d, rest, saved, points) => {
@@ -264,7 +272,10 @@ describe("one string for the cause's points", () => {
 });
 
 describe("waterfallModel", () => {
-  it("rounds the bars as the headline writes them, adding up to the change", () => {
+  // The design's one rounding rule per story: a rate that moved 10 points
+  // or more reads in whole points everywhere ("92% → −30 → −1 → 61%"), as
+  // the title does. Its parts used to keep the headline's tenths ("−30.2").
+  it("rounds a rate that moved 10 points or more in whole points, adding up to the change", () => {
     const model = waterfallModel(resultWith({}));
     expect(model.columns.map((c) => [c.kind, c.label])).toEqual([
       ["anchor", "Before"],
@@ -272,11 +283,11 @@ describe("waterfallModel", () => {
       ["rest", "Not explained"],
       ["anchor", "After"],
     ]);
-    // The headline reads "30.2 of 31 points".
     const parts = model.columns.filter((c) => c.kind !== "anchor");
-    expect(parts.map((c) => c.shown)).toEqual([-30.2, -0.8]);
+    expect(parts.map((c) => c.shown)).toEqual([-30, -1]);
     expect(model.total).toBe(-31);
-    expect(model.digits).toBe(1);
+    expect(model.digits).toBe(0);
+    expect(model.whole).toBe(true);
     const ends = model.columns.filter((c) => c.kind === "anchor");
     expect(ends.map((c) => c.shown)).toEqual([92, 61]);
     expect(model.columns[1]).toMatchObject({
@@ -295,7 +306,36 @@ describe("waterfallModel", () => {
     ]);
     expect(rolloutText(rolled[0].rollout)).toBe("84% rolled out");
     // The rollout does not touch the rounding.
-    expect(model.columns.map((c) => c.shown)).toEqual([92, -30.2, -0.8, 61]);
+    expect(model.columns.map((c) => c.shown)).toEqual([92, -30, -1, 61]);
+  });
+
+  it("writes the title's levels and a whole change where the cause is a half", () => {
+    // 92.1% to 60.6% with a cause of −31.5: the title reads "61% ↓31", so
+    // the waterfall reads 92% −31 61%, with nothing left not explained.
+    const model = waterfallModel(
+      resultWith({
+        waterfall: waterfall(
+          92.1,
+          60.6,
+          [step("Prompt v2.4", -31.5, PROMPT_EVENT, "prompt")],
+          0,
+        ),
+      }),
+    );
+    expect(model.columns.map((c) => c.shown)).toEqual([92, -31, 61]);
+    expect(model.total).toBe(-31);
+    expect(wholePoints(92.1, 60.6, "%")).toBe(-31);
+    expect(causeHeadline("Prompt v2.4 · 31.5 of 31.5 points", model)).toBe(
+      "Prompt v2.4 · 31 of 31 points",
+    );
+  });
+
+  it("keeps tenths for a small move, a low level or any other unit", () => {
+    expect(wholePoints(92, 82.2, "%")).toBeNull();
+    expect(wholePoints(25, 4, "%")).toBeNull();
+    expect(wholePoints(1200, 880, "ms")).toBeNull();
+    expect(wholePoints(null, 61, "%")).toBeNull();
+    expect(waterfallModel(scoreWith({})).whole).toBe(false);
   });
 
   it("gives no rollout without a cause, or to a cause with neither ramp nor share", () => {
@@ -326,7 +366,7 @@ describe("waterfallModel", () => {
     // Rounded together, the spare tenth would go to the cause: −30.3.
     expect(largestRemainder(parts, -30.87, 1)[0]).toEqual([-30.3, -0.6]);
     const model = waterfallModel(
-      resultWith({
+      scoreWith({
         waterfall: waterfall(
           92,
           61.13,
@@ -344,7 +384,7 @@ describe("waterfallModel", () => {
     // −30.15 is stored as −30.1499…, so the headline reads "30.1 of 31
     // points"; scaling it first would make an exact half and −30.2.
     const model = waterfallModel(
-      resultWith({
+      scoreWith({
         waterfall: waterfall(
           92,
           61,
@@ -359,7 +399,7 @@ describe("waterfallModel", () => {
 
   it("rounds Before like the parts, and After as Before plus the change", () => {
     const model = waterfallModel(
-      resultWith({
+      scoreWith({
         waterfall: waterfall(
           92.25,
           61.5,
@@ -423,9 +463,10 @@ describe("waterfallModel", () => {
   ])("writes %s with the decimals they need", (_label, d, rest, decimals) => {
     const cause = step("Prompt v2.4", d, PROMPT_EVENT, "prompt");
     const model = waterfallModel(
-      resultWith({ waterfall: waterfall(92, 61, [cause], rest) }),
+      scoreWith({ waterfall: waterfall(92, 61, [cause], rest) }),
     );
-    // A change of 31 is written with a tenth; whole parts need none.
+    // A score's change of 31 is written with a tenth; whole parts need
+    // none.
     expect(model.digits).toBe(1);
     expect(model.partDecimals).toBe(decimals);
   });
@@ -451,7 +492,7 @@ describe("waterfallModel", () => {
 
   it("shares the rounding by largest remainder when no change is the cause", () => {
     const model = waterfallModel(
-      resultWith({
+      scoreWith({
         cause_event_id: null,
         waterfall: waterfall(
           92,
@@ -558,7 +599,8 @@ describe("causeRows", () => {
       eventId: PROMPT_EVENT,
       at: "2026-11-24T22:10:00+00:00",
       until: null,
-      shown: -30.2,
+      // The waterfall's whole points for a 31-point drop.
+      shown: -30,
       cause: true,
     });
     expect(row.comparison).toMatchObject({ withValue: 55, withoutValue: 91 });
@@ -1385,6 +1427,38 @@ describe("whereModel", () => {
       ["orders", "−27", false],
       ["Not set", "−20", false],
     ]);
+  });
+
+  it("says overall the change the title names, in its whole points", () => {
+    // The title reads 92% → 61% "↓31" (a drop of 31.5 between 92.1% and
+    // 60.6%); the split's own reading is −31.41, which used to print "−31"
+    // or "−32" by its rounding, beside a "↓32" title.
+    const base = explanation().result;
+    const where = whereModel(
+      resultWith({
+        change: {
+          ...base.change,
+          onset: { ...base.change.onset, delta: -31.5 },
+          segments: [
+            { ...base.change.segments[0], mean: 92.1 },
+            ...base.change.segments.slice(1),
+          ],
+        },
+        decompose: serviceSplit({
+          delta: -31.41,
+          delta_display: -31.4,
+          digits: 1,
+        }),
+      }),
+    );
+    expect(where.answer).toBe("checkout −37 · overall −31");
+    // A score keeps the split's own reading.
+    const score = whereModel(
+      scoreWith({
+        decompose: serviceSplit({ unit: "", delta_display: -31.4, digits: 1 }),
+      }),
+    );
+    expect(score.answer).toBe("checkout −37 · overall −31.4");
   });
 
   it("says an even split is even, and marks no row", () => {

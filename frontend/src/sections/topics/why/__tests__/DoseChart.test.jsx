@@ -310,9 +310,10 @@ describe("doseModel", () => {
 
   it("brackets the waterfall's part not explained, from Before", () => {
     const model = modelOf(doseExplanation());
+    // The waterfall's whole points for a 31-point drop: −1 not explained.
     expect(model.bracket.from).toBe(92);
-    expect(model.bracket.to).toBeCloseTo(91.2, 9);
-    expect(model.bracket.text).toBe("−0.8");
+    expect(model.bracket.to).toBeCloseTo(91, 9);
+    expect(model.bracket.text).toBe("−1");
   });
 
   it("draws no bracket when the waterfall explains it all", () => {
@@ -621,7 +622,7 @@ describe("The dose chart on the page", () => {
         name:
           "Drop follows rollout: Each 10% on v2.4 · −2.4 points, mean hourly rollout · " +
           "3 days observed, 20% to 80% rollout; 0% to 20% and 80% to 100% " +
-          "extrapolated · Not explained −0.8",
+          "extrapolated · Not explained −1",
       }),
     ).toBeInTheDocument();
   });
@@ -658,23 +659,23 @@ describe("The dose chart on the page", () => {
     // The number alone on the chart, as the design draws it; its name in
     // its tooltip.
     const label = within(dose()).getByTestId("why-dose-bracket-label");
-    expect(label).toHaveTextContent(/^−0\.8$/);
+    expect(label).toHaveTextContent(/^−1$/);
     fireEvent.mouseOver(label);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Not explained −0.8",
+      "Not explained −1",
     );
     const bars = within(screen.getByTestId("why-waterfall"))
       .getAllByTestId("why-waterfall-value")
       .map((value) => value.textContent);
-    expect(bars).toContain("−0.8");
-    // On the 60–100 axis, from 91.2 up to Before at 92: 78% to 80% of the
-    // 180px plot, 3.6px, with a pixel at the least, never the whole plot.
+    expect(bars).toContain("−1");
+    // On the 60–100 axis, from 91 up to Before at 92: 77.5% to 80% of the
+    // 180px plot, 4.5px, with a pixel at the least, never the whole plot.
     const style = getComputedStyle(
       within(dose()).getByTestId("why-dose-bracket"),
     );
-    expect(parseFloat(style.bottom)).toBeCloseTo(78, 6);
-    expect(parseFloat(style.height)).toBeCloseTo(2, 6);
-    expect((parseFloat(style.height) / 100) * 180).toBeCloseTo(3.6, 6);
+    expect(parseFloat(style.bottom)).toBeCloseTo(77.5, 6);
+    expect(parseFloat(style.height)).toBeCloseTo(2.5, 6);
+    expect((parseFloat(style.height) / 100) * 180).toBeCloseTo(4.5, 6);
     expect(style.minHeight).toBe("1px");
   });
 

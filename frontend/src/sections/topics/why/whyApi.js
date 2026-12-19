@@ -687,6 +687,25 @@ export function deltaChip(delta, unit) {
   return `${arrow}${formatAmount(delta, unit)}`;
 }
 
+// A rate that moved this many points or more, between levels of at least
+// this much, is written in whole points everywhere on its page: the
+// design's one rounding rule per story (its whole-point stories).
+const WHOLE_POINTS = 10;
+
+/**
+ * A rate's change in whole points, as its page writes it: the two levels'
+ * whole percents apart, so "92%" to "61%" is 31 points, not the 31.5
+ * between 92.1% and 60.6%. The title's chip, a card's, the waterfall's ends
+ * and parts and "overall" then all add up. Null for any other unit, a move
+ * under 10 points, or a level under 10%, which is written with a tenth.
+ */
+export function wholePoints(before, after, unit) {
+  if (unit !== "%" || !isNumber(before) || !isNumber(after)) return null;
+  if (Math.abs(after - before) < WHOLE_POINTS) return null;
+  if (Math.min(Math.abs(before), Math.abs(after)) < WHOLE_POINTS) return null;
+  return Math.round(after) - Math.round(before);
+}
+
 /** A change without its sign: "31 points", "120 ms", "$0.015". */
 export function formatAmount(amount, unit) {
   if (!isNumber(amount)) return "–";
@@ -1814,7 +1833,9 @@ function roundParts(values, causeIndex, total, digits) {
  * the same decimals and After is that plus `total`, so the end bars agree
  * with the parts. `partDecimals` are the most decimals a printed part
  * needs, which every part is written with. The rest's column is left out
- * when it rounds to nothing.
+ * when it rounds to nothing. A rate that moved 10 points or more is written
+ * in whole points instead (`whole`), as the title writes it: its ends are
+ * the levels' whole percents and every part shares the rounding.
  * `head` marks the one column that carries colour: the cause, else the
  * changes that landed together, else the largest part.
  */
@@ -1853,11 +1874,18 @@ export function waterfallModel(result) {
   let explained = null;
   if (causeIndex !== -1) explained = steps[causeIndex].d;
   else if (!joint) explained = steps.reduce((sum, step) => sum + step.d, 0);
-  const digits = waterfallDigits(delta, explained);
-  const total = roundLikeHeadline(delta, digits);
+  // A rate that moved 10 points or more reads in whole points, its ends
+  // the whole percents the title writes, as the design's waterfall does
+  // ("92% → −30 → −1 → 61%").
+  const whole = wholePoints(before, after, unit);
+  const digits = whole === null ? waterfallDigits(delta, explained) : 0;
+  const total = whole ?? roundLikeHeadline(delta, digits);
+  // In whole points every part, the cause too, shares the rounding, so a
+  // cause of −31.5 in a 31-point change reads −31, not −32 beside a "+1"
+  // not explained; the headline's points follow the bar (causeHeadline).
   const shown = roundParts(
     [...steps.map((step) => step.d), restD],
-    causeIndex,
+    whole === null ? causeIndex : -1,
     total,
     digits,
   );
@@ -1918,7 +1946,15 @@ export function waterfallModel(result) {
   const partDecimals = Math.max(
     ...shown.map((value) => decimalsUsed(value, digits)),
   );
-  return { columns, delta, total, digits, partDecimals, unit };
+  return {
+    columns,
+    delta,
+    total,
+    digits,
+    partDecimals,
+    unit,
+    whole: whole !== null,
+  };
 }
 
 // The cause's points in the last part of a saved headline ("30.2" in
@@ -1956,7 +1992,16 @@ export function causeHeadline(headline, model) {
     return headline;
   }
   const points = formatPartSize(cause.shown, model.partDecimals);
-  return `${head}${before}${points}${tail.slice(whole.length)}`;
+  let rest = tail.slice(whole.length);
+  // In whole points the change it is out of is whole too: "30 of 31
+  // points", as the title and the waterfall write it, not "30 of 31.5".
+  if (model.whole && isNumber(model.total)) {
+    rest = rest.replace(
+      /^( of )[\d.,]+/,
+      `$1${formatPartSize(model.total, model.partDecimals)}`,
+    );
+  }
+  return `${head}${before}${points}${rest}`;
 }
 
 const DIFF_OPS = { "+": "add", "-": "del", " ": "same" };
@@ -3153,11 +3198,18 @@ export function whereModel(result, saved = result?.decompose) {
       worst: even === false && row.worst === true,
     };
   });
-  const overall = formatPart(
-    isNumber(split.delta_display) ? split.delta_display : delta,
-    unit,
-    digits,
-  );
+  // "Overall" is the change the title names, written as it writes it: a
+  // rate that moved 10 points or more in whole points ("−31", beside "↓31"),
+  // not the split's own reading of it (−31.41).
+  const headline = changeOf(result);
+  const points = headline
+    ? wholePoints(headline.before, headline.after, unit)
+    : null;
+  const own = isNumber(split.delta_display) ? split.delta_display : delta;
+  const overall =
+    points !== null
+      ? formatPart(points, unit, 0)
+      : formatPart(own, unit, digits);
   const worst = rows.find((row) => row.worst);
   let answer = `${overall} overall`;
   if (worst) {
