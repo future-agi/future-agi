@@ -261,19 +261,47 @@ def test_edit_refuses_a_harness_filled_eval_whatever_the_body(
         eval_template=template,
         run_test=environment.run_test,
         mapping={},
+        harness_managed=True,
     )
     before = _row(suite)
     clock = _clock(environment)
 
     response = _edit(env_client, environment.id, suite.id, workspace, body)
 
-    assert response.status_code == 400, response.content
+    assert response.status_code == 409, response.content
+    assert response.json()["code"] == "harness_result_column"
     assert (
         response.json()["detail"]
         == "Task completion is set by the harness and can't be edited here."
     )
     assert _row(suite) == before
     assert _clock(environment) == clock
+
+
+@pytest.mark.django_db
+def test_edit_allows_editing_an_unmapped_user_ask_eval(
+    env_client, environment, workspace, no_grading, word_count
+):
+    ask_eval = SimulateEvalConfig.objects.create(
+        name="Ask eval",
+        eval_template=word_count,
+        run_test=environment.run_test,
+        mapping={},
+        harness_managed=False,
+    )
+
+    response = _edit(
+        env_client,
+        environment.id,
+        ask_eval.id,
+        workspace,
+        {"name": "Ask eval v2"},
+    )
+
+    assert response.status_code == 200, response.content
+    ask_eval.refresh_from_db()
+    assert ask_eval.name == "Ask eval v2"
+    assert ask_eval.mapping == {}
 
 
 @pytest.mark.django_db

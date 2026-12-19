@@ -24,7 +24,7 @@ from simulate.serializers.response.agent_definition import (
 )
 from simulate.serializers.response.scenarios import ScenarioResponseSerializer
 from simulate.serializers.simulator_agent import SimulatorAgentSerializer
-from simulate.services.eval_config_edit import has_own_mapping
+from simulate.services.eval_config_edit import is_harness_managed
 from simulate.services.harness_evals import (
     effective_simulation_mapping,
     harness_run_test_ids,
@@ -113,15 +113,12 @@ class SimulateEvalConfigSimpleSerializer(serializers.ModelSerializer):
             harness_runs[obj.run_test_id] = is_harness_run_test(obj.run_test_id)
         return not harness_runs[obj.run_test_id] or regrade_mapping(obj) is not None
 
-    # The rule the environment's eval edit refuses by. A row the harness fills
-    # is the harness's: later harness runs write into it by its fixed id, so
-    # changing it would change what they write into. Shares the lookup above.
+    # The rule the edit routes refuse by. A harness-managed column is owned by
+    # the harness: later harness runs write into it by its fixed id, so neither
+    # edit route may change it.
     @swagger_serializer_method(serializer_or_field=serializers.BooleanField())
     def get_editable(self, obj) -> bool:
-        harness_runs = self.context.setdefault(HARNESS_RUN_TESTS_CONTEXT_KEY, {})
-        if obj.run_test_id not in harness_runs:
-            harness_runs[obj.run_test_id] = is_harness_run_test(obj.run_test_id)
-        return not harness_runs[obj.run_test_id] or has_own_mapping(obj)
+        return not is_harness_managed(obj)
 
 
 class RunTestListAgentSerializer(serializers.ModelSerializer):

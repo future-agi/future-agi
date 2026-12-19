@@ -120840,9 +120840,14 @@ export type simulateApiHarnessEnvironmentsEditEvaluationResponse403 = {
   status: 403;
 };
 
+export type simulateApiHarnessEnvironmentsEditEvaluationResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
 export type simulateApiHarnessEnvironmentsEditEvaluationResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 403>;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 409>;
 };
 
 export type simulateApiHarnessEnvironmentsEditEvaluationResponseSuccess =
@@ -120851,6 +120856,7 @@ export type simulateApiHarnessEnvironmentsEditEvaluationResponseSuccess =
   };
 export type simulateApiHarnessEnvironmentsEditEvaluationResponseError = (
   | simulateApiHarnessEnvironmentsEditEvaluationResponse403
+  | simulateApiHarnessEnvironmentsEditEvaluationResponse409
   | simulateApiHarnessEnvironmentsEditEvaluationResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -133841,6 +133847,11 @@ export type simulateRunTestsPartialUpdateResponse404 = {
   status: 404;
 };
 
+export type simulateRunTestsPartialUpdateResponse409 = {
+  data: RunTestErrorResponseApi;
+  status: 409;
+};
+
 export type simulateRunTestsPartialUpdateResponse500 = {
   data: RunTestErrorResponseApi;
   status: 500;
@@ -133848,7 +133859,7 @@ export type simulateRunTestsPartialUpdateResponse500 = {
 
 export type simulateRunTestsPartialUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateRunTestsPartialUpdateResponseSuccess =
@@ -133858,6 +133869,7 @@ export type simulateRunTestsPartialUpdateResponseSuccess =
 export type simulateRunTestsPartialUpdateResponseError = (
   | simulateRunTestsPartialUpdateResponse400
   | simulateRunTestsPartialUpdateResponse404
+  | simulateRunTestsPartialUpdateResponse409
   | simulateRunTestsPartialUpdateResponse500
   | simulateRunTestsPartialUpdateResponseDefault
 ) & {
@@ -134556,6 +134568,11 @@ export type simulateRunTestsEvalConfigsUpdateCreateResponse404 = {
   status: 404;
 };
 
+export type simulateRunTestsEvalConfigsUpdateCreateResponse409 = {
+  data: EvalErrorResponseApi;
+  status: 409;
+};
+
 export type simulateRunTestsEvalConfigsUpdateCreateResponse500 = {
   data: EvalErrorResponseApi;
   status: 500;
@@ -134563,7 +134580,7 @@ export type simulateRunTestsEvalConfigsUpdateCreateResponse500 = {
 
 export type simulateRunTestsEvalConfigsUpdateCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 404 | 409 | 500>;
 };
 
 export type simulateRunTestsEvalConfigsUpdateCreateResponseSuccess =
@@ -134574,6 +134591,7 @@ export type simulateRunTestsEvalConfigsUpdateCreateResponseError = (
   | simulateRunTestsEvalConfigsUpdateCreateResponse400
   | simulateRunTestsEvalConfigsUpdateCreateResponse401
   | simulateRunTestsEvalConfigsUpdateCreateResponse404
+  | simulateRunTestsEvalConfigsUpdateCreateResponse409
   | simulateRunTestsEvalConfigsUpdateCreateResponse500
   | simulateRunTestsEvalConfigsUpdateCreateResponseDefault
 ) & {

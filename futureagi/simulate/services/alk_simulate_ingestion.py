@@ -3598,12 +3598,20 @@ def _get_or_create_harness_eval_config(
             "filters": {},
             "model": template.model,
             "error_localizer": True,
+            "harness_managed": True,
         },
     )
+    update_fields: list[str] = []
     if config.deleted:
         config.deleted = False
         config.deleted_at = None
-        config.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        update_fields.extend(["deleted", "deleted_at"])
+    if not config.harness_managed:
+        config.harness_managed = True
+        update_fields.append("harness_managed")
+    if update_fields:
+        update_fields.append("updated_at")
+        config.save(update_fields=update_fields)
     return config
 
 

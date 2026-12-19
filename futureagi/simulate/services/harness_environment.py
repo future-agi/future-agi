@@ -2842,7 +2842,7 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
     job's artifact level keeps none, since it has nothing to grade there; the
     row is still listed, never dropped, so it can be seen and removed.
     """
-    from simulate.services.eval_config_edit import has_own_mapping
+    from simulate.services.eval_config_edit import is_harness_managed
     from simulate.services.harness_eval_suggestions import eval_requirement
     from simulate.services.harness_evals import (
         _required_keys,
@@ -2894,13 +2894,13 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
             key for key in _required_keys(template) if key in (config.mapping or {})
         ]
         # `editable` follows the one rule the run test's eval list applies:
-        # only a harness-filled row is locked, and none reaches this list.
+        # only a harness-managed row is locked, and none reaches this list.
         rows.append(
             {
                 **entry,
                 "id": str(config.id),
                 "runnable": keeps_recordings or not reads_recording(config.mapping),
-                "editable": has_own_mapping(config),
+                "editable": not is_harness_managed(config),
                 **eval_requirement(config),
             }
         )

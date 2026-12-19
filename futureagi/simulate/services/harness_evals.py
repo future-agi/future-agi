@@ -1106,7 +1106,15 @@ def selected_eval_configs(
         .select_related("eval_template")
         .order_by("created_at")
     )
-    return [config for config in configs if config.mapping] if mapping_only else configs
+    if not mapping_only:
+        return configs
+    from simulate.services.eval_config_edit import has_own_mapping, is_harness_managed
+
+    return [
+        config
+        for config in configs
+        if not is_harness_managed(config) and has_own_mapping(config)
+    ]
 
 
 def bound_eval_names(run_test: RunTest) -> set[str]:
@@ -1222,7 +1230,21 @@ def add_selected_eval(
                 # report a failure. The template name is matched too, for
                 # the same reason `available` subtracts on both.
                 return config
-        if len([config for config in current if config.mapping]) >= MOST_SELECTED_EVALS:
+        from simulate.services.eval_config_edit import (
+            has_own_mapping,
+            is_harness_managed,
+        )
+
+        if (
+            len(
+                [
+                    config
+                    for config in current
+                    if not is_harness_managed(config) and has_own_mapping(config)
+                ]
+            )
+            >= MOST_SELECTED_EVALS
+        ):
             raise EvalSelectionFull(
                 wanted,
                 f"an environment runs at most {MOST_SELECTED_EVALS} evals; "
@@ -1232,10 +1254,11 @@ def add_selected_eval(
 
 
 def runnable_eval_configs(run_test_id) -> QuerySet[SimulateEvalConfig]:
-    """Configs the evaluator can run, so the platform bills: a harness result column
-    carries an empty mapping (``{}``, the field's default, or none)."""
+    """Configs the evaluator can run, so the platform bills: user-owned configs
+    with an explicit input mapping (excludes harness-managed columns and
+    unmapped configs)."""
     return SimulateEvalConfig.objects.filter(
-        run_test_id=run_test_id, deleted=False
+        run_test_id=run_test_id, deleted=False, harness_managed=False
     ).exclude(Q(mapping__isnull=True) | Q(mapping={}))
 
 

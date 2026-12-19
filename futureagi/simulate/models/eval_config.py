@@ -28,6 +28,7 @@ class SimulateEvalConfig(BaseModel):
     )
     filters = models.JSONField(default=dict, blank=True, null=True)
     error_localizer = models.BooleanField(default=False)
+    harness_managed = models.BooleanField(default=False, db_default=False)
     kb_id = models.ForeignKey(
         KnowledgeBaseFile, on_delete=models.CASCADE, null=True, blank=True
     )

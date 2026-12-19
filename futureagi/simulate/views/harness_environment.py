@@ -323,6 +323,7 @@ from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
     ApiErrorWithDetailsResponseSerializer,
+    ApiTextErrorResponseSerializer,
     EmptyRequestSerializer,
 )
 from tfc.utils.errors import format_validation_error
@@ -4329,7 +4330,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @viewer_denied("edit evaluations")
     @validated_request(
         request_serializer=HarnessEnvironmentEvalEditSerializer,
-        responses={200: SimulateEvalConfigResponseSerializer},
+        responses={
+            200: SimulateEvalConfigResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
+        },
         request_methods=["PATCH"],
         reject_unknown_fields=True,
         operation_id="simulate_api_harness-environments_edit_evaluation",
@@ -4346,23 +4350,24 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         checks and their sentences are the same, but nothing here grades:
         grading a run again is ``runs/{id}/evaluations/run``.
 
-        A row the harness fills is refused whatever the body says. It keeps an
-        empty mapping on purpose, and later harness runs write into it by its
-        fixed id, so for the same reason an edit may not leave a row without
-        inputs of its own. Every refusal comes before the row is saved.
+        A harness-managed column is refused with 409 whatever the body says.
+        A mapped eval may not have all of its inputs cleared. Every refusal
+        comes before the row is saved.
         """
         from django.db import transaction
 
         from simulate.models.eval_config import SimulateEvalConfig
         from simulate.serializers.run_test import SimulateEvalConfigSimpleSerializer
         from simulate.services.eval_config_edit import (
+            HARNESS_RESULT_COLUMN,
             EvalConfigEditRefused,
+            harness_column_refusal,
             has_own_mapping,
+            keeps_own_mapping,
             update_eval_config,
         )
         from simulate.services.harness_evals import (
             EvalSelectionRefused,
-            is_harness_run_test,
             require_recording_if_mapped,
         )
 
@@ -4385,13 +4390,15 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
         name = config.name or "This evaluation"
-        if is_harness_run_test(job.run_test_id) and not has_own_mapping(config):
+        harness_refusal = harness_column_refusal(config)
+        if harness_refusal is not None:
             return Response(
                 build_error_envelope(
-                    f"{name} is set by the harness and can't be edited here.",
-                    status_code=status.HTTP_400_BAD_REQUEST,
+                    harness_refusal,
+                    status_code=status.HTTP_409_CONFLICT,
+                    code=HARNESS_RESULT_COLUMN,
                 ),
-                status=status.HTTP_400_BAD_REQUEST,
+                status=status.HTTP_409_CONFLICT,
             )
         if not request.validated_data:
             return Response(
@@ -4401,9 +4408,12 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        def keeps_its_inputs(edited):
-            if not has_own_mapping(edited):
-                raise EvalConfigEditRefused(f"{name} needs at least one input mapped")
+        had_mapping = has_own_mapping(config)
+        keep_mapping = keeps_own_mapping(name) if had_mapping else None
+
+        def before_save(edited):
+            if keep_mapping is not None:
+                keep_mapping(edited)
             if "mapping" in request.validated_data:
                 require_recording_if_mapped(name, edited.mapping, job.artifact_level)
 
@@ -4414,7 +4424,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                     request.validated_data,
                     organization=request_organization(request),
                     workspace=request_workspace(request),
-                    before_save=keeps_its_inputs,
+                    before_save=before_save,
                 )
                 _touch_content(job)
         except (EvalConfigEditRefused, EvalSelectionRefused) as refused:
