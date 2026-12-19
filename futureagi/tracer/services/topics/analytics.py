@@ -799,6 +799,20 @@ def silent_signal(group: dict, base_rates: dict) -> str | None:
     return best[0] if best else None
 
 
+def silent_detail(group: dict, base_rates: dict) -> dict | None:
+    """The silent failure's signal (``silent_signal``) with its rate and the
+    lens's, so the No errors chip can say "38% of users asked again"; None
+    when the topic is no silent failure."""
+    signal = silent_signal(group, base_rates)
+    if signal is None:
+        return None
+    return {
+        "signal": signal,
+        "rate": _signal_rates(group)[signal],
+        "project_rate": base_rates.get(signal) or 0.0,
+    }
+
+
 def _change(measure_id, now_group, prev_group, q):
     """{value, previous, delta, q, significant} of a topic's measure."""
     value = now_group.get("value") if now_group else None
@@ -1180,6 +1194,8 @@ def topic_rows(
                     costs_most=costs_most_id == tid,
                     scale=count_scale(compared),
                 ),
+                # The No errors chip's signal and its rates, for its words.
+                "silent": silent_detail(now_group, lens_rates),
                 "has_children": tid in parents,
                 "position": getattr(topic, "position", None),
                 "sorting": _sorting(topic),

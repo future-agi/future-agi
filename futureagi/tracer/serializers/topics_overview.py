@@ -214,6 +214,18 @@ class TopicSortingSerializer(serializers.Serializer):
     pct = serializers.FloatField()
 
 
+class TopicSilentSerializer(serializers.Serializer):
+    """The signal that makes a topic a silent failure, with its rate and the
+    lens's, for the No errors chip's words."""
+
+    class Meta:
+        ref_name = "OverviewTopicSilent"
+
+    signal = serializers.CharField()
+    rate = serializers.FloatField()
+    project_rate = serializers.FloatField()
+
+
 class TopicRowSerializer(serializers.Serializer):
     """One topic in any list of topics (CONTRACT §2.7.0)."""
 
@@ -232,6 +244,8 @@ class TopicRowSerializer(serializers.Serializer):
     cost = TopicCostSerializer(allow_null=True)
     sparkline = TopicSparkPointSerializer(many=True)
     chips = serializers.ListField(child=serializers.CharField(), max_length=2)
+    # Why the No errors chip shows; null where it doesn't.
+    silent = TopicSilentSerializer(required=False, allow_null=True)
     has_children = serializers.BooleanField()
     position = serializers.IntegerField(allow_null=True)
     sorting = TopicSortingSerializer(allow_null=True)

@@ -26,6 +26,7 @@ import LiveTopicDetail from "../LiveTopicDetail";
 import {
   brokeReason,
   chartPeriod,
+  silentChipTip,
   silentTip,
   storyOrder,
 } from "../topicPageModel";
@@ -1858,6 +1859,18 @@ describe("live topic breakdown", () => {
       "No errors in Error Feed, but 16% of users asked again",
     );
     expect(screen.getByText("No errors")).toBeVisible();
+  });
+
+  // A Topics row's No errors chip says the same, from the list's read.
+  it("names a row's No errors chip from the signal the list names", () => {
+    const silent = { signal: "reasked", rate: 0.38, project_rate: 0.1 };
+    expect(silentChipTip(silent, "sessions")).toBe(
+      "No errors in Error Feed, but 38% of users asked again",
+    );
+    expect(silentChipTip({ ...silent, signal: "left_mid" }, "calls")).toBe(
+      "No errors in Error Feed, but 38% of calls left mid-conversation",
+    );
+    expect(silentChipTip(null)).toBeUndefined();
   });
 
   it("opens a silent failure's breakdown on what users did", () => {

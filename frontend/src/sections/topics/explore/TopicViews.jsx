@@ -25,6 +25,7 @@ import TopicRowMenu, { ROW_MENU_CLASS } from "./TopicRowMenu";
 import TopicTrend from "./TopicTrend";
 import TopicTimeline from "./TopicTimeline";
 import { metric, shortDay } from "./exploreModel";
+import { silentChipTip } from "./topic/topicPageModel";
 import { Delta, TopicChip, panel, titleStyle } from "./TopicAttention";
 import {
   compactCount,
@@ -68,6 +69,14 @@ const firstSeen = (topic) =>
   Number.isFinite(Date.parse(topic?.first_seen_at))
     ? `First seen ${shortDay(topic.first_seen_at)}`
     : undefined;
+// A row chip's own words: the New chip's first day, the No errors chip's
+// signal ("No errors in Error Feed, but 38% of users asked again").
+const rowChipTip = (id, topic, units) => {
+  if (id === "new") return firstSeen(topic);
+  if (id === "silent_failure" || id === "no_errors")
+    return silentChipTip(topic.silent, units);
+  return undefined;
+};
 
 // A topic still sorting its last 30 days (added from Reports, review or a
 // split): it has no counts to draw yet.
@@ -519,7 +528,7 @@ function TopicGrid({
                         id={id}
                         dense
                         live={live}
-                        tip={id === "new" ? firstSeen(topic) : undefined}
+                        tip={rowChipTip(id, topic, model.unit_label?.many)}
                       />
                     ))}
                   </Stack>
