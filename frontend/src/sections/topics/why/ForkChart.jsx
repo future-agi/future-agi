@@ -734,7 +734,9 @@ function shareAt(ramp, t) {
  * days (`model.cohorts`), each group's value on the UTC day that holds the
  * point, keyed by its role and named by its fixed series word, with "(day)"
  * added when the chart's points are not days; the normal range where it
- * holds at that point; and the change's share measured in that hour. The
+ * holds at that point; a users verdict's what-if after the change ("If
+ * requests matched last week"); and the change's share measured in that
+ * hour. The
  * groups' averages over the compared days are not values at a time, so
  * they are never rows here, and a chart of flat levels has no group rows.
  */
@@ -771,6 +773,16 @@ export function readoutAt(model, t, unit) {
   if (model.band && held) {
     const text = rangeText(model.band.lo, model.band.hi, unit);
     rows.push({ key: "normal", label: "Normal range", text });
+  }
+  // A users verdict's what-if, on the days after the change it is drawn on,
+  // as the design's readout names it.
+  const whatIf = model.counterfactual;
+  if (whatIf && point.x >= whatIf.from && point.x <= whatIf.to) {
+    rows.push({
+      key: "counterfactual",
+      label: "If requests matched last week",
+      text: formatValue(whatIf.value, unit),
+    });
   }
   // An hourly chart reads the ramp's hour; a daily one the day's traces.
   let share = shareAt(model.ramp ?? [], point.x);
