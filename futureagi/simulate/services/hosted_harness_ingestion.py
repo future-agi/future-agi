@@ -509,7 +509,7 @@ def _ingestion_statement_timeout_capped_error() -> HostedHarnessError:
         "ingestion_statement_timeout",
         "Ingestion repeatedly exceeded the database statement timeout.",
         status_code=503,
-        retryable=False,
+        retryable=True,
         details={"retry_after": _ingestion_busy_retry_after_seconds()},
     )
 

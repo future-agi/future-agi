@@ -665,7 +665,7 @@ def test_repeated_statement_timeout_alerts_and_caps_retries_for_same_attempt_sce
 
     assert cap_exc.value.status_code == 503
     assert cap_exc.value.code == "ingestion_statement_timeout"
-    assert cap_exc.value.retryable is False
+    assert cap_exc.value.retryable is True
     assert "Retry-After" in cap_exc.value.headers()
     assert any(
         "statement timeout retry cap exceeded" in rec.getMessage()
