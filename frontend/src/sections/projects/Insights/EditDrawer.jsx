@@ -11,9 +11,11 @@ import {
   Typography,
 } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
+import { closeSnackbar, enqueueSnackbar } from "notistack";
 import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { unitWord } from "src/sections/projects/observePopulation";
 import ScopeFilterBar from "src/sections/projects/ScopeFilterBar";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { insightsKeys, patchConfig } from "./insightsApi";
@@ -60,6 +62,11 @@ const toBody = (draft) => ({
     : {}),
 });
 
+const savedText = ({ rediscover }) =>
+  rediscover
+    ? "Saved. The question or lens changed, so the next run finds its categories afresh."
+    : "Saved. The next run uses these settings.";
+
 // Fields the server kept as sent. An older server saves only the name.
 function unsaved(sent, saved) {
   if (!saved) return [];
@@ -86,6 +93,7 @@ export default function EditDrawer({
   config,
   hasRun = false,
   scopeLabel,
+  sampled,
   onClose,
   onRunNow,
 }) {
@@ -122,16 +130,42 @@ export default function EditDrawer({
         queryKey: insightsKeys.config(config.id),
       });
       queryClient.invalidateQueries({ queryKey: ["insights", "configs"] });
-      setResult({
+      const outcome = {
         missed: unsaved(body, saved),
         // The server forgets the categories when the question or lens moves.
         rediscover:
           Boolean(config.has_taxonomy) && saved?.has_taxonomy === false,
-      });
+      };
+      // In the hub, as the design: a full save closes the drawer and says
+      // so in a toast that can start the next run.
+      if (inHub && !outcome.missed.length) {
+        enqueueSnackbar(savedText(outcome), {
+          variant: "success",
+          action: (key) => (
+            <Button
+              size="small"
+              color="inherit"
+              onClick={() => {
+                closeSnackbar(key);
+                onRunNow();
+              }}
+            >
+              Run now
+            </Button>
+          ),
+        });
+        onClose();
+        return saved;
+      }
+      setResult(outcome);
       return saved;
     });
 
   const busy = saving.state.status === "busy";
+  const sampledText =
+    Number(sampled) > 0
+      ? `${formatCount(sampled)} ${unitWord(config.unit, sampled)}`
+      : "";
   return (
     <SideDrawer
       {...INSIGHTS_REPLAY_BLOCK_PROPS}
@@ -155,7 +189,7 @@ export default function EditDrawer({
               Edit report
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              Changes apply from the next run
+              Changes apply to the next run
             </Typography>
           </Box>
           <IconButton aria-label="Close" onClick={onClose} size="small">
@@ -259,7 +293,13 @@ export default function EditDrawer({
                 </Typography>
                 <Stack direction="row" alignItems="center" gap={1}>
                   <Typography variant="body2" color="text.secondary">
-                    {[scopeLabel || "All", scopeDateLabel(draft.scope)]
+                    {/* As the design: what it reads, then how many the
+                        last run sampled ("Dec 13–19 · 1,000 sessions"). */}
+                    {[
+                      scopeLabel || "All",
+                      scopeLabel ? null : scopeDateLabel(draft.scope),
+                      sampledText,
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
                   </Typography>
@@ -365,9 +405,7 @@ export default function EditDrawer({
                     </Button>
                   }
                 >
-                  {result.rediscover
-                    ? "Saved. The question or lens changed, so the next run finds its categories afresh."
-                    : "Saved. The next run uses these settings."}
+                  {savedText(result)}
                 </Alert>
               ))}
           </Stack>
@@ -390,7 +428,7 @@ export default function EditDrawer({
             {problem || (inHub && hasRun ? "This run stays as it is." : "")}
           </Typography>
           <Button color="inherit" onClick={onClose}>
-            Close
+            {inHub ? "Cancel" : "Close"}
           </Button>
           <Button
             variant="contained"
@@ -398,7 +436,7 @@ export default function EditDrawer({
             onClick={save}
             disabled={busy || Boolean(problem)}
           >
-            Save
+            {inHub ? "Save for next run" : "Save"}
           </Button>
         </Stack>
       </Stack>
@@ -412,6 +450,8 @@ EditDrawer.propTypes = {
   config: PropTypes.object.isRequired,
   hasRun: PropTypes.bool,
   scopeLabel: PropTypes.string,
+  // How many the last run sampled, shown after the scope.
+  sampled: PropTypes.number,
   onClose: PropTypes.func.isRequired,
   onRunNow: PropTypes.func.isRequired,
 };

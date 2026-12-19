@@ -108,6 +108,28 @@ def test_the_estimate_says_why_no_report_can_run(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("action", ["ask", "draft", "preview"])
+def test_a_follow_up_estimate_says_why_it_cannot_be_answered(
+    auth_client, observe_project, managed, license_key, action
+):
+    """A report's follow-up question (and a draft or preview) reads the same
+    built-in models as a run, so its estimate carries the same reason, and
+    the composer can say so before a question fails."""
+    license_key("")
+    body = {"project_id": str(observe_project.id), "action": action}
+    response = auth_client.post(ESTIMATE, body, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["setup_problem"] == {
+        "code": "license",
+        "message": NO_KEY,
+    }
+    license_key("a-license")
+    response = auth_client.post(ESTIMATE, body, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["setup_problem"] is None
+
+
+@pytest.mark.django_db
 def test_a_run_started_anyway_is_refused_before_anything_is_saved(
     auth_client, observe_project, managed, license_key, insight_enabled
 ):

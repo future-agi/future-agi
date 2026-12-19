@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useQueryClient } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
 import {
   Box,
   Button,
@@ -29,7 +30,7 @@ import {
 } from "./insightsApi";
 import { assignAskRefs } from "./insightsCitations";
 import { categoriesFor } from "./insightsDistribution";
-import { formatCount, formatSpan } from "./insightsFormat";
+import { formatClock, formatCount } from "./insightsFormat";
 import { useElapsedSeconds } from "./insightsHooks";
 import {
   ASK_INTERRUPTED,
@@ -123,7 +124,7 @@ function Thinking({ startedAt, reading, hint }) {
           color="text.secondary"
           sx={{ fontVariantNumeric: "tabular-nums" }}
         >
-          {formatSpan(seconds)}
+          {formatClock(seconds)}
         </Typography>
       </Stack>
       <LinearProgress
@@ -306,6 +307,9 @@ export default function AskPanel({ run, lens }) {
   const queryClient = useQueryClient();
   const canRun = useCanStartRuns();
   const credits = useActionCredits(run.project_id, "ask");
+  // Why no question can be answered on this install (no license for the
+  // managed models): the composer says so and stays off, as New report does.
+  const setup = credits.data?.setup || null;
   // A question costs credits, and the server refuses a Viewer one.
   const blocked = !canRun || actionCreditsBlocked(credits);
   const [thread, setThread] = useState(() => readAskThread(runId));
@@ -478,6 +482,7 @@ export default function AskPanel({ run, lens }) {
                 controllers.current.clear();
                 setThread([]);
                 setOpen(false);
+                enqueueSnackbar("Thread cleared", { variant: "success" });
               }}
               sx={{ color: "text.secondary" }}
             >
@@ -527,10 +532,22 @@ export default function AskPanel({ run, lens }) {
         </Box>
       )}
 
-      <ActionCreditNote
-        query={credits}
-        label="Each question, including suggestions and retries"
-      />
+      {setup && canRun ? (
+        <Typography
+          variant="caption"
+          component="p"
+          color="status.danger.fg"
+          data-testid="ask-setup-problem"
+          sx={{ mb: 0.5 }}
+        >
+          {setup.message}
+        </Typography>
+      ) : (
+        <ActionCreditNote
+          query={credits}
+          label="Each question, including suggestions and retries"
+        />
+      )}
       <Box
         component="form"
         onSubmit={(event) => {
@@ -598,7 +615,7 @@ export default function AskPanel({ run, lens }) {
                 ? `Ask anything about these ${formatCount(analysed)} ${noun}…`
                 : VIEWER_CANT_RUN
             }
-            disabled={!canRun}
+            disabled={!canRun || Boolean(setup)}
             multiline
             maxRows={4}
             inputProps={{ "aria-label": "Ask about this report" }}

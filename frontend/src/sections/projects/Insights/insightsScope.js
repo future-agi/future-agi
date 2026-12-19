@@ -103,12 +103,37 @@ export const scopeDateLabel = (scope) =>
       ? "All time"
       : undefined;
 
+// "Dec 13–19 · 1 filter" for a stored scope with no label; "" when it holds
+// no date and no filter (all of the data, which the caller names).
+function unlabelledScope(scope) {
+  if (!scope || typeof scope !== "object") return "";
+  const split = splitWindow(scope.filters);
+  const window = isoWindow(split.window || scope.window);
+  const filters = split.filters;
+  const dateOption = savedDateOption({ ...scope, window });
+  if (!window && !dateOption && !filters.length) return "";
+  const label = scopeLabel({
+    dateOption: dateOption || undefined,
+    window,
+    filters,
+  });
+  const custom = DATE_OPTION_LABELS[CUSTOM];
+  const days =
+    dateOption === CUSTOM && label.startsWith(custom)
+      ? customRangeLabel(window)
+      : undefined;
+  return days ? days + label.slice(custom.length) : label;
+}
+
 /**
  * A stored scope's label as a report shows it: a custom range names the days
  * it read ("Oct 22–23 · 1 filter"), as the scope bar does; any other scope
- * reads as stored.
+ * reads as stored. A scope saved with no label (written by the server, not
+ * the scope bar) is described from its date and filters, so it never reads
+ * as all data when it covers one week.
  */
 export function shownScopeLabel(scope) {
+  if (!scope?.label && !isFixedScope(scope)) return unlabelledScope(scope);
   const label = scope?.label || "";
   const custom = DATE_OPTION_LABELS[CUSTOM];
   const days =
@@ -307,10 +332,15 @@ export function sampleSentence({
   isLowerBound,
   sampleSize,
   handedOver = false,
+  ofTotal,
 }) {
   if (!Number.isFinite(total) || total <= 0) return "";
   const word = unitWord(unit, total);
   const totalText = `${formatCount(total)}${isLowerBound ? "+" : ""}`;
+  // Rows handed over as a sample of a larger selection (a map selection's
+  // 142 of 12,551) are every row read, never all of the selection.
+  if (total <= sampleSize && !isLowerBound && Number(ofTotal) > total)
+    return `Analysing ${totalText} of ${formatCount(ofTotal)} ${unitWord(unit, ofTotal)}`;
   if (total <= sampleSize && !isLowerBound)
     return `Analysing all ${totalText} ${word}`;
   const size = Math.min(sampleSize, total);
@@ -328,8 +358,11 @@ export function sampleShareTip({
   isLowerBound,
   sampleSize,
   handedOver = false,
+  ofTotal,
 }) {
   if (!Number.isFinite(total) || total <= 0) return "";
+  if (total <= sampleSize && !isLowerBound && Number(ofTotal) > total)
+    return "Reads every one handed over, a sample of the selection";
   if (total <= sampleSize) return isLowerBound ? "" : "Reads every one";
   const share = (sampleSize * 100) / total;
   // A sample short of everything never reads as 100%. Against a total still

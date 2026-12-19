@@ -70,6 +70,7 @@ function lensNameOf(config, lensId) {
  * runs as (usage → want, failures → short, experience → feel) when that
  * lens is on, else "What users want".
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function targetLens(reportLens, config) {
   const match = TOPIC_LENSES.find((lens) => lens.insightsLens === reportLens);
   const lensId = match?.id;
@@ -319,10 +320,15 @@ function CategoryTrackingLive({ projectId, configId, reportLens, children }) {
   const mode = useTopicsMode(projectId);
   const config = useTopicsConfig(projectId).data;
   const live = mode === "live";
-  const tracked = useTrackedCategories(projectId, configId, { enabled: live });
+  const lensId = targetLens(reportLens, config);
+  // With the lens, the rows Topics already counts by name come back too and
+  // read "Open in Topics" on load, not only after a first click.
+  const tracked = useTrackedCategories(projectId, configId, {
+    enabled: live,
+    lens: lensId,
+  });
   const value = useMemo(() => {
     if (!live) return null;
-    const lensId = targetLens(reportLens, config);
     return {
       lensId,
       lensName: lensNameOf(config, lensId),
@@ -334,7 +340,7 @@ function CategoryTrackingLive({ projectId, configId, reportLens, children }) {
         ]),
       ),
     };
-  }, [live, reportLens, config, tracked.data]);
+  }, [live, lensId, config, tracked.data]);
   return children(value);
 }
 

@@ -307,6 +307,9 @@ export function mapReportSeed({ points, unit, back }) {
   return {
     unit: unit.key,
     population: handed(points).slice(0, REPORT_SAMPLE),
+    // How many the selection holds: the rows handed over are a sample of
+    // it, so the report's sample never reads as "all" of it.
+    represents: total,
     question: `What do these ${counted(total, unit)} have in common?`,
     label:
       total > read
