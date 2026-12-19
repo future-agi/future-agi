@@ -1493,8 +1493,12 @@ class RunTestExecutionView(APIView):
             NATIVE_RUN_BUDGET_KEY,
             is_cloud_billing_active,
         )
+        from simulate.services.stranded_runs_sweep import (
+            REASON_TEST_EXEC_NOT_SCHEDULED,
+        )
         from simulate.temporal.client import start_test_execution_workflow
 
+        test_execution = None
         try:
             # Get simulator agent if provided
             simulator_agent = None
@@ -1547,6 +1551,11 @@ class RunTestExecutionView(APIView):
                 simulator_id=str(simulator_id) if simulator_id else None,
             )
 
+            TestExecution.objects.filter(
+                id=test_execution.id,
+                status=TestExecution.ExecutionStatus.PENDING,
+            ).update(picked_up_by_executor=True)
+
             logger.info(
                 f"Started Temporal workflow {workflow_id} for test execution {test_execution.id}"
             )
@@ -1563,6 +1572,18 @@ class RunTestExecutionView(APIView):
 
         except Exception as e:
             logger.exception(f"Failed to start Temporal workflow: {str(e)}")
+            if test_execution is not None:
+                now = timezone.now()
+                TestExecution.objects.filter(
+                    id=test_execution.id,
+                    status=TestExecution.ExecutionStatus.PENDING,
+                ).update(
+                    status=TestExecution.ExecutionStatus.FAILED,
+                    picked_up_by_executor=False,
+                    error_reason=REASON_TEST_EXEC_NOT_SCHEDULED,
+                    completed_at=now,
+                    updated_at=now,
+                )
             return {
                 "success": False,
                 "error": f"Failed to start test execution: {str(e)}",
@@ -1619,8 +1640,12 @@ class RunTestExecutionView(APIView):
             precreate_alk_sim_call_executions,
             with_result_sink,
         )
+        from simulate.services.stranded_runs_sweep import (
+            REASON_TEST_EXEC_NOT_SCHEDULED,
+        )
         from simulate.temporal.client import start_simulation_runner_workflow
 
+        test_execution = None
         try:
             simulator_agent = None
             if simulator_id:
@@ -1680,6 +1705,18 @@ class RunTestExecutionView(APIView):
             }
         except Exception as e:
             logger.exception(f"Failed to start hosted runner workflow: {str(e)}")
+            if test_execution is not None:
+                now = timezone.now()
+                TestExecution.objects.filter(
+                    id=test_execution.id,
+                    status=TestExecution.ExecutionStatus.PENDING,
+                ).update(
+                    status=TestExecution.ExecutionStatus.FAILED,
+                    picked_up_by_executor=False,
+                    error_reason=REASON_TEST_EXEC_NOT_SCHEDULED,
+                    completed_at=now,
+                    updated_at=now,
+                )
             return {
                 "success": False,
                 "error": f"Failed to start hosted test execution: {str(e)}",

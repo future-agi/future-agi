@@ -304,6 +304,7 @@ def sweep_stranded_test_executions(
                 status__in=active_statuses,
             ).update(
                 status=model.ExecutionStatus.FAILED,
+                picked_up_by_executor=False,
                 error_reason=reason,
                 completed_at=current,
                 updated_at=current,
