@@ -270,7 +270,7 @@ ColourBy.propTypes = {
  * The groupings a map can draw, as Map of names them (the design's four,
  * What the AI did marked New), each saying what it groups in `one` units.
  */
-export function mapOfOptions(one = "session") {
+function mapOfOptions(one = "session") {
   return [
     {
       id: "want",
