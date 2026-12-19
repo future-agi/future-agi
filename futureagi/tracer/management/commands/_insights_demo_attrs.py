@@ -6,14 +6,18 @@ number, a yes/no, a date, an object and a list, the Split rules for a key
 with more than ten values, a key some units lack, and a number cut at its
 quartiles had nothing to show. support-agent's units carry these too:
 
-- ``order_value``: the order the customer wrote about, in dollars (number);
-- ``returning_customer``: bought before (yes/no);
-- ``account_created``: the day the account was opened (an ISO date);
-- ``store_id``: the store that sold it, one of 18 (more than ten values);
-- ``coupon_code``: set on about a fifth of units, missing on the rest;
+- ``shop.order_value``: the order the customer wrote about, in dollars
+  (number);
+- ``shop.returning_customer``: bought before (yes/no);
+- ``shop.account_created``: the day the account was opened (an ISO date);
+- ``shop.store_id``: the store that sold it, one of 18 (more than ten
+  values);
+- ``shop.coupon_code``: set on about a fifth of units, missing on the rest;
 - on the session's spans only, ``customer`` (an object: segment and region)
   and ``tags`` (a list), which Topics does not split by.
 
+The store's own keys sit under ``shop.``, as an app's attributes do, so the
+transcript's chips still lead with the seed's channel, country and plan.
 Each value is a hash of the unit's place in the data, so the seed's random
 stream, and every number the tests pin, stay as they were. The fact keeps
 the first five, so Topics' Split and the hub's filters read the same values;
@@ -44,13 +48,12 @@ SEGMENT_CUM = (0.7, 0.93, 1.0)
 REGIONS = ("NA", "EU", "APAC")
 TAGS = ("mobile", "promo", "priority", "gift", "bulk")
 # The keys the fact keeps and the ones only the spans carry.
-FACT_KEYS = (
-    "order_value",
-    "returning_customer",
-    "account_created",
-    "store_id",
-    "coupon_code",
-)
+ORDER = "shop.order_value"
+RETURNING = "shop.returning_customer"
+OPENED = "shop.account_created"
+STORE = "shop.store_id"
+COUPON = "shop.coupon_code"
+FACT_KEYS = (ORDER, RETURNING, OPENED, STORE, COUPON)
 SPAN_KEYS = ("customer", "tags")
 
 
@@ -83,14 +86,14 @@ def fact_attrs(project_key: str, index: int) -> dict:
         days=int(draw(project_key, index, "account") * ACCOUNT_DAYS)
     )
     out: dict = {
-        "order_value": round(ORDER_MIN + ORDER_SPREAD * u * u, 2),
-        "returning_customer": draw(project_key, index, "returning") < RETURNING_SHARE,
-        "account_created": opened.isoformat(),
-        "store_id": _store(draw(project_key, index, "store")),
+        ORDER: round(ORDER_MIN + ORDER_SPREAD * u * u, 2),
+        RETURNING: draw(project_key, index, "returning") < RETURNING_SHARE,
+        OPENED: opened.isoformat(),
+        STORE: _store(draw(project_key, index, "store")),
     }
     if draw(project_key, index, "coupon") < COUPON_SHARE:
         pick = int(draw(project_key, index, "coupon-code") * len(COUPONS))
-        out["coupon_code"] = COUPONS[min(pick, len(COUPONS) - 1)]
+        out[COUPON] = COUPONS[min(pick, len(COUPONS) - 1)]
     return out
 
 

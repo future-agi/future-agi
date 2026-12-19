@@ -986,16 +986,16 @@ def test_support_roots_carry_the_fact_attributes_and_chip_labels(
         assert {key: root["attrs_string"][key] for key in SUPPORT_ATTRS} == {
             key: fact.attrs[key] for key in SUPPORT_ATTRS
         }
-        assert root["attrs_number"]["order_value"] == fact.attrs["order_value"]
-        assert root["attrs_bool"]["returning_customer"] == int(
-            fact.attrs["returning_customer"]
+        assert root["attrs_number"][typed_attrs.ORDER] == fact.attrs[typed_attrs.ORDER]
+        assert root["attrs_bool"][typed_attrs.RETURNING] == int(
+            fact.attrs[typed_attrs.RETURNING]
         )
-        assert root["attrs_string"]["store_id"] == fact.attrs["store_id"]
+        assert root["attrs_string"][typed_attrs.STORE] == fact.attrs[typed_attrs.STORE]
         extra = json.loads(root["attributes_extra"])
         assert set(extra["customer"]) == {"segment", "region"}
         assert isinstance(extra["tags"], list)
     # Some units have no coupon: Split's "Not set".
-    coupons = {"coupon_code" in fact.attrs for fact in facts.values()}
+    coupons = {typed_attrs.COUPON in fact.attrs for fact in facts.values()}
     assert coupons == {True, False}
     # The drawer's chips name the plan as designed.
     first = facts[roots[0]["trace_session_id"]]

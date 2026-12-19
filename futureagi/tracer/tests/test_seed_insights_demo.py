@@ -693,7 +693,8 @@ def test_reset_rebuilds_the_same_rows_and_leaves_the_rest(organization, workspac
     # stories (``scenarios.STORIES``).
     stories = [story for story in scenarios.STORIES if story.project == "support"]
     assert counts["explanations"] == 2 + len(stories)
-    assert counts["runs"] == 1
+    # The usage report, and the report comparing its units by prompt version.
+    assert counts["runs"] == 2
     assert counts["prompt_versions"] == 2
     assert counts["facts"] > 0 and counts["units"] > 0
     facts = TopicSessionFact._base_manager.filter(
