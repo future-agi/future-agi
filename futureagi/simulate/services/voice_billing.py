@@ -10,10 +10,18 @@ V1 ledgers.
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
+
+logger = logging.getLogger(__name__)
+
+# Server-owned CallExecution.call_metadata flag written ONLY when the platform/
+# system voice engine extracts verified simulator-leg costs in step 4. Never set
+# on SIP outbound customer-account fetches or ALK/SDK result ingests.
+SYSTEM_ENGINE_COSTS_METADATA_KEY = "system_engine_costs_verified"
 
 VOICE_SIM_MIN_BILLABLE_SECONDS = Decimal(10)
 _SECONDS_PER_MINUTE = Decimal(60)
@@ -88,6 +96,14 @@ def native_voice_fallback_provider_cost_usd(duration_seconds: Any) -> Decimal:
     )
 
 
+def has_verified_system_engine_costs(call_metadata: Any) -> bool:
+    """Return True only when the platform/system engine explicitly marked step-4 costs."""
+    return (
+        isinstance(call_metadata, dict)
+        and call_metadata.get(SYSTEM_ENGINE_COSTS_METADATA_KEY) is True
+    )
+
+
 def native_voice_provider_cost_from_fields(
     *,
     duration_seconds: Any = None,
@@ -95,24 +111,31 @@ def native_voice_provider_cost_from_fields(
     llm_cost_cents: Any = None,
     tts_cost_cents: Any = None,
     cost_cents: Any = None,
+    trust_cost_columns: bool = False,
 ) -> Decimal:
     """Derive raw simulator component provider cost (USD) for one native voice call.
 
     Prices ONLY the platform simulator leg and never reads
     ``customer_cost_breakdown`` or ``provider_call_data`` (which concurrent
     client-artifact fetches can overwrite with the customer's own voice-agent
-    costs):
+    costs). Cent columns (``stt_cost_cents``/``llm_cost_cents``/``tts_cost_cents``
+    or total ``cost_cents``) are trusted ONLY when ``trust_cost_columns=True``
+    (written by the platform/system engine in step 4 — never for SIP outbound
+    customer-account fetches or ALK-ingested caller payloads):
 
-    1. Stored simulator-leg component cent columns
-       (``stt_cost_cents + llm_cost_cents + tts_cost_cents``).
-    2. Stored simulator-leg total ``cost_cents`` when per-stage cents are absent.
-    3. Per-second (10s-floor) duration-based STT + LLM + TTS component estimate
-       acts as the floor whenever ``duration_seconds > 0`` so integer-cent
-       truncation or absent breakdowns never under-bill a connected call.
+    1. When ``trust_cost_columns`` is True: stored simulator-leg component cent
+       columns (``stt_cost_cents + llm_cost_cents + tts_cost_cents``), or total
+       ``cost_cents`` when per-stage cents are absent, floored by the
+       per-second (10s-floor) duration estimate.
+    2. Otherwise: strictly the per-second (10s-floor) duration-based STT + LLM +
+       TTS component estimate (``$0`` when ``duration_seconds <= 0``).
     """
     floor_usd = native_voice_fallback_provider_cost_usd(duration_seconds)
     if duration_seconds is not None and floor_usd <= 0:
         return Decimal(0)
+
+    if not trust_cost_columns:
+        return floor_usd
 
     component_cents = (
         _positive_decimal(stt_cost_cents)
@@ -143,6 +166,9 @@ def native_voice_call_provider_cost_usd(call_execution: Any) -> Decimal:
         llm_cost_cents=getattr(call_execution, "llm_cost_cents", None),
         tts_cost_cents=getattr(call_execution, "tts_cost_cents", None),
         cost_cents=getattr(call_execution, "cost_cents", None),
+        trust_cost_columns=has_verified_system_engine_costs(
+            getattr(call_execution, "call_metadata", None)
+        ),
     )
 
 
@@ -193,11 +219,28 @@ def emit_native_voice_model_usage(
     pricing for ``org_id``, preventing double-charging on legacy V1 ledgers or
     before the paired catalog retires per-minute voice billing.
     """
+    call_id = str(getattr(call_execution, "id", ""))
     if not org_id or not is_voice_per_minute_retired(str(org_id)):
+        logger.warning(
+            "native_voice_model_usage_not_emitted",
+            extra={
+                "call_execution_id": call_id,
+                "org_id": str(org_id or ""),
+                "reason": "v2_per_minute_not_retired",
+            },
+        )
         return False
 
     provider_cost_usd = native_voice_call_provider_cost_usd(call_execution)
     if provider_cost_usd <= 0:
+        logger.warning(
+            "native_voice_model_usage_not_emitted",
+            extra={
+                "call_execution_id": call_id,
+                "org_id": str(org_id),
+                "reason": "non_positive_provider_cost",
+            },
+        )
         return False
 
     from simulate.services.harness_usage import emit_rl_environment_model_usage
@@ -212,17 +255,28 @@ def emit_native_voice_model_usage(
         getattr(call_execution, "duration_seconds", None)
     )
     resolved_event_id = event_id or native_voice_model_usage_event_id(call_execution)
-    return emit_rl_environment_model_usage(
+    emitted = emit_rl_environment_model_usage(
         org_id=str(org_id),
         provider_cost_usd=provider_cost_usd,
         event_id=resolved_event_id,
         workspace_id=workspace_id,
         properties={
             "source": source,
-            "source_id": str(getattr(call_execution, "id", "")),
+            "source_id": call_id,
             "call_type": "native_voice",
             "duration_seconds": getattr(call_execution, "duration_seconds", None),
             "billable_seconds": float(billable_secs),
             "provider_cost_usd": str(provider_cost_usd),
         },
     )
+    if not emitted:
+        logger.warning(
+            "native_voice_model_usage_not_emitted",
+            extra={
+                "call_execution_id": call_id,
+                "org_id": str(org_id),
+                "event_id": resolved_event_id,
+                "reason": "emitter_returned_false",
+            },
+        )
+    return emitted

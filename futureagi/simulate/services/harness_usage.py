@@ -48,6 +48,7 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.voice_billing import (
     billable_voice_sim_seconds,
+    has_verified_system_engine_costs,
     native_voice_provider_cost_from_fields,
     voice_sim_seconds_to_minutes,
 )
@@ -185,6 +186,11 @@ def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal
     try:
         cat = pv2.load_catalog()
     except load_errors:
+        logger.warning(
+            "v2_pricing_catalog_load_failed",
+            exc_info=True,
+            extra={"dimension": dimension, "org_id": org_id},
+        )
         return None
 
     v2_dim = _V2_DIMENSION_ALIASES.get(dimension, dimension)
@@ -836,6 +842,7 @@ def native_sim_usage(test_execution_id: Any) -> dict[str, Decimal]:
         "llm_cost_cents",
         "tts_cost_cents",
         "cost_cents",
+        "call_metadata",
     )
     for raw_row in rows:
         row: tuple[Any, ...] = tuple(raw_row)
@@ -849,6 +856,9 @@ def native_sim_usage(test_execution_id: Any) -> dict[str, Decimal]:
                 llm_cost_cents=row[3] if len(row) > 3 else None,
                 tts_cost_cents=row[4] if len(row) > 4 else None,
                 cost_cents=row[5] if len(row) > 5 else None,
+                trust_cost_columns=has_verified_system_engine_costs(
+                    row[6] if len(row) > 6 else None
+                ),
             )
     return {
         "text_sim_tokens": Decimal(0),

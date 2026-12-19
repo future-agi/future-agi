@@ -276,6 +276,8 @@ def test_provisional_batch_and_native_sim_usd_use_uniform_v2_simulation_pricing(
             }
         },
     )
+    from simulate.services.voice_billing import SYSTEM_ENGINE_COSTS_METADATA_KEY
+
     CallExecution.no_workspace_objects.create(
         test_execution=measured_exec,
         scenario=scenario,
@@ -287,6 +289,7 @@ def test_provisional_batch_and_native_sim_usd_use_uniform_v2_simulation_pricing(
         llm_cost_cents=4,
         tts_cost_cents=2,
         cost_cents=8,
+        call_metadata={SYSTEM_ENGINE_COSTS_METADATA_KEY: True},
         customer_cost_breakdown={
             "stt": {"cost": 3.00},
             "llm": {"cost": 4.99},

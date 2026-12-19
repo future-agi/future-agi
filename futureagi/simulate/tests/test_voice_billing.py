@@ -111,9 +111,12 @@ def test_native_run_usage_sums_seconds_before_dividing():
 def test_native_voice_component_provider_cost_priority():
     """Simulator-leg cents take priority over total cost_cents, with duration floor."""
     from simulate.services.voice_billing import (
+        SYSTEM_ENGINE_COSTS_METADATA_KEY,
         native_voice_call_provider_cost_usd,
         native_voice_fallback_provider_cost_usd,
     )
+
+    verified_meta = {SYSTEM_ENGINE_COSTS_METADATA_KEY: True}
 
     # 1. Stored simulator-leg component cents (STT + LLM + TTS) above duration floor
     call_cents = SimpleNamespace(
@@ -124,6 +127,7 @@ def test_native_voice_component_provider_cost_priority():
         llm_cost_cents=3,
         tts_cost_cents=1,
         cost_cents=9,
+        call_metadata=verified_meta,
     )
     assert native_voice_call_provider_cost_usd(call_cents) == Decimal("0.060000")
 
@@ -136,6 +140,7 @@ def test_native_voice_component_provider_cost_priority():
         llm_cost_cents=1,
         tts_cost_cents=0,
         cost_cents=1,
+        call_metadata=verified_meta,
     )
     assert native_voice_call_provider_cost_usd(
         call_truncated
@@ -151,6 +156,7 @@ def test_native_voice_component_provider_cost_priority():
         llm_cost_cents=0,
         tts_cost_cents=0,
         cost_cents=7,
+        call_metadata=verified_meta,
     )
     assert native_voice_call_provider_cost_usd(call_total_only) == Decimal("0.070000")
 
@@ -191,6 +197,8 @@ def test_native_voice_provider_cost_ignores_customer_cost_breakdown_and_provider
         native_voice_fallback_provider_cost_usd,
     )
 
+    from simulate.services.voice_billing import SYSTEM_ENGINE_COSTS_METADATA_KEY
+
     # Platform simulator leg is $0.05 (1 + 2 + 2 cents) while customer leg is $9.99.
     call_with_customer_costs = SimpleNamespace(
         duration_seconds=60,
@@ -198,6 +206,7 @@ def test_native_voice_provider_cost_ignores_customer_cost_breakdown_and_provider
         llm_cost_cents=2,
         tts_cost_cents=2,
         cost_cents=6,
+        call_metadata={SYSTEM_ENGINE_COSTS_METADATA_KEY: True},
         customer_cost_cents=999,
         customer_cost_breakdown={
             "stt": {"cost": 3.00},
@@ -263,6 +272,7 @@ def test_emit_native_voice_model_usage_only_when_v2_per_minute_retired(monkeypat
         llm_cost_cents=5,
         tts_cost_cents=3,
         cost_cents=10,
+        call_metadata={voice_billing.SYSTEM_ENGINE_COSTS_METADATA_KEY: True},
         test_execution=SimpleNamespace(
             run_test=SimpleNamespace(workspace_id=uuid.uuid4())
         ),
@@ -322,3 +332,205 @@ def test_emit_native_voice_model_usage_only_when_v2_per_minute_retired(monkeypat
     pv2_retired.V2_RETIRED_LEGACY_DIMENSIONS = frozenset()
     assert voice_billing.emit_native_voice_model_usage(call, org_id="org-v2") is False
     assert emitted == []
+
+
+def test_unmarked_sip_outbound_and_ingested_cents_fall_back_to_duration_floor(
+    monkeypatch,
+):
+    """Cent columns without the system-engine step-4 marker (SIP outbound
+    use_customer_account or ALK-ingested caller payloads) must bill strictly
+    at the duration floor in native_voice_call_provider_cost_usd,
+    emit_native_voice_model_usage, and native_sim_usage."""
+    import sys
+    import types
+    import uuid
+    from datetime import UTC, datetime
+
+    from simulate.services import harness_usage, voice_billing
+    from simulate.services.alk_simulate_ingestion import is_reserved_call_metadata_key
+
+    assert (
+        is_reserved_call_metadata_key(voice_billing.SYSTEM_ENGINE_COSTS_METADATA_KEY)
+        is True
+    )
+
+    emitted = []
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+
+    retired_cat = SimpleNamespace(
+        usage_rates={
+            "rl_environment_model_usd": SimpleNamespace(
+                plan_usd={}, usd=Decimal("1"), tiers=()
+            )
+        }
+    )
+    pv2_retired = types.ModuleType("ee.cloud.billing.pricing_v2")
+    pv2_retired.load_catalog = lambda: retired_cat
+    pv2_retired.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
+    consumer_v2 = types.ModuleType("ee.cloud.billing.consumer")
+    consumer_v2._org_uses_v2_first = lambda _org_id: True
+    billing_pkg = types.ModuleType("ee.cloud.billing")
+    billing_pkg.pricing_v2 = pv2_retired
+    billing_pkg.consumer = consumer_v2
+    cloud_pkg = types.ModuleType("ee.cloud")
+    cloud_pkg.billing = billing_pkg
+
+    monkeypatch.setitem(sys.modules, "ee.cloud", cloud_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing", billing_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_retired)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.consumer", consumer_v2)
+
+    # 1. SIP outbound (use_customer_account=True): 120s call with $0.23 customer cols, no marker -> $0.06 floor
+    outbound_call = SimpleNamespace(
+        id=uuid.uuid4(),
+        started_at=datetime(2026, 4, 2, 12, 0, 0, tzinfo=UTC),
+        duration_seconds=120,
+        stt_cost_cents=5,
+        llm_cost_cents=10,
+        tts_cost_cents=8,
+        cost_cents=23,
+        call_metadata={"call_direction": "outbound"},
+        test_execution=SimpleNamespace(
+            run_test=SimpleNamespace(workspace_id=uuid.uuid4())
+        ),
+    )
+    assert voice_billing.native_voice_call_provider_cost_usd(outbound_call) == Decimal(
+        "0.060000"
+    )
+    assert (
+        voice_billing.emit_native_voice_model_usage(outbound_call, org_id="org-v2")
+        is True
+    )
+    assert len(emitted) == 1
+    assert emitted[0].amount == 60_000
+
+    # 2. ALK-ingested 30s call with caller-supplied $50 (5000c) and non-bool/missing marker -> $0.015 floor
+    emitted.clear()
+    ingested_call = SimpleNamespace(
+        id=uuid.uuid4(),
+        started_at=datetime(2026, 4, 2, 12, 5, 0, tzinfo=UTC),
+        duration_seconds=30,
+        stt_cost_cents=1000,
+        llm_cost_cents=2000,
+        tts_cost_cents=2000,
+        cost_cents=5000,
+        call_metadata={voice_billing.SYSTEM_ENGINE_COSTS_METADATA_KEY: "true"},
+        test_execution=SimpleNamespace(
+            run_test=SimpleNamespace(workspace_id=uuid.uuid4())
+        ),
+    )
+    assert voice_billing.native_voice_call_provider_cost_usd(ingested_call) == Decimal(
+        "0.015000"
+    )
+    assert (
+        voice_billing.emit_native_voice_model_usage(ingested_call, org_id="org-v2")
+        is True
+    )
+    assert len(emitted) == 1
+    assert emitted[0].amount == 15_000
+
+    # 3. System-engine step-4 positive: 120s call with $0.23 and marker=True -> $0.23
+    emitted.clear()
+    system_call = SimpleNamespace(
+        id=uuid.uuid4(),
+        started_at=datetime(2026, 4, 2, 12, 10, 0, tzinfo=UTC),
+        duration_seconds=120,
+        stt_cost_cents=5,
+        llm_cost_cents=10,
+        tts_cost_cents=8,
+        cost_cents=23,
+        call_metadata={voice_billing.SYSTEM_ENGINE_COSTS_METADATA_KEY: True},
+        test_execution=SimpleNamespace(
+            run_test=SimpleNamespace(workspace_id=uuid.uuid4())
+        ),
+    )
+    assert voice_billing.native_voice_call_provider_cost_usd(system_call) == Decimal(
+        "0.230000"
+    )
+    assert (
+        voice_billing.emit_native_voice_model_usage(system_call, org_id="org-v2")
+        is True
+    )
+    assert len(emitted) == 1
+    assert emitted[0].amount == 230_000
+
+    # 4. native_sim_usage enforces the exact same marker rule
+    fake_rows = [
+        ("VOICE", 120, 5, 10, 8, 23, {"call_direction": "outbound"}),
+        ("VOICE", 30, 1000, 2000, 2000, 5000, {}),
+        (
+            "VOICE",
+            120,
+            5,
+            10,
+            8,
+            23,
+            {voice_billing.SYSTEM_ENGINE_COSTS_METADATA_KEY: True},
+        ),
+    ]
+    fake_qs = SimpleNamespace(values_list=lambda *_: fake_rows)
+    fake_model = SimpleNamespace(
+        SimulationCallType=SimpleNamespace(VOICE="VOICE"),
+        no_workspace_objects=SimpleNamespace(filter=lambda **_: fake_qs),
+    )
+    with patch.object(harness_usage, "CallExecution", fake_model):
+        usage = harness_usage.native_sim_usage("exec-marker")
+    # $0.06 (outbound floor) + $0.015 (ingested floor) + $0.23 (verified system) = $0.305
+    assert usage["rl_environment_model_usd"] == Decimal("0.305000")
+
+
+def test_emit_native_voice_model_usage_logs_warning_on_catalog_load_error(
+    monkeypatch, caplog
+):
+    """Catalog load errors emit no model event, return False, and log warnings."""
+    import logging
+    import sys
+    import types
+    import uuid
+    from datetime import UTC, datetime
+
+    from simulate.services import harness_usage, voice_billing
+
+    emitted = []
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+
+    class _FakeCatalogError(Exception):
+        pass
+
+    def _broken_catalog():
+        raise _FakeCatalogError("broken catalog")
+
+    pv2_broken = types.ModuleType("ee.cloud.billing.pricing_v2")
+    pv2_broken.CatalogError = _FakeCatalogError
+    pv2_broken.load_catalog = _broken_catalog
+    consumer_v2 = types.ModuleType("ee.cloud.billing.consumer")
+    consumer_v2._org_uses_v2_first = lambda _org_id: True
+    billing_pkg = types.ModuleType("ee.cloud.billing")
+    billing_pkg.pricing_v2 = pv2_broken
+    billing_pkg.consumer = consumer_v2
+    cloud_pkg = types.ModuleType("ee.cloud")
+    cloud_pkg.billing = billing_pkg
+
+    monkeypatch.setitem(sys.modules, "ee.cloud", cloud_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing", billing_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_broken)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.consumer", consumer_v2)
+
+    call = SimpleNamespace(
+        id=uuid.uuid4(),
+        started_at=datetime(2026, 4, 2, 12, 0, 0, tzinfo=UTC),
+        duration_seconds=60,
+        call_metadata={voice_billing.SYSTEM_ENGINE_COSTS_METADATA_KEY: True},
+    )
+    with caplog.at_level(logging.WARNING):
+        assert (
+            voice_billing.emit_native_voice_model_usage(call, org_id="org-v2") is False
+        )
+
+    assert emitted == []
+    assert any("v2_pricing_catalog_load_failed" in r.message for r in caplog.records)
+    assert any(
+        "native_voice_model_usage_not_emitted" in r.message for r in caplog.records
+    )

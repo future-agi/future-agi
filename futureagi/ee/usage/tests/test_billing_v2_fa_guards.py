@@ -782,7 +782,7 @@ async def test_voice_cost_activity_emits_model_credits_for_v2_native_voice_call(
         simulation_call_type=voice_large.CallExecution.SimulationCallType.VOICE,
         duration_seconds=120,
         started_at=datetime(2026, 4, 2, 10, 0, 0, tzinfo=UTC),
-        call_metadata={},
+        call_metadata={voice_billing.SYSTEM_ENGINE_COSTS_METADATA_KEY: True},
         customer_cost_breakdown={
             "stt": {"cost": 3.00},
             "llm": {"cost": 4.99},
