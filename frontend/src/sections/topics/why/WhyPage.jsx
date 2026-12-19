@@ -93,6 +93,7 @@ import {
   isScopedRequest,
   baselineWord,
   canMarkExpected,
+  expectedChange,
   causeRows,
   changeIsWorse,
   changeOf,
@@ -1601,6 +1602,8 @@ export default function WhyPage() {
           key={`mark-${shown}`}
           explanationId={String(explanationId)}
           marked={marked}
+          measure={metricLabel(explanation)}
+          change={expectedChange(result)?.label ?? ""}
           onMarked={() => {
             setMarkedHere(shown);
             // So the saved read says marked when the page comes back to it.

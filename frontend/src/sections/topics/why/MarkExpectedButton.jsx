@@ -8,18 +8,34 @@ import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { markExpected } from "./whyApi";
 
 // "Mark as expected": records the change the explanation found as one the
-// team meant to make, and the chart notes it. Once marked it stays a
-// disabled "Marked".
+// team meant to make. Every chart of the number notes it as a break, and
+// the alerts that watch the number for a change (a topic's drop alert, an
+// eval monitor on a change) skip that step. Once marked it stays a disabled
+// "Marked".
 
-const MARK_TIP = "Notes on the chart that this change was expected.";
-const MARKED_TOAST =
-  "Marked as expected. The chart now notes this change as expected.";
+const MARK_TIP =
+  "Notes on every chart of this number that the change was expected, and alerts skip this step.";
 const VIEWER_CANT_MARK = "Viewers can read this but can't mark it.";
+
+/**
+ * What the toast says once marked, as the design words it: 'Marked as
+ * expected. Every Tone chart now shows a "Tone v4" break, and alerts skip
+ * this step.', or with no number or change to name, that alerts skip it.
+ */
+export function markedToast(measure, change) {
+  const named = (text) => typeof text === "string" && text.trim() !== "";
+  if (!named(measure) || !named(change)) {
+    return "Marked as expected. Alerts skip this change.";
+  }
+  return `Marked as expected. Every ${measure.trim()} chart now shows a "${change.trim()}" break, and alerts skip this step.`;
+}
 
 export default function MarkExpectedButton({
   explanationId,
   marked,
   onMarked,
+  measure = "",
+  change = "",
 }) {
   const canEdit = useCanStartRuns();
   const [busy, setBusy] = useState(false);
@@ -52,8 +68,8 @@ export default function MarkExpectedButton({
       await markExpected(explanationId);
       onMarked();
       if (mountedRef.current) {
-        // What follows from it: the chart notes the change as expected.
-        enqueueSnackbar(MARKED_TOAST, { variant: "success" });
+        // What follows from it: the charts' break and the alerts' skip.
+        enqueueSnackbar(markedToast(measure, change), { variant: "success" });
       }
     } catch (err) {
       if (!mountedRef.current) return;
@@ -90,4 +106,8 @@ MarkExpectedButton.propTypes = {
   marked: PropTypes.bool.isRequired,
   /** Called once the change is marked. */
   onMarked: PropTypes.func.isRequired,
+  /** The number's name, for the toast: "Resolution rate". */
+  measure: PropTypes.string,
+  /** The change's name, for the toast: "Prompt v2.4". */
+  change: PropTypes.string,
 };

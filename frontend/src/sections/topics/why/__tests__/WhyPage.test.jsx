@@ -2713,8 +2713,10 @@ describe("Mark as expected", () => {
     const marked = await screen.findByRole("button", { name: "Marked" });
     expect(marked).toBeDisabled();
     expect(markButton()).toBeNull();
+    // The design's toast: the number's charts show the break, and its
+    // change alerts skip the step.
     expect(enqueueAppSnackbar).toHaveBeenCalledWith(
-      "Marked as expected. The chart now notes this change as expected.",
+      'Marked as expected. Every Task completion chart now shows a "Prompt v2.4" break, and alerts skip this step.',
       { variant: "success" },
     );
     const [note] = noteOnChart();

@@ -16,7 +16,7 @@ vi.mock("src/components/snackbar", async (importOriginal) => ({
 
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { enqueueSnackbar } from "src/components/snackbar";
-import MarkExpectedButton from "../MarkExpectedButton";
+import MarkExpectedButton, { markedToast } from "../MarkExpectedButton";
 import { markExpected } from "../whyApi";
 
 const theme = createTheme({ palette: palette("light") });
@@ -45,14 +45,27 @@ beforeEach(() => {
 });
 
 describe("Mark as expected", () => {
-  it("says what it does, without promising anything about alerts", async () => {
+  it("says what it does: the charts' break and the alerts' skip", async () => {
+    // The design's words. The topic drop alert and an eval monitor on a
+    // change now skip a step marked as expected, so the tip says so.
     renderButton();
     fireEvent.mouseOver(button());
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent(
-      "Notes on the chart that this change was expected.",
+      "Notes on every chart of this number that the change was expected, and alerts skip this step.",
     );
-    expect(tip).not.toHaveTextContent(/alert/i);
+  });
+
+  it("names the number and the change in its toast when it can", () => {
+    expect(markedToast("Tone", "Tone v4")).toBe(
+      'Marked as expected. Every Tone chart now shows a "Tone v4" break, and alerts skip this step.',
+    );
+    expect(markedToast("", "Tone v4")).toBe(
+      "Marked as expected. Alerts skip this change.",
+    );
+    expect(markedToast("Tone", null)).toBe(
+      "Marked as expected. Alerts skip this change.",
+    );
   });
 
   it("holds the button while the mark is on its way, then reports it", async () => {
@@ -70,9 +83,10 @@ describe("Mark as expected", () => {
 
     finish({ id: "m1", kind: "expected" });
     await waitFor(() => expect(onMarked).toHaveBeenCalledTimes(1));
-    // It says what follows from it.
+    // It says what follows from it; with no number named, that alerts skip
+    // the change.
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "Marked as expected. The chart now notes this change as expected.",
+      "Marked as expected. Alerts skip this change.",
       { variant: "success" },
     );
   });
