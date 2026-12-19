@@ -2873,9 +2873,11 @@ const TOOL_TITLE = {
   latency: "Tool speed, slowest 1 in 20 replies",
   errors: "Tool calls that failed",
 };
+// The held line's words after its level, the design's for a slower tool:
+// "Held at 91% while the tool was slower".
 const TOOL_HELD_WHILE = {
-  latency: "the tool slowed",
-  errors: "tool errors rose",
+  latency: "while the tool was slower",
+  errors: "while tool errors rose",
 };
 // The group without the leading change, named for its lane.
 const HELD_BY = { prompt: "Other versions", model: "Other models" };
@@ -2991,7 +2993,7 @@ export function toolProofOf(result, eventId) {
       held = {
         label,
         text: value
-          ? `Held at ${value} as ${TOOL_HELD_WHILE[diff.metric]}`
+          ? `Held at ${value} ${TOOL_HELD_WHILE[diff.metric]}`
           : row.reason.trim(),
         points: controlPoints(result, leadId),
         // Their line is drawn against the size of the change explained, so
