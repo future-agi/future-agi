@@ -7,7 +7,7 @@ import math
 import re
 import tempfile
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, BinaryIO, cast
@@ -360,14 +360,18 @@ def ingest_event_batch(
         was_terminal = attempt.terminal_event_received
         attribution_verdict = None
         attr_fields: list[str] = []
+        batch_ctx = _prefetch_event_batch_context(attempt, events)
         for event in events:
-            rejection = _validate_event(attempt, event)
+            rejection = _validate_event(attempt, event, batch_ctx=batch_ctx)
             if rejection:
                 rejected.append(rejection)
-            stored_verdict, stored_attr_fields = _store_event(attempt, event, rejection)
+            stored_verdict, stored_attr_fields = _store_event(
+                attempt, event, rejection, batch_ctx=batch_ctx
+            )
             if stored_verdict is not None:
                 attribution_verdict = stored_verdict
                 attr_fields = stored_attr_fields
+        _flush_event_batch_context(attempt, batch_ctx)
         _advance_event_watermark(attempt)
         attempt.heartbeat_at = timezone.now()
         attempt.save(
@@ -988,8 +992,150 @@ def ingest_manifest(
         return manifest, True
 
 
+@dataclass
+class _EventBatchContext:
+    existing_by_id: dict[str, tuple[Any, int, str]] = field(default_factory=dict)
+    existing_by_seq: dict[int, str] = field(default_factory=dict)
+    execution_by_key: dict[str, tuple[Any, Any]] = field(default_factory=dict)
+    scenario_by_key: dict[str, tuple[Any, Any]] = field(default_factory=dict)
+    pending_events: list[HostedHarnessEvent] = field(default_factory=list)
+    pending_stage: str | None = None
+    pending_started_executions: list[tuple[Any, Any]] = field(default_factory=list)
+    pending_started_scenarios: list[tuple[Any, Any]] = field(default_factory=list)
+
+
+def _prefetch_event_batch_context(
+    attempt: HostedHarnessAttempt, events: Sequence[dict[str, Any]]
+) -> _EventBatchContext:
+    """Prefetch existing event IDs, sequences, and referenced scenarios in O(1) queries."""
+    batch_event_ids = list(
+        {
+            event["event_id"]
+            for event in events
+            if event.get("event_id") is not None
+            and not (isinstance(event["event_id"], str) and "\x00" in event["event_id"])
+        }
+    )
+    batch_sequences = list(
+        {
+            event["sequence"]
+            for event in events
+            if isinstance(event.get("sequence"), int)
+            and not isinstance(event.get("sequence"), bool)
+        }
+    )
+    scenario_keys = list(
+        {
+            event["payload"]["scenario_key"]
+            for event in events
+            if event.get("type") in ("scenario_started", "call_connected")
+            and isinstance(event.get("payload"), dict)
+            and isinstance(event["payload"].get("scenario_key"), str)
+            and "\x00" not in event["payload"]["scenario_key"]
+        }
+    )
+    existing_by_id: dict[str, tuple[Any, int, str]] = {}
+    if batch_event_ids:
+        existing_by_id = {
+            eid: (att_id, seq, dig)
+            for eid, att_id, seq, dig in HostedHarnessEvent.no_workspace_objects.filter(
+                event_id__in=batch_event_ids
+            ).values_list("event_id", "attempt_id", "sequence", "digest")
+        }
+    existing_by_seq: dict[int, str] = {}
+    if batch_sequences:
+        existing_by_seq = dict(
+            HostedHarnessEvent.no_workspace_objects.filter(
+                attempt=attempt, sequence__in=batch_sequences
+            ).values_list("sequence", "event_id")
+        )
+    execution_by_key: dict[str, tuple[Any, Any]] = {}
+    scenario_by_key: dict[str, tuple[Any, Any]] = {}
+    if scenario_keys:
+        execution_by_key = {
+            key: (exec_id, call_id)
+            for key, exec_id, call_id in HostedHarnessExecution.no_workspace_objects.filter(
+                job_id=attempt.job_id, execution_key__in=scenario_keys
+            ).values_list("execution_key", "id", "call_execution_id")
+        }
+        missing_keys = [key for key in scenario_keys if key not in execution_by_key]
+        if missing_keys:
+            scenario_by_key = {
+                key: (scen_id, call_id)
+                for key, scen_id, call_id in HostedHarnessScenario.no_workspace_objects.filter(
+                    job_id=attempt.job_id, scenario_key__in=missing_keys
+                ).values_list("scenario_key", "id", "call_execution_id")
+            }
+    return _EventBatchContext(
+        existing_by_id=existing_by_id,
+        existing_by_seq=existing_by_seq,
+        execution_by_key=execution_by_key,
+        scenario_by_key=scenario_by_key,
+    )
+
+
+def _flush_pending_event_rows(batch_ctx: _EventBatchContext) -> None:
+    if batch_ctx.pending_events:
+        HostedHarnessEvent.no_workspace_objects.bulk_create(batch_ctx.pending_events)
+        batch_ctx.pending_events.clear()
+
+
+def _flush_event_batch_context(
+    attempt: HostedHarnessAttempt, batch_ctx: _EventBatchContext
+) -> None:
+    """Persist accumulated batch events and coalesced stage/call updates in O(1) queries."""
+    _flush_pending_event_rows(batch_ctx)
+    if batch_ctx.pending_stage is not None:
+        attempt.job.current_stage = batch_ctx.pending_stage
+        attempt.job.content_updated_at = timezone.now()
+        attempt.job.save(
+            update_fields=["current_stage", "content_updated_at", "updated_at"]
+        )
+        batch_ctx.pending_stage = None
+
+    ongoing_call_ids: list[Any] = []
+    if batch_ctx.pending_started_executions:
+        exec_ids = [exec_id for exec_id, _ in batch_ctx.pending_started_executions]
+        receipted_exec_ids = set(
+            HostedHarnessReceipt.no_workspace_objects.filter(
+                job=attempt.job,
+                attempt_number=attempt.attempt_number,
+                execution_id__in=exec_ids,
+            ).values_list("execution_id", flat=True)
+        )
+        for exec_id, call_id in batch_ctx.pending_started_executions:
+            if call_id and exec_id not in receipted_exec_ids:
+                ongoing_call_ids.append(call_id)
+        batch_ctx.pending_started_executions.clear()
+
+    if batch_ctx.pending_started_scenarios:
+        scen_ids = [scen_id for scen_id, _ in batch_ctx.pending_started_scenarios]
+        receipted_scen_ids = set(
+            HostedHarnessReceipt.no_workspace_objects.filter(
+                job=attempt.job,
+                attempt_number=attempt.attempt_number,
+                scenario_id__in=scen_ids,
+                execution__isnull=True,
+            ).values_list("scenario_id", flat=True)
+        )
+        for scen_id, call_id in batch_ctx.pending_started_scenarios:
+            if call_id and scen_id not in receipted_scen_ids:
+                ongoing_call_ids.append(call_id)
+        batch_ctx.pending_started_scenarios.clear()
+
+    if ongoing_call_ids:
+        CallExecution.objects.filter(id__in=ongoing_call_ids).update(
+            status=CallExecution.CallStatus.ONGOING,
+            completed_at=None,
+            error_message="",
+        )
+
+
 def _validate_event(
-    attempt: HostedHarnessAttempt, event: dict[str, Any]
+    attempt: HostedHarnessAttempt,
+    event: dict[str, Any],
+    *,
+    batch_ctx: _EventBatchContext | None = None,
 ) -> dict[str, Any] | None:
     def reject(code: str, message: str) -> dict[str, Any]:
         return {
@@ -1037,17 +1183,48 @@ def _validate_event(
         return reject("event_payload_invalid", payload_error)
     if event["type"] in ("scenario_started", "call_connected"):
         scenario_key = event["payload"]["scenario_key"]
-        if not (
-            HostedHarnessExecution.no_workspace_objects.filter(
-                job_id=attempt.job_id, execution_key=scenario_key
-            ).exists()
-            or HostedHarnessScenario.no_workspace_objects.filter(
-                job_id=attempt.job_id, scenario_key=scenario_key
-            ).exists()
-        ):
+        if batch_ctx is not None:
+            known_scenario = (
+                scenario_key in batch_ctx.execution_by_key
+                or scenario_key in batch_ctx.scenario_by_key
+            )
+        else:
+            known_scenario = (
+                HostedHarnessExecution.no_workspace_objects.filter(
+                    job_id=attempt.job_id, execution_key=scenario_key
+                ).exists()
+                or HostedHarnessScenario.no_workspace_objects.filter(
+                    job_id=attempt.job_id, scenario_key=scenario_key
+                ).exists()
+            )
+        if not known_scenario:
             return reject(
                 "scenario_unknown", "scenario key is not registered for this job"
             )
+    if batch_ctx is not None:
+        existing_id_tuple = batch_ctx.existing_by_id.get(event["event_id"])
+        if existing_id_tuple is not None and (
+            existing_id_tuple[0] != attempt.id
+            or existing_id_tuple[1] != event["sequence"]
+            or existing_id_tuple[2] != event["digest"]
+        ):
+            return reject(
+                "event_id_conflict", "event_id already identifies another event"
+            )
+        existing_seq_event_id = batch_ctx.existing_by_seq.get(event["sequence"])
+        if (
+            existing_seq_event_id is not None
+            and existing_seq_event_id != event["event_id"]
+        ):
+            return reject(
+                "event_sequence_conflict", "sequence already identifies another event"
+            )
+        if event["type"] == "terminal" and attempt.terminal_event_received:
+            if existing_id_tuple is None:
+                return reject(
+                    "terminal_conflict", "attempt already has a terminal event"
+                )
+        return None
     existing_id = HostedHarnessEvent.no_workspace_objects.filter(
         event_id=event["event_id"]
     ).first()
@@ -1074,8 +1251,13 @@ def _store_event(
     attempt: HostedHarnessAttempt,
     event: dict[str, Any],
     rejection: dict[str, Any] | None,
+    *,
+    batch_ctx: _EventBatchContext | None = None,
 ) -> tuple[Any, list[str]]:
-    if HostedHarnessEvent.no_workspace_objects.filter(
+    if batch_ctx is not None:
+        if event["event_id"] in batch_ctx.existing_by_id:
+            return None, []
+    elif HostedHarnessEvent.no_workspace_objects.filter(
         event_id=event["event_id"]
     ).exists():
         return None, []
@@ -1083,7 +1265,7 @@ def _store_event(
         # The digest was checked against the payload as sent. Store, and act on
         # (a terminal failure included), a copy JSONB can hold: NUL dropped.
         event = {**event, "payload": storable_jsonb_strings(event["payload"])}
-    HostedHarnessEvent.no_workspace_objects.create(
+    event_row = HostedHarnessEvent(
         event_id=event["event_id"],
         attempt=attempt,
         sequence=event["sequence"],
@@ -1096,47 +1278,69 @@ def _store_event(
         rejection_code=rejection and rejection["code"],
         rejection_message=rejection and rejection["message"],
     )
+    if batch_ctx is not None:
+        batch_ctx.pending_events.append(event_row)
+        batch_ctx.existing_by_id[event["event_id"]] = (
+            attempt.id,
+            event["sequence"],
+            event["digest"],
+        )
+        batch_ctx.existing_by_seq.setdefault(event["sequence"], event["event_id"])
+    else:
+        event_row.save()
     if (
         rejection is None
         and event["type"] == "stage_changed"
         and attempt.cleanup_verified_at is None
     ):
-        attempt.job.current_stage = event["payload"]["to"]
-        attempt.job.content_updated_at = timezone.now()
-        attempt.job.save(
-            update_fields=["current_stage", "content_updated_at", "updated_at"]
-        )
+        if batch_ctx is not None:
+            batch_ctx.pending_stage = event["payload"]["to"]
+        else:
+            attempt.job.current_stage = event["payload"]["to"]
+            attempt.job.content_updated_at = timezone.now()
+            attempt.job.save(
+                update_fields=["current_stage", "content_updated_at", "updated_at"]
+            )
     if (
         rejection is None
         and event["type"] == "scenario_started"
         and attempt.cleanup_verified_at is None
     ):
         scenario_key = event["payload"]["scenario_key"]
-        execution = HostedHarnessExecution.no_workspace_objects.filter(
-            job=attempt.job, execution_key=scenario_key
-        ).first()
-        if execution is not None:
-            call_id = execution.call_execution_id
-            receipt_filter = {"execution": execution}
+        if batch_ctx is not None:
+            exec_entry = batch_ctx.execution_by_key.get(scenario_key)
+            if exec_entry is not None:
+                batch_ctx.pending_started_executions.append(exec_entry)
+            else:
+                scen_entry = batch_ctx.scenario_by_key.get(scenario_key)
+                if scen_entry is not None:
+                    batch_ctx.pending_started_scenarios.append(scen_entry)
         else:
-            registration = HostedHarnessScenario.no_workspace_objects.filter(
-                job=attempt.job, scenario_key=scenario_key
+            execution = HostedHarnessExecution.no_workspace_objects.filter(
+                job=attempt.job, execution_key=scenario_key
             ).first()
-            call_id = registration.call_execution_id if registration else None
-            receipt_filter = {"scenario": registration, "execution__isnull": True}
-        if (
-            call_id
-            and not HostedHarnessReceipt.no_workspace_objects.filter(
-                job=attempt.job,
-                attempt_number=attempt.attempt_number,
-                **receipt_filter,
-            ).exists()
-        ):
-            CallExecution.objects.filter(id=call_id).update(
-                status=CallExecution.CallStatus.ONGOING,
-                completed_at=None,
-                error_message="",
-            )
+            if execution is not None:
+                call_id = execution.call_execution_id
+                receipt_filter = {"execution": execution}
+            else:
+                registration = HostedHarnessScenario.no_workspace_objects.filter(
+                    job=attempt.job, scenario_key=scenario_key
+                ).first()
+                call_id = registration.call_execution_id if registration else None
+                receipt_filter = {"scenario": registration, "execution__isnull": True}
+            if (
+                call_id
+                and not HostedHarnessReceipt.no_workspace_objects.filter(
+                    job=attempt.job,
+                    attempt_number=attempt.attempt_number,
+                    **receipt_filter,
+                ).exists()
+            ):
+                CallExecution.objects.filter(id=call_id).update(
+                    status=CallExecution.CallStatus.ONGOING,
+                    completed_at=None,
+                    error_message="",
+                )
     if rejection is None and event["type"] == "parallelism_degraded":
         # Attempt-level degrade projection (C4 §6, decision D26). We reach here
         # only on the FIRST store of the event — the event_id dedup guard at the
@@ -1192,6 +1396,8 @@ def _store_event(
             ]
         )
     if rejection is None and event["type"] == "terminal":
+        if batch_ctx is not None:
+            _flush_pending_event_rows(batch_ctx)
         payload = event["payload"]
         from simulate.services.hosted_harness import platform_set_failure
 
@@ -3512,11 +3718,11 @@ def _apply_target_metrics(call: CallExecution, target: dict[str, Any] | None) ->
     )
     usage = target.get("usage") or {}
     metrics = dict(call.conversation_metrics_data or {})
-    for field in _TARGET_TOKEN_FIELDS.values():
-        metrics.pop(field, None)
-    for source, field in _TARGET_TOKEN_FIELDS.items():
+    for field_name in _TARGET_TOKEN_FIELDS.values():
+        metrics.pop(field_name, None)
+    for source, field_name in _TARGET_TOKEN_FIELDS.items():
         if usage.get(source) is not None:
-            metrics[field] = usage[source]
+            metrics[field_name] = usage[source]
     call.conversation_metrics_data = metrics
     metadata = dict(getattr(call, "call_metadata", None) or {})
     provider_end_reason = target.get("provider_end_reason")
