@@ -50,16 +50,26 @@ export const alertOn = (alert) =>
 
 // `silentTip` words the No errors chip from what users did ("No errors in
 // Error Feed, but 38% of users asked again"); without one it keeps the
-// general words.
+// general words. `units` is the project's word for its units, many.
 // eslint-disable-next-line react-refresh/only-export-components
-export function headerChips(topic, alert, { silentTip = null } = {}) {
+export function headerChips(
+  topic,
+  alert,
+  { silentTip = null, units = "sessions" } = {},
+) {
   const chips = topic?.chips ?? [];
   const has = (id) =>
     chips.includes(id) ||
     (id === "silent_failure" && topic?.silent_failure === true);
   const found = [];
-  // A topic nothing could be sorted into says so in the facts row, in
-  // Live's place (TopicFacts), so it takes no state chip here.
+  // A topic nothing could be sorted into says so first, as an added topic
+  // still sorting shows its Sorting chip here.
+  if (isUnsorted(topic))
+    found.push({
+      id: "unsorted",
+      label: "Couldn't sort",
+      tip: chipTip("unsorted", units),
+    });
   const flag = FLAGS.find(([id]) => has(id));
   if (flag) {
     const [id, label, tip] = flag;
@@ -108,15 +118,14 @@ export default function TopicFacts({
   onAlert,
 }) {
   const facts = [];
-  // A person's topic its sort could not seed holds nothing and never fills,
-  // so it is not live: it says so in place of Live.
-  if (isUnsorted(topic))
-    facts.push({
-      id: "unsorted",
-      label: "Couldn't sort",
-      tip: chipTip("unsorted", units),
-    });
-  else if (configStatus === "live" && !isSorting(topic) && !topic.hidden)
+  // A topic nothing could be sorted into never fills, so it is not live
+  // (its Couldn't sort chip, from headerChips, says why).
+  if (
+    configStatus === "live" &&
+    !isSorting(topic) &&
+    !isUnsorted(topic) &&
+    !topic.hidden
+  )
     facts.push({
       id: "live",
       label: "Live",

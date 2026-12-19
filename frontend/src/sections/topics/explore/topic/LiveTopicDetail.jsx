@@ -1232,6 +1232,7 @@ function ScopedTopic({
   const chips = withFoundBy(
     headerChips(topic, data.alert, {
       silentTip: silentTip(data.signals, units),
+      units,
     }),
   );
   // The explainer opened from here leads back to this topic, under Topics.

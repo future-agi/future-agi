@@ -1,7 +1,7 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import TopicFacts from "../TopicFacts";
+import TopicFacts, { headerChips } from "../TopicFacts";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
@@ -20,15 +20,20 @@ describe("the facts row", () => {
     expect(screen.getByText("12 runs")).toBeInTheDocument();
   });
 
+  // Its Couldn't sort is a state chip (headerChips), as an added topic's
+  // Sorting is, so it shows once, worded in the project's units.
   it("says Couldn't sort, not Live, for a topic its sort could not seed", async () => {
+    const topic = { chips: ["unsorted"], sessions: 0 };
     render(
       <TopicFacts
-        topic={{ chips: ["unsorted"], sessions: 0 }}
+        topic={topic}
         configStatus="live"
         units="runs"
+        chips={headerChips(topic, null, { units: "runs" })}
       />,
     );
     expect(screen.queryByText("Live")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Couldn't sort")).toHaveLength(1);
     fireEvent.mouseOver(screen.getByText("Couldn't sort"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Topics couldn't match this topic to your runs here",

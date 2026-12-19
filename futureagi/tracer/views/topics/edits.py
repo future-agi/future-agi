@@ -490,7 +490,7 @@ class _Change:
             if _sorting(t) or _adds(t) or str(t.id) in unsorted
         ]
         resort = [tid for tid in removed if tid not in unsorted]
-        self.give_back([t for t in topics if str(t.id) in resort])
+        self.give_back([t for t in topics if str(t.id) in removed])
         payload: dict[str, Any] = {
             "topic_ids": [str(t.id) for t in topics],
             "names": _names(topics),
