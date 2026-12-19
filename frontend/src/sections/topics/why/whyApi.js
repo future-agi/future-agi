@@ -388,6 +388,8 @@ export function shownChecks(result) {
 
 // The check the server names when it re-scores old sessions instead.
 const RESCORED_CHECK = "Re-scored old sessions";
+// The check the server names first for normal ups and downs.
+const OUTSIDE_RANGE_CHECK = "Outside the normal range";
 
 // A check's name in the ⓘ, which no first-time reader can take for a
 // control: "Timing fits", "Same-day check", "Re-scored old sessions",
@@ -413,14 +415,48 @@ function checkName(check) {
  */
 export function howChecks(result) {
   const kind = result?.verdict?.kind;
-  return shownChecks(result)
-    .filter((check) => !(kind === "noise" && check.id === "timing"))
+  const mix = mixCheck(result);
+  const rows = shownChecks(result)
+    // Normal ups and downs have no start: their first check is whether the
+    // number left its normal range, as the design's row, not timing.
+    .filter(
+      (check) =>
+        !(
+          kind === "noise" &&
+          check.id === "timing" &&
+          check.label !== OUTSIDE_RANGE_CHECK
+        ),
+    )
+    // A new kind of request's split stands in for the same-days check.
+    .filter((check) => !(mix && check.id === "same_days"))
     .map((check) => ({
       id: check.id,
       label: checkName(check),
       state: ["pass", "fail"].includes(check.state) ? check.state : "not_run",
       text: isText(check.text) ? check.text : "",
     }));
+  if (!mix) return rows;
+  const at = rows.findIndex((row) => row.id === "timing") + 1;
+  return [...rows.slice(0, at), mix, ...rows.slice(at)];
+}
+
+// The check of a number over every topic that moved with who was asking,
+// as the design's "New vs same requests" row: the part new kinds of
+// request carry and the part the topics already asked carry, from the
+// split the run kept ("New topics −2.5, the same topics −1.9"). Null on any
+// other verdict.
+function mixCheck(result) {
+  const mix = mixOf(result);
+  if (!mix) return null;
+  const unit = unitOf(result);
+  const digits = partDigits(mix.new_part + mix.same_part, unit);
+  const part = (value) => formatPart(value, unit, digits);
+  return {
+    id: "same_days",
+    label: "New vs same requests",
+    state: "pass",
+    text: `New topics ${part(mix.new_part)}, the same topics ${part(mix.same_part)}.`,
+  };
 }
 
 /**

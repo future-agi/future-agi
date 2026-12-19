@@ -1328,7 +1328,9 @@ describe("howChecks", () => {
     ]);
   });
 
-  it("lists no timing row for normal ups and downs", () => {
+  // The design's row for normal ups and downs: whether the number left its
+  // normal range. It used to be dropped with the timing row it stands in.
+  it("lists the normal-range check for normal ups and downs, and no timing row", () => {
     expect(
       howChecks({
         verdict: { kind: "noise" },
@@ -1342,7 +1344,50 @@ describe("howChecks", () => {
           { id: "same_days", label: "Same days", state: "not_applicable" },
         ],
       }),
+    ).toEqual([
+      {
+        id: "timing",
+        label: "Outside the normal range",
+        state: "fail",
+        text: "It stays within its normal range.",
+      },
+    ]);
+    expect(
+      howChecks({
+        verdict: { kind: "noise" },
+        checks: [{ id: "timing", label: "Timing fits", state: "fail" }],
+      }),
     ).toEqual([]);
+  });
+
+  it("checks a new kind of request by new against same requests", () => {
+    const rows = howChecks({
+      verdict: { kind: "mix" },
+      series: { unit: "%" },
+      decompose: { mix: { new_part: -2.5, same_part: -1.9, delta: -4.4 } },
+      checks: [
+        {
+          id: "timing",
+          label: "Timing fits",
+          state: "pass",
+          text: "Cancel subscription started Nov 26.",
+        },
+        {
+          id: "same_days",
+          label: "Same days, side by side",
+          state: "fail",
+          text: "No clear comparison yet.",
+        },
+      ],
+    });
+    expect(rows.map((row) => [row.label, row.state, row.text])).toEqual([
+      ["Timing fits", "pass", "Cancel subscription started Nov 26."],
+      [
+        "New vs same requests",
+        "pass",
+        "New topics −2.5, the same topics −1.9.",
+      ],
+    ]);
   });
 });
 
