@@ -686,6 +686,16 @@ def _cancel_run_safe(run_id: str) -> None:
         logger.warning("evidence_reproduce_cancel_failed", run_id=run_id)
 
 
+def _cancel_active_reproduce_runs(evidence_import_id: str) -> None:
+    """Cancel any non-terminal reproduce runs for an import that no longer needs them."""
+    runs = EvidenceReproduceRun.no_workspace_objects.filter(
+        evidence_import_id=evidence_import_id
+    ).select_related("run")
+    for repro_run in runs:
+        if repro_run.run.state not in _TERMINAL_STATES:
+            _cancel_run_safe(str(repro_run.run_id))
+
+
 def advance_reproduce(evidence_import_id: str) -> bool:
     """One Temporal activity tick for ``EvidenceReproduceWorkflow``.
     Returns True when all chunks are settled or timed out."""
@@ -702,6 +712,7 @@ def advance_reproduce(evidence_import_id: str) -> bool:
         .first()
     )
     if evidence_import is None or evidence_import.reproduce_trials <= 0:
+        _cancel_active_reproduce_runs(evidence_import_id)
         return True
 
     cases = list(
@@ -712,6 +723,7 @@ def advance_reproduce(evidence_import_id: str) -> bool:
     )
     eligible = [c for c in cases if c.proposal_object_key and c.scenario_key]
     if not eligible:
+        _cancel_active_reproduce_runs(evidence_import_id)
         return True
 
     existing_runs = list(
@@ -743,7 +755,10 @@ def advance_reproduce(evidence_import_id: str) -> bool:
         ]
         if not unsettled:
             if run.state not in _TERMINAL_STATES:
-                active_chunk_indices.add(repro_run.chunk_index)
+                if not chunk_cases:
+                    _cancel_run_safe(str(run.id))
+                else:
+                    active_chunk_indices.add(repro_run.chunk_index)
             continue
         timed_out = now - repro_run.created_at > REPRODUCE_TIMEOUT
         evals_done = (

@@ -1404,6 +1404,17 @@ def _store_cases(
         )
 
 
+def _clear_pending_reproduction(case_ids: Iterable[Any], now: Any) -> None:
+    """Clear in-flight reproduction status when cases leave DRAFTED."""
+    ids = list(case_ids)
+    if not ids:
+        return
+    EvidenceImportCase.objects.filter(
+        id__in=ids,
+        reproduction__status__in=("pending", "running"),
+    ).update(reproduction=None, updated_at=now)
+
+
 def discard_evidence_import(
     evidence_import: EvidenceImport,
     *,
@@ -1448,9 +1459,10 @@ def discard_evidence_import(
             return True
         leaving = cases.filter(status__in=OPEN_CASE_STATUSES)
         _promote_duplicates(locked, leaving, reads=reads)
-        leaving.update(
-            status=EvidenceImportCase.Status.DISCARDED, updated_at=timezone.now()
-        )
+        now = timezone.now()
+        leaving_ids = list(leaving.values_list("id", flat=True))
+        leaving.update(status=EvidenceImportCase.Status.DISCARDED, updated_at=now)
+        _clear_pending_reproduction(leaving_ids, now)
         return False
 
 
@@ -1475,9 +1487,10 @@ def discard_open_cases(
         )
         list(leaving.select_for_update(of=("self",)).values_list("id", flat=True))
         _promote_duplicates(evidence_import, leaving, reads=reads)
-        leaving.update(
-            status=EvidenceImportCase.Status.DISCARDED, updated_at=timezone.now()
-        )
+        now = timezone.now()
+        leaving_ids = list(leaving.values_list("id", flat=True))
+        leaving.update(status=EvidenceImportCase.Status.DISCARDED, updated_at=now)
+        _clear_pending_reproduction(leaving_ids, now)
 
 
 def redraft_stale_cases(evidence_import: EvidenceImport) -> None:
@@ -1787,9 +1800,12 @@ def add_to_suite(
                 "cannot be added",
                 status_code=409,
             )
-        EvidenceImportCase.objects.filter(id__in=[case.id for case in cases]).update(
-            status=EvidenceImportCase.Status.ADDED, updated_at=timezone.now()
+        add_now = timezone.now()
+        added_ids = [case.id for case in cases]
+        EvidenceImportCase.objects.filter(id__in=added_ids).update(
+            status=EvidenceImportCase.Status.ADDED, updated_at=add_now
         )
+        _clear_pending_reproduction(added_ids, add_now)
         _label(locked, evidence_import, [case.scenario_key for case in cases])
         from simulate.services.harness_scenario_actions import live_validation
 
@@ -2289,6 +2305,7 @@ def reject_cases(
         EvidenceImportCase.objects.bulk_update(
             cases, ["status", "reason", "reason_code", "updated_at"]
         )
+        _clear_pending_reproduction(rejected, now)
 
 
 def unreject_cases(
@@ -2381,3 +2398,4 @@ def merge_cases(
             merged_into_id=keep,
             updated_at=now,
         )
+        _clear_pending_reproduction(merged, now)
