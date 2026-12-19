@@ -193,11 +193,10 @@ def test_native_voice_provider_cost_ignores_customer_cost_breakdown_and_provider
     provider_call_data with the customer's own voice-agent costs; native voice
     billing must price ONLY the platform simulator leg."""
     from simulate.services.voice_billing import (
+        SYSTEM_ENGINE_COSTS_METADATA_KEY,
         native_voice_call_provider_cost_usd,
         native_voice_fallback_provider_cost_usd,
     )
-
-    from simulate.services.voice_billing import SYSTEM_ENGINE_COSTS_METADATA_KEY
 
     # Platform simulator leg is $0.05 (1 + 2 + 2 cents) while customer leg is $9.99.
     call_with_customer_costs = SimpleNamespace(
