@@ -72,7 +72,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     expect(screen.queryByTestId("pool-api-key-input")).toBeNull();
   });
 
-  it("hides Connect via Terminal / CLI when a provider has no supported CLI subscription handoff (OME-1519)", () => {
+  it("hides Connect via Terminal / CLI when a provider has no supported CLI subscription handoff", () => {
     for (const providerId of ["anthropic", "openai", "google", "github", "devin", "meta", "custom"]) {
       const view = renderDialog({ initialProvider: providerId });
       expect(screen.queryByTestId("toggle-cli-connect-btn")).toBeNull();
@@ -81,7 +81,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     }
   });
 
-  it("ensures every defined cliCommand across providerBrands maps to a supported Omega CLI vendor and flag set (OME-1519)", () => {
+  it("ensures every defined cliCommand across providerBrands maps to a supported Omega CLI vendor and flag set", () => {
     const allProviders = [
       ...OFFICIAL_16_PROVIDERS,
       ...OAUTH_SUBSCRIPTION_PROVIDERS,
@@ -105,7 +105,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     expect(isSupportedOmegaCliLoginCommand("claude login")).toBe(false);
   });
 
-  it("only shows pool CLI commands that print a subscription token to paste (OME-1519)", () => {
+  it("only shows pool CLI commands that print a subscription token to paste", () => {
     // The pool dialog reads OAUTH_SUBSCRIPTION_PROVIDERS. Any command it shows
     // must print a subscription token, so `omega login claude` (Anthropic
     // Console API key) and `omega login codex` (API-key login) are rejected.
