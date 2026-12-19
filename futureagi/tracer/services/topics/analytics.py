@@ -457,11 +457,13 @@ def _previous(window, compare: str) -> dict:
 
 def _held_scale(project, config, compared: dict, window) -> dict:
     """``prev30`` set against a shorter window scales the 30 days' counts by
-    the window's share of them. A baseline that holds data on fewer days (a
-    project sorted for a week) is scaled by the days it holds instead, from
-    its first unit to its end, so one week's volume never reads as growth
-    on every topic, and ``days_with_data`` says how many days it holds. The
-    compare as it was when the baseline is full or empty."""
+    the window's share of them. A baseline that holds data for no longer
+    than the window itself (plus a day for the hour it starts on: a project
+    sorted for about a week) is scaled by the days it holds instead, from
+    its first unit to its end, so that one week's volume never reads as
+    growth on every topic, and ``days_with_data`` says how many days it
+    holds. A longer-held baseline keeps the 30-day scale (a quiet stretch
+    is real data). The compare as it was when the baseline is empty."""
     days = timedelta(days=1)
     facts = _store().facts(
         project, unit=_unit(config), window=(compared["start"], compared["end"])
@@ -469,12 +471,11 @@ def _held_scale(project, config, compared: dict, window) -> dict:
     first = facts.aggregate(first=Min("started_at"))["first"]
     if first is None:
         return compared
-    span = compared["end"] - compared["start"]
+    length = window[1] - window[0]
     held = compared["end"] - max(compared["start"], first)
     held_days = max(1, -((-held) // days))
-    if held_days * days >= span:
+    if held_days * days > length + days:
         return compared
-    length = window[1] - window[0]
     return {
         **compared,
         "scale": length / (held_days * days),

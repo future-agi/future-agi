@@ -98,7 +98,7 @@ export default function LiveTopicTable({
   // The page holds the header sort when it names it on its Sort button;
   // else the table keeps its own.
   const [ownSort, setOwnSort] = useState(UNSORTED);
-  const sort = onSort ? (heldSort ?? UNSORTED) : ownSort;
+  const sort = onSort ? heldSort ?? UNSORTED : ownSort;
   const { measure } = model;
   const units = model.unit_label?.many || "sessions";
   const max = Math.max(1, ...topics.map((t) => t.sessions || 0));

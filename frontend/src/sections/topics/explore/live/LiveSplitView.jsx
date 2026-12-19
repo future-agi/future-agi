@@ -16,11 +16,7 @@ import { seriesColor } from "src/theme/data-colors";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { metric } from "../exploreModel";
 import { panel, titleStyle } from "../TopicAttention";
-import {
-  cutMiddle,
-  propertyFromSuggestion,
-  splitBadge,
-} from "../api/splitApi";
+import { cutMiddle, propertyFromSuggestion, splitBadge } from "../api/splitApi";
 import { splitTriggerTip } from "./splitPicker";
 import {
   OTHER_NAME,
