@@ -29,21 +29,45 @@ const EMPTY_TEXT = {
   queue: "No completed items in this queue yet.",
 };
 
-/** `chat-1052` for a session item; `Trace 7e00…4006` (session in the tooltip) for a trace. */
+/** Renders the session or trace ID on every preview row (full ID in tooltip). */
 const ItemLabel = ({ item }) => {
-  const traceId = item.source?.kind === "trace" ? item.source?.trace_id : null;
-  const text = traceId
-    ? `Trace ${traceId.slice(0, 4)}…${traceId.slice(-4)}`
-    : item.label ?? item.source?.session_name ?? null;
+  const rawTraceId =
+    item.source?.trace_id ?? item.trace_id ?? item.cells?.trace_id ?? null;
+  const rawSessionId =
+    item.source?.session_id ??
+    item.source?.session_name ??
+    item.session_id ??
+    item.cells?.session_id ??
+    null;
+  const traceId = rawTraceId ? String(rawTraceId) : null;
+  const sessionId = rawSessionId ? String(rawSessionId) : null;
+  const isTrace =
+    item.source?.kind === "trace" || (Boolean(traceId) && !sessionId);
+  const shortTrace =
+    traceId && traceId.length > 12
+      ? `${traceId.slice(0, 4)}…${traceId.slice(-4)}`
+      : traceId;
+  const shortSession =
+    sessionId && sessionId.length > 24
+      ? `${sessionId.slice(0, 12)}…${sessionId.slice(-4)}`
+      : sessionId;
+  const text = isTrace
+    ? shortTrace
+      ? `Trace ${shortTrace}`
+      : item.label ?? null
+    : shortSession
+      ? `Session ${shortSession}`
+      : item.label ?? null;
   if (!text) return null;
-  const tip = traceId
-    ? `${traceId}${item.source?.session_name ? ` · ${item.source.session_name}` : ""}`
-    : text;
+  const tip = isTrace
+    ? `${traceId ?? text}${sessionId ? ` · ${sessionId}` : ""}`
+    : sessionId ?? text;
   return (
     <CustomTooltip show title={tip} size="small" arrow>
       <Typography
         typography="s2"
         fontWeight={500}
+        data-testid="add-data-preview-row-id"
         sx={{ fontFamily: "monospace", minWidth: 0 }}
         noWrap
       >
@@ -193,10 +217,10 @@ const ItemCard = ({
               label={checked ? "Adding again" : "Duplicate"}
               data-testid="add-data-dup-chip"
               sx={{
-                                typography: "s3",
+                typography: "s3",
                 bgcolor: "action.hover",
                 color: "text.secondary",
-                                "& .MuiChip-label": { px: 0.75 },
+                "& .MuiChip-label": { px: 0.75 },
               }}
             />
           </CustomTooltip>
@@ -212,7 +236,7 @@ const ItemCard = ({
                 color: dark ? "warning.light" : "warning.dark",
               }}
             >
-              <Iconify icon="mdi:alert-outline" width={16} />
+              <Iconify icon="solar:danger-triangle-linear" width={16} />
             </Box>
           </CustomTooltip>
         ))}
@@ -221,7 +245,7 @@ const ItemCard = ({
             size="small"
             label="Edited"
             sx={{
-                            typography: "s3",
+              typography: "s3",
               bgcolor: alpha(theme.palette.warning.main, 0.12),
               color: dark ? "warning.light" : "warning.dark",
               "& .MuiChip-label": { px: 0.75 },
@@ -247,7 +271,7 @@ const ItemCard = ({
                 sx={{ p: 0.25 }}
               >
                 <Iconify
-                  icon={editing ? "mdi:check" : "mdi:pencil-outline"}
+                  icon={editing ? "solar:check-linear" : "solar:pen-2-linear"}
                   width={16}
                 />
               </IconButton>
@@ -400,7 +424,7 @@ const PreviewPane = ({
                     px: 0.25,
                     py: 0,
                     typography: "s2",
-                                        color: filter === p.key ? "primary.main" : "text.primary",
+                    color: filter === p.key ? "primary.main" : "text.primary",
                     textDecoration: filter === p.key ? "underline" : "none",
                   }}
                 >
@@ -564,7 +588,7 @@ const PreviewPane = ({
             sx={{ py: 3, alignItems: "center", textAlign: "center" }}
           >
             <Iconify
-              icon="mdi:tray-remove"
+              icon="solar:inbox-linear"
               width={28}
               sx={{ color: "text.disabled" }}
             />

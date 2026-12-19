@@ -27,6 +27,10 @@ from tfc.utils.base_model import BaseModel as ModelBaseModel
 
 logger = structlog.get_logger(__name__)
 
+# Evaluator type whose scores the caller (the SDK) computes and uploads as run
+# score_refs. The server never executes it.
+EXTERNAL_EVAL_TYPE = "external"
+
 
 def validate_eval_name(value):
     cleaned_name = value.strip()
@@ -134,7 +138,7 @@ class EvalTemplate(ModelBaseModel):
     eval_id = models.IntegerField(default=0)
     criteria = models.CharField(max_length=100000, blank=True, default="", null=True)
     choices = models.JSONField(default=list, blank=True, null=True)
-    multi_choice = models.BooleanField(default=False, null=True)
+    multi_choice = models.BooleanField(default=False, null=True, blank=True)
     model = models.CharField(max_length=255, null=True, blank=True)
     visible_ui = models.BooleanField(default=True)
     proxy_agi = models.BooleanField(default=True)
@@ -150,9 +154,20 @@ class EvalTemplate(ModelBaseModel):
     # --- Eval Type ---
     eval_type = models.CharField(
         max_length=10,
-        choices=[("agent", "Agent"), ("llm", "LLM"), ("code", "Code")],
+        choices=[
+            ("agent", "Agent"),
+            ("llm", "LLM"),
+            ("code", "Code"),
+            (EXTERNAL_EVAL_TYPE, "External"),
+            ("dag", "Decision tree"),
+            ("remote", "Remote scorer"),
+        ],
         default="llm",
-        help_text="Evaluator type: agent (Falcon AI powered), llm (LLM-as-a-judge), code (custom code)",
+        help_text=(
+            "Evaluator type: agent (Falcon AI powered), llm (LLM-as-a-judge), "
+            "code (custom code), dag (decision tree), external (scored by the "
+            "caller, e.g. the SDK; never executed by the server)"
+        ),
     )
 
     # --- Permissions ---
@@ -413,6 +428,14 @@ class UserEvalMetric(ModelBaseModel):
         help_text="Pin to a specific template version for runtime.",
     )
 
+    # Dataset evals preselected in the dataset's new experiments ("Use in new
+    # experiments"). Written only by model_hub.services.experiment_defaults.
+    is_experiment_default = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Preselect this dataset eval in the dataset's new experiments.",
+    )
+
     def clean(self):
         super().clean()
         # try:
@@ -651,6 +674,11 @@ class EvalTemplateVersionManager(models.Manager):
                     is_default=False
                 )
 
+            from model_hub.services.jury_versions import snapshot_jury
+
+            config_snapshot = snapshot_jury(
+                eval_template, config_snapshot, created_source == "restore"
+            )
             version = self.create(
                 eval_template=eval_template,
                 version_number=next_version,
@@ -792,12 +820,13 @@ class EvalTemplateVersion(ModelBaseModel):
         related_name="eval_versions",
     )
 
-    # --- Column-level snapshot fields (TH-4787) ---
-    # These mirror the EvalTemplate columns that aren't part of `config`.
-    # Captured at version-creation time so a restore is lossless. All are
-    # nullable: NULL means "this version pre-dates the snapshot fix" — the
-    # restore views skip restoring NULL fields and leave the template's
-    # current value intact in that case.
+    # --- Column-level snapshot fields ---
+    # Mirror EvalTemplate columns outside `config` so restores are lossless.
+    # All are nullable on the version row: while the version-build rollout
+    # switch is off, NULL fields are skipped on restore; when on, NULL on
+    # nullable template columns overwrites the template as the version's own
+    # value, while non-nullable columns (error_localizer_enabled, eval_tags)
+    # still skip NULL.
     output_type_normalized = models.CharField(
         max_length=20,
         choices=EvalTemplate.OutputTypeNormalized.choices,

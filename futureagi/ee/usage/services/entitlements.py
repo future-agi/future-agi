@@ -22,12 +22,17 @@ from ee.usage.deployment import DeploymentMode
 from ee.usage.schemas.events import CheckResult, UpgradeCTA
 from ee.usage.services.config import BillingConfig
 from ee.usage.services.emitter import get_redis
-from ee.usage.services.metering import _get_cached_plan
+from ee.usage.services.metering import get_cached_plan
 
 logger = structlog.get_logger(__name__)
 
 CACHE_TTL = 300  # 5 min
 CACHE_MISS = object()
+
+# Plan marker of the per-org rows usage migration 0044 writes so organizations
+# that existed before the pricing change keep what they had. Any other per-org
+# row for the same feature is a later, explicit choice and wins over it.
+GRANDFATHERED_PLAN = "grandfathered"
 
 
 def _cache_get(key: str) -> Any:
@@ -94,7 +99,9 @@ class Entitlements:
             except (ValueError, TypeError):
                 pass
 
-        # 2. DB org override
+        # 2. DB org override (an explicit row beats a grandfathered one)
+        from django.db.models import Q
+
         from ee.usage.models.usage import PlanEntitlement
 
         # Privacy-sensitive uncached lookups must not observe replica lag.
@@ -104,10 +111,26 @@ class Entitlements:
             else PlanEntitlement.objects.using("default")
         )
         override = (
-            rows.filter(feature=feature, organization_id=org_id, deleted=False)
+            rows.filter(
+                ~Q(plan=GRANDFATHERED_PLAN),
+                feature=feature,
+                organization_id=org_id,
+                deleted=False,
+            )
             .values("value_int", "value_bool")
             .first()
         )
+        if not override:
+            override = (
+                rows.filter(
+                    feature=feature,
+                    organization_id=org_id,
+                    deleted=False,
+                    plan=GRANDFATHERED_PLAN,
+                )
+                .values("value_int", "value_bool")
+                .first()
+            )
         if override:
             val = (
                 override["value_int"]
@@ -122,9 +145,9 @@ class Entitlements:
 
         # 3. DB plan default
         plan = (
-            _get_cached_plan(org_id)
+            get_cached_plan(org_id)
             if use_cache
-            else _get_cached_plan(org_id, use_cache=False)
+            else get_cached_plan(org_id, use_cache=False)
         )
         default = (
             rows.filter(
@@ -394,7 +417,7 @@ def _find_upgrade_cta(org_id: str, feature: str) -> UpgradeCTA | None:
             text="Add Security Pack",
             plan="business",
         )
-    plan = _get_cached_plan(org_id)
+    plan = get_cached_plan(org_id)
     config = BillingConfig.get()
 
     # Plan upgrade order

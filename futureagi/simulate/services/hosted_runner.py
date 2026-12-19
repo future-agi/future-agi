@@ -42,6 +42,7 @@ from simulate.temporal.constants import (
     HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS,
     HOSTED_RUNNER_PARENT_SLACK_SECONDS,
 )
+from tfc.ee_loader import is_cloud_env
 
 logger = structlog.get_logger(__name__)
 
@@ -651,25 +652,48 @@ def _chat_target_credentials(agent_definition):
     if not endpoint_url.startswith(("http://", "https://")):
         return None
 
+    from simulate.services.voice_binding import MARKER
+
     cred_row = None
     latest_version = getattr(agent_definition, "latest_version", None)
+    snapshot = getattr(latest_version, "configuration_snapshot", None) or {}
+    has_voice_stamp = bool(isinstance(snapshot, dict) and snapshot.get(MARKER))
     for candidate in (
         getattr(latest_version, "credentials", None),
         getattr(agent_definition, "credentials_legacy", None),
     ):
         if candidate is None:
             continue
-        cand_provider = str(getattr(candidate, "provider", "") or "").strip().lower()
+        explicit_provider = getattr(candidate, "provider", None)
+        provider_type = getattr(candidate, "provider_type", None)
+        cand_provider = str(explicit_provider or provider_type or "").strip().lower()
         if cand_provider in ("others", ""):
             cred_row = candidate
             break
+        # `_unbound_plan` stores non-voice keys in `ProviderCredentials` with `provider_type="vapi"`
+        # without a voice-binding stamp or voice target fields.
+        if (
+            cand_provider == "vapi"
+            and explicit_provider is None
+            and not has_voice_stamp
+            and not str(getattr(candidate, "assistant_id", "") or "").strip()
+            and not str(getattr(candidate, "agent_name", "") or "").strip()
+            and not str(getattr(candidate, "server_url", "") or "").strip()
+        ):
+            cred_row = candidate
+            break
 
-    api_key = str(getattr(cred_row, "api_key", "") or "").strip() if cred_row else ""
+    raw_key = ""
+    if cred_row is not None:
+        decrypt = getattr(cred_row, "get_api_key", None)
+        raw_key = str(
+            decrypt() if callable(decrypt) else (getattr(cred_row, "api_key", "") or "")
+        ).strip()
     cred_id = getattr(cred_row, "id", None) if cred_row else None
     return SimpleNamespace(
         id=cred_id,
         server_url=endpoint_url,
-        api_key=api_key if cred_id is not None else "",
+        api_key=raw_key if cred_id is not None else "",
     )
 
 
@@ -1083,6 +1107,47 @@ def _env_passthrough_ref(env_var: str) -> dict[str, Any]:
     return {"key": env_var, "manager": "env", "source": env_var}
 
 
+def _vapi_control_secret_ref(credentials) -> dict[str, Any] | None:
+    """Use the authorized target credential row's saved Vapi control config.
+
+    ``config_json.monitorPlan.controlAuthenticationEnabled`` declares the
+    target's control policy. Its customer-owned public control key is the row's
+    encrypted ``api_secret`` (saved on the agent's Vapi connection); a plaintext
+    ``config_json.public_api_key`` is read only for rows that already hold one.
+    Only the credential reference enters the job payload. This does not fetch
+    provider configuration or use worker-env credentials.
+    """
+    config = getattr(credentials, "config_json", None) or {}
+    plan = config.get("monitorPlan", {}) if isinstance(config, dict) else None
+    authenticated = (
+        plan.get("controlAuthenticationEnabled", False)
+        if isinstance(plan, dict)
+        else None
+    )
+    if type(authenticated) is not bool:
+        raise HostedRunnerBuildError(
+            "invalid Vapi control authentication configuration"
+        )
+    if not authenticated:
+        return None
+    _require(getattr(credentials, "id", None), "Vapi customer credential")
+    saved_key = getattr(credentials, "api_secret", None)
+    public_key = saved_key if isinstance(saved_key, str) and saved_key else None
+    if public_key is None:
+        public_key = config.get("public_api_key")
+    if not isinstance(public_key, str) or not public_key.strip():
+        if not is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or ""):
+            # v1.56.1 self-host parity: the operator is the customer. The
+            # activity may use their worker public key, never on Cloud.
+            return None
+        # On Cloud retain the reference even when its value is absent. The
+        # activity refuses before spawn and returns a user-facing failure detail
+        # (a build-activity exception would become a generic ActivityError).
+    return _provider_credential_ref(
+        "VAPI_PUBLIC_API_KEY", credentials, "public_api_key"
+    )
+
+
 def _voice_agent_definition(
     agent_definition,
     provider: str,
@@ -1157,6 +1222,10 @@ def _voice_agent_definition(
             transport["inbound_call_originator"] = originator
             env_var = _PROVIDER_ENV[originator]["api_key"]
             secret_env.append(_credential_or_env(env_var, credentials, "api_key"))
+            if originator == "vapi":
+                control_ref = _vapi_control_secret_ref(credentials)
+                if control_ref is not None:
+                    secret_env.append(control_ref)
             for job_field_name, source_attribute, validator in profile[
                 "sip_inbound_originator_fields"
             ]:

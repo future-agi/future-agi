@@ -6,8 +6,10 @@ from tfc.temporal.drop_in import temporal_activity
 
 __all__ = [
     "boot_rl_session",
+    "delete_rl_session_sandbox",
     "discover_rl_tools",
     "fetch_rl_episode_log",
+    "settle_rl_episode_usage",
     "sweep_rl_sessions",
 ]
 
@@ -49,6 +51,23 @@ def discover_rl_tools(
         close_old_connections()
 
 
+# Charges a finished episode what the gateway logged on its session's key. Retried: the settle
+# is idempotent (one charge per session), and a lost one would leave the episode unbilled.
+@temporal_activity(time_limit=120, max_retries=3, queue="default")
+def settle_rl_episode_usage(
+    session_id: str, hint, billable: bool, attempt: int = 1
+) -> str:
+    from simulate.services.rl_gateway_metering import settle_episode_usage
+
+    close_old_connections()
+    try:
+        return settle_episode_usage(
+            session_id, hint, billable=billable, attempt=attempt
+        )
+    finally:
+        close_old_connections()
+
+
 # No retry: the next pass picks up whatever this one could not finish.
 @temporal_activity(time_limit=300, max_retries=0, queue="default")
 def sweep_rl_sessions() -> dict[str, int]:
@@ -81,5 +100,18 @@ def fetch_rl_episode_log(session_id: str) -> bool:
     close_old_connections()
     try:
         return fetch_episode_log(session_id)
+    finally:
+        close_old_connections()
+
+
+# No retry: the periodic sweep picks up any sandbox delete that could not finish here.
+@temporal_activity(time_limit=150, max_retries=0, queue="default")
+def delete_rl_session_sandbox(session_id: str) -> bool:
+    """Delete a closed RL session's sandbox promptly to free organization capacity."""
+    from simulate.services.rl_sessions import delete_session_sandbox
+
+    close_old_connections()
+    try:
+        return delete_session_sandbox(session_id)
     finally:
         close_old_connections()

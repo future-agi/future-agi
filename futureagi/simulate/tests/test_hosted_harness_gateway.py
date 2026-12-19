@@ -15,7 +15,7 @@ import time
 import tracemalloc
 import uuid
 import zlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from datetime import timedelta
 from types import ModuleType, SimpleNamespace
@@ -688,6 +688,17 @@ def test_an_agent_s_own_base_url_never_opens_a_refused_host(base):
             "SIMULATOR_LLM_PROVIDER": "gemini",
         },
         {"SIMULATOR_ANTHROPIC_BASE_URL": "https://gateway.example.com"},
+        {"GOOGLE_GENERATIVE_AI_BASE_URL": "https://gateway.example.com/v1beta"},
+        {
+            "SIMULATOR_GOOGLE_GENERATIVE_AI_BASE_URL": (
+                "https://gateway.example.com/v1beta"
+            )
+        },
+        {
+            "GOOGLE_GENERATIVE_AI_API_KEY": "k",
+            "GOOGLE_GENERATIVE_AI_BASE_URL": "https://gateway.example.com/v1beta",
+            "SIMULATOR_LLM_PROVIDER": "openai",
+        },
     ],
 )
 def test_a_provider_or_collector_base_url_is_not_opened_as_the_agent_s_own(values):
@@ -1072,10 +1083,46 @@ def test_normalize_egress_domains_wildcard_coverage_keeps_apex():
         ("CARTESIA_API_KEY", "api.cartesia.ai"),
         ("OPENAI_API_KEY", "api.openai.com"),
         ("ANTHROPIC_API_KEY", "api.anthropic.com"),
+        ("GOOGLE_GENERATIVE_AI_API_KEY", "generativelanguage.googleapis.com"),
+        (
+            "SIMULATOR_GOOGLE_GENERATIVE_AI_API_KEY",
+            "generativelanguage.googleapis.com",
+        ),
     ],
 )
 def test_provider_egress_includes_direct_and_simulator_aliases(alias, domain):
     assert _provider_egress_domains({alias: "configured"}) == {domain}
+
+
+def test_provider_egress_follows_the_google_generative_ai_base_url():
+    values = {
+        "GOOGLE_GENERATIVE_AI_API_KEY": "k",
+        "GOOGLE_GENERATIVE_AI_BASE_URL": "https://gateway.example.com/v1beta",
+    }
+
+    assert _provider_egress_domains(values) == {"gateway.example.com"}
+
+
+def test_provider_egress_keeps_the_google_host_when_its_base_url_is_refused():
+    values = {
+        "GOOGLE_GENERATIVE_AI_API_KEY": "k",
+        "GOOGLE_GENERATIVE_AI_BASE_URL": "https://internal.example.com/v1beta",
+    }
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo", _resolve_example_hosts
+    ):
+        domains = _provider_egress_domains(values)
+
+    assert domains == {"generativelanguage.googleapis.com"}
+
+
+def test_provider_egress_skips_google_generative_ai_when_another_llm_is_selected():
+    values = {
+        "GOOGLE_GENERATIVE_AI_API_KEY": "k",
+        "SIMULATOR_LLM_PROVIDER": "openai",
+    }
+
+    assert _provider_egress_domains(values) == set()
 
 
 def test_provider_egress_uses_selected_simulator_audio_provider():
@@ -1766,6 +1813,34 @@ def _source_tarball(files: dict[str, str]) -> bytes:
     return archive.getvalue()
 
 
+def _thread_seconds(scan: Callable[[], object]) -> tuple[float, object]:
+    """The scan's result and its CPU time on this thread, so neither other load on
+    the machine nor other threads in the process count."""
+    started = time.thread_time()
+    result = scan()
+    return time.thread_time() - started, result
+
+
+def _assert_scan_grows_linearly(
+    small: Callable[[], object], large: Callable[[], object], factor: int = 8
+) -> tuple[object, object]:
+    """``large`` scans an input ``factor`` times the size of ``small``'s. A linear
+    scan costs about ``factor`` times as much, a quadratic one about ``factor**2``
+    times; fail at three times linear. Small is timed at its best of three; large
+    passes at its first run under the limit, so a slow one runs at most three
+    times. Returns both scans' results."""
+    small_seconds, small_result = min(
+        (_thread_seconds(small) for _ in range(3)), key=lambda timed: timed[0]
+    )
+    assert small_seconds > 0, "the small scan is too fast to time"
+    limit = 3 * factor * small_seconds
+    for _ in range(3):
+        large_seconds, large_result = _thread_seconds(large)
+        if large_seconds < limit:
+            return small_result, large_result
+    raise AssertionError((small_seconds, large_seconds))
+
+
 def test_source_scan_reads_manifests_and_code_but_not_prose():
     detected, scanned = detect_source_connectors(
         _source_tarball(
@@ -1890,13 +1965,17 @@ def test_source_scan_does_not_detect_a_connector_from_a_lock_file(name, text):
 @pytest.mark.parametrize("token", ["ab-", " -"])
 @pytest.mark.parametrize("name", ["config.yaml", "requirements.txt", "feed.json"])
 def test_source_scan_reads_a_long_token_in_linear_time(name, token):
-    archive = _source_tarball({name: (token * 300_000)[: 512 * 1024]})
+    def archive(size):
+        return _source_tarball({name: (token * size)[:size]})
 
-    started = time.perf_counter()
-    connectors, _required, scanned = detect_source_credentials(archive)
+    small, large = archive(64 * 1024), archive(512 * 1024)
 
-    assert time.perf_counter() - started < 0.5
-    assert (connectors, scanned) == ([], 1)
+    results = _assert_scan_grows_linearly(
+        lambda: detect_source_credentials(small),
+        lambda: detect_source_credentials(large),
+    )
+    for connectors, _required, scanned in results:
+        assert (connectors, scanned) == ([], 1)
 
 
 def test_source_scan_detects_explicit_vertex_adc_requirement():
@@ -2582,21 +2661,34 @@ def test_source_scan_skips_a_settings_class_whose_env_prefix_is_too_long(
 
 
 def test_source_scan_reads_a_reversed_settings_chain_in_linear_time():
-    depth = 4_000
-    lines = [
-        "from pydantic_settings import BaseSettings",
-        f"class C{depth}(C{depth - 1}):",
-        "    openai_api_key: str",
-        *[f"class C{index}(C{index - 1}): 0" for index in range(depth - 1, 0, -1)],
-        "class C0(BaseSettings): 0",
-    ]
-    archive = _source_tarball({"config.py": "\n".join(lines) + "\n"})
+    from simulate.services.hosted_harness_gateway import (
+        _python_extra_api_key_reads_in,
+    )
 
-    started = time.perf_counter()
-    reads = detect_source_api_key_reads(archive)
+    def code(depth):
+        lines = [
+            "from pydantic_settings import BaseSettings",
+            f"class C{depth}(C{depth - 1}):",
+            "    openai_api_key: str",
+            *[f"class C{index}(C{index - 1}): 0" for index in range(depth - 1, 0, -1)],
+            "class C0(BaseSettings): 0",
+        ]
+        return "\n".join(lines) + "\n"
 
-    assert time.perf_counter() - started < 1.5
-    assert reads == (["OPENAI_API_KEY"], [], [])
+    small, large = code(500), code(4_000)
+
+    # The settings scanner alone, so the whole-file reads around it do not
+    # dilute its growth; the whole scan is checked once below.
+    results = _assert_scan_grows_linearly(
+        lambda: _python_extra_api_key_reads_in(small),
+        lambda: _python_extra_api_key_reads_in(large),
+    )
+    assert results == (({"OPENAI_API_KEY"}, set()), ({"OPENAI_API_KEY"}, set()))
+    assert detect_source_api_key_reads(_source_tarball({"config.py": large})) == (
+        ["OPENAI_API_KEY"],
+        [],
+        [],
+    )
 
 
 @pytest.mark.parametrize(
@@ -2637,16 +2729,28 @@ def test_source_scan_skips_only_the_settings_field_it_cannot_name(field, expecte
 
 
 def test_source_scan_reads_many_js_env_aliases_in_linear_time():
-    binds = "".join(f"a{index}=Bun.env;" for index in range(4_000))
-    tail = "const k = a0.OPENAI_API_KEY;\n"
-    code = binds + "a " * ((512 * 1024 - len(binds) - len(tail)) // 2) + tail
-    archive = _source_tarball({"agent.js": code})
+    from simulate.services.hosted_harness_gateway import _js_api_key_reads_in
 
-    started = time.perf_counter()
-    reads = detect_source_api_key_reads(archive)
+    def code(aliases, size):
+        binds = "".join(f"a{index}=Bun.env;" for index in range(aliases))
+        tail = "const k = a0.OPENAI_API_KEY;\n"
+        return binds + "a " * ((size - len(binds) - len(tail)) // 2) + tail
 
-    assert time.perf_counter() - started < 1.0
-    assert reads == (["OPENAI_API_KEY"], [], ["OPENAI_API_KEY"])
+    small, large = code(500, 64 * 1024), code(4_000, 512 * 1024)
+
+    # The JS scanner alone, so the whole-file reads around it do not dilute its
+    # growth; the whole scan is checked once below.
+    small_reads, large_reads = _assert_scan_grows_linearly(
+        lambda: _js_api_key_reads_in(small),
+        lambda: _js_api_key_reads_in(large),
+    )
+    assert small_reads == large_reads
+    assert "OPENAI_API_KEY" in set().union(*large_reads)
+    assert detect_source_api_key_reads(_source_tarball({"agent.js": large})) == (
+        ["OPENAI_API_KEY"],
+        [],
+        ["OPENAI_API_KEY"],
+    )
 
 
 def test_source_scan_checks_js_key_guards_without_a_regex_per_name():
@@ -3324,14 +3428,47 @@ def test_sdk_key_scan_reads_only_the_call_arguments():
     assert peak < 2_000_000
 
 
-def test_source_scan_reads_many_sdk_calls_in_linear_time():
+def test_source_scan_reads_many_sdk_calls_within_its_caps():
+    # 99,500 unclosed SDK calls: the scan looks at no more than _SDK_CALLS_MAX of
+    # them per SDK, and at no more than _CALL_ARGS_MAX_CHARS of each call's
+    # arguments, so its cost does not grow with the file.
+    from simulate.services import hosted_harness_gateway as gateway
+
     archive = _source_tarball({"agent.py": ("Groq(" * 199 + "api_key=k") * 500})
+    windows: list[int] = []
+    matching_close = gateway._matching_close
 
-    started = time.perf_counter()
-    reads = detect_source_api_key_reads(archive)
+    def tracking_close(code, start, limit):
+        windows.append(limit - start)
+        return matching_close(code, start, limit)
 
-    assert time.perf_counter() - started < 0.5
+    with patch.object(gateway, "_matching_close", side_effect=tracking_close):
+        reads = detect_source_api_key_reads(archive)
+
     assert reads == ([], [], [])
+    assert 0 < len(windows) <= 50
+    assert max(windows) <= 1000
+
+
+def test_a_branch_between_two_google_sdks_is_not_a_model_key_choice():
+    # GEMINI_API_KEY (the Google GenAI SDK) and GOOGLE_GENERATIVE_AI_API_KEY (the
+    # Vercel AI SDK) are one vendor: choosing between them is not an OR choice.
+    from simulate.services.hosted_harness_gateway import _split_js_sdk_implied_keys
+
+    both = {"GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"}
+    js = (
+        "export function getModel(mode: string) {\n"
+        '  if (mode === "sdk") return new GoogleGenAI();\n'
+        "  return createGoogleGenerativeAI();\n"
+        "}\n"
+    )
+    assert _split_js_sdk_implied_keys(js, both) == (both, set())
+    # The Google GenAI SDK also reads GOOGLE_API_KEY, which stays optional.
+    assert detect_source_api_key_reads(_source_tarball({"llm.ts": js})) == (
+        ["GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"],
+        ["GOOGLE_API_KEY"],
+        [],
+    )
 
 
 def test_source_scan_does_not_extract_test_files():
@@ -6287,6 +6424,7 @@ _NO_FILE = object()  # an older guest image writes no cause file
         (78, "chat_target_timeout", "chat_target_timeout"),
         (78, "dependency_not_ready_in_time", "dependency_not_ready_in_time"),
         (78, "chat_ingress_unsupported", "chat_ingress_unsupported"),
+        (78, "egress_blocked", "egress_blocked"),
         (78, "unsupported_chat_ingress", "unknown"),
         (78, "RuntimeError: a held-back case", "unknown"),
         (78, ["agent_exited_before_ready"], "unknown"),
@@ -6339,7 +6477,11 @@ def test_reconcile_terminal_and_authoring_exits_never_retry(
 
     attempt.refresh_from_db()
     assert (attempt.terminal_failure or {}).get("cause") == stored
-    if exit_code == 78:
+    if stored == "egress_blocked":
+        assert attempt.terminal_failure["domain"] == "agent"
+        assert attempt.terminal_failure["code"] == "egress_blocked"
+        assert attempt.terminal_failure["retryable"] is False
+    elif exit_code == 78:
         assert attempt.terminal_failure["domain"] == "environment"
         assert attempt.terminal_failure["code"] == "authoring_runtime_validation_failed"
 
@@ -6870,6 +7012,15 @@ def test_a_failure_the_platform_set_is_not_retried_for_a_retryable_refusal(
     [
         (_refusal(), False),
         (_refusal(code="subfolder_not_found", stage="acquiring_source"), False),
+        (
+            _refusal(
+                domain="agent",
+                stage="validating_environment",
+                code="egress_blocked",
+                details={"blocked_hosts": ["api.stripe.com"]},
+            ),
+            True,
+        ),
         ("unreadable", False),
         (None, True),
     ],
@@ -6911,6 +7062,12 @@ def test_only_a_runtime_validation_failure_marks_the_bundle_cache_failed(
     assert mark_failed.called is marks_cache_failed
     if isinstance(refusal_file, dict):
         assert attempt.terminal_failure["code"] == refusal_file["code"]
+        if refusal_file["code"] == "egress_blocked":
+            from simulate.selectors.held_back import person_failure_message
+
+            message = person_failure_message(attempt.terminal_failure)
+            assert "api.stripe.com" in message
+            assert "Additional egress domains" in message
     else:
         assert attempt.terminal_failure["code"] == "authoring_runtime_validation_failed"
 
@@ -8860,6 +9017,11 @@ def test_cleanup_with_every_result_in_keeps_a_guest_failure_or_a_cancellation(
 @pytest.mark.django_db
 @override_settings(ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS=0)
 def test_a_narrowed_retry_counts_the_calls_it_kept(organization, monkeypatch):
+    # The agent answered in both calls; these stub receipts carry no transcript.
+    monkeypatch.setattr(
+        "simulate.services.test_executor.conversation_presence_signals",
+        lambda _call: (2, True, True),
+    )
     first = _delivered_run(organization, "run-narrowed-call-counts", receipts=1)
     assert _lost_by(monkeypatch, "guest_crashed").reconcile_completed(first).state == (
         HostedHarnessJob.State.RETRY_WAIT
@@ -15976,16 +16138,47 @@ def test_quiet_poll_activity_signal_deadlines_throttle_and_zero_job_writes(
     assert deadline_out.active is True
 
 
+def test_source_texts_bounds_cumulative_bytes_and_marks_truncated():
+    from simulate.services.hosted_harness_gateway import _source_texts
+
+    archive = _source_tarball(
+        {
+            "a.py": "a" * 600,
+            "b.py": "b" * 600,
+            "c.py": "c" * 600,
+        }
+    )
+    truncated: list[bool] = []
+    yielded = list(
+        _source_texts(
+            archive,
+            None,
+            max_total_bytes=1000,
+            truncated_out=truncated,
+        )
+    )
+
+    assert [name for name, _text in yielded] == ["a.py"]
+    assert truncated == [True]
+
+    unbounded_truncated: list[bool] = []
+    unbounded = list(_source_texts(archive, None, truncated_out=unbounded_truncated))
+    assert [name for name, _text in unbounded] == ["a.py", "b.py", "c.py"]
+    assert unbounded_truncated == []
+
+
 class _FakeEphemeralGatewayAdminClient:
     def __init__(self) -> None:
         self.minted_ids: list[str] = []
         self.revoked_ids: list[str] = []
+        self.created_calls: list[dict] = []
         self._seq = 0
 
-    def create_key(self, **_kwargs):
+    def create_key(self, **kwargs):
         self._seq += 1
         key_id = f"ek-{self._seq}"
         self.minted_ids.append(key_id)
+        self.created_calls.append(kwargs)
         return {"id": key_id, "key": f"sk-{key_id}"}
 
     def revoke_key(self, key_id: str) -> None:
@@ -15994,6 +16187,7 @@ class _FakeEphemeralGatewayAdminClient:
     def reset_counts(self) -> None:
         self.minted_ids.clear()
         self.revoked_ids.clear()
+        self.created_calls.clear()
 
 
 def _ephemeral_simulator_material() -> dict[str, str]:
@@ -16034,6 +16228,7 @@ def test_launch_ephemeral_key_not_leaked_on_capacity_deferral_stop_cancel_or_pha
 
     from django.core.cache import cache
 
+    from accounts.models.organization import Organization
     from simulate.models import SandboxSlot
     from simulate.services import sandbox_admission
     from simulate.services.hosted_harness import AlreadyLaunched, LaunchStopped
@@ -16044,6 +16239,9 @@ def test_launch_ephemeral_key_not_leaked_on_capacity_deferral_stop_cancel_or_pha
         _ACTIVE_KEY_IDS,
         issue_ephemeral_sandbox_key,
     )
+
+    platform_organization = Organization.objects.create(name="Platform Sandbox Org")
+    settings.RL_METERING_PLATFORM_ORG_ID = str(platform_organization.id)
 
     monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-gateway")
     monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
@@ -16331,6 +16529,7 @@ def test_launch_ephemeral_key_not_leaked_on_capacity_deferral_stop_cancel_or_pha
                 winner_key = issue_ephemeral_sandbox_key(
                     run_id=f"job-{job_race.id}",
                     models=["openai/gpt-4o-mini"],
+                    organization_id=job_race.organization_id,
                 )
                 assert winner_key is not None
                 winner_holder["key_id"] = winner_key.key_id
@@ -16408,14 +16607,21 @@ def test_start_chat_sandbox_ephemeral_key_not_leaked_on_capacity_deferral_or_cre
     monkeypatch.setattr(f"{_GATEWAY}.release_slot", lambda *_a, **_kw: 1)
     monkeypatch.setattr(f"{_GATEWAY}.set_provider_cooldown", lambda *_a, **_kw: None)
 
+    platform_org_id = uuid.uuid4()
     admin = _FakeEphemeralGatewayAdminClient()
     _ACTIVE_KEY_IDS.clear()
     cache.clear()
 
     try:
-        with patch(
-            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
-            return_value=admin,
+        with (
+            patch(
+                "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+                return_value=admin,
+            ),
+            patch(
+                "simulate.services.rl_gateway_metering.platform_org",
+                return_value=SimpleNamespace(id=platform_org_id),
+            ),
         ):
             job = _unbound_job()
             conversation = SimpleNamespace(id=uuid.uuid4(), job_id=job.id)
@@ -16457,6 +16663,13 @@ def test_start_chat_sandbox_ephemeral_key_not_leaked_on_capacity_deferral_or_cre
                 )
             assert len(admin.minted_ids) == 1
             assert admin.revoked_ids == admin.minted_ids
+            assert admin.created_calls[0]["metadata"]["org_id"] == str(platform_org_id)
+            assert admin.created_calls[0]["metadata"]["customer_org_id"] == str(
+                job.organization_id
+            )
+            assert "workspace_id" not in admin.created_calls[0]["metadata"]
+            assert admin.created_calls[0]["metadata"]["auth_platform_speech"] == "true"
+            assert admin.created_calls[0]["metadata"]["billing"] == "platform_funded"
             assert f"chat-{conversation.id}" not in _ACTIVE_KEY_IDS
 
             # 3. Non-capacity error during client.create -> error propagated, key revoked.
@@ -16476,6 +16689,13 @@ def test_start_chat_sandbox_ephemeral_key_not_leaked_on_capacity_deferral_or_cre
                 )
             assert len(admin.minted_ids) == 1
             assert admin.revoked_ids == admin.minted_ids
+            assert admin.created_calls[0]["metadata"]["org_id"] == str(platform_org_id)
+            assert admin.created_calls[0]["metadata"]["customer_org_id"] == str(
+                job.organization_id
+            )
+            assert "workspace_id" not in admin.created_calls[0]["metadata"]
+            assert admin.created_calls[0]["metadata"]["auth_platform_speech"] == "true"
+            assert admin.created_calls[0]["metadata"]["billing"] == "platform_funded"
             assert f"chat-{conversation.id}" not in _ACTIVE_KEY_IDS
     finally:
         _ACTIVE_KEY_IDS.clear()
@@ -16488,11 +16708,15 @@ def test_launch_superseded_attempt_cleanup_revokes_old_key_and_preserves_new_key
 ):
     from django.core.cache import cache
 
+    from accounts.models.organization import Organization
     from simulate.services import sandbox_admission
     from simulate.services.sandbox_ephemeral_key import (
         _ACTIVE_KEY_IDS,
         _remember_key_id,
     )
+
+    platform_organization = Organization.objects.create(name="Platform Sandbox Org")
+    settings.RL_METERING_PLATFORM_ORG_ID = str(platform_organization.id)
 
     settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
     settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
@@ -16595,6 +16819,15 @@ def test_launch_superseded_attempt_cleanup_revokes_old_key_and_preserves_new_key
         assert client.deleted_refs == ["sbx-stale-1"]
         assert admin.minted_ids == ["ek-1"]
         assert admin.revoked_ids == ["key-stale-1"]
+        assert admin.created_calls[0]["metadata"]["org_id"] == str(
+            platform_organization.id
+        )
+        assert admin.created_calls[0]["metadata"]["customer_org_id"] == str(
+            organization.id
+        )
+        assert "workspace_id" not in admin.created_calls[0]["metadata"]
+        assert admin.created_calls[0]["metadata"]["auth_platform_speech"] == "true"
+        assert admin.created_calls[0]["metadata"]["billing"] == "platform_funded"
         uploaded_env = json.loads(fresh_sandbox.fs.uploads[_SIMULATOR_SECRETS_PATH])
         assert uploaded_env["AGENTCC_API_KEY"] == "sk-ek-1"
         assert uploaded_env["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-ek-1"
@@ -16865,6 +17098,47 @@ def test_launch_activate_slot_db_error_keeps_slot_unreleased_when_live_sandbox_d
     assert released_slot.release_reason == "activate_slot_failed"
 
 
+def test_connector_egress_domains_includes_http_and_chat_endpoint_hosts():
+    for connector in ("http", "chat_endpoint"):
+        domains = _connector_egress_domains(
+            {
+                "agent": {
+                    "connector": connector,
+                    "mode": "connect_only",
+                    "config": {
+                        "url": "https://chat-agent.customer.example:8443/v1/chat/completions"
+                    },
+                }
+            },
+            {},
+        )
+        assert "chat-agent.customer.example" in domains
+
+    fallback_domains = _connector_egress_domains(
+        {
+            "agent": {
+                "connector": "chat_endpoint",
+                "mode": "connect_only",
+                "config": {"endpoint_url": "https://alt.customer.example/reply"},
+            }
+        },
+        {},
+    )
+    assert "alt.customer.example" in fallback_domains
+
+    endpoint_domains = _connector_egress_domains(
+        {
+            "agent": {
+                "connector": "http",
+                "mode": "connect_only",
+                "config": {"endpoint": "https://ep.customer.example/reply"},
+            }
+        },
+        {},
+    )
+    assert "ep.customer.example" in endpoint_domains
+
+
 @pytest.mark.django_db
 def test_reconcile_exit_78_pip_install_failure_attributes_user_actionable(
     organization, workspace, settings, monkeypatch
@@ -17027,3 +17301,907 @@ def test_finish_design_continuable_attributes_user_actionable_without_sentry(
     assert attempt.terminal_failure["public_code"] == design_code
     assert attempt.incident_ref is None
     mock_sentry.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_delete_chat_sandbox_old_ref_after_new_start_preserves_new_key_warm_and_cold_cache(
+    organization, monkeypatch
+):
+    from django.core.cache import cache
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+    from simulate.services.sandbox_ephemeral_key import (
+        _ACTIVE_KEY_IDS,
+        _CACHE_KEY_PREFIX,
+        issue_ephemeral_sandbox_key,
+        remember_ephemeral_sandbox_key_alias,
+    )
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-chat-stop")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+
+    job, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key="chat-stop-preserves-new-key",
+    )
+    conversation = ensure_conversation(job)
+    lease = HostedHarnessConversationLease.no_workspace_objects.create(
+        conversation=conversation,
+        provider_ref="sbx-chat-new",
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=timezone.now() + timedelta(minutes=10),
+        heartbeat_at=timezone.now(),
+    )
+
+    deleted_refs: list[str] = []
+    client = _Daytona()
+    client.get = lambda ref, request_timeout=None: SimpleNamespace(id=ref)
+    client.delete = lambda sandbox, **_kw: deleted_refs.append(sandbox.id) or True
+    gateway = _make_gateway_with_client(client)
+    admin = _FakeEphemeralGatewayAdminClient()
+    _ACTIVE_KEY_IDS.clear()
+    cache.clear()
+
+    try:
+        with patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=admin,
+        ):
+            # 1. Warm cache: stopping old_ref revokes only old_key and leaves new_key intact.
+            old_key = issue_ephemeral_sandbox_key(
+                run_id=f"chat-{conversation.id}",
+                models=["openai/gpt-4o-mini"],
+                organization_id=organization.id,
+                ttl_seconds=600,
+            )
+            assert old_key is not None
+            remember_ephemeral_sandbox_key_alias("sbx-chat-old", old_key.key_id, 600)
+
+            new_key = issue_ephemeral_sandbox_key(
+                run_id=f"chat-{conversation.id}",
+                models=["openai/gpt-4o-mini"],
+                organization_id=organization.id,
+                ttl_seconds=600,
+            )
+            assert new_key is not None
+            remember_ephemeral_sandbox_key_alias("sbx-chat-new", new_key.key_id, 600)
+
+            assert gateway._delete_chat_sandbox("sbx-chat-old", conversation.id) is True
+            assert admin.revoked_ids == [old_key.key_id]
+            assert _ACTIVE_KEY_IDS.get(f"chat-{conversation.id}") == new_key.key_id
+            assert cache.get(f"{_CACHE_KEY_PREFIX}chat-ref-sbx-chat-old") is None
+            assert (
+                cache.get(f"{_CACHE_KEY_PREFIX}chat-ref-sbx-chat-new") == new_key.key_id
+            )
+
+            # 2. Cache miss (no per-ref alias): live successor lease prevents revoking new_key.
+            admin.revoked_ids.clear()
+            assert (
+                gateway._delete_chat_sandbox("sbx-chat-predeploy", conversation.id)
+                is True
+            )
+            assert admin.revoked_ids == []
+            assert _ACTIVE_KEY_IDS.get(f"chat-{conversation.id}") == new_key.key_id
+
+            # Pending STARTING claim also blocks fallback revocation.
+            HostedHarnessConversationLease.no_workspace_objects.filter(
+                id=lease.id
+            ).update(
+                state=HostedHarnessConversationLease.State.STARTING,
+                provider_ref=f"pending:{uuid.uuid4()}",
+            )
+            assert (
+                gateway._delete_chat_sandbox("sbx-chat-predeploy-2", conversation.id)
+                is True
+            )
+            assert admin.revoked_ids == []
+            assert _ACTIVE_KEY_IDS.get(f"chat-{conversation.id}") == new_key.key_id
+
+        assert deleted_refs == [
+            "sbx-chat-old",
+            "sbx-chat-predeploy",
+            "sbx-chat-predeploy-2",
+        ]
+    finally:
+        _ACTIVE_KEY_IDS.clear()
+        cache.clear()
+
+
+@pytest.mark.django_db
+def test_delete_chat_sandbox_db_outage_fails_closed_on_key_revoke_and_still_deletes_sandbox(
+    organization, monkeypatch
+):
+    from django.core.cache import cache
+    from django.db import DatabaseError
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+    from simulate.services.sandbox_ephemeral_key import (
+        _ACTIVE_KEY_IDS,
+        issue_ephemeral_sandbox_key,
+    )
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-db-outage")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+
+    job, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key="chat-stop-db-outage-fail-closed",
+    )
+    conversation = ensure_conversation(job)
+    deleted_refs: list[str] = []
+    client = _Daytona()
+    client.get = lambda ref, request_timeout=None: SimpleNamespace(id=ref)
+    client.delete = lambda sandbox, **_kw: deleted_refs.append(sandbox.id) or True
+    gateway = _make_gateway_with_client(client)
+    admin = _FakeEphemeralGatewayAdminClient()
+    _ACTIVE_KEY_IDS.clear()
+    cache.clear()
+
+    try:
+        with patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=admin,
+        ):
+            key = issue_ephemeral_sandbox_key(
+                run_id=f"chat-{conversation.id}",
+                models=["openai/gpt-4o-mini"],
+                organization_id=organization.id,
+                ttl_seconds=600,
+            )
+            assert key is not None
+
+            with patch.object(
+                HostedHarnessConversationLease.no_workspace_objects,
+                "filter",
+                side_effect=DatabaseError("db unavailable"),
+            ):
+                assert (
+                    gateway._delete_chat_sandbox("sbx-outage", conversation.id) is True
+                )
+
+        assert admin.revoked_ids == []
+        assert _ACTIVE_KEY_IDS.get(f"chat-{conversation.id}") == key.key_id
+        assert deleted_refs == ["sbx-outage"]
+    finally:
+        _ACTIVE_KEY_IDS.clear()
+        cache.clear()
+
+
+@pytest.mark.django_db
+def test_discard_failed_chat_sandbox_without_minted_key_preserves_successor_key(
+    organization, settings, monkeypatch
+):
+    from django.core.cache import cache
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+    from simulate.services.sandbox_ephemeral_key import (
+        _ACTIVE_KEY_IDS,
+        _CACHE_KEY_PREFIX,
+        issue_ephemeral_sandbox_key,
+    )
+
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
+
+    platform_org_id = uuid.uuid4()
+    monkeypatch.setattr(
+        "simulate.services.rl_gateway_metering.platform_org",
+        lambda: SimpleNamespace(id=platform_org_id),
+    )
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-discard-failed")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+    monkeypatch.setattr(
+        "simulate.services.harness_reviewed_builds.has_chat_sources",
+        lambda _job: False,
+    )
+    monkeypatch.setattr(f"{_GATEWAY}.load_workspace_archive", lambda _c: None)
+    monkeypatch.setattr(f"{_GATEWAY}.chat_workspace_for", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire", lambda *_: (b"source", None)
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}._platform_simulator_material",
+        _ephemeral_simulator_material,
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.slot_lease_heartbeat", lambda *_a, **_kw: nullcontext()
+    )
+
+    job, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key="chat-discard-failed-no-minted-key",
+    )
+    conversation = ensure_conversation(job)
+    admin = _FakeEphemeralGatewayAdminClient()
+    create_calls = 0
+
+    def _create_key_fail_first(**kwargs):
+        nonlocal create_calls
+        create_calls += 1
+        if create_calls == 1:
+            raise RuntimeError("transient gateway outage")
+        return _FakeEphemeralGatewayAdminClient.create_key(admin, **kwargs)
+
+    admin.create_key = _create_key_fail_first
+    _ACTIVE_KEY_IDS.clear()
+    cache.clear()
+
+    try:
+        # 1. _start_chat_sandbox where minted_chat_key_id is None fails during upload
+        #    while a successor key is already tracked for chat-{conversation.id}.
+        failed_sandbox = _Sandbox()
+        failed_sandbox.id = "sbx-failed-no-key"
+        deleted_refs: list[str] = []
+
+        def _upload_fails(_data, _path):
+            issue_ephemeral_sandbox_key(
+                run_id=f"chat-{conversation.id}",
+                models=["openai/gpt-4o-mini"],
+                organization_id=organization.id,
+                ttl_seconds=600,
+            )
+            raise RuntimeError("upload failed")
+
+        failed_sandbox.fs.upload_file = _upload_fails
+        client = _Daytona()
+        client.sandbox = failed_sandbox
+        client.delete = lambda sandbox, **_kw: deleted_refs.append(sandbox.id) or True
+        gateway = _make_gateway_with_client(client)
+
+        monkeypatch.setattr(
+            f"{_GATEWAY}.issue_conversation_capability",
+            lambda *_a, **_kw: SimpleNamespace(
+                document={"token": "t"}, lease=SimpleNamespace(id=uuid.uuid4())
+            ),
+        )
+
+        with (
+            patch(
+                "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+                return_value=admin,
+            ),
+            pytest.raises(RuntimeError, match="upload failed"),
+        ):
+            gateway._start_chat_sandbox(
+                job,
+                conversation=conversation,
+                endpoint_base_url="https://platform.example.com",
+            )
+
+        assert admin.minted_ids == ["ek-1"]
+        assert admin.revoked_ids == []
+        assert _ACTIVE_KEY_IDS.get(f"chat-{conversation.id}") == "ek-1"
+        assert cache.get(f"{_CACHE_KEY_PREFIX}chat-{conversation.id}") == "ek-1"
+        assert deleted_refs == ["sbx-failed-no-key"]
+
+        # 2. Direct _discard_failed_chat_sandbox with ephemeral_key_id=None while a
+        #    successor holds a live lease also leaves the successor key untouched.
+        HostedHarnessConversationLease.no_workspace_objects.create(
+            conversation=conversation,
+            provider_ref="sbx-successor-live",
+            state=HostedHarnessConversationLease.State.ACTIVE,
+            token_hash="t" * 64,
+            fence_hash="f" * 64,
+            expires_at=timezone.now() + timedelta(minutes=10),
+            heartbeat_at=timezone.now(),
+        )
+        direct_sandbox = SimpleNamespace(id="sbx-failed-direct")
+        with patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=admin,
+        ):
+            gateway._discard_failed_chat_sandbox(
+                direct_sandbox, conversation.id, ephemeral_key_id=None
+            )
+
+        assert admin.revoked_ids == []
+        assert _ACTIVE_KEY_IDS.get(f"chat-{conversation.id}") == "ek-1"
+        assert deleted_refs == ["sbx-failed-no-key", "sbx-failed-direct"]
+    finally:
+        _ACTIVE_KEY_IDS.clear()
+        cache.clear()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("failure_mode", ["returns_false", "raises"])
+def test_ensure_conversation_runtime_hands_off_retired_ref_when_delete_fails_or_raises(
+    organization, monkeypatch, failure_mode
+):
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+
+    job, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key=f"chat-retired-handoff-{failure_mode}",
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+    job.refresh_from_db()
+    conversation = ensure_conversation(job)
+    HostedHarnessConversationLease.no_workspace_objects.create(
+        conversation=conversation,
+        provider_ref="sbx-retired-stale",
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=timezone.now() - timedelta(minutes=5),
+        heartbeat_at=timezone.now() - timedelta(minutes=5),
+    )
+
+    client = _Daytona()
+    gateway = _make_gateway_with_client(client)
+    started_lease = SimpleNamespace(id=uuid.uuid4(), provider_ref="sbx-replacement")
+    handed_off: list[tuple[object, str]] = []
+    monkeypatch.setattr(
+        f"{_GATEWAY}.stop_detached_sandbox",
+        lambda cid, ref, **_kw: handed_off.append((cid, ref)),
+    )
+
+    delete_patch = (
+        patch.object(gateway, "_delete_chat_sandbox", return_value=False)
+        if failure_mode == "returns_false"
+        else patch.object(
+            gateway, "_delete_chat_sandbox", side_effect=RuntimeError("provider error")
+        )
+    )
+    with (
+        delete_patch as delete_mock,
+        patch.object(
+            gateway, "_start_chat_sandbox", return_value=started_lease
+        ) as start_mock,
+    ):
+        result = gateway.ensure_conversation_runtime(
+            job,
+            conversation=conversation,
+            endpoint_base_url="https://platform.example.com",
+        )
+
+    assert result is started_lease
+    delete_mock.assert_called_once_with("sbx-retired-stale", conversation.id)
+    assert handed_off == [(conversation.id, "sbx-retired-stale")]
+    start_mock.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_start_chat_sandbox_records_per_ref_key_alias_in_cache_only(
+    organization, settings, monkeypatch
+):
+    from django.core.cache import cache
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+    from simulate.services.sandbox_ephemeral_key import (
+        _ACTIVE_KEY_IDS,
+        _CACHE_KEY_PREFIX,
+    )
+
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
+
+    platform_org_id = uuid.uuid4()
+    monkeypatch.setattr(
+        "simulate.services.rl_gateway_metering.platform_org",
+        lambda: SimpleNamespace(id=platform_org_id),
+    )
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-chat-alias")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+    monkeypatch.setattr(
+        "simulate.services.harness_reviewed_builds.has_chat_sources",
+        lambda _job: False,
+    )
+    monkeypatch.setattr(f"{_GATEWAY}.load_workspace_archive", lambda _c: None)
+    monkeypatch.setattr(f"{_GATEWAY}.chat_workspace_for", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire", lambda *_: (b"source", None)
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}._platform_simulator_material",
+        _ephemeral_simulator_material,
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.slot_lease_heartbeat", lambda *_a, **_kw: nullcontext()
+    )
+    monkeypatch.setattr(f"{_GATEWAY}._alk_source_overlay", lambda: None)
+    monkeypatch.setattr(f"{_GATEWAY}.record_runtime_started", lambda _c: None)
+
+    job, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key="chat-start-records-ref-alias",
+    )
+    conversation = ensure_conversation(job)
+    fake_lease = HostedHarnessConversationLease.no_workspace_objects.create(
+        conversation=conversation,
+        provider_ref="sbx-chat-alias-1",
+        state=HostedHarnessConversationLease.State.STARTING,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=timezone.now() + timedelta(minutes=10),
+        heartbeat_at=timezone.now(),
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.issue_conversation_capability",
+        lambda *_a, **_kw: SimpleNamespace(document={"token": "t"}, lease=fake_lease),
+    )
+
+    client = _Daytona()
+    client.sandbox.id = "sbx-chat-alias-1"
+    gateway = _make_gateway_with_client(client)
+    admin = _FakeEphemeralGatewayAdminClient()
+    _ACTIVE_KEY_IDS.clear()
+    cache.clear()
+
+    try:
+        with patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=admin,
+        ):
+            lease = gateway._start_chat_sandbox(
+                job,
+                conversation=conversation,
+                endpoint_base_url="https://platform.example.com",
+            )
+
+        assert lease is fake_lease
+        assert admin.minted_ids == ["ek-1"]
+        assert cache.get(f"{_CACHE_KEY_PREFIX}chat-ref-sbx-chat-alias-1") == "ek-1"
+        assert "chat-ref-sbx-chat-alias-1" not in _ACTIVE_KEY_IDS
+    finally:
+        _ACTIVE_KEY_IDS.clear()
+        cache.clear()
+
+
+@pytest.mark.django_db
+def test_start_chat_sandbox_accepts_active_lease_when_guest_polled_before_record_started(
+    organization, settings, monkeypatch
+):
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services import hosted_harness_gateway as gateway_module
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
+
+    monkeypatch.setenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", "false")
+    monkeypatch.setattr(
+        "simulate.services.harness_reviewed_builds.has_chat_sources",
+        lambda _job: False,
+    )
+    monkeypatch.setattr(f"{_GATEWAY}.load_workspace_archive", lambda _c: None)
+    monkeypatch.setattr(f"{_GATEWAY}.chat_workspace_for", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire", lambda *_: (b"source", None)
+    )
+    monkeypatch.setattr(f"{_GATEWAY}._platform_simulator_material", lambda: {})
+    monkeypatch.setattr(
+        f"{_GATEWAY}.slot_lease_heartbeat", lambda *_a, **_kw: nullcontext()
+    )
+    monkeypatch.setattr(f"{_GATEWAY}._alk_source_overlay", lambda: None)
+
+    job, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key="chat-start-active-lease-fence",
+    )
+    conversation = ensure_conversation(job)
+    lease_row = HostedHarnessConversationLease.no_workspace_objects.create(
+        conversation=conversation,
+        provider_ref="sbx-start-active",
+        state=HostedHarnessConversationLease.State.STARTING,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=timezone.now() + timedelta(minutes=10),
+        heartbeat_at=timezone.now(),
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.issue_conversation_capability",
+        lambda *_a, **_kw: SimpleNamespace(document={"token": "t"}, lease=lease_row),
+    )
+
+    client = _Daytona()
+    client.sandbox.id = "sbx-start-active"
+    deleted_refs: list[str] = []
+    client.delete = lambda sbx, **_kw: deleted_refs.append(sbx.id) or True
+    original_upload = client.sandbox.fs.upload_file
+
+    def _upload_and_guest_polls(data, path):
+        original_upload(data, path)
+        if path == gateway_module._CHAT_COMMAND_ID_FILE:
+            # Guest polled /commands/ and promoted STARTING -> ACTIVE before
+            # record_runtime_started runs.
+            HostedHarnessConversationLease.no_workspace_objects.filter(
+                id=lease_row.id
+            ).update(state=HostedHarnessConversationLease.State.ACTIVE)
+
+    client.sandbox.fs.upload_file = _upload_and_guest_polls
+
+    recorded: list[object] = []
+    monkeypatch.setattr(
+        f"{_GATEWAY}.record_runtime_started", lambda conv: recorded.append(conv.id)
+    )
+
+    gateway = _make_gateway_with_client(client)
+    result = gateway._start_chat_sandbox(
+        job,
+        conversation=conversation,
+        endpoint_base_url="https://platform.example.com",
+    )
+
+    assert result is lease_row
+    assert recorded == [conversation.id]
+    assert deleted_refs == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("minted_key_fails", [False, True])
+def test_start_chat_sandbox_discards_sandbox_safely_when_lease_expired_mid_start(
+    organization, settings, monkeypatch, minted_key_fails
+):
+    from django.core.cache import cache
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services import hosted_harness_gateway as gateway_module
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+    from simulate.services.sandbox_ephemeral_key import (
+        _ACTIVE_KEY_IDS,
+        _CACHE_KEY_PREFIX,
+        issue_ephemeral_sandbox_key,
+    )
+
+    settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
+    settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
+    settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
+
+    platform_org_id = uuid.uuid4()
+    monkeypatch.setattr(
+        "simulate.services.rl_gateway_metering.platform_org",
+        lambda: SimpleNamespace(id=platform_org_id),
+    )
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-start-fence")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "false")
+    monkeypatch.setattr(
+        "simulate.services.harness_reviewed_builds.has_chat_sources",
+        lambda _job: False,
+    )
+    monkeypatch.setattr(f"{_GATEWAY}.load_workspace_archive", lambda _c: None)
+    monkeypatch.setattr(f"{_GATEWAY}.chat_workspace_for", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire", lambda *_: (b"source", None)
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}._platform_simulator_material",
+        _ephemeral_simulator_material,
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.slot_lease_heartbeat", lambda *_a, **_kw: nullcontext()
+    )
+    monkeypatch.setattr(f"{_GATEWAY}._alk_source_overlay", lambda: None)
+
+    job, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key=f"chat-start-expired-fence-{minted_key_fails}",
+    )
+    conversation = ensure_conversation(job)
+    sandbox_id = f"sbx-start-expired-{minted_key_fails}"
+    lease_row = HostedHarnessConversationLease.no_workspace_objects.create(
+        conversation=conversation,
+        provider_ref=sandbox_id,
+        state=HostedHarnessConversationLease.State.STARTING,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=timezone.now() + timedelta(minutes=10),
+        heartbeat_at=timezone.now(),
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.issue_conversation_capability",
+        lambda *_a, **_kw: SimpleNamespace(document={"token": "t"}, lease=lease_row),
+    )
+
+    admin = _FakeEphemeralGatewayAdminClient()
+    if minted_key_fails:
+        create_calls = 0
+
+        def _create_key_fail_first(**kwargs):
+            nonlocal create_calls
+            create_calls += 1
+            if create_calls == 1:
+                raise RuntimeError("transient gateway outage")
+            return _FakeEphemeralGatewayAdminClient.create_key(admin, **kwargs)
+
+        admin.create_key = _create_key_fail_first
+
+    client = _Daytona()
+    client.sandbox.id = sandbox_id
+    deleted_refs: list[str] = []
+    client.delete = lambda sbx, **_kw: deleted_refs.append(sbx.id) or True
+    original_upload = client.sandbox.fs.upload_file
+
+    def _upload_and_expire_lease(data, path):
+        original_upload(data, path)
+        if path == gateway_module._CHAT_COMMAND_ID_FILE:
+            HostedHarnessConversationLease.no_workspace_objects.filter(
+                id=lease_row.id
+            ).update(state=HostedHarnessConversationLease.State.EXPIRED)
+            if minted_key_fails:
+                # A successor minted its own key for this conversation while this start
+                # had no minted key of its own.
+                issue_ephemeral_sandbox_key(
+                    run_id=f"chat-{conversation.id}",
+                    models=["openai/gpt-4o-mini"],
+                    organization_id=organization.id,
+                    ttl_seconds=600,
+                )
+
+    client.sandbox.fs.upload_file = _upload_and_expire_lease
+    recorded: list[object] = []
+    monkeypatch.setattr(
+        f"{_GATEWAY}.record_runtime_started", lambda conv: recorded.append(conv.id)
+    )
+
+    gateway = _make_gateway_with_client(client)
+    _ACTIVE_KEY_IDS.clear()
+    cache.clear()
+    try:
+        with patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=admin,
+        ):
+            result = gateway._start_chat_sandbox(
+                job,
+                conversation=conversation,
+                endpoint_base_url="https://platform.example.com",
+            )
+
+        assert result is None
+        assert recorded == []
+        assert deleted_refs == [sandbox_id]
+        if minted_key_fails:
+            assert admin.minted_ids == ["ek-1"]
+            assert admin.revoked_ids == []
+            assert _ACTIVE_KEY_IDS.get(f"chat-{conversation.id}") == "ek-1"
+            assert cache.get(f"{_CACHE_KEY_PREFIX}chat-{conversation.id}") == "ek-1"
+        else:
+            assert admin.minted_ids == ["ek-1"]
+            assert admin.revoked_ids == ["ek-1"]
+    finally:
+        _ACTIVE_KEY_IDS.clear()
+        cache.clear()
+
+
+@pytest.mark.django_db
+def test_renew_chat_idle_window_expires_lease_and_reclaims_on_sandbox_not_found(
+    organization, monkeypatch
+):
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+
+    job, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key="chat-renew-not-found-reclaim",
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+    job.refresh_from_db()
+    conversation = ensure_conversation(job)
+    vanished_lease = HostedHarnessConversationLease.no_workspace_objects.create(
+        conversation=conversation,
+        provider_ref="sbx-vanished",
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=timezone.now() + timedelta(minutes=10),
+        heartbeat_at=timezone.now(),
+    )
+
+    client = _Daytona()
+    client.get = lambda _ref, request_timeout=None: (_ for _ in ()).throw(
+        SandboxNotFoundError("gone", status_code=404)
+    )
+    gateway = _make_gateway_with_client(client)
+
+    slot_renewals: list[tuple[object, int]] = []
+    monkeypatch.setattr(
+        f"{_GATEWAY}.renew_slot_lease",
+        lambda ref, ttl: slot_renewals.append((ref, ttl)) or 1,
+    )
+    replacement_lease = SimpleNamespace(
+        id=uuid.uuid4(), provider_ref="sbx-replacement-after-404"
+    )
+    deleted_refs: list[str] = []
+
+    def _delete_chat(ref, _cid, **_kw):
+        deleted_refs.append(ref)
+        return True
+
+    with (
+        patch.object(gateway, "_delete_chat_sandbox", side_effect=_delete_chat),
+        patch.object(
+            gateway, "_start_chat_sandbox", return_value=replacement_lease
+        ) as start_mock,
+    ):
+        result = gateway.ensure_conversation_runtime(
+            job,
+            conversation=conversation,
+            endpoint_base_url="https://platform.example.com",
+        )
+
+    assert result is replacement_lease
+    assert deleted_refs == ["sbx-vanished"]
+    assert slot_renewals == []
+    start_mock.assert_called_once()
+
+    # With claim_again=False, a vanished sandbox expires the DB lease and returns None
+    # rather than handing back the dead lease.
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=vanished_lease.id
+    ).update(
+        provider_ref="sbx-vanished-2",
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        expires_at=timezone.now() + timedelta(minutes=10),
+        heartbeat_at=timezone.now(),
+    )
+    with patch.object(
+        gateway,
+        "_start_chat_sandbox",
+        side_effect=AssertionError("must not start when claim_again=False"),
+    ):
+        no_reclaim = gateway.ensure_conversation_runtime(
+            job,
+            conversation=conversation,
+            endpoint_base_url="https://platform.example.com",
+            claim_again=False,
+        )
+
+    assert no_reclaim is None
+    vanished_lease.refresh_from_db()
+    assert vanished_lease.state == HostedHarnessConversationLease.State.EXPIRED
+    assert slot_renewals == []
+
+
+@pytest.mark.django_db
+def test_renew_chat_idle_window_keeps_lease_on_transient_provider_error(
+    organization, monkeypatch
+):
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+
+    job, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key="chat-renew-transient-error",
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+    job.refresh_from_db()
+    conversation = ensure_conversation(job)
+    original_expiry = timezone.now() + timedelta(minutes=10)
+    live_lease = HostedHarnessConversationLease.no_workspace_objects.create(
+        conversation=conversation,
+        provider_ref="sbx-transient",
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=original_expiry,
+        heartbeat_at=timezone.now(),
+    )
+
+    client = _Daytona()
+    client.renew_ttl = lambda _sbx, _ttl: (_ for _ in ()).throw(
+        RuntimeError("transient provider outage")
+    )
+    gateway = _make_gateway_with_client(client)
+
+    slot_renewals: list[tuple[object, int]] = []
+    monkeypatch.setattr(
+        f"{_GATEWAY}.renew_slot_lease",
+        lambda ref, ttl: slot_renewals.append((ref, ttl)) or 1,
+    )
+
+    with patch.object(
+        gateway,
+        "_start_chat_sandbox",
+        side_effect=AssertionError("transient renewal error must keep existing lease"),
+    ):
+        result = gateway.ensure_conversation_runtime(
+            job,
+            conversation=conversation,
+            endpoint_base_url="https://platform.example.com",
+        )
+
+    assert result is not None
+    assert result.id == live_lease.id
+    live_lease.refresh_from_db()
+    assert live_lease.state == HostedHarnessConversationLease.State.ACTIVE
+    assert live_lease.expires_at == original_expiry
+    assert slot_renewals == []
+
+
+@pytest.mark.django_db
+def test_renew_chat_idle_window_fences_expired_and_reclaimed_leases(
+    organization, monkeypatch
+):
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+
+    job, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key="chat-renew-fenced-update",
+    )
+    conversation = ensure_conversation(job)
+    original_expiry = timezone.now() + timedelta(minutes=5)
+    lease = HostedHarnessConversationLease.no_workspace_objects.create(
+        conversation=conversation,
+        provider_ref="sbx-old-ref",
+        state=HostedHarnessConversationLease.State.EXPIRED,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=original_expiry,
+        heartbeat_at=timezone.now(),
+    )
+
+    slot_renewals: list[tuple[object, int]] = []
+    monkeypatch.setattr(
+        f"{_GATEWAY}.renew_slot_lease",
+        lambda ref, ttl: slot_renewals.append((ref, ttl)) or 1,
+    )
+
+    client = _Daytona()
+    gateway = _make_gateway_with_client(client)
+
+    # 1. An already-expired lease is not revived and does not extend its slot lease.
+    stale_snapshot = SimpleNamespace(
+        id=lease.id,
+        provider_ref="sbx-old-ref",
+        conversation_id=conversation.id,
+    )
+    assert gateway._renew_chat_idle_window(stale_snapshot) is False
+    lease.refresh_from_db()
+    assert lease.state == HostedHarnessConversationLease.State.EXPIRED
+    assert lease.expires_at == original_expiry
+    assert slot_renewals == []
+
+    # 2. A lease already reclaimed by a newer provider_ref is untouched by both a
+    #    late renewal success and a late SandboxNotFoundError for the old ref.
+    HostedHarnessConversationLease.no_workspace_objects.filter(id=lease.id).update(
+        provider_ref="sbx-successor-ref",
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        expires_at=original_expiry,
+    )
+    assert gateway._renew_chat_idle_window(stale_snapshot) is False
+    lease.refresh_from_db()
+    assert lease.state == HostedHarnessConversationLease.State.ACTIVE
+    assert lease.provider_ref == "sbx-successor-ref"
+    assert lease.expires_at == original_expiry
+    assert slot_renewals == []
+
+    client.get = lambda _ref, request_timeout=None: (_ for _ in ()).throw(
+        SandboxNotFoundError("old sandbox gone", status_code=404)
+    )
+    assert gateway._renew_chat_idle_window(stale_snapshot) is False
+    lease.refresh_from_db()
+    assert lease.state == HostedHarnessConversationLease.State.ACTIVE
+    assert lease.provider_ref == "sbx-successor-ref"
+    assert slot_renewals == []

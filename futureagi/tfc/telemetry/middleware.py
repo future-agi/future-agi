@@ -49,10 +49,22 @@ logger = structlog.get_logger(__name__)
 # Defaults
 DEFAULT_MAX_BODY_SIZE = 8192
 DEFAULT_MAX_ITEMS = 50
+WHY_COMPARE_PATH = "/tracer/why/compare/"
+# Parameter names whose value is a private search phrase, matched as a substring
+# of a lower-cased key. Masked in captured bodies here and kept out of MCP usage
+# records (mcp_server.usage_helpers).
+PRIVATE_SEARCH_PARAMS: tuple[str, ...] = ("content_search",)
+# The one route an MCP tool call posts to, with its tool arguments under "params".
+MCP_TOOL_CALL_PATH = "/mcp/internal/tool-call"
 # Paths whose bodies are never recorded. A "*" stands for one path segment,
 # such as an id.
+# Paths whose query is never recorded: an OAuth callback's query carries the
+# IdP authorization code and a one-time state.
+QUERY_UNRECORDED_PATH_PREFIXES = ("/accounts/step-up/sso/callback/",)
+
 SENSITIVE_BODY_PATH_PREFIXES = (
     "/telemetry/",
+    WHY_COMPARE_PATH,
     "/saml2_auth/",
     "/simulate/api/harness-jobs/sources/",
     "/simulate/api/harness-jobs/secret-values/",
@@ -76,6 +88,8 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/simulate/api/harness/conversations/",
     # The fix engine's model calls and callbacks carry the agent's source and transcripts.
     "/simulate/api/agent-fix-engine/",
+    # A reading or scenario-writer sandbox's model calls carry the customer's source.
+    "/simulate/api/agent-reading-model/",
     # A coding agent's attempt carries the agent's source tree, refused by size before
     # the view reads it.
     "/simulate/api/agent-fix-runs/coding-agent-attempts/",
@@ -98,6 +112,12 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     # step's error message, nested sub-graph runs included, and is polled while
     # the run is in progress.
     "/agent-playground/graphs/*/executions/*/",
+    "/tracer/instant-eval/recent/",
+    # A change explanation's question and its saved copy carry filter values
+    # taken from span attributes.
+    "/tracer/why/explanations/",
+    # A change explanation's example pair quotes two runs' transcripts.
+    "/tracer/why/behaviour/",
     # Span and trace tag update routes carry user-defined tag payloads and responses.
     "/tracer/observation-span/update-tags/",
     "/tracer/trace/*/tags/",
@@ -145,6 +165,9 @@ def sensitive_path_pattern(prefix: str) -> re.Pattern[str]:
     Django redirects it), with a format suffix such as ".json", or before a query."""
     stem = re.escape(prefix.rstrip("/")).replace(r"\*", "[^/]+")
     return re.compile(stem + r"(?:[/.?#]|$)")
+
+
+WHY_COMPARE_PATH_PATTERN = sensitive_path_pattern(WHY_COMPARE_PATH)
 
 
 def sensitive_exact_path_pattern(path: str) -> re.Pattern[str]:
@@ -198,12 +221,55 @@ def is_sensitive_body_path(path: str, method: str | None = None) -> bool:
 
 
 def recorded_path(request: HttpRequest) -> str:
-    """Path for telemetry and request logs, without detail IDs on updates."""
+    """Path for telemetry and request logs, without detail IDs on updates. A
+    change comparison is its bare route, whatever its mount or format suffix."""
+    if WHY_COMPARE_PATH_PATTERN.match(request.path_info):
+        return WHY_COMPARE_PATH
     for methods, pattern in SENSITIVE_UPDATE_BODY_PATHS:
         if request.method in methods and (match := pattern.match(request.path_info)):
             prefix = request.META.get("SCRIPT_NAME", "").rstrip("/")
             return f"{prefix}{match['collection']}/:id/"
     return request.path
+
+
+def is_skill_library_path(path: str) -> bool:
+    return path.rstrip("/") == "/model-hub/skills"
+
+
+def is_skill_library_query(request: HttpRequest) -> bool:
+    """A query on the skills collection, whatever its parameter names: any of
+    them may carry a private file-search phrase, so none is recorded."""
+    return is_skill_library_path(request.path_info) and bool(
+        request.META.get("QUERY_STRING")
+    )
+
+
+def _is_private_search_key(key: object) -> bool:
+    return any(name in str(key).lower() for name in PRIVATE_SEARCH_PARAMS)
+
+
+def is_private_tool_search(request: HttpRequest) -> bool:
+    """Whether this is an MCP tool call carrying a private search phrase.
+
+    The phrase sits in the body, not the query, so its answer is private too.
+    The result is kept on the request: the view may consume the body stream
+    before the response is captured, and an unreadable body counts as private.
+    """
+    if request.path_info.rstrip("/") != MCP_TOOL_CALL_PATH:
+        return False
+    cached: bool | None = getattr(request, "_otel_private_tool_search", None)
+    if cached is not None:
+        return cached
+    try:
+        body = json.loads(request.body)
+        params = body.get("params") if isinstance(body, dict) else None
+        private = isinstance(params, dict) and any(
+            _is_private_search_key(key) for key in params
+        )
+    except Exception:  # noqa: BLE001 - an unreadable body counts as private
+        private = True
+    request._otel_private_tool_search = private  # type: ignore[attr-defined]
+    return private
 
 
 def _safe_json(value: Any, max_size: int = DEFAULT_MAX_BODY_SIZE) -> str:
@@ -321,6 +387,7 @@ def _mask_sensitive(data: Any, depth: int = 0) -> Any:
         "apikey",
         "authorization",
         "_values",
+        *PRIVATE_SEARCH_PARAMS,
         "email",
         "full_name",
         "fullname",
@@ -459,8 +526,21 @@ class OTelContextMiddleware:
             span.set_attribute("http.url", url)
             span.set_attribute("url.full", url)
 
-            # Query parameters (masked)
-            if request.GET:
+            # A file-search phrase and the excerpts it finds are private text.
+            # Also overwrite URL attributes populated by HTTP instrumentation.
+            file_search = is_skill_library_query(request)
+            # An MCP tool call's phrase is in its body: decide now, while the body
+            # can still be read, so the response check below does not depend on it.
+            is_private_tool_search(request)
+            if file_search:
+                span.set_attribute("http.target", request.path)
+                span.set_attribute("url.full", url)
+                span.set_attribute("url.query", "[REDACTED]")
+            elif (
+                path != WHY_COMPARE_PATH
+                and request.GET
+                and not request.path_info.startswith(QUERY_UNRECORDED_PATH_PREFIXES)
+            ):
                 params = _mask_sensitive(dict(request.GET.items()))
                 span.set_attribute(
                     "http.query_params", _safe_json(_share_redacted(params))
@@ -476,6 +556,7 @@ class OTelContextMiddleware:
             # under a script prefix is matched too.
             if (
                 self.capture_request_body
+                and not file_search
                 and not is_sensitive_body_path(request.path_info, request.method)
                 and request.body
             ):
@@ -541,9 +622,14 @@ class OTelContextMiddleware:
             # Matched on the route-relative path, as for the request body.
             is_error = response.status_code >= 400
             should_capture = (
-                self.capture_response_body
-                or (is_error and self.capture_response_on_error)
-            ) and not is_sensitive_body_path(request.path_info, request.method)
+                (
+                    self.capture_response_body
+                    or (is_error and self.capture_response_on_error)
+                )
+                and not is_sensitive_body_path(request.path_info, request.method)
+                and not is_skill_library_query(request)
+                and not is_private_tool_search(request)
+            )
 
             if should_capture and hasattr(response, "content"):
                 self._capture_response_body(span, response, is_error)

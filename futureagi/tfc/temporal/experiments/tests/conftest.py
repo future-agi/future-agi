@@ -163,11 +163,32 @@ def mock_process_row():
         yield
 
 
+# Fixtures that give a test database access; any fixture that depends on one
+# (organization, workspace, ...) brings it into the test's fixture closure.
+_DB_ACCESS_FIXTURES = frozenset({"db", "transactional_db"})
+
+
+def _has_db_access(request) -> bool:
+    return request.node.get_closest_marker("django_db") is not None or bool(
+        _DB_ACCESS_FIXTURES.intersection(request.fixturenames)
+    )
+
+
 @pytest.fixture(autouse=True)
-def cleanup_db_connections():
-    """Close stale DB connections after each test."""
+def cleanup_db_connections(request, django_db_blocker):
+    """Close stale DB connections after each test that may use the database.
+
+    A test without database access cannot open a connection, and calling
+    close_old_connections() there checks the connection an earlier database
+    test on the same worker left open, which pytest-django's blocker refuses
+    ("Database access not allowed"). A test that takes the db fixture has it
+    torn down, and the blocker back on, before this fixture's teardown, so
+    the close is allowed explicitly.
+    """
     yield
-    close_old_connections()
+    if _has_db_access(request):
+        with django_db_blocker.unblock():
+            close_old_connections()
 
 
 # =============================================================================

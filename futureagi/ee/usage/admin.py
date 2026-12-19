@@ -548,6 +548,20 @@ class PlanEntitlementAdminForm(forms.ModelForm):
         return cleaned
 
 
+class OrganizationRetentionPolicyAdminForm(forms.ModelForm):
+    """Refuse retention policy saves in admin when the cloud deletion worker is absent."""
+
+    class Meta:
+        model = OrganizationRetentionPolicy
+        fields = "__all__"
+
+    def clean(self):
+        cleaned = super().clean() or self.cleaned_data
+        if not retention_enforcement_available():
+            raise forms.ValidationError(RETENTION_UNENFORCED_MESSAGE)
+        return cleaned
+
+
 @admin.register(PlanEntitlement)
 class PlanEntitlementAdmin(admin.ModelAdmin):
     form = PlanEntitlementAdminForm
@@ -680,6 +694,27 @@ class UsageSummaryAdmin(admin.ModelAdmin):
     list_filter = ("dimension", "period")
     search_fields = ("organization__name",)
     readonly_fields = ("created_at", "updated_at")
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        from ee.usage.services.retention_policy import (
+            _retention_deletion_worker_available,
+        )
+
+        if not _retention_deletion_worker_available():
+            for fname in ("retention_days", "pending_days", "pending_effective_at"):
+                if fname not in fields:
+                    fields.append(fname)
+        return tuple(fields)
+
+    def has_add_permission(self, request):
+        from ee.usage.services.retention_policy import (
+            _retention_deletion_worker_available,
+        )
+
+        if not _retention_deletion_worker_available():
+            return False
+        return super().has_add_permission(request)
 
 
 @admin.register(UsageEventLog)
@@ -1487,12 +1522,6 @@ class ScopedCreditLedgerEntryAdmin(admin.ModelAdmin):
         return False
 
 
-class CustomPricingAdminSite(admin.AdminSite):
-    """Extends the default admin site with custom pricing management page."""
-
-    pass
-
-
 def _build_org_choices(orgs_qs):
     """Build org dropdown choices. Only orgs with a name."""
     from django.db.models import Q
@@ -1598,6 +1627,7 @@ admin.AdminSite.get_urls = _patched_get_urls
 
 @admin.register(OrganizationRetentionPolicy)
 class OrganizationRetentionPolicyAdmin(admin.ModelAdmin):
+    form = OrganizationRetentionPolicyAdminForm
     list_display = (
         "organization",
         "data_type",
@@ -1616,3 +1646,30 @@ class OrganizationRetentionPolicyAdmin(admin.ModelAdmin):
     )
     search_fields = ("organization__name",)
     readonly_fields = ("created_at", "updated_at")
+
+    def has_add_permission(self, request):
+        from ee.usage.services.retention_policy import (
+            _retention_deletion_worker_available,
+        )
+
+        if not _retention_deletion_worker_available():
+            return False
+        return super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from ee.usage.services.retention_policy import (
+            _retention_deletion_worker_available,
+        )
+
+        if not _retention_deletion_worker_available():
+            return False
+        return super().has_change_permission(request, obj=obj)
+
+    def has_delete_permission(self, request, obj=None):
+        from ee.usage.services.retention_policy import (
+            _retention_deletion_worker_available,
+        )
+
+        if not _retention_deletion_worker_available():
+            return False
+        return super().has_delete_permission(request, obj=obj)

@@ -10,6 +10,7 @@ from urllib.parse import unquote, urlparse
 from uuid import UUID
 
 import litellm
+import openai
 import structlog
 
 from tfc.ee_stub import _ee_stub
@@ -70,6 +71,7 @@ from accounts.models.organization import Organization
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
+    MissingProviderKeyError,
     UnavailableModelError,
     unavailable_model_message,
 )
@@ -80,6 +82,7 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from common.utils.page_limits import API_MAX_PAGE_SIZE
 from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.engine.refusals import (
@@ -104,7 +107,7 @@ from model_hub.models.develop_dataset import (
     KnowledgeBaseFile,
     Row,
 )
-from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.models.openai_tools import openai_tool_envelope
 from model_hub.models.prompt_base_template import PromptBaseTemplate
 from model_hub.models.prompt_folders import PromptFolder
@@ -157,6 +160,7 @@ from model_hub.services.prompt_service import (
     delete_prompt_template,
     set_default_prompt_version,
 )
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
@@ -967,6 +971,24 @@ def _clear_binding_results(binding: PromptEvalConfig) -> None:
             PromptVersion.no_workspace_objects.filter(pk=version.pk).update(
                 evaluation_results=keep
             )
+
+
+def _is_expected_row_failure(exc):
+    """Whether a failed prompt row is an expected user/provider failure.
+
+    RunPrompt re-raises provider errors as a plain ``Exception`` carrying a
+    concise message, so the original error is looked up on the cause/context
+    chain. Expected failures are a missing provider key and any provider API
+    error (litellm's errors all derive from ``openai.APIError``: auth, rate
+    limit, bad request, timeout, ...). Anything else is a bug.
+    """
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, (MissingProviderKeyError, openai.APIError)):
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
@@ -2590,7 +2612,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     execution.is_draft = False
                     execution.updated_at = timezone.now()
                 except Exception as e:
-                    logger.exception(f"Error for index {i}: {e}")
+                    if _is_expected_row_failure(e):
+                        # Handled: stored as the row's output and sent to the UI.
+                        logger.warning("Error for index", index=i, error=str(e))
+                    else:
+                        logger.exception("Error for index", index=i)
                     from model_hub.utils.run_prompt_errors import (
                         safe_prompt_run_error,
                     )
@@ -2751,6 +2777,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         "eval_group": (
                             config.eval_group.name if config.eval_group else None
                         ),
+                        "pinned_version_id": (
+                            str(config.pinned_version_id)
+                            if config.pinned_version_id
+                            else None
+                        ),
                     }
                 )
 
@@ -2841,6 +2872,19 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     ),
                 },
             )
+            pinned_version_id = new_config.get("pinned_version_id")
+            if pinned_version_id:
+                # The pin must be a live version of the eval template being
+                # bound here; never accept a version id from another template
+                # (or another organization's template).
+                if not EvalTemplateVersion.objects.filter(
+                    id=pinned_version_id,
+                    eval_template_id=eval_template.id,
+                    deleted=False,
+                ).exists():
+                    return self._gm.bad_request(
+                        "Pinned version does not belong to this evaluation template."
+                    )
             if user_eval_id:
                 try:
                     with transaction.atomic():
@@ -2859,6 +2903,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         prompt_eval.error_localizer = new_config.get(
                             "error_localizer", False
                         )
+                        prompt_eval.pinned_version_id = pinned_version_id
                         prompt_eval.save(
                             update_fields=[
                                 "name",
@@ -2867,6 +2912,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                 "config",
                                 "kb",
                                 "error_localizer",
+                                "pinned_version",
                                 "updated_at",
                             ]
                         )
@@ -2884,6 +2930,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     user=request.user,
                     kb=kb,
                     error_localizer=new_config.get("error_localizer", False),
+                    pinned_version_id=pinned_version_id,
                 )
 
             # If is_run is true, run evaluations on specified versions
@@ -2991,6 +3038,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 {
                     "message": "Evaluation configuration updated successfully",
                     "prompt_eval_config_id": str(prompt_eval.id),
+                    "pinned_version_id": (
+                        str(prompt_eval.pinned_version_id)
+                        if prompt_eval.pinned_version_id
+                        else None
+                    ),
                 }
             )
 
@@ -3202,8 +3254,19 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         try:
             eval_template = None
             try:
+                scope_template = (
+                    template
+                    if template is not None
+                    else getattr(evaluation, "prompt_template", None)
+                )
+                scope_workspace = getattr(scope_template, "workspace", None)
+                scope_org_id = organization_id or getattr(
+                    scope_template, "organization_id", None
+                )
                 eval_template = EvalTemplate.no_workspace_objects.get(
-                    id=evaluation.eval_template.id, deleted=False
+                    visible_eval_template_q(scope_org_id, scope_workspace),
+                    id=evaluation.eval_template.id,
+                    deleted=False,
                 )
 
             except EvalTemplate.DoesNotExist:
@@ -3941,7 +4004,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def set_default(self, request, pk=None):
         """
-        Set a specific version of a prompt template as default
+        Set a specific version of a prompt template as default, named by
+        version_name ("v3") or by version_id. A version of another template
+        answers 400.
         """
         template = self.get_object()
         serializer = VersionDefaultSerializer(data=request.data)
@@ -3960,6 +4025,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 ).first()
                 version_obj = set_default_prompt_version(
                     template=template,
+                    version_id=validated_data.get("version_id"),
                     version_name=validated_data.get("version_name"),
                 )
 
@@ -4933,7 +4999,12 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
 
             if page_size:
                 try:
-                    self.paginator.page_size = int(page_size)
+                    # Clamped to the paginator's cap, like ``limit``.
+                    self.paginator.page_size = min(
+                        int(page_size),
+                        getattr(self.paginator, "max_page_size", None)
+                        or API_MAX_PAGE_SIZE,
+                    )
                 except (ValueError, TypeError):
                     logger.warning(f"Invalid page_size parameter: {page_size}")
                     pass
@@ -4946,7 +5017,11 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
                 paginator = self.pagination_class()
                 if page_size:
                     try:
-                        paginator.page_size = int(page_size)
+                        paginator.page_size = min(
+                            int(page_size),
+                            getattr(paginator, "max_page_size", None)
+                            or API_MAX_PAGE_SIZE,
+                        )
                     except (ValueError, TypeError):
                         pass
 

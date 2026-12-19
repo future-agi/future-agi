@@ -57,17 +57,17 @@ const MODES = ["graph", "sankey", "table"];
 const MODE_OPTIONS = {
   graph: {
     label: "Graph",
-    icon: "mdi:graph-outline",
+    icon: "solar:routing-2-linear",
     tip: "Graph — the run's paths as one graph (G)",
   },
   sankey: {
     label: "Sankey",
-    icon: "mdi:chart-sankey",
+    icon: "solar:graph-linear",
     tip: "Sankey — how many tries flow through each step",
   },
   table: {
     label: "Table",
-    icon: "mdi:table",
+    icon: "solar:table-linear",
     tip: "Table — paths only, full width (G)",
   },
 };
@@ -178,8 +178,8 @@ export default function PathsView({
     Boolean(absentTemplateOf("/model-hub/r4/runs/launch-check/paths/"));
   const A = useRunPaths(prun, { enabled: !pathsHeld && Boolean(prun) });
   const B = useRunPaths(pcmp, { enabled: !pathsHeld && Boolean(pcmp) });
-  const agg = pathsHeld ? null : A.data ?? null;
-  const cmpAgg = !pathsHeld && pcmp ? B.data ?? null : null;
+  const agg = pathsHeld || A.held ? null : A.data ?? null;
+  const cmpAgg = !pathsHeld && !B.held && pcmp ? B.data ?? null : null;
   const compare = Boolean(pcmp && cmpAgg);
   // While the paths route is not in this release the tab is one notice that
   // says what Paths will do and opens Matrix — no toolbar of dead controls.
@@ -312,7 +312,7 @@ export default function PathsView({
           {
             id: "none",
             label: "Don't compare",
-            icon: "mdi:close",
+            icon: "solar:close-linear",
             checked: !pcmp,
             run: () => set({ pcmp: "none" }),
           },
@@ -344,7 +344,7 @@ export default function PathsView({
     {
       id: "reset",
       label: "Reset layout",
-      icon: "mdi:restore",
+      icon: "solar:restart-linear",
       run: () => resetPrefs(),
     },
   ];
@@ -354,7 +354,7 @@ export default function PathsView({
   if (!prun)
     content = (
       <EmptyState
-        icon="mdi:source-branch"
+        icon="solar:git-branch-linear"
         title="No runs to show paths for"
         body="Run an experiment on this dataset; each run's paths show here."
       />
@@ -381,7 +381,7 @@ export default function PathsView({
   else if (!agg.paths?.length)
     content = (
       <EmptyState
-        icon="mdi:timeline-remove-outline"
+        icon="solar:graph-down-linear"
         title={`${labels.a} has no paths`}
         body={NO_PATHS_TEXT}
       />
@@ -499,7 +499,7 @@ export default function PathsView({
                 variant="contained"
                 color="primary"
                 onClick={() => openExamples(featured)}
-                startIcon={<Iconify icon="mdi:compare-horizontal" width={16} />}
+                startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
                 sx={{ flexShrink: 0, ml: "auto", whiteSpace: "nowrap" }}
               >
                 {`Open ${exN} examples side by side`}
@@ -573,7 +573,7 @@ export default function PathsView({
         data-testid="paths-view"
       >
         <EmptyState
-          icon="mdi:source-branch"
+          icon="solar:git-branch-linear"
           title={
             <span data-testid="paths-not-in-release">{NOT_IN_RELEASE}</span>
           }
@@ -581,7 +581,7 @@ export default function PathsView({
           actions={[
             {
               label: "Open Matrix",
-              icon: "mdi:table-large",
+              icon: "solar:table-linear",
               href: `${location.pathname.replace(/\/paths\/?$/, "/matrix")}${location.search}`,
             },
           ]}
@@ -604,7 +604,7 @@ export default function PathsView({
           color="inherit"
           onClick={(e) => setMenu({ el: e.currentTarget, which: "prun" })}
           disabled={Boolean(runsHeld && !cfg)}
-          endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
           sx={{ typography: "s2", border: "1px solid", borderColor: "divider" }}
           data-testid="paths-run"
         >
@@ -626,7 +626,7 @@ export default function PathsView({
           color="inherit"
           disabled={emptyPaths}
           onClick={(e) => setMenu({ el: e.currentTarget, which: "pcmp" })}
-          endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
           sx={{ typography: "s2" }}
           data-testid="paths-compare"
         >
@@ -662,7 +662,7 @@ export default function PathsView({
             disabled={emptyPaths}
             color={failingOnly ? "primary" : "inherit"}
             onClick={() => set({ pfail: failingOnly ? null : "1" })}
-            startIcon={<Iconify icon="mdi:filter-variant" width={16} />}
+            startIcon={<Iconify icon="solar:filter-linear" width={16} />}
             sx={{ typography: "s2" }}
           >
             {failingOnly ? "Failing paths only" : "Filter"}
@@ -680,7 +680,7 @@ export default function PathsView({
             aria-label="Columns and graph labels"
             onClick={(e) => setMenu({ el: e.currentTarget, which: "cols" })}
           >
-            <Iconify icon="mdi:tune-variant" width={18} />
+            <Iconify icon="solar:tuning-2-linear" width={18} />
           </IconButton>
         </CustomTooltip>
         <ItemsMenu

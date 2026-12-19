@@ -352,6 +352,10 @@ class TestGoldenOutputForShippedFiles:
                 "trajectory_items",
                 "ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/trajectory_items', '{replica}', persisted_at)",
             ),
+            (
+                "saved_tags",
+                "ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/saved_tags', '{replica}', version, is_deleted)",
+            ),
         ],
     )
     def test_engine_substr_matches(self, table, expected_engine_substr):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4, uuid5
 
@@ -25,6 +26,10 @@ from simulate.services.hosted_harness_gateway import _read_harness_spend
 from simulate.services.hosted_sandbox import SandboxFileNotFoundError
 from simulate.tests.sandbox_reads import reading_exec
 from simulate.tests.test_hosted_harness_channels import BASE, _headers, _payload
+from simulate.tests.test_reading_charge_ledger import _credits
+from simulate.tests.test_reading_charge_ledger import (  # noqa: F401
+    catalog_rl_rate as catalog_rl_rate,
+)
 from tfc.ee_loader import has_ee
 
 # Credit amounts come from billing.yaml, which ships only with the private
@@ -33,6 +38,43 @@ from tfc.ee_loader import has_ee
 requires_cloud_billing = pytest.mark.skipif(
     not has_ee("ee.cloud"), reason="requires ee/cloud billing.yaml (OSS lane)"
 )
+
+# The authoring stages below at gemini-3.7-flash's list price, in US dollars:
+# 200k uncached and 800k cached input tokens and 100k output tokens are $0.585
+# (test_model_pricing.py prices the same counts per thousand), and a second
+# attempt with 200k output tokens adds $0.96.
+ONE_STAGE_USD = Decimal("0.585")
+TWO_ATTEMPTS_USD = Decimal("1.545")
+
+# The credits each is charged at the test catalog's rate (see catalog_rl_rate).
+ONE_STAGE_CREDITS = float(_credits(ONE_STAGE_USD))
+TWO_ATTEMPTS_CREDITS = float(_credits(TWO_ATTEMPTS_USD))
+
+# Usage is priced at the start of its attempt or turn, which is the real time
+# in these tests, and gemini-3.7-flash's price doubles on 1 Jan 2027. These
+# tests are about credits at the 2026 list price, so every price read is held
+# in 2026; which price is in force when is tested in
+# agentic_eval/core_evals/run_prompt/tests/test_price_schedule.py.
+PRICED_AT = datetime(2026, 6, 1, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def priced_in_2026(monkeypatch):
+    from agentic_eval.core_evals.fi_utils import token_count_helper
+    from agentic_eval.core_evals.run_prompt import model_pricing
+
+    get_pricing = model_pricing.get_model_pricing
+    total_cost = token_count_helper.calculate_total_cost
+    monkeypatch.setattr(
+        model_pricing,
+        "get_model_pricing",
+        lambda model_name, at=None: get_pricing(model_name, at=PRICED_AT),
+    )
+    monkeypatch.setattr(
+        token_count_helper,
+        "calculate_total_cost",
+        lambda *args, at=None, **kwargs: total_cost(*args, at=PRICED_AT, **kwargs),
+    )
 
 
 @pytest.fixture
@@ -151,6 +193,7 @@ def _provision(attempt):
 @pytest.mark.django_db
 @pytest.mark.requires_ee
 @requires_cloud_billing
+@pytest.mark.usefixtures("catalog_rl_rate")
 def test_authoring_tokens_become_deterministic_ai_credit_events(
     metered_attempt, django_capture_on_commit_callbacks
 ):
@@ -173,13 +216,13 @@ def test_authoring_tokens_become_deterministic_ai_credit_events(
     assert len(events) == 2
     assert events[0].event_id == events[1].event_id
     assert events[0].event_type == "harness_authoring"
-    assert events[0].amount == pytest.approx(70.2)
+    assert events[0].amount == pytest.approx(ONE_STAGE_CREDITS)
     assert events[0].properties["model"] == "gemini-3.7-flash"
     assert events[0].properties["cached_input_tokens"] == 800_000
     capability.attempt.job.refresh_from_db()
     assert harness_usage.harness_consumption(capability.attempt.job)[
         "ai_credits"
-    ] == pytest.approx(70.2)
+    ] == pytest.approx(ONE_STAGE_CREDITS)
 
 
 @pytest.mark.django_db
@@ -224,6 +267,7 @@ def test_saved_simulation_run_does_not_rebill_authoring(
 @pytest.mark.django_db
 @pytest.mark.requires_ee
 @requires_cloud_billing
+@pytest.mark.usefixtures("catalog_rl_rate")
 def test_live_authoring_estimates_refresh_without_charging_or_double_counting(
     metered_attempt, django_capture_on_commit_callbacks
 ):
@@ -243,7 +287,7 @@ def test_live_authoring_estimates_refresh_without_charging_or_double_counting(
     job.save(update_fields=["payload"])
 
     consumption = harness_usage.harness_consumption(job)
-    assert consumption["ai_credits"] == pytest.approx(70.2)
+    assert consumption["ai_credits"] == pytest.approx(ONE_STAGE_CREDITS)
     assert events == []
 
     second = register_attempt(job.id, endpoint_base_url="https://platform.example")
@@ -251,21 +295,23 @@ def test_live_authoring_estimates_refresh_without_charging_or_double_counting(
     job.refresh_from_db()
     job.payload["metadata"]["harness_spend"]["attempts"]["2"] = second_spend
     job.save(update_fields=["payload"])
-    assert harness_usage.harness_consumption(job)["ai_credits"] == pytest.approx(185.4)
+    assert harness_usage.harness_consumption(job)["ai_credits"] == pytest.approx(
+        TWO_ATTEMPTS_CREDITS
+    )
     assert events == []
 
     with django_capture_on_commit_callbacks(execute=True):
         record_cleanup(capability.attempt.id, provider_ref="", verified_absent=True)
     job.refresh_from_db()
     consumption = harness_usage.harness_consumption(job)
-    assert consumption["ai_credits"] == pytest.approx(185.4)
+    assert consumption["ai_credits"] == pytest.approx(TWO_ATTEMPTS_CREDITS)
 
     with django_capture_on_commit_callbacks(execute=True):
         record_cleanup(second.attempt.id, provider_ref="", verified_absent=True)
     job.refresh_from_db()
     consumption = harness_usage.harness_consumption(job)
-    assert consumption["ai_credits"] == pytest.approx(185.4)
-    assert sum(event.amount for event in events) == pytest.approx(185.4)
+    assert consumption["ai_credits"] == pytest.approx(TWO_ATTEMPTS_CREDITS)
+    assert sum(event.amount for event in events) == pytest.approx(TWO_ATTEMPTS_CREDITS)
     register_attempt(job.id, endpoint_base_url="https://platform.example")
     job.refresh_from_db()
     job.payload["metadata"]["harness_spend"]["attempts"]["3"] = {
@@ -311,6 +357,7 @@ def test_unpriceable_live_authoring_is_unavailable_not_zero(metered_attempt):
 @pytest.mark.django_db
 @pytest.mark.requires_ee
 @requires_cloud_billing
+@pytest.mark.usefixtures("catalog_rl_rate")
 def test_a_build_run_as_a_chat_turn_bills_the_chats_ledger_at_cleanup(
     metered_attempt, django_capture_on_commit_callbacks
 ):
@@ -344,7 +391,7 @@ def test_a_build_run_as_a_chat_turn_bills_the_chats_ledger_at_cleanup(
     assert [(event.event_type, event.properties["model"]) for event in events] == [
         ("harness_authoring", "gemini-3.7-flash")
     ]
-    assert events[0].amount == pytest.approx(70.2)
+    assert events[0].amount == pytest.approx(ONE_STAGE_CREDITS)
 
 
 @pytest.mark.django_db
@@ -1254,7 +1301,6 @@ def test_source_generation_usage_total_usd_fallback_and_guards(
     hosted_attempt, monkeypatch
 ):
     from ee.usage.services import emitter
-    from ee.usage.services.config import BillingConfig
 
     events = []
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
@@ -1282,7 +1328,7 @@ def test_source_generation_usage_total_usd_fallback_and_guards(
         model="gemini-3.7-flash",
     )
 
-    expected_credits = float(BillingConfig.get().calculate_ai_credits(0.25))
+    expected_credits = harness_usage.rl_environment_credits_for_usd(0.25)
     assert report is not None
     assert len(events) == 1
     assert events[0].amount == pytest.approx(expected_credits)
@@ -1307,7 +1353,7 @@ def test_source_generation_usage_total_usd_fallback_and_guards(
 @pytest.mark.django_db
 @pytest.mark.parametrize("writer_exit", [0, 1])
 def test_author_additions_captures_spend_journal_on_success_and_failure(
-    monkeypatch, writer_exit
+    monkeypatch, settings, organization, writer_exit
 ):
     from unittest.mock import Mock
 
@@ -1356,8 +1402,12 @@ def test_author_additions_captures_spend_journal_on_success_and_failure(
         lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash"},
     )
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
+    # The writer's model calls go through the platform's endpoint on a run token.
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     owner = SimpleNamespace(
-        pk="writer-test", payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}}
+        pk="writer-test",
+        organization_id=organization.id,
+        payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}},
     )
     spend_out: dict[str, object] = {}
 
@@ -1383,7 +1433,9 @@ def test_author_additions_captures_spend_journal_on_success_and_failure(
 
 
 @pytest.mark.django_db
-def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(monkeypatch):
+def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(
+    monkeypatch, settings, organization
+):
     from unittest.mock import Mock
 
     from simulate.services import harness_source_writer as writer
@@ -1414,8 +1466,11 @@ def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(monkeypatch
         lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash"},
     )
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     owner = SimpleNamespace(
-        pk="writer-pre-exec", payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}}
+        pk="writer-pre-exec",
+        organization_id=organization.id,
+        payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}},
     )
     pre_exec_spend: dict[str, object] = {}
 
@@ -1446,3 +1501,106 @@ def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(monkeypatch
     sandbox.fs.download_file.assert_called_once_with(
         writer.WRITER_SPEND_PATH, writer._WRITER_SPEND_TIMEOUT_SECONDS
     )
+
+
+def _native_run(organization, workspace, agent_type):
+    from simulate.models import AgentDefinition, RunTest
+
+    agent = None
+    if agent_type is not None:
+        agent = AgentDefinition.objects.create(
+            agent_name="Synthetic native agent",
+            agent_type=agent_type,
+            contact_number="",
+            inbound=True,
+            description="Synthetic native agent",
+            organization=organization,
+            workspace=workspace,
+            languages=["en"],
+        )
+    return RunTest.objects.create(
+        name="Synthetic native run",
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("agent_type", "expected"),
+    [("voice", "voice_call"), ("text", "text_call"), (None, "text_call")],
+)
+def test_native_call_usage_checks_the_agent_s_rail(
+    organization, workspace, required_actions, agent_type, expected
+):
+    run_test = _native_run(organization, workspace, agent_type)
+
+    harness_usage.require_native_call_usage(run_test)
+
+    assert required_actions == [expected]
+
+
+@pytest.mark.django_db
+def test_native_call_usage_takes_the_rail_from_a_repository_job(
+    organization, workspace, required_actions, monkeypatch
+):
+    run_test = _native_run(organization, workspace, "text")
+    job = SimpleNamespace(organization_id=organization.id)
+    delegated = []
+    monkeypatch.setattr(harness_usage, "require_harness_call_usage", delegated.append)
+
+    harness_usage.require_native_call_usage(run_test, job=job)
+
+    assert delegated == [job]
+    assert required_actions == []
+
+
+@pytest.mark.django_db
+def test_native_call_usage_honours_an_explicit_rail(
+    organization, workspace, required_actions
+):
+    run_test = _native_run(organization, workspace, "voice")
+
+    harness_usage.require_native_call_usage(run_test, action="text_call")
+
+    assert required_actions == ["text_call"]
+
+
+@pytest.mark.django_db
+def test_native_call_usage_allows_on_oss(organization, workspace, monkeypatch):
+    run_test = _native_run(organization, workspace, "voice")
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: True)
+
+    harness_usage.require_native_call_usage(run_test)
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_native_call_usage_refuses_a_paused_paid_org(
+    organization, workspace, monkeypatch
+):
+    from ee.usage.exceptions import UsageLimitExceeded
+    from ee.usage.schemas.events import CheckResult
+    from ee.usage.services import metering
+
+    run_test = _native_run(organization, workspace, "voice")
+    checked = []
+
+    def paused(org_id, event_type, *args, **kwargs):
+        checked.append((org_id, event_type))
+        return CheckResult(
+            allowed=False,
+            error_code="BUDGET_PAUSED",
+            dimension="voice_sim_minutes",
+            reason="Paused",
+        )
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(metering, "check_usage", paused)
+
+    with pytest.raises(UsageLimitExceeded) as raised:
+        harness_usage.require_native_call_usage(run_test)
+
+    assert raised.value.check_result.error_code == "BUDGET_PAUSED"
+    assert checked == [(str(organization.id), "voice_call")]

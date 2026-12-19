@@ -493,9 +493,7 @@ def _invite_workspace_access(
         ]
     if not workspace_access_provided:
         return None
-    default_ws_level = (
-        Level.WORKSPACE_MEMBER if new_level >= Level.MEMBER else Level.WORKSPACE_VIEWER
-    )
+    default_ws_level = Level.get_default_ws_level(new_level)
     return [
         {
             "workspace_id": str(entry["workspace_id"]),
@@ -825,9 +823,7 @@ def _apply_workspace_access(
     also_keep_ws_id: Optional[UUID],
     changes: dict[str, Any],
 ) -> None:
-    default_ws_level = (
-        Level.WORKSPACE_MEMBER if new_level >= Level.MEMBER else Level.WORKSPACE_VIEWER
-    )
+    default_ws_level = Level.get_default_ws_level(new_level)
     explicit_ws_ids: set = set()
     for ws_entry in workspace_access:
         ws_id = ws_entry.get("workspace_id")
@@ -917,9 +913,18 @@ def _apply_workspace_access(
         if revoking and also_keep_ws_id is None and not kept.exists():
             raise MemberRoleUpdateError("CANNOT_REMOVE_LAST_WS")
 
+    revoked_ws_ids = list(revoke_qs.values_list("workspace_id", flat=True))
     revoked = revoke_qs.update(is_active=False, deleted=True, deleted_at=timezone.now())
     if revoked:
         changes["revoked_workspaces"] = revoked
+        if revoked_ws_ids:
+            from accounts.signals.membership_signals import (
+                schedule_virtual_bundle_group_resync,
+            )
+
+            schedule_virtual_bundle_group_resync(
+                organization.id, workspace_ids=revoked_ws_ids
+            )
 
 
 def _revocable_workspace_ids(

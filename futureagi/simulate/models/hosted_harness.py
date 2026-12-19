@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 from typing import Any
 
 from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex
+from django.core.validators import MinValueValidator
 from django.db import models
 
 from accounts.models import Organization
@@ -89,6 +91,9 @@ class HostedHarnessJob(BaseModel):
     )
     current_stage = models.CharField(max_length=64, default="queued")
     current_attempt_number = models.PositiveIntegerField(default=0)
+    credentials_revoked_through = models.PositiveIntegerField(
+        default=0, db_default=0, editable=False
+    )
     seed = models.BigIntegerField()
     scenario_count = models.PositiveSmallIntegerField()
     completed_count = models.PositiveSmallIntegerField(default=0)
@@ -213,7 +218,18 @@ class HostedHarnessJob(BaseModel):
         max_digits=10, decimal_places=4, default=0, db_default=0
     )
     # Per-run credit limit at list rates; null means no limit.
-    max_credits = models.PositiveIntegerField(null=True, blank=True)
+    max_credits = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    credit_unit_migrated = models.BooleanField(
+        default=True,
+        db_default=False,
+        help_text="True once max_credits is stored in $1.00 dollar-credit units (OME-1975).",
+    )
     # First time the usage gate refused a call for this run's credit limit;
     # cleared when the limit is raised and the run continues.
     limit_reached_at = models.DateTimeField(null=True, blank=True)

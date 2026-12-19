@@ -2,6 +2,7 @@ from rest_framework import serializers
 
 from model_hub.serializers.contracts import DerivedVariableDetailSerializer
 from model_hub.serializers.develop_dataset import ColumnSerializer, DatasetSerializer
+from tfc.utils.serializer_fields import JsonValueField
 
 
 class _StrictSerializer(serializers.Serializer):
@@ -175,6 +176,7 @@ class DatasetTableResultSerializer(serializers.Serializer):
         allow_null=True,
     )
     synthetic_regenerate = serializers.BooleanField(required=False)
+    failure_reason = serializers.CharField(required=False, allow_null=True)
     is_processing_data = serializers.BooleanField(required=False)
 
 
@@ -201,6 +203,17 @@ class DatasetNameItemSerializer(serializers.Serializer):
     dataset_id = serializers.UUIDField()
     name = serializers.CharField()
     model_type = serializers.CharField(required=False, allow_blank=True)
+    row_count = serializers.IntegerField(required=False)
+    kind = serializers.CharField(required=False)
+    environment = serializers.DictField(
+        child=JsonValueField(allow_null=True),
+        required=False,
+        allow_null=True,
+    )
+    datasetId = serializers.UUIDField(required=False, help_text="Legacy SDK alias")
+    modelType = serializers.CharField(
+        required=False, allow_blank=True, help_text="Legacy SDK alias"
+    )
 
 
 class DatasetNamesResultSerializer(serializers.Serializer):
@@ -715,3 +728,41 @@ class DatasetColumnRunsStatusResultSerializer(serializers.Serializer):
 class DatasetColumnRunsStatusResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = DatasetColumnRunsStatusResultSerializer()
+
+
+class DatasetStarRequestSerializer(_StrictSerializer):
+    pass
+
+
+class DatasetStarResultSerializer(serializers.Serializer):
+    dataset_id = serializers.UUIDField()
+    starred = serializers.BooleanField()
+
+
+class DatasetStarResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = DatasetStarResultSerializer()
+
+
+class UserEvalStatusCellsSerializer(serializers.Serializer):
+    total = serializers.IntegerField(min_value=0)
+    passed = serializers.IntegerField(min_value=0)
+    error = serializers.IntegerField(min_value=0)
+    running = serializers.IntegerField(min_value=0)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        # The wire key is a Python keyword, matching CellStatus.PASS.value.
+        fields["pass"] = fields.pop("passed")
+        return fields
+
+
+class UserEvalStatusResultSerializer(serializers.Serializer):
+    status = serializers.CharField()
+    cells = UserEvalStatusCellsSerializer()
+    updated_at = serializers.DateTimeField(allow_null=True)
+
+
+class UserEvalStatusResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = UserEvalStatusResultSerializer()

@@ -8,8 +8,15 @@ from tfc.licensing.types import (
     LicenseType,
 )
 
+#: The kind the capabilities view gives a features entry it reports as a
+#: service state (a switch an operator sets or an installed dependency), not
+#: something a license grants. Only the entries the view marks carry `kind`,
+#: and the License page lists every entry without it.
+FEATURE_KIND_SERVICE = "service"
+
 
 class CapabilityFeatureSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=[FEATURE_KIND_SERVICE], required=False)
     display_name = serializers.CharField()
     allowed = serializers.BooleanField()
     reason_code = serializers.ChoiceField(
@@ -18,6 +25,9 @@ class CapabilityFeatureSerializer(serializers.Serializer):
     )
     requires_network = serializers.BooleanField(allow_null=True)
     oss_baseline = serializers.BooleanField()
+    # The sentence a person reads when the feature is off, for an entry that
+    # has one; other entries omit it.
+    reason = serializers.CharField(required=False)
 
 
 class LicenseDetailsSerializer(serializers.Serializer):
@@ -55,5 +65,7 @@ class CapabilitiesResponseSerializer(serializers.Serializer):
     metrics_enabled = serializers.BooleanField(default=False)
     # A person's own coding agent can submit an Epoch attempt (rollout, not plan).
     coding_agent_attempts_enabled = serializers.BooleanField(default=False)
+    # Managed voice provider call-log import into Observe (deployment switch, not plan).
+    voice_provider_import_enabled = serializers.BooleanField(default=False)
     license = LicenseDetailsSerializer(required=False, allow_null=True)
     instance_id = serializers.UUIDField(required=False, allow_null=True)

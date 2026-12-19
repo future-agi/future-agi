@@ -121,11 +121,56 @@ def resolve_version(eval_template, version_number=None, organization=None):
     return EvalTemplateVersion.objects.get_default(eval_template)
 
 
-def apply_version_overrides(config, resolved_version, criteria=None):
+def with_version_config(eval_template, version):
+    """The template as ``version`` saw it, as a copy.
+
+    A version with a config snapshot is read the way restoring it reads it:
+    the snapshot is the whole config, and the version's criteria, model and
+    recorded scoring settings replace the row's. A version saved without a
+    snapshot keeps the row's config and takes only what it recorded: its
+    criteria, model and non-null scoring settings.
+
+    Returns the template itself when the version changes none of these, so
+    the stored template is never changed.
+    """
+    snapshot = getattr(version, "config_snapshot", None)
+    if isinstance(snapshot, dict) and snapshot:
+        from model_hub.services.eval_template_as_of import template_as_of_version
+
+        return template_as_of_version(eval_template, version)
+
+    from model_hub.services.eval_template_as_of import VERSION_SNAPSHOT_FIELDS
+
+    criteria = getattr(version, "criteria", None)
+    model = getattr(version, "model", None)
+    recorded = {}
+    for snap in VERSION_SNAPSHOT_FIELDS:
+        value = getattr(version, snap.name, None)
+        if value is not None:
+            recorded[snap.name] = snap.transform(value) if snap.transform else value
+    if not criteria and not model and not recorded:
+        return eval_template
+    from copy import copy
+
+    pinned = copy(eval_template)
+    if criteria:
+        pinned.criteria = criteria
+    if model:
+        pinned.model = model
+    for name, value in recorded.items():
+        setattr(pinned, name, value)
+    return pinned
+
+
+def apply_version_overrides(
+    config, resolved_version, criteria=None, *, override_model=True
+):
     """
     Apply prompt overrides from the resolved version to the config.
 
     Returns (config, criteria) where criteria may be updated from the version.
+    ``override_model=False`` leaves ``config["model"]`` alone, for a caller
+    that chose the model (and its credentials) before building the config.
 
     Extracted from EvaluationRunner._apply_version_overrides (eval_runner.py:1678).
     """
@@ -149,7 +194,7 @@ def apply_version_overrides(config, resolved_version, criteria=None):
             )
         criteria = criteria_text
 
-    if resolved_version.model:
+    if override_model and resolved_version.model:
         config["model"] = resolved_version.model
 
     return config, criteria
@@ -160,7 +205,13 @@ def resolve_pass_threshold(
     runtime_config: dict | None = None,
     resolved_version=None,
 ) -> float:
-    """Priority: runtime_config[run_config][pass_threshold] > runtime_config[pass_threshold] > resolved_version.pass_threshold > eval_template.pass_threshold > 0.5."""
+    """Priority: runtime_config[run_config][pass_threshold] > runtime_config[pass_threshold] > resolved_version.pass_threshold (or config_snapshot fallback) > eval_template.pass_threshold > 0.5.
+
+    When building from saved versions is enabled and a non-composite template
+    has a resolved version whose pass_threshold (and config_snapshot fallback)
+    is None, stop at the version and return 0.5 instead of falling through to
+    eval_template.pass_threshold.
+    """
     if isinstance(runtime_config, dict):
         run_config = runtime_config.get("run_config") or {}
         if (
@@ -172,9 +223,21 @@ def resolve_pass_threshold(
             return float(runtime_config["pass_threshold"])
 
     if resolved_version is not None:
-        version_threshold = getattr(resolved_version, "pass_threshold", None)
+        from model_hub.services.eval_template_as_of import (
+            COMPOSITE,
+            resolve_version_snapshot_field,
+        )
+
+        version_threshold = resolve_version_snapshot_field(
+            resolved_version, "pass_threshold"
+        )
         if version_threshold is not None:
             return float(version_threshold)
+        from evaluations.engine.version_switch import build_from_version_enabled
+
+        if build_from_version_enabled():
+            if getattr(eval_template, "template_type", None) != COMPOSITE:
+                return 0.5
 
     template_threshold = getattr(eval_template, "pass_threshold", None)
     if template_threshold is not None:
@@ -200,6 +263,26 @@ def resolve_binding_model(
 
     template_config = getattr(eval_template, "config", None) or {}
     return template_config.get("model")
+
+
+def choice_score_override(runtime_config: dict | None) -> dict | None:
+    """The binding's per-evaluation choice score edit, or None.
+
+    Priority: runtime_config[run_config][choice_scores] > runtime_config[choice_scores]
+    (observe and simulate bindings store the edit at the top level). Only a
+    non-empty dict is an override.
+    """
+    if not isinstance(runtime_config, dict):
+        return None
+    run_config = runtime_config.get("run_config")
+    if isinstance(run_config, dict):
+        nested = run_config.get("choice_scores")
+        if isinstance(nested, dict) and nested:
+            return nested
+    top_level = runtime_config.get("choice_scores")
+    if isinstance(top_level, dict) and top_level:
+        return top_level
+    return None
 
 
 def refuse_decision_model(model):
@@ -815,10 +898,11 @@ def prepare_jev_config(
     effective["output_type"] = effective.get(
         "output_type", effective.get("output", "Pass/Fail")
     )
+    # A version saved before choice scores were recorded holds None: the
+    # template's scores apply.
+    version_scores = getattr(resolved_version, "choice_scores", None)
     effective["choice_scores"] = (
-        getattr(resolved_version, "choice_scores", None)
-        if resolved_version
-        else eval_template.choice_scores
+        version_scores if version_scores is not None else eval_template.choice_scores
     )
     effective["choices"] = (
         effective.get("choices")
@@ -911,6 +995,7 @@ def create_eval_instance(
     is_futureagi=False,
     use_working_copy=False,
     resolved_version=_UNSET_VERSION,
+    actor_user_id=None,
 ):
     """
     Create an evaluator instance ready to call .run().
@@ -922,7 +1007,15 @@ def create_eval_instance(
     4. Handles function eval params normalization
     5. Instantiates the evaluator class
 
-    Returns: (eval_instance, criteria) where criteria may be set by config.
+    ``resolved_version`` passed with the template row itself (not a version
+    copy) is a version the caller already chose (a binding's live pin). It
+    skips the lookup by ``version_number`` and runs whatever the rollout
+    switch says: the template is built as that version saw it and the
+    version's prompt overrides apply. Its model runs ahead of the caller's
+    model; a run-config model the evaluator accepts still overrides it.
+
+    Returns: (eval_instance, criteria) where criteria may be set by a pinned
+    version or by config.
     """
     from evaluations.engine.version_switch import build_from_version_enabled
     from model_hub.services.eval_template_as_of import (
@@ -948,32 +1041,47 @@ def create_eval_instance(
     elif eval_template.organization:
         org = eval_template.organization
 
-    if use_working_copy or not build_from_version_enabled():
-        resolved_version = None
-    elif resolved_version is _UNSET_VERSION:
-        if is_template_version_copy(eval_template):
-            resolved_version = None
-        else:
-            resolved_version = resolve_version(eval_template, version_number, org)
-
-    if build_from_version_enabled() and not use_working_copy:
-        effective_template = (
-            eval_template
-            if is_template_version_copy(eval_template)
-            else template_as_of_version(eval_template, resolved_version)
-        )
+    # A binding's live pin comes with the row itself; the rollout switch's
+    # callers pass a resolved version only with a version copy.
+    pinned_run = (
+        resolved_version is not _UNSET_VERSION
+        and resolved_version is not None
+        and not use_working_copy
+        and not is_template_version_copy(eval_template)
+    )
+    if pinned_run:
+        effective_template = with_version_config(eval_template, resolved_version)
     else:
-        effective_template = eval_template
+        if use_working_copy or not build_from_version_enabled():
+            resolved_version = None
+        elif resolved_version is _UNSET_VERSION:
+            if is_template_version_copy(eval_template):
+                resolved_version = None
+            else:
+                resolved_version = resolve_version(eval_template, version_number, org)
+
+        if build_from_version_enabled() and not use_working_copy:
+            effective_template = (
+                eval_template
+                if is_template_version_copy(eval_template)
+                else template_as_of_version(eval_template, resolved_version)
+            )
+        else:
+            effective_template = eval_template
 
     from tfc.ee_gates import is_jev_model
 
     template_model = (effective_template.config or {}).get("model")
+    version_model = getattr(resolved_version, "model", None) if pinned_run else None
     binding = runtime_config or {}
     binding_model = (binding.get("run_config") or {}).get("model") or binding.get(
         "model"
     )
     supplied_model = None if model is _DEFAULT_MODEL else model
     effective_model = binding_model or supplied_model or template_model
+    if pinned_run:
+        # A pinned version's model runs ahead of the caller's.
+        effective_model = binding_model or version_model or effective_model
     # An unsupported jev-* ID fails closed before any chat, Turing or BYOK logic:
     # the direct engine path (SDK and other callers) never reaches the view-level
     # validate_jev_binding guard, so the rejection has to live here.
@@ -1034,10 +1142,16 @@ def create_eval_instance(
         ), None
 
     jev_selection = any(
-        has_decision_prefix(value) for value in (template_model, effective_model)
+        has_decision_prefix(value)
+        for value in (template_model, version_model, effective_model)
     )
     if jev_selection:
         model = effective_model
+    elif pinned_run and version_model:
+        # Chosen before the config is built, so its credentials match. A
+        # system-owned FutureAGI eval reads only this model, not the template's.
+        # A run-config model the evaluator accepts still overrides it below.
+        model = version_model
     elif binding_model and not has_decision_prefix(supplied_model):
         model = binding_model
     elif model is _DEFAULT_MODEL:
@@ -1055,6 +1169,11 @@ def create_eval_instance(
         is_futureagi=is_futureagi,
     )
 
+    if pinned_run:
+        # A pinned version's prompt overrides; its model was chosen above.
+        config, criteria = apply_version_overrides(
+            config, resolved_version, criteria, override_model=False
+        )
     if jev_selection:
         config["model"] = effective_model
 
@@ -1143,6 +1262,8 @@ def create_eval_instance(
         # A user id in a stored or request-supplied configuration never names
         # the member an evaluator acts as.
         config.pop("user_id", None)
+        if eval_type_id == "AgentEvaluator" and actor_user_id is not None:
+            config["user_id"] = str(actor_user_id)
 
     # Pass template_format only to evaluators that support it (via **kwargs)
     if config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):

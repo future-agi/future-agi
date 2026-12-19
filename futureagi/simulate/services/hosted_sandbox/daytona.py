@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import hashlib
 import ipaddress
+import logging
 import re
 import shlex
 from collections.abc import Callable, Collection
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from django.conf import settings
+from django.core.cache import cache
 
 from .base import (
     SandboxCapacityError,
@@ -26,6 +30,28 @@ from .base import (
 
 _DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _ALLOWED_DOMAIN_PATTERN = re.compile(rf"^(?:\*\.)?(?:{_DNS_LABEL}\.)+{_DNS_LABEL}$")
+logger = logging.getLogger(__name__)
+_DOCKERFILE_SNAPSHOT_PREFIX = "alk-df-"
+_DOCKERFILE_SNAPSHOT_CACHE_TTL_SECONDS = 300
+_READY_SNAPSHOT_STATES = frozenset({"active", "ready", ""})
+
+
+def _dockerfile_snapshot_name(
+    dockerfile_path: str, *, cpu: int, memory_gb: int, disk_gb: int
+) -> str | None:
+    """Return a deterministic snapshot name from Dockerfile bytes and resource profile."""
+    try:
+        content = Path(dockerfile_path).read_bytes()
+    except OSError:
+        return None
+    digest = hashlib.sha256()
+    digest.update(content)
+    digest.update(f"\0{cpu}:{memory_gb}:{disk_gb}".encode())
+    return f"{_DOCKERFILE_SNAPSHOT_PREFIX}{digest.hexdigest()[:16]}"
+
+
+def _snapshot_cache_key(snapshot_name: str) -> str:
+    return f"daytona:dockerfile_snapshot:{snapshot_name}"
 
 
 def _validate_daytona_allowed_domains(domains: tuple[str, ...]) -> tuple[str, ...]:
@@ -200,6 +226,7 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
     supports_public_ingress = True
     # The lifetime is fixed at create; renew_ttl is the base no-op.
     supports_lease_renewal = False
+    supports_memory_pause = False
 
     def __init__(self) -> None:
         try:
@@ -232,6 +259,112 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
             )
         )
 
+    def _resolve_dockerfile_snapshot(
+        self,
+        *,
+        cpu: int,
+        memory_gb: int,
+        disk_gb: int,
+        resources: Any,
+        image_cls: Any,
+    ) -> str | None:
+        import daytona
+
+        snapshot_service = getattr(self._client, "snapshot", None)
+        create_snapshot_params = getattr(daytona, "CreateSnapshotParams", None)
+        if (
+            snapshot_service is None
+            or create_snapshot_params is None
+            or not callable(getattr(snapshot_service, "get", None))
+            or not callable(getattr(snapshot_service, "create", None))
+        ):
+            return None
+
+        snapshot_name = _dockerfile_snapshot_name(
+            self.dockerfile, cpu=cpu, memory_gb=memory_gb, disk_gb=disk_gb
+        )
+        if snapshot_name is None:
+            return None
+
+        cache_key = _snapshot_cache_key(snapshot_name)
+        try:
+            if cache.get(cache_key):
+                return snapshot_name
+        except Exception:
+            logger.debug("daytona snapshot cache get failed", exc_info=True)
+
+        try:
+            existing = _call(snapshot_service.get, snapshot_name)
+            state = str(getattr(existing, "state", "") or "").lower()
+            if state in _READY_SNAPSHOT_STATES:
+                self._mark_snapshot_cached(cache_key)
+                return snapshot_name
+            logger.info(
+                "daytona snapshot %s is in non-ready state %r; falling back to direct image build",
+                snapshot_name,
+                state,
+            )
+            return None
+        except SandboxNotFoundError:
+            pass
+        except Exception:
+            logger.warning(
+                "daytona snapshot lookup failed for %s; falling back to direct image build",
+                snapshot_name,
+                exc_info=True,
+            )
+            return None
+
+        try:
+            params = create_snapshot_params(
+                name=snapshot_name,
+                image=image_cls.from_dockerfile(self.dockerfile),
+                resources=resources,
+            )
+            created = _call(snapshot_service.create, params)
+            created_state = str(getattr(created, "state", "") or "").lower()
+            if created_state not in _READY_SNAPSHOT_STATES:
+                return None
+        except SandboxConflictError:
+            # Another worker created the same snapshot name concurrently; re-query
+            # to confirm it is actually ready before reusing or caching it.
+            try:
+                conflicting = _call(snapshot_service.get, snapshot_name)
+                conflict_state = str(getattr(conflicting, "state", "") or "").lower()
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "daytona snapshot conflict re-query failed for %s; falling back to direct image build",
+                    snapshot_name,
+                    exc_info=True,
+                )
+                return None
+            if conflict_state not in _READY_SNAPSHOT_STATES:
+                return None
+        except Exception:
+            logger.warning(
+                "daytona snapshot create failed for %s; falling back to direct image build",
+                snapshot_name,
+                exc_info=True,
+            )
+            return None
+
+        self._mark_snapshot_cached(cache_key)
+        return snapshot_name
+
+    @staticmethod
+    def _mark_snapshot_cached(cache_key: str) -> None:
+        try:
+            cache.set(cache_key, True, timeout=_DOCKERFILE_SNAPSHOT_CACHE_TTL_SECONDS)
+        except Exception:
+            logger.debug("daytona snapshot cache set failed", exc_info=True)
+
+    @staticmethod
+    def _evict_snapshot_cached(snapshot_name: str) -> None:
+        try:
+            cache.delete(_snapshot_cache_key(snapshot_name))
+        except Exception:
+            logger.debug("daytona snapshot cache delete failed", exc_info=True)
+
     def create(self, spec: SandboxLaunchSpec, *, timeout: int) -> DaytonaSandbox:
         from daytona import (
             CreateSandboxFromImageParams,
@@ -249,33 +382,66 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
         domain_allow_list = (
             None if spec.unrestricted_egress else ",".join(allowed_domains) or None
         )
-        common = {
-            "language": "python",
-            "os_user": spec.os_user,
-            "labels": spec.labels,
-            "network_block_all": (
-                False if spec.unrestricted_egress else not domain_allow_list
-            ),
-            "domain_allow_list": domain_allow_list,
-            "ephemeral": True,
-            "ttl_minutes": ttl_minutes,
-            "auto_delete_interval": ttl_minutes,
-        }
+        network_block_all = False if spec.unrestricted_egress else not domain_allow_list
+        create_params: CreateSandboxFromImageParams | CreateSandboxFromSnapshotParams
         if self.dockerfile:
-            params = CreateSandboxFromImageParams(
+            memory_gb = max(4, (spec.memory_mb + 1023) // 1024)
+            resources = Resources(
+                cpu=spec.cpu_units,
+                memory=memory_gb,
+                disk=spec.disk_gb,
+            )
+            cached_snapshot = self._resolve_dockerfile_snapshot(
+                cpu=spec.cpu_units,
+                memory_gb=memory_gb,
+                disk_gb=spec.disk_gb,
+                resources=resources,
+                image_cls=Image,
+            )
+            if cached_snapshot is not None:
+                snapshot_params = CreateSandboxFromSnapshotParams(
+                    snapshot=cached_snapshot,
+                    language="python",
+                    os_user=spec.os_user,
+                    labels=spec.labels,
+                    network_block_all=network_block_all,
+                    domain_allow_list=domain_allow_list,
+                    ephemeral=True,
+                    ttl_minutes=ttl_minutes,
+                    auto_delete_interval=ttl_minutes,
+                )
+                try:
+                    sandbox = _call(
+                        self._client.create, snapshot_params, timeout=timeout
+                    )
+                    return DaytonaSandbox(sandbox)
+                except SandboxNotFoundError:
+                    self._evict_snapshot_cached(cached_snapshot)
+            create_params = CreateSandboxFromImageParams(
                 image=Image.from_dockerfile(self.dockerfile),
-                resources=Resources(
-                    cpu=spec.cpu_units,
-                    memory=max(4, (spec.memory_mb + 1023) // 1024),
-                    disk=spec.disk_gb,
-                ),
-                **common,
+                resources=resources,
+                language="python",
+                os_user=spec.os_user,
+                labels=spec.labels,
+                network_block_all=network_block_all,
+                domain_allow_list=domain_allow_list,
+                ephemeral=True,
+                ttl_minutes=ttl_minutes,
+                auto_delete_interval=ttl_minutes,
             )
         else:
-            params = CreateSandboxFromSnapshotParams(
-                snapshot=spec.runtime_name or self.snapshot, **common
+            create_params = CreateSandboxFromSnapshotParams(
+                snapshot=spec.runtime_name or self.snapshot,
+                language="python",
+                os_user=spec.os_user,
+                labels=spec.labels,
+                network_block_all=network_block_all,
+                domain_allow_list=domain_allow_list,
+                ephemeral=True,
+                ttl_minutes=ttl_minutes,
+                auto_delete_interval=ttl_minutes,
             )
-        sandbox = _call(self._client.create, params, timeout=timeout)
+        sandbox = _call(self._client.create, create_params, timeout=timeout)
         return DaytonaSandbox(sandbox)
 
     def get(
@@ -309,3 +475,32 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
             port, expires_in_seconds=expires_in_seconds
         )
         return SandboxPreview(url=str(getattr(preview, "url", "") or ""))
+
+    def pause(
+        self,
+        sandbox: DaytonaSandbox,
+        *,
+        keep_memory: bool = False,
+        retention_seconds: int | None = None,
+    ) -> bool:
+        if keep_memory:
+            raise SandboxProviderConfigurationError(
+                "Daytona does not support memory-preserving pause"
+            )
+        if retention_seconds is not None:
+            raise SandboxProviderConfigurationError(
+                "Daytona does not support paused retention configuration"
+            )
+        _call(sandbox._sandbox.pause)
+        return True
+
+    def resume(
+        self,
+        sandbox_id: str,
+        *,
+        timeout: int = 60,
+        request_timeout: int | None = None,
+    ) -> DaytonaSandbox:
+        sandbox = self.get(sandbox_id, request_timeout=request_timeout)
+        _call(sandbox._sandbox.start, timeout=timeout)
+        return sandbox

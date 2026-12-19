@@ -63,7 +63,6 @@ import {
   MARKETPLACE_LINK_NOTICE,
   OAUTH_DENIAL,
   RETRYABLE_DENIALS,
-  WORK_ACCOUNT_SOCIAL_NOTICE,
   decodeReason,
   getOAuthDenial,
   lastSocialProvider,
@@ -91,14 +90,12 @@ export default function JwtLoginView() {
   // deployment-info read falls back to the full login (social/SSO shown).
   const {
     isOSS,
-    isCloud,
     accountExists,
     publicSignupOpen,
     oauthProviders = { google: true, github: true },
     isSuccess: modeConfirmed,
   } = useDeploymentMode();
   const showSocial = !(modeConfirmed && isOSS);
-  const requireWorkEmail = modeConfirmed && isCloud;
   const selfHostedSignupClosed =
     modeConfirmed && isOSS && accountExists && !publicSignupOpen;
   const returnTo = resolvePostLoginTarget(searchParams.get("returnTo"), {
@@ -628,10 +625,11 @@ export default function JwtLoginView() {
     (showGithub ? 1 : 0) +
     (showSso ? 1 : 0) +
     (showPasskey ? 1 : 0);
+  const activeProviderCount = providerCount;
   const providerGrid =
-    providerCount === 3
+    activeProviderCount === 3
       ? "sg-grid3"
-      : providerCount > 1
+      : activeProviderCount > 1
         ? "sg-grid2"
         : undefined;
 
@@ -682,9 +680,6 @@ export default function JwtLoginView() {
           />
         )}
       </div>
-      {showSocialSignIn && requireWorkEmail && (
-        <p className="sg-foot">{WORK_ACCOUNT_SOCIAL_NOTICE}</p>
-      )}
       <Or />
     </>
   );

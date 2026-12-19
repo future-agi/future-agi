@@ -470,13 +470,16 @@ def test_run_reading_falls_back_to_sync_exec_for_minimal_process_stubs(
 
 @pytest.mark.django_db
 def test_e2b_async_reading_preserves_handler_isolation_and_unbuffered_python(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, settings
 ):
+    # The reading's model calls go through the platform's endpoint on a run token.
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     monkeypatch.setattr(
         agent_reading_sandbox,
         "_platform_simulator_material",
         lambda **_kw: {
             "ALK_HARNESS": "vertex-gemini",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
             "AGENTCC_API_KEY": "harness-virtual-key",
         },
     )
@@ -500,6 +503,7 @@ def test_e2b_async_reading_preserves_handler_isolation_and_unbuffered_python(
         args=READ_ARGS,
         labels={},
         collect=lambda completed: completed,
+        organization_id="org-e2b",
     )
 
     assert run.exit_code == 0

@@ -116,6 +116,17 @@
   },
   {
     "files": {
+      "tracer/tests/test_trajectory_retention_contract.py": 2
+    },
+    "reason": "^Skipped: the Cloud retention scheduler ships in the private ee/cloud tree$",
+    "why": "Not applicable by design on an oss run: the private package is not checked out. 2 tests; internal runs execute them.",
+    "issue": "TH-10706",
+    "owner": "tracer",
+    "expires": "2027-01-06",
+    "runs": "oss"
+  },
+  {
+    "files": {
       "tfc/tests/test_temporal_billing_imports.py": 1
     },
     "reason": "^Skipped: could not import 'ee\\.cloud\\.billing\\.dunning': No module named 'ee\\.cloud\\.billing\\.dunning'$",
@@ -220,64 +231,10 @@
   },
   {
     "files": {
-      "ee/usage/tests/test_ledger_wallet.py": 10
+      "ee/usage/tests/test_billing_and_managed_tool_fixes.py": 2
     },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.models\\.auto_reload_consent':\\ No\\ module\\ named\\ 'agentcc\\.models\\.auto_reload_consent'$",
-    "why": "Deferred managed-credits slice: agentcc.models.auto_reload_consent has not landed yet on release/2026-12-11. 10 tests measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "ee/usage/tests/test_billing_and_managed_tool_fixes.py": 3
-    },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.models\\.managed_tool_price_rate':\\ No\\ module\\ named\\ 'agentcc\\.models\\.managed_tool_price_rate'$",
-    "why": "Deferred managed-credits slice: agentcc.models.managed_tool_price_rate has not landed yet on release/2026-12-11. 3 tests measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "ee/usage/tests/test_billing_and_managed_tool_fixes.py": 1
-    },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.models\\.mcp_tool_call':\\ No\\ module\\ named\\ 'agentcc\\.models\\.mcp_tool_call'$",
-    "why": "Deferred managed-credits slice: agentcc.models.mcp_tool_call has not landed yet on release/2026-12-11. 1 test measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "ee/usage/tests/test_ledger_openapi_contract.py": 1,
-      "ee/usage/tests/test_managed_credit_freeze.py": 1
-    },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.serializers\\.managed_credits':\\ No\\ module\\ named\\ 'agentcc\\.serializers\\.managed_credits'$",
-    "why": "Deferred managed-credits slice: agentcc.serializers.managed_credits has not landed yet on release/2026-12-11. 2 tests measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "ee/usage/tests/test_auto_topup_consent_lock.py": 1,
-      "ee/usage/tests/test_ledger_concurrency.py": 1,
-      "ee/usage/tests/test_ledger_replayed_day.py": 1,
-      "ee/usage/tests/test_managed_credit_freeze.py": 8
-    },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.services\\.auto_reload_consent':\\ No\\ module\\ named\\ 'agentcc\\.services\\.auto_reload_consent'$",
-    "why": "Deferred managed-credits slice: agentcc.services.auto_reload_consent has not landed yet on release/2026-12-11. 11 tests measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "ee/usage/tests/test_billing_and_managed_tool_fixes.py": 3
-    },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.services\\.managed_tool_pricing':\\ No\\ module\\ named\\ 'agentcc\\.services\\.managed_tool_pricing'$",
-    "why": "Deferred managed-credits slice: agentcc.services.managed_tool_pricing has not landed yet on release/2026-12-11. 3 tests measured in Backend CI job 150775349404.",
+    "reason": "^Skipped:\\ this\\ build\\ serves\\ price\\ cards\\ from\\ code;\\ no\\ URL\\ or\\ file\\ loader$",
+    "why": "By design on this build: agentcc.services.managed_tool_pricing serves the verified managed-tool price cards from code (OME-1596) and has no URL or file loader, so the loader's SSRF and feed-size tests have nothing to exercise; they run again if a loader lands. 2 tests measured in Backend CI job 152810362579.",
     "issue": "TH-13800",
     "owner": "ee usage",
     "expires": "2027-01-06"
@@ -304,23 +261,10 @@
   },
   {
     "files": {
-      "ee/usage/tests/test_cloud_managed_routing.py": 55,
-      "ee/usage/tests/test_managed_routing_default_on.py": 1,
-      "ee/usage/tests/test_managed_routing_hosted_marker.py": 1,
       "ee/usage/tests/test_managed_transport_lifecycle.py": 216
     },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'model_hub\\.services\\.credit_ledger_port':\\ No\\ module\\ named\\ 'model_hub\\.services\\.credit_ledger_port'$",
-    "why": "Deferred managed-routing slice: model_hub.services.credit_ledger_port has not landed yet on release/2026-12-11. 273 tests measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "ee/usage/tests/test_managed_routing_org_claim.py": 45
-    },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'model_hub\\.services\\.model_route':\\ No\\ module\\ named\\ 'model_hub\\.services\\.model_route'$",
-    "why": "Deferred managed-routing slice: model_hub.services.model_route has not landed yet on release/2026-12-11. 45 tests measured in Backend CI job 150775349404.",
+    "reason": "^Skipped:\\ could\\ not\\ import\\ 'model_hub\\.tests\\.test_model_route_support':\\ No\\ module\\ named\\ 'model_hub\\.tests\\.test_model_route_support'$",
+    "why": "Deferred managed-routing test support: model_route and credit_ledger_port landed on dev with #12171, but model_hub.tests.test_model_route_support, the fake gateway these tests drive, has not. 216 tests measured in Backend CI job 154136566579.",
     "issue": "TH-13800",
     "owner": "ee usage",
     "expires": "2027-01-06"

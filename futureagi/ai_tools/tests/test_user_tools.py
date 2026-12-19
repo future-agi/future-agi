@@ -3870,9 +3870,11 @@ STORED_ROLE = {
     "Owner": "workspace_admin",
     "Admin": "workspace_admin",
     "Member": "workspace_member",
+    "Operator": "workspace_operator",
     "Viewer": "workspace_viewer",
     "Workspace Admin": "workspace_admin",
     "Workspace Member": "workspace_member",
+    "Workspace Operator": "workspace_operator",
     "Workspace Viewer": "workspace_viewer",
 }
 

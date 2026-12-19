@@ -12,7 +12,7 @@ from pydantic import ValidationError as PydanticValidationError
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.negotiation import BaseContentNegotiation
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -131,6 +131,7 @@ from tfc.utils.api_serializers import (
     EmptyRequestSerializer,
 )
 from tfc.utils.async_views import AsyncAPIView
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
 
@@ -645,7 +646,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             protected_scenario_keys=data["protected_scenario_keys"],
             surfaces=data["surfaces"],
             locked_paths=data["locked_paths"],
-            budget_usd=data["budget_credits"] / 100,
+            budget_usd=float(data["budget_credits"]),
             max_minutes=data.get("max_minutes"),
             user=request.user,
             allowed_models=data.get("allowed_models"),

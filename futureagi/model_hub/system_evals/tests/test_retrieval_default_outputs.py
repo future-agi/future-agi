@@ -376,6 +376,7 @@ def local_sandbox(monkeypatch, settings):
     # The real RestrictedPython subprocess, not a mocked executor.
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
+    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
     settings.CLOUD_DEPLOYMENT = ""
 
 

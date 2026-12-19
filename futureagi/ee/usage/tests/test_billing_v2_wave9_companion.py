@@ -311,6 +311,11 @@ class TestOME1591TemporalAndCeleryBillingSchedules:
 
         monkeypatch.setattr(cmd_mod, "get_client", AsyncMock(return_value=object()))
         monkeypatch.setattr(cmd_mod, "a_register_schedules", _capture_register)
+        monkeypatch.setattr(
+            cmd_mod,
+            "a_reconcile_stale_task_runner_schedules",
+            AsyncMock(return_value={"paused": [], "unpaused": []}),
+        )
 
         cmd = cmd_mod.Command()
         import asyncio
@@ -574,7 +579,7 @@ class TestOME1595MeteringV2AdmissionAndZeroAllowance:
         with (
             patch.object(metering.BillingConfig, "get", return_value=cfg),
             patch.object(metering, "get_redis", return_value=fake_redis),
-            patch.object(metering, "_get_cached_plan", return_value="free"),
+            patch.object(metering, "get_cached_plan", return_value="free"),
             patch.object(metering, "_get_cached_billing_status", return_value="active"),
             patch(
                 "ee.usage.services.balance_cache.admission_refusal", return_value=None
@@ -614,7 +619,7 @@ class TestOME1595MeteringV2AdmissionAndZeroAllowance:
         with (
             patch.object(metering.BillingConfig, "get", return_value=cfg),
             patch.object(metering, "get_redis", return_value=fake_redis),
-            patch.object(metering, "_get_cached_plan", return_value="free"),
+            patch.object(metering, "get_cached_plan", return_value="free"),
             patch.object(metering, "_get_cached_billing_status", return_value="active"),
             patch.object(metering, "_eval_check_quota", side_effect=_fake_eval),
             patch(
@@ -642,7 +647,7 @@ class TestOME1595MeteringV2AdmissionAndZeroAllowance:
 
         with (
             patch.object(metering.BillingConfig, "get", return_value=cfg),
-            patch.object(metering, "_get_cached_plan", return_value="free"),
+            patch.object(metering, "get_cached_plan", return_value="free"),
             patch.object(
                 metering,
                 "publish_quota",

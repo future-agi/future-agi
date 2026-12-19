@@ -2,7 +2,14 @@
   "schema_version": 1,
   "generators": [
     {
-      "variables": ["SECRET_KEY", "PG_PASSWORD", "MINIO_ROOT_PASSWORD", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN", "CH_PASSWORD"],
+      "variables": [
+        "SECRET_KEY",
+        "PG_PASSWORD",
+        "MINIO_ROOT_PASSWORD",
+        "AGENTCC_INTERNAL_API_KEY",
+        "AGENTCC_ADMIN_TOKEN",
+        "CH_PASSWORD"
+      ],
       "path": "bin/lib/secrets.sh",
       "language": "shell",
       "symbol": "gen_secret",
@@ -11,7 +18,9 @@
       "reason": "The installer generates these only for a fresh installation; retained credentials must not be rotated on update."
     },
     {
-      "variables": ["INTEGRATION_ENCRYPTION_KEY"],
+      "variables": [
+        "INTEGRATION_ENCRYPTION_KEY"
+      ],
       "path": "bin/lib/secrets.sh",
       "language": "shell",
       "symbol": "gen_fernet_key",
@@ -20,13 +29,29 @@
       "reason": "The installer fills an absent Fernet key without replacing an existing key."
     },
     {
-      "variables": ["AGENTCC_WEBHOOK_SECRET", "REDIS_PASSWORD", "CODE_EXECUTOR_API_TOKEN"],
+      "variables": [
+        "AGENTCC_WEBHOOK_SECRET",
+        "REDIS_PASSWORD",
+        "CODE_EXECUTOR_API_TOKEN",
+        "FI_COLLECTOR_ADMIN_TOKEN"
+      ],
       "path": "bin/lib/secrets.sh",
       "language": "shell",
       "symbol": "gen_secret",
       "entrypoint": "write_secrets",
       "availability": "every_install",
-      "reason": "The installer fills absent webhook, code-executor and Standalone Redis credentials; existing values are retained."
+      "reason": "The installer fills absent webhook, code-executor, collector-admin and Standalone Redis credentials; existing values are retained."
+    },
+    {
+      "variables": [
+        "FI_API_SECRET_PEPPER"
+      ],
+      "path": "bin/lib/secrets.sh",
+      "language": "shell",
+      "symbol": "rotate_published_api_secret_pepper",
+      "entrypoint": "write_secrets",
+      "availability": "every_install",
+      "reason": "The installer generates FI_API_SECRET_PEPPER on fresh installs, and on upgrades (together with bin/update apply via deploy/update/pepper.py) replaces an unset, empty, published-default, or CHANGEME- pepper while moving the previous value into FI_API_SECRET_PEPPERS_RETIRED; custom operator peppers are preserved."
     }
   ]
 }

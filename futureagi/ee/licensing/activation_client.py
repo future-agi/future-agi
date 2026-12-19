@@ -111,21 +111,6 @@ def get_activation_url() -> str:
     )
 
 
-def cached_service_token() -> ServiceToken | None:
-    """The live cached token, or None without one or a configured license key.
-
-    Never activates or sends: the token is refreshed by get_service_token's
-    callers, as before.
-    """
-    token = _cached_token
-    if token is None or token.is_expired:
-        return None
-    license_key = _get_configured_license_key()
-    if not license_key or not license_key.strip():
-        return None
-    return token
-
-
 def licensed_organization_id() -> str | None:
     """The licensed FA organization from the live cached token, or None.
 
@@ -180,6 +165,20 @@ def get_service_token() -> ServiceToken | None:
 
         _cached_token = _activate()
         return _cached_token
+
+
+def cached_service_token() -> ServiceToken | None:
+    """The live cached token, or None without one or a configured license key.
+
+    Never activates or sends: the token is refreshed by get_service_token's
+    callers, as before. A token cached under a different activation config
+    (license key or URL) does not count.
+    """
+    license_key = _get_configured_license_key()
+    if not license_key or not license_key.strip():
+        return None
+    with _lock:
+        return _unexpired_cached_token(_activation_config())
 
 
 def _unexpired_cached_token(config: tuple[str, str]) -> ServiceToken | None:
@@ -386,31 +385,58 @@ def _raise_for_managed_status(
         )
 
 
-def _raise_for_unmapped_status(response: httpx.Response) -> None:
+def join_gateway_path(base_url: str, path: str) -> str:
+    """Join a gateway base URL and API path without duplicating a ``/v1`` prefix."""
+    base = (base_url or "").strip().rstrip("/")
+    normalized_path = path if path.startswith("/") else f"/{path}"
+    if base.endswith("/v1") and normalized_path.startswith("/v1/"):
+        base = base[:-3]
+    return base + normalized_path
+
+
+def _raise_for_unmapped_status(
+    response: httpx.Response, *, request_url: str | None = None
+) -> None:
     """Raise for any other error status without the gateway URL in the message.
 
     httpx names the request URL in its own message, and callers pass that text
     on to users. The error keeps its type, request and response so retries and
-    diagnostics still read the status; the URL is logged here instead.
+    diagnostics still read the status; internal gateway URL details are omitted
+    from both logs and exception messages.
     """
     import httpx
 
+    status_code = response.status_code
+    if 200 <= status_code < 300:
+        return
     try:
-        response.raise_for_status()
-    except httpx.HTTPStatusError as exc:
-        status_code = exc.response.status_code
-        logger.warning(
-            "managed_gateway_http_error",
-            status_code=status_code,
-            host=exc.request.url.host,
-            port=exc.request.url.port,
-            path=exc.request.url.path,
-        )
-        raise httpx.HTTPStatusError(
-            f"Managed AI gateway returned HTTP {status_code}",
-            request=exc.request,
-            response=exc.response,
-        ) from None
+        request = response.request
+    except RuntimeError:
+        request = httpx.Request("POST", request_url or "https://gateway.invalid/")
+    category = (
+        "not_found"
+        if status_code == 404
+        else "client_error"
+        if 400 <= status_code < 500
+        else "server_error"
+        if 500 <= status_code < 600
+        else "unexpected_status"
+    )
+    logger.warning(
+        "managed_gateway_http_error",
+        status_code=status_code,
+        category=category,
+    )
+    detail = (
+        f"Managed AI gateway returned HTTP {status_code} (route or model not found)"
+        if status_code == 404
+        else f"Managed AI gateway returned HTTP {status_code}"
+    )
+    raise httpx.HTTPStatusError(
+        detail,
+        request=request,
+        response=response,
+    ) from None
 
 
 def dispatch_managed_request(
@@ -475,6 +501,7 @@ def dispatch_managed_request(
         on_unauthorized,
         retry_after=response.headers.get("Retry-After"),
     )
+    _raise_for_unmapped_status(response, request_url=url)
     data = response.json()
     if isinstance(data, dict):
         resp_headers = getattr(response, "headers", None)
@@ -526,7 +553,15 @@ async def dispatch_managed_stream(
                     on_unauthorized,
                     retry_after=response.headers.get("Retry-After"),
                 )
-                _raise_for_unmapped_status(response)
+                if response.status_code >= 400:
+                    # Keep the provider's error body readable after the
+                    # stream closes, so a refusal can show its reason. A
+                    # failed read still raises the status error below.
+                    try:
+                        await response.aread()
+                    except httpx.HTTPError:
+                        pass
+                _raise_for_unmapped_status(response, request_url=url)
                 yielded_chunk = False
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
@@ -600,7 +635,7 @@ def call_managed_service(
     # removed meanwhile stops the prompt, not just the next call.
     require_configured_license_key()
     return dispatch_managed_request(
-        url=token.gateway_url.rstrip("/") + path,
+        url=join_gateway_path(token.gateway_url, path),
         api_key=token.access_token,
         json_body=json_body,
         timeout=timeout,
@@ -626,7 +661,7 @@ async def stream_managed_service(
     require_configured_license_key()  # As in call_managed_service.
     async with aclosing(
         dispatch_managed_stream(
-            url=token.gateway_url.rstrip("/") + path,
+            url=join_gateway_path(token.gateway_url, path),
             api_key=token.access_token,
             json_body=json_body,
             timeout=timeout,

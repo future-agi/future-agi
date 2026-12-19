@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import uuid
 
 import structlog
@@ -14,6 +15,18 @@ from mcp_server.models.usage import MCPUsageRecord
 from tfc.ee_gating import FeatureUnavailable, check_ee_feature
 
 logger = structlog.get_logger(__name__)
+
+
+def owned_connections(user, organization):
+    """Owner + tenant boundary, including legacy NULL-workspace rows.
+
+    Workspace compatibility/default-manager rules are not an ownership check.
+    Callers may further narrow this queryset, but may never omit either owner.
+    """
+    queryset = MCPConnection.no_workspace_objects.all()
+    if not user or not user.is_authenticated or not organization:
+        return queryset.none()
+    return queryset.filter(user=user, organization=organization, deleted=False)
 
 
 class MCPConnectionOrganizationConflictError(ValueError):
@@ -326,11 +339,18 @@ def _param_name(key: object) -> str:
 
 def _secret_param(key: object) -> bool:
     from tfc.logging.sentry import SENSITIVE_KEY_SUBSTRINGS
+    from tfc.telemetry.middleware import PRIVATE_SEARCH_PARAMS
 
     name = _param_name(key)
     return any(
         part in name
-        for part in (*SENSITIVE_KEY_SUBSTRINGS, "credential", "headers", "config_json")
+        for part in (
+            *SENSITIVE_KEY_SUBSTRINGS,
+            *PRIVATE_SEARCH_PARAMS,
+            "credential",
+            "headers",
+            "config_json",
+        )
     )
 
 
@@ -460,6 +480,9 @@ def _without_secrets(text: str) -> str:
     return _redact(text)
 
 
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+
 def _file_summary(item: object) -> object:
     """A file argument reduced to its path, size and sha256.
 
@@ -481,6 +504,20 @@ def _file_summary(item: object) -> object:
         data = content.encode("utf-8", "surrogatepass")
         summary["size_bytes"] = len(data)
         summary["sha256"] = hashlib.sha256(data).hexdigest()
+    elif content is None:
+        # A file sent by reference carries its hash and may carry its size;
+        # keep only well-formed values, never a caller-forged string. Keeping
+        # the size also leaves an already-scrubbed record unchanged.
+        size_bytes = item.get("size_bytes")
+        if (
+            isinstance(size_bytes, int)
+            and not isinstance(size_bytes, bool)
+            and size_bytes >= 0
+        ):
+            summary["size_bytes"] = size_bytes
+        digest = item.get("sha256")
+        if isinstance(digest, str) and _SHA256_HEX.fullmatch(digest.lower()):
+            summary["sha256"] = digest.lower()
     return summary
 
 
@@ -529,6 +566,53 @@ def _keep_file_digests_only(tool_name: str, params: object) -> object:
     return kept
 
 
+def scrub_publish_skill_usage_records(
+    *, using: str = "default", batch_size: int = 500
+) -> int:
+    """Idempotently scrub raw file contents/invalid-arg leaks from legacy publish_skill MCPUsageRecords."""
+    from django.db import transaction
+
+    scrubbed = 0
+    last_id: uuid.UUID | None = None
+    while True:
+        qs = MCPUsageRecord._base_manager.using(using).filter(
+            tool_name__in=FILE_TEXT_TOOLS,
+        )
+        if last_id is not None:
+            qs = qs.filter(id__gt=last_id)
+        batch = list(qs.order_by("id")[:batch_size])
+        if not batch:
+            break
+        last_id = batch[-1].id
+        to_update = []
+        for row in batch:
+            sanitized = _keep_file_digests_only(
+                row.tool_name, _sanitize_params(row.request_params)
+            )
+            err = row.error_message
+            if (
+                err
+                and row.tool_name in FILE_TEXT_TOOLS
+                and err.startswith(ARGUMENT_ERROR_PREFIX)
+            ):
+                err = "Tool call failed; invalid arguments omitted from audit log."
+            if sanitized != row.request_params or err != row.error_message:
+                row.request_params = sanitized
+                row.error_message = err
+                to_update.append(row)
+        if to_update:
+            with transaction.atomic(using=using):
+                MCPUsageRecord._base_manager.using(using).bulk_update(
+                    to_update,
+                    ["request_params", "error_message"],
+                    batch_size=batch_size,
+                )
+            scrubbed += len(to_update)
+        if len(batch) < batch_size:
+            break
+    return scrubbed
+
+
 def record_usage(session, tool_name, tool_group, params, status, error_msg, latency_ms):
     """Record a tool call in MCPUsageRecord."""
     sanitized = _sanitize_params(params)
@@ -547,7 +631,10 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
     ):
         # Argument validation quotes the offending value, here a file's text.
         error_msg = "Tool call failed; invalid arguments omitted from audit log."
-    record = MCPUsageRecord.objects.create(
+    # Calls to the platform's own MCP server are not metered. The BYO MCP
+    # meter covers only customer-owned servers proxied through the gateway,
+    # so this audit row is the only record a platform call leaves.
+    MCPUsageRecord.objects.create(
         session=session,
         organization=session.organization,
         workspace=session.workspace,
@@ -559,34 +646,6 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
         error_message=error_msg,
         latency_ms=latency_ms,
     )
-    org_id = getattr(session, "organization_id", None)
-    if org_id and status != "rate_limited":
-        try:
-            from uuid import NAMESPACE_URL, uuid5
-
-            from ee.usage.schemas.event_types import V2BillingEventType
-            from ee.usage.schemas.events import UsageEvent
-            from ee.usage.services.emitter import emit
-
-            emit(
-                UsageEvent(
-                    event_id=str(uuid5(NAMESPACE_URL, f"mcp:usage:{record.id}")),
-                    org_id=str(org_id),
-                    event_type=V2BillingEventType.MCP_BYO_CALLS.value,
-                    amount=1,
-                    properties={
-                        "source": "mcp_server",
-                        "tool_name": str(tool_name or ""),
-                        "tool_group": str(tool_group or ""),
-                        "workspace_id": str(getattr(session, "workspace_id", "") or ""),
-                        "status": str(status or ""),
-                    },
-                )
-            )
-        except ImportError:
-            pass
-        except Exception:  # noqa: BLE001 - metering emission must never break MCP tool calls
-            logger.debug("mcp_usage_event_emit_failed", exc_info=True)
 
 
 def update_session_counters(session, is_error: bool):

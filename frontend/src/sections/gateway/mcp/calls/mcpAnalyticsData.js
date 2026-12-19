@@ -1,8 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
+import { apiPath } from "src/api/contracts/api-surface";
 import { paths } from "src/routes/paths";
 import axios, { endpoints } from "src/utils/axios";
 
-export function buildMcpCallLogsHref({ connectorId, userId, apiKeyId, callId } = {}) {
+export function buildMcpCallLogsHref({
+  connectorId,
+  userId,
+  apiKeyId,
+  callId,
+  range,
+  scope,
+} = {}) {
   const params = new URLSearchParams();
   params.set("hub", "calls");
   params.set("sub", "log");
@@ -10,6 +18,8 @@ export function buildMcpCallLogsHref({ connectorId, userId, apiKeyId, callId } =
   if (userId) params.set("user_id", String(userId));
   if (apiKeyId) params.set("api_key_id", String(apiKeyId));
   if (callId) params.set("call", String(callId));
+  if (range) params.set("range", String(range));
+  if (scope && scope !== "all") params.set("scope", String(scope));
   return `${paths.dashboard.gateway.connectors}?${params.toString()}`;
 }
 
@@ -131,10 +141,14 @@ export function resolveMcpAnalyticsUrl(gatewayId) {
   if (gatewayId) {
     return (
       endpoints?.gateway?.mcpAnalytics?.(gatewayId) ||
-      `/agentcc/gateways/${encodeURIComponent(gatewayId)}/mcp-analytics/`
+      apiPath("/agentcc/gateways/{gateway_id}/mcp-analytics/", {
+        gateway_id: gatewayId,
+      })
     );
   }
-  return endpoints?.gateway?.mcpAnalyticsOrg || "/agentcc/mcp/analytics/";
+  return (
+    endpoints?.gateway?.mcpAnalyticsOrg || apiPath("/agentcc/mcp/analytics/")
+  );
 }
 
 export function useMcpAnalytics(

@@ -24,6 +24,10 @@ import {
   REDACTED_LOCAL_SERVER,
   SHARE_TOKEN_RULE,
 } from "src/sections/omega/embed/telemetry/guard";
+import {
+  POSTHOG_AUTH_FAST_CHECK,
+  POSTHOG_AUTH_URL_RULES,
+} from "src/sections/omega/embed/telemetry/auth-url-rules";
 import { POSTHOG_AUTOCAPTURED_EVENTS } from "src/sections/omega/embed/telemetry/sdk-guards";
 import {
   analyticsUrl,
@@ -85,9 +89,9 @@ const literalText = (text) => [...text].map(literalCharacter).join("");
 // there ends at the backslash.
 const PATH_SEGMENT = `(?:(?!%(?:25)*(?:2F|3F|23|26))[^/?#\\s"'&\\\\])+`;
 
-// The user id segment is kept; every other parameter segment of these pages
-// holds the one-time code.
-const KEPT_PATH_PARAMS = new Set([":uuid"]);
+// Every parameter segment of these pages (encoded user id and one-time code)
+// is replaced so multi-segment verification and invitation paths are
+// normalized consistently with analytics-url.js.
 const ONE_TIME_CODE_PLACEHOLDER = "[one-time-code]";
 // A shared link's code reads [shared-link]; the other pages' codes read
 // [one-time-code].
@@ -95,12 +99,10 @@ const codePlaceholder = (pattern) =>
   pattern.startsWith("/shared/") ? "[shared-link]" : ONE_TIME_CODE_PLACEHOLDER;
 
 // One expression per page. Each separator and segment is captured, so the
-// replacement writes the link back with only its code segments replaced.
+// replacement writes the link back with every parameter segment replaced.
 const TOKEN_PAGE_LINKS = TOKEN_PAGE_PATTERNS.map((pattern) => {
   const segments = pattern.split("/").filter(Boolean);
-  const isCode = segments.map(
-    (segment) => segment.startsWith(":") && !KEPT_PATH_PARAMS.has(segment),
-  );
+  const isCode = segments.map((segment) => segment.startsWith(":"));
   const source = segments
     .map((segment) => {
       const value = segment.startsWith(":")
@@ -375,8 +377,8 @@ const CIRCULAR_PLACEHOLDER = "[circular]";
 // the address of a server on this computer (a local Studio or Console). The
 // Studio connect link's connect= and t= values are already one-time secret
 // parameters (analytics-url.js).
-const redactOmegaLinks = (text) =>
-  text
+const redactOmegaLinks = (text) => {
+  const base = text
     .replace(SHARE_TOKEN_RULE.regex, SHARE_TOKEN_RULE.replacement)
     .replace(LOCAL_SERVER_ORIGIN, (origin) =>
       typeof window !== "undefined" &&
@@ -384,6 +386,12 @@ const redactOmegaLinks = (text) =>
         ? origin
         : REDACTED_LOCAL_SERVER,
     );
+  if (!POSTHOG_AUTH_FAST_CHECK.test(base)) return base;
+  return POSTHOG_AUTH_URL_RULES.reduce(
+    (current, { regex, replacement }) => current.replace(regex, replacement),
+    base,
+  );
+};
 
 // A replaced code reads as a placeholder that matches again and is replaced
 // by itself, so text that was already replaced comes back unchanged.

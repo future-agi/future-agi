@@ -84,7 +84,7 @@ const BATCH_SUBMIT_OFF =
   "Batch submission is off on this deployment, or its gateway runs as a cluster without a shared Redis store (batch jobs need a single gateway replica, or a cluster whose replicas share a Redis store, in this version).";
 
 const SAMPLE_REQUEST = {
-  model: "gpt-4o-mini",
+  model: "gpt-5-mini",
   messages: [{ role: "user", content: "Say hello in one sentence." }],
 };
 
@@ -1186,7 +1186,7 @@ const BatchDetailDialog = ({
                                   p: 2,
                                   my: 1,
                                   fontFamily: GATEWAY_MONO,
-                                  fontSize: "0.7rem",
+                                  fontSize: 11,
                                   whiteSpace: "pre-wrap",
                                   maxHeight: 300,
                                   overflow: "auto",

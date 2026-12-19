@@ -37,12 +37,23 @@ from .checkout import (
     scrub_checkout_event,
     scrub_checkout_payload,
 )
+from .credential_scrub import (
+    _scrub_text_excluding as _mask_credentials_excluding,
+)
+from .credential_scrub import (
+    scrub_text as _mask_credentials,
+)
 from .share_paths import redact_share_payload
 from .ws_privacy import install_websocket_redaction, sanitize_websocket_text
 
 
 def _sanitize_text(value: str) -> str:
-    return redact_token_path(sanitize_websocket_text(value))
+    # Kept text still masks credential-shaped values while preserving ordinary
+    # English uses of "bearer" checked by ``_has_bearer_value``.
+    sanitized = redact_token_path(sanitize_websocket_text(value))
+    if _has_bearer_value(sanitized.lower()):
+        return cast(str, _mask_credentials(sanitized))
+    return cast(str, _mask_credentials_excluding(sanitized, ("bearer-token",)))
 
 
 if TYPE_CHECKING:
@@ -156,6 +167,8 @@ SENSITIVE_KEY_SUBSTRINGS = (
     "x-api-key",
     "access_key",
     "private_key",
+    "vapi_public_key",
+    "public_api_key",
     "csrf",
     # Form fields (SAMLResponse, RelayState) and the ACS view's locals for them.
     "samlresponse",
@@ -297,13 +310,15 @@ _HARNESS_ATTRIBUTIONS = frozenset(
 )
 _HARNESS_PUBLIC_CODES = frozenset(
     "agent_crashed_on_start chat_ingress_unsupported compose_unsupported "
-    "credentials_missing credentials_rejected dependency_exited "
-    "dependency_install_failed design_unfinished design_waiting "
-    "egress_blocked entrypoint_ambiguous env_var_missing internal_error "
-    "language_unsupported lockfile_out_of_sync python_extra_missing "
-    "python_version_unsupported question_unanswered secret_in_repo "
-    "source_folder_unusable source_schema_unsupported source_unreachable "
-    "tool_not_bound voice_transport_unsupported".split()
+    "credentials_missing credentials_rejected cua_endpoint_auth_failed "
+    "cua_endpoint_protocol_error cua_endpoint_timeout cua_endpoint_unreachable "
+    "dependency_exited dependency_install_failed design_unfinished "
+    "design_waiting egress_blocked entrypoint_ambiguous env_var_missing "
+    "internal_error language_unsupported lockfile_out_of_sync "
+    "python_extra_missing python_version_unsupported question_unanswered "
+    "secret_in_repo source_folder_unusable source_schema_unsupported "
+    "source_unreachable surface_mismatch tool_not_bound "
+    "voice_transport_unsupported".split()
 )
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _INCIDENT_REF = re.compile(r"HX-[0-9A-HJKMNP-TV-Z]{8}")

@@ -37,12 +37,18 @@ def _stub_config():
 
 @pytest.fixture
 def free_plan(monkeypatch):
-    """A free (hard-cap) org with no cached script SHA in this process."""
+    """A free (hard-cap) org with no cached script SHA in this process.
+
+    The Lua quota script is the hard-cap check of an install without the
+    Cloud V2 billing package; with that package Cloud's V2 admission answers
+    instead (tested in ee), so its hop is switched off here.
+    """
     monkeypatch.setattr(metering, "_lua_sha", None)
     with (
         patch.object(metering.BillingConfig, "get", return_value=_stub_config()),
         patch.object(metering, "_get_cached_billing_status", return_value="active"),
-        patch.object(metering, "_get_cached_plan", return_value="free"),
+        patch.object(metering, "get_cached_plan", return_value="free"),
+        patch.object(metering, "_check_cloud_v2_usage_admission", return_value=None),
     ):
         yield
 

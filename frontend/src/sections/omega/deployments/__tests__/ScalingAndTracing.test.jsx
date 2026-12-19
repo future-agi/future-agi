@@ -15,6 +15,7 @@ import {
   capacityRateSummary,
   formatSampleRate,
   scalingProblems,
+  normalizeScaling,
   tracingProblems,
 } from "../lib/scalingTracing";
 import { settingsProblems } from "../lib/settingsForm";
@@ -102,7 +103,7 @@ function SettingsStepHarness() {
 describe("Scaling & Concurrency + Observe Tracing model", () => {
   it("computes capacity & rate summary and validates bounds", () => {
     expect(capacityRateSummary(DEFAULT_SCALING)).toBe(
-      "Up to 50 concurrent calls · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle) · 1M edge reqs/mo free, then $0.40/1M",
+      "0–5 replicas · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle) · 1M edge reqs/mo free, then $0.40/1M",
     );
     expect(
       capacityRateSummary({
@@ -111,7 +112,7 @@ describe("Scaling & Concurrency + Observe Tracing model", () => {
         concurrencyPerReplica: 15,
         idleScaleToZeroSeconds: 300,
       }),
-    ).toContain("Up to 300 concurrent calls");
+    ).toContain("1–20 replicas");
     expect(formatSampleRate(1)).toBe("100%");
     expect(formatSampleRate(0.1)).toBe("10%");
     expect(formatSampleRate(0.01)).toBe("1%");
@@ -162,9 +163,9 @@ describe("Scaling & Concurrency + Observe Tracing model", () => {
     expect(req.json.scale).toEqual({ min: 1, max: 10 });
     expect(req.json.scaling).toBeUndefined();
     expect(req.json.tracing).toBeUndefined();
+    expect(req.json.observe).toEqual({ enabled: true, captureContent: true });
     expect(req.json.env).toEqual({
       FI_TRACING_ENABLED: "true",
-      FI_PROJECT_NAME: "Production Fleet",
       FI_SAMPLE_RATE: "0.01",
     });
   });
@@ -179,19 +180,15 @@ describe("Create Wizard Step 2 — Scaling & Observe Tracing", () => {
       "Scale-to-Zero · $0 idle",
     );
     expect(screen.getByTestId("scaling-capacity-strip")).toHaveTextContent(
-      "Up to 50 concurrent calls · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle)",
+      "0–5 replicas · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle)",
     );
 
     // Concurrency and idle shutdown are read-only server defaults in the create wizard
     // (omega-deploy/1 submits scale: { min, max } only, so no dropped custom inputs).
     expect(screen.queryByTestId("scaling-concurrency")).toBeNull();
-    expect(screen.getByTestId("scaling-concurrency-default")).toHaveTextContent(
-      "10 concurrent calls / replica",
-    );
+    expect(screen.queryByTestId("scaling-concurrency-default")).toBeNull();
     expect(screen.queryByTestId("scaling-idle-seconds")).toBeNull();
-    expect(screen.getByTestId("scaling-idle-default")).toHaveTextContent(
-      "300s idle shutdown",
-    );
+    expect(screen.queryByTestId("scaling-idle-default")).toBeNull();
 
     // Switch to Always-Warm
     await userEvent.click(screen.getByTestId("scaling-mode-warm"));
@@ -206,7 +203,7 @@ describe("Create Wizard Step 2 — Scaling & Observe Tracing", () => {
     const maxInput = screen.getByTestId("scaling-max-replicas");
     fireEvent.change(maxInput, { target: { value: "10" } });
     expect(screen.getByTestId("scaling-capacity-strip")).toHaveTextContent(
-      "Up to 100 concurrent calls",
+      "1–10 replicas",
     );
   });
 
@@ -300,7 +297,7 @@ describe("Create Wizard Step 2 — Scaling & Observe Tracing", () => {
     );
     const review = screen.getByTestId("deploy-review");
     expect(review).toHaveTextContent("0–8 replicas");
-    expect(review).toHaveTextContent("80 concurrent");
+    expect(review).not.toHaveTextContent("concurrent");
     expect(review).toHaveTextContent("Production Fleet");
     expect(review).toHaveTextContent("Sample 10%");
   });
@@ -391,9 +388,9 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
     );
   });
 
-  it("renders live-editable Scaling and Tracing cards in Settings tab and saves via PATCH", async () => {
+  it("renders Scaling and Tracing cards in Settings tab and saves keyed scale bounds", async () => {
     const dep = detailView({
-      scaling: { ...DEFAULT_SCALING },
+      scale: { min: 0, max: 5, generation: 1 },
       tracing: {
         enabled: true,
         projectId: "proj-prod",
@@ -404,7 +401,11 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
     const api = fakeApi({
       updateScaling: vi.fn(async (_id, payload) => ({
         ...dep,
-        scaling: payload,
+        scale: {
+          min: payload.min,
+          max: payload.max,
+          generation: payload.expectedGeneration + 1,
+        },
       })),
       updateTracing: vi.fn(async (_id, payload) => ({
         ...dep,
@@ -412,14 +413,19 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
       })),
     });
 
-    renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, { api });
+    renderDeployments(
+      <DeploymentEnvSecretsPane deployment={dep} plan="business" />,
+      { api },
+    );
 
     expect(screen.getByTestId("settings-scaling-card")).toBeInTheDocument();
     expect(screen.getByTestId("settings-tracing-card")).toBeInTheDocument();
     // Auto-injected OTLP env vars shown in Environment Variables card
     expect(screen.getAllByText("FI_TRACING_ENABLED").length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByTestId("scaling-concurrency")).toBeNull();
+    expect(screen.queryByTestId("scaling-idle-seconds")).toBeNull();
 
-    // Edit maxReplicas -> 12 and save
+    // Business tier allows up to 50 replicas: edit maxReplicas -> 12 and save
     fireEvent.change(screen.getByTestId("scaling-max-replicas"), {
       target: { value: "12" },
     });
@@ -427,7 +433,47 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
     await waitFor(() =>
       expect(api.updateScaling).toHaveBeenCalledWith(
         dep.id,
-        expect.objectContaining({ maxReplicas: 12 }),
+        { min: 0, max: 12, expectedGeneration: 1 },
+        { idempotencyKey: expect.stringMatching(/^fa-dep-scaling-/) },
+      ),
+    );
+  });
+
+  it("reads EE's scale {min, max, generation} in Settings and saves with that generation", async () => {
+    expect(normalizeScaling({ min: 2, max: 7, generation: 3 })).toMatchObject({
+      minReplicas: 2,
+      maxReplicas: 7,
+      generation: 3,
+    });
+    // The FA form shape still wins when both are present.
+    expect(
+      normalizeScaling({ minReplicas: 1, maxReplicas: 4, min: 2, max: 7 }),
+    ).toMatchObject({ minReplicas: 1, maxReplicas: 4 });
+
+    const { scaling: _omit, ...base } = detailView({});
+    const dep = { ...base, scale: { min: 2, max: 7, generation: 3 } };
+    const api = fakeApi({
+      updateScaling: vi.fn(async () => dep),
+      updateTracing: vi.fn(async () => dep),
+    });
+
+    renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, { api });
+
+    expect(screen.getByTestId("scaling-min-replicas")).toHaveValue(2);
+    expect(screen.getByTestId("scaling-max-replicas")).toHaveValue(7);
+    // EE's scaling route takes {min, max, expectedGeneration} only, so the
+    // Settings card does not offer per-replica inputs it would drop.
+    expect(screen.queryByTestId("scaling-concurrency")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("scaling-max-replicas"), {
+      target: { value: "6" },
+    });
+    await userEvent.click(screen.getByTestId("scaling-save-btn"));
+    await waitFor(() =>
+      expect(api.updateScaling).toHaveBeenCalledWith(
+        dep.id,
+        { min: 2, max: 6, expectedGeneration: 3 },
+        { idempotencyKey: expect.stringMatching(/^fa-dep-scaling-/) },
       ),
     );
   });

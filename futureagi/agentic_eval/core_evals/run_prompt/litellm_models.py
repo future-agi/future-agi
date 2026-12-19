@@ -29,6 +29,19 @@ class UnavailableModelError(ValueError):
         super().__init__(unavailable_model_message(model_name))
 
 
+class ModelNotInCatalog(UnavailableModelError):
+    """The model is neither in the catalog nor one of the organization's
+    custom models. Its text is the catalog's own (``unavailable_model_message``);
+    callers that need to name the model read ``model_name``. It is an
+    ``UnavailableModelError``, so handlers of either name catch it."""
+
+    def __init__(self, model_name):
+        super().__init__(model_name)
+
+    def __reduce__(self):
+        return type(self), (self.model_name,)
+
+
 def unavailable_model_message(model_name=None):
     """User-facing catalog-miss text. Name the model whenever one was given:
     the failing model is often not the one on screen (an eval's saved judge
@@ -92,6 +105,25 @@ class InvalidProviderKeyError(MissingProviderKeyError):
         # text is safe to show to the user.
         self.user_message = f"{detail} Please update this provider's key in settings."
         ValueError.__init__(self, self.user_message)
+
+
+class StoredCredentialLookup:
+    """Where the stored-credential (BYOK) resolution ended: the credential
+    (``found``) or the provider and workspace it looked under. Its repr
+    never shows the credential."""
+
+    __slots__ = ("found", "value", "provider", "workspace_id")
+
+    def __init__(self, found, value, provider, workspace_id):
+        self.found = found
+        self.value = value
+        self.provider = provider
+        self.workspace_id = workspace_id
+
+    def __repr__(self):
+        return (
+            f"StoredCredentialLookup(found={self.found!r}, provider={self.provider!r})"
+        )
 
 
 def provider_key_error_message(error):
@@ -635,6 +667,36 @@ class LiteLLMModelManager:
                 raise
         self.credential_provider = provider
         return credentials
+
+    def stored_credential_lookup(
+        self, organization_id, workspace_id=None, provider=None
+    ):
+        """``get_api_key``'s stored-credential resolution as an answer instead
+        of a raise: ``found`` is False exactly where ``get_api_key`` raises
+        ``MissingProviderKeyError`` for a missing key, with the provider it
+        looked for and the workspace it looked under. Saved credentials that
+        are unusable (``InvalidCustomModelKeyError``,
+        ``InvalidProviderKeyError``) still raise."""
+        try:
+            value = self.get_api_key(organization_id, workspace_id, provider)
+        except (InvalidCustomModelKeyError, InvalidProviderKeyError):
+            raise
+        except MissingProviderKeyError as error:
+            looked_under = workspace_id or self._resolve_default_workspace_id(
+                organization_id
+            )
+            return StoredCredentialLookup(False, None, error.provider, looked_under)
+        return StoredCredentialLookup(
+            True, value, self.credential_provider, workspace_id
+        )
+
+    def model_mode(self, model_name=None):
+        """The catalog mode ("chat", "tts", ...) of a model, or None."""
+        name = self.model_name if model_name is None else model_name
+        for model in self.models:
+            if isinstance(model, dict) and model.get("model_name") == name:
+                return model.get("mode")
+        return None
 
     def get_provider_api_key(self, organization_id, provider, workspace_id=None):
         """The key saved under Settings -> AI Providers for ``provider``.

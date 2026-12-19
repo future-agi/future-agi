@@ -1,10 +1,14 @@
 import copy
 import json
+import re
+import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 import structlog
 from django.db import transaction
+from django.db.models import JSONField
+from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
 from simulate.constants.hosted_harness import (
@@ -12,8 +16,9 @@ from simulate.constants.hosted_harness import (
     ALK_REPORTED_DURATION_KEY,
     TRIAL_STATE_KEY,
 )
-from simulate.models import CallExecution
+from simulate.models import CallExecution, TestExecution
 from simulate.models.call_log_entry import CallLogEntry
+from simulate.models.chat_simulator import SDKPromptChatSend
 from simulate.models.test_execution import CallExecutionSnapshot
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.eval_result_store import ClearedVerdicts, Replacement
@@ -34,6 +39,11 @@ from simulate.services.harness_workers import (
     timed_messages,
 )
 from simulate.services.hosted_harness_ingestion import WORLD_ACTIONS_KEY
+from simulate.temporal.constants import (
+    RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX,
+    RERUN_COORDINATOR_WORKFLOW_ID_PREFIX,
+)
+from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
 from simulate.utils.recording_visibility import (
     call_recording_source,
     call_recordings_kept,
@@ -46,9 +56,24 @@ logger = structlog.get_logger(__name__)
 
 # What an earlier attempt's worker answer and its trial view read, kept per attempt (`keep_attempt`); the receipt and
 # the world's actions only in the fields they read.
-_ATTEMPT_KEYS = (WORKERS_KEY, READ_KEY, TRIAL_STATE_KEY, "sub_goals")
+_ATTEMPT_KEYS = (
+    WORKERS_KEY,
+    READ_KEY,
+    TRIAL_STATE_KEY,
+    "sub_goals",
+    HARNESS_VERDICT_WITHHELD_KEY,
+)
 _RECEIPT_FIELDS = ("sub_goals", "failure")
 _WORLD_ACTION_FIELDS = ("actor_id", "action", "name", "refusal_code", "handoff")
+EVAL_ONLY_CLAIM_KEY = "eval_only_rerun_claim"
+EVAL_ONLY_CLAIM_TTL_SECONDS = 300
+EVAL_ONLY_STAGED_AT_KEY = "eval_only_staged_at"
+EVAL_ONLY_RERUN_ID_KEY = "eval_only_rerun_id"
+EVAL_ONLY_PRIOR_STATUS_KEY = "eval_only_prior_status"
+EVAL_ONLY_RERUN_ID_PREFIX = "e"
+EVAL_ONLY_RERUN_WORKFLOW_ID_PREFIX = f"{RERUN_COORDINATOR_WORKFLOW_ID_PREFIX}-eval-"
+_CHILD_RELAUNCH_SUFFIX_RE = re.compile(r"-r\d+$")
+
 # The closing attempt's own keys, gone from the call on a call rerun (kept per attempt instead), so its trial, receipt
 # and worker record never read as the new attempt's. An evals-only rerun re-scores the same attempt and keeps them.
 _ATTEMPT_LIVE_KEYS = (
@@ -56,12 +81,16 @@ _ATTEMPT_LIVE_KEYS = (
     READ_KEY,
     TRIAL_STATE_KEY,
     WORLD_ACTIONS_KEY,
+    HARNESS_VERDICT_WITHHELD_KEY,
     "hosted_harness_receipt",
     "provider_end_reason",
     "ttfw_ms",
     "media_connected_offset_ms",
     ALK_ONGOING_AT_KEY,
     ALK_REPORTED_DURATION_KEY,
+    EVAL_ONLY_RERUN_ID_KEY,
+    EVAL_ONLY_PRIOR_STATUS_KEY,
+    EVAL_ONLY_STAGED_AT_KEY,
 )
 # A record past this is not kept (its attempt then reads `not_kept`): the call row is read on every list and detail.
 MAX_KEPT_ATTEMPT_BYTES = 64 * 1024
@@ -345,9 +374,6 @@ def reread_under_lock(call_executions) -> None:
                 setattr(call, field, row[field])
 
 
-EVAL_ONLY_CLAIM_KEY = "eval_only_rerun_claim"
-EVAL_ONLY_CLAIM_TTL_SECONDS = 300
-EVAL_ONLY_STAGED_AT_KEY = "eval_only_staged_at"
 _EVAL_ONLY_CLAIM_SKEW_SECONDS = 60
 _STAGE_BATCH_SIZE = 500
 _CALL_PHASE_STATUSES = (
@@ -360,6 +386,125 @@ _TERMINAL_CALL_STATUSES = (
     CallExecution.CallStatus.FAILED,
     CallExecution.CallStatus.CANCELLED,
 )
+
+
+def _is_eval_only_rerun_id(value: str | None) -> bool:
+    return (
+        isinstance(value, str)
+        and value.startswith(EVAL_ONLY_RERUN_ID_PREFIX)
+        and len(value) > 1
+        and value[1].isdigit()
+        and value[1:].isalnum()
+    )
+
+
+def new_eval_only_rerun_id(now: Any = None) -> str:
+    ts = now if now is not None else timezone.now()
+    ms = int(ts.timestamp() * 1000)
+    return f"{EVAL_ONLY_RERUN_ID_PREFIX}{ms}{uuid.uuid4().hex[:8]}"
+
+
+def is_eval_only_coordinator_workflow_id(workflow_id: str | None) -> bool:
+    return isinstance(workflow_id, str) and workflow_id.startswith(
+        EVAL_ONLY_RERUN_WORKFLOW_ID_PREFIX
+    )
+
+
+def extract_eval_only_child_rerun_id(workflow_id: str | None) -> str | None:
+    prefix = f"{RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX}-"
+    if not isinstance(workflow_id, str) or not workflow_id.startswith(prefix):
+        return None
+    normalized = _CHILD_RELAUNCH_SUFFIX_RE.sub("", workflow_id)
+    suffix = normalized.rsplit("-", 1)[-1]
+    return suffix if _is_eval_only_rerun_id(suffix) else None
+
+
+def extract_eval_only_coordinator_rerun_id(workflow_id: str | None) -> str | None:
+    if not is_eval_only_coordinator_workflow_id(workflow_id):
+        return None
+    assert workflow_id is not None
+    suffix = workflow_id.rsplit("-", 1)[-1]
+    return suffix if _is_eval_only_rerun_id(suffix) else None
+
+
+def has_active_eval_only_rerun(
+    metadata: Mapping[str, Any] | None,
+    *,
+    now: Any = None,
+) -> bool:
+    active_wf = (
+        metadata.get("active_rerun_workflow_id")
+        if isinstance(metadata, Mapping)
+        else None
+    )
+    return has_active_eval_only_claim(
+        metadata, now=now
+    ) or is_eval_only_coordinator_workflow_id(active_wf)
+
+
+def resolve_eval_only_prior_status(
+    call_metadata: Mapping[str, Any] | None,
+    fallback_status: str | None = None,
+) -> str:
+    candidates: list[Any] = []
+    if isinstance(call_metadata, Mapping):
+        candidates.append(call_metadata.get(EVAL_ONLY_PRIOR_STATUS_KEY))
+    candidates.append(fallback_status)
+    for status in candidates:
+        if isinstance(status, str) and status in _TERMINAL_CALL_STATUSES:
+            return status
+    return str(CallExecution.CallStatus.COMPLETED)
+
+
+def is_eval_only_child_owner(
+    *,
+    call_status: str,
+    call_metadata: Mapping[str, Any] | None,
+    test_execution_status: str,
+    test_execution_metadata: Mapping[str, Any] | None,
+    child_rerun_id: str | None,
+    now: Any = None,
+) -> bool:
+    """Whether an eval-only child workflow still owns writes on this call."""
+    if child_rerun_id is None:
+        return True
+    if call_status in _CALL_PHASE_STATUSES:
+        return False
+    if test_execution_status in (
+        TestExecution.ExecutionStatus.CANCELLING,
+        TestExecution.ExecutionStatus.CANCELLED,
+    ):
+        return False
+    call_meta = call_metadata if isinstance(call_metadata, Mapping) else {}
+    if call_meta.get(EVAL_ONLY_RERUN_ID_KEY) != child_rerun_id:
+        return False
+    exec_meta = (
+        test_execution_metadata if isinstance(test_execution_metadata, Mapping) else {}
+    )
+    active_wf = exec_meta.get("active_rerun_workflow_id")
+    if active_wf:
+        return extract_eval_only_coordinator_rerun_id(active_wf) == child_rerun_id
+    if has_active_eval_only_claim(exec_meta, now=now):
+        claim = exec_meta.get(EVAL_ONLY_CLAIM_KEY)
+        return isinstance(claim, Mapping) and claim.get("rerun_id") == child_rerun_id
+    return False
+
+
+def clear_eval_only_rerun_stamps(queryset: Any) -> int:
+    return int(
+        queryset.filter(
+            call_metadata__has_any_keys=[
+                EVAL_ONLY_RERUN_ID_KEY,
+                EVAL_ONLY_PRIOR_STATUS_KEY,
+            ]
+        ).update(
+            call_metadata=RawSQL(
+                "call_metadata - %s::text - %s::text",
+                [EVAL_ONLY_RERUN_ID_KEY, EVAL_ONLY_PRIOR_STATUS_KEY],
+                output_field=JSONField(),
+            )
+        )
+    )
 
 
 def has_active_eval_only_claim(
@@ -406,6 +551,7 @@ def stage_eval_only_calls_locked(
     rerun_eval_ids: list[str],
     replacement: Replacement,
     now: Any = None,
+    rerun_id: str | None = None,
 ) -> tuple[list[str], list[dict[str, str]], dict[str, Any]]:
     """Lock calls, snapshot & keep cleared platform verdicts, and clear slots atomically.
 
@@ -437,6 +583,15 @@ def stage_eval_only_calls_locked(
             metadata["eval_completed"] = False
             metadata[EVAL_ONLY_STAGED_AT_KEY] = stamped_at.isoformat()
             stamp_eval_queued(metadata, rerun_eval_ids, now=stamped_at)
+            if rerun_id is not None:
+                metadata[EVAL_ONLY_RERUN_ID_KEY] = rerun_id
+                if call_execution.status in _TERMINAL_CALL_STATUSES:
+                    metadata[EVAL_ONLY_PRIOR_STATUS_KEY] = call_execution.status
+                else:
+                    metadata.pop(EVAL_ONLY_PRIOR_STATUS_KEY, None)
+            else:
+                metadata.pop(EVAL_ONLY_RERUN_ID_KEY, None)
+                metadata.pop(EVAL_ONLY_PRIOR_STATUS_KEY, None)
             cleared.add(call_execution, slots=cleared_slots)
         except (
             ValueError,
@@ -500,6 +655,7 @@ def restore_eval_only_rerun_state(
     *,
     snapshot_ids: Mapping[str, Any],
     stamped_at: Any = None,
+    rerun_id: str | None = None,
 ) -> None:
     """Put calls back from this request's eval-only snapshots after dispatch fails or is aborted.
 
@@ -535,6 +691,10 @@ def restore_eval_only_rerun_state(
                 or has_newer_eval_stamp(metadata, stamped_at)
                 or call_execution.id in newer_call_rerun_ids
                 or _has_newer_kept_attempt(metadata, stamped_at)
+                or (
+                    rerun_id is not None
+                    and metadata.get(EVAL_ONLY_RERUN_ID_KEY) not in (None, rerun_id)
+                )
             ):
                 continue
 
@@ -559,17 +719,17 @@ def restore_eval_only_rerun_state(
             if not any(is_pending_placeholder(row) for row in outputs.values()):
                 metadata["eval_started"] = bool(outputs)
                 metadata["eval_completed"] = bool(outputs)
+            metadata.pop(EVAL_ONLY_RERUN_ID_KEY, None)
+            prior_status = metadata.pop(EVAL_ONLY_PRIOR_STATUS_KEY, None)
             metadata["rerun_dispatch_failed"] = dispatch_error_message
             call_execution.call_metadata = metadata
             update_fields = ["eval_outputs", "call_metadata"]
             if call_execution.status == CallExecution.CallStatus.ANALYZING:
                 # A terminated eval-only child leaves ANALYZING behind without cleanup.
                 snap_status = snapshot.status if snapshot is not None else None
-                call_execution.status = (
-                    snap_status
-                    if snap_status is not None
-                    and snap_status in _TERMINAL_CALL_STATUSES
-                    else CallExecution.CallStatus.COMPLETED
+                call_execution.status = resolve_eval_only_prior_status(
+                    {EVAL_ONLY_PRIOR_STATUS_KEY: snap_status},
+                    fallback_status=prior_status,
                 )
                 update_fields.append("status")
             call_execution.save(update_fields=update_fields)
@@ -657,6 +817,11 @@ def clear_call_for_rerun(
         )
         snapshot.save()
         call_execution.transcripts.all().delete()
+        call_execution.chat_messages.all().delete()
+        SDKPromptChatSend.objects.filter(call_execution=call_execution).delete()
+        from tracer.services.simulation_investigation import retire_call_investigations
+
+        retire_call_investigations([call_execution.id])
         hide_earlier_call_logs([call_execution.id])
         call_execution.reset_to_default(save=False)
         call_execution.call_metadata = closed_attempt_metadata(

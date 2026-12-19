@@ -175,9 +175,15 @@ def _grant_connection(
     from mcp_server.oauth_revocation import (
         ensure_active_grant_connection,
         ensure_connection_generation,
+        principal_revoked_since,
         resolve_accessible_workspace,
     )
     from mcp_server.oauth_utils import session_hash_matches
+
+    if principal_revoked_since(
+        user_id, organization_id, issued_at, fail_open_on_cache_error=True
+    ):
+        return None
 
     try:
         user = User.objects.filter(id=user_id).first()
@@ -290,9 +296,30 @@ def _access_hash_key(token_hash: str) -> str:
 
 
 def access_token_is_revoked(token: str) -> bool:
-    """Whether the access token was revoked. A cache error propagates, so a
-    request fails rather than authenticating unchecked."""
-    return cache.get(_revoked_access_key(token)) is not None
+    """Whether the access token was revoked or invalidated by a principal
+    deactivation cutoff. A cache error propagates, so a request fails rather
+    than authenticating unchecked."""
+    if cache.get(_revoked_access_key(token)) is not None:
+        return True
+    from datetime import datetime
+
+    from mcp_server.oauth_revocation import principal_revoked_since
+    from mcp_server.oauth_utils import decrypt_oauth_token
+
+    payload = decrypt_oauth_token(token)
+    if not isinstance(payload, dict) or payload.get("type") != "mcp_oauth":
+        return False
+    user_id = payload.get("user_id")
+    if not user_id:
+        return False
+    issued_at: Any = payload.get("issued_at")
+    if issued_at is None and isinstance(payload.get("expires_at"), str):
+        try:
+            exp_dt = datetime.fromisoformat(payload["expires_at"])
+            issued_at = exp_dt.timestamp() - ACCESS_TTL
+        except ValueError:
+            issued_at = None
+    return principal_revoked_since(user_id, payload.get("org_id"), issued_at)
 
 
 def access_token_is_active_in_cache(token: str) -> bool:
@@ -1364,6 +1391,17 @@ class FutureAGIOAuthProvider:
     # ── Access Token ─────────────────────────────────────────────────
 
     async def load_access_token(self, token: str) -> FutureAGIAccessToken | None:
+        from mcp_server.models.oauth_revocation import MCPOAuthAccessRevocation
+        from mcp_server.oauth_utils import is_canonical_oauth_token
+
+        # Cached metadata must not admit text the decrypt path would reject.
+        if not is_canonical_oauth_token(token):
+            return None
+
+        # Revocation is authoritative even when metadata survives in cache.
+        if await sync_to_async(MCPOAuthAccessRevocation.is_revoked)(token):
+            return None
+
         # No account check here: /revoke loads tokens through this method, and a
         # token that loads is a token it can delete. Requests to /mcp check the
         # account and revocation in mcp_app._authenticate_via_oauth.
@@ -1665,6 +1703,11 @@ class FutureAGIOAuthProvider:
                 await sync_to_async(_mark_grant_revoked)(
                     token.grant_id, token.expires_at
                 )
+            from mcp_server.models.oauth_revocation import MCPOAuthAccessRevocation
+
+            # Persist durable DB revocation before deleting cache entries so a
+            # cache flush or worker restart cannot re-admit this bearer.
+            await sync_to_async(MCPOAuthAccessRevocation.revoke)(token.token)
             # Mark before deleting: the token decrypts on its own, so without
             # the marker it would keep authenticating after its cached copy
             # is deleted.

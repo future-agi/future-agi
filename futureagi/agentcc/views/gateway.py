@@ -12,6 +12,7 @@ from django.core.cache import cache
 from django.db import DatabaseError, transaction
 from django.db.models import Count, Max, Q, Sum
 from django.utils import timezone
+from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError as DRFValidationError
@@ -19,6 +20,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ViewSet
 
 from accounts.permissions import RefusesSupportSession
+from accounts.stream_access import (
+    IncrementalStreamingHttpResponse,
+    stream_while_member,
+)
 from agentcc.guardrail_config_validation import (
     GuardrailSecretNotKept,
     canonical_check_name,
@@ -35,6 +40,7 @@ from agentcc.guardrail_settings import (
     normalize_saved_guardrail_settings,
     without_client_policy_refs,
 )
+from agentcc.mcp_features import client_oauth_enabled
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
     MCPTextRefused,
@@ -52,6 +58,7 @@ from agentcc.org_config_defaults import (
 from agentcc.permissions import (
     GatewaySettingsWritePermissionMixin,
     IsOrgGatewayAdmin,
+    is_gateway_admin,
 )
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
@@ -71,6 +78,10 @@ from agentcc.serializers.contracts import (
     GatewayHealthResponseSerializer,
     GatewayListResponseSerializer,
     GatewayMCPGuardrailsUpdateRequestSerializer,
+    GatewayMCPPromptGetRequestSerializer,
+    GatewayMCPPromptGetResponseSerializer,
+    GatewayMCPResourceReadRequestSerializer,
+    GatewayMCPResourceReadResponseSerializer,
     GatewayMCPServerRemoveRequestSerializer,
     GatewayMCPServerUpdateRequestSerializer,
     GatewayMCPServerUpdateResponseSerializer,
@@ -90,6 +101,7 @@ from agentcc.serializers.org_config import (
     InvalidKeyPolicy,
     MissingEvalId,
     futureagi_checks,
+    mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
     validate_inline_key_policies,
@@ -131,18 +143,29 @@ from agentcc.services.config_push import (
     provider_write_error,
     push_all_org_configs_activity,
     push_org_config,
+    resolve_org_log_storage_mode,
     validate_org_config,
 )
+from agentcc.services.connector_virtual_bundles import virtual_servers_enabled
 from agentcc.services.credential_manager import (
     CREDENTIAL_FIELD_SPELLINGS,
     SECRET_CREDENTIAL_FIELDS,
     STORED_CREDENTIAL_FIELDS,
     secret_keys_in,
 )
+from agentcc.services.delegated_availability import (
+    console_batch_submission_available,
+    unavailable_response,
+)
 from agentcc.services.gateway_client import (
     AGENTCC_GATEWAY_URL,
     GatewayClientError,
     get_gateway_client,
+)
+from agentcc.services.gateway_runtime import (
+    extract_gateway_surface_capabilities,
+    hosted_profile_from_env,
+    probe_gateway_runtime_capabilities,
 )
 from agentcc.services.guardrail_sync import (
     lock_active_org_config,
@@ -151,6 +174,10 @@ from agentcc.services.guardrail_sync import (
     org_config_versions,
     strip_guardrails_internal_keys,
     submitted_guardrail_secret_keys,
+)
+from agentcc.services.managed_connector_catalog import (
+    mcp_managed_server_entry_error,
+    mcp_managed_servers_write_error,
 )
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
@@ -168,6 +195,7 @@ from agentcc.services.outbound_settings import (
     guardrail_secret_reference_error,
     guardrail_settings_error,
 )
+from agentcc.services.playground_stream import relay_chat_stream, sse
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
     READ_FAILED,
@@ -193,9 +221,17 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
+# The forms of batch IDs the gateway accepts (batch.issuedBatchID and the
+# delegated batch routes): "batch-" and 12 or 32 lowercase hex digits.
+_BATCH_ID_FORM = re.compile(r"batch-(?:[0-9a-f]{12}|[0-9a-f]{32})")
+
 # Never submit tenant work under the control plane's shared gateway credential
 # alone. The organization comes from the request context, not a caller header.
 BATCH_ORG_REQUIRED = "An organization is required for batch requests"
+
+# Cancelling takes the role that may submit a batch: an organization Owner or
+# Admin (is_gateway_admin). Reading a batch stays open to the organization.
+BATCH_CANCEL_ADMIN = "Only an organization Owner or Admin can cancel a batch."
 
 BATCH_NOT_CONFIRMED = (
     "The gateway could not confirm the batch was accepted. "
@@ -626,6 +662,8 @@ def _build_virtual_gateway(status="healthy", health=None):
         # Don't let the gateway's raw status (e.g. "ok") overwrite ours
         health.pop("status", None)
         data.update(health)
+    # Set after the health payload so the gateway's answer cannot change it.
+    data["delegated_batch_available"] = console_batch_submission_available()
     return data
 
 
@@ -745,6 +783,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             "remove_provider",
             "update_mcp_server",
             "remove_mcp_server",
+            "read_mcp_resource",
+            "get_mcp_prompt",
         }
     )
 
@@ -765,6 +805,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             "update_mcp_server",
             "remove_mcp_server",
             "update_mcp_guardrails",
+            "read_mcp_resource",
+            "get_mcp_prompt",
         }
     )
 
@@ -776,7 +818,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         if self.action in self._ADMIN_WRITE_ACTIONS:
             permissions.append(IsOrgGatewayAdmin())
         if (
-            self.action == "test_playground"
+            self.action in ("test_playground", "test_playground_stream")
             or self.action in self._SUPPORT_REFUSED_ACTIONS
         ):
             # The playground mints a gateway key and these actions mutate
@@ -791,6 +833,14 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     def _current_org_id(self, request):
         organization = self._current_org(request)
         return str(organization.id) if organization else ""
+
+    def _is_org_admin_or_owner(self, request) -> bool:
+        """Return True when the caller is an org Owner/Admin without a workspace-bound key."""
+        organization = self._current_org(request)
+        if not organization or _is_workspace_bound_key(request):
+            return False
+        role = request.user.get_organization_role(organization)
+        return role in (OrganizationRoles.OWNER.value, OrganizationRoles.ADMIN.value)
 
     def _batch_visible(self, request, batch_id):
         """Whether the caller submitted the batch or is an org Owner/Admin.
@@ -1016,7 +1066,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             org_config = AgentccOrgConfig.no_workspace_objects.filter(
                 organization=org, is_active=True, deleted=False
             ).first()
-            org_data = {"cost_tracking": default_cost_tracking_config()}
+            org_data: dict[str, Any] = {"cost_tracking": default_cost_tracking_config()}
             if org_config:
                 from agentcc.serializers.org_config import AgentccOrgConfigSerializer
 
@@ -1068,6 +1118,12 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_status = "unreachable"
             gateway_cache_enabled = None
             gateway_org_sections_enforced = None
+            gateway_org_sections_not_enforced = None
+            gateway_operator_guardrails: list[dict[str, Any]] = []
+            gateway_node_logging: dict[str, Any] | None = None
+            gateway_surface_caps: dict[str, Any] = (
+                {"deployment_profile": "hosted"} if hosted_profile_from_env() else {}
+            )
             try:
                 client = get_gateway_client()
                 health = client.health_check()
@@ -1077,17 +1133,36 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     gw_cfg = client.get_config()
                     if isinstance(gw_cfg, dict):
                         probe_sources.append(gw_cfg)
+                        gateway_surface_caps.update(
+                            extract_gateway_surface_capabilities(gw_cfg)
+                        )
+                        if isinstance(gw_cfg.get("logging"), dict):
+                            gateway_node_logging = dict(gw_cfg["logging"])
                 except GatewayClientError:
                     pass
                 if isinstance(health, dict):
                     probe_sources.append(health)
                 for src in probe_sources:
+                    if not gateway_operator_guardrails:
+                        gp_info = src.get("guardrail_pipeline")
+                        if isinstance(gp_info, dict) and isinstance(
+                            gp_info.get("operator_checks"), list
+                        ):
+                            gateway_operator_guardrails = [
+                                c
+                                for c in gp_info["operator_checks"]
+                                if isinstance(c, dict)
+                            ]
                     enforced = src.get("org_sections_enforced")
                     if gateway_org_sections_enforced is None and isinstance(
                         enforced, list
                     ):
                         gateway_org_sections_enforced = list(enforced)
                     not_enforced = src.get("org_sections_not_enforced")
+                    if gateway_org_sections_not_enforced is None and isinstance(
+                        not_enforced, dict
+                    ):
+                        gateway_org_sections_not_enforced = dict(not_enforced)
                     if isinstance(not_enforced, dict) and "cache" in not_enforced:
                         gateway_cache_enabled = False
                         break
@@ -1105,13 +1180,41 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             except GatewayClientError:
                 pass
 
+            storage_mode = (
+                resolve_org_log_storage_mode(
+                    org.id,
+                    privacy=org_config.privacy if org_config is not None else None,
+                )
+                if org is not None
+                else "off"
+            )
+            logging_info: dict[str, Any] = (
+                dict(gateway_node_logging) if gateway_node_logging is not None else {}
+            )
+            node_request_logging = logging_info.get("request_logging")
+            logging_info["storage_mode"] = storage_mode
+            logging_info["request_logging"] = (
+                storage_mode != "off" and node_request_logging is not False
+            )
+
             result = {**org_data}
             result["providers"] = providers_map
+            result["gateway_log_storage_mode"] = storage_mode
+            result["logging"] = logging_info
             gateway_info: dict[str, Any] = {"status": gateway_status}
             if gateway_cache_enabled is not None:
                 gateway_info["cache_enabled"] = gateway_cache_enabled
             if gateway_org_sections_enforced is not None:
                 gateway_info["org_sections_enforced"] = gateway_org_sections_enforced
+                result["org_sections_enforced"] = gateway_org_sections_enforced
+            if gateway_org_sections_not_enforced is not None:
+                gateway_info["org_sections_not_enforced"] = (
+                    gateway_org_sections_not_enforced
+                )
+                result["org_sections_not_enforced"] = gateway_org_sections_not_enforced
+            if gateway_operator_guardrails:
+                gateway_info["operator_guardrails"] = gateway_operator_guardrails
+            gateway_info.update(gateway_surface_caps)
             result["gateway"] = gateway_info
             return self._gm.success_response(result)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
@@ -1151,9 +1254,18 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         """Patch one or more JSON fields on the org's active config and push."""
         try:
             org = self._current_org(request)
-            config_patch = request.validated_data
-            if not config_patch or not isinstance(config_patch, dict):
+            raw_patch = request.validated_data
+            if not raw_patch or not isinstance(raw_patch, dict):
                 return self._gm.bad_request("Config patch must be a JSON object")
+            config_patch = dict(raw_patch)
+            raw_change_desc = config_patch.pop("change_description", "")
+            change_description = (
+                raw_change_desc.strip() if isinstance(raw_change_desc, str) else ""
+            )
+            if not config_patch:
+                return self._gm.bad_request(
+                    "Config patch must include at least one section"
+                )
 
             allowed_fields = {
                 "guardrails",
@@ -1326,6 +1438,20 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = alerting_settings_error(value, lookups=lookups)
                     elif field == "budgets":
                         reason = budget_keys_validation_error(org, value)
+                    elif field == "mcp":
+                        reason = (
+                            mcp_server_id_error(value, stored_mcp=existing)
+                            or mcp_managed_servers_write_error(
+                                submitted,
+                                stored_mcp=existing,
+                                allow_unchanged_saved=True,
+                            )
+                            or mcp_managed_servers_write_error(
+                                value,
+                                stored_mcp=existing,
+                                allow_unchanged_saved=True,
+                            )
+                        )
                     else:
                         reason = None
                     if reason:
@@ -1348,7 +1474,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 org,
                 updater,
                 user=request.user,
-                desc="Config update",
+                desc=change_description or "Config update",
                 lock_ui_guardrails=mirror_guardrails,
                 create_ui_guardrails=bool(edited_guardrail_names),
             )
@@ -2243,6 +2369,84 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         error_type = error.get("type")
         return isinstance(error_type, str) and error_type == "guardrail_error"
 
+    def _revoke_playground_key(self, client, playground_key_id):
+        if not playground_key_id:
+            return
+        try:
+            client.revoke_key(playground_key_id)
+        except GatewayClientError as e:
+            log_failure(
+                logger,
+                "playground_key_revoke_failed",
+                e,
+                key_id=playground_key_id,
+            )
+
+    def _prepare_playground_call(self, request):
+        """Validate playground inputs, sync org config, and mint a temporary key."""
+        prompt = request.validated_data["prompt"]
+        if not prompt.strip():
+            return None, self._gm.bad_request("prompt is required")
+
+        model = request.validated_data.get("model", "")
+        system_prompt = request.validated_data.get("system_prompt", "")
+        temperature = request.validated_data.get("temperature")
+        max_tokens = request.validated_data.get("max_tokens")
+        top_p = request.validated_data.get("top_p")
+        tools = request.validated_data.get("tools")
+        tool_choice = request.validated_data.get("tool_choice")
+        client = get_gateway_client()
+
+        org_id = self._current_org_id(request)
+        if not org_id:
+            return None, self._gm.bad_request(
+                "An active organization is required for playground testing"
+            )
+        if not self._ensure_org_config_pushed(client, org_id):
+            return None, self._gm.bad_request(
+                "Could not sync the active organization config to the gateway"
+            )
+
+        playground_key_id, api_key = self._create_playground_api_key(
+            client, org_id, user_id=request.user.pk
+        )
+        if not api_key:
+            self._revoke_playground_key(client, playground_key_id)
+            return None, self._gm.bad_request(
+                "Could not obtain an API key for playground testing"
+            )
+
+        try:
+            if not model:
+                model = self._pick_default_model(request, org_id=org_id)
+                if not model:
+                    self._revoke_playground_key(client, playground_key_id)
+                    return None, self._gm.bad_request(
+                        "No model specified and no providers configured. "
+                        "Please specify a model or configure a provider first."
+                    )
+
+            return (
+                {
+                    "client": client,
+                    "organization": self._current_org(request) or org_id,
+                    "playground_key_id": playground_key_id,
+                    "api_key": api_key,
+                    "prompt": prompt,
+                    "model": model,
+                    "system_prompt": system_prompt,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "top_p": top_p,
+                    "tools": tools,
+                    "tool_choice": tool_choice,
+                },
+                None,
+            )
+        except BaseException:
+            self._revoke_playground_key(client, playground_key_id)
+            raise
+
     @validated_request(
         request_serializer=GatewayPlaygroundTestRequestSerializer,
         responses={
@@ -2254,53 +2458,27 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     @action(detail=True, methods=["post"], url_path="test-playground")
     def test_playground(self, request, pk=None):
         """Send a real chat completion through the gateway to test guardrails."""
+        client = None
         playground_key_id = None
         try:
-            prompt = request.validated_data["prompt"]
-            if not prompt.strip():
-                return self._gm.bad_request("prompt is required")
-
-            model = request.validated_data.get("model", "")
-            system_prompt = request.validated_data.get("system_prompt", "")
-            tools = request.validated_data.get("tools")
-            tool_choice = request.validated_data.get("tool_choice")
-            client = get_gateway_client()
-            # Ensure the org's active config is pushed to the gateway
-            org_id = self._current_org_id(request)
-            if not org_id:
-                return self._gm.bad_request(
-                    "An active organization is required for playground testing"
-                )
-            if not self._ensure_org_config_pushed(client, org_id):
-                return self._gm.bad_request(
-                    "Could not sync the active organization config to the gateway"
-                )
-
-            playground_key_id, api_key = self._create_playground_api_key(
-                client, org_id, user_id=request.user.pk
-            )
-            if not api_key:
-                return self._gm.bad_request(
-                    "Could not obtain an API key for playground testing"
-                )
-
-            # If no model specified, try to pick the first available one
-            if not model:
-                model = self._pick_default_model(request, org_id=org_id)
-                if not model:
-                    return self._gm.bad_request(
-                        "No model specified and no providers configured. "
-                        "Please specify a model or configure a provider first."
-                    )
+            prep, err = self._prepare_playground_call(request)
+            if err is not None:
+                return err
+            client = prep["client"]
+            playground_key_id = prep["playground_key_id"]
+            model = prep["model"]
 
             status_code, body, headers = client.send_chat_completion(
-                prompt=prompt,
+                prompt=prep["prompt"],
                 model=model,
-                api_key=api_key,
-                system_prompt=system_prompt or None,
+                api_key=prep["api_key"],
+                system_prompt=prep["system_prompt"] or None,
                 cache_control="no-store",
-                tools=tools,
-                tool_choice=tool_choice,
+                tools=prep["tools"],
+                tool_choice=prep["tool_choice"],
+                temperature=prep["temperature"],
+                max_tokens=prep["max_tokens"],
+                top_p=prep["top_p"],
             )
 
             # Extract guardrail info from response
@@ -2330,16 +2508,99 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("test_playground_error", e, GATEWAY_FAILED)
         finally:
-            if playground_key_id:
+            if client is not None:
+                self._revoke_playground_key(client, playground_key_id)
+
+    @validated_request(
+        request_serializer=GatewayPlaygroundTestRequestSerializer,
+        responses={
+            200: openapi.Response(
+                description="Server-Sent Events stream of playground chat completion chunks.",
+                schema=openapi.Schema(type=openapi.TYPE_STRING),
+            ),
+            **GATEWAY_BAD_REQUEST_RESPONSES,
+        },
+        produces=["text/event-stream"],
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="test-playground-stream")
+    def test_playground_stream(self, request, pk=None):
+        """Stream a real chat completion through the gateway as Server-Sent Events."""
+        try:
+            prep, err = self._prepare_playground_call(request)
+            if err is not None:
+                return err
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("test_playground_stream_error", e, GATEWAY_FAILED)
+
+        client = prep["client"]
+        playground_key_id = prep["playground_key_id"]
+        model = prep["model"]
+        organization = prep["organization"]
+        revoked = False
+
+        def _revoke_once():
+            nonlocal revoked
+            if not revoked:
+                revoked = True
+                self._revoke_playground_key(client, playground_key_id)
+
+        def _event_stream():
+            try:
+                with client.stream_chat_completion(
+                    prompt=prep["prompt"],
+                    model=model,
+                    api_key=prep["api_key"],
+                    system_prompt=prep["system_prompt"] or None,
+                    cache_control="no-store",
+                    tools=prep["tools"],
+                    tool_choice=prep["tool_choice"],
+                    temperature=prep["temperature"],
+                    max_tokens=prep["max_tokens"],
+                    top_p=prep["top_p"],
+                ) as upstream_response:
+                    yield from relay_chat_stream(upstream_response, model)
+            except Exception as e:  # noqa: BLE001 - SSE boundary: fixed message, logged by class
+                log_failure(logger, "test_playground_stream_error", e)
+                yield sse("error", {"message": GATEWAY_FAILED})
+            finally:
+                _revoke_once()
+
+        def _guarded_stream():
+            guarded = stream_while_member(_event_stream(), request, organization)
+            try:
+                yield from guarded
+            finally:
+                close = getattr(guarded, "close", None)
+                if close is not None:
+                    close()
+                _revoke_once()
+
+        class _ClosableStream:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                return next(self._inner)
+
+            def close(self):
                 try:
-                    client.revoke_key(playground_key_id)
-                except GatewayClientError as e:
-                    log_failure(
-                        logger,
-                        "playground_key_revoke_failed",
-                        e,
-                        key_id=playground_key_id,
-                    )
+                    close = getattr(self._inner, "close", None)
+                    if close is not None:
+                        close()
+                finally:
+                    _revoke_once()
+
+        response = IncrementalStreamingHttpResponse(
+            _ClosableStream(_guarded_stream()),
+            content_type="text/event-stream",
+        )
+        response["Cache-Control"] = "no-cache"
+        response["X-Accel-Buffering"] = "no"
+        return response
 
     def _ensure_org_config_pushed(self, client, org_id):
         """Push the org's active config to the gateway (idempotent)."""
@@ -2507,11 +2768,17 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         responses={
             200: GatewayBatchSubmitResponseSerializer,
             **GATEWAY_BAD_REQUEST_RESPONSES,
+            409: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"], url_path="submit-batch")
     def submit_batch(self, request, pk=None):
+        # After request validation, refused before the view's other checks and
+        # any gateway call when this console cannot submit a batch
+        # (console_batch_submission_available).
+        if not console_batch_submission_available():
+            return unavailable_response(batch=True)
         try:
             client = get_gateway_client()
             requests_list = request.validated_data.get("requests", [])
@@ -2551,6 +2818,26 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("submit_batch_error", e, GATEWAY_FAILED)
 
+    def _batch_org_id(self, request, batch_id):
+        """The organization a batch lookup runs as, or None for not found.
+
+        A batch this console recorded (agentcc_batch:{id}) is read only by its
+        own organization; a legacy entry of "" stands for no organization. A
+        batch it did not record is looked up as the caller's organization: the
+        gateway finds only a batch of exactly that organization, so another
+        organization's batch reads as not found. A caller with no organization
+        is not looked up, since an empty org_id finds batches of no
+        organization. An ID that is not of a form the gateway accepts
+        (batch- and 12 or 32 lowercase hex digits) is not found and never sent.
+        """
+        if not isinstance(batch_id, str) or not _BATCH_ID_FORM.fullmatch(batch_id):
+            return None
+        caller_org_id = self._current_org_id(request)
+        recorded_org_id = cache.get(f"agentcc_batch:{batch_id}")
+        if recorded_org_id is not None:
+            return recorded_org_id if recorded_org_id == caller_org_id else None
+        return caller_org_id or None
+
     @swagger_auto_schema(
         responses={
             200: GatewayBatchDetailResponseSerializer,
@@ -2564,15 +2851,17 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             batch_id = request.query_params.get("batch_id")
             if not batch_id:
                 return self._gm.bad_request("batch_id query param is required")
-            owner = cache.get(f"agentcc_batch:{batch_id}")
-            # A legacy submit could cache "" for no organization; a cache miss
-            # (None) never authorized access, even for a caller with no org.
-            if owner is None or owner != self._current_org_id(request):
+            org_id = self._batch_org_id(request, batch_id)
+            if org_id is None:
                 return self._gm.not_found("Batch not found")
             if not self._batch_visible(request, batch_id):
                 return self._gm.not_found("Batch not found")
-            result = client.get_batch(batch_id, owner=owner)
+            result = client.get_batch(batch_id, org_id=org_id)
             return self._gm.success_response(result)
+        except GatewayClientError as e:
+            if e.status_code == 404:
+                return self._gm.not_found("Batch not found")
+            return self._failed("get_batch_error", e, GATEWAY_FAILED)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("get_batch_error", e, GATEWAY_FAILED)
 
@@ -2581,25 +2870,35 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         responses={
             200: GatewayBatchCancelResponseSerializer,
             **GATEWAY_BAD_REQUEST_OR_NOT_FOUND_RESPONSES,
+            403: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"], url_path="cancel-batch")
     def cancel_batch(self, request, pk=None):
+        # Refused before the lookup, the cache and any gateway call, so the
+        # answer is the same whether or not the batch exists. A batch recorded
+        # here carries no workspace (agentcc_batch:{id} holds the organization
+        # alone), so the organization role decides who may cancel;
+        # _batch_visible still limits a workspace-bound key to its own batches.
+        if not is_gateway_admin(request):
+            return self._gm.forbidden_response(BATCH_CANCEL_ADMIN)
         try:
             client = get_gateway_client()
             batch_id = request.validated_data.get("batch_id")
             if not batch_id:
                 return self._gm.bad_request("batch_id is required")
-            owner = cache.get(f"agentcc_batch:{batch_id}")
-            # A legacy submit could cache "" for no organization; a cache miss
-            # (None) never authorized access, even for a caller with no org.
-            if owner is None or owner != self._current_org_id(request):
+            org_id = self._batch_org_id(request, batch_id)
+            if org_id is None:
                 return self._gm.not_found("Batch not found")
             if not self._batch_visible(request, batch_id):
                 return self._gm.not_found("Batch not found")
-            result = client.cancel_batch(batch_id, owner=owner)
+            result = client.cancel_batch(batch_id, org_id=org_id)
             return self._gm.success_response(result)
+        except GatewayClientError as e:
+            if e.status_code == 404:
+                return self._gm.not_found("Batch not found")
+            return self._failed("cancel_batch_error", e, GATEWAY_FAILED)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("cancel_batch_error", e, GATEWAY_FAILED)
 
@@ -2616,14 +2915,18 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
 
             org = getattr(request, "organization", None)
             db_credentials = {}
+            org_credential_providers: set[str] = set()
             if org:
+                org_creds_qs = AgentccProviderCredential.no_workspace_objects.filter(
+                    organization=org, is_active=True, deleted=False
+                )
+                org_credential_providers = {
+                    name.strip().lower()
+                    for name in org_creds_qs.values_list("provider_name", flat=True)
+                    if isinstance(name, str) and name.strip()
+                }
                 # The providers the request may see, as health_check lists them.
-                for cred in _providers_in_scope(
-                    request,
-                    AgentccProviderCredential.no_workspace_objects.filter(
-                        organization=org, is_active=True, deleted=False
-                    ),
-                ):
+                for cred in _providers_in_scope(request, org_creds_qs):
                     db_credentials[cred.provider_name] = {
                         "id": str(cred.id),
                         "display_name": cred.display_name,
@@ -2634,8 +2937,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     }
 
             gateway_health = {}
+            gw_health_ok = False
             try:
                 provider_health = client.provider_health()
+                gw_health_ok = True
                 gw_providers = provider_health.get("providers", [])
                 if isinstance(gw_providers, list):
                     for p in gw_providers:
@@ -2704,7 +3009,41 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     }
                 )
 
-            return self._gm.success_response({"providers": merged})
+            payload = {"providers": merged}
+            if gw_health_ok and org is not None:
+                in_scope_providers = {
+                    pid.strip().lower()
+                    for pid in db_credentials
+                    if isinstance(pid, str) and pid.strip()
+                }
+                try:
+                    models_resp = client.get_org_models(str(org.id))
+                    if isinstance(models_resp, dict) and isinstance(
+                        models_resp.get("data"), list
+                    ):
+                        filtered_models = []
+                        for model in models_resp["data"]:
+                            if not isinstance(model, dict):
+                                continue
+                            owner = model.get("owned_by")
+                            owner_key = (
+                                owner.strip().lower() if isinstance(owner, str) else ""
+                            )
+                            if (
+                                owner_key
+                                and owner_key in org_credential_providers
+                                and owner_key not in in_scope_providers
+                            ):
+                                continue
+                            filtered_models.append(model)
+                        payload["gateway_models"] = filtered_models
+                except Exception as e:  # noqa: BLE001 - optional pricing metadata
+                    logger.warning(
+                        "providers_org_models_fetch_failed",
+                        org_id=str(org.id),
+                        **error_log_fields(e),
+                    )
+            return self._gm.success_response(payload)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("providers_error", e, READ_FAILED)
 
@@ -2725,16 +3064,58 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         ).first()
         mcp = (cfg.mcp or {}) if cfg else {}
         servers = mcp.get("servers") or {}
-        return self._gm.success_response(
-            {
-                "enabled": mcp.get("enabled") is True,
-                "sessions": 0,
-                "tools": 0,
-                "resources": 0,
-                "prompts": 0,
-                "servers": [{"id": sid, "status": "configured"} for sid in servers],
-            }
-        )
+
+        def _env_flag(name: str, default: bool = True) -> bool:
+            raw = os.environ.get(name)
+            if raw is None or not raw.strip():
+                return default
+            return raw.strip().lower() not in {"0", "false", "no", "off"}
+
+        payload: dict[str, Any] = {
+            "enabled": mcp.get("enabled") is True,
+            "sessions": 0,
+            "tools": 0,
+            "resources": 0,
+            "prompts": 0,
+            "servers": [{"id": sid, "status": "configured"} for sid in servers],
+            "features": {
+                "approvals": _env_flag("AGENTCC_MCP_APPROVALS_ENABLED", True),
+                # The same switch the virtual-bundle save checks, so the console
+                # offers a saved, enforced bundle exactly when the save would be
+                # accepted.
+                "virtual_servers": virtual_servers_enabled(),
+                "catalog": _env_flag("AGENTCC_MCP_CATALOG_ENABLED", True),
+                "credential_vault": _env_flag(
+                    "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
+                ),
+                "client_oauth": client_oauth_enabled(),
+            },
+        }
+        caps = probe_gateway_runtime_capabilities()
+        profile = caps.get("deployment_profile")
+        if profile:
+            payload["deployment_profile"] = profile
+        if "mcp_enabled" in caps:
+            payload["gateway_mcp_enabled"] = caps["mcp_enabled"]
+            if caps["mcp_enabled"] is False:
+                payload["enabled"] = False
+                payload["reason"] = "gateway_mcp_disabled"
+        elif profile == "hosted":
+            # Hosted fails closed unless GET /-/config explicitly reports mcp.enabled=true.
+            payload["enabled"] = False
+            payload["reason"] = caps.get("reason") or "gateway_mcp_disabled"
+            payload["gateway_mcp_enabled"] = False
+        elif caps.get("reason"):
+            payload["reason"] = caps["reason"]
+        if "tools_enabled" in caps:
+            payload["gateway_tools_enabled"] = caps["tools_enabled"]
+        elif profile == "hosted":
+            payload["gateway_tools_enabled"] = False
+        if "triggers_enabled" in caps:
+            payload["gateway_triggers_enabled"] = caps["triggers_enabled"]
+        elif profile == "hosted":
+            payload["gateway_triggers_enabled"] = False
+        return self._gm.success_response(payload)
 
     @swagger_auto_schema(
         responses={
@@ -2824,18 +3205,28 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
 
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}
-                servers = mcp_cfg.get("servers", {})
+                if reason := mcp_server_id_error(
+                    {"servers": {server_id: server_config}}, stored_mcp=mcp_cfg
+                ):
+                    raise SettingsRefused(reason)
+                servers = dict(mcp_cfg.get("servers") or {})
                 # The edit dialog sends back the placeholder a read shows.
                 # URL credentials and header values are put back first: the
                 # token and key rule compares the URL as saved.
                 saved = servers.get(server_id)
+                if reason := mcp_managed_server_entry_error(
+                    server_id,
+                    server_config,
+                    saved=saved,
+                    allow_unchanged_saved=False,
+                ):
+                    raise SettingsRefused(reason)
                 servers[server_id] = mcp_server_with_saved_credentials(
                     server_id,
                     restore_mcp_server_secrets(server_id, server_config, saved),
                     saved,
                 )
-                mcp_cfg["servers"] = servers
-                cfg.mcp = mcp_cfg
+                cfg.mcp = {**mcp_cfg, "servers": servers}
 
             new_config, synced = self._update_org_config(
                 org,
@@ -2997,6 +3388,71 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     @action(detail=True, methods=["get"], url_path="mcp-prompts")
     def mcp_prompts(self, request, pk=None):
         return self._gm.success_response([])
+
+    @validated_request(
+        request_serializer=GatewayMCPResourceReadRequestSerializer,
+        responses={
+            200: GatewayMCPResourceReadResponseSerializer,
+            **GATEWAY_BAD_REQUEST_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="mcp-resources/read")
+    def read_mcp_resource(self, request, pk=None):
+        """Read an MCP resource through the org-scoped gateway admin endpoint."""
+        if not self._is_org_admin_or_owner(request):
+            return self._gm.forbidden_response(
+                "Only organization Owners and Admins can read MCP resources."
+            )
+        org = self._current_org(request)
+        if not org:
+            return self._gm.bad_request("Organization context is required.")
+        uri = request.validated_data["uri"].strip()
+        if not uri:
+            return self._gm.bad_request("Resource URI is required.")
+        try:
+            client = get_gateway_client()
+            result = client.mcp_read_resource(org.id, uri)
+            return self._gm.success_response(result)
+        except GatewayClientError as e:
+            return self._gm.bad_request(
+                str(e) or "Failed to read MCP resource from gateway."
+            )
+        except Exception as e:  # noqa: BLE001 - action boundary
+            return self._failed("read_mcp_resource_error", e)
+
+    @validated_request(
+        request_serializer=GatewayMCPPromptGetRequestSerializer,
+        responses={
+            200: GatewayMCPPromptGetResponseSerializer,
+            **GATEWAY_BAD_REQUEST_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="mcp-prompts/get")
+    def get_mcp_prompt(self, request, pk=None):
+        """Render an MCP prompt through the org-scoped gateway admin endpoint."""
+        if not self._is_org_admin_or_owner(request):
+            return self._gm.forbidden_response(
+                "Only organization Owners and Admins can render MCP prompts."
+            )
+        org = self._current_org(request)
+        if not org:
+            return self._gm.bad_request("Organization context is required.")
+        name = request.validated_data["name"].strip()
+        if not name:
+            return self._gm.bad_request("Prompt name is required.")
+        arguments = request.validated_data.get("arguments") or {}
+        try:
+            client = get_gateway_client()
+            result = client.mcp_get_prompt(org.id, name, arguments)
+            return self._gm.success_response(result)
+        except GatewayClientError as e:
+            return self._gm.bad_request(
+                str(e) or "Failed to render MCP prompt from gateway."
+            )
+        except Exception as e:  # noqa: BLE001 - action boundary
+            return self._failed("get_mcp_prompt_error", e)
 
     # --- Per-org config helpers ---
 

@@ -20,6 +20,7 @@ import functools
 import hashlib
 import json
 import os
+import random
 import shutil
 import tempfile
 import time
@@ -46,6 +47,7 @@ from simulate.temporal.types.hosted_runner import (
     RunHostedJobInput,
     RunHostedJobOutput,
 )
+from tfc.ee_loader import is_cloud_env
 
 logger = structlog.get_logger(__name__)
 
@@ -82,6 +84,10 @@ def _customer_provider_env_keys() -> frozenset[str]:
     return frozenset(
         p["api_key_env"] for p in _PROVIDER_PROFILES.values() if p.get("api_key_env")
     )
+
+
+def _is_customer_provider_env_key(name: str) -> bool:
+    return name in _customer_provider_env_keys() or name == "VAPI_PUBLIC_API_KEY"
 
 
 _CHILD_SLOT_HEARTBEAT_SECONDS = float(
@@ -212,20 +218,22 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
         job_path = os.path.join(work_dir, "job.json")
         status_path = os.path.join(work_dir, "status.jsonl")
 
-        if input.mode == "voice_sip":
-            did_slot = await _acquire_did_slot(input.job_id, input.run_seconds)
-            if did_slot:
-                _inject_did_slot(job, did_slot)
-
-        # An originator job with no leased DID has nothing to dial — fail before
-        # spawning the child instead of a hung readiness wait for a call that
-        # never arrives; keyed on the injected DID, not the lease result, since
-        # a lease can succeed with a slot carrying no phone number.
+        # Read originator up front so transient DID pool exhaustion on an
+        # outbound originator run waits/retries cleanly before falling through
+        # to the non-retryable configuration guard below.
         voice = job.get("voice") or {}
         # "or {}" throughout, incl. transport — an explicit "transport": null must
         # not raise AttributeError instead of falling through the guard.
         transport = (voice.get("agent_definition") or {}).get("transport") or {}
         originator = transport.get("inbound_call_originator")
+
+        if input.mode == "voice_sip":
+            run_seconds = input.run_seconds if input.run_seconds is not None else 0
+            did_slot = await _acquire_did_slot_with_wait(
+                input.job_id, run_seconds, originator=originator
+            )
+            if did_slot:
+                _inject_did_slot(job, did_slot)
         # leased_did lives in metadata, not voice.params — the SDK splats
         # voice.params into a closed-kwarg function and a stray key raises TypeError.
         inbound_did = (job.get("metadata") or {}).get("leased_did")
@@ -366,7 +374,8 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
 
 async def _try_acquire_child_slot(timeout: float = 0.05) -> bool:
     try:
-        await asyncio.wait_for(_child_semaphore.acquire(), timeout=timeout)
+        async with asyncio.timeout(timeout):
+            await _child_semaphore.acquire()
         return True
     except TimeoutError:
         return False
@@ -375,10 +384,8 @@ async def _try_acquire_child_slot(timeout: float = 0.05) -> bool:
 async def _acquire_child_slot() -> None:
     while True:
         try:
-            await asyncio.wait_for(
-                _child_semaphore.acquire(),
-                timeout=_CHILD_SLOT_HEARTBEAT_SECONDS,
-            )
+            async with asyncio.timeout(_CHILD_SLOT_HEARTBEAT_SECONDS):
+                await _child_semaphore.acquire()
             return
         except TimeoutError:
             activity.heartbeat("waiting_for_child_slot")
@@ -1056,6 +1063,8 @@ def _child_environment(job: dict[str, Any]) -> dict[str, str]:
     # runtime values reach the child only through the job's secret_env refs.
     for name in _customer_provider_env_keys():
         env.pop(name, None)
+    if is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or ""):
+        env.pop("VAPI_PUBLIC_API_KEY", None)
     # A job-declared secret ref (provider key, sink/target secret) must never
     # be satisfied by simply inheriting the worker's own value for that name —
     # pop it here so only a successful resolution (below, or the metadata
@@ -1182,7 +1191,7 @@ def _refuse_unlisted_secret_env_setting(ref: dict[str, Any]) -> None:
     A ref for a customer provider key is left to the customer-key rule in
     _resolve_voice_secret_env, which refuses it before any setting is read.
     """
-    if str(ref.get("key") or "") in _customer_provider_env_keys():
+    if _is_customer_provider_env_key(str(ref.get("key") or "")):
         return
     name = ref.get("setting")
     if isinstance(name, str) and name in _SECRET_ENV_SETTING_NAMES:
@@ -1203,7 +1212,7 @@ def _refuse_unlisted_secret_env_passthrough(ref: dict[str, Any]) -> None:
     given. A ref for a customer provider key is left to the customer-key rule
     there, which refuses it before any worker env var is read.
     """
-    if str(ref.get("key") or "") in _customer_provider_env_keys():
+    if _is_customer_provider_env_key(str(ref.get("key") or "")):
         return
     name = ref.get("source") or ref.get("key")
     if isinstance(name, str) and name in _SECRET_ENV_PASSTHROUGH_NAMES:
@@ -1249,6 +1258,7 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
             )
             if value:
                 resolved[str(key)] = str(value)
+        _refuse_missing_vapi_public_control_key(job, resolved, cache)
         return resolved
 
     return await _run_db(_resolve)
@@ -1311,7 +1321,7 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
             # vars, which are the platform's key by design, so raise
             # unconditionally rather than only when unset.
             if (
-                str(key) in _customer_provider_env_keys()
+                _is_customer_provider_env_key(str(key))
                 and manager != "provider_credentials"
             ):
                 source = str(ref.get("source") or ref.get("setting") or key)
@@ -1349,6 +1359,51 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
     return await _run_db(_resolve)
 
 
+def _refuse_missing_vapi_public_control_key(
+    job: dict[str, Any], resolved: dict[str, str], cache: dict[str, Any]
+) -> None:
+    """Cloud runs of an authenticated Vapi assistant require its saved public
+    control key before spawn, even if an old payload omits its ref."""
+    if not is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or ""):
+        return
+    refs = (job.get("metadata") or {}).get("secret_env") or []
+    credential_ids = {
+        ref.get("credential_id")
+        for ref in refs
+        if ref.get("key") == "VAPI_API_KEY"
+        and ref.get("manager") == "provider_credentials"
+    }
+    requires_key = False
+    for credential_id in credential_ids:
+        credential = cache.get(credential_id)
+        if credential is not None and credential.provider_type == "vapi":
+            config = credential.config_json or {}
+            plan = config.get("monitorPlan") if isinstance(config, dict) else None
+            requires_key = requires_key or (
+                isinstance(plan, dict)
+                and plan.get("controlAuthenticationEnabled") is True
+            )
+            if (
+                len(credential_ids) == 1
+                and resolved.get("VAPI_PUBLIC_API_KEY")
+                and any(
+                    ref.get("key") == "VAPI_PUBLIC_API_KEY"
+                    and ref.get("manager") == "provider_credentials"
+                    and ref.get("credential_id") == credential_id
+                    for ref in refs
+                )
+            ):
+                return
+    if not requires_key:
+        return
+    raise ApplicationError(
+        "This Vapi assistant has authentication on. Save its Vapi public key on "
+        "the agent's Vapi connection to test it here. No call was started.",
+        type="vapi_public_control_key_required",
+        non_retryable=True,
+    )
+
+
 def _resolve_provider_credential(
     ref: dict[str, Any],
     cache: dict[str, Any],
@@ -1383,11 +1438,54 @@ def _resolve_provider_credential(
     if organization_id is not None:
         _require_credential_organization(credentials, credential_id, organization_id)
     field = ref.get("field")
-    value = (
-        credentials.get_api_secret()
-        if field == "api_secret"
-        else credentials.get_api_key()
-    )
+    if env_key == "VAPI_PUBLIC_API_KEY" or field == "public_api_key":
+        # The public control key is saved in this customer's target config,
+        # not the worker environment, private API key or LiveKit api_secret.
+        if (
+            env_key != "VAPI_PUBLIC_API_KEY"
+            or field != "public_api_key"
+            or credentials.provider_type != "vapi"
+        ):
+            raise ApplicationError(
+                "Invalid Vapi public control credential reference",
+                type="provider_credentials_missing",
+                non_retryable=True,
+            )
+        config = credentials.config_json or {}
+        plan = config.get("monitorPlan", {}) if isinstance(config, dict) else None
+        authenticated = (
+            plan.get("controlAuthenticationEnabled", False)
+            if isinstance(plan, dict)
+            else None
+        )
+        if type(authenticated) is not bool:
+            raise ApplicationError(
+                "Invalid Vapi control authentication configuration",
+                type="provider_credentials_missing",
+                non_retryable=True,
+            )
+        if not authenticated:
+            return None
+        # The key saved on the agent's Vapi connection is the row's encrypted
+        # api_secret; a plaintext config_json key is a read fallback only.
+        saved_key = credentials.get_api_secret()
+        value = saved_key.strip() if isinstance(saved_key, str) else None
+        if not value:
+            public_key = config.get("public_api_key")
+            value = public_key.strip() if isinstance(public_key, str) else None
+        if not value:
+            raise ApplicationError(
+                "This Vapi assistant has authentication on. Save its Vapi public key "
+                "on the agent's Vapi connection to test it here. No call was started.",
+                type="vapi_public_control_key_required",
+                non_retryable=True,
+            )
+    else:
+        value = (
+            credentials.get_api_secret()
+            if field == "api_secret"
+            else credentials.get_api_key()
+        )
     if not value:
         raise ApplicationError(
             f"provider credential {credential_id} has no {field or 'api_key'} "
@@ -1423,7 +1521,114 @@ def _require_credential_organization(
         )
 
 
-async def _acquire_did_slot(job_id: str, run_seconds: int) -> dict[str, Any] | None:
+class _DidPoolExhaustedError(RuntimeError):
+    """Raised when the DID lease pool has no free slot available right now."""
+
+
+_DID_POOL_EXHAUSTED_CODES = frozenset(
+    {
+        "pool_exhausted",
+        "did_pool_exhausted",
+        "no_free_slot",
+        "no_available_slot",
+        "slots_exhausted",
+        "capacity_exhausted",
+    }
+)
+_DID_POOL_EXHAUSTED_PHRASES = (
+    "pool exhausted",
+    "pool_exhausted",
+    "no free slot",
+    "no available slot",
+    "no free did",
+    "no available did",
+    "all slots",
+    "capacity exhausted",
+)
+
+
+def _is_did_pool_exhausted(out: bytes) -> bool:
+    """Whether a non-zero DID lease script exit indicates transient pool exhaustion."""
+    text = out.decode("utf-8", "replace").strip()
+    if not text:
+        return False
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict):
+        for key in ("code", "error"):
+            val = str(parsed.get(key) or "").strip().lower()
+            if val in _DID_POOL_EXHAUSTED_CODES or any(
+                p in val for p in _DID_POOL_EXHAUSTED_PHRASES
+            ):
+                return True
+    lowered = text.lower()
+    return any(phrase in lowered for phrase in _DID_POOL_EXHAUSTED_PHRASES)
+
+
+def _env_nonneg_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        val = float(raw)
+        return val if val >= 0 else default
+    except ValueError:
+        return default
+
+
+async def _acquire_did_slot_with_wait(
+    job_id: str, run_seconds: int, *, originator: str | None
+) -> dict[str, Any] | None:
+    """Acquire a DID slot, waiting with jittered backoff when an originator run hits pool exhaustion."""
+    if not originator:
+        return await _acquire_did_slot(job_id, run_seconds)
+
+    max_wait = _env_nonneg_float("ALK_DID_POOL_WAIT_MAX_SECONDS", 120.0)
+    poll_base = max(0.05, _env_nonneg_float("ALK_DID_POOL_POLL_BASE_SECONDS", 2.0))
+    poll_max = max(poll_base, _env_nonneg_float("ALK_DID_POOL_POLL_MAX_SECONDS", 10.0))
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + max_wait
+    delay = poll_base
+    attempt = 0
+
+    while True:
+        attempt += 1
+        try:
+            try:
+                return await _acquire_did_slot(
+                    job_id, run_seconds, raise_on_exhausted=True
+                )
+            except TypeError:
+                # Compatibility for unit tests monkeypatching _acquire_did_slot with 2 args.
+                return await _acquire_did_slot(job_id, run_seconds)
+        except _DidPoolExhaustedError as exc:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise ApplicationError(
+                    "Outbound simulation could not lease a phone number (DID) for the "
+                    f"{originator} originator because all pool slots remained in use "
+                    f"for {int(max_wait)}s; retry once an active call finishes",
+                    type="did_pool_exhausted",
+                    non_retryable=False,
+                ) from exc
+            activity.heartbeat(
+                {
+                    "phase": "waiting_for_did_slot",
+                    "originator": str(originator),
+                    "attempt": attempt,
+                }
+            )
+            jitter = random.uniform(0.0, min(1.0, delay * 0.25))
+            await asyncio.sleep(min(remaining, delay + jitter))
+            delay = min(poll_max, delay * 2.0)
+
+
+async def _acquire_did_slot(
+    job_id: str, run_seconds: int, *, raise_on_exhausted: bool = False
+) -> dict[str, Any] | None:
     """Lease one DID slot from the livekit-infra inbound-simulator pool
     (tasks #115-119). Returns a normalized slot dict (``did``,
     ``dispatch_rule_name``, ``slot_id``) or None when no lease script is
@@ -1457,6 +1662,8 @@ async def _acquire_did_slot(job_id: str, run_seconds: int) -> dict[str, Any] | N
         )
         out, _ = await proc.communicate()
         if proc.returncode != 0:
+            if raise_on_exhausted and _is_did_pool_exhausted(out):
+                raise _DidPoolExhaustedError(f"DID pool exhausted for {job_id}")
             activity.logger.warning(f"DID lease acquire failed for {job_id}: {out!r}")
             return None
         # The livekit-infra CLI emits indented JSON, not JSONL. Parsing only
@@ -1474,6 +1681,8 @@ async def _acquire_did_slot(job_id: str, run_seconds: int) -> dict[str, Any] | N
         # freeing a slot another run now holds.
         slot["run_id"] = job_id
         return slot
+    except _DidPoolExhaustedError:
+        raise
     except Exception as exc:  # noqa: BLE001
         activity.logger.warning(f"DID lease acquire error for {job_id}: {exc}")
         return None

@@ -30,6 +30,12 @@ from agentcc.contracts.gateway_admin import (
 from agentcc.contracts.gateway_admin import AlertRuleConfig as GatewayAlertRuleConfig
 from agentcc.contracts.gateway_admin import GatewayAdminContractModel
 from agentcc.contracts.gateway_admin import (
+    GuardrailCheck as GatewayGuardrailCheck,
+)
+from agentcc.contracts.gateway_admin import (
+    GuardrailConfig as GatewayGuardrailConfig,
+)
+from agentcc.contracts.gateway_admin import (
     KeyGuardrailPolicy as GatewayKeyGuardrailPolicy,
 )
 from agentcc.contracts.gateway_admin import OrgConfig as GatewayOrgConfig
@@ -190,6 +196,10 @@ _ALERT_RULE_INPUT_FIELDS = frozenset(_contract_input_fields(GatewayAlertRuleConf
 _ALERT_CHANNEL_INPUT_FIELDS = frozenset(
     _contract_input_fields(GatewayAlertChannelConfig)
 )
+_GUARDRAIL_CHECK_INPUT_FIELDS = frozenset(_contract_input_fields(GatewayGuardrailCheck))
+_GUARDRAIL_CONFIG_INPUT_FIELDS = frozenset(
+    _contract_input_fields(GatewayGuardrailConfig)
+)
 
 # Keys the Monitoring UI stores on alert rules/channels to drive its own
 # rendering (severity chip, Active/Disabled status). The gateway has no
@@ -333,7 +343,7 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         # A name saved more than once is ambiguous and is never filled.
         repeated = ambiguous_check_names(policy.checks)
         stored_map[str(policy.id)] = {
-            check.get("name"): check.get("config") or {}
+            check.get("name"): check
             for check in (policy.checks or [])
             if isinstance(check, dict)
             and check.get("name")
@@ -406,21 +416,52 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
             continue
         pid = check.get("_policy")
         cfg = check.get("config")
-        if not isinstance(cfg, dict):
-            continue
         if not pid or not check_name:
-            _strip_sentinels(cfg)
+            if isinstance(cfg, dict):
+                _strip_sentinels(cfg)
+            for key, value in list(check.items()):
+                if value == ENCRYPTED_SENTINEL:
+                    del check[key]
             continue
         policy_secrets = decrypted_map.get(pid, {})
         check_secrets = policy_secrets.get(check_name, {})
         # A stored credential goes only to the destination it was saved for:
         # the check's destination fields must equal the policy's own stored
         # config for this check, or the sentinel is dropped unfilled.
-        stored = stored_map.get(pid, {}).get(check_name)
-        destination_matches = same_destination(
-            cfg, stored
-        ) and destination_fingerprint_matches(cfg, check_secrets)
-        dropped = _restore_mapping(cfg, check_secrets, destination_matches)
+        stored_check = stored_map.get(pid, {}).get(check_name)
+        stored_cfg = (
+            stored_check.get("config") if isinstance(stored_check, dict) else None
+        )
+        # The check's own destination fields count as well as its config's.
+        destination_matches = (
+            isinstance(stored_check, dict)
+            and same_destination(check, stored_check)
+            and (
+                (not isinstance(cfg, dict) and not isinstance(stored_cfg, dict))
+                or same_destination(
+                    cfg if isinstance(cfg, dict) else {},
+                    stored_cfg if isinstance(stored_cfg, dict) else {},
+                )
+            )
+            and destination_fingerprint_matches(cfg, check_secrets)
+        )
+        dropped = False
+        if isinstance(cfg, dict):
+            dropped = _restore_mapping(cfg, check_secrets, destination_matches)
+        # A credential one level up (``client_id`` beside ``config``).
+        for key, value in list(check.items()):
+            if value == ENCRYPTED_SENTINEL:
+                if (
+                    destination_matches
+                    and key != DESTINATION_FINGERPRINT_KEY
+                    and key in check_secrets
+                ):
+                    check[key] = check_secrets[key]
+                else:
+                    del check[key]
+                    dropped = dropped or any(
+                        k != DESTINATION_FINGERPRINT_KEY for k in check_secrets
+                    )
         if dropped and not destination_matches:
             logger.warning(
                 "guardrail_credential_destination_mismatch",
@@ -432,11 +473,16 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
 def _drop_sentinels(checks, sentinel):
     entries = checks if isinstance(checks, list) else list((checks or {}).values())
     for check in entries:
-        cfg = check.get("config") if isinstance(check, dict) else None
+        if not isinstance(check, dict):
+            continue
+        cfg = check.get("config")
         if isinstance(cfg, dict):
             for key, value in list(cfg.items()):
                 if value == sentinel:
                     del cfg[key]
+        for key, value in list(check.items()):
+            if value == sentinel:
+                del check[key]
 
 
 class GuardrailCheckCollision(ValueError):
@@ -603,15 +649,22 @@ def _transform_guardrails(
         for name, cfg in raw_checks.items():
             registry_name = _registry_name(name)
             mapped_spellings.setdefault(registry_name, []).append(name)
-            # Strip internal metadata keys before forwarding to gateway
-            clean_cfg = (
-                {k: v for k, v in cfg.items() if not k.startswith("_")}
-                if isinstance(cfg, dict)
-                else cfg
-            )
-            top_provider = (
-                clean_cfg.pop("provider", None) if isinstance(clean_cfg, dict) else None
-            )
+            # Forward only contract-accepted fields (Settings > Org Config may
+            # also store editor keys such as _originalName, mode, threshold,
+            # stage/phase, or top-level provider alongside config).
+            clean_cfg = cfg
+            top_provider = None
+            if isinstance(cfg, dict):
+                clean_cfg = {
+                    k: v for k, v in cfg.items() if k in _GUARDRAIL_CHECK_INPUT_FIELDS
+                }
+                if (
+                    "threshold" in cfg
+                    and "confidence_threshold" not in clean_cfg
+                    and "confidenceThreshold" not in clean_cfg
+                ):
+                    clean_cfg["confidence_threshold"] = cfg["threshold"]
+                top_provider = cfg.get("provider")
             inner = clean_cfg.get("config") if isinstance(clean_cfg, dict) else None
             if isinstance(clean_cfg, dict):
                 if isinstance(top_provider, str) and top_provider.strip():
@@ -633,7 +686,14 @@ def _transform_guardrails(
         )
         if org_id:
             _inject_fi_credentials(mapped, org_id)
-        return {**guardrails_data, "checks": mapped}
+        return {
+            **{
+                k: v
+                for k, v in guardrails_data.items()
+                if k in _GUARDRAIL_CONFIG_INPUT_FIELDS
+            },
+            "checks": mapped,
+        }
 
     # A populated rules array takes precedence over an empty checks placeholder.
     # Even an empty rules array must be projected to the gateway's checks map.
@@ -820,11 +880,16 @@ def _inject_fi_credentials(checks, org_id):
             enabled=True,
             deleted=False,
         ).first()
-        if org_key:
+        if org_key and org_key.secret_key:
             cfg["api_key"] = org_key.api_key
             cfg["secret_key"] = org_key.secret_key
             logger.info(
                 "fi_credentials_injected",
+                org_id=str(org_id),
+            )
+        elif org_key:
+            logger.warning(
+                "fi_credentials_unreadable",
                 org_id=str(org_id),
             )
         else:
@@ -1693,12 +1758,23 @@ _ENTITLEMENT_LOG_STORAGE_FEATURES = (
 )
 
 
+def _normalize_config_log_storage_mode(raw_mode: Any) -> str:
+    normalized = str(raw_mode).strip().lower()
+    if normalized == "zdr":
+        return "off"
+    if normalized in _VALID_LOG_STORAGE_MODES:
+        return normalized
+    return "off"
+
+
 def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
     """Resolve the org's gateway_log_storage_mode for config push / ZDR checks.
 
     Checks ``OrganizationRetentionPolicy`` (when installed), then
-    ``PlanEntitlement`` per-org overrides, then ``privacy['gateway_log_storage_mode']``.
-    Fails closed to ``"off"`` on lookup error.
+    ``PlanEntitlement`` per-org overrides, then ``privacy['gateway_log_storage_mode']``
+    (reading the active ``AgentccOrgConfig.privacy`` when ``privacy`` is None),
+    then the ingestion default (``log_ingestion._default_log_storage_mode``).
+    Fails closed to ``"off"`` on unknown values or lookup error.
     """
     try:
         retention_policy_cls: Any = None
@@ -1720,8 +1796,7 @@ def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
                 .first()
             )
             if mode is not None:
-                normalized = str(mode).strip().lower()
-                return normalized if normalized in _VALID_LOG_STORAGE_MODES else "off"
+                return _normalize_config_log_storage_mode(mode)
 
         entitlement_model: Any = None
         try:
@@ -1735,30 +1810,56 @@ def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
             ent = (
                 entitlement_model.objects.filter(
                     organization_id=org_id,
-                    feature__in=_ENTITLEMENT_LOG_STORAGE_FEATURES,
+                    feature="gateway_log_storage_mode",
                     deleted=False,
                 )
                 .only("value_int", "value_bool")
                 .first()
             )
+            if ent is None:
+                ent = (
+                    entitlement_model.objects.filter(
+                        organization_id=org_id,
+                        feature__in=_ENTITLEMENT_LOG_STORAGE_FEATURES,
+                        deleted=False,
+                    )
+                    .only("value_int", "value_bool")
+                    .first()
+                )
             if ent is not None:
                 if ent.value_bool is False or ent.value_int == 0:
                     return "off"
                 if ent.value_int == 2:
                     return "observe_100"
-                if ent.value_bool is True or ent.value_int == 1:
+                if ent.value_int == 1 or (
+                    ent.value_int is None and ent.value_bool is True
+                ):
                     return "raw_050"
+                return "off"
 
-        if isinstance(privacy, dict):
-            raw_mode = privacy.get("gateway_log_storage_mode") or privacy.get(
-                "gatewayLogStorageMode"
+        effective_privacy = privacy
+        if effective_privacy is None:
+            effective_privacy = (
+                AgentccOrgConfig.no_workspace_objects.filter(
+                    organization_id=org_id,
+                    is_active=True,
+                    deleted=False,
+                )
+                .values_list("privacy", flat=True)
+                .first()
             )
+        if isinstance(effective_privacy, dict):
+            raw_mode = effective_privacy.get(
+                "gateway_log_storage_mode"
+            ) or effective_privacy.get("gatewayLogStorageMode")
             if raw_mode is not None:
-                normalized = str(raw_mode).strip().lower()
-                return normalized if normalized in _VALID_LOG_STORAGE_MODES else "off"
+                return _normalize_config_log_storage_mode(raw_mode)
 
-        return "raw_050"
-    except Exception:
+        # No explicit choice: the same default ingestion applies ("off" on Cloud).
+        from agentcc.services.log_ingestion import _default_log_storage_mode
+
+        return _default_log_storage_mode()
+    except Exception:  # noqa: BLE001 - fail closed to off so ZDR is never bypassed
         logger.exception(
             "gateway_log_storage_mode_config_push_lookup_failed",
             org_id=str(org_id),
@@ -1803,6 +1904,95 @@ def _load_metadata_properties(org_id):
     )
 
 
+def _has_mcp_credential_references(mcp: dict[str, Any]) -> bool:
+    servers = mcp.get("servers")
+    if isinstance(servers, dict) and any(
+        isinstance(server, dict) and isinstance(server.get("credential"), dict)
+        for server in servers.values()
+    ):
+        return True
+    for key in ("managed_tools", "managedTools"):
+        section = mcp.get(key)
+        if isinstance(section, dict):
+            creds = section.get("credentials")
+            if isinstance(creds, dict) and any(
+                isinstance(entry, dict) for entry in creds.values()
+            ):
+                return True
+    return False
+
+
+def _assemble_mcp_credentials(org_id) -> dict[str, dict[str, Any]]:
+    try:
+        uuid.UUID(str(org_id))
+    except (ValueError, TypeError):
+        return {}
+    from agentcc.services import mcp_credentials
+
+    return mcp_credentials.assemble_for_push(org_id)
+
+
+def _mcp_payload(org_id, mcp):
+    """Return org MCP config for push with vault secrets and group members resolved.
+
+    Stored org configs never hold plaintext secrets (any stray ``secret`` field
+    is stripped first) and keep canonical ``group:<workspace_id>`` principals in
+    ``virtual_servers[*].access``. Active shared static credentials from
+    ``mcp_credentials.assemble_for_push`` and active workspace-group member user
+    IDs are attached only on a copy of ``mcp``, leaving ``config.mcp`` untouched.
+    """
+    if not isinstance(mcp, dict):
+        return mcp
+    has_creds = _has_mcp_credential_references(mcp)
+    from agentcc.services.connector_virtual_bundles import (
+        expand_virtual_server_group_access,
+        has_virtual_server_group_principals,
+    )
+
+    has_groups = has_virtual_server_group_principals(mcp)
+    if not has_creds and not has_groups:
+        return mcp
+    result = copy.deepcopy(mcp)
+    if has_creds:
+        servers = result.get("servers")
+        if isinstance(servers, dict):
+            for server in servers.values():
+                if isinstance(server, dict) and isinstance(
+                    server.get("credential"), dict
+                ):
+                    server["credential"].pop("secret", None)
+        managed_creds_maps: list[dict[str, Any]] = []
+        for key in ("managed_tools", "managedTools"):
+            section = result.get(key)
+            if isinstance(section, dict) and isinstance(
+                section.get("credentials"), dict
+            ):
+                creds = section["credentials"]
+                for entry in creds.values():
+                    if isinstance(entry, dict):
+                        entry.pop("secret", None)
+                managed_creds_maps.append(creds)
+
+        from agentcc.services import mcp_credentials
+
+        secrets = _assemble_mcp_credentials(org_id)
+        for server_id, secret in secrets.items():
+            if mcp_credentials.is_managed(server_id):
+                for creds in managed_creds_maps:
+                    entry = creds.get(server_id)
+                    if isinstance(entry, dict) and entry.get("state") == "active":
+                        entry["secret"] = secret
+                        break
+            elif isinstance(servers, dict):
+                server = servers.get(server_id)
+                cred = server.get("credential") if isinstance(server, dict) else None
+                if isinstance(cred, dict) and cred.get("state") == "active":
+                    cred["secret"] = secret
+    if has_groups:
+        result = expand_virtual_server_group_access(org_id, result)
+    return result
+
+
 def _build_payload(org_id, config, *, refuse_collisions=False):
     """Build the config payload for the gateway, assembling providers from credentials.
 
@@ -1836,7 +2026,7 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
         "alerting": _normalize_alerting(config.alerting),
         "privacy": _privacy_payload(org_id, config.privacy),
         "tool_policy": config.tool_policy,
-        "mcp": config.mcp,
+        "mcp": _mcp_payload(org_id, config.mcp),
         "a2a": config.a2a,
         "audit": config.audit,
         "model_database": config.model_database,

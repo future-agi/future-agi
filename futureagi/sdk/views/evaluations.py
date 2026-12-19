@@ -6,7 +6,6 @@ from django.core.exceptions import ValidationError
 from django.db.models import Count, Q
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework.parsers import JSONParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
@@ -75,9 +74,11 @@ from sdk.utils.evaluations import (
     _run_batched_standalone_eval,
     _run_protect,
     _run_standalone_eval,
+    _validate_protect_standalone_template,
 )
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.general_methods import GeneralMethods
@@ -409,7 +410,10 @@ def _standalone_error_response(gm, error):
     from model_hub.views.utils.evals import failed_evaluation_reason
 
     refusal = input_too_large_refusal(error)
-    if refusal is not None:
+    unsupported = _unsupported_protect_rule(error)
+    if unsupported is not None:
+        response = gm.bad_request(str(unsupported))
+    elif refusal is not None:
         response = Response(
             build_error_envelope(str(refusal), code=INPUT_TOO_LARGE_NOT_SENT),
             status=400,
@@ -806,11 +810,12 @@ class StandaloneEvalView_v2(APIView):
             # the resolved row in its context and does not look it up again.
             try:
                 eval_template = EvalTemplate.no_workspace_objects.get(
-                    Q(name=eval_name)
-                    & (
-                        Q(organization=organization, workspace=request.workspace)
-                        | Q(organization__isnull=True)
-                    )
+                    visible_eval_template_q(
+                        getattr(organization, "id", None),
+                        getattr(request, "workspace", None),
+                    ),
+                    name=eval_name,
+                    deleted=False,
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.custom_error_response(
@@ -840,6 +845,13 @@ class StandaloneEvalView_v2(APIView):
             )
             if gate_response is not None:
                 return gate_response
+
+            _validate_protect_standalone_template(
+                eval_template,
+                model,
+                serializer.validated_data.get("config", {}),
+                organization=organization,
+            )
 
             if claim is not None:
                 claim.eval_template_id = str(eval_template.id)

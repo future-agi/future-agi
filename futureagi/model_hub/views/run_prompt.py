@@ -18,7 +18,7 @@ from django.db.models import Q
 from django.http import Http404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import viewsets
+from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
@@ -35,6 +35,7 @@ from agentic_eval.core.utils.jinja_utils import (
     render_variables,
     replace_placeholders_literally,
 )
+from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
@@ -42,9 +43,14 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
     provider_key_error_message,
 )
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
+from agentic_eval.core_evals.run_prompt.model_pricing import (
+    get_model_pricing,
+    scheduled_rates,
+)
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
 )
+from integrations.services.credentials import EncryptionKeyNotConfigured
 from model_hub.models.api_key import (
     DISCOVERY_CONFIG_KEYS,
     ApiKey,
@@ -104,6 +110,7 @@ from model_hub.utils.bounded_template_render import (
     render_jinja_bounded,
 )
 from model_hub.utils.column_concurrency import bounded_concurrency
+from model_hub.utils.credential_encryption import log_credential_write_refused
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
     DISALLOWED_CREDENTIAL_FIELDS,
@@ -210,6 +217,34 @@ def _request_run_prompter_queryset(request):
         organization=_request_organization(request),
         deleted=False,
     )
+
+
+_CATALOGUE_BY_NAME = {
+    model["model_name"]: model
+    for model in AVAILABLE_MODELS
+    if isinstance(model, dict) and isinstance(model.get("model_name"), str)
+}
+
+
+def _display_pricing(model: dict) -> Any:
+    """The price a model picker shows for ``model``.
+
+    A catalogue entry, carrying the catalogue's own pricing under its exact
+    name, shows get_model_pricing's price in force now. A custom or discovered
+    model keeps the pricing it carries, even under a catalogue name.
+    """
+    pricing = model.get("pricing")
+    name = model.get("model_name")
+    if not isinstance(name, str):
+        return pricing
+    entry = _CATALOGUE_BY_NAME.get(name)
+    if entry is None or not pricing or pricing != entry.get("pricing"):
+        return pricing
+    # Only a scheduled name's price changes with the date; for the rest the
+    # catalogue's pricing is already in force, so the list skips the lookup.
+    if scheduled_rates(name) is None:
+        return pricing
+    return get_model_pricing(name)
 
 
 def _extract_tool_ids(tools):
@@ -565,6 +600,10 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     if api_key.workspace_id is None:
                         api_key.disable_auto_workspace_assignment = True
                     api_key.save()
+            except EncryptionKeyNotConfigured as exc:
+                return self._gm.bad_request(
+                    log_credential_write_refused(exc, endpoint="api_keys_create")
+                )
             except Exception:
                 return self._gm.bad_request(get_error_message("UNABLE_TO_ADD_API_KEY"))
 
@@ -687,7 +726,13 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                 provider,
                 validated_data["key"],
             )
-        self.perform_update(serializer)
+        try:
+            with transaction.atomic():
+                self.perform_update(serializer)
+        except EncryptionKeyNotConfigured as exc:
+            return self._gm.bad_request(
+                log_credential_write_refused(exc, endpoint="api_keys_update")
+            )
         response_data = dict(serializer.data)
         response_data["verification_status"] = verification_status
         return Response(response_data)
@@ -884,12 +929,18 @@ def render_template(
 
         # Named fields only: no attribute access, conversions or nested specs,
         # so a saved template reads only the row data in ``context``.
-        return render_named_fields(template_str, context)
+        rendered = render_named_fields(template_str, context)
+        if len(rendered) > _MAX_JINJA_RENDER_CHARS:
+            raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS)
+        return rendered
 
     elif template_format == TEMPLATE_FORMAT_MUSTACHE:
         # Keys are looked up as data only (_mustache_get_key). Partials are
         # not supported, so nothing is read from disk.
-        return str(chevron.render(template_str, context, partials_path=None))
+        rendered = str(chevron.render(template_str, context, partials_path=None))
+        if len(rendered) > _MAX_JINJA_RENDER_CHARS:
+            raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS)
+        return rendered
 
     elif template_format == TEMPLATE_FORMAT_JINJA2:
         # Names with spaces are not Jinja identifiers. Their values are bound
@@ -2289,6 +2340,17 @@ class RunPrompts:
             cell.save()
 
 
+class AddRunPromptColumnResultSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    column_id = serializers.UUIDField()
+    run_prompt_id = serializers.UUIDField()
+
+
+class AddRunPromptColumnResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AddRunPromptColumnResultSerializer()
+
+
 class AddRunPromptColumnView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -2296,7 +2358,7 @@ class AddRunPromptColumnView(APIView):
     @validated_request(
         request_serializer=AddRunPromptSerializer,
         responses={
-            200: DevelopDatasetMessageResponseSerializer,
+            200: AddRunPromptColumnResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -2393,6 +2455,7 @@ class AddRunPromptColumnView(APIView):
                     run_prompter.tools.set(tools)
 
                 run_prompter_id = str(run_prompter.id)
+                column_id = str(column.id)
 
             # After transaction commits, trigger workflow and update status
             from model_hub.tasks.run_prompt import process_prompts_single
@@ -2425,7 +2488,13 @@ class AddRunPromptColumnView(APIView):
                     "Failed to start run prompt workflow"
                 )
 
-            return self._gm.success_response("Run prompt column added successfully")
+            return self._gm.success_response(
+                {
+                    "message": "Run prompt column added successfully",
+                    "column_id": column_id,
+                    "run_prompt_id": run_prompter_id,
+                }
+            )
 
         except Exception as e:
             traceback.print_exc()
@@ -2530,6 +2599,9 @@ class PreviewRunPromptColumnView(APIView):
                         row_id=row.id,
                         col_id=None,
                         model_name=config.get("model", ""),
+                        template_format=(config.get("run_prompt_config") or {}).get(
+                            "template_format"
+                        ),
                     )
                     if output_format != "audio":
                         messages = remove_empty_text_from_messages(messages)
@@ -2902,7 +2974,10 @@ class RetrieveRunPromptOptionsView(APIView):
             available_models = []
             for model in model_manager.models:
                 assert isinstance(model, dict)
-                available_models.append(model.copy())
+                row = model.copy()
+                if "pricing" in row:
+                    row["pricing"] = _display_pricing(model)
+                available_models.append(row)
 
             # Get provider status using workspace-first, organization-second precedence
             # across native ApiKeys and AI Gateway BYOK credentials
@@ -3263,7 +3338,7 @@ class LiteLLMModelListView(APIView):
                 "cutoff": model.get("cutoff"),
                 "rate_limits": model.get("rate_limits"),
                 "latency": model.get("latency"),
-                "pricing": model.get("pricing"),
+                "pricing": _display_pricing(model),
                 "type": key_type,
             }
             response_data.append(model_data)

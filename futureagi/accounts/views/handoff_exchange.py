@@ -26,7 +26,6 @@ from rest_framework.exceptions import (
     ParseError,
     UnsupportedMediaType,
 )
-from rest_framework.parsers import JSONParser
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -45,6 +44,7 @@ from accounts.services.handoff_exchange import (
     redeem,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 
 logger = structlog.get_logger(__name__)
 
@@ -104,8 +104,8 @@ def _app_origin():
     return f"{parts.scheme}://{parts.netloc}".lower()
 
 
-def _allowed_ws_origins(request):
-    """Return the exact set of trusted UI origins permitted to mint WS tickets.
+def _allowed_ui_origins(request):
+    """Return the exact set of trusted UI origins for handoff & WS endpoints.
 
     Always requires ``APP_BASE_URL`` to be configured. Includes ``APP_BASE_URL``
     and ``FRONTEND_URL`` (when set). On self-hosted loopback deployments
@@ -161,6 +161,9 @@ def _allowed_ws_origins(request):
                 allowed.add(fwd_origin)
 
     return allowed
+
+
+_allowed_ws_origins = _allowed_ui_origins
 
 
 def _refused():
@@ -239,8 +242,10 @@ class HandoffRedeemView(APIView):
         ),
     )
     def post(self, request):
-        expected_origin = _app_origin()
-        if expected_origin is None or request.headers.get("Origin") != expected_origin:
+        allowed_origins = _allowed_ui_origins(request)
+        raw_origin = request.headers.get("Origin")
+        origin = _normalize_origin(raw_origin) if isinstance(raw_origin, str) else None
+        if not allowed_origins or origin is None or origin not in allowed_origins:
             return _refused()
         data = request.validated_data
         kind = data.get("kind")

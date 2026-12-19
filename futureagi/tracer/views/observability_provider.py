@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.utils import get_request_organization
+from common.utils.page_limits import clamp_page_size
 from simulate.models import AgentDefinition
 from simulate.services.agent_definition import (
     is_masked,
@@ -31,8 +32,10 @@ from tracer.serializers.observability_provider import (
     VerifyAssistantIdRequestSerializer,
     VerifyResponseSerializer,
 )
+from tracer.services.collector_ingest import collector_grants_enabled
 from tracer.services.observability_providers import ObservabilityService
 from tracer.services.observability_switch import (
+    PROVIDER_IMPORT_DISABLED,
     ObservabilityRefused,
     check_observability_prerequisites,
     refusal_body,
@@ -91,8 +94,10 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             queryset = self.get_queryset()
             total_count = queryset.count()
 
-            page_number = int(request.query_params.get("page_number", 0))
-            page_size = int(request.query_params.get("page_size", 20))
+            page_number = max(0, int(request.query_params.get("page_number", 0)))
+            page_size = clamp_page_size(
+                int(request.query_params.get("page_size", 20)), default=20
+            )
 
             start = page_number * page_size
             end = start + page_size
@@ -128,6 +133,15 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             serializer = self.get_serializer(data=request.data)
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
+
+            if (
+                serializer.validated_data.get("enabled", True)
+                and not collector_grants_enabled()
+            ):
+                return Response(
+                    refusal_body(ObservabilityRefused((PROVIDER_IMPORT_DISABLED,))),
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
             project_name = serializer.validated_data["project_name"]
 
@@ -177,6 +191,8 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 ).first()
                 if agent is not None:
                     check_observability_prerequisites(agent)
+                elif not collector_grants_enabled():
+                    raise ObservabilityRefused((PROVIDER_IMPORT_DISABLED,))
             self.perform_update(serializer)
             return self._gm.success_response(serializer.data)
         except ObservabilityRefused as error:

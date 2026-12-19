@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import time
 from collections.abc import Iterable
 from functools import partial
@@ -15,10 +16,19 @@ from django.db import transaction
 from redis.backoff import NoBackoff
 from redis.retry import Retry
 
+from accounts import api_secrets
+from accounts.host_events.config import load_shared_secret
+from accounts.services.org_api_key_secret import is_encrypted_secret
+
 logger = structlog.get_logger(__name__)
 FI_AUTH_REVOKE_CHANNEL = "fi:auth:revoke"
 FI_AUTH_REVOKE_KEY_PREFIX = "fi:auth:revoked:"
 FI_AUTH_REVOKE_TTL_SECONDS = 3600
+FI_AUTH_REVOKE_HEARTBEAT_KEY = "fi:auth:revocation_feed:heartbeat"
+FI_AUTH_REVOKE_HEARTBEAT_TTL_SECONDS = 60
+FI_AUTH_REVOKE_HEARTBEAT_DOMAIN = "fi-auth-revocation-heartbeat/v1\n"
+_HEARTBEAT_MIN_REFRESH_SECONDS = 15.0
+_last_heartbeat_at: dict[tuple[str, str], float] = {}
 
 
 def _revocation_redis_client():
@@ -40,26 +50,82 @@ def _revocation_redis_client():
     return client
 
 
-def publish_key_revocations(pairs: Iterable[tuple[str, str]]) -> int:
-    """Evict credential pairs from collector authentication caches over one
-    bounded Redis connection. Best effort; never raises into the caller.
+def _signed_revocation_heartbeat(now_ms: int | None = None) -> tuple[str, str] | None:
+    """Return ``(key_id, signed_value)`` for ``FI_AUTH_REVOKE_HEARTBEAT_KEY``, or
+    ``None`` when no shared host-events secret is configured."""
+    signing = load_shared_secret()
+    if signing is None:
+        return None
+    key_id, secret = signing
+    ts_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    message = f"{FI_AUTH_REVOKE_HEARTBEAT_DOMAIN}{ts_ms}".encode("ascii")
+    sig = hmac.new(secret, message, hashlib.sha256).hexdigest()
+    return key_id, f"t={ts_ms},kid={key_id},v1={sig}"
 
-    Each pair gets a timestamped ``fi:auth:revoked:<hash>`` marker before its
-    Pub/Sub eviction, so a collector that missed the message still refuses a
-    cached entry filled before the revocation."""
-    cache_keys = list(
-        dict.fromkeys(
-            hashlib.sha256(f"{api_key}:{secret_key}".encode()).hexdigest()
-            for api_key, secret_key in pairs
-            if api_key and secret_key
+
+def touch_revocation_feed_heartbeat(*, force: bool = False) -> bool:
+    """Write a short-lived HMAC-signed heartbeat into Django's revocation Redis so
+    omega-gateway can verify that ``OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL`` targets
+    the same Redis instance receiving ``fi:auth:revoked:*`` and ``fi:auth:revoke``.
+
+    Throttled per process and URL to avoid per-request Redis writes; best effort and
+    never raises into the caller.
+    """
+    signed = _signed_revocation_heartbeat()
+    if signed is None:
+        return False
+    key_id, payload = signed
+    redis_url = str(getattr(settings, "REDIS_URL", "redis://localhost:6379/0"))
+    cache_key = (redis_url, key_id)
+    now_mono = time.monotonic()
+    if (
+        not force
+        and (now_mono - _last_heartbeat_at.get(cache_key, -1e9))
+        < _HEARTBEAT_MIN_REFRESH_SECONDS
+    ):
+        return True
+    try:
+        with _revocation_redis_client() as conn:
+            conn.set(
+                FI_AUTH_REVOKE_HEARTBEAT_KEY,
+                payload,
+                ex=FI_AUTH_REVOKE_HEARTBEAT_TTL_SECONDS,
+            )
+        _last_heartbeat_at[cache_key] = now_mono
+        return True
+    except Exception:
+        logger.warning("fi_auth_revoke_heartbeat_failed", exc_info=True)
+        return False
+
+
+def publish_key_revocations(pairs: Iterable[tuple[str, str | None]]) -> int:
+    """Evict API keys from collector authentication caches over one bounded
+    Redis connection. Best effort; never raises into the caller.
+
+    Always publishes an ``apikey:<sha256(api_key)>`` revocation so eviction works
+    even when ``secret_key`` cannot be decrypted, plus the legacy
+    ``sha256(api_key:secret_key)`` digest when usable plaintext is available."""
+    tokens: list[str] = []
+    for api_key, secret_key in pairs:
+        if not api_key:
+            continue
+        plain = (
+            secret_key
+            if isinstance(secret_key, str)
+            and secret_key
+            and not is_encrypted_secret(secret_key)
+            else None
         )
-    )
+        tokens.extend(api_secrets.revocation_payloads(api_key, plain))
+    cache_keys = list(dict.fromkeys(tokens))
     if not cache_keys:
         return 0
     try:
-        revoked_at_ms = str(int(time.time() * 1000))
+        now_ms = int(time.time() * 1000)
+        revoked_at_ms = str(now_ms)
+        signed_hb = _signed_revocation_heartbeat(now_ms)
         with _revocation_redis_client() as conn:
-            if len(cache_keys) == 1:
+            if len(cache_keys) == 1 and signed_hb is None:
                 conn.set(
                     f"{FI_AUTH_REVOKE_KEY_PREFIX}{cache_keys[0]}",
                     revoked_at_ms,
@@ -75,14 +141,23 @@ def publish_key_revocations(pairs: Iterable[tuple[str, str]]) -> int:
                         ex=FI_AUTH_REVOKE_TTL_SECONDS,
                     )
                     pipe.publish(FI_AUTH_REVOKE_CHANNEL, cache_key)
+                if signed_hb is not None:
+                    pipe.set(
+                        FI_AUTH_REVOKE_HEARTBEAT_KEY,
+                        signed_hb[1],
+                        ex=FI_AUTH_REVOKE_HEARTBEAT_TTL_SECONDS,
+                    )
                 pipe.execute()
+        if signed_hb is not None:
+            redis_url = str(getattr(settings, "REDIS_URL", "redis://localhost:6379/0"))
+            _last_heartbeat_at[(redis_url, signed_hb[0])] = time.monotonic()
         return len(cache_keys)
     except Exception:
         logger.warning("fi_auth_revoke_publish_failed", exc_info=True)
         return 0
 
 
-def publish_key_revocation(api_key: str, secret_key: str) -> None:
+def publish_key_revocation(api_key: str, secret_key: str | None = None) -> None:
     """Evict this credential pair from collector authentication caches.
 
     Best effort, and called synchronously after key saves commit (key creation,
@@ -95,7 +170,7 @@ def publish_key_revocation(api_key: str, secret_key: str) -> None:
 
 def user_key_pairs(
     user_id: Any, *, organization_id: Any = None, using: str = "default"
-) -> list[tuple[str, str]]:
+) -> list[tuple[str, str | None]]:
     """Credential pairs of the API keys belonging to ``user_id`` (optionally
     scoped to ``organization_id``), plus the organization system keys when
     ``user_id`` is that organization's founding user. Raises on lookup errors."""
@@ -106,7 +181,7 @@ def user_key_pairs(
     )
     if organization_id is not None:
         qs = qs.filter(organization_id=organization_id)
-    pairs: list[tuple[str, str]] = list(qs.values_list("api_key", "secret_key"))
+    pairs: list[tuple[str, str | None]] = list(qs.values_list("api_key", "secret_key"))
 
     founder_org_id = organization_id
     if founder_org_id is None:

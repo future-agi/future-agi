@@ -24,13 +24,17 @@ import uuid
 from contextlib import aclosing
 from datetime import UTC, datetime
 from io import BytesIO
-from typing import Any
+from typing import Any, TypeGuard
 
 import httpx
 import jinja2
 import structlog
 from jinja2.sandbox import SandboxedEnvironment
 
+from agentic_eval.core.llm.completion_result import (
+    ProviderRequestRefusalError,
+    extract_provider_refusal,
+)
 from agentic_eval.core.utils.jinja_utils import (
     PLACEHOLDER_PATTERN,
     SpacedPlaceholderPositionError,
@@ -185,6 +189,39 @@ class GradingError(ValueError):
         super().__init__(USER_FACING_EVAL_FAILED)
         self.code = code
         self.diagnostics = diagnostics
+
+
+class ProviderRefusedGradingError(GradingError, ProviderRequestRefusalError):
+    """The judge's provider refused the request with a non-retryable 4xx.
+
+    Still a ``GradingError("upstream_rejected")``: never a verdict, logged once
+    at the evaluation boundary. Its text, though, is the provider's own reason,
+    sanitized by ``extract_provider_refusal`` (status code plus the provider's
+    error message, credentials redacted), and as a
+    ``ProviderRequestRefusalError`` the failed cell shows it, because retrying
+    the same request cannot help.
+    """
+
+    def __init__(self, message: str, *, status_code: int | None = None, **diagnostics):
+        super().__init__("upstream_rejected", **diagnostics)
+        self.args = (message,)
+        self.status_code = status_code
+
+
+def _provider_refusal_error(exc: BaseException) -> ProviderRefusedGradingError | None:
+    """A ``ProviderRefusedGradingError`` for a provider 4xx ``exc``.
+
+    None when the refusal cannot be read; the caller then keeps the neutral
+    ``GradingError``.
+    """
+    try:
+        refusal = extract_provider_refusal(exc)
+    except Exception:  # noqa: BLE001
+        return None
+    if refusal is None:
+        return None
+    status_code, message = refusal
+    return ProviderRefusedGradingError(message, status_code=status_code)
 
 
 class InputTooLargeNotSent(GradingError, EvalConfigError):
@@ -718,9 +755,39 @@ _RENDER_PDF_URL_RE = re.compile(
 )
 
 
-def _is_numeric_stat(value: object) -> bool:
-    """Return True only for real numeric stat values (excluding booleans)."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+# Where the direct-provider fallback sends an organization's saved OpenAI or
+# Anthropic key: the provider's public API. The Django setting
+# AGENT_EVAL_DIRECT_PROVIDER_URLS ({"openai": "<base url>"}) can point a
+# provider elsewhere; no environment variable is read, so FALCON_AI_LLM_URL
+# and the *_API_KEY variables stay ignored on this path. Only the E2E image
+# sets it, to reach its mock model.
+_DIRECT_PROVIDER_URLS = {
+    "anthropic": "https://api.anthropic.com",
+    "openai": "https://api.openai.com",
+}
+
+
+def _direct_provider_url(provider: str) -> str:
+    from django.conf import settings
+
+    configured = getattr(settings, "AGENT_EVAL_DIRECT_PROVIDER_URLS", None)
+    if isinstance(configured, dict):
+        url = str(configured.get(provider) or "").strip().rstrip("/")
+        if url:
+            return url
+    return _DIRECT_PROVIDER_URLS.get(provider, _DIRECT_PROVIDER_URLS["openai"])
+
+
+_SAFE_OBS_TYPE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
+
+
+def _is_numeric_stat(value: object) -> TypeGuard[int | float]:
+    """Return True only for real finite numeric stat values (excluding booleans)."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
 
 
 def _format_root_quick_stats(root: str, data: object) -> str:
@@ -734,11 +801,7 @@ def _format_root_quick_stats(root: str, data: object) -> str:
         return ""
     if root == "trace":
         span_count = data.get("span_count")
-        if (
-            not isinstance(span_count, (int, float))
-            or isinstance(span_count, bool)
-            or span_count <= 0
-        ):
+        if not _is_numeric_stat(span_count) or span_count <= 0:
             return ""
         raw_errors = data.get("error_count", 0)
         error_count = raw_errors if _is_numeric_stat(raw_errors) else 0
@@ -752,17 +815,16 @@ def _format_root_quick_stats(root: str, data: object) -> str:
                 if isinstance(sp, dict):
                     obs_type = sp.get("observation_type", "?")
                     if isinstance(obs_type, str):
-                        type_counts[obs_type] = type_counts.get(obs_type, 0) + 1
+                        safe_type = (
+                            obs_type if _SAFE_OBS_TYPE_RE.match(obs_type) else "?"
+                        )
+                        type_counts[safe_type] = type_counts.get(safe_type, 0) + 1
             if type_counts:
                 out += f"  Span types: {json.dumps(type_counts)}\n"
         return out
 
     trace_count = data.get("trace_count")
-    if (
-        not isinstance(trace_count, (int, float))
-        or isinstance(trace_count, bool)
-        or trace_count <= 0
-    ):
+    if not _is_numeric_stat(trace_count) or trace_count <= 0:
         return ""
     raw_total_spans = data.get("total_spans", 0)
     total_spans = raw_total_spans if _is_numeric_stat(raw_total_spans) else 0
@@ -1990,15 +2052,31 @@ class AgentEvaluator:
                 _rd = kwargs.get(f"{_root}_context", {})
                 tool_scaffolding += f"**{_root}**:\n"
                 if isinstance(_rd, dict):
-                    if _root == "trace" and _rd.get("span_count"):
+                    if (
+                        _root == "trace"
+                        and _is_numeric_stat(_rd.get("span_count"))
+                        and _rd["span_count"] > 0
+                    ):
+                        raw_errors = _rd.get("error_count", 0)
                         tool_scaffolding += EXPLICIT_TRACE_PATH_LEGACY.format(
                             span_count=_rd["span_count"],
-                            error_count=_rd.get("error_count", 0),
+                            error_count=(
+                                raw_errors if _is_numeric_stat(raw_errors) else 0
+                            ),
                         )
-                    elif _root == "session" and _rd.get("trace_count"):
+                    elif (
+                        _root == "session"
+                        and _is_numeric_stat(_rd.get("trace_count"))
+                        and _rd["trace_count"] > 0
+                    ):
+                        raw_total_spans = _rd.get("total_spans", 0)
                         tool_scaffolding += EXPLICIT_SESSION_PATH_LEGACY.format(
                             trace_count=_rd["trace_count"],
-                            total_spans=_rd.get("total_spans", 0),
+                            total_spans=(
+                                raw_total_spans
+                                if _is_numeric_stat(raw_total_spans)
+                                else 0
+                            ),
                         )
                     elif _root in EXPLICIT_PATH_BY_ROOT_LEGACY:
                         tool_scaffolding += EXPLICIT_PATH_BY_ROOT_LEGACY[_root]
@@ -2487,11 +2565,7 @@ class AgentEvaluator:
                 "require_explicit_credentials": True,
             }
 
-        default_url = (
-            "https://api.anthropic.com"
-            if provider == "anthropic"
-            else "https://api.openai.com"
-        )
+        default_url = _direct_provider_url(provider)
         if isinstance(creds, str):
             api_key = creds.strip()
         elif isinstance(creds, dict):
@@ -2975,7 +3049,11 @@ class AgentEvaluator:
                     from accounts.models.organization import Organization
                     from accounts.models.workspace import Workspace
                     from ee.falcon_ai.agent import _is_connector_write_tool
-                    from ee.falcon_ai.mcp_tools import load_mcp_tools
+                    from ee.falcon_ai.mcp_tools import (
+                        disambiguate_mcp_tool_names,
+                        load_gateway_mcp_tools,
+                        load_mcp_tools,
+                    )
 
                     org = Organization.objects.get(id=self.organization_id)
                     ws = None
@@ -2983,12 +3061,25 @@ class AgentEvaluator:
                         ws = Workspace.objects.filter(
                             id=self.workspace_id, organization=org
                         ).first()
-                    mcp_tools = load_mcp_tools(organization=org, workspace=ws)
+                    mcp_tools = disambiguate_mcp_tool_names(
+                        [
+                            *load_mcp_tools(organization=org, workspace=ws),
+                            *load_gateway_mcp_tools(
+                                organization=org,
+                                workspace=ws,
+                                user=getattr(tool_context, "user", None),
+                            ),
+                        ]
+                    )
                     requested_ids = {str(cid) for cid in connector_ids}
                     for mcp_tool in mcp_tools:
-                        connector_id = str(mcp_tool._connector.id)
+                        connector = mcp_tool._connector
+                        candidate_ids = {str(connector.id)}
+                        catalog_app_id = getattr(connector, "catalog_app_id", "")
+                        if catalog_app_id:
+                            candidate_ids.add(str(catalog_app_id))
                         if (
-                            connector_id in requested_ids
+                            candidate_ids & requested_ids
                             and not _is_connector_write_tool(mcp_tool)
                             and mcp_tool not in eval_tools
                         ):
@@ -3346,6 +3437,8 @@ class AgentEvaluator:
                 if exc.code in RETRYABLE_MANAGED_CODES
                 else "upstream_rejected"
             )
+            # The managed gateway's own licence/credential answers carry no
+            # provider reason; they keep the neutral message.
             raise GradingError(code, managed_error_code=exc.code) from exc
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 429:
@@ -3360,7 +3453,17 @@ class AgentEvaluator:
                 if exc.response.status_code in RETRYABLE_STATUS_CODES
                 else "upstream_rejected"
             )
+            if code == "upstream_rejected":
+                # A provider 4xx: show the provider's reason, not "retry".
+                refused = _provider_refusal_error(exc)
+                if refused is not None:
+                    raise refused from exc
             raise GradingError(code) from exc
+        except ProviderRequestRefusalError as exc:
+            # Already sanitized where it was raised; keep its reason.
+            raise ProviderRefusedGradingError(
+                str(exc), status_code=exc.status_code
+            ) from exc
         except Exception as exc:
             raise GradingError("upstream_error") from exc
         finally:

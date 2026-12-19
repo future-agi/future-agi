@@ -399,11 +399,26 @@ class OrganizationMembershipAdmin(admin.ModelAdmin):
 
             with transaction.atomic():
                 super().save_model(request, obj, form, change)
+                deactivated_ws_ids = list(
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user_id=obj.user_id,
+                        workspace__organization_id=obj.organization_id,
+                        is_active=True,
+                    ).values_list("workspace_id", flat=True)
+                )
                 WorkspaceMembership.no_workspace_objects.filter(
                     user_id=obj.user_id,
                     workspace__organization_id=obj.organization_id,
                     is_active=True,
                 ).update(is_active=False)
+                if deactivated_ws_ids:
+                    from accounts.signals.membership_signals import (
+                        schedule_virtual_bundle_group_resync,
+                    )
+
+                    schedule_virtual_bundle_group_resync(
+                        obj.organization_id, workspace_ids=deactivated_ws_ids
+                    )
             return
         super().save_model(request, obj, form, change)
 
@@ -418,7 +433,7 @@ class OrgApiKeyAdminForm(forms.ModelForm):
 
     class Meta:
         model = OrgApiKey
-        fields = "__all__"
+        exclude = ("secret_key", "secret_key_hash", "secret_key_hint")
 
     def clean(self):
         cleaned_data = super().clean() or {}
@@ -452,16 +467,26 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
     ]
     list_filter = ["type", "enabled", "created_at", "organization"]
     search_fields = ["name", "organization__name", "user__email"]
-    readonly_fields = ["id", "api_key", "secret_key", "created_at"]
+    readonly_fields = ["id", "api_key", "masked_secret_key", "created_at"]
     ordering = ["-created_at"]
 
     fieldsets = (
         (None, {"fields": ("name", "organization", "type")}),
         ("Access Control", {"fields": ("user", "workspace")}),
         ("Status", {"fields": ("enabled", "expires_at")}),
-        ("Keys", {"fields": ("api_key", "secret_key")}),
+        ("Keys", {"fields": ("api_key", "masked_secret_key")}),
         ("Metadata", {"fields": ("id", "created_at")}),
     )
+
+    @admin.display(description="Secret key")
+    def masked_secret_key(self, obj):
+        from model_hub.models.api_key import mask_key
+
+        if getattr(obj, "secret_key_hint", None):
+            return obj.secret_key_hint
+        if obj.secret_key:
+            return mask_key(obj.secret_key)
+        return "****"
 
     def get_queryset(self, request):
         return (
@@ -509,7 +534,7 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
             pairs = list(queryset.values_list("api_key", "secret_key"))
             super().delete_queryset(request, queryset)
             for api_key, secret_key in pairs:
-                if api_key and secret_key:
+                if api_key:
                     transaction.on_commit(
                         partial(publish_key_revocation, api_key, secret_key)
                     )

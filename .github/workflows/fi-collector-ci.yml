@@ -31,6 +31,8 @@ on:
       # Read by go test (pkg/auth) and mounted by benchmark/ci-compose.yml.
       - "futureagi/tracer/utils/helper.py"
       - "futureagi/.ci/clickhouse-storage-policy.xml"
+      # The collector's pricing schedule is a copy of this file; go test checks it.
+      - "agentcc-gateway/internal/modeldb/price_schedule.json"
       - ".github/workflows/fi-collector-ci.yml"
   push:
     branches: [dev, main]
@@ -56,6 +58,8 @@ on:
       - "futureagi/ee/usage/tests/fixtures/collector_observe_add.json"
       - "futureagi/tracer/utils/helper.py"
       - "futureagi/.ci/clickhouse-storage-policy.xml"
+      # The collector's pricing schedule is a copy of this file; go test checks it.
+      - "agentcc-gateway/internal/modeldb/price_schedule.json"
       - ".github/workflows/fi-collector-ci.yml"
   # No path filter. With the repository variable MERGE_GROUP_SCOPE set to "on",
   # the changes job compares what the group lands with the list above, plus
@@ -163,6 +167,7 @@ jobs:
             'futureagi/ee/usage/tests/fixtures/collector_observe_add.json'
             'futureagi/tracer/utils/helper.py'
             'futureagi/.ci/clickhouse-storage-policy.xml'
+            'agentcc-gateway/internal/modeldb/price_schedule.json'
             '.github/workflows/fi-collector-ci.yml'
             '.github/**'
           )
@@ -190,6 +195,11 @@ jobs:
         with:
           go-version-file: fi-collector/go.mod
           cache-dependency-path: fi-collector/go.sum
+      - name: Run govulncheck
+        working-directory: fi-collector
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
       - name: Collector unit and race tests
         working-directory: fi-collector
         run: go test -race ./...
@@ -220,7 +230,7 @@ jobs:
         run: go test -count=1 -p 1 -timeout 5m -run 'TestPrice|TestGRPCLargeMessage|TestScan|TestPool|TestWireGrowers|TestAuthenticated|TestQuotaRefusal' ./pkg/server
       - name: Compile shipped commands
         working-directory: fi-collector
-        run: go build ./cmd/fi-collector ./cmd/fi-property-catalog-consumer ./cmd/fi-observed-catalog-backfill ./cmd/otlpbench
+        run: go build ./cmd/fi-collector ./cmd/fi-property-catalog-consumer ./cmd/fi-observed-catalog-backfill ./cmd/fi-dead-letter-replay ./cmd/otlpbench
 
   integration:
     needs: changes
@@ -319,7 +329,11 @@ jobs:
               TestPostgresPIIRefreshNeverWaitsForTheWritePool \
               TestPostgresPIIRefreshOpensAConnectionOnAnEmptyPool \
               TestPostgresPIIBoundAcrossCommit \
-              TestClickHouseTrajectoryByteExactRoundTrip
+              TestClickHouseTrajectoryByteExactRoundTrip \
+              TestClickHouseTrajectoryRefreshWritesFreshCopy \
+              TestClickHouseTrajectoryAttrsMatchDedupOff \
+              TestClickHouseDeadLetterReplayNeedsNoItems \
+              TestClickHouseTrajectoryBackfillCatalogEqualsDedupOffTwin
       - name: Collect isolated fixture logs
         if: always()
         timeout-minutes: 1

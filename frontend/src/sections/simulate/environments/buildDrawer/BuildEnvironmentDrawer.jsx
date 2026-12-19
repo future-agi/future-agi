@@ -68,6 +68,7 @@ import {
   worldWayOf,
 } from "./starts/startItems";
 import EnvironmentCatalogueView from "../catalogue/EnvironmentCatalogueView";
+import { RL_ENVIRONMENT_COST_NOTE } from "./starts/fromCode";
 
 const activeStartItems = () =>
   resolveContainerImageWorldsEnabled()
@@ -194,6 +195,7 @@ export default function BuildEnvironmentDrawer({
   const {
     items: availableItems,
     note: availabilityNote,
+    operatorHint: availabilityHint,
     pending: availabilityPending,
   } = useConnectWays();
   const {
@@ -570,6 +572,12 @@ export default function BuildEnvironmentDrawer({
           <Typography noWrap sx={{ ...T12, color: "text.secondary" }}>
             Connect an agent or design an environment from scratch.
           </Typography>
+          <Typography
+            data-testid="rl-drawer-cost-note"
+            sx={{ ...T12, color: "text.secondary", mt: 0.25 }}
+          >
+            {RL_ENVIRONMENT_COST_NOTE}
+          </Typography>
         </Box>
         <Button
           size="small"
@@ -601,6 +609,7 @@ export default function BuildEnvironmentDrawer({
       <DrawerCatalog
         items={availableItems}
         availabilityNote={availabilityNote}
+        availabilityHint={availabilityHint}
         covered={!!top || resumingSetup}
         onPick={pick}
         onBrowseWorlds={onBrowseCatalogue || (() => setView("worlds"))}
@@ -623,6 +632,7 @@ export default function BuildEnvironmentDrawer({
           <ConnectSection
             items={connectItemsFor(layer.modality, availableItems)}
             availabilityNote={availabilityNote}
+            availabilityHint={availabilityHint}
             channelNote={connectNoteFor(layer.modality, availableItems)}
             head={false}
             onPick={pickToConnect(layer)}
