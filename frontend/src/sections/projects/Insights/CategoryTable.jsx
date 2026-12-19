@@ -923,11 +923,7 @@ export default function CategoryTable({
             </Tooltip>
           </Box>
         ) : (
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            sx={{ flex: 1 }}
-          >
+          <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
             {hint}
           </Typography>
         )}
