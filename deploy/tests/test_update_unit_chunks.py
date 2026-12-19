@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -218,6 +219,86 @@ class MeasureTests(unittest.TestCase):
                 self.assertEqual(run.stdout, "", label)
                 self.assertNotEqual(run.stderr.strip(), "", label)
                 self.assertNotIn("Traceback", run.stderr, label)
+
+    def test_output_replaces_the_file_only_when_the_log_is_good(self) -> None:
+        old = b'{"test_update_old": 1.5}\n'
+        with tempfile.TemporaryDirectory() as directory:
+            here = Path(directory)
+            target = here / "times.json"
+            target.write_bytes(old)
+            good = here / "good.log"
+            good.write_text(
+                log(
+                    ("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+                    ("00:03.0000000", "test_b (test_update_two.T.test_b) ... ok"),
+                ),
+                encoding="utf-8",
+            )
+            empty = here / "empty.log"
+            empty.write_text("no tests in here\n", encoding="utf-8")
+            backwards = here / "backwards.log"
+            backwards.write_text(
+                log(
+                    ("00:10.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+                    ("00:05.0000000", "test_b (test_update_one.T.test_b) ... ok"),
+                ),
+                encoding="utf-8",
+            )
+            before = sorted(path.name for path in here.iterdir())
+            bad_runs = {
+                "no logs": ("--measure", "--output", str(target)),
+                "a missing log": ("--measure", "--output", str(target), str(here / "x.log")),
+                "a log with no modules": ("--measure", "--output", str(target), str(empty)),
+                "a timestamp going backwards": (
+                    "--measure", "--output", str(target), str(backwards)
+                ),
+                "one bad log among good ones": (
+                    "--measure", "--output", str(target), str(good), str(empty)
+                ),
+                "a target in a folder that is not there": (
+                    "--measure", "--output", str(here / "gone" / "times.json"), str(good)
+                ),
+                "no path after --output": ("--measure", "--output"),
+            }
+            for label, args in bad_runs.items():
+                run = run_script(*args)
+                self.assertNotEqual(run.returncode, 0, label)
+                self.assertEqual(run.stdout, "", label)
+                self.assertNotEqual(run.stderr.strip(), "", label)
+                self.assertNotIn("Traceback", run.stderr, label)
+                self.assertEqual(target.read_bytes(), old, label)
+                self.assertEqual(sorted(p.name for p in here.iterdir()), before, label)
+
+            run = run_script("--measure", "--output", str(target), str(good))
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(run.stdout, "")
+            self.assertEqual(
+                json.loads(target.read_text(encoding="utf-8")),
+                {"test_update_one": 0.0, "test_update_two": 3.0},
+            )
+            self.assertTrue(target.read_text(encoding="utf-8").endswith("\n"))
+            # No temporary file is left beside it.
+            self.assertEqual(sorted(p.name for p in here.iterdir()), before)
+
+    def test_the_docs_point_to_output_and_call_a_plain_redirect_unsafe(self) -> None:
+        self.assertIn("--output", chunks.__doc__)
+        self.assertIn("redirect", chunks.__doc__)
+        self.assertIn("empties", chunks.__doc__)
+        usage = run_script("0/0").stderr
+        self.assertIn("--output PATH", usage)
+
+    def test_nothing_in_the_repository_redirects_onto_the_times_file(self) -> None:
+        # The shell empties a file before the command that writes it runs, so
+        # "cmd > update_unit_durations.json" wipes the times when cmd fails.
+        redirect = re.compile(r">\s*\S*update_unit_durations\.json")
+        for folder in (ROOT / ".github", ROOT / "scripts", ROOT / "deploy"):
+            for path in folder.rglob("*"):
+                if path.suffix not in {".yml", ".yaml", ".sh", ".py", ".md", ""}:
+                    continue
+                if not path.is_file() or path == Path(__file__).resolve():
+                    continue
+                text = path.read_text(encoding="utf-8", errors="replace")
+                self.assertIsNone(redirect.search(text), str(path))
 
 
 if __name__ == "__main__":
