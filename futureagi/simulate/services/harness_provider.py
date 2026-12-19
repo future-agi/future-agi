@@ -6760,10 +6760,14 @@ class HostedHarnessProvider:
         audience = viewer_audience(request)
         was_waiting = job.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
         canceled_job = request_cancellation(job, reason)
-        if canceled_job.state == HostedHarnessJob.State.CANCELED:
+        if canceled_job.state in {
+            HostedHarnessJob.State.CANCELED,
+            HostedHarnessJob.State.COMPLETED,
+            HostedHarnessJob.State.FAILED,
+        }:
             # Parked copies and held builds end at once with no sandbox; waiting jobs
             # still need a best-effort workflow signal so their timer loop exits.
-            if (
+            if canceled_job.state == HostedHarnessJob.State.CANCELED and (
                 was_waiting
                 or canceled_job.cancel_confirmed_by
                 == HostedHarnessJob.CancelConfirmation.SANDBOX_ABSENT
