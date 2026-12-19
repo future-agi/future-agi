@@ -32,8 +32,8 @@ from tfc.middleware.workspace_context import (
     set_workspace_context,
 )
 
-MIGRATION_MODULE = "model_hub.migrations.0138_move_composite_default_mark"
-EXPECTED_DEPENDENCY = ("model_hub", "0137_merge_20261217_0524")
+MIGRATION_MODULE = "model_hub.migrations.0146_move_composite_default_mark"
+EXPECTED_DEPENDENCY = ("model_hub", "0145_automation_rule_destinations_and_receipts")
 LOG_PREFIX = "move_composite_default_mark: "
 
 migration = importlib.import_module(MIGRATION_MODULE)

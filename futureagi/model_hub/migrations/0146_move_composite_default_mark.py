@@ -286,7 +286,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("model_hub", "0137_merge_20261217_0524"),
+        ("model_hub", "0145_automation_rule_destinations_and_receipts"),
     ]
 
     operations = [
