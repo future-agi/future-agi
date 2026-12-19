@@ -41,7 +41,13 @@ import {
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import TopicWhyButton from "../../why/TopicWhyButton";
 import { startExplanation } from "../../why/whyApi";
-import { refLine, releaseCompareRequest, seeWhyTip } from "../../why/whyEntry";
+import {
+  filteredWhyTip,
+  refLine,
+  releaseCompareRequest,
+  seeWhyTip,
+  unfilteredTip,
+} from "../../why/whyEntry";
 import { useWhyInTopics } from "../../why/whyList";
 import TopicsActionSlot from "../../TopicsActionSlot";
 import { useTopicsConfig } from "../api/configApi";
@@ -406,17 +412,26 @@ TopicNotFound.propTypes = {
 // (`to`, with `state` so the explainer's crumbs lead back here), or, where
 // only a change fits by timing, starts one (`onStart`); its tooltip then
 // names the cause and how sure ("See why this changed: Prompt v2.4 ·
-// Likely"). Otherwise it is text.
-function ChangeChip({ change, to, state = null, why = null, onStart = null }) {
+// Likely"). Otherwise it is text. Under filters (`unfilteredUnits`, the
+// units it counts) it adds that the explanation covers all of them.
+function ChangeChip({
+  change,
+  to,
+  state = null,
+  why = null,
+  onStart = null,
+  unfilteredUnits = null,
+}) {
   let link = { component: "span" };
   if (to) link = { component: RouterLink, to, state, clickable: true };
   else if (onStart) link = { component: "button", onClick: onStart };
   const opens = Boolean(to || onStart);
+  const whyTip =
+    to && unfilteredUnits
+      ? filteredWhyTip(why, unfilteredUnits)
+      : seeWhyTip(why);
   return (
-    <Tooltip
-      arrow
-      title={opens ? `${change.tip}. ${seeWhyTip(why)}` : change.tip}
-    >
+    <Tooltip arrow title={opens ? `${change.tip}. ${whyTip}` : change.tip}>
       <Chip
         size="small"
         label={change.label}
@@ -434,6 +449,8 @@ ChangeChip.propTypes = {
   /** The lookup ref behind the chip: the cause and how sure. */
   why: PropTypes.object,
   onStart: PropTypes.func,
+  /** With filters on, the units the explanation covers all of. */
+  unfilteredUnits: PropTypes.string,
 };
 
 // The time range and filters live here, outside the part keyed on the
@@ -1192,13 +1209,18 @@ function ScopedTopic({
   const listLens = (config.data?.lenses ?? []).some(
     (item) => item?.id === lens && item?.mode === "list",
   );
-  // A saved explanation opens directly; with filters on, the header offers a
-  // new one for the filtered sessions instead. Both need explanations on.
+  // A saved explanation opens directly. With filters on it opens as it was
+  // worked out, on every session, as the design's "Why (unfiltered)": its
+  // tooltip says the filters are not applied there, and the page opens with
+  // them in its state, so it shows "Unfiltered". With none saved, the
+  // header offers a new one for the filtered sessions. Both need
+  // explanations on.
   const explains = why.on && !cohort;
   const whyHref =
-    explains && topic.why?.explanation_id && topic.why.clickable !== false
+    why.on && topic.why?.explanation_id && topic.why.clickable !== false
       ? paths.dashboard.insightsHub.why(projectId, topic.why.explanation_id)
       : null;
+  const unfiltered = Boolean(cohort) && Boolean(whyHref);
   const chips = withFoundBy(
     headerChips(topic, data.alert, {
       silentTip: silentTip(data.signals, units),
@@ -1208,6 +1230,7 @@ function ScopedTopic({
   const whyState = {
     from: "topics",
     subject: { topic: true, name: topic.name, lens },
+    ...(cohort && filters?.length ? { filters } : {}),
   };
   // A topic first seen in this time range has nothing before it to compare.
   const firstSeen = Date.parse(topic.first_seen_at);
@@ -1217,8 +1240,9 @@ function ScopedTopic({
       (Number.isFinite(firstSeen) && firstSeen >= Date.parse(range.start)));
   const strip = (data.metrics ?? []).map((cell) => {
     const change = changeOf(cell, against, fresh);
+    // Under filters a saved explanation opens unfiltered, and says so.
     const explained =
-      explains && change?.moved && cell.why?.explanation_id
+      why.on && change?.moved && cell.why?.explanation_id
         ? paths.dashboard.insightsHub.why(projectId, cell.why.explanation_id)
         : undefined;
     // A change that fits by timing, with no explanation saved: the chip
@@ -1245,6 +1269,7 @@ function ScopedTopic({
           state={whyState}
           why={cell.why}
           onStart={create ? () => startWhy(create) : null}
+          unfilteredUnits={cohort ? units : null}
         />
       ) : undefined,
     };
@@ -1551,8 +1576,17 @@ function ScopedTopic({
             (whyHref ? (
               // The cause the explanation names, and how sure, in the
               // tooltip, as the design's header words it: "Prompt v2.4 ·
-              // Likely".
-              <Tooltip title={refLine(topic.why)} arrow describeChild>
+              // Likely". Under filters it says the explanation covers every
+              // session and the filters are not applied there.
+              <Tooltip
+                title={
+                  unfiltered
+                    ? unfilteredTip(topic.why, units)
+                    : refLine(topic.why)
+                }
+                arrow
+                describeChild
+              >
                 <Button
                   component={RouterLink}
                   to={whyHref}

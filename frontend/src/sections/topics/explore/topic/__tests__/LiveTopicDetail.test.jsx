@@ -1623,6 +1623,21 @@ describe("live topic metric strip", () => {
     expect(screen.queryByText(/Previous ·/)).toBeNull();
   });
 
+  // As the design's chips do under a filter: the saved explanation opens,
+  // worked out on every session, and the tooltip says so.
+  it("says a filtered change opens its saved explanation unfiltered", () => {
+    const store = createLiveCohorts("p1", "ws");
+    mount({ store, cohort: store.save([{ ...panelRow }]) });
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    const drop = within(strip).getByText("↓ 31 pp").closest("a");
+    expect(drop.getAttribute("href")).toBe(
+      "/dashboard/insights/p1/reports/why/e1",
+    );
+    expect(drop.getAttribute("aria-label")).toMatch(
+      /See why this changed: Not sure yet\. Opens the explanation for all sessions\. Your filters are not applied there\.$/,
+    );
+  });
+
   it("shows a rate's move under half a point as the lists do", () => {
     h.detail.mockReturnValue({
       data: detail({
@@ -2767,11 +2782,19 @@ describe("live topic scope controls", () => {
     // The filter control stays mounted across the apply and shows the rows.
     expect(h.filterMounts).toBe(1);
     expect(h.filter.mock.calls.at(-1)[0].rows).toHaveLength(1);
-    // With filters on, a saved whole-topic explanation is not offered.
-    expect(screen.queryByRole("link", { name: "Why it dropped" })).toBeNull();
+    // With filters on, the saved whole-topic explanation still opens, as
+    // the design's Why entry points do under a filter, and its tooltip says
+    // it covers every session and the filters are not applied there.
+    const why = screen.getByRole("link", { name: "Why it dropped" });
+    expect(why.getAttribute("href")).toBe(
+      "/dashboard/insights/p1/reports/why/e1",
+    );
+    expect(why.getAttribute("title")).toMatch(
+      /^Without the filter: .+\. Opens the explanation for all sessions\. Your filters are not applied there\.$/,
+    );
     expect(
-      screen.getByRole("button", { name: "Explain this change" }),
-    ).toBeVisible();
+      screen.queryByRole("button", { name: "Explain this change" }),
+    ).toBeNull();
   });
 
   it("keeps the scope controls while the topic loads", () => {
