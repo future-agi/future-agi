@@ -41,13 +41,13 @@ def _make_call(
     ai_interruption_count: int | None = None,
     user_interruption_count: int | None = None,
     error_message: str | None = None,
-    error_reason: str | None = None,
+    ended_reason: str | None = None,
 ) -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid.uuid4(),
         status=status,
         error_message=error_message,
-        error_reason=error_reason,
+        ended_reason=ended_reason,
         simulation_call_type="voice",
         call_metadata={
             "conversation_branch": "billing",
@@ -111,7 +111,7 @@ def test_prepare_simulation_analysis_input_includes_failed_call_status_and_null_
     failed_call = _make_call(
         status=CallExecution.CallStatus.FAILED,
         error_message="Agent returned HTTP 500",
-        error_reason="provider_error",
+        ended_reason="provider_error",
     )
     captured_calls: list[tuple[tuple, dict]] = []
 
@@ -155,7 +155,7 @@ def test_prepare_simulation_analysis_input_includes_failed_call_status_and_null_
     assert scenario["call_execution_id"] == str(failed_call.id)
     assert scenario["status"] == CallExecution.CallStatus.FAILED
     assert scenario["error_message"] == "Agent returned HTTP 500"
-    assert scenario["error_reason"] == "provider_error"
+    assert scenario["ended_reason"] == "provider_error"
     assert scenario["metrics"]["csat"] is None
     assert scenario["metrics"]["avg_agent_latency_ms"] is None
     assert scenario["metrics"]["response_time_ms"] is None
@@ -183,7 +183,7 @@ def test_construct_scenarios_from_calls_preserves_explicit_zero_metrics() -> Non
     scenario = scenarios[0]
     assert scenario["status"] == CallExecution.CallStatus.COMPLETED
     assert "error_message" not in scenario
-    assert "error_reason" not in scenario
+    assert "ended_reason" not in scenario
     assert scenario["metrics"]["csat"] == 0.0
     assert scenario["metrics"]["avg_agent_latency_ms"] == 0
     assert scenario["metrics"]["response_time_ms"] == 0
@@ -218,3 +218,35 @@ def test_prepare_simulation_analysis_input_returns_none_when_no_readable_calls()
         ),
     ):
         assert agent_optimiser.prepare_simulation_analysis_input(str(te_id)) is None
+
+
+def test_analysis_call_only_fields_exist_on_call_execution_model():
+    """Every field in _ANALYSIS_CALL_ONLY_FIELDS must be a real CallExecution field."""
+    import ast
+    from pathlib import Path
+
+    from simulate.utils import agent_optimiser
+
+    model_src = (
+        Path(__file__).resolve().parents[1] / "models" / "test_execution.py"
+    ).read_text()
+    tree = ast.parse(model_src)
+    model_fields: set[str] = {"created_at", "updated_at", "deleted"}
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == "CallExecution":
+            for item in node.body:
+                if isinstance(item, ast.Assign):
+                    for target in item.targets:
+                        if isinstance(target, ast.Name):
+                            model_fields.add(target.id)
+                elif isinstance(item, ast.AnnAssign) and isinstance(
+                    item.target, ast.Name
+                ):
+                    model_fields.add(item.target.id)
+
+    missing = [
+        field
+        for field in agent_optimiser._ANALYSIS_CALL_ONLY_FIELDS
+        if field.split("__")[0] not in model_fields
+    ]
+    assert missing == []

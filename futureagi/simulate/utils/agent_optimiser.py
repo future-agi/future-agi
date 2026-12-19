@@ -45,7 +45,7 @@ _ANALYSIS_CALL_ONLY_FIELDS: tuple[str, ...] = (
     "id",
     "status",
     "error_message",
-    "error_reason",
+    "ended_reason",
     "call_metadata",
     "simulation_call_type",
     "customer_latency_metrics",
@@ -512,9 +512,9 @@ def construct_scenarios_from_calls(
             error_message = getattr(call, "error_message", None)
             if isinstance(error_message, str) and error_message:
                 scenario_data["error_message"] = error_message
-            error_reason = getattr(call, "error_reason", None)
-            if isinstance(error_reason, str) and error_reason:
-                scenario_data["error_reason"] = error_reason
+            ended_reason = getattr(call, "ended_reason", None)
+            if isinstance(ended_reason, str) and ended_reason:
+                scenario_data["ended_reason"] = ended_reason
 
             # For chat simulations, include per-call chat metrics stored on the call.
             if str(getattr(call, "simulation_call_type", "") or "").lower() in {
