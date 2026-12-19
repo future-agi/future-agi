@@ -141,6 +141,14 @@ export function useLeaderboardActions(
     onSuccess: () => setRename(null),
   });
   const download = useDownloadExperimentCsv();
+  const downloadCsv = useCallback(
+    (payload = {}) =>
+      download.mutate({
+        ...payload,
+        datasetId: payload.datasetId ?? datasetId,
+      }),
+    [download, datasetId],
+  );
   const invalidate = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: datasetRunsKey(datasetId) });
     queryClient.invalidateQueries({ queryKey: ["datasets", "list"] });
@@ -460,7 +468,7 @@ export function useLeaderboardActions(
     requestRerun,
     requestDelete,
     openRename: setRename,
-    downloadCsv: download.mutate,
+    downloadCsv,
     pinBaseline: changeBaseline,
     unpinBaseline: (opts) => changeBaseline(null, opts),
     pinPending,

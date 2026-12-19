@@ -606,3 +606,20 @@ def sync_managed_tool_rates(
         "skipped_custom": skipped_custom,
         "stale": stale,
     }
+
+
+def get_managed_pricing_summary(app_id: str) -> dict[str, Any] | None:
+    """Return ``managed_pricing`` summary dict for a connector card, or None."""
+    rate = resolve_managed_tool_rate(app_id)
+    if rate is None:
+        return None
+    billed_usd = Decimal(rate.billed_micros_per_unit) / Decimal("1000000")
+    return {
+        "upstream_usd_per_unit": str(rate.upstream_usd_per_unit),
+        "billed_usd_per_unit": f"{billed_usd:.6f}",
+        "unit": rate.unit,
+        "markup_bps": int(rate.markup_bps),
+        "free_on_failure": bool(rate.free_on_failure),
+        "last_verified_at": rate.last_verified_at,
+        "vendor_pricing_url": rate.source_url,
+    }

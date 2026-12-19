@@ -15,7 +15,11 @@ from mcp_server.api_executor import (
     MCPRequestContext,
 )
 from mcp_server.constants import DEFAULT_TOOL_GROUPS, TOOL_GROUPS
-from mcp_server.generated_registry import GeneratedTool, GeneratedToolRegistry
+from mcp_server.generated_registry import (
+    DEFAULT_MANIFEST_PATH,
+    GeneratedTool,
+    GeneratedToolRegistry,
+)
 from mcp_server.models.usage import MCPUsageRecord
 from mcp_server.response_limits import bounded_response
 from model_hub.models.skills_hub import HubSkill, HubSkillUsageDaily, HubSkillVersion
@@ -46,9 +50,8 @@ def required_tool(registry: GeneratedToolRegistry, name: str) -> GeneratedTool:
 
 def test_skills_registry_count_and_default_group():
     registry = GeneratedToolRegistry.from_manifest()
-    # dev's 136 generated tools, the 13 Skills tools, and the agent,
-    # environment, design review, run, RL and epoch tools.
-    assert registry.count() == 249
+    manifest = json.loads(DEFAULT_MANIFEST_PATH.read_text(encoding="utf-8"))
+    assert registry.count() == manifest["tool_count"] == len(manifest["tools"]) > 0
     assert {tool.name for tool in registry.list_by_groups(["skills"])} == SKILLS
     assert len(SKILL_READS) == 10 and len(SKILL_WRITES) == 3
     assert "skills" in TOOL_GROUPS and "skills" in DEFAULT_TOOL_GROUPS

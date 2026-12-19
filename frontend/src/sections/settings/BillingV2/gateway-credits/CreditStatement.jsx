@@ -135,7 +135,7 @@ export default function CreditStatement() {
                   <TableCell align="right">{formatAmount(amount)}</TableCell>
                 </TableRow>
               ))}
-              {data.spend_by_model.map((line) => (
+              {(Array.isArray(data.spend_by_model) ? data.spend_by_model : []).map((line) => (
                 <TableRow
                   key={`${line.model || "unknown"}-${Boolean(line.estimated)}`}
                 >

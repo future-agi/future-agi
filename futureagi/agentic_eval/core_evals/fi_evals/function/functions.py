@@ -2148,6 +2148,14 @@ def custom_code_eval(
                 "Code eval dict return must include a 'result' or 'score' key"
             )
         reason = data.get("reason", "Custom code eval completed")
+        data_status = str(data.get("status", "")).strip().lower()
+        if result_val is None and data_status in {
+            "skipped",
+            "na",
+            "n/a",
+            "not_applicable",
+        }:
+            return {"result": None, "status": "skipped", "reason": reason}
         if isinstance(result_val, bool):
             return {"result": float(result_val), "reason": reason}
         elif isinstance(result_val, (int, float)):

@@ -977,10 +977,15 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 			if modelName == "" {
 				modelName = rc.Model
 			}
-			if calc, ok := db.CalculateCost(modelName, u.PromptTokens, u.CompletionTokens, modeldb.CostOptions{}); ok && calc > 0 {
+			// Priced at the request's start, as the cost plugin prices it.
+			at := rc.StartTime
+			if at.IsZero() {
+				at = modeldb.Now()
+			}
+			if calc, ok := db.CalculateProviderCostAt(modelName, "", "", u.PromptTokens, u.CompletionTokens, modeldb.CostOptions{}, at); ok && calc > 0 {
 				usd = calc
 			} else if rc.Model != "" && rc.Model != modelName {
-				if calc, ok := db.CalculateCost(rc.Model, u.PromptTokens, u.CompletionTokens, modeldb.CostOptions{}); ok && calc > 0 {
+				if calc, ok := db.CalculateProviderCostAt(rc.Model, "", "", u.PromptTokens, u.CompletionTokens, modeldb.CostOptions{}, at); ok && calc > 0 {
 					usd = calc
 				}
 			}

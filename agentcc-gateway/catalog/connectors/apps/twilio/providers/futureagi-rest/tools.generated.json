@@ -215,6 +215,122 @@
       "response": {
         "maxBytes": 65536
       }
+    },
+    {
+      "name": "list_recordings",
+      "title": "List Twilio call recordings",
+      "description": "Retrieve a list of voice call recordings for a Twilio Account SID, optionally filtered by CallSid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2010-04-01/Accounts/{AccountSid}/Recordings.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "AccountSid": {
+            "type": "string",
+            "description": "Twilio Account SID (AC...)"
+          },
+          "CallSid": {
+            "type": "string",
+            "description": "Optional Call SID (CA...) to filter recordings"
+          },
+          "PageSize": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "AccountSid"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.twilio.com"
+      }
+    },
+    {
+      "name": "get_recording",
+      "title": "Get a Twilio call recording",
+      "description": "Retrieve metadata and media URI for a single Twilio call recording by Recording SID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2010-04-01/Accounts/{AccountSid}/Recordings/{Sid}.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "AccountSid": {
+            "type": "string",
+            "description": "Twilio Account SID (AC...)"
+          },
+          "Sid": {
+            "type": "string",
+            "description": "Twilio Recording SID (RE...)"
+          }
+        },
+        "required": [
+          "AccountSid",
+          "Sid"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.twilio.com"
+      }
+    },
+    {
+      "name": "get_recording_media",
+      "title": "Download Twilio call recording audio media",
+      "description": "Download the MP3 audio media bytes for a single Twilio call recording by Recording SID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2010-04-01/Accounts/{AccountSid}/Recordings/{Sid}.mp3"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "AccountSid": {
+            "type": "string",
+            "description": "Twilio Account SID (AC...)"
+          },
+          "Sid": {
+            "type": "string",
+            "description": "Twilio Recording SID (RE...)"
+          },
+          "RequestedChannels": {
+            "type": "integer",
+            "description": "Optional audio channels (1 for mono, 2 for dual-channel)",
+            "minimum": 1,
+            "maximum": 2
+          }
+        },
+        "required": [
+          "AccountSid",
+          "Sid"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.twilio.com"
+      }
     }
   ]
 }

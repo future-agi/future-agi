@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import time
 from collections.abc import Iterable
 from functools import partial
@@ -15,12 +17,18 @@ from redis.backoff import NoBackoff
 from redis.retry import Retry
 
 from accounts import api_secrets
+from accounts.host_events.config import load_shared_secret
 from accounts.services.org_api_key_secret import is_encrypted_secret
 
 logger = structlog.get_logger(__name__)
 FI_AUTH_REVOKE_CHANNEL = "fi:auth:revoke"
 FI_AUTH_REVOKE_KEY_PREFIX = "fi:auth:revoked:"
 FI_AUTH_REVOKE_TTL_SECONDS = 3600
+FI_AUTH_REVOKE_HEARTBEAT_KEY = "fi:auth:revocation_feed:heartbeat"
+FI_AUTH_REVOKE_HEARTBEAT_TTL_SECONDS = 60
+FI_AUTH_REVOKE_HEARTBEAT_DOMAIN = "fi-auth-revocation-heartbeat/v1\n"
+_HEARTBEAT_MIN_REFRESH_SECONDS = 15.0
+_last_heartbeat_at: dict[tuple[str, str], float] = {}
 
 
 def _revocation_redis_client():
@@ -40,6 +48,54 @@ def _revocation_redis_client():
     # arguments when redis-py parses the URL; apply the limits after that.
     client.connection_pool.connection_kwargs.update(limits)
     return client
+
+
+def _signed_revocation_heartbeat(now_ms: int | None = None) -> tuple[str, str] | None:
+    """Return ``(key_id, signed_value)`` for ``FI_AUTH_REVOKE_HEARTBEAT_KEY``, or
+    ``None`` when no shared host-events secret is configured."""
+    signing = load_shared_secret()
+    if signing is None:
+        return None
+    key_id, secret = signing
+    ts_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    message = f"{FI_AUTH_REVOKE_HEARTBEAT_DOMAIN}{ts_ms}".encode("ascii")
+    sig = hmac.new(secret, message, hashlib.sha256).hexdigest()
+    return key_id, f"t={ts_ms},kid={key_id},v1={sig}"
+
+
+def touch_revocation_feed_heartbeat(*, force: bool = False) -> bool:
+    """Write a short-lived HMAC-signed heartbeat into Django's revocation Redis so
+    omega-gateway can verify that ``OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL`` targets
+    the same Redis instance receiving ``fi:auth:revoked:*`` and ``fi:auth:revoke``.
+
+    Throttled per process and URL to avoid per-request Redis writes; best effort and
+    never raises into the caller.
+    """
+    signed = _signed_revocation_heartbeat()
+    if signed is None:
+        return False
+    key_id, payload = signed
+    redis_url = str(getattr(settings, "REDIS_URL", "redis://localhost:6379/0"))
+    cache_key = (redis_url, key_id)
+    now_mono = time.monotonic()
+    if (
+        not force
+        and (now_mono - _last_heartbeat_at.get(cache_key, -1e9))
+        < _HEARTBEAT_MIN_REFRESH_SECONDS
+    ):
+        return True
+    try:
+        with _revocation_redis_client() as conn:
+            conn.set(
+                FI_AUTH_REVOKE_HEARTBEAT_KEY,
+                payload,
+                ex=FI_AUTH_REVOKE_HEARTBEAT_TTL_SECONDS,
+            )
+        _last_heartbeat_at[cache_key] = now_mono
+        return True
+    except Exception:
+        logger.warning("fi_auth_revoke_heartbeat_failed", exc_info=True)
+        return False
 
 
 def publish_key_revocations(pairs: Iterable[tuple[str, str | None]]) -> int:
@@ -65,9 +121,11 @@ def publish_key_revocations(pairs: Iterable[tuple[str, str | None]]) -> int:
     if not cache_keys:
         return 0
     try:
-        revoked_at_ms = str(int(time.time() * 1000))
+        now_ms = int(time.time() * 1000)
+        revoked_at_ms = str(now_ms)
+        signed_hb = _signed_revocation_heartbeat(now_ms)
         with _revocation_redis_client() as conn:
-            if len(cache_keys) == 1:
+            if len(cache_keys) == 1 and signed_hb is None:
                 conn.set(
                     f"{FI_AUTH_REVOKE_KEY_PREFIX}{cache_keys[0]}",
                     revoked_at_ms,
@@ -83,7 +141,16 @@ def publish_key_revocations(pairs: Iterable[tuple[str, str | None]]) -> int:
                         ex=FI_AUTH_REVOKE_TTL_SECONDS,
                     )
                     pipe.publish(FI_AUTH_REVOKE_CHANNEL, cache_key)
+                if signed_hb is not None:
+                    pipe.set(
+                        FI_AUTH_REVOKE_HEARTBEAT_KEY,
+                        signed_hb[1],
+                        ex=FI_AUTH_REVOKE_HEARTBEAT_TTL_SECONDS,
+                    )
                 pipe.execute()
+        if signed_hb is not None:
+            redis_url = str(getattr(settings, "REDIS_URL", "redis://localhost:6379/0"))
+            _last_heartbeat_at[(redis_url, signed_hb[0])] = time.monotonic()
         return len(cache_keys)
     except Exception:
         logger.warning("fi_auth_revoke_publish_failed", exc_info=True)
