@@ -26,10 +26,6 @@ const REPORT_PATH = path.join(
   REPO_ROOT,
   "agentcc-gateway/catalog/connectors/logo-coverage-report.json",
 );
-const DIST_REPORT_PATH = path.join(
-  REPO_ROOT,
-  "agentcc-gateway/catalog/connectors/dist/logo-coverage-report.json",
-);
 
 // Audit an SVG payload for broken/empty content, unsafe markup, embedded raster
 // wrappers, or generated placeholder templates (data-brand, corner-dot squares,
@@ -279,7 +275,7 @@ if (isCli) {
   const report = buildCoverageReport();
   const rendered = `${JSON.stringify(report, null, 2)}\n`;
   if (checkOnly) {
-    for (const target of [REPORT_PATH, DIST_REPORT_PATH]) {
+    for (const target of [REPORT_PATH]) {
       const existing = fs.existsSync(target)
         ? fs.readFileSync(target, "utf8")
         : "";
@@ -292,7 +288,6 @@ if (isCli) {
     }
   } else {
     fs.writeFileSync(REPORT_PATH, rendered, "utf8");
-    fs.writeFileSync(DIST_REPORT_PATH, rendered, "utf8");
   }
   console.log(
     `logo-coverage: top200=${report.top_200.covered_product_specific}/${report.top_200.total} ` +
