@@ -7,7 +7,6 @@ minimum scale, with the arguments seed_eval_task_reference passes.
 import json
 import runpy
 import sys
-import time
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -53,14 +52,13 @@ def test_eval_task_reference_programs_on_current_models(workspace, user):
         "rows": ROWS,
     }
 
-    # Dev's models are the last reviewed shape of every source-read model.
+    # This checkout's models are one reviewed shape of every source-read model.
     inventory = programs["EVAL_TASK_REFERENCE_INVENTORY"]
     for model in (EvalTask, Project, CustomEvalConfig):
-        assert {f.name for f in model._meta.concrete_fields} == set(
-            list(inventory[model.__name__].values())[-1]
-        )
+        assert {f.name for f in model._meta.concrete_fields} in [
+            set(shape) for shape in inventory[model.__name__].values()
+        ]
 
-    began = time.monotonic()
     prepared = _exec_program(programs, "PREPARE", arguments)
     assert prepared["seeded_counts"] == {"tracer_eval_task": 0}
     context = prepared["context"]
@@ -83,7 +81,6 @@ def test_eval_task_reference_programs_on_current_models(workspace, user):
     assert verified["cohorts"] == plan["cohorts"]
     assert verified["memberships"] == plan["memberships"]
     assert verified["counts"]["tracer_eval_task"] >= plan["counts"]["tracer_eval_task"]
-    print(f"eval_task reference seed: {time.monotonic() - began:.1f}s")
 
     # Fields the seed leaves to the model keep their defaults.
     task = EvalTask.all_objects.filter(

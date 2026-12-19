@@ -110,22 +110,53 @@ def read_source(revision, path):
     return text
 
 
-def _model_files(revision, app):
-    base = f"futureagi/{app}"
-    if revision is None:
-        root = ROOT / base
-        found = [root / "models.py"] + sorted((root / "models").rglob("*.py"))
-        return [str(path.relative_to(ROOT)) for path in found if path.is_file()]
-    listed = _git(
-        "ls-tree",
-        "-r",
-        "--name-only",
-        revision,
-        "--",
-        base + "/models.py",
-        base + "/models",
-    )
-    return sorted(listed.split())
+# The file of every seeded model, written out so the planner's scan of the unit
+# modules sees each one (.github/scripts/ci_scope.py UPDATE_CI_PR_PATHS).
+MODEL_FILES = {
+    ("model_hub", "AnnotationQueue"): "futureagi/model_hub/models/annotation_queues.py",
+    (
+        "model_hub",
+        "AnnotationsLabels",
+    ): "futureagi/model_hub/models/develop_annotations.py",
+    ("model_hub", "Cell"): "futureagi/model_hub/models/develop_dataset.py",
+    ("model_hub", "Column"): "futureagi/model_hub/models/develop_dataset.py",
+    ("model_hub", "Dataset"): "futureagi/model_hub/models/develop_dataset.py",
+    ("model_hub", "EvalTemplate"): "futureagi/model_hub/models/evals_metric.py",
+    ("model_hub", "QueueItem"): "futureagi/model_hub/models/annotation_queues.py",
+    ("model_hub", "Row"): "futureagi/model_hub/models/develop_dataset.py",
+    ("model_hub", "Score"): "futureagi/model_hub/models/score.py",
+    ("simulate", "CallExecution"): "futureagi/simulate/models/test_execution.py",
+    (
+        "simulate",
+        "CallExecutionSnapshot",
+    ): "futureagi/simulate/models/test_execution.py",
+    ("simulate", "TestExecution"): "futureagi/simulate/models/test_execution.py",
+    ("tracer", "CustomEvalConfig"): "futureagi/tracer/models/custom_eval_config.py",
+    ("tracer", "ErrorClusterTraces"): "futureagi/tracer/models/trace_error_analysis.py",
+    ("tracer", "EvalLogger"): "futureagi/tracer/models/observation_span.py",
+    ("tracer", "EvalTask"): "futureagi/tracer/models/eval_task.py",
+    ("tracer", "ObservationSpan"): "futureagi/tracer/models/observation_span.py",
+    ("tracer", "Project"): "futureagi/tracer/models/project.py",
+    ("tracer", "Trace"): "futureagi/tracer/models/trace.py",
+    ("tracer", "TraceErrorGroup"): "futureagi/tracer/models/trace_error_analysis.py",
+    (
+        "tracer",
+        "TraceInvestigationAttempt",
+    ): "futureagi/tracer/models/trace_investigation.py",
+    (
+        "tracer",
+        "TraceInvestigationFinding",
+    ): "futureagi/tracer/models/trace_investigation.py",
+    (
+        "tracer",
+        "TraceInvestigationJob",
+    ): "futureagi/tracer/models/trace_investigation.py",
+    (
+        "tracer",
+        "TraceInvestigationReport",
+    ): "futureagi/tracer/models/trace_investigation.py",
+    ("tracer", "TraceSession"): "futureagi/tracer/models/trace_session.py",
+}
 
 
 def _module_path(module):
@@ -175,9 +206,12 @@ def _class_fields(revision, source, name, depth=0):
         else:
             raise AssertionError(f"unresolved base {base_name} of {name}")
     for statement in node.body:
-        if not isinstance(statement, ast.Assign) or len(statement.targets) != 1:
+        if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
+            target = statement.targets[0]
+        elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
+            target = statement.target  # `name: Type = models.XField(...)`
+        else:
             continue
-        target = statement.targets[0]
         if not isinstance(target, ast.Name):
             continue
         value = statement.value
@@ -207,37 +241,46 @@ def _class_fields(revision, source, name, depth=0):
 
 def field_names(revision, app, name):
     """Concrete field names of `app`'s model class `name` at `revision` (None: this checkout)."""
-    for path in _model_files(revision, app):
-        source = _read(revision, path)
-        if source is None or not re.search(
-            rf"^class {re.escape(name)}\(", source, re.MULTILINE
-        ):
-            continue
-        fields = _class_fields(revision, source, name)
-        if not any(fields.values()):
-            fields["id"] = True  # Django's implicit automatic primary key
-        return frozenset(fields)
-    raise AssertionError(
-        f"model {app}.{name} not found at {revision or 'this checkout'}"
-    )
+    path = MODEL_FILES.get((app, name))
+    if path is None:
+        raise AssertionError(f"no reviewed source file for {app}.{name} in MODEL_FILES")
+    source = read_source(revision, path)
+    if not re.search(rf"^class {re.escape(name)}\(", source, re.MULTILINE):
+        raise AssertionError(
+            f"model {app}.{name} not in {path} at {revision or 'this checkout'}"
+        )
+    fields = _class_fields(revision, source, name)
+    if not any(fields.values()):
+        fields["id"] = True  # Django's implicit automatic primary key
+    return frozenset(fields)
 
 
 def inventory_mismatches(inventory, models, releases=None):
-    """Every release, main and dev shape that is not one of the reviewed shapes, in one list.
+    """Every release, main and checkout shape that is not reviewed, and every stale shape, in one list.
 
-    A release and main must each equal one reviewed shape exactly. This checkout must equal
-    the newest (last) shape, so a dev change is reviewed when it lands.
+    A release, main and this checkout must each equal one reviewed shape exactly.
+    The checkout need not equal the newest shape: a main or hotfix checkout can
+    have a release's. A shape that none of them has is stale; it is removed, so
+    a model keeps only the shapes a seed can meet.
     """
     problems = []
+    seen = {key: set() for key in models}
     for revision in [*(source_revisions() if releases is None else releases), None]:
         for key, (app, name) in models.items():
             actual = field_names(revision, app, name)
             shapes = [frozenset(names) for names in inventory[key].values()]
-            ok = actual == shapes[-1] if revision is None else actual in shapes
-            if not ok:
-                nearest = min(shapes, key=lambda shape: len(shape ^ actual))
+            if actual in shapes:
+                seen[key].add(actual)
+                continue
+            nearest = min(shapes, key=lambda shape: len(shape ^ actual))
+            problems.append(
+                f"{revision or 'dev'} {key}: unreviewed {sorted(actual - nearest)}, "
+                f"missing {sorted(nearest - actual)}"
+            )
+    for key in models:
+        for label, names in inventory[key].items():
+            if frozenset(names) not in seen[key]:
                 problems.append(
-                    f"{revision or 'dev'} {key}: unreviewed {sorted(actual - nearest)}, "
-                    f"missing {sorted(nearest - actual)}"
+                    f"stale shape {key} {label}: no release, main or this checkout has it"
                 )
     return problems

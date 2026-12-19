@@ -596,7 +596,7 @@ class EvalTaskInventoryTests(unittest.TestCase):
             for name in SOURCE_MODELS:
                 actual=source_specs(revision,name)
                 shapes=list(INVENTORY[name].values())
-                if not (actual==shapes[-1] if revision is None else actual in shapes):
+                if actual not in shapes:  # a main or hotfix checkout can have a release's shape
                     nearest=min(shapes,key=lambda specs:len(set(specs.items())^set(actual.items())))
                     problems.append(f'{revision or "dev"} {name}: '
                         f'{sorted(set(actual.items())^set(nearest.items()))}')

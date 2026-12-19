@@ -9,7 +9,6 @@ field-shape or write-path drift fails before a Real leg meets it.
 import json
 import runpy
 import sys
-import time
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -51,7 +50,6 @@ def test_trace_reference_seeds_and_verifies_on_current_models(user, workspace):
         "workspace_id": str(workspace.pk),
         "rows": rows,
     }
-    began = time.monotonic()
 
     prepared = _run(programs, "PREPARE", arguments)
     assert prepared["seeded_counts"] == dict.fromkeys(plan["counts"], 0)
@@ -73,4 +71,3 @@ def test_trace_reference_seeds_and_verifies_on_current_models(user, workspace):
     again = _run(programs, "PREPARE", arguments)
     assert again["seeded_counts"] == plan["counts"]
     assert again["context"] == context
-    print(f"trace reference seed: {time.monotonic() - began:.1f}s")

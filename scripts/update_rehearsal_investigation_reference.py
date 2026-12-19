@@ -75,7 +75,13 @@ from __future__ import annotations
 
 import time
 
-from scripts.update_rehearsal_inventory import SHAPE_CHECK, check_shapes
+import runpy
+from pathlib import Path
+
+# By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
+# with runpy from futureagi/, where `scripts` is futureagi/scripts.
+_INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
+SHAPE_CHECK, check_shapes = _INVENTORY['SHAPE_CHECK'], _INVENTORY['check_shapes']
 
 
 INVESTIGATION_REFERENCE_MODELS = {

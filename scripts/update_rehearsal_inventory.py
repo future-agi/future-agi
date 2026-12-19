@@ -9,7 +9,9 @@ releases and of dev, one entry per distinct shape, labelled by the first
 release that has it (or 'dev' while it is unreleased). The seed accepts an
 exact match with any one shape, so a field nobody reviewed still stops it. It
 writes only the fields every shape shares; every other field must be nullable
-or have a default, because every family inserts through the ORM.
+or have a Python-side default, because every family inserts through the ORM and
+compares the model's own values with what it reads back (a db_default alone
+leaves the instance holding an expression, so it never compares equal).
 
 A shape that a release matches is never edited: a dev change adds a new shape.
 deploy/tests/reference_inventory_sources.py compares every shape list with the
@@ -50,14 +52,13 @@ def check_shapes(inventory):
 # Program text (runs inside the source app). `shapes` maps label -> field names.
 SHAPE_CHECK = """
 def inventory_shape(model,shapes,family):
-    from django.db.models.fields import NOT_PROVIDED
     actual={f.name for f in model._meta.concrete_fields}
     labels=[label for label,names in shapes.items() if actual==set(names)]
     assert labels, family+'_reference: field inventory drift '+model.__name__
     common=set.intersection(*(set(names) for names in shapes.values()))
     for field in model._meta.concrete_fields:
         if field.name in common: continue
-        defaulted=(field.null or field.has_default() or getattr(field,'db_default',NOT_PROVIDED) is not NOT_PROVIDED
+        defaulted=(field.null or field.has_default()
             or getattr(field,'auto_now',False) or getattr(field,'auto_now_add',False))
         assert defaulted, family+'_reference: unwritten field without default '+model.__name__+'.'+field.name
     return labels[0]

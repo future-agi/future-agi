@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import runpy
 import time
 from collections import Counter
 from functools import lru_cache
+from pathlib import Path
 
-from scripts.update_rehearsal_inventory import SHAPE_CHECK, check_shapes
+# By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
+# with runpy from futureagi/, where `scripts` is futureagi/scripts.
+_INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
+SHAPE_CHECK, check_shapes = _INVENTORY['SHAPE_CHECK'], _INVENTORY['check_shapes']
 
 TEST_EXECUTION_REFERENCE_MODELS = {
     ("simulate", "TestExecution"): "simulate_test_execution"

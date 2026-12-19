@@ -412,45 +412,6 @@ class RehearsalDriverTests(unittest.TestCase):
         self.assertEqual(bindings(cls.body), [])
         self.assertEqual(bindings(tree.body), [])
 
-    def test_model_hub_reference_source_fields_match_supported_release_models(self):
-        # The wired model_hub fixtures write Dataset, Column, Row and Cell rows
-        # with these field lists before the upgrade, so each must match the
-        # model in every supported source release, and the current release
-        # may only add fields.
-        from deploy.tests.test_update_usage_reference import REVISIONS, ROOT
-        from scripts import update_rehearsal_model_hub_reference as model_hub_reference
-
-        base_fields = {'created_at', 'updated_at', 'deleted', 'deleted_at'}
-        models_path = 'futureagi/model_hub/models/develop_dataset.py'
-        expected = {}
-        for name in ('Dataset', 'Column', 'Row', 'Cell'):
-            fields = set(model_hub_reference._MODEL_HUB_SOURCE_FIELDS[name])
-            with self.subTest(model=name):
-                self.assertLessEqual(base_fields, fields)
-            expected[name] = fields - base_fields
-
-        def declared(source):
-            found = {}
-            for node in ast.parse(source).body:
-                if isinstance(node, ast.ClassDef) and node.name in expected:
-                    found[node.name] = {
-                        stmt.targets[0].id for stmt in node.body
-                        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
-                        and isinstance(stmt.targets[0], ast.Name)
-                    }
-            return found
-
-        for revision in REVISIONS:
-            source = subprocess.check_output(
-                ['git', '-C', str(ROOT), 'show', f'{revision}:{models_path}'], text=True)
-            with self.subTest(revision=revision):
-                self.assertEqual(declared(source), expected)
-        current = declared((ROOT / models_path).read_text(encoding='utf-8'))
-        self.assertEqual(set(current), set(expected))
-        for name, fields in expected.items():
-            with self.subTest(current=name):
-                self.assertLessEqual(fields, current[name])
-
     def _model_hub_driver(self):
         """A driver whose product answers every model_hub fixture program."""
         driver = object.__new__(shipping.ShippingRehearsal)

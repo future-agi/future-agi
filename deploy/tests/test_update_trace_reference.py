@@ -285,8 +285,8 @@ def schema_env():
             if field.unique and not field.primary_key:
                 actual['unique_'+field.column]=dict(unique=True,columns=[field.column])
             if field.get_internal_type().startswith('Positive'):
-                # Django declares "column" >= 0 as a PostgreSQL check.
-                actual['check_'+field.column]={'check':True,'columns':[field.column]}
+                # Django declares "column" >= 0 inline; PostgreSQL names it <table>_<column>_check.
+                actual[model._meta.db_table+'_'+field.column+'_check']={'check':True,'columns':[field.column]}
         if name=='Project':
             actual['unique_project_per_org_type']=dict(unique=True,columns=['name','trace_type','organization_id','workspace_id'])
         constraints[model._meta.db_table]=actual
@@ -361,8 +361,8 @@ class TraceReferenceTests(unittest.TestCase):
                 ('Trace','trace.py','Trace'),('Span','observation_span.py','ObservationSpan')]:
             path='futureagi/tracer/models/'+filename
             current=fields((ROOT/path).read_text(),cls)
-            self.assertEqual({field.name for field in env[name]._meta.concrete_fields},
-                set(list(t.TRACE_REFERENCE_INVENTORY[cls].values())[-1]))
+            self.assertIn({field.name for field in env[name]._meta.concrete_fields},
+                [set(shape) for shape in t.TRACE_REFERENCE_INVENTORY[cls].values()])
             for revision in source_revisions():
                 with self.subTest(revision=revision,model=name):
                     released=fields(subprocess.check_output(['git','-C',str(ROOT),'show',revision+':'+path],text=True),cls)
@@ -395,6 +395,8 @@ class TraceReferenceTests(unittest.TestCase):
             ('unexpected check',lambda env,cols,cons:cons['tracer_trace'].update(extra={'check':True})),
             ('check on a non-positive column',lambda env,cols,cons:cons['tracer_project'].update(
                 extra={'check':True,'columns':['name']})),
+            ('other check on a positive column',lambda env,cols,cons:cons['tracer_project'].update(
+                extra={'check':True,'columns':['analysis_source_generation']})),
             ('wrong field type',lambda env,cols,cons:setattr(env['Span']._meta.get_field('org_id'),'get_internal_type',lambda:'CharField')),
             ('wrong engine',lambda env,cols,cons:setattr(env['connection'],'vendor','sqlite'))]
         for label,change in cases:

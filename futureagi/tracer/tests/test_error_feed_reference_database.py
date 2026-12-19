@@ -29,12 +29,17 @@ def _programs():
 
 
 def _run(programs, name, args):
-    # The driver feeds the arguments on stdin; here they are passed in directly.
-    stdin = "a=json.load(sys.stdin)\n"
+    # The driver sends DJANGO_PREFIX + program: the prefix sets up Django,
+    # imports json and reads `a` from stdin. Django is already set up here, so
+    # run the program alone and pass `a` and json in directly.
+    prefix = programs["DJANGO_PREFIX"]
     source = programs[name]
-    assert source.startswith(programs["DJANGO_PREFIX"]) and source.count(stdin) == 1
+    assert source.startswith(prefix)
     with redirect_stdout(StringIO()) as output:
-        exec(source.replace(stdin, ""), {"a": args, "__name__": "reference_program"})
+        exec(
+            source[len(prefix) :],
+            {"a": args, "json": json, "__name__": "reference_program"},
+        )
     return json.loads(output.getvalue())
 
 

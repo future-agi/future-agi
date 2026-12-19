@@ -26,7 +26,13 @@ from __future__ import annotations
 
 import time
 
-from scripts.update_rehearsal_inventory import SHAPE_CHECK, check_shapes
+import runpy
+from pathlib import Path
+
+# By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
+# with runpy from futureagi/, where `scripts` is futureagi/scripts.
+_INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
+SHAPE_CHECK, check_shapes = _INVENTORY['SHAPE_CHECK'], _INVENTORY['check_shapes']
 
 
 TRACE_REFERENCE_MODELS = {
@@ -209,12 +215,14 @@ for model in (Project,Session,Trace,Span):
         assert {f.column for f in model._meta.concrete_fields}<=columns, 'trace_reference: missing physical column'
         constraints=connection.introspection.get_constraints(cursor,model._meta.db_table)
     assert any(c.get('primary_key') and c['columns']==[model._meta.pk.column] for c in constraints.values()), 'trace_reference: physical pk missing'
-    # Django declares "column" >= 0 for a Positive*Field (Project.analysis_source_generation).
-    positive=[[f.column] for f in model._meta.concrete_fields if f.get_internal_type().startswith('Positive')]
+    # Django declares "column" >= 0 for a Positive*Field (Project.analysis_source_generation);
+    # PostgreSQL names that column check <table>_<column>_check. No other check is accepted.
+    positive={(model._meta.db_table+'_'+f.column+'_check')[:63]:[f.column] for f in model._meta.concrete_fields
+        if f.get_internal_type().startswith('Positive')}
     for name,c in constraints.items():
         if c.get('unique') and not c.get('primary_key'):
             assert model==Project and ((name==project_unique.name and c['columns']==['name','trace_type','organization_id','workspace_id']) or c['columns']==['simulation_agent_id']), 'trace_reference: physical unique drift'
-        assert not c.get('check') or c.get('columns') in positive, 'trace_reference: unexpected physical check'
+        assert not c.get('check') or (name in positive and positive[name]==c.get('columns')), 'trace_reference: unexpected physical check'
     if model==Project:
         assert constraints.get(project_unique.name,{}).get('unique'), 'trace_reference: physical project unique missing'
         assert any(c.get('unique') and c['columns']==['simulation_agent_id'] for c in constraints.values()), 'trace_reference: physical simulation unique missing'
