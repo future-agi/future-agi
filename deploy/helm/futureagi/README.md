@@ -478,14 +478,54 @@ membership models in particular, need the same review first.
 
   The bundled ClickHouse ships the same policy
   ([`files/clickhouse/config.d/storage-policy.xml`](files/clickhouse/config.d/storage-policy.xml)).
-- The configured user needs CREATE on the database and ALTER on its `spans`
-  table: on an existing install the bootstrap job adds the trajectory store's
-  columns to `spans` (`native:040_trajectory_store`, see
-  [UPGRADING.md](UPGRADING.md#the-trajectory-store-schema)). For the
-  observed-attribute index it also needs CREATE DATABASE, CREATE USER and
-  GRANT (or set `bootstrap.propertyCatalog=false` and create them yourself).
-  The bundled ClickHouse has only the `default` user, so `clickhouse.user`
-  stays `default` with it.
+- The configured user (`clickhouse.user`) is the application's ClickHouse
+  user and the bootstrap job's. It keeps read and write access to the
+  database: the application uses it, and with `config.cdcMode=outbox` (the
+  default) the bootstrap job also creates, reads and writes the
+  change-data-capture landing tables with it. The job's native schema step
+  also needs the privileges below. It reads the storage policy, the
+  database's table and column metadata and `spans`, and on an existing
+  install it adds the new tables and the trajectory store's columns to
+  `spans` (`native:040_trajectory_store`, see
+  [UPGRADING.md](UPGRADING.md#the-trajectory-store-schema)).
+
+  ```sql
+  GRANT SELECT ON system.storage_policies TO <user>;
+  GRANT SHOW COLUMNS ON <database>.* TO <user>;
+  GRANT SELECT ON <database>.spans TO <user>;
+  GRANT CREATE TABLE ON <database>.* TO <user>;
+  GRANT ALTER ADD COLUMN ON <database>.spans TO <user>;
+  -- With a password set, the trace, end-user and session dictionaries
+  -- read their source tables as this user:
+  GRANT SELECT ON <database>.traces TO <user>;
+  GRANT SELECT ON <database>.end_users TO <user>;
+  GRANT SELECT ON <database>.trace_sessions TO <user>;
+  ```
+
+  `system.tables`, `system.columns` and `system.settings` need no grant; the
+  `SHOW COLUMNS` grant (which includes `SHOW TABLES`) decides which tables
+  and columns they list.
+
+  With a password set, each dictionary keeps the user and password it was
+  created with. When `clickhouse.user` or the password differs from those (a
+  new user, a changed password, or a password set for the first time), the
+  job re-creates the dictionaries with `CREATE OR REPLACE DICTIONARY`.
+  ClickHouse builds each one under a temporary name, swaps it in and drops
+  the old one, so for that run the user also needs:
+
+  ```sql
+  GRANT CREATE DICTIONARY, DROP DICTIONARY, DROP TABLE, SELECT, INSERT ON <database>.* TO <user>;
+  ```
+
+  A fresh install creates every table, materialized view and dictionary and
+  reads back what it created, so for the first install the user needs full
+  rights on the database, for example `GRANT ALL ON <database>.* TO <user>`,
+  together with `SELECT` on `system.storage_policies`, which a grant on the
+  database does not include. For the observed-attribute index it also needs
+  CREATE DATABASE, CREATE USER and GRANT (or set
+  `bootstrap.propertyCatalog=false` and create them yourself). The bundled
+  ClickHouse has only the `default` user, so `clickhouse.user` stays
+  `default` with it.
 - The bundled stacks run the app and the collector as the `default` user
   defined in the server's XML configuration. An external ClickHouse with a
   narrower SQL user (`clickhouse.user`) must give it read access to the
@@ -1675,7 +1715,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.bundled.containerSecurityContext` | `{}` | Container securityContext merged over the chart's (no privilege escalation, all capabilities dropped). |
 | `clickhouse.mode` | `"external"` | `external` or `bundled`. ClickHouse 25.3 or newer. |
 | `clickhouse.database` | `"default"` | [CH_DATABASE, CH25_DATABASE] database of traces and analytics. |
-| `clickhouse.user` | `"default"` | [CH_USERNAME] needs CREATE on the database and ALTER on its `spans` table (on an existing install the bootstrap adds the trajectory store's columns to it); the bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user. |
+| `clickhouse.user` | `"default"` | [CH_USERNAME] the app's ClickHouse user, also used by the bootstrap job. External: besides read and write access to the database, it needs SELECT on `system.storage_policies` and `spans`, SHOW COLUMNS and CREATE TABLE on the database and ALTER ADD COLUMN on `spans`, and with a password SELECT on `traces`, `end_users` and `trace_sessions`; a fresh install, or a changed user or password, needs more (statements in the ClickHouse section of this README). The bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user. |
 | `clickhouse.password` | `""` | [CH_PASSWORD]. External: may be empty. Bundled: empty generates one. |
 | `clickhouse.existingSecret` | `""` | Existing Secret holding the password. |
 | `clickhouse.existingSecretPasswordKey` | `"password"` | Key of the password in `existingSecret`. |

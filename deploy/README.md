@@ -215,6 +215,10 @@ stays off: nothing writes to it, and readers stay off while
 `native:040_trajectory_store`, which is the first native step that ALTERs an
 existing `spans` table.
 
+With an external ClickHouse, the user the job connects as needs the privileges
+listed under "Your own ClickHouse" in
+[Upgrading to this release](../INSTALLATION.md#upgrading-to-this-release).
+
 The production overlay runs the native job inspect-only, so after pulling this
 release that job reports `"ready": false` with
 `"pending_upgrades": ["native:040_trajectory_store"]` and exits 1. Every job
