@@ -860,9 +860,34 @@ export function drawnTime(model, value, index) {
   return start ? start.x : value;
 }
 
+// A rate is never below 0% or above 100%: a band (value ± its range) that
+// reaches past either is drawn to it, so the axis never runs to 200%.
+const RATE_FLOOR = 0;
+const RATE_CEILING = 100;
+const heldRate = (y) =>
+  y == null ? y : Math.min(RATE_CEILING, Math.max(RATE_FLOOR, y));
+
+/** `series` with every value and band of a rate held to 0–100%. */
+export function heldRateSeries(series, unit) {
+  if (unit !== "%" || !Array.isArray(series)) return series;
+  return series.map((line) => ({
+    ...line,
+    data: (line.data ?? []).map((point) =>
+      point?.y == null
+        ? point
+        : {
+            ...point,
+            y: Array.isArray(point.y)
+              ? point.y.map(heldRate)
+              : heldRate(point.y),
+          },
+    ),
+  }));
+}
+
 // Apex can otherwise give a 0 → 100% series a 200% axis. Use whole
-// percentage ticks around all observations AND confidence bands. Never
-// truncate data outside the usual range or force every rate to start at 0.
+// percentage ticks around all observations AND confidence bands, held to
+// 0–100%. Never force every rate to start at 0.
 function percentScale(series) {
   let lo = Infinity;
   let hi = -Infinity;
@@ -874,7 +899,9 @@ function percentScale(series) {
       hi = Math.max(hi, high);
     }
   }
-  if (lo < 0 || hi > 100) return {};
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return {};
+  lo = Math.max(RATE_FLOOR, lo);
+  hi = Math.min(RATE_CEILING, hi);
   const step = [1, 2, 5, 10, 20, 25].find((size) => size * 4 >= hi - lo);
   const min = Math.max(0, Math.floor((lo - step / 2) / step) * step);
   const max = Math.min(100, Math.ceil((hi + step / 2) / step) * step);
@@ -1408,11 +1435,14 @@ export default function ForkChart({
         if (isNumber(at)) onTransition(at >= recoveryAt ? 1 : 0);
       }
     : undefined;
-  const series = observedSeries(
-    model,
-    recovered?.kind === "recovery" ? timeOf(recovered.at) : null,
-  );
   const unit = unitOf(result);
+  const series = heldRateSeries(
+    observedSeries(
+      model,
+      recovered?.kind === "recovery" ? timeOf(recovered.at) : null,
+    ),
+    unit,
+  );
   const axis = chartAxisColors(theme);
   const ranges = series.some((s) => s.type === "rangeArea");
   // The lines the stock tooltip reads: the measured ones, each group's days
