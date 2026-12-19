@@ -1,6 +1,7 @@
 import json
 import os
 from collections.abc import Mapping
+from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
@@ -260,27 +261,34 @@ class GatewayClient:
 
     # --- Chat Completions (for playground testing) ---
 
-    def send_chat_completion(
-        self,
+    @staticmethod
+    def _build_chat_completion_request(
         prompt,
         model,
         api_key,
+        *,
         system_prompt=None,
         cache_control=None,
         tools=None,
         tool_choice=None,
+        temperature=None,
+        max_tokens=None,
+        top_p=None,
+        stream=False,
     ):
-        """Send a real chat completion request through the gateway.
-
-        Returns (status_code, body_dict, headers_dict) — does NOT raise on
-        guardrail blocks (446) or warnings (246) so the caller can inspect them.
-        """
-        url = f"{self.base_url}/v1/chat/completions"
         messages = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
         body: dict = {"model": model, "messages": messages}
+        if stream:
+            body["stream"] = True
+        if temperature is not None:
+            body["temperature"] = temperature
+        if max_tokens is not None:
+            body["max_tokens"] = max_tokens
+        if top_p is not None:
+            body["top_p"] = top_p
         if tools:
             body["tools"] = tools
         if tool_choice is not None:
@@ -291,12 +299,85 @@ class GatewayClient:
         }
         if cache_control:
             headers["Cache-Control"] = cache_control
+        return body, headers
+
+    def send_chat_completion(
+        self,
+        prompt,
+        model,
+        api_key,
+        system_prompt=None,
+        cache_control=None,
+        tools=None,
+        tool_choice=None,
+        temperature=None,
+        max_tokens=None,
+        top_p=None,
+    ):
+        """Send a real chat completion request through the gateway.
+
+        Returns (status_code, body_dict, headers_dict) — does NOT raise on
+        guardrail blocks (446) or warnings (246) so the caller can inspect them.
+        """
+        url = f"{self.base_url}/v1/chat/completions"
+        body, headers = self._build_chat_completion_request(
+            prompt=prompt,
+            model=model,
+            api_key=api_key,
+            system_prompt=system_prompt,
+            cache_control=cache_control,
+            tools=tools,
+            tool_choice=tool_choice,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            top_p=top_p,
+            stream=False,
+        )
         try:
             with httpx.Client(timeout=30.0) as client:
                 resp = client.post(url, json=body, headers=headers)
             resp_body = resp.json() if resp.content else {}
             resp_headers = dict(resp.headers)
             return resp.status_code, resp_body, resp_headers
+        except httpx.ConnectError as e:
+            raise GatewayClientError(f"Cannot connect to gateway at {url}: {e}") from e
+        except httpx.TimeoutException as e:
+            raise GatewayClientError(f"Gateway request timed out: {e}") from e
+
+    @contextmanager
+    def stream_chat_completion(
+        self,
+        prompt,
+        model,
+        api_key,
+        system_prompt=None,
+        cache_control=None,
+        tools=None,
+        tool_choice=None,
+        temperature=None,
+        max_tokens=None,
+        top_p=None,
+    ):
+        """Open a streaming chat completion response through the gateway."""
+        url = f"{self.base_url}/v1/chat/completions"
+        body, headers = self._build_chat_completion_request(
+            prompt=prompt,
+            model=model,
+            api_key=api_key,
+            system_prompt=system_prompt,
+            cache_control=cache_control,
+            tools=tools,
+            tool_choice=tool_choice,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            top_p=top_p,
+            stream=True,
+        )
+        timeout = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0)
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                with client.stream("POST", url, json=body, headers=headers) as resp:
+                    yield resp
         except httpx.ConnectError as e:
             raise GatewayClientError(f"Cannot connect to gateway at {url}: {e}") from e
         except httpx.TimeoutException as e:

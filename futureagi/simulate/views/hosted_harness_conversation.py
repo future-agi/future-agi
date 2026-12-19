@@ -47,6 +47,7 @@ from simulate.services.hosted_harness_conversation import (
     start_conversation_run,
     store_workspace_archive,
 )
+from simulate.throttles import HarnessConversationEventsThrottle
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
@@ -92,7 +93,11 @@ class HostedHarnessConversationViewSet(viewsets.ViewSet):
         responses={200: HarnessConversationEventAckSerializer},
         reject_unknown_fields=True,
     )
-    @action(detail=True, methods=["post"])
+    @action(
+        detail=True,
+        methods=["post"],
+        throttle_classes=[HarnessConversationEventsThrottle],
+    )
     def events(self, request, pk=None):
         for event in request.validated_data["events"]:
             if str(event["conversation_id"]) != str(self._conversation.id):

@@ -19,7 +19,14 @@ export const HOSTED_SANDBOX_RATES = Object.freeze({
   ramUsdPerGibSecond: 0.00000417,
   egressUsdPerGb: 0.12,
   egressPremiumUsdPerGb: 0.16,
-  egressFreeGbPerMonth: 1,
+  egressFreeGbDev: 1,
+  egressFreeGbTeam: 10,
+  egressFreeGbBusiness: 100,
+  egressFreeGbPerMonth: Object.freeze({
+    developer: 1,
+    team: 10,
+    business: 100,
+  }),
   storageUsdPerGbMonth: 0.13,
   storageFreeGb: 5,
   snapshotUsdPerGbMonth: 0.05,
@@ -55,6 +62,7 @@ export const UNIFIED_PLANS = Object.freeze({
     maxSessionHours: 1,
     maxSessionSeconds: 3600,
     traceRetentionDays: 14,
+    egressFreeGbPerMonth: 1,
     gpuConcurrencyLabel: "1 concurrent GPU (T4–B200)",
     memoryLabel: "1 GB Living Memory · $0 recalls · Graph UI included",
     mcpLabel: "5 MCP servers · 20K free tool calls/mo",
@@ -97,6 +105,7 @@ export const UNIFIED_PLANS = Object.freeze({
     maxSessionHours: 8,
     maxSessionSeconds: 28800,
     traceRetentionDays: 30,
+    egressFreeGbPerMonth: 10,
     gpuConcurrencyLabel: "Up to 8 concurrent GPUs (T4–B200)",
     memoryLabel: "5 GB Living Memory · Automated Dreaming unlocked",
     mcpLabel: "25 MCP servers · 100K free tool calls/mo",
@@ -137,6 +146,7 @@ export const UNIFIED_PLANS = Object.freeze({
     maxSessionHours: 24,
     maxSessionSeconds: 86400,
     traceRetentionDays: 90,
+    egressFreeGbPerMonth: 100,
     gpuConcurrencyLabel: "Up to 32 concurrent GPUs (T4–B200)",
     memoryLabel: "25 GB Living Memory · Cryptographic ACLs + Eval Compiler",
     mcpLabel: "Unlimited MCP servers · 100K free tool calls/mo",
@@ -656,6 +666,20 @@ function roundUsd2(value) {
 }
 
 /**
+ * Monthly free outbound egress allowance (GB) for the given Unified V2 plan.
+ */
+export function getEgressFreeGbForPlan(plan = "developer") {
+  const key = typeof plan === "string" ? plan.trim().toLowerCase() : "developer";
+  if (key === "business" || key === "enterprise") {
+    return HOSTED_SANDBOX_RATES.egressFreeGbPerMonth.business;
+  }
+  if (key === "team") {
+    return HOSTED_SANDBOX_RATES.egressFreeGbPerMonth.team;
+  }
+  return HOSTED_SANDBOX_RATES.egressFreeGbPerMonth.developer;
+}
+
+/**
  * Calculate metered hosted sandbox spend in USD after monthly free allowances.
  */
 export function calculateHostedSandboxCost({
@@ -663,6 +687,7 @@ export function calculateHostedSandboxCost({
   gibHours = 0,
   egressGb = 0,
   storageGbMonths = 0,
+  plan = "developer",
 } = {}) {
   const cpuUsd = roundUsd(
     nonNegative(vcpuHours) * HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour,
@@ -672,7 +697,7 @@ export function calculateHostedSandboxCost({
   );
   const billableEgress = Math.max(
     0,
-    nonNegative(egressGb) - HOSTED_SANDBOX_RATES.egressFreeGbPerMonth,
+    nonNegative(egressGb) - getEgressFreeGbForPlan(plan),
   );
   const egressUsd = roundUsd(
     billableEgress * HOSTED_SANDBOX_RATES.egressUsdPerGb,
