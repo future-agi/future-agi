@@ -577,4 +577,15 @@ describe("the Ask AI schema", () => {
     expect(aiSchemaAccepts("eval_config:abc", "sessions")).toBe(true);
     expect(aiSchemaAccepts(undefined, "sessions")).toBe(true);
   });
+
+  // The server binds no Skills row, and one refused row refused the coding
+  // hub's whole request (422 ai_filter_grounding_too_broad).
+  it("leaves the Skills rows out", () => {
+    expect(
+      aiSchemaAccepts("system_attribute:traces:skill.id", "traces", "skills"),
+    ).toBe(false);
+    expect(
+      aiSchemaAccepts("system_attribute:traces:model", "traces", "system"),
+    ).toBe(true);
+  });
 });

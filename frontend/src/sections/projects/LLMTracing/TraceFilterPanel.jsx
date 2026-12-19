@@ -1995,11 +1995,14 @@ const AI_SYSTEM_SOURCES = {
 /**
  * Whether the AI filter request for `source` can bind a schema row: a
  * System row whose definition belongs to another source is refused by the
- * server, and with it the whole request. Rows with no registry id, and
- * every other kind, are left to the server.
+ * server, and with it the whole request; so is a Skills row (a skill-load
+ * item, which no property definition binds), which is why the coding
+ * hub's and Observe's trace panels were refused. Rows with no registry id,
+ * and every other kind, are left to the server.
  */
 // eslint-disable-next-line react-refresh/only-export-components
-export function aiSchemaAccepts(registryId, source) {
+export function aiSchemaAccepts(registryId, source, category) {
+  if (category === "skills") return false;
   const [kind, definition] = String(registryId ?? "").split(":");
   if (kind !== "system_attribute" || !definition) return true;
   const allowed = AI_SYSTEM_SOURCES[source] ?? new Set([source]);
@@ -6469,7 +6472,7 @@ const TraceFilterPanel = ({
         // Only fields the request's source can bind: a sessions panel's
         // trace-level System fields are refused, and one refused row
         // refuses the whole request.
-        .filter((p) => aiSchemaAccepts(p.registryId, source))
+        .filter((p) => aiSchemaAccepts(p.registryId, source, p.category))
         .map((p) => {
           const type = ["number", "integer", "float"].includes(p.type)
             ? "number"
