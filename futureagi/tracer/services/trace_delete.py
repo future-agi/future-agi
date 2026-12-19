@@ -82,7 +82,7 @@ def can_delete_traces(user, project) -> bool:
                 is_active=True,
             ).first()
 
-        def membership_role(membership):
+        def membership_role(membership):  # type: ignore[misc]
             if membership is None:
                 return None
             return getattr(membership, "role", None) or OrganizationRoles.MEMBER
