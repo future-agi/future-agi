@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -412,3 +412,145 @@ class TestLockedVersionUnscorableBindingRefusal:
 
         assert exc_info.value.code == "lock_too_few_test"
         assert "add scenarios to lock" in exc_info.value.message.lower()
+
+
+class TestExhaustedBriefSkipsSourceArchive:
+    """coding_agent_brief skips source archive reads once attempts are exhausted."""
+
+    def test_exhausted_brief_skips_source_archive_file_paths(self):
+        from simulate.selectors.agent_fix_outside import coding_agent_brief
+
+        org_id = uuid.uuid4()
+        env = SimpleNamespace(
+            id=uuid.uuid4(),
+            organization_id=org_id,
+            agent_version_id=None,
+            environment_version=None,
+        )
+        source_run = SimpleNamespace(
+            id=uuid.uuid4(),
+            test_execution_id=uuid.uuid4(),
+            organization_id=org_id,
+            environment=env,
+            environment_version=None,
+            agent_version_id=None,
+            state="COMPLETED",
+            terminal_at=None,
+        )
+        counted = [
+            SimpleNamespace(
+                id=uuid.uuid4(),
+                request={"outside_candidate": {"number": idx}},
+                candidates=MagicMock(),
+            )
+            for idx in range(1, 5)
+        ]
+
+        mock_job_filter = MagicMock()
+        mock_job_filter.return_value.annotate.return_value.values_list.return_value.first.return_value = 1
+
+        mock_fix_filter = MagicMock()
+        mock_fix_filter.return_value.order_by.return_value.prefetch_related.return_value = counted
+
+        patches = [
+            patch(
+                "simulate.selectors.agent_fix_outside._agent_kind_or_none",
+                return_value=None,
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.scenario_results",
+                return_value=[],
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.HostedHarnessJob.no_workspace_objects.filter",
+                mock_job_filter,
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.run_number",
+                return_value=MagicMock(),
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.launch_blocker",
+                return_value=None,
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.usage_blocker",
+                return_value=None,
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.epoch_org_limits",
+                return_value=MagicMock(),
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside._org_epoch_quota_usage_fast",
+                return_value=MagicMock(),
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.org_epoch_admission_blocker",
+                return_value=None,
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.tree_blocker",
+                return_value=None,
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.AgentFixRun.no_workspace_objects.filter",
+                mock_fix_filter,
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.counts_as_attempt",
+                return_value=True,
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.source_run_usage",
+                return_value={},
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside._source_run_result_blocker",
+                return_value=None,
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.readable_cases",
+                return_value=set(),
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside._attempt_scope",
+                return_value=SimpleNamespace(
+                    held_back_scenario_keys=[],
+                    target_scenario_keys=[],
+                    protected_scenario_keys=[],
+                    locked_paths=[],
+                ),
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.attempt_budget_credits",
+                return_value=None,
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.source_failures",
+                return_value=[],
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.base_commit",
+                return_value="abc1234",
+            ),
+            patch(
+                "simulate.selectors.agent_fix_outside.environment_name",
+                return_value="demo-env",
+            ),
+        ]
+
+        with ExitStack() as stack:
+            for ctx in patches:
+                stack.enter_context(ctx)
+            mock_archive_paths = stack.enter_context(
+                patch(
+                    "simulate.selectors.agent_fix_outside._source_archive_file_paths",
+                )
+            )
+            brief = coding_agent_brief(source_run, reader=None)
+
+        mock_archive_paths.assert_not_called()
+        assert brief.files == []
+        assert brief.blocked is not None
+        assert brief.blocked.code == "fix_attempts_used"

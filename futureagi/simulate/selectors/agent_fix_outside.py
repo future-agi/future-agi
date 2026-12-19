@@ -1126,6 +1126,7 @@ def coding_agent_brief(
         raw_blocked = _source_run_result_blocker(ran, source_run=source_run)
 
     blocked = _launch_blocked(raw_blocked)
+    exhausted = attempts_used(used, reader=reader)
     request, files = None, []
     try:
         if permanent is None:
@@ -1142,14 +1143,13 @@ def coding_agent_brief(
                     version=version,
                 )
                 attempt_budget_credits(source_run, request, previous)
-            files = _source_archive_file_paths(source_run, kind=kind)
+            if exhausted is None:
+                files = _source_archive_file_paths(source_run, kind=kind)
     except HostedHarnessError as exc:
         if blocked is None or blocked.code in _ACTIVE_EPOCH_CODES:
             blocked = _launch_blocked(exc)
-    if (blocked is None or blocked.code in _ACTIVE_EPOCH_CODES) and (
-        refused := attempts_used(used, reader=reader)
-    ):
-        blocked = _launch_blocked(refused)
+    if (blocked is None or blocked.code in _ACTIVE_EPOCH_CODES) and exhausted:
+        blocked = _launch_blocked(exhausted)
     held_back = set(request.held_back_scenario_keys) if request else set()
     scenarios = {one.key: one for one in ran}
     targets = [
