@@ -1893,9 +1893,24 @@ def _row_releases(project, lens: str, rows: list[dict], *, end, measure_id) -> N
         return
     sign = 1 if measures.higher_is_better(measure_id) else -1
 
+    def drawn_change(row: dict) -> float | None:
+        """The change over the days the card draws, its last week's mean
+        reading against its first week's: what orders the rows when the
+        period has nothing before it to compare with (Past 14D on two weeks
+        of data), so the topic that fell is still read first."""
+        points = [point.get("value") for point in row.get("measure_daily") or []]
+        half = len(points) // 2
+        first = [v for v in points[:half] if isinstance(v, int | float)]
+        last = [v for v in points[half:] if isinstance(v, int | float)]
+        if not first or not last:
+            return None
+        return sum(last) / len(last) - sum(first) / len(first)
+
     def worse_first(row: dict) -> tuple[int, float]:
         delta = (row.get("measure") or {}).get("delta")
         if not isinstance(delta, int | float):
+            delta = drawn_change(row)
+        if delta is None:
             return (1, 0.0)
         return (0, sign * float(delta))
 

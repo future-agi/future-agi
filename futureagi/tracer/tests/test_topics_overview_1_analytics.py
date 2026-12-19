@@ -292,6 +292,42 @@ def test_over_time_rows_name_only_the_release_each_topic_is_worse_on(
     assert rows[0]["release"] is None
 
 
+def test_over_time_rows_with_nothing_before_are_read_by_their_drawn_change(
+    observe_project, monkeypatch
+):
+    # Past 14D on two weeks of data: no row has a change against the period
+    # before, so the topic whose drawn line fell is read first (it named no
+    # release at 14D before, the rule's read stopping at the first rows).
+    from tracer.services.topics import release_attribution
+
+    asked = {}
+
+    def attribute_many(project, lens, topic_ids, *, window, measure_id):
+        asked.update(ids=list(topic_ids))
+        return {}
+
+    monkeypatch.setattr(release_attribution, "attribute_many", attribute_many)
+
+    def drawn(first, last):
+        return [{"date": f"d{i}", "value": first} for i in range(7)] + [
+            {"date": f"d{7 + i}", "value": last} for i in range(7)
+        ]
+
+    rows = [
+        {"id": "track", "measure": {"delta": None}, "measure_daily": drawn(0.9, 0.9)},
+        {"id": "blank", "measure": {"delta": None}, "measure_daily": []},
+        {
+            "id": "refunds",
+            "measure": {"delta": None},
+            "measure_daily": drawn(0.92, 0.6),
+        },
+    ]
+    analytics._row_releases(
+        observe_project, "want", rows, end=NOW, measure_id="resolution_rate"
+    )
+    assert asked["ids"] == ["refunds", "track", "blank"]
+
+
 def test_rows_carry_outcomes_share_and_the_measure_change(observe_project):
     live(observe_project)
     refunds = topic(observe_project, "Refunds")
