@@ -42,8 +42,9 @@ const listed = (list) => {
     defaultOptions: { queries: { retry: false } },
   });
   client.setQueryData(LIST_KEY, list);
-  return ({ children }) =>
+  const provide = ({ children }) =>
     React.createElement(QueryClientProvider, { client }, children);
+  return provide;
 };
 
 const wrapper = ({ children }) =>
