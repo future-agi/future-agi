@@ -3107,7 +3107,7 @@ class TestMultiArchetypeBenchmarkSuite:
 
 @pytest.mark.django_db
 def test_serialize_benchmark_import_exposes_adaptation_notices(
-    organization, workspace
+    organization, workspace, user
 ) -> None:
     from simulate.serializers.harness_benchmark import HarnessBenchmarkImportSerializer
     from simulate.services.public_benchmarks import (
@@ -3118,6 +3118,7 @@ def test_serialize_benchmark_import_exposes_adaptation_notices(
     imp = create_benchmark_import(
         organization=organization,
         workspace=workspace,
+        user=user,
         benchmark_id="gsm8k",
         name="GSM8K Notice Test",
         task_selection_mode="subset",
@@ -3128,6 +3129,24 @@ def test_serialize_benchmark_import_exposes_adaptation_notices(
     assert baseline["grader_substitutions"] == []
 
     imp.parity_report = {
+        "benchmark_id": "gsm8k",
+        "upstream_revision": imp.upstream_revision,
+        "matched": 4,
+        "total": 5,
+        "is_matched": False,
+        "known_failures": 0,
+        "known_failure_task": "gsm8k-0",
+        "known_failure_matched": True,
+        "reference_agent": "oracle",
+        "verification_mode": "reference_agent",
+        "fixture_digest": "sha256:test",
+        "rows": [],
+        "mismatch": None,
+        "determinism": "deterministic",
+        "deterministic_checks": ["numeric_exact"],
+        "llm_judged_checks": [],
+        "determinism_note": "",
+        "non_deterministic_pinning": None,
         "unadapted_tasks": [
             {"task": "gsm8k-3", "reason": "Requires unavailable external tool."}
         ],
