@@ -9,6 +9,10 @@ from model_hub.views.annotation_queues import (
     QueueItemViewSet,
 )
 from model_hub.views.best_of import DatasetBestOfView
+from model_hub.views.composite_jury import (
+    CompositeJuryConfigView,
+    CompositeJuryReportView,
+)
 from model_hub.views.custom_model import (
     CustomAIModelCreateView,
     CustomAIModelDetailsView,
@@ -107,7 +111,9 @@ from model_hub.views.dynamic_columns import (
     PreviewDatasetOperationView,
     RerunOperationView,
 )
+from model_hub.views.eval_agreement import EvalAgreementView
 from model_hub.views.eval_group import EvalGroupView
+from model_hub.views.eval_improve import EvalImproveView
 from model_hub.views.eval_runner import (
     CustomEvalTemplateCreateView,
     DatasetEvalStatsView,
@@ -118,6 +124,7 @@ from model_hub.views.eval_summary_templates import (
     EvalSummaryTemplateDetailView,
     EvalSummaryTemplateListView,
 )
+from model_hub.views.eval_version_impact import EvalVersionImpactView
 from model_hub.views.experiment_ci_summary import (
     ExperimentCICommentView,
     ExperimentCISummaryView,
@@ -212,6 +219,7 @@ from model_hub.views.performance_report import (
     PerformanceReportApiView,
     PerformanceReportDetailApiView,
 )
+from model_hub.views.project_automation import ProjectAutomationRuleViewSet
 from model_hub.views.prompt_base_template import PromptBaseTemplateViewSet
 from model_hub.views.prompt_folder import PromptFolderViewSet
 from model_hub.views.prompt_labels import PromptLabelViewSet
@@ -262,6 +270,8 @@ from model_hub.views.separate_evals import (
     EvalTemplateBulkDeleteView,
     EvalTemplateCreateV2View,
     EvalTemplateDetailView,
+    EvalTemplateExportView,
+    EvalTemplateImportView,
     EvalTemplateListChartsView,
     EvalTemplateListView,
     EvalTemplateVersionCreateView,
@@ -382,6 +392,11 @@ router.register(
 )
 router.register(
     r"annotation-queues", AnnotationQueueViewSet, basename="annotation-queues"
+)
+router.register(
+    r"projects/(?P<project_id>[^/.]+)/automation-rules",
+    ProjectAutomationRuleViewSet,
+    basename="project-automation-rules",
 )
 router.register(r"scores", ScoreViewSet, basename="scores")
 router.register(
@@ -1298,6 +1313,16 @@ urlpatterns = [
         name="eval-template-create-composite",
     ),
     path(
+        "eval-templates/<uuid:template_id>/export/",
+        EvalTemplateExportView.as_view(),
+        name="eval-template-export",
+    ),
+    path(
+        "eval-templates/import/",
+        EvalTemplateImportView.as_view(),
+        name="eval-template-import",
+    ),
+    path(
         "eval-templates/<uuid:template_id>/detail/",
         EvalTemplateDetailView.as_view(),
         name="eval-template-detail",
@@ -1328,6 +1353,11 @@ urlpatterns = [
         name="eval-template-version-restore",
     ),
     path(
+        "eval-templates/<uuid:template_id>/versions/<str:version>/preview/",
+        EvalVersionImpactView.as_view(),
+        name="eval-template-version-impact",
+    ),
+    path(
         "eval-templates/<uuid:template_id>/usage/",
         EvalUsageStatsView.as_view(),
         name="eval-template-usage",
@@ -1356,6 +1386,26 @@ urlpatterns = [
         "eval-templates/composite/execute-adhoc/",
         CompositeEvalAdhocExecuteView.as_view(),
         name="eval-template-composite-execute-adhoc",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/composite/jury/config/",
+        CompositeJuryConfigView.as_view(),
+        name="eval-template-composite-jury-config",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/composite/jury/",
+        CompositeJuryReportView.as_view(),
+        name="eval-template-composite-jury-report",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/agreement/",
+        EvalAgreementView.as_view(),
+        name="eval-agreement",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/improve/",
+        EvalImproveView.as_view(),
+        name="eval-improve",
     ),
     path(
         "eval-templates/<uuid:template_id>/ground-truth/",

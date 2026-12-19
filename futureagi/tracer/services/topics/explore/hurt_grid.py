@@ -33,6 +33,7 @@ from tracer.services.topics.explore.trends import (
     unit_label,
     unit_of,
 )
+from tracer.utils.skill_files_read import reserved_value_key, stored_attribute_value
 
 TOP_VALUES = 10
 OTHER = "__other__"
@@ -215,14 +216,19 @@ def hit_of(measure_id: str, outcome: object, metrics, evals, attrs) -> bool | No
         passed = entry.get("passed") if isinstance(entry, dict) else None
         return passed if isinstance(passed, bool) else None
     if measure_id.startswith("attr:"):
-        value = (attrs or {}).get(measure_id[len("attr:") :])
+        key = measure_id[len("attr:") :]
+        if reserved_value_key(key):
+            return None
+        value = (attrs or {}).get(key)
         return value if isinstance(value, bool) else None
     return None
 
 
 def raw_value(prop: dict, attrs, evals):
     """The fact's value for an attribute: its attrs entry, or for an eval
-    attribute the result's label, pass or score."""
+    attribute the result's label, pass or score. An attrs entry is read
+    without skill file-read evidence; a key whose values are never read back
+    (``reserved_value_key``) has none."""
     if prop["type"] == "eval":
         entry = (evals or {}).get(prop["key"])
         if not isinstance(entry, dict):
@@ -231,7 +237,10 @@ def raw_value(prop: dict, attrs, evals):
             if entry.get(field) is not None and entry.get(field) != "":
                 return entry[field]
         return None
-    value = (attrs or {}).get(prop["key"])
+    key = prop["key"]
+    if reserved_value_key(key):
+        return None
+    value = stored_attribute_value((attrs or {}).get(key), key=key)
     return None if value == "" else value
 
 
@@ -745,6 +754,9 @@ def _hit_column(measure: str):
     if measure.startswith("eval:"):
         return KeyTransform("passed", KeyTransform(measure[len("eval:") :], "evals"))
     if measure.startswith("attr:"):
+        if reserved_value_key(measure[len("attr:") :]):
+            # Never read back: ``hit_of`` counts no fact for it.
+            return None
         entry = KeyTransform(measure[len("attr:") :], "attrs")
         # Only a yes/no counts: any other value is never read.
         typed = Func(entry, function="jsonb_typeof", output_field=CharField())
@@ -899,6 +911,11 @@ def grid_for(
     props = []
     for attribute in attributes or []:
         prop = prop_of(attribute)
+        # A key whose values are never read back (skill file-read evidence
+        # and its containers) is not a column, so the grouped read never
+        # reads it.
+        if prop["type"] != "eval" and reserved_value_key(prop["key"]):
+            continue
         # The first of a key named twice, as build_grid keeps it.
         if prop["key"] and prop["key"] not in {p["key"] for p in props}:
             props.append(prop)

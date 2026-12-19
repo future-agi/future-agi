@@ -2,6 +2,7 @@ import uuid
 
 from django.contrib.postgres.fields import ArrayField
 from django.db import models, transaction
+from django.utils import timezone
 
 from accounts.models import Organization
 from model_hub.models.develop_dataset import KnowledgeBaseFile
@@ -212,6 +213,15 @@ class AgentDefinition(BaseModel):
         verbose_name = "Agent Definition"
         verbose_name_plural = "Agent Definitions"
         ordering = ["-created_at"]
+        indexes = [
+            # The Agents list: one organization's live agents, most recently
+            # used first.
+            models.Index(
+                fields=["organization", "-updated_at", "-created_at", "-id"],
+                condition=models.Q(deleted=False),
+                name="idx_agent_def_org_updated",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.agent_name} - {self.contact_number}"
@@ -270,6 +280,12 @@ class AgentDefinition(BaseModel):
         definition = definitions.first()
         if definition is None:
             raise AgentDefinition.DoesNotExist
+        # A new version is use of the agent, whichever column changed with it:
+        # the Agents list orders by this. A queryset update, so no stale copy of
+        # the row is written back while its lock is held.
+        AgentDefinition.no_workspace_objects.using("default").filter(
+            pk=definition.pk
+        ).update(updated_at=timezone.now())
         if version_number is None:
             # Numbered over every row of the locked agent, in any workspace, so a
             # caller outside the agent's workspace cannot reuse a taken number.

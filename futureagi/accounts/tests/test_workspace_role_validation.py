@@ -37,12 +37,15 @@ STORED = {
     "Owner": ("workspace_admin", Level.WORKSPACE_ADMIN),
     "Admin": ("workspace_admin", Level.WORKSPACE_ADMIN),
     "Member": ("workspace_member", Level.WORKSPACE_MEMBER),
+    "Operator": ("workspace_operator", Level.WORKSPACE_OPERATOR),
     "Viewer": ("workspace_viewer", Level.WORKSPACE_VIEWER),
     "Workspace Admin": ("workspace_admin", Level.WORKSPACE_ADMIN),
     "Workspace Member": ("workspace_member", Level.WORKSPACE_MEMBER),
+    "Workspace Operator": ("workspace_operator", Level.WORKSPACE_OPERATOR),
     "Workspace Viewer": ("workspace_viewer", Level.WORKSPACE_VIEWER),
     "workspace_admin": ("workspace_admin", Level.WORKSPACE_ADMIN),
     "workspace_member": ("workspace_member", Level.WORKSPACE_MEMBER),
+    "workspace_operator": ("workspace_operator", Level.WORKSPACE_OPERATOR),
     "workspace_viewer": ("workspace_viewer", Level.WORKSPACE_VIEWER),
 }
 
@@ -86,7 +89,12 @@ def test_a_role_constant_is_stored_as_its_plain_value(role):
 def test_no_stored_level_is_above_workspace_admin(role):
     stored_role, level = workspace_role_and_level(role)
 
-    assert stored_role in {"workspace_admin", "workspace_member", "workspace_viewer"}
+    assert stored_role in {
+        "workspace_admin",
+        "workspace_member",
+        "workspace_operator",
+        "workspace_viewer",
+    }
     assert type(stored_role) is str
     assert level <= Level.WORKSPACE_ADMIN
 

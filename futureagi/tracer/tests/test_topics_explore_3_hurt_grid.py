@@ -3,6 +3,7 @@ F162 and the grid half of F163)."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -201,6 +202,24 @@ def test_prop_of_accepts_dicts_and_bare_keys():
         )["label"]
         == "Plan"
     )
+
+
+def test_a_fact_value_never_holds_skill_file_read_evidence():
+    path = "/srv/skills/pdf-tools/SKILL.md"
+    attrs = {
+        "fi.skill": json.dumps({"name": "pdf-tools"}),
+        "fi.skill.files_read.used": True,
+        "agent.fi.skill": json.dumps(
+            {"name": "pdf-tools", "files_read": {"path": path}}
+        ),
+        "plan": "business",
+    }
+
+    assert hurt_grid.raw_value(prop_of("plan"), attrs, {}) == "business"
+    assert hurt_grid.raw_value(prop_of("fi.skill"), attrs, {}) is None
+    cleaned = hurt_grid.raw_value(prop_of("agent.fi.skill"), attrs, {})
+    assert cleaned == '{"name": "pdf-tools"}'
+    assert hurt_grid.hit_of("attr:fi.skill.files_read.used", "", {}, {}, attrs) is None
 
 
 # ---------------------------------------------------------------- the grid
@@ -620,3 +639,71 @@ def test_grid_for_counts_every_fact_as_each_fact_read_on_its_own(
 
     assert grid == expected
     assert sum(row["sessions"] for row in grid["rows"]) == sum(sizes.values())
+
+
+@pytest.mark.django_db
+def test_grid_for_reads_no_skill_file_read_evidence(observe_project):
+    """The grouped read never reads a key whose values are never read back
+    (no column), and reads each value without the evidence, as each fact
+    read on its own reads it: a value that reads as nothing is not set."""
+    from tracer.models.topics import Topic, TopicAssignment, TopicConfig
+
+    project = observe_project
+    TopicConfig.objects.create(project=project, enabled=True, status="live")
+    refund = Topic.objects.create(project=project, lens="want", name="Refund status")
+    at = END - timedelta(days=2)
+    path = "/srv/skills/pdf-tools/SKILL.md"
+    # Cut short, so nothing of it can be shown free of evidence.
+    cut_short = '{"files_read": {"path": "' + path + '"'
+    named = json.dumps({"name": "pdf-tools", "files_read": {"path": path}})
+    stored = []
+    for i in range(120):
+        attrs = {"fi.skill": "pdf-tools", "agent.fi.skill": [cut_short, named][i % 2]}
+        if i % 3 == 0:
+            attrs["agent.fi.skill"] = "csv-tools"
+        outcome = "unresolved" if attrs["agent.fi.skill"] == named else "resolved"
+        fact = _fact(project, at, outcome, attrs)
+        stored.append(fact)
+        TopicAssignment.objects.create(
+            project=project,
+            lens="want",
+            fact=fact,
+            unit_id=fact.unit_id,
+            started_at=at,
+            topic=refund,
+            assigned_by="centroid",
+            taxonomy_version=1,
+        )
+    readable = [prop_of("agent.fi.skill")]
+    facts = [
+        {
+            "topic_id": str(refund.id),
+            "hit": hurt_grid.hit_of("resolution_rate", f.outcome, {}, {}, f.attrs),
+            "values": {
+                p["key"]: hurt_grid.raw_value(p, f.attrs, {}) for p in readable
+            },
+        }
+        for f in stored
+    ]
+    expected = build_grid(
+        facts,
+        [{"topic_id": str(refund.id), "name": refund.name}],
+        readable,
+        mode="gap",
+        measure_id="resolution_rate",
+        hib=True,
+        units=UNITS,
+    )
+
+    grid = grid_for(
+        project,
+        lens="want",
+        window=WINDOW,
+        unit_ids=None,
+        attributes=[prop_of("fi.skill"), *readable],
+    )
+
+    assert grid == expected
+    assert [a["key"] for a in grid["attributes"]] == ["agent.fi.skill"]
+    assert '{"name": "pdf-tools"}' in [c["v"] for c in grid["columns"]]
+    assert path not in json.dumps(grid)

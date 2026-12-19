@@ -47,6 +47,8 @@ from django.db.models.functions import Cast
 from django.db.models.lookups import Exact
 from django.utils import timezone
 
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
+
 logger = structlog.get_logger(__name__)
 
 # ── Groups and ids ──────────────────────────────────────────────────────────
@@ -348,7 +350,10 @@ SHORT_OWN = "ended_badly"
 def parse_id(measure_id) -> str:
     """The canonical id of a measure, or ValueError for an unknown or
     malformed one. ``eval:<uuid>`` and ``attr:<key>`` (span-style keys only)
-    are accepted for any project; the catalog says which apply."""
+    are accepted for any project; the catalog says which apply. An ``attr:``
+    id of a key whose values are never read back (``reserved_value_key``:
+    skill file-read evidence and its containers) is refused with
+    ``RESERVED_KEY_MESSAGE``."""
     if not isinstance(measure_id, str):
         raise ValueError("Choose a measure of this project.")
     text = measure_id.strip()
@@ -359,6 +364,8 @@ def parse_id(measure_id) -> str:
         return EVAL_PREFIX + text[len(EVAL_PREFIX) :].lower()
     if text.startswith(ATTR_PREFIX):
         key = text[len(ATTR_PREFIX) :]
+        if reserved_value_key(key):
+            raise ValueError(RESERVED_KEY_MESSAGE)
         if _ATTR_KEY.match(key) and key.strip() and "--" not in key:
             return text
     raise ValueError("Choose a measure of this project.")
@@ -627,13 +634,16 @@ def rate_counts(measure_id: str, row: dict) -> tuple[int, int] | None:
 # ── thumbs_down_rate ────────────────────────────────────────────────────────
 def thumbs_key(attrs_rows) -> str | None:
     """The attribute key that holds thumbs-down votes (yes/no values), from a
-    sample of facts' ``attrs``; None when the project sends none."""
+    sample of facts' ``attrs``; None when the project sends none. A key whose
+    values are never read back (``reserved_value_key``) is never picked."""
     seen: Counter[str] = Counter()
     for attrs in attrs_rows or []:
         if not isinstance(attrs, dict):
             continue
         for key, value in attrs.items():
             if not isinstance(value, bool) or not isinstance(key, str):
+                continue
+            if reserved_value_key(key):
                 continue
             lowered = key.lower()
             if _THUMBS_DOWN.search(key) or (
@@ -714,6 +724,8 @@ def _unit_value(measure_id: str, fact: dict):
         flag = 1.0 if passed is True else 0.0 if passed is False else None
         return (flag, _finite(entry.get("score")))
     if measure_id.startswith(ATTR_PREFIX):
+        # Every caller passes an id parse_id accepted (or thumbs_key's key),
+        # so the key is never one whose values are not read back.
         raw = (fact.get("attrs") or {}).get(measure_id[len(ATTR_PREFIX) :])
         if isinstance(raw, bool):
             return 1.0 if raw else 0.0
@@ -892,6 +904,7 @@ def _attribute_items(sample: list[dict], skip: set[str], default_id: str) -> lis
                 or key in SYSTEM_DIMS
                 or key in skip
                 or not _ATTR_KEY.match(key)
+                or reserved_value_key(key)
             ):
                 continue
             if isinstance(raw, bool):

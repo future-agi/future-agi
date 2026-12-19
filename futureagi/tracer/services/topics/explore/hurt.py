@@ -54,6 +54,11 @@ from tracer.services.topics.explore.moved import (
     rows_lens,
 )
 from tracer.services.topics.split import MIN_CELL, WORSE_POINTS
+from tracer.utils.skill_files_read import (
+    nonspan_attributes,
+    reserved_value_key,
+    stored_attribute_value,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -239,17 +244,30 @@ def catalog_from_sample(sample, eval_items=()) -> list[dict]:
     return catalog
 
 
+def _reserved_prop(prop: dict) -> bool:
+    """Whether a property's values are stored under a key whose values are
+    never read back (skill file-read evidence and its containers). Only a
+    property read from the span attributes under its key can be: an eval is
+    read from the fact's evals and an annotation from its own
+    ``annotation.`` keys (split's ``_read_spec``), so neither is refused
+    here."""
+    key = str(prop.get("key") or "")
+    kind = str(prop.get("type") or "attribute").lower()
+    return kind not in ("eval", "annotation") and reserved_value_key(key)
+
+
 def default_keys(catalog: list[dict]) -> list[str]:
     """Fields with 12 values or fewer and number fields, seen on 5% or more
-    of the sample; never evals, annotations, results, user ids or a field
-    that repeats another (explore.js:857, tip :1048)."""
+    of the sample; never evals, annotations, results, user ids, a field that
+    repeats another (explore.js:857, tip :1048) or a key whose values are
+    never read back (``reserved_value_key``)."""
     present = {c["key"] for c in catalog}
     keep = []
     for c in catalog:
         key = c["key"]
         if c["category"] not in ("system", "attribute"):
             continue
-        if key == "user_id" or outcome_like(key):
+        if key == "user_id" or outcome_like(key) or reserved_value_key(key):
             continue
         if MIRRORS.get(key) in present:
             continue
@@ -750,9 +768,12 @@ def load_topics(project, row_lens: str, topic_id: str | None) -> dict:
 
 def build_catalog(project, config, row_lens, window, unit_ids) -> list[dict]:
     facts = store.facts(project, unit=_unit(config), window=window, unit_ids=unit_ids)
-    sample = list(
-        facts.order_by("-started_at").values_list("attrs", flat=True)[:SAMPLE]
-    )
+    rows = facts.order_by("-started_at").values_list("attrs", flat=True)[:SAMPLE]
+    # Each fact's attributes without skill file-read evidence.
+    sample = [
+        nonspan_attributes(attrs) if isinstance(attrs, dict) else attrs
+        for attrs in rows
+    ]
     try:
         groups = (measures.catalog(project, row_lens) or {}).get("groups") or []
     except (ValueError, LookupError):
@@ -772,12 +793,19 @@ def value_counts(project, config, window, unit_ids, keys) -> tuple[dict, int]:
     """For each key, the window's units by the text stored under it (as
     ``->>`` reads it), the numbers among them and the units without the key;
     and every unit in the window. One read of the facts for every key: each
-    unit is counted once per key (``value_totals`` reads these)."""
+    unit is counted once per key (``value_totals`` reads these).
+
+    Each grouped text is read as split reads it, without skill file-read
+    evidence (``stored_attribute_value``): texts that read the same add up,
+    and one that reads empty counts with the units without the key. A key
+    whose values are never read back (``reserved_value_key``) is not read and
+    has no values."""
     facts = store.facts(project, unit=_unit(config), window=window, unit_ids=unit_ids)
     keys = list(dict.fromkeys(keys))
     found: dict = {
         key: {"text": Counter(), "numbers": Counter(), "unset": 0} for key in keys
     }
+    keys = [key for key in keys if not reserved_value_key(key)]
     if not keys:
         return found, facts.count()
     columns: dict = {}
@@ -804,16 +832,23 @@ def value_counts(project, config, window, unit_ids, keys) -> tuple[dict, int]:
         rows = cursor.fetchall()
     total = 0
     for i, text, kind, has, n in rows:
-        entry = found[keys[i]]
+        key = keys[i]
+        entry = found[key]
         if i == 0:
             total += n
         if not has:
             entry["unset"] += n
-        if text is not None:
-            entry["text"][text] += n
-            if kind == "number":
-                # The float ::double precision reads from the same text.
-                entry["numbers"][float(text)] += n
+        if text is None:
+            continue
+        # One check per grouped text, never per unit.
+        value = stored_attribute_value(text, key=key)
+        if not value:
+            entry["unset"] += n
+            continue
+        entry["text"][value] += n
+        if kind == "number":
+            # The float ::double precision reads from the same text.
+            entry["numbers"][float(text)] += n
     return found, total
 
 
@@ -822,12 +857,17 @@ def value_totals(
 ) -> tuple[dict, int]:
     """Units per group across every topic, for the falls-short ratio: a
     grouped count on the attribute; number groups count their cut. Other is
-    what is left after the listed groups and the unset ones. ``counts``:
-    ``value_counts`` already read for the key."""
+    what is left after the listed groups and the unset ones. A key whose
+    values are never read back (``reserved_value_key``) has no groups, and a
+    value that reads empty without skill file-read evidence is not set, as
+    split reads it (``value_counts``). ``counts``: ``value_counts`` already
+    read for the key."""
     key = prop["key"]
     if counts is None:
         counts = value_counts(project, config, window, unit_ids, [key])
     found, total = counts
+    if reserved_value_key(key):
+        return {}, total
     entry = found[key]
     values = res.get("values") or []
     totals: dict = {}
@@ -1068,10 +1108,17 @@ def _compute(
     if locked_prop is not None:
         props = [locked_prop]
     elif params.get("attributes"):
-        picked = [k for k in params["attributes"] if k in catalog_by][:CHECK_MAX]
+        picked = [
+            k
+            for k in params["attributes"]
+            if k in catalog_by and not reserved_value_key(k)
+        ][:CHECK_MAX]
         props = [prop_for(k, catalog_by) for k in picked]
     else:
         props = [prop_for(k, catalog_by) for k in defaults]
+    # A key whose values are never read back is not checked, even as the
+    # Split by attribute.
+    props = [p for p in props if not _reserved_prop(p)]
     locked = locked_prop is not None
     title = (
         f"Who is hit · by {cut_text(locked_prop['label'], 24)}"
