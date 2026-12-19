@@ -16,10 +16,10 @@ import { SETTINGS_PATHS_OPENING_AI_GATEWAY } from "src/layouts/dashboard/config-
 import { dashboardRoutes } from "../dashboard";
 import { SANDBOX_SETTINGS_ROLES } from "../omega";
 
-// Settings → Connectors and Settings → Sandboxes are kept under Settings
-// (owner decision, option A). These tests pin what each Settings route
-// renders, and keep the Settings menu's "In AI Gateway" cue list in step
-// with the Settings routes that send the user into AI Gateway.
+// Pins what Settings → Sandboxes and Settings → Connectors render, and keeps
+// the Settings menu's "In AI Gateway" cue list in step with the Settings
+// routes that send the user into AI Gateway. Settings → Sandboxes is a real
+// Settings page; Settings → Connectors redirects to AI Gateway Connectors.
 
 const OMEGA_ON = { enabled: true, pending: false };
 const LAZY = Symbol.for("react.lazy");
@@ -75,7 +75,7 @@ function landingPath(path, element) {
   return landed;
 }
 
-describe("Settings pages kept under Settings", () => {
+describe("Settings → Sandboxes and Settings → Connectors routes", () => {
   it("serves Settings → Sandboxes as a real page behind the sandbox admin gate", () => {
     const route = settingsRoute("sandboxes");
     expect(route).toBeTruthy();
@@ -89,6 +89,8 @@ describe("Settings pages kept under Settings", () => {
   });
 
   it("keeps the Settings → Connectors route behind its role gate", () => {
+    // Its destination is pinned by the route-derived cue list below and by
+    // routes/__tests__/connectorsRouteDestination.test.js.
     const route = settingsRoute("connectors");
     expect(route).toBeTruthy();
     expect(route.element.type).toBe(RoleProtection);
