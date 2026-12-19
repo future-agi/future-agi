@@ -20,8 +20,8 @@ import json
 import threading
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 
 import structlog
@@ -59,11 +59,19 @@ SHARED_CACHE_PREFIX = "topics-shared:v1"
 SHARED_WAIT_S = 30.0
 SHARED_POLL_S = 0.05
 SHARED_LOCK_S = 120
-# A first read's independent reads run at once in this many threads.
+# A first read's independent reads run at once in this many threads, the
+# caller's own among them.
 PREFETCH_WORKERS = 5
-# At most this many threads (each with its own connection) read at once for
-# one request, however deep its reads at once nest.
+# At most this many reader threads (each with its own connection) for one
+# request, however deep its reads at once nest. The process's readers
+# together stay within ``reader_limit()`` too.
 PREFETCH_BUDGET = 16
+# How long a read at once waits for its readers once it has nothing left to
+# read itself. A reader still running then is left to finish (it still
+# holds its place in both limits), and the caller reads what it has not got.
+PREFETCH_WAIT_S = 60.0
+# The process's readers when settings name no limit.
+DEFAULT_READERS = 16
 MAX_WHY_QUERIES = 50
 OTHER_LABEL = "Other"
 
@@ -219,61 +227,105 @@ def _pid_of(project) -> str:
 
 
 def prefetch(calls) -> None:
-    """Runs independent shared reads (``shared_read``) at once, each in its
-    own thread and database connection with the request's context, so a
-    first read waits for the slowest of them rather than for their sum; the
-    reads that follow find their copies. Inside a transaction (a test, a
-    write) another connection could not see its rows, so they run here, one
-    after another. A read that fails is only logged: the caller reads it
-    again by itself."""
-    from django.db import connection, connections
+    """Runs independent shared reads (``shared_read``) at once, so a first
+    read waits for the slowest of them rather than for their sum; the reads
+    that follow find their copies. The caller reads too. Each other reader
+    is a thread with the request's context and its own database connection,
+    which it closes once it has nothing left to read.
 
-    def guarded(call):
-        try:
-            call()
-        except Exception:  # noqa: BLE001 - the caller reads it again
-            logger.warning("topics_prefetch_failed", exc_info=True)
+    Two limits bound those extra connections, and taking one never waits:
 
+    - one request's readers, however deep its reads at once nest
+      (PREFETCH_BUDGET);
+    - the whole process's, across every request (``reader_limit()``).
+
+    A read that finds neither left reads its parts here, one after another,
+    as it does inside a transaction (a test, a write), where another
+    connection could not see its rows. The caller waits for its readers at
+    most PREFETCH_WAIT_S. A read that fails is only logged: the caller reads
+    it again by itself."""
+    from django.db import connection
+
+    calls = list(calls)
     if connection.in_atomic_block or len(calls) < 2:
         for call in calls:
-            guarded(call)
+            _guarded(call)
         return
-
-    def run(context, call):
-        try:
-            context.run(guarded, call)
-        finally:
-            connections.close_all()
-
-    # Reads at once nest (a page's parts read their own parts at once): one
-    # request's threads share PREFETCH_BUDGET connections, and a prefetch
-    # that finds fewer than two left reads here, one after another.
-    slots = _prefetch_slots.get()
+    budget = _prefetch_slots.get()
     token = None
-    if slots is None:
-        slots = _Slots(PREFETCH_BUDGET)
-        token = _prefetch_slots.set(slots)
+    if budget is None:
+        budget = _Slots(PREFETCH_BUDGET)
+        token = _prefetch_slots.set(budget)
     try:
-        workers = slots.take(min(PREFETCH_WORKERS, len(calls)))
-        try:
-            if workers < 2:
-                for call in calls:
-                    guarded(call)
-                return
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                for future in [
-                    pool.submit(run, contextvars.copy_context(), call) for call in calls
-                ]:
-                    future.result()
-        finally:
-            slots.give(workers)
+        _read_at_once(calls, budget)
     finally:
         if token is not None:
             _prefetch_slots.reset(token)
 
 
+def _guarded(call) -> None:
+    try:
+        call()
+    except Exception:  # noqa: BLE001 - the caller reads it again
+        logger.warning("topics_prefetch_failed", exc_info=True)
+
+
+def _read_at_once(calls: list, budget: _Slots) -> None:
+    """``calls`` by the caller and as many readers as both limits leave
+    (``prefetch``), each taking the next call until none is left."""
+    readers_left = _readers()
+    wanted = budget.take(min(PREFETCH_WORKERS, len(calls)) - 1)
+    taken = readers_left.take(wanted)
+    budget.give(wanted - taken)
+    pending = deque(calls)
+
+    def drain(run) -> None:
+        while True:
+            try:
+                call = pending.popleft()
+            except IndexError:
+                return
+            run(_guarded, call)
+
+    def reader(context) -> None:
+        from django.db import connections
+
+        try:
+            drain(context.run)
+        finally:
+            try:
+                connections.close_all()
+            finally:
+                readers_left.give(1)
+                budget.give(1)
+
+    threads = []
+    for _ in range(taken):
+        thread = threading.Thread(
+            target=reader,
+            args=(contextvars.copy_context(),),
+            name="topics-reader",
+            daemon=True,
+        )
+        try:
+            thread.start()
+        except RuntimeError:  # no thread to be had: read here instead
+            logger.warning("topics_prefetch_thread_unstarted", exc_info=True)
+            readers_left.give(1)
+            budget.give(1)
+            continue
+        threads.append(thread)
+    drain(lambda fn, call: fn(call))
+    deadline = time.monotonic() + PREFETCH_WAIT_S
+    for thread in threads:
+        thread.join(max(0.0, deadline - time.monotonic()))
+    late = sum(1 for thread in threads if thread.is_alive())
+    if late:
+        logger.warning("topics_prefetch_readers_late", readers=late)
+
+
 class _Slots:
-    """The threads one request's reads may still start at once."""
+    """Reader threads (each with a connection) still free to start."""
 
     def __init__(self, size: int):
         self.free = size
@@ -293,6 +345,32 @@ class _Slots:
 _prefetch_slots: contextvars.ContextVar[_Slots | None] = contextvars.ContextVar(
     "topics_prefetch_slots", default=None
 )
+
+
+def reader_limit() -> int:
+    """How many reader connections this process's reads at once may hold
+    together (``settings.TOPICS_READER_CONNECTIONS``); 0 reads every part in
+    turn."""
+    from django.conf import settings
+
+    try:
+        return max(0, int(settings.TOPICS_READER_CONNECTIONS))
+    except (AttributeError, TypeError, ValueError):
+        return DEFAULT_READERS
+
+
+_READERS: _Slots | None = None
+_READERS_LOCK = threading.Lock()
+
+
+def _readers() -> _Slots:
+    """The process's free reader connections, sized once (``reader_limit``)."""
+    global _READERS
+    if _READERS is None:
+        with _READERS_LOCK:
+            if _READERS is None:
+                _READERS = _Slots(reader_limit())
+    return _READERS
 
 
 # ── Compare ─────────────────────────────────────────────────────────────────

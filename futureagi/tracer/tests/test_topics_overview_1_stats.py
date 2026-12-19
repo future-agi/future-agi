@@ -104,24 +104,32 @@ def test_a_table_tested_again_is_the_same_p():
 
 
 # ── Reads at once ────────────────────────────────────────────────────────────
+def _readers_alive() -> int:
+    import threading
+
+    return sum(1 for thread in threading.enumerate() if thread.name == "topics-reader")
+
+
 def test_nested_reads_at_once_share_one_budget(monkeypatch):
-    """However deep reads at once nest, one request's threads stay within
-    the budget: a nested read that finds too few left reads its parts one
-    after another, and every part still runs."""
+    """However deep reads at once nest, one request's reader threads stay
+    within the budget (the request's own thread reads beside them): a
+    nested read that finds none left reads its parts one after another,
+    and every part still runs."""
     import threading
     import time
 
     from tracer.services.topics import analytics
 
     monkeypatch.setattr(analytics, "PREFETCH_BUDGET", 3)
+    monkeypatch.setattr(analytics, "_READERS", analytics._Slots(100))
     lock = threading.Lock()
-    seen = {"running": 0, "most": 0, "done": 0, "threads": set()}
+    seen = {"running": 0, "most": 0, "done": 0, "readers": 0}
 
     def part():
         with lock:
             seen["running"] += 1
             seen["most"] = max(seen["most"], seen["running"])
-            seen["threads"].add(threading.get_ident())
+            seen["readers"] = max(seen["readers"], _readers_alive())
         time.sleep(0.05)
         with lock:
             seen["running"] -= 1
@@ -133,7 +141,166 @@ def test_nested_reads_at_once_share_one_budget(monkeypatch):
     analytics.prefetch([parent, parent, parent])
 
     assert seen["done"] == 9
-    assert seen["most"] <= 3
-    assert len(seen["threads"]) <= 3
+    assert seen["readers"] <= 3
+    assert seen["most"] <= 3 + 1
     # The budget is the request's: none of it is left held.
     assert analytics._prefetch_slots.get() is None
+    assert analytics._READERS.free == 100
+
+
+def test_reads_at_once_read_in_turn_when_the_process_has_no_reader_left(
+    monkeypatch,
+):
+    """Taking a reader never waits: with every reader of the process taken
+    (or a limit of 0), a read reads its parts in the caller's thread, one
+    after another, and starts no thread."""
+    import threading
+
+    from tracer.services.topics import analytics
+
+    monkeypatch.setattr(analytics, "_READERS", analytics._Slots(0))
+    seen = []
+
+    def part():
+        seen.append((threading.get_ident(), _readers_alive()))
+
+    analytics.prefetch([part, part, part, part])
+
+    assert seen == [(threading.get_ident(), 0)] * 4
+
+
+def test_a_read_at_once_waits_for_a_late_reader_only_so_long(monkeypatch):
+    """A reader still reading past PREFETCH_WAIT_S is left to finish: the
+    caller goes on (and reads what it has not got by itself), and the late
+    reader keeps its place in the process's limit until it is done."""
+    import threading
+    import time
+
+    from tracer.services.topics import analytics
+
+    monkeypatch.setattr(analytics, "PREFETCH_WAIT_S", 0.2)
+    monkeypatch.setattr(analytics, "_READERS", analytics._Slots(2))
+    caller = threading.get_ident()
+    taken = threading.Event()
+    release = threading.Event()
+
+    def part():
+        if threading.get_ident() == caller:
+            # Let the reader take the other part first.
+            taken.wait(2)
+        else:
+            taken.set()
+            release.wait(10)
+
+    started = time.monotonic()
+    analytics.prefetch([part, part])
+    waited = time.monotonic() - started
+
+    try:
+        assert taken.is_set()
+        assert waited < 2
+        assert analytics._READERS.free == 1
+    finally:
+        release.set()
+    deadline = time.monotonic() + 5
+    while analytics._READERS.free != 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert analytics._READERS.free == 2
+
+
+@pytest.mark.django_db
+def test_many_requests_reading_at_once_stay_within_the_process_limit(monkeypatch):
+    """Twelve requests read at once, each reading its parts at once two deep
+    as a busy page does, every part a database read. The connections their
+    readers open together never pass the process's limit (the rest read in
+    turn), every part still reads, and every connection a reader opened is
+    closed by the time the read that started it returns."""
+    import threading
+
+    from django.db import connections
+    from django.db.backends.signals import connection_created
+
+    from tracer.services.topics import analytics
+
+    limit = 4
+    monkeypatch.setattr(analytics, "_READERS", analytics._Slots(limit))
+    lock = threading.Lock()
+    opened: list = []
+    seen = {"most": 0, "parts": 0, "requests": 0}
+    errors: list = []
+
+    def on_open(sender, connection, **kwargs):
+        if threading.current_thread().name != "topics-reader":
+            return
+        with lock:
+            opened.append(connection)
+            open_now = sum(1 for wrapper in opened if wrapper.connection is not None)
+            seen["most"] = max(seen["most"], open_now)
+
+    def leaf():
+        with connections["default"].cursor() as cursor:
+            cursor.execute("SELECT pg_sleep(0.02)")
+        with lock:
+            seen["parts"] += 1
+
+    def part():
+        analytics.prefetch([leaf, leaf, leaf])
+
+    def request():
+        try:
+            analytics.prefetch([part, part, part, part])
+            with lock:
+                seen["requests"] += 1
+        except Exception as exc:  # noqa: BLE001 - reported below
+            errors.append(exc)
+        finally:
+            # As Django does when a request ends.
+            connections.close_all()
+
+    connection_created.connect(on_open, weak=False)
+    try:
+        requests = [threading.Thread(target=request) for _ in range(12)]
+        for thread in requests:
+            thread.start()
+        for thread in requests:
+            thread.join(60)
+    finally:
+        connection_created.disconnect(on_open)
+
+    assert errors == []
+    assert seen["requests"] == 12
+    assert seen["parts"] == 12 * 4 * 3
+    assert opened, "no reader opened a connection"
+    assert seen["most"] <= limit
+    assert [wrapper for wrapper in opened if wrapper.connection is not None] == []
+    assert analytics._READERS.free == limit
+
+
+def test_the_process_reader_limit_comes_from_settings(settings, monkeypatch):
+    from tracer.services.topics import analytics
+
+    settings.TOPICS_READER_CONNECTIONS = 7
+    monkeypatch.setattr(analytics, "_READERS", None)
+    assert analytics.reader_limit() == 7
+    assert analytics._readers().free == 7
+
+    settings.TOPICS_READER_CONNECTIONS = 0
+    assert analytics.reader_limit() == 0
+
+
+@pytest.mark.parametrize(
+    "environ,expected",
+    [
+        ({}, 32),
+        ({"GRANIAN_WORKERS": "2"}, 16),
+        ({"GRANIAN_WORKERS": "4"}, 8),
+        ({"GRANIAN_WORKERS": "64"}, 2),
+        ({"GRANIAN_WORKERS": "two"}, 32),
+        ({"GRANIAN_WORKERS": "2", "TOPICS_READER_CONNECTIONS": "5"}, 5),
+        ({"TOPICS_READER_CONNECTIONS": "0"}, 0),
+    ],
+)
+def test_the_web_workers_share_the_default_reader_limit(environ, expected):
+    from tfc.settings.settings import _topics_reader_connections
+
+    assert _topics_reader_connections(environ) == expected
