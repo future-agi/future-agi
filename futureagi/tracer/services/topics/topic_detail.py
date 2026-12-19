@@ -28,6 +28,7 @@ whatever the window).
 from __future__ import annotations
 
 import bisect
+import contextvars
 import hashlib
 import importlib
 import json
@@ -216,8 +217,18 @@ def _safe(section: str, empty, fn, *args, **kwargs):
             logger.warning(
                 "topic_detail_section_failed", section=section, exc_info=True
             )
+            failed = _FAILED_PARTS.get()
+            if failed is not None:
+                failed.append(section)
             return empty
     return empty
+
+
+# The parts of the page being read that failed (``_safe``), so ``detail``
+# keeps no copy of a page missing one.
+_FAILED_PARTS: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar(
+    "topic_detail_failed_parts", default=None
+)
 
 
 # ─── Small helpers ───────────────────────────────────────────────────────────
@@ -2365,14 +2376,21 @@ def detail(
         result = cached
         markers = _safe("markers", [], _markers, ctx)
     else:
-        parts = _at_once(
-            {
-                "body": lambda: _detail_body(ctx),
-                "markers": lambda: _safe("markers", [], _markers, ctx),
-            }
-        )
+        failed: list[str] = []
+        token = _FAILED_PARTS.set(failed)
+        try:
+            parts = _at_once(
+                {
+                    "body": lambda: _detail_body(ctx),
+                    "markers": lambda: _safe("markers", [], _markers, ctx),
+                }
+            )
+        finally:
+            _FAILED_PARTS.reset(token)
         result, markers = parts["body"], parts["markers"]
-        if key is not None:
+        # A page with a part that could not be read is not kept: the next
+        # read tries that part again.
+        if key is not None and not failed:
             try:
                 cache.set(key, result, DETAIL_CACHE_S)
             except Exception:  # noqa: BLE001 - a cache outage only costs a read
@@ -2422,8 +2440,7 @@ def _detail_body(ctx) -> dict:
     what it read before, so the page is the same."""
     # Cheap and read by the numbers below: once, before anything runs.
     _ = (ctx.measure, ctx.prev_window)
-    # The longest first, and last the parts that only read the numbers, so
-    # a reader short of threads is never kept waiting by them.
+    # The longest first.
     reads = {
         "concentration": lambda: _safe("concentration", [], _auto_concentration, ctx),
         "now": lambda: ctx.summary_now,
@@ -2441,14 +2458,14 @@ def _detail_body(ctx) -> dict:
             if ctx.stamp is not None
             else []
         )
-    reads.update(
-        {
-            "signals": lambda: _safe("signals", {}, _signals, ctx),
-            "goal": lambda: _safe("goal", {}, _goal, ctx),
-            "errors": lambda: _safe("errors", None, _errors, ctx),
-        }
-    )
     parts = _at_once(reads, every=True)
+    # The parts that only read the topic's numbers, once those are read
+    # (the round reads again here any it could not).
+    parts.update(
+        signals=_safe("signals", {}, _signals, ctx),
+        goal=_safe("goal", {}, _goal, ctx),
+        errors=_safe("errors", None, _errors, ctx),
+    )
     row = parts["row"]
     signals = parts["signals"]
     # These read the row, or what its read left (``ctx.row_context``).
