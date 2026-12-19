@@ -116,11 +116,17 @@ def version_diff(before, after) -> list[dict] | None:
     return changed[:DIFF_LINES] or None
 
 
+def _is_label_move(event: dict) -> bool:
+    return str(event.get("id") or "").startswith("prompt:label-")
+
+
 def _add_diffs(events: list[dict], template_ids) -> None:
     """Each version event Prompts knows gets the lines it changed from the
-    non-draft version made before it in its template. Two reads: every
-    version's id and time, then the texts of the versions compared."""
-    wanted = {event["ref"] for event in events if event.get("ref")}
+    non-draft version made before it in its template; a label move names a
+    version, not a change, and gets none. Two reads: every version's id and
+    time, then the texts of the versions compared."""
+    versions = [e for e in events if e.get("ref") and not _is_label_move(e)]
+    wanted = {event["ref"] for event in versions}
     if not wanted or not template_ids:
         return
     rows = (
@@ -145,7 +151,7 @@ def _add_diffs(events: list[dict], template_ids) -> None:
         ).values_list("id", "prompt_config_snapshot")
     )
     texts = {str(key): value for key, value in texts.items()}
-    for event in events:
+    for event in versions:
         before = previous.get(event.get("ref") or "")
         if before is not None:
             event["diff"] = version_diff(texts.get(before), texts.get(event["ref"]))
@@ -251,9 +257,8 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
             events.append(
                 lanes.event("prompt", ref, at, _name(version), FROM_PROMPTS, ref)
             )
-    # The versions' own changes; a label move names a version, not a change.
-    _add_diffs(events, template_ids)
     events.extend(_label_moves(template_ids, start, end))
+    _add_diffs(events, template_ids)
     if versions:
         return FROM_PROMPTS, events
     return (FROM_ATTRIBUTE if pairs else FROM_LINK), events
