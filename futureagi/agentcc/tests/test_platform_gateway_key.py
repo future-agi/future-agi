@@ -338,3 +338,184 @@ def test_get_org_gateway_client_skips_unconfigured_gateway_without_warning(
 
     monkeypatch.setenv("AGENTCC_GATEWAY_INTERNAL_URL", "http://127.0.0.1:8080")
     assert _gateway_v1_base_url() == "http://127.0.0.1:8080/v1"
+
+
+@pytest.mark.django_db
+@override_settings(
+    SECRET_KEY="test-secret-for-platform-key-bulk-and-notify",
+    INTEGRATION_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+)
+def test_bulk_key_sync_preserves_auth_platform_byok_only_for_platform_keys():
+    """Startup/periodic bulk key sync projects is_platform_key so platform keys
+    keep auth_platform_byok=true while regular/forged keys never receive it."""
+    from rest_framework.test import APIClient
+
+    org = Organization.objects.create(name="Bulk Platform Sync Org")
+
+    class FakeGatewayClient:
+        def create_key(self, **kwargs):
+            return {
+                "id": "gw-plat-bulk-1",
+                "key": "sk-agentcc-plat-bulk-raw-0123456789abcdef",
+                "key_prefix": "sk-agentcc-pb",
+                "models": [],
+                "providers": [],
+            }
+
+        def revoke_key(self, key_id):
+            return None
+
+    with patch(
+        "agentcc.services.auth_bridge.get_gateway_client",
+        return_value=FakeGatewayClient(),
+    ):
+        platform_key, _ = get_or_provision_org_platform_key(org)
+
+    normal_key = AgentccAPIKey.no_workspace_objects.create(
+        organization=org,
+        gateway_key_id="gw-user-normal-bulk",
+        key_prefix="sk-user-nb",
+        key_hash="b" * 64,
+        name="Normal User Key",
+        is_platform_key=False,
+        metadata={
+            "env": "prod",
+            PLATFORM_BYOK_RELAY: platform_byok_marker("gw-user-normal-bulk"),
+        },
+    )
+
+    admin_token = "0123456789abcdef0123456789abcdef"
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {admin_token}")
+    with patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN", admin_token):
+        response = client.get("/agentcc/api-keys/bulk/")
+
+    assert response.status_code == 200
+    body = response.json()
+    by_id = {item["id"]: item for item in body["result"]}
+
+    plat_item = by_id[platform_key.gateway_key_id]
+    assert plat_item["metadata"][PLATFORM_BYOK_RELAY] == "true"
+    assert plat_item["metadata"]["org_id"] == str(org.id)
+    assert plat_item["metadata"]["user_id"] == f"platform:{org.id}"
+
+    normal_item = by_id[normal_key.gateway_key_id]
+    assert PLATFORM_BYOK_RELAY not in normal_item["metadata"]
+    assert normal_item["metadata"]["org_id"] == str(org.id)
+    assert normal_item["metadata"]["env"] == "prod"
+
+
+@pytest.mark.django_db
+@override_settings(
+    SECRET_KEY="test-secret-for-platform-key-update-and-notify",
+    INTEGRATION_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+)
+def test_notify_and_update_key_preserve_byok_relay_only_for_platform_keys():
+    """notify_gateway_key_change and update_key never strip auth_platform_byok
+    from a platform key and never grant it to a non-platform key."""
+    from unittest.mock import MagicMock
+
+    from rest_framework.test import APIClient
+
+    org = Organization.objects.create(name="Notify Update Platform Org")
+
+    class FakeCreateClient:
+        def create_key(self, **kwargs):
+            return {
+                "id": "gw-plat-notify-1",
+                "key": "sk-agentcc-plat-notify-raw-0123456789abcdef",
+                "key_prefix": "sk-agentcc-pn",
+                "models": [],
+                "providers": [],
+            }
+
+        def revoke_key(self, key_id):
+            return None
+
+    with patch(
+        "agentcc.services.auth_bridge.get_gateway_client",
+        return_value=FakeCreateClient(),
+    ):
+        platform_key, _ = get_or_provision_org_platform_key(org)
+
+    normal_key = AgentccAPIKey.no_workspace_objects.create(
+        organization=org,
+        gateway_key_id="gw-user-notify-forged",
+        key_prefix="sk-user-nf",
+        key_hash="c" * 64,
+        name="Forged Notify User Key",
+        is_platform_key=False,
+        metadata={
+            "env": "dev",
+            PLATFORM_BYOK_RELAY: platform_byok_marker("gw-user-notify-forged"),
+        },
+    )
+
+    mock_client = MagicMock()
+    with patch(
+        "agentcc.services.auth_bridge.get_gateway_client",
+        return_value=mock_client,
+    ):
+        assert (
+            auth_bridge.notify_gateway_key_change(
+                key_pk=platform_key.pk,
+                gateway_key_id=platform_key.gateway_key_id,
+            )
+            is True
+        )
+        plat_notify_meta = mock_client.update_key.call_args.kwargs["metadata"]
+        assert plat_notify_meta[PLATFORM_BYOK_RELAY] == "true"
+        assert plat_notify_meta["org_id"] == str(org.id)
+        assert plat_notify_meta["user_id"] == f"platform:{org.id}"
+
+        mock_client.update_key.reset_mock()
+        assert (
+            auth_bridge.notify_gateway_key_change(
+                key_pk=normal_key.pk,
+                gateway_key_id=normal_key.gateway_key_id,
+            )
+            is True
+        )
+        normal_notify_meta = mock_client.update_key.call_args.kwargs["metadata"]
+        assert PLATFORM_BYOK_RELAY not in normal_notify_meta
+        assert normal_notify_meta["org_id"] == str(org.id)
+
+        mock_client.update_key.reset_mock()
+        auth_bridge.update_key(
+            platform_key,
+            metadata={"env": "prod", PLATFORM_BYOK_RELAY: "tampered"},
+        )
+        plat_update_meta = mock_client.update_key.call_args.kwargs["metadata"]
+        assert plat_update_meta[PLATFORM_BYOK_RELAY] == "true"
+        assert plat_update_meta["env"] == "prod"
+        assert plat_update_meta["org_id"] == str(org.id)
+        assert plat_update_meta["user_id"] == f"platform:{org.id}"
+
+        mock_client.update_key.reset_mock()
+        auth_bridge.update_key(
+            normal_key,
+            metadata={"env": "staging", PLATFORM_BYOK_RELAY: "true"},
+        )
+        normal_update_meta = mock_client.update_key.call_args.kwargs["metadata"]
+        assert PLATFORM_BYOK_RELAY not in normal_update_meta
+        assert normal_update_meta["env"] == "staging"
+
+    # Stored HMAC marker survives update_key so subsequent bulk sync keeps auth_platform_byok.
+    platform_key.refresh_from_db()
+    assert (
+        platform_byok_relay(platform_key.metadata, platform_key.gateway_key_id) is True
+    )
+    assert platform_key.metadata["env"] == "prod"
+
+    normal_key.refresh_from_db()
+    assert PLATFORM_BYOK_RELAY not in normal_key.metadata
+
+    admin_token = "0123456789abcdef0123456789abcdef"
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {admin_token}")
+    with patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN", admin_token):
+        bulk_resp = client.get("/agentcc/api-keys/bulk/")
+    assert bulk_resp.status_code == 200
+    by_id = {item["id"]: item for item in bulk_resp.json()["result"]}
+    assert by_id[platform_key.gateway_key_id]["metadata"][PLATFORM_BYOK_RELAY] == "true"
+    assert PLATFORM_BYOK_RELAY not in by_id[normal_key.gateway_key_id]["metadata"]

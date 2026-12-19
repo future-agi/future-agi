@@ -140,6 +140,13 @@ def _compensating_disable_gateway_key(
     return False
 
 
+def _is_platform_byok_key(key) -> bool:
+    """Whether ``key`` is an org-bound platform BYOK relay key."""
+    return bool(getattr(key, "is_platform_key", False)) and platform_byok_relay(
+        key.metadata, key.gateway_key_id
+    )
+
+
 def notify_gateway_key_change(*, key_pk: Any, gateway_key_id: str) -> bool:
     """Notify the gateway of the committed state of an ``AgentccAPIKey`` row.
 
@@ -171,10 +178,12 @@ def notify_gateway_key_change(*, key_pk: Any, gateway_key_id: str) -> bool:
         return True
 
     marked = platform_speech_relay(key.metadata, key.gateway_key_id)
+    byok_marked = _is_platform_byok_key(key)
     gw_metadata = platform_key_metadata(
         key.metadata or {},
         key.organization_id,
         speech_relay=marked,
+        byok_relay=byok_marked,
     )
     try:
         client.update_key(
@@ -243,6 +252,7 @@ BULK_KEY_VALUE_FIELDS = (
     "expires_at",
     "organization_id",
     "user_id",
+    "is_platform_key",
 )
 
 
@@ -309,8 +319,7 @@ def gateway_key_payload(key, *, server_metadata=None):
                 key.organization_id,
                 user_id=key.user_id,
                 speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
-                byok_relay=bool(getattr(key, "is_platform_key", False))
-                and platform_byok_relay(key.metadata, key.gateway_key_id),
+                byok_relay=_is_platform_byok_key(key),
             ),
         }
     )
@@ -510,8 +519,12 @@ def update_key(api_key, **kwargs):
         # marker already on the key stays; the caller cannot add or drop it.
         # The gateway is sent "true"; the row keeps the platform's own value.
         marked = platform_speech_relay(api_key.metadata, api_key.gateway_key_id)
+        byok_marked = _is_platform_byok_key(api_key)
         gw_metadata = platform_key_metadata(
-            kwargs["metadata"], api_key.organization_id, speech_relay=marked
+            kwargs["metadata"],
+            api_key.organization_id,
+            speech_relay=marked,
+            byok_relay=byok_marked,
         )
         kwargs["metadata"] = platform_key_metadata(
             kwargs["metadata"], api_key.organization_id
@@ -519,6 +532,10 @@ def update_key(api_key, **kwargs):
         if marked:
             kwargs["metadata"][PLATFORM_SPEECH_RELAY] = api_key.metadata[
                 PLATFORM_SPEECH_RELAY
+            ]
+        if byok_marked:
+            kwargs["metadata"][PLATFORM_BYOK_RELAY] = api_key.metadata[
+                PLATFORM_BYOK_RELAY
             ]
     client = get_gateway_client()
     gw_kwargs = {}
