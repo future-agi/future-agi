@@ -261,7 +261,7 @@ const columns = {
 // cause's sessions against those without it, on the same days, apart. The
 // journey's own record counts then add nothing to the cause, and its
 // caveats about timing would contradict the verdict.
-export function comparedCause(result) {
+function comparedCause(result) {
   if (result?.verdict?.kind !== "cause") return false;
   const checks = Array.isArray(result?.checks) ? result.checks : [];
   return checks.some(

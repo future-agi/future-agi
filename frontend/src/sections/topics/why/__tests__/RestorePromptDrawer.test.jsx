@@ -28,11 +28,8 @@ import axios from "src/utils/axios";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { Events, trackEvent } from "src/utils/Mixpanel";
-import RestorePromptDrawer, {
-  restoreElsewhere,
-  restoreRow,
-  useCanEditPrompts,
-} from "../RestorePromptDrawer";
+import RestorePromptDrawer from "../RestorePromptDrawer";
+import { restoreElsewhere, restoreRow, useCanEditPrompts } from "../restorePlan";
 import { countWords, whyKeys } from "../whyApi";
 import { PROMPT_EVENT, explanation } from "./whyFixtures";
 

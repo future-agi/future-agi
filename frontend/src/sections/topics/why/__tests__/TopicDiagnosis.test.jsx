@@ -321,9 +321,7 @@ it("offers a topic's normal ups and downs nothing to fix or export", () => {
   );
   const panel = screen.getByRole("region", { name: "Topic evidence" });
   // The topic still opens; nothing offers to fix or export a non-change.
-  expect(
-    within(panel).getByRole("link", { name: "Open topic" }),
-  ).toBeVisible();
+  expect(within(panel).getByRole("link", { name: "Open topic" })).toBeVisible();
   for (const name of ["Open fix plan", "Test in Simulate"]) {
     expect(within(panel).queryByRole("link", { name })).toBeNull();
   }
