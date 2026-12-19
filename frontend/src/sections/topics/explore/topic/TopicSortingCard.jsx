@@ -26,9 +26,12 @@ export default function TopicSortingCard({
   back,
   onRemove,
 }) {
-  const pct = Number.isFinite(sorting?.pct)
-    ? Math.max(0, Math.min(1, sorting.pct))
-    : null;
+  // Before the sort has counted what it reads (0 of 0), it has no percent:
+  // the bar runs without one.
+  const pct =
+    Number.isFinite(sorting?.pct) && sorting?.total > 0
+      ? Math.max(0, Math.min(1, sorting.pct))
+      : null;
   const counts = days.map((day) => Number(day.sessions) || 0);
   const max = Math.max(1, ...counts);
   return (

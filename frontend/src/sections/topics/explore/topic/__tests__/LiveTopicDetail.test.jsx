@@ -114,6 +114,8 @@ vi.mock("../loop/LiveCloseLoop", () => ({
     h.plan(props);
     return <section aria-label="Close the loop" />;
   },
+  // No environment can replay the cases: three steps.
+  useLoopSteps: () => ({ steps: ["eval", "dataset", "watch"] }),
 }));
 vi.mock("../CloseLoop", () => ({ CLOSE_LOOP_ID: "fix-plan" }));
 // The Explore fold has its own tests; here, only what the page asks of it.
@@ -547,6 +549,14 @@ describe("live topic page header", () => {
     expect(screen.getByRole("button", { name: "Fix plan" })).toBeVisible();
   });
 
+  it("counts the steps the plan shows in the Fix plan tooltip", async () => {
+    mount();
+    fireEvent.mouseOver(screen.getByRole("button", { name: "Fix plan" }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "The 3-step plan below",
+    );
+  });
+
   it("names a saved explanation of a move for the better Why it improved", () => {
     const better = metrics.map((cell) =>
       cell.id === "measure"
@@ -967,6 +977,32 @@ describe("live topic facts", () => {
         topic_ids: ["t1"],
       }),
     );
+  });
+
+  it("shows a topic just tracked from Ask as sorting, not live", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          status: "candidate",
+          origin: "ask",
+          sessions: 0,
+          chips: ["sorting", "from_ask"],
+          sorting: { done: 0, total: 0, pct: 0 },
+        },
+      }),
+    });
+    mount();
+    const card = screen.getByRole("region", { name: "Sorting this topic" });
+    expect(within(card).getByText("0 sessions match so far")).toBeVisible();
+    // Nothing counted yet, so no percent.
+    expect(within(card).queryByText("0%")).toBeNull();
+    expect(screen.getByText("Sorting 30 days")).toBeVisible();
+    expect(screen.getByText("From Ask")).toBeVisible();
+    expect(screen.queryByText("Live")).toBeNull();
+    expect(
+      screen.queryByText("No sorted sessions in this time range."),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove topic" })).toBeVisible();
   });
 
   it("leaves the share out when the server has none", () => {

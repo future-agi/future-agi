@@ -47,13 +47,46 @@ export function stepOrder({ route, simulate = true }) {
 }
 
 // The steps whose result Topics reads back (the eval's task, the dataset,
-// the alert). Simulate and Gateway keep their runs and rules, so those
-// hand-offs are never counted in "N/M done".
+// Simulate's finished run with its winning fix, the alert). Gateway keeps
+// its routing rules, so Cheaper model is a hand-off: it is not numbered or
+// counted in "N/M done".
 export const TRACKED_STEPS = new Set([
   STEP_IDS.eval,
   STEP_IDS.dataset,
+  STEP_IDS.simulate,
   STEP_IDS.watch,
 ]);
+
+/**
+ * Each counted step's number, in the order shown: `{id: n}`. A hand-off
+ * (Cheaper model, Check in Ask) has none, so the numbers run 1..M under
+ * "N/M done".
+ */
+export function stepNumbers(tracked) {
+  return Object.fromEntries(tracked.map((id, i) => [id, i + 1]));
+}
+
+/** The Fix plan button's tooltip, from the steps the card shows. */
+export function fixPlanTip({ route, steps }) {
+  if (route) return "The plan below: route it to a cheaper model";
+  return Number.isFinite(steps) && steps > 0
+    ? `The ${steps}-step plan below`
+    : "The plan below";
+}
+
+/** "fix 88%": what Simulate's finished run found, beside the goal. */
+export const fixLine = (simulation) =>
+  Number.isFinite(simulation?.with_fix)
+    ? `fix ${formatPercent(simulation.with_fix)}`
+    : null;
+
+/** The tooltip of "fix 88%": a test run, on the topic's failing cases. */
+export function fixTip(simulation, many = "sessions") {
+  const cases = Number.isFinite(simulation?.cases)
+    ? `${formatCount(simulation.cases)} of this topic's failing ${many}`
+    : `this topic's failing ${many}`;
+  return `Test run in Simulate, not live: ${formatPercent(simulation.with_fix)} of ${cases} pass with the fix, against ${formatPercent(simulation.was)} without it.`;
+}
 
 const DATASET_PREFIX = /^Error creating the dataset observe\s*/i;
 /**
@@ -131,12 +164,18 @@ export const goalTip = (line) =>
  */
 const STEP_COUNT = ["No", "One", "Two", "Three", "Four"];
 
-export function planTip({ name, line, route, silent, steps = 4 }) {
+/** "(step 3 watches it)": where the route's guard is watched, if shown. */
+export const guardNote = (watchStep) =>
+  Number.isFinite(watchStep)
+    ? ` (step ${watchStep} watches it)`
+    : " (Watch after release watches it)";
+
+export function planTip({ name, line, route, silent, steps = 4, watchStep }) {
   const parts = [];
   if (route) {
     const saving = Math.round(route.saving * 100);
     const guard = formatPercent(route.guard);
-    const text = `Same answers for less: ${name} on ${route.model}, about ${saving}% lower cost. Resolution must stay above ${guard} (step 4 watches it).`;
+    const text = `Same answers for less: ${name} on ${route.model}, about ${saving}% lower cost. Resolution must stay above ${guard}${guardNote(watchStep)}.`;
     parts.push(text);
   } else if (line) {
     const what =

@@ -23,26 +23,62 @@ import RouteStep from "./RouteStep";
 import SimulateStep from "./SimulateStep";
 import WatchStep from "./WatchStep";
 import { useLinkedEnvironments } from "src/api/simulate-environments/evidenceReview";
+import { useLiveRead } from "../../live/liveApi";
 import { useTopicDataset, useTopicEvalTask } from "./loopApi";
 import {
   STEP_ACTIONS,
   STEP_IDS,
   TRACKED_STEPS,
+  fixLine,
+  fixTip,
   goalLine,
   goalTip,
   planTip,
+  stepNumbers,
   stepOrder,
   takesCases,
 } from "./loopModel";
 
 // Close the loop on a live topic page (topic.js:1490-1525): "61% → goal
-// 90%", "N/4 done" and four steps done in any order: Create eval (Cheaper
-// model on a well-served, high-volume request), Build dataset, Simulate
-// fix and Watch after release. Each step shows what it creates before it
-// creates it, then a toast leads to what it made, with Undo. A step is done
-// when what it made exists: the eval's live task, the dataset, the alert.
-// On the falls-short lens a line says how many logged an error, with Error
-// Feed, or why there is nothing there.
+// 90% · fix 84%", "N/4 done" and four steps done in any order: Create eval
+// (Cheaper model on a well-served, high-volume request), Build dataset,
+// Simulate fix and Watch after release. Each step shows what it creates
+// before it creates it, then a toast leads to what it made, with Undo. A
+// step is done when what it made exists: the eval's live task, the
+// dataset, Simulate's finished run with a winning fix, the alert. On the
+// falls-short lens a line says how many logged an error, with Error Feed,
+// or why there is nothing there.
+
+/**
+ * The steps the card shows, in order, and what decides them: Create eval
+ * (none where Ask is denied; on a project that counts runs only as the Ask
+ * hand-off), or Cheaper model on a route; Build dataset; Simulate fix where
+ * an environment can replay the cases; Watch after release. The page's Fix
+ * plan button counts them too, so the two agree.
+ */
+export function useLoopSteps({
+  projectId,
+  route = null,
+  unit = "sessions",
+  askDenied = false,
+  canAsk = false,
+}) {
+  const canRun = useCanStartRuns();
+  // Simulate fix needs an environment that can replay the cases; until the
+  // project's environments are read (or if they can't be), it waits.
+  const environments = useLinkedEnvironments(projectId, { enabled: canRun });
+  const simulate =
+    environments.isError ||
+    (environments.isSuccess && (environments.data ?? []).some(takesCases));
+  // A live eval keeps to sessions; on a project that counts runs, step 1
+  // asks the topic's question in Ask instead.
+  const evalSaves = unit === "sessions";
+  const evalShown = !askDenied && !route && (evalSaves || canAsk);
+  const steps = stepOrder({ route, simulate }).filter(
+    (id) => id !== STEP_IDS.eval || evalShown,
+  );
+  return { steps, environments, simulate, evalSaves, evalShown, canRun };
+}
 
 // The address actions that open a step's drawer, and leave with it.
 const DRAWER_ACTIONS = new Set(["simulate", "watch", "eval"]);
@@ -78,31 +114,39 @@ export default function LiveCloseLoop({
 }) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const canRun = useCanStartRuns();
   const card = useRef(null);
   const filtered = Boolean(window?.filters?.length);
   const [active, setActive] = useState(() =>
     OPENS.has(params.get("action")) ? params.get("action") : null,
   );
   const [flash, setFlash] = useState(null);
-  // A live eval keeps to sessions; on a project that counts runs, step 1
-  // asks the topic's question in Ask instead.
-  const evalSaves = unit === "sessions";
-  const evalShown = !askDenied && !route && (evalSaves || Boolean(onAsk));
-  // Simulate fix needs an environment that can replay the cases; until the
-  // project's environments are read (or if they can't be), it waits.
-  const environments = useLinkedEnvironments(projectId, { enabled: canRun });
-  const simulate =
-    environments.isError ||
-    (environments.isSuccess && (environments.data ?? []).some(takesCases));
-  const steps = stepOrder({ route, simulate }).filter(
-    (id) => id !== STEP_IDS.eval || evalShown,
-  );
-  // Check in Ask (step 1 on a project that counts runs) hands off too.
+  const loop = useLoopSteps({
+    projectId,
+    route,
+    unit,
+    askDenied,
+    canAsk: Boolean(onAsk),
+  });
+  const { steps, environments, simulate, evalSaves, evalShown, canRun } = loop;
+  // Check in Ask (step 1 on a project that counts runs) and Cheaper model
+  // hand off: neither is numbered nor counted.
   const tracked = steps.filter(
     (id) => TRACKED_STEPS.has(id) && (id !== STEP_IDS.eval || evalSaves),
   );
+  const numbers = stepNumbers(tracked);
   const stepKey = steps.join(",");
+  // What Simulate found when it tried this topic's fix: its newest run with
+  // a winning change, "fix 84%" beside the goal.
+  const simulations = useLiveRead(
+    "simulations",
+    { project_id: projectId, lens },
+    canRun && !basic && simulate,
+  );
+  const simulation =
+    (simulations.data?.results ?? []).find(
+      (result) => result?.topic_id === topic.id,
+    ) ?? null;
+  const fix = basic ? null : fixLine(simulation);
   const evalTask = useTopicEvalTask({
     projectId,
     name: topic.name,
@@ -132,6 +176,7 @@ export default function LiveCloseLoop({
   const done = {
     [STEP_IDS.eval]: Boolean(evalTask.data),
     [STEP_IDS.dataset]: Boolean(dataset.data),
+    [STEP_IDS.simulate]: Boolean(simulation),
     [STEP_IDS.watch]: watching,
   };
   const nDone = tracked.filter((id) => done[id]).length;
@@ -185,7 +230,8 @@ export default function LiveCloseLoop({
   const showSilent =
     !showErrors && (silent || (lens === "short" && errors === 0));
 
-  const stepOf = (id, n) => {
+  const stepOf = (id) => {
+    const n = numbers[id] ?? null;
     const props = {
       projectId,
       topic,
@@ -196,11 +242,19 @@ export default function LiveCloseLoop({
       onClose: close,
       flash: flash === id,
     };
-    if (id === STEP_IDS.route) return <RouteStep {...props} route={route} />;
+    if (id === STEP_IDS.route)
+      return (
+        <RouteStep
+          {...props}
+          route={route}
+          watchStep={numbers[STEP_IDS.watch] ?? null}
+        />
+      );
     if (id === STEP_IDS.eval && !evalSaves)
       return (
         <LoopStep
           n={n}
+          icon="solar:chat-round-line-linear"
           title="Check in Ask"
           meta="Opens in Ask"
           tip={`Asks a yes/no question of this topic's ${units.many} in Ask. Keep answering there saves it as an eval.`}
@@ -225,6 +279,7 @@ export default function LiveCloseLoop({
           now={now ?? undefined}
           goal={goal ?? undefined}
           basic={basic}
+          result={simulation}
         />
       );
     return (
@@ -275,6 +330,7 @@ export default function LiveCloseLoop({
             route,
             silent,
             steps: steps.length,
+            watchStep: numbers[STEP_IDS.watch],
           })}
         >
           <Box
@@ -315,6 +371,22 @@ export default function LiveCloseLoop({
                 </Box>
               )}
             </Tooltip>
+            {fix && (
+              <Tooltip
+                arrow
+                describeChild
+                title={fixTip(simulation, units.many)}
+              >
+                <Box
+                  component="span"
+                  tabIndex={0}
+                  data-testid="close-loop-fix"
+                  sx={{ color: "status.success.fg", fontWeight: 600 }}
+                >
+                  {` · ${fix}`}
+                </Box>
+              </Tooltip>
+            )}
           </Typography>
         )}
         <Box sx={{ flex: 1 }} />
@@ -323,8 +395,8 @@ export default function LiveCloseLoop({
           describeChild
           title={
             tracked.length < steps.length
-              ? "Done when what a step made exists: the eval, the dataset, the alert. Simulate runs and routing rules live in Simulate and Gateway, so they are not counted here."
-              : "Done when what a step made exists: the eval, the dataset, the alert."
+              ? "Done when what a step made exists: the eval, the dataset, Simulate's run, the alert. Routing rules live in Gateway and Ask keeps its runs, so those hand-offs carry no number and are not counted."
+              : "Done when what a step made exists: the eval, the dataset, Simulate's run, the alert."
           }
         >
           <Typography
@@ -348,8 +420,8 @@ export default function LiveCloseLoop({
           mx: -1.25,
         }}
       >
-        {steps.map((id, i) => (
-          <React.Fragment key={id}>{stepOf(id, i + 1)}</React.Fragment>
+        {steps.map((id) => (
+          <React.Fragment key={id}>{stepOf(id)}</React.Fragment>
         ))}
       </Box>
       {/* Simulate fix was asked for (the overview's or the explainer's
