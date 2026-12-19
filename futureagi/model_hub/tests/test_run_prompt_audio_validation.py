@@ -438,7 +438,12 @@ def test_run_prompt_views_forward_request_into_validated_request_serializer_cont
         ),
         (
             PreviewRunPromptColumnView,
-            {"dataset_id": dataset_id, "config": base_config},
+            {
+                "dataset_id": dataset_id,
+                "name": "out",
+                "first_n_rows": 2,
+                "config": base_config,
+            },
         ),
         (
             EditRunPromptColumnView,
