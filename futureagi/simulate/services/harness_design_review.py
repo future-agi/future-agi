@@ -37,7 +37,8 @@ STATUSES = (AWAITING_APPROVAL, APPROVED, DISCARDED)
 AWAITING_STAGE = "awaiting_approval"
 DISCARD_REASON = "design_discarded"
 
-OPS = ("remove", "edit")
+OPS = ("remove", "edit", "add")
+MAX_RULE_CHARS = 2000
 COLLECTIONS = {
     "table": "tables",
     "tool": "tools",
@@ -870,6 +871,20 @@ def _effective(proposal: dict[str, Any], edits: list[dict[str, Any]]) -> dict[st
         for item in view.get(key) or []
     }
     for edit in edits:
+        if edit["op"] == "add" and edit["kind"] == "rule":
+            rule_id = str(edit.get("id") or "")
+            if rule_id and ("rule", rule_id) not in by_id:
+                added_rule = {
+                    "id": rule_id,
+                    "text": edit["text"],
+                    "source": "your_change",
+                    "removed": False,
+                    "edited": True,
+                    "original_text": None,
+                }
+                view.setdefault("rules", []).append(added_rule)
+                by_id[("rule", rule_id)] = added_rule
+            continue
         item = by_id.get((edit["kind"], edit.get("id")))
         if item is None:
             continue
@@ -1114,6 +1129,27 @@ def _require_open(review: dict[str, Any]) -> None:
 
 def _validate(view: dict[str, Any], edit: dict[str, Any]) -> None:
     op, kind = edit["op"], edit["kind"]
+    if op == "add":
+        if kind != "rule":
+            raise HostedHarnessError(
+                "design_edit_invalid",
+                "Only rules can be added; other changes go through the builder",
+                status_code=422,
+            )
+        rule_text = str(edit.get("text") or "").strip()
+        if not rule_text:
+            raise HostedHarnessError(
+                "design_edit_invalid",
+                "The rule needs some text",
+                status_code=422,
+            )
+        if len(rule_text) > MAX_RULE_CHARS:
+            raise HostedHarnessError(
+                "design_edit_invalid",
+                f"A rule can be at most {MAX_RULE_CHARS} characters",
+                status_code=422,
+            )
+        return
     if op == "edit" and kind != "rule":
         raise HostedHarnessError(
             "design_edit_invalid",
@@ -1172,8 +1208,13 @@ def add_edit(
     with transaction.atomic():
         locked, review = _locked(job)
         _require_open(review)
-        record: dict[str, Any] = {"op": op, "kind": kind, "id": str(item_id)}
-        if op == "edit":
+        resolved_id = (
+            f"rule-added-{uuid.uuid4().hex[:12]}"
+            if op == "add"
+            else str(item_id).strip()
+        )
+        record: dict[str, Any] = {"op": op, "kind": kind, "id": resolved_id}
+        if op in ("edit", "add"):
             record["text"] = str(text or "").strip()
         edits = [
             one

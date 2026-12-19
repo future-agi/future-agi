@@ -15,12 +15,20 @@ from simulate.services.harness_design_review import OPS, STATUSES
 class DesignEditRequestSerializer(serializers.Serializer):
     op = serializers.ChoiceField(choices=OPS)
     kind = serializers.ChoiceField(choices=KINDS)
-    id = serializers.CharField(max_length=255)
-    text = serializers.CharField(required=False, max_length=2000)
+    id = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    text = serializers.CharField(required=False, max_length=MAX_RULE_CHARS)
 
     def validate(self, attrs):
-        if attrs["op"] == "edit" and not attrs.get("text", "").strip():
+        if attrs["op"] == "add" and attrs["kind"] != "rule":
+            raise serializers.ValidationError(
+                {
+                    "kind": "Only rules can be added; other changes go through the builder"
+                }
+            )
+        if attrs["op"] in ("edit", "add") and not attrs.get("text", "").strip():
             raise serializers.ValidationError({"text": "The rule needs some text"})
+        if attrs["op"] in ("edit", "remove") and not attrs.get("id", "").strip():
+            raise serializers.ValidationError({"id": "This field is required."})
         return attrs
 
 

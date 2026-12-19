@@ -73,6 +73,7 @@ export default function useDesignReviewController({
   const onSourcesBusy = useCallback((next) => setMutatingSources(Boolean(next)), []);
 
   const [editingRule, setEditingRule] = useState(null);
+  const [addingRule, setAddingRule] = useState(false);
   const [continuedAt, setContinuedAt] = useState(null);
   const onContinue = useCallback(() => setContinuedAt(Date.now()), []);
   const now = useMinuteClock(enabled);
@@ -102,7 +103,9 @@ export default function useDesignReviewController({
     waiting && isParked(review?.created_at, now, continuedAt, PARK_AFTER_MS);
   const rules = kept(review?.rules);
   const editingOpen =
-    canEdit && waiting && rules.some((rule) => rule.id === editingRule);
+    canEdit &&
+    waiting &&
+    (addingRule || rules.some((rule) => rule.id === editingRule));
 
   const state = resolveDesignReviewState({
     review,
@@ -136,6 +139,8 @@ export default function useDesignReviewController({
     onSourcesBusy,
     editingRule,
     setEditingRule,
+    addingRule,
+    setAddingRule,
     editingOpen,
     continuedAt,
     onContinue,
