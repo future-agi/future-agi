@@ -727,6 +727,9 @@ const PILL_SX = {
   typography: "s1",
   fontWeight: 500,
 };
+// Either label fills the width of the live "Past 7D" pill, so the header
+// keeps its place from page to page.
+const DATE_PILL_SX = { ...PILL_SX, minWidth: 100 };
 
 // The changes list (/reports/why) reads this week against last; an
 // explanation below it (/reports/why/<id>) reads the change it explains.
@@ -752,7 +755,7 @@ function InactiveScope({ tab, projectId }) {
   return (
     <CustomTooltip show describeChild title={tip} arrow placement="bottom">
       <Box component="span" tabIndex={0} sx={{ display: "flex", gap: 1 }}>
-        <ButtonBase disabled aria-disabled="true" sx={PILL_SX}>
+        <ButtonBase disabled aria-disabled="true" sx={DATE_PILL_SX}>
           <Iconify
             icon="solar:calendar-linear"
             width={15}
