@@ -12218,6 +12218,11 @@ class HostedHarnessGateway:
                     *finish_deferred_delete(job),
                 ]
             )
+            from simulate.services.hosted_harness_key_retirement import (
+                schedule_job_sandbox_key_retirement,
+            )
+
+            schedule_job_sandbox_key_retirement(job.id)
             if job.test_execution_id:
                 TestExecution.no_workspace_objects.filter(
                     id=job.test_execution_id
