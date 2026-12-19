@@ -28,7 +28,7 @@ def test_run_traces_sql_and_usage_sql_bind_call_mark_and_cost_keys_as_params() -
 
 
 @pytest.mark.unit
-def test_run_traces_params_and_read_run_usage_bind_call_mark_and_reported_cost_keys() -> (
+def test_run_traces_params_and_run_usage_bind_call_mark_and_reported_cost_keys() -> (
     None
 ):
     now = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
@@ -53,11 +53,11 @@ def test_run_traces_params_and_read_run_usage_bind_call_mark_and_reported_cost_k
     fake_client.execute_read.side_effect = _fake_read
     execution = SimpleNamespace(id=uuid.uuid4())
     with (
-        patch.object(run_traces_v3, "resolve_run_traces_source", return_value=source),
+        patch.object(run_traces_v3, "run_traces_source", return_value=source),
         patch.object(run_traces_v3, "call_resets", return_value={}),
         patch.object(run_traces_v3, "get_clickhouse_client", return_value=fake_client),
     ):
-        run_traces_v3.read_run_usage(execution)
+        run_traces_v3.run_usage(execution)
 
     assert len(captured_calls) == 1
     _sql, usage_params = captured_calls[0]
