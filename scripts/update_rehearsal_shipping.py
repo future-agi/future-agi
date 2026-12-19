@@ -878,6 +878,52 @@ def _complete_output_before_shutdown_crash(result):
     return True
 
 
+# A seed program's own assert messages are its '<family>_reference: ...' literals.
+_REFERENCE_LITERAL = re.compile(r"""(['"])([a-z][a-z_]*_reference: [^'"\\\n]*)\1""")
+_PROGRAM_WORD = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+
+
+def program_assertion(source, message):
+    """Rebuild `message` from words of the program `source`, or return None.
+
+    Public diagnostics carry closed values, never process output
+    (update_rehearsal_milestone.py). The longest reference literal of the
+    program that starts the message is kept, copied from the program. The rest
+    is kept only when each dot-separated part is a whole word of the program
+    (a model, field or kind name), so the result only holds text the
+    repository already publishes. Applying it to its own result returns it.
+    """
+    if not isinstance(source, str) or not isinstance(message, str):
+        return None
+    literals = [m.group(2) for m in _REFERENCE_LITERAL.finditer(source)
+                if message.startswith(m.group(2).rstrip())]
+    if not literals:
+        return None
+    literal = max(literals, key=lambda value: len(value.rstrip()))
+    core = literal.rstrip()
+    rest = message[len(core):]
+    spacing = literal[len(core):]
+    if rest.startswith(spacing):
+        words = set(_PROGRAM_WORD.findall(source))
+        tail = rest[len(spacing):]
+        if tail and all(part in words for part in tail.split('.')):
+            return literal + tail
+    return core
+
+
+def failed_reference_assertion(source, stderr):
+    """The failed reference assert of `source`, if stderr's last line is one."""
+    if isinstance(stderr, str):
+        stderr = stderr.encode('utf-8', errors='replace')
+    if not stderr:
+        return None
+    lines = [line for line in bytes(stderr[-65536:]).decode('utf-8', errors='replace').splitlines() if line.strip()]
+    prefix = 'AssertionError: '
+    if not lines or not lines[-1].startswith(prefix):
+        return None
+    return program_assertion(source, lines[-1][len(prefix):])
+
+
 RELATIONAL_ABSENCE = DJANGO_PREFIX + '''
 from django.contrib.auth import get_user_model
 from accounts.models import Organization, Workspace
@@ -1411,6 +1457,15 @@ class ShippingRehearsal:
     def diagnostics(self):
         result = copy.deepcopy(self._diagnostic_data)
         result['cleanup_verified'] = self.cleanup_verified
+        # Check membership again where it is published: the program that ran
+        # must produce this exact assertion, or the key is dropped.
+        sources = getattr(self, '_operation_sources', {})
+        for entry in result.get('product_operations', []):
+            if 'assertion' in entry:
+                source = sources.get(entry.get('script_sha256'))
+                value = entry['assertion']
+                if not isinstance(value, str) or program_assertion(source, value) != value:
+                    del entry['assertion']
         return result
 
     def _docker(self,*args,check=True):
@@ -1564,7 +1619,7 @@ class ShippingRehearsal:
         finally:
             self._collect_diagnostics()
 
-    def _record_product_failure(self, operation, result, *, script_sha256=None):
+    def _record_product_failure(self, operation, result, *, script_sha256=None, source=None):
         from deploy.update.processes import stderr_class
 
         entry = dict(
@@ -1574,8 +1629,17 @@ class ShippingRehearsal:
         )
         if script_sha256 is not None:
             entry['script_sha256'] = script_sha256
+            # Words of the program that ran, never output (program_assertion).
+            assertion = failed_reference_assertion(source, result.stderr)
+            if assertion is not None:
+                entry['assertion'] = assertion
+                sources = getattr(self, '_operation_sources', {})
+                self._operation_sources = {**sources, script_sha256: source}
         operations = self._diagnostic_data['product_operations']
         self._diagnostic_data['product_operations'] = [*operations[-7:], entry]
+        kept = {row.get('script_sha256') for row in self._diagnostic_data['product_operations']}
+        self._operation_sources = {sha: text for sha, text in getattr(self, '_operation_sources', {}).items()
+                                   if sha in kept}
 
     def app_python(self,source,argument):
         p=producer()
@@ -1592,7 +1656,7 @@ class ShippingRehearsal:
                 TEMPORAL_ABSENCE: 'temporal_absence',
             }.get(source, 'app_python')
             self._record_product_failure(
-                operation, result, script_sha256=p.sha(source.encode())
+                operation, result, script_sha256=p.sha(source.encode()), source=source
             )
             self._collect_diagnostics()
             if _complete_output_before_shutdown_crash(result):
