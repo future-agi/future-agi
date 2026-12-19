@@ -54,6 +54,7 @@ from tracer.serializers.project import (
     ProjectListResponseSerializer,
     ProjectNameUpdateSerializer,
     ProjectSerializer,
+    ProjectTagsUpdateSerializer,
     ProjectUserGraphDataQuerySerializer,
     ProjectUserGraphDataRequestSerializer,
     ProjectUserGraphDataResponseSerializer,
@@ -125,6 +126,7 @@ from tracer.utils.helper import (
 from tracer.utils.parsers import NestingSafeJSONParser
 from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
 from tracer.utils.project_tags import (
+    EXISTING_TAGS_NOT_LIST,
     TAGS_TOO_DEEP_TO_STORE,
     apply_project_tag_ops,
     tag_validation_error,
@@ -1167,11 +1169,12 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             )
 
     @validated_request(
+        request_body=ProjectTagsUpdateSerializer,
         responses={
             400: ApiErrorResponseSerializer,
             404: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
-        }
+        },
     )
     @action(detail=True, methods=["patch"], url_path="tags")
     def update_tags(self, request, *args, **kwargs):
@@ -1219,12 +1222,21 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 remove_tags = raw_remove
         try:
             with transaction.atomic():
-                locked_project = Project.no_workspace_objects.select_for_update().get(
-                    pk=project.pk
-                )
+                try:
+                    locked_project = (
+                        Project.no_workspace_objects.select_for_update().get(
+                            pk=project.pk
+                        )
+                    )
+                except Project.DoesNotExist:
+                    return self._gm.not_found("Project not found")
                 if replacement_tags is not None:
                     next_tags = replacement_tags
                 else:
+                    if locked_project.tags is not None and not isinstance(
+                        locked_project.tags, list
+                    ):
+                        return self._gm.bad_request(EXISTING_TAGS_NOT_LIST)
                     next_tags = apply_project_tag_ops(
                         locked_project.tags,
                         add=add_tags,

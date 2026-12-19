@@ -140385,14 +140385,14 @@
         "/tracer/project/{id}/tags/": {
             "patch": {
                 "operationId": "tracer_project_update_tags",
-                "description": "Update tags for a project.",
+                "description": "Update tags for a project (full replacement or atomic add/remove ops).",
                 "parameters": [
                     {
                         "name": "data",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/Project"
+                            "$ref": "#/definitions/ProjectTagsUpdate"
                         }
                     }
                 ],
@@ -361888,6 +361888,35 @@
                     "title": "Annotations",
                     "type": "string",
                     "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "ProjectTagsUpdate": {
+            "type": "object",
+            "properties": {
+                "tags": {
+                    "title": "Tags",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true
+                },
+                "add": {
+                    "title": "Add",
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "x-json-value": true
+                    },
+                    "x-nullable": true
+                },
+                "remove": {
+                    "title": "Remove",
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "x-json-value": true
+                    },
                     "x-nullable": true
                 }
             }

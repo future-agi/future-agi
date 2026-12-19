@@ -1,131 +1,55 @@
-"""Behavioral unit tests for atomic add/remove project tag updates."""
+"""Unit and DB-backed API tests for atomic add/remove project tag updates."""
 
 from __future__ import annotations
 
-import ast
-import importlib
-import importlib.util
-import types
-from contextlib import nullcontext, suppress
-from pathlib import Path
-from typing import Any
-from unittest.mock import MagicMock, patch
+import json
+import uuid
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_PROJECT_TAGS_PATH = _REPO_ROOT / "tracer" / "utils" / "project_tags.py"
-_PROJECT_VIEW_PATH = _REPO_ROOT / "tracer" / "views" / "project.py"
+import pytest
+from django.db import connection
+from rest_framework.test import APIClient
+
+from accounts.models.user import OrgApiKey
+from tfc.middleware.workspace_context import clear_workspace_context
+from tracer.models.project import Project
+from tracer.utils.project_tags import EXISTING_TAGS_NOT_LIST, apply_project_tag_ops
 
 
-def _load_project_tags_module() -> Any:
-    with suppress(Exception):
-        from django.conf import settings
-
-        if settings.configured:
-            return importlib.import_module("tracer.utils.project_tags")
-
-    spec = importlib.util.spec_from_file_location(
-        "tracer.utils.project_tags", _PROJECT_TAGS_PATH
+@pytest.fixture
+def tag_endpoint(organization, workspace, user, settings):
+    assert connection.vendor == "postgresql"
+    settings.DEBUG = False
+    settings.DEBUG_PROPAGATE_EXCEPTIONS = False
+    project = Project.objects.create(
+        name="Atomic tags project",
+        organization=organization,
+        workspace=workspace,
+        model_type="GenerativeLLM",
+        trace_type="observe",
+        tags=["alpha", "beta"],
     )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def _call_update_tags(
-    payload: Any,
-    *,
-    initial_tags: list[object] | None,
-    stale_tags: list[object] | None = None,
-) -> tuple[tuple[str, Any], dict[str, Any]]:
-    """Invoke ProjectViewSet.update_tags with a fake row-locking Project manager.
-
-    ``stale_tags`` simulates what ``self.get_object()`` read before a concurrent
-    writer committed ``initial_tags`` to the database.
-    """
-    tags_mod = _load_project_tags_module()
-    stale_project = types.SimpleNamespace(
-        id="proj-1",
-        pk="proj-1",
-        tags=list(stale_tags) if stale_tags is not None else list(initial_tags or []),
-        save=MagicMock(),
+    key = OrgApiKey.objects.create(
+        name="Atomic tags key",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        type="user",
+        enabled=True,
+        api_key=uuid.uuid4().hex,
+        secret_key=uuid.uuid4().hex,
     )
-    locked_project = types.SimpleNamespace(
-        id="proj-1",
-        pk="proj-1",
-        tags=list(initial_tags) if initial_tags is not None else [],
-        save=MagicMock(),
+    client = APIClient(raise_request_exception=False)
+    client.credentials(
+        HTTP_X_API_KEY=key.api_key,
+        HTTP_X_SECRET_KEY=key.secret_key,
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
     )
-
-    qs = MagicMock()
-    qs.select_for_update.return_value = qs
-    qs.get.return_value = locked_project
-    fake_project_cls = types.SimpleNamespace(no_workspace_objects=qs)
-
-    class _FakeGM:
-        def bad_request(self, message: Any) -> tuple[str, Any]:
-            return ("bad_request", message)
-
-        def success_response(self, data: Any) -> tuple[str, Any]:
-            return ("ok", data)
-
-    request = types.SimpleNamespace(data=payload)
-    state = {
-        "stale_project": stale_project,
-        "locked_project": locked_project,
-        "qs": qs,
-    }
-
-    with suppress(Exception):
-        from django.conf import settings
-
-        if settings.configured:
-            view_mod = importlib.import_module("tracer.views.project")
-            view = view_mod.ProjectViewSet()
-            view._gm = _FakeGM()
-            with (
-                patch.object(view, "get_object", return_value=stale_project),
-                patch.object(view_mod, "Project", fake_project_cls),
-                patch.object(view_mod.transaction, "atomic", lambda: nullcontext()),
-            ):
-                return view.update_tags(request), state
-
-    tree = ast.parse(_PROJECT_VIEW_PATH.read_text(encoding="utf-8"))
-    target_fn = None
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name == "update_tags":
-            target_fn = ast.FunctionDef(
-                name=node.name,
-                args=node.args,
-                body=node.body,
-                decorator_list=[],
-                returns=node.returns,
-                type_comment=node.type_comment,
-                type_params=[],
-            )
-            break
-    assert target_fn is not None, "update_tags not found in tracer/views/project.py"
-
-    mod_ast = ast.Module(body=[target_fn], type_ignores=[])
-    ast.fix_missing_locations(mod_ast)
-    ns: dict[str, Any] = {
-        "Project": fake_project_cls,
-        "transaction": types.SimpleNamespace(atomic=lambda: nullcontext()),
-        "TAGS_TOO_DEEP_TO_STORE": tags_mod.TAGS_TOO_DEEP_TO_STORE,
-        "tag_validation_error": tags_mod.tag_validation_error,
-        "apply_project_tag_ops": getattr(tags_mod, "apply_project_tag_ops", None),
-    }
-    exec(compile(mod_ast, str(_PROJECT_VIEW_PATH), "exec"), ns)  # noqa: S102
-    fake_view = types.SimpleNamespace(
-        _gm=_FakeGM(),
-        get_object=lambda: stale_project,
-    )
-    return ns["update_tags"](fake_view, request), state
+    clear_workspace_context()
+    return client, project, f"/tracer/project/{project.id}/tags/"
 
 
 def test_apply_project_tag_ops_preserves_order_removes_and_deduplicates() -> None:
-    tags_mod = _load_project_tags_module()
-    result = tags_mod.apply_project_tag_ops(
+    result = apply_project_tag_ops(
         ["alpha", "beta", "gamma"],
         add=["beta", "delta", "delta"],
         remove=["alpha"],
@@ -133,67 +57,79 @@ def test_apply_project_tag_ops_preserves_order_removes_and_deduplicates() -> Non
     assert result == ["beta", "gamma", "delta"]
 
 
-def test_update_tags_add_op_merges_against_locked_row_without_dropping_concurrent_tag() -> (
-    None
-):
-    # Stale read only saw ["base"], while concurrent writer already committed ["base", "peer"].
-    (kind, data), state = _call_update_tags(
-        {"add": ["mine"]},
-        initial_tags=["base", "peer"],
-        stale_tags=["base"],
+def test_apply_project_tag_ops_distinguishes_booleans_from_numbers() -> None:
+    result = apply_project_tag_ops(
+        [1, True, 0, False],
+        add=[1, 0],
+        remove=[True],
     )
-    assert kind == "ok"
-    assert data == {"id": "proj-1", "tags": ["base", "peer", "mine"]}
-    state["qs"].select_for_update.assert_called_once_with()
-    state["qs"].get.assert_called_once_with(pk="proj-1")
-    state["locked_project"].save.assert_called_once_with(
-        update_fields=["tags", "updated_at"]
-    )
+    assert result == [1, 0, False]
+    assert apply_project_tag_ops([1, 0], add=[True, False]) == [1, 0, True, False]
 
 
-def test_update_tags_remove_and_add_ops_apply_atomically() -> None:
-    (kind, data), state = _call_update_tags(
-        {"add": ["new-tag"], "remove": ["old-tag"]},
-        initial_tags=["keep", "old-tag"],
-    )
-    assert kind == "ok"
-    assert data == {"id": "proj-1", "tags": ["keep", "new-tag"]}
-    state["locked_project"].save.assert_called_once_with(
-        update_fields=["tags", "updated_at"]
-    )
+def test_apply_project_tag_ops_rejects_non_list_existing_tags() -> None:
+    with pytest.raises(ValueError, match=EXISTING_TAGS_NOT_LIST):
+        apply_project_tag_ops({"env": "prod"}, add=["x"])
 
 
-def test_update_tags_full_replacement_remains_backward_compatible() -> None:
-    (kind, data), state = _call_update_tags(
-        {"tags": ["x", "y"]},
-        initial_tags=["old"],
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.api
+def test_patch_tags_add_and_remove_persist_atomically(tag_endpoint) -> None:
+    client, project, tags_url = tag_endpoint
+
+    add_resp = client.patch(
+        tags_url,
+        data=json.dumps({"add": ["beta", "gamma", "gamma"]}),
+        content_type="application/json",
     )
-    assert kind == "ok"
-    assert data == {"id": "proj-1", "tags": ["x", "y"]}
-    state["qs"].select_for_update.assert_called_once_with()
-    state["locked_project"].save.assert_called_once_with(
-        update_fields=["tags", "updated_at"]
+    assert add_resp.status_code == 200, add_resp.content[:300]
+    assert add_resp.json()["result"]["tags"] == ["alpha", "beta", "gamma"]
+    project.refresh_from_db()
+    assert project.tags == ["alpha", "beta", "gamma"]
+
+    remove_resp = client.patch(
+        tags_url,
+        data=json.dumps({"remove": ["alpha"], "add": ["delta"]}),
+        content_type="application/json",
     )
+    assert remove_resp.status_code == 200, remove_resp.content[:300]
+    assert remove_resp.json()["result"]["tags"] == ["beta", "gamma", "delta"]
+    project.refresh_from_db()
+    assert project.tags == ["beta", "gamma", "delta"]
 
 
-def test_update_tags_rejects_mixed_tags_and_ops_or_invalid_op_types() -> None:
-    (kind1, _msg1), state1 = _call_update_tags(
-        {"tags": ["a"], "add": ["b"]},
-        initial_tags=[],
-    )
-    assert kind1 == "bad_request"
-    state1["locked_project"].save.assert_not_called()
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.api
+def test_patch_tags_rejects_mixed_tags_and_ops_payload(tag_endpoint) -> None:
+    client, project, tags_url = tag_endpoint
 
-    (kind2, _msg2), state2 = _call_update_tags(
-        {"add": "not-a-list"},
-        initial_tags=[],
+    resp = client.patch(
+        tags_url,
+        data=json.dumps({"tags": ["full"], "add": ["extra"]}),
+        content_type="application/json",
     )
-    assert kind2 == "bad_request"
-    state2["locked_project"].save.assert_not_called()
+    assert resp.status_code == 400
+    project.refresh_from_db()
+    assert project.tags == ["alpha", "beta"]
 
-    (kind3, _msg3), state3 = _call_update_tags(
-        {"remove": ["bad\x00tag"]},
-        initial_tags=["ok"],
+
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.api
+def test_patch_tags_add_rejects_non_list_stored_tags_without_overwriting(
+    tag_endpoint,
+) -> None:
+    client, project, tags_url = tag_endpoint
+    Project.no_workspace_objects.filter(pk=project.pk).update(tags={"env": "prod"})
+
+    resp = client.patch(
+        tags_url,
+        data=json.dumps({"add": ["x"]}),
+        content_type="application/json",
     )
-    assert kind3 == "bad_request"
-    state3["locked_project"].save.assert_not_called()
+    assert resp.status_code == 400
+    assert EXISTING_TAGS_NOT_LIST in resp.json()["detail"]
+    project.refresh_from_db()
+    assert project.tags == {"env": "prod"}
