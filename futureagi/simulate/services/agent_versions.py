@@ -970,6 +970,15 @@ def _configured_payload(
     )
 
 
+def _has_runtime_version(definition: AgentDefinition) -> bool:
+    """Return True when any non-deleted version of ``definition`` already carries
+    a runtime side row (including a pending or failed backfilled draft)."""
+    return HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version__agent_definition=definition,
+        agent_version__deleted=False,
+    ).exists()
+
+
 def manual_version(
     definition: AgentDefinition,
     *,
@@ -1025,7 +1034,7 @@ def manual_version(
         settings=settings,
         settings_field="settings",
     )
-    if not edit.changed and runtime is not None:
+    if not edit.changed and (runtime is not None or _has_runtime_version(definition)):
         return parent
     changes: dict[str, Any] = {}
     if runtime is None:

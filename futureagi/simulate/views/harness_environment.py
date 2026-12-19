@@ -3418,7 +3418,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 **plan,
                 "trials": query["trials"],
                 "calls": len(selected) * query["trials"],
-                "max_executions": effective_max_executions_per_run(job.payload),
+                "max_executions": effective_max_executions_per_run(
+                    job.payload, environment=job
+                ),
             }
         )
 

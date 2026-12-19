@@ -10,7 +10,9 @@ from simulate.services.harness_agent_changes import AgentEdit, Trigger
 class LegacyAgentUnblockTests(SimpleTestCase):
     """Unchanged saves on legacy agents without a runtime row still create a version."""
 
-    def _run_manual(self, *, connector: str, runtime):
+    def _run_manual(
+        self, *, connector: str, runtime, has_runtime_version: bool = False
+    ):
         definition = SimpleNamespace(
             connector_type=connector,
             config={"url": "wss://lk.example.com"}
@@ -27,7 +29,7 @@ class LegacyAgentUnblockTests(SimpleTestCase):
             "kind": "livekit" if connector == "livekit" else "phone",
             "config": dict(definition.config),
         }
-        no_change = AgentEdit(config=None, prompt=None, changed=False)
+        no_change = AgentEdit(config=None, prompt=None)
         created = SimpleNamespace(id="ver-2")
 
         with (
@@ -38,6 +40,10 @@ class LegacyAgentUnblockTests(SimpleTestCase):
             patch(
                 "simulate.services.agent_versions._runtime",
                 return_value=runtime,
+            ),
+            patch(
+                "simulate.services.agent_versions._has_runtime_version",
+                return_value=has_runtime_version,
             ),
             patch(
                 "simulate.services.agent_versions._configured_connector",
@@ -92,6 +98,13 @@ class LegacyAgentUnblockTests(SimpleTestCase):
         )
         result, parent, _, _, mock_create = self._run_manual(
             connector="livekit", runtime=runtime
+        )
+        self.assertIs(result, parent)
+        mock_create.assert_not_called()
+
+    def test_legacy_with_existing_backfilled_draft_remains_noop(self):
+        result, parent, _, _, mock_create = self._run_manual(
+            connector="livekit", runtime=None, has_runtime_version=True
         )
         self.assertIs(result, parent)
         mock_create.assert_not_called()

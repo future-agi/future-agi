@@ -115,8 +115,48 @@ def max_executions_per_run() -> int:
     return int(settings.HARNESS_MAX_EXECUTIONS_PER_RUN)
 
 
+def resolve_run_slots(
+    payload: Mapping[str, Any],
+    *,
+    environment: HostedHarnessJob | None = None,
+    parallelism: int | None = None,
+    fallback_on_error: bool = False,
+) -> int:
+    """Compute admitted sandbox slots shared by run-plan and run submission."""
+    from simulate.services.public_benchmarks import benchmark_release_metadata
+
+    effective_parallelism = parallelism
+    if (
+        effective_parallelism is None
+        and environment is not None
+        and benchmark_release_metadata(environment) is not None
+    ):
+        effective_parallelism = int(settings.HARNESS_MAX_WORLD_SLOTS)
+    if effective_parallelism is not None:
+        runtime = dict(payload.get("runtime") or {})
+        runtime["parallelism"] = effective_parallelism
+        effective_payload: Mapping[str, Any] = {**payload, "runtime": runtime}
+    else:
+        effective_payload = payload
+    try:
+        return max(
+            1,
+            admitted_slots(
+                effective_payload, launch_snapshot_digest(effective_payload)
+            ),
+        )
+    except ValueError:
+        if fallback_on_error:
+            return 1
+        raise
+
+
 def effective_max_executions_per_run(
-    payload: Mapping[str, Any] | None = None, *, slots: int | None = None
+    payload: Mapping[str, Any] | None = None,
+    *,
+    slots: int | None = None,
+    environment: HostedHarnessJob | None = None,
+    parallelism: int | None = None,
 ) -> int:
     """Most scenarios × trials one simulation run may submit under both the configured
     limit and the active sandbox provider's maximum lifetime."""
@@ -129,15 +169,16 @@ def effective_max_executions_per_run(
     if max_ttl_seconds <= 0:
         return 0
     if slots is None:
-        if payload is not None:
-            try:
-                effective_slots = admitted_slots(
-                    payload, launch_snapshot_digest(payload)
-                )
-            except ValueError:
-                effective_slots = 1
-        else:
-            effective_slots = 1
+        effective_slots = (
+            resolve_run_slots(
+                payload,
+                environment=environment,
+                parallelism=parallelism,
+                fallback_on_error=True,
+            )
+            if payload is not None
+            else 1
+        )
     else:
         effective_slots = slots
     effective_slots = max(1, effective_slots)
@@ -1031,7 +1072,9 @@ def create_selected_harness_run(
         if parallelism is not None:
             runtime["parallelism"] = parallelism
         try:
-            slots = admitted_slots(child_payload, launch_snapshot_digest(child_payload))
+            slots = resolve_run_slots(
+                child_payload, environment=environment, parallelism=parallelism
+            )
         except ValueError as exc:
             raise HostedHarnessError(
                 "sandbox_capacity_unavailable", str(exc), status_code=503

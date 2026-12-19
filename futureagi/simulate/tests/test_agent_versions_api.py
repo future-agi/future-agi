@@ -1325,10 +1325,13 @@ class TestConfiguredAgentWithoutSideRow:
     def test_the_same_settings_make_no_version(self, livekit_agent):
         parent = livekit_agent.active_version
 
-        version = manual_version(livekit_agent, settings={"agent_name": "old"})
+        first = manual_version(livekit_agent, settings={"agent_name": "old"})
+        assert _side_row(first) is not None
+        assert _versions(livekit_agent) == 2
 
-        assert version.id == parent.id
-        assert _versions(livekit_agent) == 1
+        second = manual_version(livekit_agent, settings={"agent_name": "old"})
+        assert second.id in {parent.id, first.id}
+        assert _versions(livekit_agent) == 2
 
 
 PROBES = "simulate.services.harness_agent_versions._probe_values"
