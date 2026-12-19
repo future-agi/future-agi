@@ -176,8 +176,9 @@ def failure_summary(report):
 
 
 # These cases run in skills-e2e-journeys.yml, one ephemeral runner per case:
-# the GitHub-hosted ubuntu-24.04 runner by default, or Blacksmith when the
-# repository variable SKILLS_JOURNEY_RUNNER is 'blacksmith'. Exactly these two
+# the GitHub-hosted ubuntu-24.04 runner by default, or Blacksmith when
+# SKILLS_JOURNEY_RUNNER is 'blacksmith' and allow_blacksmith is true (never on
+# a fork or unresolvable merge group). Exactly these two (environment, runner)
 # (environment, runner) identities are accepted, as pairs. Their reporter
 # checks the exact Playwright test, expected status and single attempt before
 # emitting its allowlisted result.

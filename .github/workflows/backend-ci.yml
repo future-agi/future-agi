@@ -209,6 +209,8 @@ jobs:
         run: python3 -I .github/scripts/check_public_cache_inputs.py
       - name: Queue runner pool fork check on a fake API
         run: python3 -I .github/scripts/test_merge_group_forks.py
+      - name: Skills journeys runner gating on merge groups
+        run: python3 -I .github/scripts/test_skills_journey_runner.py
       - name: GCE shard routing and watchdog on constructed API payloads
         run: python3 -I .github/scripts/test_gce_route.py
       - name: E2E image handoff on a fake docker and gh

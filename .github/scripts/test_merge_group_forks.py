@@ -566,6 +566,42 @@ class MergeGroupForksTest(unittest.TestCase):
             self.assertEqual(forks.main(env), 0)
         self.assertIn("could not write the output", stdout.getvalue())
 
+    def test_hosted_reason_is_written_to_step_summary(self):
+        summary = pathlib.Path(self.dir.name) / "summary.md"
+        output, _ = self.run_main(
+            Candidate([(101, REPO), (102, FORK)]),
+            env={"GITHUB_STEP_SUMMARY": str(summary)},
+        )
+        self.assertEqual(output, "pool=hosted\n")
+        self.assertIn(
+            f"**Queue runner pool:** `hosted` — pull request #102 comes from {FORK}",
+            summary.read_text(encoding="utf-8"),
+        )
+
+    def test_paid_pool_and_save_gate_do_not_write_hosted_summary(self):
+        summary = pathlib.Path(self.dir.name) / "summary.md"
+        output, _ = self.run_main(
+            Candidate([(101, REPO)]),
+            env={"GITHUB_STEP_SUMMARY": str(summary)},
+        )
+        self.assertEqual(output, "pool=blacksmith\n")
+        self.assertFalse(summary.exists())
+
+        output, _ = self.run_main(
+            Candidate([(101, FORK)]),
+            env={"GITHUB_STEP_SUMMARY": str(summary)},
+            argv=[forks.SAVE_GATE],
+        )
+        self.assertEqual(output, "save=false\n")
+        self.assertFalse(summary.exists())
+
+    def test_an_unwritable_step_summary_still_exits_zero(self):
+        stdout = io.StringIO()
+        env = {"GITHUB_EVENT_NAME": "push", "GITHUB_STEP_SUMMARY": self.dir.name}
+        with contextlib.redirect_stdout(stdout):
+            self.assertEqual(forks.main(env), 0)
+        self.assertIn("could not write the summary", stdout.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
