@@ -4244,13 +4244,13 @@ export function openTopicAction(result, eventId = leadEventId(result)) {
  */
 export function timingTopicAction(result) {
   const rows = Array.isArray(result?.sources) ? result.sources : [];
-  const row = rows.find(
-    (item) =>
-      item?.source === "traffic" &&
-      item?.state === "not_tested" &&
-      isText(item?.event_id),
+  // With other changes fitting by timing as well, opening one of them would
+  // pick a cause the run did not: the page offers no single action then.
+  const open = rows.filter(
+    (item) => item?.state === "not_tested" && isText(item?.event_id),
   );
-  return row ? openTopicAction(result, row.event_id) : null;
+  if (open.length !== 1 || open[0].source !== "traffic") return null;
+  return openTopicAction(result, open[0].event_id);
 }
 // The way to the prompt behind the cause: it opens in Prompts, where its
 // earlier versions are. Only a version Prompts knows (the change carries

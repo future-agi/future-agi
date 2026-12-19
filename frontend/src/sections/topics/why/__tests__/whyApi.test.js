@@ -604,6 +604,19 @@ describe("primaryAction", () => {
     // another topic as its one button.
     const fits = timing([row("not_tested", cancel.id)]);
     expect(primaryAction(fits, { worse: true, scoped: true })).toBeNull();
+    // With another change fitting by timing too, opening one would pick a
+    // cause the run did not find: no single action.
+    const two = timing([
+      row("not_tested", cancel.id),
+      {
+        source: "prompt",
+        origin: "from Prompts",
+        event_id: "prompt:v23:20261124T0000",
+        state: "not_tested",
+        word: "v2.3, Nov 24, not checked",
+      },
+    ]);
+    expect(primaryAction(two, { worse: true })).toBeNull();
   });
 
   it("reads a topic or filtered request as scoped", () => {
