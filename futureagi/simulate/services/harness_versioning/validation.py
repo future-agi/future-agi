@@ -1495,17 +1495,18 @@ def complete_move(
             if _hand_pick(move) and locked.state in UNREADY_STATES:
                 return "environment_not_ready"
             return "environment_busy"
+        picker_user_id = move.get("user_id")
         if (
             retrying
             and _hand_pick(move)
-            and move.get("user_id")
+            and picker_user_id
             and locked.workspace_id is not None
         ):
             from accounts.models.workspace import WorkspaceMembership
 
             still_member = WorkspaceMembership.objects.filter(
                 workspace_id=locked.workspace_id,
-                user_id=move["user_id"],
+                user_id=picker_user_id,
                 is_active=True,
             ).exists()
             if not still_member:
