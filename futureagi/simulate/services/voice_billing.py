@@ -10,7 +10,6 @@ V1 ledgers.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
@@ -79,40 +78,6 @@ def _positive_decimal(value: Any) -> Decimal:
     return dec
 
 
-def _component_cost_from_mapping(breakdown: Any) -> Decimal:
-    """Sum measured STT + LLM + TTS USD costs from a provider cost breakdown."""
-    if not isinstance(breakdown, Mapping):
-        return Decimal(0)
-    total = Decimal(0)
-    for stage in ("stt", "llm", "tts"):
-        raw = breakdown.get(stage)
-        if isinstance(raw, Mapping):
-            total += _positive_decimal(raw.get("cost"))
-        else:
-            total += _positive_decimal(raw)
-    return total
-
-
-def _provider_data_component_cost_usd(provider_call_data: Any) -> Decimal:
-    """Extract measured STT + LLM + TTS USD cost from ``provider_call_data``."""
-    if not isinstance(provider_call_data, Mapping):
-        return Decimal(0)
-
-    for key in ("costBreakdown", "cost_breakdown"):
-        found = _component_cost_from_mapping(provider_call_data.get(key))
-        if found > 0:
-            return found
-
-    for value in provider_call_data.values():
-        if not isinstance(value, Mapping):
-            continue
-        for key in ("costBreakdown", "cost_breakdown"):
-            found = _component_cost_from_mapping(value.get(key))
-            if found > 0:
-                return found
-    return Decimal(0)
-
-
 def native_voice_fallback_provider_cost_usd(duration_seconds: Any) -> Decimal:
     """Estimated STT + LLM + TTS provider cost (USD) for a connected native voice call."""
     billable_secs = billable_voice_sim_seconds(duration_seconds)
@@ -130,26 +95,24 @@ def native_voice_provider_cost_from_fields(
     llm_cost_cents: Any = None,
     tts_cost_cents: Any = None,
     cost_cents: Any = None,
-    customer_cost_breakdown: Any = None,
-    provider_call_data: Any = None,
 ) -> Decimal:
     """Derive raw simulator component provider cost (USD) for one native voice call.
 
-    Priority:
-    1. Sub-cent measured STT + LLM + TTS costs in ``customer_cost_breakdown``.
-    2. Sub-cent measured STT + LLM + TTS costs in ``provider_call_data``.
-    3. Stored integer cent columns (``stt_cost_cents + llm_cost_cents + tts_cost_cents``).
-    4. Provider total ``cost_cents`` (when a provider reports total-only cost).
-    5. Duration-based STT + LLM + TTS component estimate when the call connected
-       (``duration_seconds > 0``) so a completed platform voice call is never $0.
-    """
-    breakdown_usd = _component_cost_from_mapping(customer_cost_breakdown)
-    if breakdown_usd > 0:
-        return breakdown_usd.quantize(_USD_QUANTUM, rounding=ROUND_HALF_UP)
+    Prices ONLY the platform simulator leg and never reads
+    ``customer_cost_breakdown`` or ``provider_call_data`` (which concurrent
+    client-artifact fetches can overwrite with the customer's own voice-agent
+    costs):
 
-    provider_usd = _provider_data_component_cost_usd(provider_call_data)
-    if provider_usd > 0:
-        return provider_usd.quantize(_USD_QUANTUM, rounding=ROUND_HALF_UP)
+    1. Stored simulator-leg component cent columns
+       (``stt_cost_cents + llm_cost_cents + tts_cost_cents``).
+    2. Stored simulator-leg total ``cost_cents`` when per-stage cents are absent.
+    3. Per-second (10s-floor) duration-based STT + LLM + TTS component estimate
+       acts as the floor whenever ``duration_seconds > 0`` so integer-cent
+       truncation or absent breakdowns never under-bill a connected call.
+    """
+    floor_usd = native_voice_fallback_provider_cost_usd(duration_seconds)
+    if duration_seconds is not None and floor_usd <= 0:
+        return Decimal(0)
 
     component_cents = (
         _positive_decimal(stt_cost_cents)
@@ -157,17 +120,19 @@ def native_voice_provider_cost_from_fields(
         + _positive_decimal(tts_cost_cents)
     )
     if component_cents > 0:
-        return (component_cents / Decimal("100")).quantize(
+        measured_usd = (component_cents / Decimal("100")).quantize(
             _USD_QUANTUM, rounding=ROUND_HALF_UP
         )
+        return max(measured_usd, floor_usd)
 
     total_cents = _positive_decimal(cost_cents)
     if total_cents > 0:
-        return (total_cents / Decimal("100")).quantize(
+        measured_usd = (total_cents / Decimal("100")).quantize(
             _USD_QUANTUM, rounding=ROUND_HALF_UP
         )
+        return max(measured_usd, floor_usd)
 
-    return native_voice_fallback_provider_cost_usd(duration_seconds)
+    return floor_usd
 
 
 def native_voice_call_provider_cost_usd(call_execution: Any) -> Decimal:
@@ -178,10 +143,6 @@ def native_voice_call_provider_cost_usd(call_execution: Any) -> Decimal:
         llm_cost_cents=getattr(call_execution, "llm_cost_cents", None),
         tts_cost_cents=getattr(call_execution, "tts_cost_cents", None),
         cost_cents=getattr(call_execution, "cost_cents", None),
-        customer_cost_breakdown=getattr(
-            call_execution, "customer_cost_breakdown", None
-        ),
-        provider_call_data=getattr(call_execution, "provider_call_data", None),
     )
 
 

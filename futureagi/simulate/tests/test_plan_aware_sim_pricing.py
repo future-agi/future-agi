@@ -283,10 +283,14 @@ def test_provisional_batch_and_native_sim_usd_use_uniform_v2_simulation_pricing(
         simulation_call_type=CallExecution.SimulationCallType.VOICE,
         status=CallExecution.CallStatus.COMPLETED,
         duration_seconds=90,
+        stt_cost_cents=2,
+        llm_cost_cents=4,
+        tts_cost_cents=2,
+        cost_cents=8,
         customer_cost_breakdown={
-            "stt": {"cost": 0.015},
-            "llm": {"cost": 0.045},
-            "tts": {"cost": 0.020},
+            "stt": {"cost": 3.00},
+            "llm": {"cost": 4.99},
+            "tts": {"cost": 2.00},
         },
     )
     measured_usd, measured_usage = harness_usage.native_sim_usd(measured_exec.id)

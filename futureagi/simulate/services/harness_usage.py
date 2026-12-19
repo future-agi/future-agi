@@ -836,8 +836,6 @@ def native_sim_usage(test_execution_id: Any) -> dict[str, Decimal]:
         "llm_cost_cents",
         "tts_cost_cents",
         "cost_cents",
-        "customer_cost_breakdown",
-        "provider_call_data",
     )
     for raw_row in rows:
         row: tuple[Any, ...] = tuple(raw_row)
@@ -851,8 +849,6 @@ def native_sim_usage(test_execution_id: Any) -> dict[str, Decimal]:
                 llm_cost_cents=row[3] if len(row) > 3 else None,
                 tts_cost_cents=row[4] if len(row) > 4 else None,
                 cost_cents=row[5] if len(row) > 5 else None,
-                customer_cost_breakdown=row[6] if len(row) > 6 else None,
-                provider_call_data=row[7] if len(row) > 7 else None,
             )
     return {
         "text_sim_tokens": Decimal(0),

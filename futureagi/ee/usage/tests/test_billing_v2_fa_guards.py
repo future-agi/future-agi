@@ -784,15 +784,17 @@ async def test_voice_cost_activity_emits_model_credits_for_v2_native_voice_call(
         started_at=datetime(2026, 4, 2, 10, 0, 0, tzinfo=UTC),
         call_metadata={},
         customer_cost_breakdown={
-            "stt": {"cost": 0.015},
-            "llm": {"cost": 0.045},
-            "tts": {"cost": 0.020},
+            "stt": {"cost": 3.00},
+            "llm": {"cost": 4.99},
+            "tts": {"cost": 2.00},
         },
-        provider_call_data={},
+        provider_call_data={
+            "vapi": {"costBreakdown": {"stt": 3.00, "llm": 4.99, "tts": 2.00}}
+        },
         stt_cost_cents=2,
-        llm_cost_cents=5,
+        llm_cost_cents=4,
         tts_cost_cents=2,
-        cost_cents=9,
+        cost_cents=8,
         test_execution=SimpleNamespace(
             run_test=SimpleNamespace(organization_id=org_id, workspace_id=ws_id)
         ),

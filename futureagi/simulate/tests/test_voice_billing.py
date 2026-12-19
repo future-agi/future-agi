@@ -109,45 +109,13 @@ def test_native_run_usage_sums_seconds_before_dividing():
 
 
 def test_native_voice_component_provider_cost_priority():
-    """Measured STT+LLM+TTS costs take priority over cents and duration fallback."""
+    """Simulator-leg cents take priority over total cost_cents, with duration floor."""
     from simulate.services.voice_billing import (
         native_voice_call_provider_cost_usd,
         native_voice_fallback_provider_cost_usd,
     )
 
-    # 1. Sub-cent customer_cost_breakdown floats
-    call_breakdown = SimpleNamespace(
-        duration_seconds=60,
-        customer_cost_breakdown={
-            "stt": {"cost": 0.00768},
-            "llm": {"cost": 0.01234},
-            "tts": {"cost": 0.00880},
-        },
-        provider_call_data={},
-        stt_cost_cents=0,
-        llm_cost_cents=1,
-        tts_cost_cents=0,
-        cost_cents=1,
-    )
-    assert native_voice_call_provider_cost_usd(call_breakdown) == Decimal("0.028820")
-
-    # 2. provider_call_data costBreakdown floats
-    call_provider_data = SimpleNamespace(
-        duration_seconds=60,
-        customer_cost_breakdown=None,
-        provider_call_data={
-            "vapi": {"costBreakdown": {"stt": 0.01, "llm": 0.02, "tts": 0.015}}
-        },
-        stt_cost_cents=0,
-        llm_cost_cents=0,
-        tts_cost_cents=0,
-        cost_cents=0,
-    )
-    assert native_voice_call_provider_cost_usd(call_provider_data) == Decimal(
-        "0.045000"
-    )
-
-    # 3. Stored integer cent fields (STT + LLM + TTS)
+    # 1. Stored simulator-leg component cents (STT + LLM + TTS) above duration floor
     call_cents = SimpleNamespace(
         duration_seconds=60,
         customer_cost_breakdown=None,
@@ -159,7 +127,22 @@ def test_native_voice_component_provider_cost_priority():
     )
     assert native_voice_call_provider_cost_usd(call_cents) == Decimal("0.060000")
 
-    # 4. Total cost_cents fallback when per-stage cents absent
+    # 2. Integer-cent truncation below duration estimate uses duration estimate as floor
+    call_truncated = SimpleNamespace(
+        duration_seconds=60,
+        customer_cost_breakdown=None,
+        provider_call_data={},
+        stt_cost_cents=0,
+        llm_cost_cents=1,
+        tts_cost_cents=0,
+        cost_cents=1,
+    )
+    assert native_voice_call_provider_cost_usd(
+        call_truncated
+    ) == native_voice_fallback_provider_cost_usd(60)
+    assert native_voice_call_provider_cost_usd(call_truncated) == Decimal("0.030000")
+
+    # 3. Total simulator-leg cost_cents fallback when per-stage cents absent
     call_total_only = SimpleNamespace(
         duration_seconds=60,
         customer_cost_breakdown=None,
@@ -171,7 +154,7 @@ def test_native_voice_component_provider_cost_priority():
     )
     assert native_voice_call_provider_cost_usd(call_total_only) == Decimal("0.070000")
 
-    # 5. Duration fallback when provider breakdown is absent (10s floor applies)
+    # 4. Duration fallback when simulator cents are absent (10s floor applies)
     call_duration_only = SimpleNamespace(
         duration_seconds=5,
         customer_cost_breakdown=None,
@@ -186,17 +169,71 @@ def test_native_voice_component_provider_cost_priority():
     ) == native_voice_fallback_provider_cost_usd(10)
     assert native_voice_call_provider_cost_usd(call_duration_only) > Decimal("0")
 
-    # 6. Disconnected call with 0 duration and no costs bills $0
+    # 5. Disconnected call with 0 duration bills $0 even if stale cents exist
     call_zero = SimpleNamespace(
         duration_seconds=0,
-        customer_cost_breakdown=None,
-        provider_call_data={},
-        stt_cost_cents=None,
-        llm_cost_cents=None,
-        tts_cost_cents=None,
-        cost_cents=None,
+        customer_cost_breakdown={"stt": {"cost": 3.00}},
+        provider_call_data={"vapi": {"costBreakdown": {"stt": 3.00}}},
+        stt_cost_cents=5,
+        llm_cost_cents=5,
+        tts_cost_cents=5,
+        cost_cents=15,
     )
     assert native_voice_call_provider_cost_usd(call_zero) == Decimal("0")
+
+
+def test_native_voice_provider_cost_ignores_customer_cost_breakdown_and_provider_payload():
+    """Concurrent client-leg fetches overwrite customer_cost_breakdown and
+    provider_call_data with the customer's own voice-agent costs; native voice
+    billing must price ONLY the platform simulator leg."""
+    from simulate.services.voice_billing import (
+        native_voice_call_provider_cost_usd,
+        native_voice_fallback_provider_cost_usd,
+    )
+
+    # Platform simulator leg is $0.05 (1 + 2 + 2 cents) while customer leg is $9.99.
+    call_with_customer_costs = SimpleNamespace(
+        duration_seconds=60,
+        stt_cost_cents=1,
+        llm_cost_cents=2,
+        tts_cost_cents=2,
+        cost_cents=6,
+        customer_cost_cents=999,
+        customer_cost_breakdown={
+            "stt": {"cost": 3.00},
+            "llm": {"cost": 4.99},
+            "tts": {"cost": 2.00},
+        },
+        provider_call_data={
+            "vapi": {"costBreakdown": {"stt": 3.00, "llm": 4.99, "tts": 2.00}},
+            "bland": {"cost_breakdown": {"stt": 3.00, "llm": 4.99, "tts": 2.00}},
+        },
+    )
+    assert native_voice_call_provider_cost_usd(call_with_customer_costs) == Decimal(
+        "0.050000"
+    )
+
+    # Even when simulator cent columns are absent, never fall back to customer payloads;
+    # fall back to the duration-based simulator component estimate floor ($0.03 for 60s).
+    call_without_sim_cents = SimpleNamespace(
+        duration_seconds=60,
+        stt_cost_cents=0,
+        llm_cost_cents=0,
+        tts_cost_cents=0,
+        cost_cents=0,
+        customer_cost_cents=999,
+        customer_cost_breakdown={
+            "stt": {"cost": 3.00},
+            "llm": {"cost": 4.99},
+            "tts": {"cost": 2.00},
+        },
+        provider_call_data={
+            "vapi": {"costBreakdown": {"stt": 3.00, "llm": 4.99, "tts": 2.00}},
+        },
+    )
+    assert native_voice_call_provider_cost_usd(
+        call_without_sim_cents
+    ) == native_voice_fallback_provider_cost_usd(60)
 
 
 def test_emit_native_voice_model_usage_only_when_v2_per_minute_retired(monkeypatch):

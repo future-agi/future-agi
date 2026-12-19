@@ -4211,9 +4211,27 @@ class TestVerifiedDerivations:
             await _result_read_env(attempt=2, workflow_run_id="run-1").run(deduct, arg)
             await _result_read_env(workflow_run_id="run-2").run(deduct, arg)
 
-        first, retry, rerun = (call.args[0].event_id for call in emit.call_args_list)
+        from ee.usage.schemas.event_types import BillingEventType
+        from simulate.services.voice_billing import is_voice_per_minute_retired
+
+        events = [call.args[0] for call in emit.call_args_list]
+        voice_ids = [
+            e.event_id for e in events if e.event_type == BillingEventType.VOICE_CALL
+        ]
+        model_ids = [
+            e.event_id for e in events if e.event_type == "rl_environment_model_micros"
+        ]
+        first, retry, rerun = voice_ids
         assert first == retry
         assert rerun != first
+        org_id = str(events[0].org_id)
+        if is_voice_per_minute_retired(org_id):
+            m_first, m_retry, m_rerun = model_ids
+            assert m_first == m_retry
+            assert m_rerun != m_first
+            assert m_first != first
+        else:
+            assert model_ids == []
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
@@ -4242,10 +4260,29 @@ class TestVerifiedDerivations:
         with patch("ee.usage.services.emitter.emit") as emit:
             await _result_read_env(workflow_run_id="run-1").run(deduct, arg)
 
-        (call,) = emit.call_args_list
-        event = call.args[0]
+        from ee.usage.schemas.event_types import BillingEventType
+        from simulate.services.voice_billing import is_voice_per_minute_retired
+
+        events = [c.args[0] for c in emit.call_args_list]
+        voice_events = [
+            e for e in events if e.event_type == BillingEventType.VOICE_CALL
+        ]
+        model_events = [
+            e for e in events if e.event_type == "rl_environment_model_micros"
+        ]
+        (event,) = voice_events
         assert event.amount == pytest.approx(minutes, abs=1e-6)
         assert event.properties["duration_seconds"] == duration_seconds
+        org_id = str(event.org_id)
+        if is_voice_per_minute_retired(org_id):
+            (model_event,) = model_events
+            assert model_event.amount > 0
+            assert model_event.properties["duration_seconds"] == duration_seconds
+            assert model_event.properties["call_type"] == "native_voice"
+            assert len(events) == 2
+        else:
+            assert model_events == []
+            assert len(events) == 1
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
@@ -5001,6 +5038,45 @@ class TestCallResultTrustWorkflow:
         assert failed_reads == [cleanup]
         assert cancelled_reads == [cleanup]
 
+    def _assert_voice_billing_events(
+        self,
+        emit: MagicMock,
+        call_execution: CallExecution,
+        *,
+        duration_seconds: int | None = None,
+        expected_minutes: float | None = None,
+    ) -> None:
+        from ee.usage.schemas.event_types import BillingEventType
+        from simulate.services.voice_billing import is_voice_per_minute_retired
+
+        events = [c.args[0] for c in emit.call_args_list]
+        voice_events = [
+            e for e in events if e.event_type == BillingEventType.VOICE_CALL
+        ]
+        model_events = [
+            e for e in events if e.event_type == "rl_environment_model_micros"
+        ]
+        (voice_event,) = voice_events
+        if duration_seconds is not None:
+            assert voice_event.properties["duration_seconds"] == duration_seconds
+        if expected_minutes is not None:
+            assert voice_event.amount == expected_minutes
+        org_id = str(voice_event.org_id)
+        if is_voice_per_minute_retired(org_id):
+            from uuid import UUID
+
+            (model_event,) = model_events
+            assert UUID(model_event.event_id).version == 5
+            assert model_event.amount > 0
+            assert model_event.properties["call_type"] == "native_voice"
+            assert model_event.properties["source_id"] == str(call_execution.id)
+            if duration_seconds is not None:
+                assert model_event.properties["duration_seconds"] == duration_seconds
+            assert len(events) == 2
+        else:
+            assert model_events == []
+            assert len(events) == 1
+
     def _assert_unavailable(
         self,
         result: Any,
@@ -5025,9 +5101,8 @@ class TestCallResultTrustWorkflow:
         assert call_execution.status == CallExecution.CallStatus.FAILED
         assert call_execution.ended_reason == error
         if billed_seconds:
-            emit.assert_called_once()
-            assert emit.call_args.args[0].properties["duration_seconds"] == (
-                billed_seconds
+            self._assert_voice_billing_events(
+                emit, call_execution, duration_seconds=billed_seconds
             )
         else:
             emit.assert_not_called()
@@ -5232,7 +5307,7 @@ class TestCallResultTrustWorkflow:
         names = _names(calls)
         assert result.status == CallExecution.CallStatus.COMPLETED
         assert names.count("deduct_call_cost") == 1
-        emit.assert_called_once()
+        self._assert_voice_billing_events(emit, call_execution)
         # The leg is read once, and only after the metrics activity finished.
         assert leg_read_after_metrics == [True]
         metrics = names.index("calculate_conversation_metrics")
@@ -5463,10 +5538,12 @@ class TestCallResultTrustWorkflow:
         assert call_execution.duration_seconds == monitor_duration
         assert create_call.status == CreateCallExecution.CallStatus.CANCELLED
         if billed_minutes is not None:
-            emit.assert_called_once()
-            event = emit.call_args.args[0]
-            assert event.properties["duration_seconds"] == monitor_duration
-            assert event.amount == billed_minutes
+            self._assert_voice_billing_events(
+                emit,
+                call_execution,
+                duration_seconds=monitor_duration,
+                expected_minutes=billed_minutes,
+            )
         else:
             emit.assert_not_called()
 
