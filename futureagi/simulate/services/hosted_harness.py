@@ -3077,7 +3077,7 @@ def rerun_calls_in_run(
     from simulate.services.alk_simulate_ingestion import (
         PREALLOCATED_CALL_METADATA_KEYS,
     )
-    from simulate.services.call_rerun import clear_call_for_rerun
+    from simulate.services.call_rerun import clear_calls_for_rerun
     from simulate.services.harness_agent_versions import _side_row, values_gate
     from simulate.services.harness_versioning.backfill import effective_runtime
     from simulate.services.hosted_harness_ingress import public_base_url
@@ -3203,11 +3203,10 @@ def rerun_calls_in_run(
                 "some selected calls do not belong to this run",
                 status_code=400,
             )
-        for allocation in allocations:
-            clear_call_for_rerun(
-                allocation.call_execution,
-                keep_metadata_keys=PREALLOCATED_CALL_METADATA_KEYS,
-            )
+        clear_calls_for_rerun(
+            [allocation.call_execution for allocation in allocations],
+            keep_metadata_keys=PREALLOCATED_CALL_METADATA_KEYS,
+        )
         payload = dict(job.payload)
         next_metadata = {
             **(payload.get("metadata") or {}),
@@ -3376,7 +3375,7 @@ def resume_run(
     from simulate.services.alk_simulate_ingestion import (
         PREALLOCATED_CALL_METADATA_KEYS,
     )
-    from simulate.services.call_rerun import clear_call_for_rerun
+    from simulate.services.call_rerun import clear_calls_for_rerun
     from simulate.services.credit_cap_migration import job_dollar_cap
     from simulate.services.harness_agent_versions import _side_row, values_gate
     from simulate.services.harness_usage import (
@@ -3521,11 +3520,10 @@ def resume_run(
                 job=job, call_execution_id__in=call_ids
             ).select_related("call_execution")
         )
-        for allocation in allocations:
-            clear_call_for_rerun(
-                allocation.call_execution,
-                keep_metadata_keys=PREALLOCATED_CALL_METADATA_KEYS,
-            )
+        clear_calls_for_rerun(
+            [allocation.call_execution for allocation in allocations],
+            keep_metadata_keys=PREALLOCATED_CALL_METADATA_KEYS,
+        )
 
         payload = dict(job.payload)
         next_metadata = {
