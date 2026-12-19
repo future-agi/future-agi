@@ -191,7 +191,11 @@ UPDATE_CI_PR_PATHS = tuple(
     # Product files the update tests read from the checkout.
     "futureagi/ee/usage/models/usage.py",
     "futureagi/model_hub/models/develop_dataset.py",
+    "futureagi/model_hub/models/evals_metric.py",
     "futureagi/tfc/host_updates/status.py",
+    "futureagi/tfc/utils/base_model.py",
+    "futureagi/tracer/models/custom_eval_config.py",
+    "futureagi/tracer/models/eval_task.py",
     "futureagi/tracer/models/observation_span.py",
     "futureagi/tracer/models/project.py",
     "futureagi/tracer/models/trace.py",

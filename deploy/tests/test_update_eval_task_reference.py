@@ -547,14 +547,15 @@ def source_specs(revision, name):
         'Workspace':'accounts.Workspace','User':'accounts.User',
         'KnowledgeBaseFile':'model_hub.KnowledgeBaseFile','EvalGroup':'model_hub.EvalGroup',
         'EvalTemplateVersion':'model_hub.EvalTemplateVersion'}
-    paths={'EvalTask':'tracer/models/eval_task.py','Project':'tracer/models/project.py',
-        'CustomEvalConfig':'tracer/models/custom_eval_config.py','EvalTemplate':'model_hub/models/evals_metric.py'}
+    paths={'EvalTask':'futureagi/tracer/models/eval_task.py','Project':'futureagi/tracer/models/project.py',
+        'CustomEvalConfig':'futureagi/tracer/models/custom_eval_config.py',
+        'EvalTemplate':'futureagi/model_hub/models/evals_metric.py'}
     # The program compares get_internal_type(); these declared classes report their base's.
     internal={'URLField':'CharField'}
     def cls(source,name):
         return next(n for n in ast.parse(source).body if isinstance(n,ast.ClassDef) and n.name==name)
     base=cls(read_source(revision,'futureagi/tfc/utils/base_model.py'),'BaseModel')
-    declarations=base.body+cls(read_source(revision,'futureagi/'+paths[name]),name).body
+    declarations=base.body+cls(read_source(revision,paths[name]),name).body
     actual={}
     for node in declarations:
         if not isinstance(node,ast.Assign) or not isinstance(node.value,ast.Call): continue
