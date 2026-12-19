@@ -53,8 +53,8 @@ describe("prefetchReports", () => {
     expect(api.configs).toHaveBeenCalledWith("p1", expect.anything(), {
       upgradeRefusalHandled: true,
     });
+    await vi.waitFor(() => expect(ids(api.run)).toEqual(["r1"]));
     expect(ids(api.config)).toEqual(["c1"]);
-    expect(ids(api.run)).toEqual(["r1"]);
     // The keys the page reads, so it finds them in the cache.
     expect(queryClient.getQueryData(insightsKeys.configs("p1"))).toEqual(LIST);
     await vi.waitFor(() =>
@@ -71,12 +71,12 @@ describe("prefetchReports", () => {
     api.run.mockResolvedValue({ id: "r2" });
     const done = prefetchReports(client(), "p1", { reportId: "c2" });
     // Before the list answers.
-    expect(ids(api.config)).toEqual(["c2"]);
+    await vi.waitFor(() => expect(ids(api.config)).toEqual(["c2"]));
     expect(api.run).not.toHaveBeenCalled();
     list.resolve(LIST);
     expect(await done).toEqual(LIST[1]);
+    await vi.waitFor(() => expect(ids(api.run)).toEqual(["r2"]));
     expect(ids(api.config)).toEqual(["c2"]);
-    expect(ids(api.run)).toEqual(["r2"]);
   });
 
   it("reads a named run at once and not the latest", async () => {
@@ -84,6 +84,7 @@ describe("prefetchReports", () => {
     api.config.mockResolvedValue({ id: "c1" });
     api.run.mockResolvedValue({ id: "r0" });
     await prefetchReports(client(), "p1", { reportId: "c1", runId: "r0" });
+    await vi.waitFor(() => expect(ids(api.config)).toEqual(["c1"]));
     expect(ids(api.run)).toEqual(["r0"]);
   });
 
