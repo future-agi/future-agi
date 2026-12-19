@@ -5,6 +5,7 @@ from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
 from agentcc.services.credential_manager import mask_key
+from simulate.constants.agent_reading import GatewayFailureKind
 from simulate.models import AgentVersion
 from simulate.serializers.harness_environment import HarnessEnvironmentWorkerSerializer
 from simulate.services.agent_definition import (
@@ -47,7 +48,12 @@ class AgentVersionCheckFailureSerializer(serializers.Serializer):
     calls = serializers.IntegerField(required=False)
     limit = serializers.IntegerField(required=False)
     provider_failure = serializers.ChoiceField(
-        choices=("provider_busy", "provider_refused"), required=False
+        choices=(
+            GatewayFailureKind.PROVIDER_BUSY.value,
+            GatewayFailureKind.PROVIDER_REFUSED.value,
+            GatewayFailureKind.GATEWAY_DENIED.value,
+        ),
+        required=False,
     )
 
 

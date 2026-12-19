@@ -5788,3 +5788,1695 @@ class TestVapiCallResultReadFollowups:
         assert call_execution.status == terminal_status
         assert call_execution.ended_reason == "cleanup-terminal-status"
         assert not await call_execution.transcripts.aexists()
+
+
+def _install_fake_tool_eval_modules(
+    monkeypatch,
+    *,
+    judge_cls,
+    adapter_cls,
+    check_usage_fn,
+    log_cost_fn,
+):
+    import sys
+    import types
+
+    def _ensure_pkg(name: str) -> None:
+        if name not in sys.modules:
+            pkg = types.ModuleType(name)
+            pkg.__path__ = []
+            monkeypatch.setitem(sys.modules, name, pkg)
+
+    for pkg_name in (
+        "ee",
+        "ee.agenthub",
+        "ee.agenthub.tool_eval_agent",
+        "ee.usage",
+        "ee.usage.services",
+        "ee.usage.utils",
+    ):
+        _ensure_pkg(pkg_name)
+
+    agent_mod = types.ModuleType("ee.agenthub.tool_eval_agent.tool_eval_agent")
+    agent_mod.ToolEvalAgent = judge_cls
+    monkeypatch.setitem(
+        sys.modules, "ee.agenthub.tool_eval_agent.tool_eval_agent", agent_mod
+    )
+
+    adapters_mod = types.ModuleType("ee.agenthub.tool_eval_agent.adapters")
+    adapters_mod.ChatToolCallAdapter = adapter_cls
+    monkeypatch.setitem(
+        sys.modules, "ee.agenthub.tool_eval_agent.adapters", adapters_mod
+    )
+
+    metering_mod = types.ModuleType("ee.usage.services.metering")
+    metering_mod.check_usage = check_usage_fn
+    monkeypatch.setitem(sys.modules, "ee.usage.services.metering", metering_mod)
+
+    usage_entries_mod = types.ModuleType("ee.usage.utils.usage_entries")
+    usage_entries_mod.log_and_deduct_cost_for_api_request = log_cost_fn
+    monkeypatch.setitem(sys.modules, "ee.usage.utils.usage_entries", usage_entries_mod)
+
+
+def _create_eval_setup(organization, run_test, call_execution, *, count: int = 2):
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models import SimulateEvalConfig
+    from simulate.models.test_execution import CallTranscript
+
+    template = EvalTemplate.objects.create(
+        name=f"Template-{uuid.uuid4().hex[:6]}",
+        config={"required_keys": ["conversation"]},
+        organization=organization,
+    )
+    configs = [
+        SimulateEvalConfig.objects.create(
+            name=f"Eval {idx + 1}",
+            eval_template=template,
+            run_test=run_test,
+            mapping={"conversation": "transcript"},
+            config={},
+        )
+        for idx in range(count)
+    ]
+    CallTranscript.objects.create(
+        call_execution=call_execution,
+        speaker_role=CallTranscript.SpeakerRole.USER,
+        content="Hello there",
+        start_time_ms=0,
+        end_time_ms=500,
+    )
+    CallTranscript.objects.create(
+        call_execution=call_execution,
+        speaker_role=CallTranscript.SpeakerRole.ASSISTANT,
+        content="How can I help?",
+        start_time_ms=500,
+        end_time_ms=1000,
+    )
+    return template, configs
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case_name,workflow_id_kind,run_status,expected_status",
+    [
+        (
+            "eval_only_cancelled",
+            "eval_only",
+            TestExecution.ExecutionStatus.CANCELLING,
+            CallExecution.CallStatus.CANCELLED,
+        ),
+        (
+            "eval_only_aborted",
+            "eval_only",
+            TestExecution.ExecutionStatus.EVALUATING,
+            CallExecution.CallStatus.COMPLETED,
+        ),
+        (
+            "fresh_non_cancelled",
+            "fresh",
+            TestExecution.ExecutionStatus.RUNNING,
+            CallExecution.CallStatus.ANALYZING,
+        ),
+    ],
+)
+async def test_run_simulate_evaluations_mid_grading_cancel_real_thread_stop(
+    case_name,
+    workflow_id_kind,
+    run_status,
+    expected_status,
+    organization,
+    run_test,
+    test_execution,
+    call_execution,
+):
+    """Mid-grading cancel stops the sync thread before Eval 2, blocks Eval 1's
+    late verdict under the row lock, and restores eval-only ANALYZING calls
+    while leaving fresh non-cancelled runs untouched."""
+    import threading
+    from types import SimpleNamespace
+
+    from simulate.temporal.activities import xl
+    from simulate.temporal.types.activities import RunSimulateEvaluationsInput
+    from tfc.temporal.common.heartbeat import Heartbeater
+
+    rerun_id = "e1733000000000deadbeef"
+    if workflow_id_kind == "eval_only":
+        wf_id = f"call-exec-rerun-{call_execution.id}-{rerun_id}"
+        coord_id = f"rerun-coord-eval-{test_execution.id}-{rerun_id}"
+    else:
+        wf_id = f"call-exec-{call_execution.id}"
+        coord_id = None
+
+    def _setup():
+        _, configs = _create_eval_setup(organization, run_test, call_execution, count=2)
+        # Enter ANALYZING with live ownership first; for user-cancelled case we
+        # flip run status to CANCELLING once Eval 1 is already inside grading.
+        initial_run_status = (
+            TestExecution.ExecutionStatus.EVALUATING
+            if case_name == "eval_only_cancelled"
+            else run_status
+        )
+        exec_meta = {"active_rerun_workflow_id": coord_id} if coord_id else {}
+        TestExecution.objects.filter(id=test_execution.id).update(
+            status=initial_run_status,
+            execution_metadata=exec_meta,
+        )
+        call_meta = (
+            {
+                "eval_only_rerun_id": rerun_id,
+                "eval_only_prior_status": CallExecution.CallStatus.COMPLETED,
+            }
+            if workflow_id_kind == "eval_only"
+            else {}
+        )
+        CallExecution.objects.filter(id=call_execution.id).update(
+            status=CallExecution.CallStatus.COMPLETED,
+            call_metadata=call_meta,
+            eval_outputs={},
+        )
+        return configs
+
+    await sync_to_async(_setup)()
+
+    eval1_entered = threading.Event()
+    release_eval1 = threading.Event()
+    thread_done = threading.Event()
+    eval_calls = []
+
+    def blocking_eval_func(**kwargs):
+        eval_calls.append(kwargs)
+        if len(eval_calls) == 1:
+            eval1_entered.set()
+            release_eval1.wait(timeout=5)
+        return {"output": "Pass", "reason": "late verdict", "output_type": "pass_fail"}
+
+    real_standalone = xl._run_evaluations_standalone
+
+    def tracked_standalone(*args, **kwargs):
+        from django.db import close_old_connections
+
+        try:
+            return real_standalone(*args, **kwargs)
+        finally:
+            close_old_connections()
+            thread_done.set()
+
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id=wf_id, workflow_run_id="run-1"),
+        ),
+        patch("temporalio.activity.is_cancelled", return_value=False),
+        patch.object(
+            Heartbeater,
+            "__aenter__",
+            new=AsyncMock(return_value=MagicMock(details=None)),
+        ),
+        patch.object(Heartbeater, "__aexit__", new=AsyncMock(return_value=None)),
+        patch(
+            "model_hub.views.utils.evals.run_eval_func",
+            side_effect=blocking_eval_func,
+        ),
+        patch.object(xl, "_run_evaluations_standalone", side_effect=tracked_standalone),
+    ):
+        task = asyncio.create_task(
+            xl.run_simulate_evaluations(
+                RunSimulateEvaluationsInput(call_execution_id=str(call_execution.id))
+            )
+        )
+        entered = await asyncio.to_thread(eval1_entered.wait, 5)
+        assert entered, "Eval 1 never entered run_eval_func"
+
+        if case_name == "eval_only_cancelled":
+            await sync_to_async(
+                lambda: TestExecution.objects.filter(id=test_execution.id).update(
+                    status=TestExecution.ExecutionStatus.CANCELLING
+                )
+            )()
+
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        release_eval1.set()
+        assert await asyncio.to_thread(thread_done.wait, 5)
+
+    await sync_to_async(call_execution.refresh_from_db)()
+    assert call_execution.status == expected_status
+    assert len(eval_calls) == 1
+    assert call_execution.eval_outputs == {}
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_run_simulate_evaluations_pre_eval_cancel_preserves_restored_and_r2(
+    test_execution,
+    call_execution,
+):
+    """Pre-eval cancel restores owned eval-only calls once, leaves R2/restored
+    calls untouched, and preserves CANCELLED for fresh runs."""
+    from types import SimpleNamespace
+
+    from simulate.temporal.activities import xl
+    from simulate.temporal.types.activities import RunSimulateEvaluationsInput
+    from tfc.temporal.common.heartbeat import Heartbeater
+
+    rerun_1 = "e173300000000000000001"
+    rerun_2 = "e173300000000000000002"
+    wf_1 = f"call-exec-rerun-{call_execution.id}-{rerun_1}"
+    coord_1 = f"rerun-coord-eval-{test_execution.id}-{rerun_1}"
+
+    # (a) R2 re-stages the call before the second cancellation check fires.
+    await sync_to_async(
+        lambda: (
+            TestExecution.objects.filter(id=test_execution.id).update(
+                status=TestExecution.ExecutionStatus.EVALUATING,
+                execution_metadata={"active_rerun_workflow_id": coord_1},
+            ),
+            CallExecution.objects.filter(id=call_execution.id).update(
+                status=CallExecution.CallStatus.COMPLETED,
+                call_metadata={
+                    "eval_only_rerun_id": rerun_1,
+                    "eval_only_prior_status": CallExecution.CallStatus.COMPLETED,
+                },
+            ),
+        )
+    )()
+
+    checks = [False, True]
+
+    def cancel_after_r2_restage():
+        cancelled = checks.pop(0)
+        if cancelled:
+            import threading
+
+            from django.db import connections
+
+            err: list[BaseException] = []
+
+            def _update_in_thread() -> None:
+                try:
+                    CallExecution.objects.filter(id=call_execution.id).update(
+                        status=CallExecution.CallStatus.ANALYZING,
+                        call_metadata={
+                            "eval_only_rerun_id": rerun_2,
+                            "eval_only_prior_status": (
+                                CallExecution.CallStatus.COMPLETED
+                            ),
+                        },
+                    )
+                except BaseException as exc:  # pragma: no cover
+                    err.append(exc)
+                finally:
+                    connections.close_all()
+
+            t = threading.Thread(target=_update_in_thread)
+            t.start()
+            t.join()
+            if err:
+                raise err[0]
+        return cancelled
+
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id=wf_1, workflow_run_id="run-1"),
+        ),
+        patch("temporalio.activity.is_cancelled", side_effect=cancel_after_r2_restage),
+        patch.object(
+            Heartbeater,
+            "__aenter__",
+            new=AsyncMock(return_value=MagicMock(details=None)),
+        ),
+        patch.object(Heartbeater, "__aexit__", new=AsyncMock(return_value=None)),
+        patch.object(
+            xl,
+            "_leave_analyzing_on_abort_locked",
+            wraps=xl._leave_analyzing_on_abort_locked,
+        ) as spy_leave,
+    ):
+        with pytest.raises(asyncio.CancelledError) as exc_info:
+            await xl.run_simulate_evaluations(
+                RunSimulateEvaluationsInput(call_execution_id=str(call_execution.id))
+            )
+        assert "before evaluations" in str(exc_info.value)
+
+    assert spy_leave.call_count == 1
+    await sync_to_async(call_execution.refresh_from_db)()
+    assert call_execution.status == CallExecution.CallStatus.ANALYZING
+    assert call_execution.call_metadata["eval_only_rerun_id"] == rerun_2
+
+    # (b) Owned eval-only call cancelled pre-eval restores prior_status once.
+    await sync_to_async(
+        lambda: CallExecution.objects.filter(id=call_execution.id).update(
+            status=CallExecution.CallStatus.FAILED,
+            call_metadata={
+                "eval_only_rerun_id": rerun_1,
+                "eval_only_prior_status": CallExecution.CallStatus.FAILED,
+            },
+        )
+    )()
+    checks_b = [False, True]
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id=wf_1, workflow_run_id="run-1"),
+        ),
+        patch("temporalio.activity.is_cancelled", side_effect=lambda: checks_b.pop(0)),
+        patch.object(
+            Heartbeater,
+            "__aenter__",
+            new=AsyncMock(return_value=MagicMock(details=None)),
+        ),
+        patch.object(Heartbeater, "__aexit__", new=AsyncMock(return_value=None)),
+        patch.object(
+            xl,
+            "_leave_analyzing_on_abort_locked",
+            wraps=xl._leave_analyzing_on_abort_locked,
+        ) as spy_leave_b,
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            await xl.run_simulate_evaluations(
+                RunSimulateEvaluationsInput(call_execution_id=str(call_execution.id))
+            )
+
+    assert spy_leave_b.call_count == 1
+    await sync_to_async(call_execution.refresh_from_db)()
+    assert call_execution.status == CallExecution.CallStatus.FAILED
+
+    # (c) Fresh run cancelled pre-eval still writes CANCELLED.
+    await sync_to_async(
+        lambda: (
+            TestExecution.objects.filter(id=test_execution.id).update(
+                status=TestExecution.ExecutionStatus.RUNNING,
+                execution_metadata={},
+            ),
+            CallExecution.objects.filter(id=call_execution.id).update(
+                status=CallExecution.CallStatus.COMPLETED,
+                call_metadata={},
+            ),
+        )
+    )()
+    checks_c = [False, True]
+    with (
+        patch("temporalio.activity.info"),
+        patch("temporalio.activity.is_cancelled", side_effect=lambda: checks_c.pop(0)),
+        patch.object(
+            Heartbeater,
+            "__aenter__",
+            new=AsyncMock(return_value=MagicMock(details=None)),
+        ),
+        patch.object(Heartbeater, "__aexit__", new=AsyncMock(return_value=None)),
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            await xl.run_simulate_evaluations(
+                RunSimulateEvaluationsInput(call_execution_id=str(call_execution.id))
+            )
+
+    await sync_to_async(call_execution.refresh_from_db)()
+    assert call_execution.status == CallExecution.CallStatus.CANCELLED
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_run_simulate_evaluations_escaping_exception_restores_eval_only_analyzing(
+    test_execution,
+    call_execution,
+):
+    """An exception escaping run_evaluations_sync restores eval-only calls from
+    ANALYZING to prior_status while leaving fresh non-cancelled runs in ANALYZING."""
+    from types import SimpleNamespace
+
+    from simulate.temporal.activities import xl
+    from simulate.temporal.types.activities import RunSimulateEvaluationsInput
+    from tfc.temporal.common.heartbeat import Heartbeater
+
+    rerun_id = "e1733000000000deadbeef"
+    wf_id = f"call-exec-rerun-{call_execution.id}-{rerun_id}"
+    coord_id = f"rerun-coord-eval-{test_execution.id}-{rerun_id}"
+
+    await sync_to_async(
+        lambda: (
+            TestExecution.objects.filter(id=test_execution.id).update(
+                status=TestExecution.ExecutionStatus.EVALUATING,
+                execution_metadata={"active_rerun_workflow_id": coord_id},
+            ),
+            CallExecution.objects.filter(id=call_execution.id).update(
+                status=CallExecution.CallStatus.FAILED,
+                call_metadata={
+                    "eval_only_rerun_id": rerun_id,
+                    "eval_only_prior_status": CallExecution.CallStatus.FAILED,
+                },
+            ),
+        )
+    )()
+
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id=wf_id, workflow_run_id="run-1"),
+        ),
+        patch("temporalio.activity.is_cancelled", return_value=False),
+        patch.object(
+            Heartbeater,
+            "__aenter__",
+            new=AsyncMock(return_value=MagicMock(details=None)),
+        ),
+        patch.object(Heartbeater, "__aexit__", new=AsyncMock(return_value=None)),
+        patch.object(
+            xl,
+            "_run_evaluations_standalone",
+            side_effect=RuntimeError("unexpected boom"),
+        ),
+    ):
+        result = await xl.run_simulate_evaluations(
+            RunSimulateEvaluationsInput(call_execution_id=str(call_execution.id))
+        )
+
+    assert result.success is False
+    await sync_to_async(call_execution.refresh_from_db)()
+    assert call_execution.status == CallExecution.CallStatus.FAILED
+
+    # Fresh non-cancelled run keeps ANALYZING unchanged on escaping exception.
+    await sync_to_async(
+        lambda: (
+            TestExecution.objects.filter(id=test_execution.id).update(
+                status=TestExecution.ExecutionStatus.RUNNING,
+                execution_metadata={},
+            ),
+            CallExecution.objects.filter(id=call_execution.id).update(
+                status=CallExecution.CallStatus.COMPLETED,
+                call_metadata={},
+            ),
+        )
+    )()
+
+    with (
+        patch("temporalio.activity.info"),
+        patch("temporalio.activity.is_cancelled", return_value=False),
+        patch.object(
+            Heartbeater,
+            "__aenter__",
+            new=AsyncMock(return_value=MagicMock(details=None)),
+        ),
+        patch.object(Heartbeater, "__aexit__", new=AsyncMock(return_value=None)),
+        patch.object(
+            xl,
+            "_run_evaluations_standalone",
+            side_effect=RuntimeError("unexpected boom"),
+        ),
+    ):
+        fresh_result = await xl.run_simulate_evaluations(
+            RunSimulateEvaluationsInput(call_execution_id=str(call_execution.id))
+        )
+
+    assert fresh_result.success is False
+    await sync_to_async(call_execution.refresh_from_db)()
+    assert call_execution.status == CallExecution.CallStatus.ANALYZING
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_stale_eval_only_activities_noop_after_restore_cancel_or_r2(
+    monkeypatch,
+    organization,
+    run_test,
+    agent_definition,
+    test_execution,
+    call_execution,
+):
+    """A stale eval-only child (including a relaunched -r2 attempt) makes zero DB
+    writes across all public grading/status/denial/missing-input/tool paths, while
+    an owning child during the claim window succeeds and protected harness rows
+    still mark eval_config FAILED on denial."""
+    import threading
+    from types import SimpleNamespace
+
+    from model_hub.utils.eval_input_validation import MissingEvalInputError
+    from simulate.services.call_rerun import EVAL_ONLY_CLAIM_KEY
+    from simulate.services.evaluation_denials import record_evaluation_denial
+    from simulate.temporal.activities import small, xl
+    from simulate.temporal.types.activities import (
+        RunSimulateEvaluationsInput,
+        RunToolCallEvaluationInput,
+        UpdateCallStatusInput,
+    )
+    from simulate.utils.processing_outcomes import record_missing_eval_input
+    from tfc.constants.api_calls import APICallStatusChoices
+    from tfc.temporal.common.heartbeat import Heartbeater
+    from tfc.utils.evaluation_denials import EvaluationDenied
+
+    rerun_1 = "e173300000000000000001"
+    rerun_2 = "e173300000000000000002"
+    wf_1_r2 = f"call-exec-rerun-{call_execution.id}-{rerun_1}-r2"
+    restored_outputs = {"kept": {"output": "Pass", "reason": "restored"}}
+
+    def _setup():
+        _, configs = _create_eval_setup(organization, run_test, call_execution, count=2)
+        run_test.enable_tool_evaluation = True
+        run_test.save(update_fields=["enable_tool_evaluation"])
+        agent_definition.agent_type = AgentDefinition.AgentTypeChoices.TEXT
+        agent_definition.save(update_fields=["agent_type"])
+        CallExecution.objects.filter(id=call_execution.id).update(
+            simulation_call_type=CallExecution.SimulationCallType.TEXT
+        )
+        return configs
+
+    configs = await sync_to_async(_setup)()
+    eval_cfg_1 = configs[0]
+
+    tool_calls_payload = {"tool_calls_data": [], "conversation_context": []}
+
+    class _FakeJudge:
+        llm = SimpleNamespace(model_name="fake-llm", cost={})
+
+        def evaluate_tool_calls(self, _messages):
+            return dict(tool_calls_payload)
+
+        def _evaluate_single_tool_call(self, **_kwargs):
+            return {"result": True, "summary": "ok"}
+
+    class _FakeAdapter:
+        def get_tool_call_transcript(self, _call):
+            return []
+
+    _install_fake_tool_eval_modules(
+        monkeypatch,
+        judge_cls=_FakeJudge,
+        adapter_cls=_FakeAdapter,
+        check_usage_fn=lambda *_a, **_k: SimpleNamespace(allowed=True),
+        log_cost_fn=lambda **_k: SimpleNamespace(
+            status=APICallStatusChoices.PROCESSING.value
+        ),
+    )
+
+    coord_1 = f"rerun-coord-eval-{test_execution.id}-{rerun_1}"
+    coord_2 = f"rerun-coord-eval-{test_execution.id}-{rerun_2}"
+    stale_states = [
+        (
+            "restored",
+            TestExecution.ExecutionStatus.COMPLETED,
+            {},
+            CallExecution.CallStatus.COMPLETED,
+            {"eval_completed": True},
+        ),
+        (
+            "cancelling",
+            TestExecution.ExecutionStatus.CANCELLING,
+            {"active_rerun_workflow_id": coord_1},
+            CallExecution.CallStatus.COMPLETED,
+            {"eval_only_rerun_id": rerun_1},
+        ),
+        (
+            "restaged_r2",
+            TestExecution.ExecutionStatus.EVALUATING,
+            {"active_rerun_workflow_id": coord_2},
+            CallExecution.CallStatus.COMPLETED,
+            {"eval_only_rerun_id": rerun_2},
+        ),
+        (
+            "finalized",
+            TestExecution.ExecutionStatus.COMPLETED,
+            {},
+            CallExecution.CallStatus.COMPLETED,
+            {"eval_only_rerun_id": rerun_1},
+        ),
+    ]
+
+    for _label, te_status, te_meta, call_status, call_meta in stale_states:
+        await sync_to_async(
+            lambda ts=te_status, tm=te_meta, cs=call_status, cm=call_meta: (
+                TestExecution.objects.filter(id=test_execution.id).update(
+                    status=ts, execution_metadata=dict(tm)
+                ),
+                CallExecution.objects.filter(id=call_execution.id).update(
+                    status=cs,
+                    call_metadata=dict(cm),
+                    eval_outputs=dict(restored_outputs),
+                    tool_outputs={},
+                    evaluation_data={},
+                ),
+                type(eval_cfg_1)
+                .objects.filter(id=eval_cfg_1.id)
+                .update(status=StatusType.COMPLETED.value),
+            )
+        )()
+
+        with (
+            patch(
+                "temporalio.activity.info",
+                return_value=SimpleNamespace(
+                    workflow_id=wf_1_r2, workflow_run_id="run-stale"
+                ),
+            ),
+            patch("temporalio.activity.is_cancelled", return_value=False),
+            patch.object(
+                Heartbeater,
+                "__aenter__",
+                new=AsyncMock(return_value=MagicMock(details=None)),
+            ),
+            patch.object(Heartbeater, "__aexit__", new=AsyncMock(return_value=None)),
+        ):
+            res = await xl.run_simulate_evaluations(
+                RunSimulateEvaluationsInput(call_execution_id=str(call_execution.id))
+            )
+            assert res.success is True
+            await small.update_call_status(
+                UpdateCallStatusInput(
+                    call_id=str(call_execution.id),
+                    status=CallExecution.CallStatus.FAILED,
+                    test_execution_id=str(test_execution.id),
+                )
+            )
+            # Tool eval with empty tool calls AND non-empty tool calls both no-op.
+            tool_calls_payload["tool_calls_data"] = []
+            await xl.run_tool_call_evaluation(
+                RunToolCallEvaluationInput(call_execution_id=str(call_execution.id))
+            )
+            tool_calls_payload["tool_calls_data"] = [
+                {"tool_name": "lookup_order", "tool_call_id": "tc-1"}
+            ]
+            await xl.run_tool_call_evaluation(
+                RunToolCallEvaluationInput(call_execution_id=str(call_execution.id))
+            )
+
+        def _direct_stale_writers():
+            fresh = CallExecution.objects.get(id=call_execution.id)
+            fresh_cfg = type(eval_cfg_1).objects.get(id=eval_cfg_1.id)
+            eval_calls = []
+            with patch(
+                "model_hub.views.utils.evals.run_eval_func",
+                side_effect=lambda **k: eval_calls.append(k) or {"output": "Bad"},
+            ):
+                owner_lost = threading.Event()
+                xl._run_evaluations_standalone(
+                    fresh,
+                    child_rerun_id=rerun_1,
+                    owner_lost=owner_lost,
+                )
+                assert owner_lost.is_set()
+                assert eval_calls == []
+
+            denial = EvaluationDenied("limit reached", code="RATE_LIMITED")
+            record_evaluation_denial(fresh, fresh_cfg, denial, child_rerun_id=rerun_1)
+            missing_err = MissingEvalInputError("empty input", fields=["context"])
+            assert (
+                record_missing_eval_input(
+                    fresh, fresh_cfg, missing_err, child_rerun_id=rerun_1
+                )
+                is None
+            )
+
+        await sync_to_async(_direct_stale_writers)()
+
+        await sync_to_async(call_execution.refresh_from_db)()
+        await sync_to_async(eval_cfg_1.refresh_from_db)()
+        assert call_execution.status == call_status
+        assert call_execution.call_metadata == call_meta
+        assert call_execution.eval_outputs == restored_outputs
+        assert call_execution.tool_outputs == {}
+        assert call_execution.evaluation_data == {}
+        assert eval_cfg_1.status == StatusType.COMPLETED.value
+
+    # Owning child during Tx1->Tx2 claim window succeeds (including -r2 suffix),
+    # and owning denial on a protected harness row still marks eval_config FAILED.
+    harness_row = {
+        "name": eval_cfg_1.name,
+        "output": "Passed",
+        "status": "completed",
+        "source": "harness",
+    }
+    await sync_to_async(
+        lambda: (
+            TestExecution.objects.filter(id=test_execution.id).update(
+                status=TestExecution.ExecutionStatus.EVALUATING,
+                execution_metadata={
+                    EVAL_ONLY_CLAIM_KEY: {
+                        "token": "tok-1",
+                        "claimed_at": timezone.now().isoformat(),
+                        "rerun_id": rerun_1,
+                    }
+                },
+            ),
+            CallExecution.objects.filter(id=call_execution.id).update(
+                status=CallExecution.CallStatus.COMPLETED,
+                call_metadata={
+                    "eval_only_rerun_id": rerun_1,
+                    "eval_only_prior_status": CallExecution.CallStatus.COMPLETED,
+                },
+                eval_outputs={str(eval_cfg_1.id): harness_row},
+            ),
+            type(eval_cfg_1)
+            .objects.filter(id=eval_cfg_1.id)
+            .update(status=StatusType.COMPLETED.value),
+        )
+    )()
+
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id=wf_1_r2, workflow_run_id="run-own"),
+    ):
+        await small.update_call_status(
+            UpdateCallStatusInput(
+                call_id=str(call_execution.id),
+                status=CallExecution.CallStatus.ANALYZING,
+                test_execution_id=str(test_execution.id),
+            )
+        )
+
+    await sync_to_async(call_execution.refresh_from_db)()
+    assert call_execution.status == CallExecution.CallStatus.ANALYZING
+
+    def _owning_denial_keeps_harness_and_marks_config_failed():
+        fresh = CallExecution.objects.get(id=call_execution.id)
+        fresh_cfg = type(eval_cfg_1).objects.get(id=eval_cfg_1.id)
+        owner_lost = threading.Event()
+        record_evaluation_denial(
+            fresh,
+            fresh_cfg,
+            EvaluationDenied("denied", code="RATE_LIMITED"),
+            child_rerun_id=rerun_1,
+            owner_lost=owner_lost,
+        )
+        assert not owner_lost.is_set()
+
+    await sync_to_async(_owning_denial_keeps_harness_and_marks_config_failed)()
+    await sync_to_async(call_execution.refresh_from_db)()
+    await sync_to_async(eval_cfg_1.refresh_from_db)()
+    assert call_execution.eval_outputs[str(eval_cfg_1.id)] == harness_row
+    assert eval_cfg_1.status == StatusType.FAILED.value
+
+
+@pytest.mark.django_db
+def test_persist_processing_skip_state_stale_eval_only_child_noops(
+    organization,
+    run_test,
+    test_execution,
+    call_execution,
+):
+    """Non-transactional django_db test proving stale eval-only child no-ops
+    under thread_sensitive=True without overwriting verdicts or metadata."""
+    from types import SimpleNamespace
+
+    from simulate.temporal.activities.small import persist_processing_skip_state
+    from simulate.temporal.types.activities import PersistProcessingSkipStateInput
+
+    _, configs = _create_eval_setup(organization, run_test, call_execution, count=1)
+    cfg = configs[0]
+    rerun_1 = "e173300000000000000001"
+    rerun_2 = "e173300000000000000002"
+    wf_1 = f"call-exec-rerun-{call_execution.id}-{rerun_1}"
+    verdict = {"output": "Pass", "reason": "restored verdict"}
+
+    coord_1 = f"rerun-coord-eval-{test_execution.id}-{rerun_1}"
+    coord_2 = f"rerun-coord-eval-{test_execution.id}-{rerun_2}"
+    for te_status, te_meta, call_meta in (
+        (
+            TestExecution.ExecutionStatus.COMPLETED,
+            {},
+            {"eval_completed": True},
+        ),
+        (
+            TestExecution.ExecutionStatus.CANCELLING,
+            {"active_rerun_workflow_id": coord_1},
+            {"eval_only_rerun_id": rerun_1},
+        ),
+        (
+            TestExecution.ExecutionStatus.EVALUATING,
+            {"active_rerun_workflow_id": coord_2},
+            {"eval_only_rerun_id": rerun_2},
+        ),
+    ):
+        test_execution.status = te_status
+        test_execution.execution_metadata = dict(te_meta)
+        test_execution.save(update_fields=["status", "execution_metadata"])
+        call_execution.status = CallExecution.CallStatus.COMPLETED
+        call_execution.eval_outputs = {str(cfg.id): dict(verdict)}
+        call_execution.call_metadata = dict(call_meta)
+        call_execution.save(update_fields=["status", "eval_outputs", "call_metadata"])
+
+        with (
+            patch("simulate.temporal.activities.small.close_old_connections"),
+            patch(
+                "temporalio.activity.info",
+                return_value=SimpleNamespace(workflow_id=wf_1),
+            ),
+        ):
+            async_to_sync(persist_processing_skip_state)(
+                PersistProcessingSkipStateInput(
+                    call_id=str(call_execution.id),
+                    processing_skipped=True,
+                    processing_skip_reason="Cancelled stale attempt",
+                    mark_eval_outputs_skipped=True,
+                )
+            )
+
+        call_execution.refresh_from_db()
+        assert call_execution.eval_outputs == {str(cfg.id): verdict}
+        assert call_execution.call_metadata == call_meta
+        assert "processing_skipped" not in call_execution.call_metadata
+
+
+@pytest.mark.django_db
+def test_persist_processing_skip_state_preserves_sealed_platform_verdicts(
+    organization,
+    run_test,
+    test_execution,
+    call_execution,
+):
+    """Layer 2 keeps sealed platform and harness verdicts, restores held harness
+    verdicts from pending placeholders, and marks only unsealed slots skipped."""
+    from simulate.temporal.activities.small import persist_processing_skip_state
+    from simulate.temporal.types.activities import PersistProcessingSkipStateInput
+    from simulate.utils.verdicts import pending_placeholder
+
+    _, configs = _create_eval_setup(organization, run_test, call_execution, count=4)
+    cfg_sealed, cfg_harness, cfg_held, cfg_failed = configs
+
+    sealed_platform = {"output": "Pass", "reason": "already graded"}
+    harness_verdict = {
+        "name": cfg_harness.name,
+        "output": "Passed",
+        "status": "completed",
+        "source": "harness",
+    }
+    held_harness = {
+        "name": cfg_held.name,
+        "output": "Passed",
+        "status": "completed",
+        "source": "harness",
+    }
+    failed_slot = {"status": "Failed", "error": "error", "reason": "timeout"}
+
+    call_execution.eval_outputs = {
+        str(cfg_sealed.id): dict(sealed_platform),
+        str(cfg_harness.id): dict(harness_verdict),
+        str(cfg_held.id): pending_placeholder(held_harness),
+        str(cfg_failed.id): dict(failed_slot),
+    }
+    call_execution.save(update_fields=["eval_outputs"])
+
+    with patch("simulate.temporal.activities.small.close_old_connections"):
+        async_to_sync(persist_processing_skip_state)(
+            PersistProcessingSkipStateInput(
+                call_id=str(call_execution.id),
+                processing_skipped=True,
+                processing_skip_reason="Attempt failed late",
+                mark_eval_outputs_skipped=True,
+            )
+        )
+
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs[str(cfg_sealed.id)] == sealed_platform
+    assert call_execution.eval_outputs[str(cfg_harness.id)] == harness_verdict
+    assert call_execution.eval_outputs[str(cfg_held.id)] == held_harness
+    assert call_execution.eval_outputs[str(cfg_failed.id)]["status"] == "skipped"
+    assert call_execution.eval_outputs[str(cfg_failed.id)]["skipped"] is True
+
+
+@pytest.mark.django_db(transaction=True)
+def test_tool_evaluation_column_order_merge_preserves_claim_and_reconciles_uuids(
+    monkeypatch,
+    agent_definition,
+    run_test,
+    test_execution,
+    call_execution,
+):
+    """Tool eval merges column_order without dropping a concurrent eval-only
+    claim and reconciles local UUIDs to canonical column IDs committed by
+    another worker."""
+    from types import SimpleNamespace
+
+    from simulate.services.call_rerun import EVAL_ONLY_CLAIM_KEY
+    from simulate.temporal.activities import xl
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    agent_definition.agent_type = AgentDefinition.AgentTypeChoices.TEXT
+    agent_definition.save(update_fields=["agent_type"])
+    run_test.enable_tool_evaluation = True
+    run_test.save(update_fields=["enable_tool_evaluation"])
+    call_execution.simulation_call_type = CallExecution.SimulationCallType.TEXT
+    call_execution.tool_outputs = {}
+    call_execution.evaluation_data = {}
+    call_execution.save(
+        update_fields=["simulation_call_type", "tool_outputs", "evaluation_data"]
+    )
+    test_execution.execution_metadata = {"column_order": []}
+    test_execution.save(update_fields=["execution_metadata"])
+
+    # Load stale in-memory TestExecution before concurrent claim + canonical column.
+    stale_execution = TestExecution.objects.select_related(
+        "agent_definition",
+        "agent_version",
+        "run_test",
+        "run_test__organization",
+        "run_test__workspace",
+        "run_test__agent_definition",
+    ).get(id=test_execution.id)
+
+    canonical_id = str(uuid.uuid4())
+    claim_payload = {
+        "token": "concurrent-claim",
+        "claimed_at": timezone.now().isoformat(),
+        "rerun_id": "e1733000000000deadbeef",
+    }
+    canonical_col = {
+        "column_name": "lookup_order #1",
+        "id": canonical_id,
+        "type": "tool_evaluation",
+        "visible": True,
+    }
+    TestExecution.objects.filter(id=test_execution.id).update(
+        execution_metadata={
+            EVAL_ONLY_CLAIM_KEY: claim_payload,
+            "column_order": [canonical_col],
+        }
+    )
+
+    class _FakeJudge:
+        llm = SimpleNamespace(model_name="fake-llm", cost={})
+
+        def evaluate_tool_calls(self, _messages):
+            return {
+                "tool_calls_data": [
+                    {"tool_name": "lookup_order", "tool_call_id": "tc-1"}
+                ],
+                "conversation_context": [],
+            }
+
+        def _evaluate_single_tool_call(self, **_kwargs):
+            return {"result": True, "summary": "verified"}
+
+    class _FakeAdapter:
+        def get_tool_call_transcript(self, _call):
+            return []
+
+    _install_fake_tool_eval_modules(
+        monkeypatch,
+        judge_cls=_FakeJudge,
+        adapter_cls=_FakeAdapter,
+        check_usage_fn=lambda *_a, **_k: SimpleNamespace(allowed=True),
+        log_cost_fn=lambda **_k: SimpleNamespace(
+            status=APICallStatusChoices.PROCESSING.value
+        ),
+    )
+
+    xl._run_tool_evaluation_standalone(call_execution, stale_execution)
+
+    test_execution.refresh_from_db()
+    call_execution.refresh_from_db()
+    assert test_execution.execution_metadata[EVAL_ONLY_CLAIM_KEY] == claim_payload
+    lookup_cols = [
+        col
+        for col in test_execution.execution_metadata["column_order"]
+        if isinstance(col, dict) and col.get("column_name") == "lookup_order #1"
+    ]
+    assert len(lookup_cols) == 1
+    assert lookup_cols[0]["id"] == canonical_id
+    assert list(call_execution.tool_outputs.keys()) == [canonical_id]
+    assert call_execution.tool_outputs[canonical_id]["status"] == "completed"
+    assert [
+        col["id"] for col in call_execution.evaluation_data["tool_column_order"]
+    ] == [canonical_id]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_rerun_call_executions_mode_guard_and_numeric_child_unchanged(
+    test_execution,
+    call_execution,
+):
+    """Cross-mode merge is refused, combining rerun_id with active_workflow_id
+    raises ValueError, and numeric call_and_eval children run unchanged."""
+    from types import SimpleNamespace
+
+    from simulate.temporal.activities import small, xl
+    from simulate.temporal.client import _rerun_call_executions_async
+    from simulate.temporal.types.activities import (
+        RunSimulateEvaluationsInput,
+        UpdateCallStatusInput,
+    )
+    from tfc.temporal.common.heartbeat import Heartbeater
+
+    handle = MagicMock()
+    handle.query = AsyncMock(return_value=MagicMock(status="RUNNING"))
+    handle.signal = AsyncMock()
+    client = MagicMock()
+    client.get_workflow_handle = MagicMock(return_value=handle)
+    client.start_workflow = AsyncMock()
+
+    eval_only_wf = f"rerun-coord-eval-{test_execution.id}-e1733000000000deadbeef"
+    same_mode_wf = f"rerun-coord-{test_execution.id}-1733000000000"
+
+    with patch(
+        "tfc.temporal.common.client.get_client",
+        new=AsyncMock(return_value=client),
+    ):
+        cross_mode = await _rerun_call_executions_async(
+            test_execution_id=str(test_execution.id),
+            call_execution_ids=[str(call_execution.id)],
+            org_id="org-1",
+            workspace_id="ws-1",
+            eval_only=False,
+            active_workflow_id=eval_only_wf,
+        )
+        assert cross_mode["merged"] is False
+        assert cross_mode["workflow_id"].startswith(f"rerun-coord-{test_execution.id}-")
+        assert not cross_mode["workflow_id"].startswith("rerun-coord-eval-")
+
+        same_mode = await _rerun_call_executions_async(
+            test_execution_id=str(test_execution.id),
+            call_execution_ids=[str(call_execution.id)],
+            org_id="org-1",
+            workspace_id="ws-1",
+            eval_only=False,
+            active_workflow_id=same_mode_wf,
+        )
+        assert same_mode["merged"] is True
+        assert same_mode["workflow_id"] == same_mode_wf
+
+        with pytest.raises(ValueError, match="cannot be combined"):
+            await _rerun_call_executions_async(
+                test_execution_id=str(test_execution.id),
+                call_execution_ids=[str(call_execution.id)],
+                org_id="org-1",
+                workspace_id="ws-1",
+                eval_only=True,
+                active_workflow_id=eval_only_wf,
+                rerun_id="e1733000000000deadbeef",
+            )
+
+        with pytest.raises(ValueError):
+            await _rerun_call_executions_async(
+                test_execution_id=str(test_execution.id),
+                call_execution_ids=[str(call_execution.id)],
+                org_id="org-1",
+                workspace_id="ws-1",
+                eval_only=True,
+                rerun_id="e1733-bad",
+            )
+
+    # Numeric call_and_eval child executes update_call_status and
+    # run_simulate_evaluations normally with no eval-only stamp or claim.
+    numeric_child_wf = f"call-exec-rerun-{call_execution.id}-1733000000000"
+    await sync_to_async(
+        lambda: (
+            TestExecution.objects.filter(id=test_execution.id).update(
+                status=TestExecution.ExecutionStatus.RUNNING,
+                execution_metadata={},
+            ),
+            CallExecution.objects.filter(id=call_execution.id).update(
+                status=CallExecution.CallStatus.PENDING,
+                call_metadata={},
+            ),
+        )
+    )()
+
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(
+                workflow_id=numeric_child_wf, workflow_run_id="run-num"
+            ),
+        ),
+        patch("temporalio.activity.is_cancelled", return_value=False),
+        patch.object(
+            Heartbeater,
+            "__aenter__",
+            new=AsyncMock(return_value=MagicMock(details=None)),
+        ),
+        patch.object(Heartbeater, "__aexit__", new=AsyncMock(return_value=None)),
+        patch.object(xl, "_run_evaluations_standalone") as mock_standalone,
+    ):
+        await small.update_call_status(
+            UpdateCallStatusInput(
+                call_id=str(call_execution.id),
+                status=CallExecution.CallStatus.ONGOING,
+                test_execution_id=str(test_execution.id),
+            )
+        )
+        await sync_to_async(call_execution.refresh_from_db)()
+        assert call_execution.status == CallExecution.CallStatus.ONGOING
+
+        res = await xl.run_simulate_evaluations(
+            RunSimulateEvaluationsInput(call_execution_id=str(call_execution.id))
+        )
+        assert res.success is True
+        mock_standalone.assert_called_once()
+
+    await sync_to_async(call_execution.refresh_from_db)()
+    assert call_execution.status == CallExecution.CallStatus.ANALYZING
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "loss_mode,expected_status",
+    [
+        ("cancelling", CallExecution.CallStatus.CANCELLED),
+        ("expired_claim", CallExecution.CallStatus.COMPLETED),
+    ],
+)
+async def test_eval_only_child_lost_ownership_mid_grading_leaves_analyzing(
+    loss_mode,
+    expected_status,
+    organization,
+    run_test,
+    test_execution,
+    call_execution,
+):
+    """When an eval-only child loses ownership mid-grading and returns normally,
+    run_simulate_evaluations exits ANALYZING via abort cleanup."""
+    from types import SimpleNamespace
+
+    from simulate.services.call_rerun import EVAL_ONLY_CLAIM_KEY
+    from simulate.temporal.activities import xl
+    from simulate.temporal.types.activities import RunSimulateEvaluationsInput
+    from tfc.temporal.common.heartbeat import Heartbeater
+
+    rerun_id = "e1733000000000deadbeef"
+    wf_id = f"call-exec-rerun-{call_execution.id}-{rerun_id}"
+
+    def _setup():
+        _create_eval_setup(organization, run_test, call_execution, count=1)
+        TestExecution.objects.filter(id=test_execution.id).update(
+            status=TestExecution.ExecutionStatus.EVALUATING,
+            execution_metadata={
+                EVAL_ONLY_CLAIM_KEY: {
+                    "token": "tok-1",
+                    "claimed_at": timezone.now().isoformat(),
+                    "rerun_id": rerun_id,
+                }
+            },
+        )
+        CallExecution.objects.filter(id=call_execution.id).update(
+            status=CallExecution.CallStatus.COMPLETED,
+            call_metadata={
+                "eval_only_rerun_id": rerun_id,
+                "eval_only_prior_status": CallExecution.CallStatus.COMPLETED,
+            },
+            eval_outputs={},
+        )
+
+    await sync_to_async(_setup)()
+
+    def lose_ownership_during_eval(**_kwargs):
+        if loss_mode == "cancelling":
+            TestExecution.objects.filter(id=test_execution.id).update(
+                status=TestExecution.ExecutionStatus.CANCELLING
+            )
+        else:
+            expired = (timezone.now() - timedelta(minutes=10)).isoformat()
+            TestExecution.objects.filter(id=test_execution.id).update(
+                execution_metadata={
+                    EVAL_ONLY_CLAIM_KEY: {
+                        "token": "tok-1",
+                        "claimed_at": expired,
+                        "rerun_id": rerun_id,
+                    }
+                }
+            )
+        return {"output": "Pass", "reason": "late", "output_type": "pass_fail"}
+
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id=wf_id, workflow_run_id="run-1"),
+        ),
+        patch("temporalio.activity.is_cancelled", return_value=False),
+        patch.object(
+            Heartbeater,
+            "__aenter__",
+            new=AsyncMock(return_value=MagicMock(details=None)),
+        ),
+        patch.object(Heartbeater, "__aexit__", new=AsyncMock(return_value=None)),
+        patch(
+            "model_hub.views.utils.evals.run_eval_func",
+            side_effect=lose_ownership_during_eval,
+        ),
+    ):
+        result = await xl.run_simulate_evaluations(
+            RunSimulateEvaluationsInput(call_execution_id=str(call_execution.id))
+        )
+
+    assert result.success is True
+    await sync_to_async(call_execution.refresh_from_db)()
+    assert call_execution.status == expected_status
+    assert call_execution.eval_outputs == {}
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_run_simulate_evaluations_cancel_during_enter_analyzing_cleans_up(
+    test_execution,
+    call_execution,
+):
+    """Cancellation striking right after _enter_analyzing_locked commits still
+    cleans up ANALYZING, while a stale child cancelled during enter never touches
+    an unstamped ANALYZING call."""
+    from types import SimpleNamespace
+
+    from simulate.temporal.activities import xl
+    from simulate.temporal.types.activities import RunSimulateEvaluationsInput
+    from tfc.temporal.common.heartbeat import Heartbeater
+
+    rerun_id = "e1733000000000deadbeef"
+    wf_id = f"call-exec-rerun-{call_execution.id}-{rerun_id}"
+    coord_id = f"rerun-coord-eval-{test_execution.id}-{rerun_id}"
+
+    await sync_to_async(
+        lambda: (
+            TestExecution.objects.filter(id=test_execution.id).update(
+                status=TestExecution.ExecutionStatus.EVALUATING,
+                execution_metadata={"active_rerun_workflow_id": coord_id},
+            ),
+            CallExecution.objects.filter(id=call_execution.id).update(
+                status=CallExecution.CallStatus.FAILED,
+                call_metadata={
+                    "eval_only_rerun_id": rerun_id,
+                    "eval_only_prior_status": CallExecution.CallStatus.FAILED,
+                },
+            ),
+        )
+    )()
+
+    real_enter = xl._enter_analyzing_locked
+
+    def enter_then_cancel(call_id, child_rid):
+        real_enter(call_id, child_rid)
+        raise asyncio.CancelledError("cancelled during enter")
+
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id=wf_id, workflow_run_id="run-1"),
+        ),
+        patch("temporalio.activity.is_cancelled", return_value=False),
+        patch.object(
+            Heartbeater,
+            "__aenter__",
+            new=AsyncMock(return_value=MagicMock(details=None)),
+        ),
+        patch.object(Heartbeater, "__aexit__", new=AsyncMock(return_value=None)),
+        patch.object(xl, "_enter_analyzing_locked", side_effect=enter_then_cancel),
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            await xl.run_simulate_evaluations(
+                RunSimulateEvaluationsInput(call_execution_id=str(call_execution.id))
+            )
+
+    await sync_to_async(call_execution.refresh_from_db)()
+    assert call_execution.status == CallExecution.CallStatus.FAILED
+
+    # Stale child cancelled during enter must not disturb an unstamped ANALYZING call.
+    await sync_to_async(
+        lambda: CallExecution.objects.filter(id=call_execution.id).update(
+            status=CallExecution.CallStatus.ANALYZING,
+            call_metadata={},
+        )
+    )()
+
+    def cancel_before_enter_returns(_call_id, _child_rid):
+        raise asyncio.CancelledError("cancelled while unstamped analyzing")
+
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id=wf_id, workflow_run_id="run-1"),
+        ),
+        patch("temporalio.activity.is_cancelled", return_value=False),
+        patch.object(
+            Heartbeater,
+            "__aenter__",
+            new=AsyncMock(return_value=MagicMock(details=None)),
+        ),
+        patch.object(Heartbeater, "__aexit__", new=AsyncMock(return_value=None)),
+        patch.object(
+            xl, "_enter_analyzing_locked", side_effect=cancel_before_enter_returns
+        ),
+    ):
+        with pytest.raises(asyncio.CancelledError):
+            await xl.run_simulate_evaluations(
+                RunSimulateEvaluationsInput(call_execution_id=str(call_execution.id))
+            )
+
+    await sync_to_async(call_execution.refresh_from_db)()
+    assert call_execution.status == CallExecution.CallStatus.ANALYZING
+
+
+@pytest.mark.requires_ee
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_fetch_and_persist_call_result_noops_for_eval_only_child(
+    call_execution,
+):
+    """A cancelled eval-only child calling fetch_and_persist_call_result must
+    return immediately with zero LiveKit/provider calls and zero DB writes."""
+    from types import SimpleNamespace
+
+    voice_large = _ee_voice_large()
+    ended_at = timezone.now()
+    await sync_to_async(
+        lambda: CallExecution.objects.filter(id=call_execution.id).update(
+            status=CallExecution.CallStatus.COMPLETED,
+            ended_reason="customer-ended-call",
+            ended_at=ended_at,
+        )
+    )()
+    create_call = await sync_to_async(CreateCallExecution.objects.create)(
+        phone_number_id=VAPI_PHONE_NUMBER_ID,
+        to_number="+1234567890",
+        system_prompt="Test prompt",
+        metadata={},
+        voice_settings={},
+        call_execution=call_execution,
+        status=CreateCallExecution.CallStatus.ONGOING,
+    )
+
+    eval_only_wf = f"call-exec-rerun-{call_execution.id}-e1733000000000deadbeef"
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id=eval_only_wf),
+        ),
+        patch("ee.voice.services.voice_service_manager.VoiceServiceManager") as vsm,
+    ):
+        result = await voice_large.fetch_and_persist_call_result(
+            FetchAndPersistCallResultInput(
+                call_id=str(call_execution.id),
+                provider_call_id="livekit-room-live",
+                status=CallExecution.CallStatus.CANCELLED,
+                provider="livekit",
+                call_type=CallType.INBOUND,
+                allow_missing_provider_data=True,
+                end_reason="cancelled",
+            )
+        )
+
+    assert result.success is True
+    vsm.assert_not_called()
+
+    await sync_to_async(call_execution.refresh_from_db)()
+    await sync_to_async(create_call.refresh_from_db)()
+    assert call_execution.status == CallExecution.CallStatus.COMPLETED
+    assert call_execution.ended_reason == "customer-ended-call"
+    assert call_execution.ended_at == ended_at
+    assert create_call.status == CreateCallExecution.CallStatus.ONGOING
+
+
+@pytest.mark.django_db(transaction=True)
+def test_tool_evaluation_eval_only_checks_ownership_per_call_and_skips_running_rows(
+    monkeypatch,
+    agent_definition,
+    run_test,
+    test_execution,
+    call_execution,
+):
+    """Eval-only tool evaluation does not persist Phase 1 'running' placeholders
+    in tool_outputs and re-checks ownership before billing each Phase 2 tool
+    call so mid-loop cancellation stops billing and leaves no stranded rows."""
+    from types import SimpleNamespace
+
+    from simulate.services.call_rerun import (
+        EVAL_ONLY_PRIOR_STATUS_KEY,
+        EVAL_ONLY_RERUN_ID_KEY,
+    )
+    from simulate.temporal.activities import xl
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    rerun_id = "e1733000000000deadbeef"
+    coord_wf = f"rerun-coord-eval-{test_execution.id}-{rerun_id}"
+
+    agent_definition.agent_type = AgentDefinition.AgentTypeChoices.TEXT
+    agent_definition.save(update_fields=["agent_type"])
+    run_test.enable_tool_evaluation = True
+    run_test.save(update_fields=["enable_tool_evaluation"])
+    test_execution.status = TestExecution.ExecutionStatus.EVALUATING
+    test_execution.execution_metadata = {"active_rerun_workflow_id": coord_wf}
+    test_execution.save(update_fields=["status", "execution_metadata"])
+    call_execution.simulation_call_type = CallExecution.SimulationCallType.TEXT
+    call_execution.status = CallExecution.CallStatus.ANALYZING
+    call_execution.tool_outputs = {}
+    call_execution.evaluation_data = {}
+    call_execution.call_metadata = {
+        EVAL_ONLY_RERUN_ID_KEY: rerun_id,
+        EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+    }
+    call_execution.save(
+        update_fields=[
+            "simulation_call_type",
+            "status",
+            "tool_outputs",
+            "evaluation_data",
+            "call_metadata",
+        ]
+    )
+
+    observed_during_call_1: dict[str, Any] = {}
+    usage_checks = 0
+    cost_logs = 0
+    eval_calls = 0
+
+    def _check_usage(*_a, **_k):
+        nonlocal usage_checks
+        usage_checks += 1
+        return SimpleNamespace(allowed=True)
+
+    def _log_cost(**_k):
+        nonlocal cost_logs
+        cost_logs += 1
+        return SimpleNamespace(status=APICallStatusChoices.PROCESSING.value)
+
+    class _FakeJudge:
+        llm = SimpleNamespace(model_name="fake-llm", cost={})
+
+        def evaluate_tool_calls(self, _messages):
+            return {
+                "tool_calls_data": [
+                    {"tool_name": "lookup_order", "tool_call_id": "tc-1"},
+                    {"tool_name": "lookup_order", "tool_call_id": "tc-2"},
+                ],
+                "conversation_context": [],
+            }
+
+        def _evaluate_single_tool_call(self, **_kwargs):
+            nonlocal eval_calls
+            eval_calls += 1
+            observed_during_call_1["tool_outputs"] = dict(
+                CallExecution.objects.get(id=call_execution.id).tool_outputs or {}
+            )
+            # Lose ownership during tool call 1 before tool call 2 bills.
+            TestExecution.objects.filter(id=test_execution.id).update(
+                status=TestExecution.ExecutionStatus.CANCELLED
+            )
+            return {"result": True, "summary": "verified"}
+
+    class _FakeAdapter:
+        def get_tool_call_transcript(self, _call):
+            return []
+
+    _install_fake_tool_eval_modules(
+        monkeypatch,
+        judge_cls=_FakeJudge,
+        adapter_cls=_FakeAdapter,
+        check_usage_fn=_check_usage,
+        log_cost_fn=_log_cost,
+    )
+
+    xl._run_tool_evaluation_standalone(
+        call_execution,
+        test_execution,
+        child_rerun_id=rerun_id,
+    )
+
+    assert observed_during_call_1["tool_outputs"] == {}
+    assert usage_checks == 1
+    assert cost_logs == 1
+    assert eval_calls == 1
+    call_execution.refresh_from_db()
+    assert call_execution.tool_outputs == {}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("fence_mode", ["cancel_event", "owner_lost"])
+def test_standalone_per_eval_failure_fallback_fenced_for_cancelled_or_stale_owner(
+    fence_mode,
+    organization,
+    run_test,
+    test_execution,
+    call_execution,
+):
+    import threading
+
+    from simulate.services.call_rerun import (
+        EVAL_ONLY_CLAIM_KEY,
+        EVAL_ONLY_PRIOR_STATUS_KEY,
+        EVAL_ONLY_RERUN_ID_KEY,
+        EVAL_ONLY_STAGED_AT_KEY,
+    )
+    from simulate.temporal.activities import xl
+
+    _create_eval_setup(organization, run_test, call_execution, count=1)
+    rerun_id = "f1100000000000deadbeef"
+    TestExecution.objects.filter(id=test_execution.id).update(
+        status=TestExecution.ExecutionStatus.EVALUATING,
+        execution_metadata={
+            EVAL_ONLY_CLAIM_KEY: {
+                "token": "tok-1",
+                "claimed_at": timezone.now().isoformat(),
+                "rerun_id": rerun_id,
+            }
+        },
+    )
+    CallExecution.objects.filter(id=call_execution.id).update(
+        status=CallExecution.CallStatus.ANALYZING,
+        call_metadata={
+            EVAL_ONLY_RERUN_ID_KEY: rerun_id,
+            EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+            EVAL_ONLY_STAGED_AT_KEY: "2026-12-17T09:00:00+00:00",
+            "eval_completed": False,
+        },
+        eval_outputs={},
+    )
+    call_execution.refresh_from_db()
+
+    cancel_event = threading.Event()
+    owner_lost = threading.Event()
+    close_calls = 0
+
+    def trigger_fence_before_fallback_lock():
+        nonlocal close_calls
+        close_calls += 1
+        if close_calls == 2:
+            if fence_mode == "cancel_event":
+                cancel_event.set()
+            else:
+                expired = (timezone.now() - timedelta(minutes=10)).isoformat()
+                TestExecution.objects.filter(id=test_execution.id).update(
+                    execution_metadata={
+                        EVAL_ONLY_CLAIM_KEY: {
+                            "token": "tok-1",
+                            "claimed_at": expired,
+                            "rerun_id": rerun_id,
+                        }
+                    }
+                )
+
+    with (
+        patch.object(
+            xl, "close_old_connections", side_effect=trigger_fence_before_fallback_lock
+        ),
+        patch.object(
+            xl,
+            "_run_single_evaluation",
+            side_effect=RuntimeError("eval failed before row"),
+        ),
+    ):
+        xl._run_evaluations_standalone(
+            call_execution,
+            child_rerun_id=rerun_id,
+            cancel_event=cancel_event,
+            owner_lost=owner_lost,
+        )
+
+    assert close_calls == 2
+    reloaded = CallExecution.objects.get(id=call_execution.id)
+    assert reloaded.eval_outputs == {}
+    assert reloaded.call_metadata.get("eval_completed") is False
+    if fence_mode == "owner_lost":
+        assert owner_lost.is_set() is True
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "fence_mode",
+    ["cancel_event_before_recovery", "cancel_event_in_lock", "owner_lost_in_lock"],
+)
+def test_standalone_outer_recovery_fenced_for_cancelled_or_stale_owner(
+    fence_mode,
+    organization,
+    run_test,
+    test_execution,
+    call_execution,
+):
+    import threading
+
+    from simulate.services.call_rerun import (
+        EVAL_ONLY_CLAIM_KEY,
+        EVAL_ONLY_PRIOR_STATUS_KEY,
+        EVAL_ONLY_RERUN_ID_KEY,
+        EVAL_ONLY_STAGED_AT_KEY,
+    )
+    from simulate.temporal.activities import xl
+
+    _create_eval_setup(organization, run_test, call_execution, count=1)
+    rerun_id = "f1200000000000deadbeef"
+    TestExecution.objects.filter(id=test_execution.id).update(
+        status=TestExecution.ExecutionStatus.EVALUATING,
+        execution_metadata={
+            EVAL_ONLY_CLAIM_KEY: {
+                "token": "tok-1",
+                "claimed_at": timezone.now().isoformat(),
+                "rerun_id": rerun_id,
+            }
+        },
+    )
+    CallExecution.objects.filter(id=call_execution.id).update(
+        status=CallExecution.CallStatus.ANALYZING,
+        call_metadata={
+            EVAL_ONLY_RERUN_ID_KEY: rerun_id,
+            EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+            EVAL_ONLY_STAGED_AT_KEY: "2026-12-17T09:00:00+00:00",
+            "eval_completed": False,
+        },
+        eval_outputs={},
+    )
+    call_execution.refresh_from_db()
+
+    cancel_event = threading.Event()
+    owner_lost = threading.Event()
+    close_calls = 0
+
+    def close_hook():
+        nonlocal close_calls
+        close_calls += 1
+        if close_calls == 2 and fence_mode == "cancel_event_in_lock":
+            cancel_event.set()
+
+    def fail_transcript(_call):
+        if fence_mode == "cancel_event_before_recovery":
+            cancel_event.set()
+        elif fence_mode == "owner_lost_in_lock":
+            expired = (timezone.now() - timedelta(minutes=10)).isoformat()
+            TestExecution.objects.filter(id=test_execution.id).update(
+                execution_metadata={
+                    EVAL_ONLY_CLAIM_KEY: {
+                        "token": "tok-1",
+                        "claimed_at": expired,
+                        "rerun_id": rerun_id,
+                    }
+                }
+            )
+        raise RuntimeError("outer grading fault")
+
+    with (
+        patch.object(xl, "close_old_connections", side_effect=close_hook),
+        patch.object(xl, "_build_transcript_data", side_effect=fail_transcript),
+    ):
+        xl._run_evaluations_standalone(
+            call_execution,
+            child_rerun_id=rerun_id,
+            cancel_event=cancel_event,
+            owner_lost=owner_lost,
+        )
+
+    reloaded = CallExecution.objects.get(id=call_execution.id)
+    assert reloaded.eval_outputs == {}
+    assert reloaded.call_metadata.get("eval_completed") is False
+    if fence_mode == "cancel_event_before_recovery":
+        assert close_calls == 1
+    else:
+        assert close_calls == 2
+    if fence_mode == "owner_lost_in_lock":
+        assert owner_lost.is_set() is True

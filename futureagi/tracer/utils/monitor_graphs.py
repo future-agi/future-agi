@@ -132,6 +132,23 @@ def _format_ch_time_series(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+# Visualization-only bucket adaptation. Alert evaluation continues to use the
+# monitor's configured alert_frequency via _get_frequency_seconds.
+MONITOR_GRAPH_MAX_BUCKETS = 96
+MONITOR_GRAPH_BUCKET_STEPS: tuple[int, ...] = (
+    5 * 60,  # 5m
+    15 * 60,  # 15m
+    30 * 60,  # 30m
+    60 * 60,  # 1h
+    2 * 60 * 60,  # 2h
+    4 * 60 * 60,  # 4h
+    6 * 60 * 60,  # 6h
+    12 * 60 * 60,  # 12h
+    24 * 60 * 60,  # 1d
+    7 * 24 * 60 * 60,  # 7d
+)
+
+
 def _get_frequency_seconds(monitor: UserAlertMonitor) -> int:
     """Returns the frequency in seconds for a given monitor."""
     if monitor.metric_type == MonitorMetricTypeChoices.DAILY_TOKENS_SPENT:
@@ -143,11 +160,50 @@ def _get_frequency_seconds(monitor: UserAlertMonitor) -> int:
     return frequency_seconds
 
 
+def _get_graph_bucket_seconds(
+    monitor: UserAlertMonitor,
+    start: dt_datetime,
+    end: dt_datetime,
+    requested_bucket_seconds: int | None = None,
+) -> int:
+    """Choose a range-appropriate visualization bucket size without altering
+    the monitor's evaluation frequency. Never shrinks below the monitor's base
+    frequency, and scales up cleanly for Today (24h), 7D, 30D, and longer views.
+    """
+    base_frequency = _get_frequency_seconds(monitor)
+    if not base_frequency:
+        return 0
+
+    span_seconds = max(0, int((end - start).total_seconds()))
+    adapted = base_frequency
+    if span_seconds > 0:
+        min_bucket = (
+            span_seconds + MONITOR_GRAPH_MAX_BUCKETS - 1
+        ) // MONITOR_GRAPH_MAX_BUCKETS
+        chosen = None
+        for step in MONITOR_GRAPH_BUCKET_STEPS:
+            if step >= min_bucket:
+                chosen = step
+                break
+        if chosen is None:
+            # Beyond 96 weeks: round up to whole days so the interval stays bounded.
+            day = 24 * 60 * 60
+            chosen = ((min_bucket + day - 1) // day) * day
+        adapted = max(base_frequency, chosen)
+
+    if requested_bucket_seconds is not None and requested_bucket_seconds > 0:
+        max_step = max(adapted, MONITOR_GRAPH_BUCKET_STEPS[-1])
+        adapted = max(adapted, min(requested_bucket_seconds, max_step))
+
+    return adapted
+
+
 def get_graph_data(
     monitor: UserAlertMonitor,
     time_window_start: dt_datetime | None = None,
     time_window_end: dt_datetime | None = None,
     *,
+    bucket_seconds: int | None = None,
     deadline: ReadDeadline | None = None,
 ) -> list[dict[str, Any]] | dict[str, Any]:
     """Time-series graph data for a monitor, from ClickHouse."""
@@ -159,11 +215,14 @@ def get_graph_data(
             "Monitor graph request deadline was exhausted"
         ) from exc
 
+    if monitor.threshold_type == ThresholdCalculationMethodChoices.ANOMALY_DETECTION:
+        return {"graph_data": [], "reason": "anomaly_not_supported"}
     if monitor.threshold_type == ThresholdCalculationMethodChoices.STATIC:
         return get_static_metric_graph_data(
             monitor,
             time_window_start,
             time_window_end,
+            bucket_seconds=bucket_seconds,
             deadline=deadline,
         )
     elif monitor.threshold_type == ThresholdCalculationMethodChoices.PERCENTAGE_CHANGE:
@@ -171,6 +230,7 @@ def get_graph_data(
             monitor,
             time_window_start,
             time_window_end,
+            bucket_seconds=bucket_seconds,
             deadline=deadline,
         )
     else:
@@ -182,17 +242,22 @@ def get_static_metric_graph_data(
     time_window_start: dt_datetime | None = None,
     time_window_end: dt_datetime | None = None,
     *,
+    bucket_seconds: int | None = None,
     deadline: ReadDeadline | None = None,
 ) -> list[dict[str, Any]]:
     """Bucketed time-series for a static-threshold monitor. Raises on CH errors."""
     deadline = deadline or start_monitor_graph_deadline()
-    frequency_seconds = _get_frequency_seconds(monitor)
+    effective_end = time_window_end or timezone.now()
+    effective_start = time_window_start or (effective_end - timedelta(days=7))
+    frequency_seconds = _get_graph_bucket_seconds(
+        monitor,
+        effective_start,
+        effective_end,
+        requested_bucket_seconds=bucket_seconds,
+    )
     if not frequency_seconds:
         return []
     analytics = AnalyticsQueryService()
-
-    effective_end = time_window_end or timezone.now()
-    effective_start = time_window_start or (effective_end - timedelta(days=7))
 
     try:
         builder = _build_monitor_graph_ch_builder(monitor, deadline)
@@ -340,18 +405,25 @@ def get_percentage_change_metric_graph_data(
     time_window_start: dt_datetime | None = None,
     time_window_end: dt_datetime | None = None,
     *,
+    bucket_seconds: int | None = None,
     deadline: ReadDeadline | None = None,
 ) -> dict[str, Any]:
     """Graph + alert-bar data for a percentage-change monitor. Raises on CH errors."""
     deadline = deadline or start_monitor_graph_deadline()
-    frequency_seconds = _get_frequency_seconds(monitor)
+    auto_threshold_time_window = timedelta(minutes=monitor.auto_threshold_time_window)
+
+    effective_end = time_window_end or timezone.now()
+    display_start = time_window_start or (effective_end - timedelta(days=7))
+    frequency_seconds = _get_graph_bucket_seconds(
+        monitor,
+        display_start,
+        effective_end,
+        requested_bucket_seconds=bucket_seconds,
+    )
     if not frequency_seconds:
         return {"graph_data": [], "alert_bar_data": []}
     analytics = AnalyticsQueryService()
 
-    auto_threshold_time_window = timedelta(minutes=monitor.auto_threshold_time_window)
-
-    effective_end = time_window_end or timezone.now()
     extended_start = None
     if time_window_start:
         extended_start = time_window_start - auto_threshold_time_window

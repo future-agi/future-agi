@@ -120,6 +120,9 @@ function serve({ health, providerId = "prov-1", enabled = true, gone }) {
       if (gone) throw { result: "Observability provider not found." };
       return { data: { id: "prov-1", configuration_health: health } };
     }
+    if (String(url).includes("/api/capabilities/")) {
+      return { data: { voice_provider_import_enabled: true } };
+    }
     return { data: {} };
   });
 }

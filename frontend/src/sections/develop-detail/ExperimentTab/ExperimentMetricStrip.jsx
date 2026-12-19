@@ -144,10 +144,9 @@ const Card = ({ title, note, onClose, summary, children }) => (
       borderColor: "divider",
       borderRadius: 1,
       px: 1.5,
-      pt: 1,
-      pb: 0.5,
+      py: 1,
       minWidth: 0,
-      height: 188,
+      minHeight: 188,
       display: "flex",
       flexDirection: "column",
       bgcolor: "background.paper",
@@ -272,7 +271,7 @@ const Legend = ({ items, selected, onSelect, allLabel = "All" }) => {
         sx={{
           flexShrink: 0,
           border: "1px solid",
-          borderColor: active ? "primary.main" : "divider",
+          borderColor: active ? "text.primary" : "divider",
           bgcolor: active ? "action.selected" : "transparent",
           borderRadius: "10px",
           px: 0.75,
@@ -282,7 +281,7 @@ const Legend = ({ items, selected, onSelect, allLabel = "All" }) => {
           "&:hover": { bgcolor: "action.hover" },
           "&:focus-visible": {
             outline: "2px solid",
-            outlineColor: "primary.main",
+            outlineColor: "border.focus",
           },
         }}
       >
@@ -353,7 +352,7 @@ const LatencyToggle = ({ value, onChange }) => (
           px: 0.75,
           height: 18,
           cursor: "pointer",
-          color: value === m.id ? "primary.main" : "text.secondary",
+          color: value === m.id ? "text.primary" : "text.secondary",
           fontWeight: value === m.id ? 600 : 400,
           bgcolor: value === m.id ? "action.selected" : "transparent",
           "&:hover": { bgcolor: "action.hover" },

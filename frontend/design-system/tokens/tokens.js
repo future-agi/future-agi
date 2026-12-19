@@ -705,7 +705,7 @@ window.DS = {
     }
    },
    "productAlias": {
-    "$description": "The product's own text variants (sx typography: \"s1\" \u00e2\u20ac\u00a6 \"l3\"), each an alias of a role above. They carry size and line height only, so a screen keeps its weights. A theme must define them: without them every such text falls back to MUI's 14\u00e2\u20ac\u201c16px default.",
+    "$description": "The product's own text variants (sx typography: \"s1\" \u2026 \"l3\"), each an alias of a role above. They carry size and line height only, so a screen keeps its weights. A theme must define them: without them every such text falls back to MUI's 14\u201316px default.",
     "s1": "body-sm",
     "s1_2": "body-md",
     "s2": "caption",

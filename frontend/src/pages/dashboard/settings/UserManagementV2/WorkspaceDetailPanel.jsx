@@ -52,6 +52,7 @@ RoleChip.propTypes = {
 const WS_ROLE_OPTIONS = [
   { label: "Workspace Admin", value: LEVELS.WORKSPACE_ADMIN },
   { label: "Workspace Member", value: LEVELS.WORKSPACE_MEMBER },
+  { label: "Workspace Operator", value: LEVELS.WORKSPACE_OPERATOR },
   { label: "Workspace Viewer", value: LEVELS.WORKSPACE_VIEWER },
 ];
 

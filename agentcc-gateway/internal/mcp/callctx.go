@@ -114,7 +114,9 @@ type Principal struct {
 	// UserID on a key principal is the canonical reserved user_id from
 	// trusted person-key issuance, never an owner label, caller
 	// metadata or a config seed. Identity alone grants no upstream credential.
-	UserID   string
+	UserID string
+	// Groups are trusted workspace group IDs the authenticated caller belongs to.
+	Groups   []string
 	ClientID string
 	Scopes   []string
 	Depth    int

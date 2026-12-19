@@ -403,7 +403,9 @@ function RunMenuItems({
       onClick={go(() =>
         context.downloadCsv({
           id: run.experiment_id,
-          name: run.experiment_name,
+          runId: run.run_id,
+          datasetId: run.dataset_id ?? context.datasetId,
+          name: run.experiment_name || run.label || run.run_id,
         }),
       )}
     />,
@@ -550,7 +552,10 @@ function GroupMenuItems({ runs, context, close }) {
       onClick={go(() =>
         context.downloadCsv({
           id: first.experiment_id,
-          name: first.experiment_name,
+          runId: first.run_id,
+          runIds: runs.map((r) => r.run_id).filter(Boolean),
+          datasetId: first.dataset_id ?? context.datasetId,
+          name: first.experiment_name || first.label || first.run_id,
         }),
       )}
     />,

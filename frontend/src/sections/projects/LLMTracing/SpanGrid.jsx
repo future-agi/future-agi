@@ -555,8 +555,8 @@ const SpanGrid = React.forwardRef(
         autoRefreshBackoff.current.reset();
         refreshGrid(false);
       };
-      const autoRefresh = () => {
-        if (!enabled) return;
+      const autoRefresh = (event) => {
+        if (!enabled || event?.detail?.passive) return;
         if (page > 1) {
           dispatchObservePageChanged(page);
           return;
@@ -569,7 +569,7 @@ const SpanGrid = React.forwardRef(
       };
       // A manual "Reload rows" reloads on any page; the timer defers.
       const listRefresh = (event) =>
-        event?.detail?.manual ? manualRefresh() : autoRefresh();
+        event?.detail?.manual ? manualRefresh() : autoRefresh(event);
       window.addEventListener("observe-refresh", manualRefresh);
       window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       return () => {

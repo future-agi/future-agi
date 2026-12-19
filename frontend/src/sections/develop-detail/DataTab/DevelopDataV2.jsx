@@ -23,7 +23,7 @@ import {
 } from "src/sections/develop-detail/states";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
-import { Box, Skeleton } from "@mui/material";
+import { Alert, Box, Skeleton } from "@mui/material";
 import { commentGridKey } from "src/api/develop/comment-grid";
 import "./developDataGrid.css";
 import {
@@ -65,6 +65,7 @@ import JsonCellEditor from "./DoubleClickEditCell/JsonCellEditor";
 import usePhone from "src/sections/common/ux/usePhone";
 import TextCellEditor from "./DoubleClickEditCell/TextCellEditor";
 import DataTabLayout from "./DataTabLayout";
+import { getGridSnapshotWarning } from "src/sections/develop/snapshotSizeWarning";
 import { DatasetReadError } from "./DatasetNotFound";
 import { defaultRowHeightMapping } from "src/utils/constants";
 import {
@@ -354,6 +355,7 @@ export const getDataSource = (
   versioned = false,
   onReadError = () => {},
   setFailureReason = () => {},
+  onTotalRows = () => {},
 ) => {
   let active = true;
   let gridApi;
@@ -423,6 +425,9 @@ export const getDataSource = (
         const totalRows = processingData
           ? DUMMY_ROWS.length
           : result?.metadata?.total_rows ?? 0;
+        if (!processingData) {
+          onTotalRows(totalRows);
+        }
 
         tempOrigin = getResultIsSyntheticDataset(result)
           ? DATASET_TYPES["SYNTHETIC_DATASET"]
@@ -1110,6 +1115,7 @@ const DevelopDataV2 = ({
   );
   isProcessingSyntheticData;
   const [readFailure, setReadFailure] = useState(null);
+  const [datasetTotalRows, setDatasetTotalRows] = useState(0);
 
   // Reset row selection when dataset changes or component unmounts (tab switch)
   useEffect(() => {
@@ -1133,6 +1139,7 @@ const DevelopDataV2 = ({
       versioned,
       setReadFailure,
       setFailureReason,
+      setDatasetTotalRows,
     );
     gridApiRef.current?.api?.setGridOption("serverSideDatasource", dataSource);
   }, [
@@ -1158,6 +1165,7 @@ const DevelopDataV2 = ({
         versioned,
         setReadFailure,
         setFailureReason,
+        setDatasetTotalRows,
       );
       params.api.setGridOption("serverSideDatasource", dataSource);
       params.api.setGridOption("onSelectionChanged", onRowSelectionChanged);
@@ -2063,8 +2071,19 @@ const DevelopDataV2 = ({
     );
   }
 
+  const gridSnapshotWarning = getGridSnapshotWarning(datasetTotalRows);
+
   return (
     <AudioPlaybackProvider>
+      {gridSnapshotWarning && (
+        <Alert
+          severity="warning"
+          data-testid="dataset-version-size-warning"
+          sx={{ mx: 2, my: 1 }}
+        >
+          {gridSnapshotWarning}
+        </Alert>
+      )}
       <DataTabLayout>
         <Box
           className={`ag-theme-quartz dataset-table${

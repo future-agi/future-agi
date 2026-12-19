@@ -1186,7 +1186,7 @@ const BatchDetailDialog = ({
                                   p: 2,
                                   my: 1,
                                   fontFamily: GATEWAY_MONO,
-                                  fontSize: "0.7rem",
+                                  fontSize: 11,
                                   whiteSpace: "pre-wrap",
                                   maxHeight: 300,
                                   overflow: "auto",

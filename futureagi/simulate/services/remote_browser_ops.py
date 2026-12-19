@@ -57,6 +57,19 @@ _SEM_KEY_PREFIX = "alk:remote_browser:sem"
 _RATE_KEY_PREFIX = "alk:remote_browser:rate"
 _JOB_INDEX_PREFIX = "alk:remote_browser:job"
 
+PLATFORM_ACCOUNT_ORG_ID = "platform"
+PLATFORM_ACCOUNT_KEY = "platform"
+DEFAULT_REDIS_FALLBACK_MAX_CONCURRENT = 8
+DEFAULT_REDIS_FALLBACK_CREATES_PER_MIN = 15
+
+_MANAGED_BROWSER_PROVIDERS: frozenset[str] = frozenset(
+    {
+        "browserbase",
+        "steel",
+        "anchor",
+    }
+)
+
 _ACQUIRE_LUA = """
 local sem_key = KEYS[1]
 local rate_key = KEYS[2]
@@ -266,6 +279,80 @@ def provider_semaphore_limits(provider: str) -> tuple[int, int]:
     return max_concurrent, creates_per_min
 
 
+def platform_org_subquota_limits(
+    provider: str, *, max_concurrent: int, creates_per_min: int
+) -> tuple[int, int]:
+    """Return per-org ``(max_concurrent, creates_per_min)`` sub-quota on shared platform accounts."""
+    normalized = _normalize_provider(provider)
+    suffix = normalized.upper()
+    default_org_max = max(1, max_concurrent // 4)
+    default_org_rate = max(1, creates_per_min // 2)
+    global_org_max = _operator_int(
+        "ALK_REMOTE_BROWSER_PLATFORM_ORG_MAX_CONCURRENT", default_org_max
+    )
+    org_max = _operator_int(
+        f"ALK_REMOTE_BROWSER_PLATFORM_ORG_MAX_CONCURRENT_{suffix}", global_org_max
+    )
+    global_org_rate = _operator_int(
+        "ALK_REMOTE_BROWSER_PLATFORM_ORG_CREATES_PER_MIN", default_org_rate
+    )
+    org_rate = _operator_int(
+        f"ALK_REMOTE_BROWSER_PLATFORM_ORG_CREATES_PER_MIN_{suffix}", global_org_rate
+    )
+    return min(max_concurrent, max(1, org_max)), min(creates_per_min, max(1, org_rate))
+
+
+def redis_fallback_limits(
+    *, max_concurrent: int, creates_per_min: int
+) -> tuple[int, int]:
+    """Return conservative per-worker local limits when Redis is unavailable."""
+    cap_max = _operator_int(
+        "ALK_REMOTE_BROWSER_REDIS_FALLBACK_MAX_CONCURRENT",
+        DEFAULT_REDIS_FALLBACK_MAX_CONCURRENT,
+    )
+    cap_rate = _operator_int(
+        "ALK_REMOTE_BROWSER_REDIS_FALLBACK_CREATES_PER_MIN",
+        DEFAULT_REDIS_FALLBACK_CREATES_PER_MIN,
+    )
+    return min(max_concurrent, max(1, cap_max)), min(creates_per_min, max(1, cap_rate))
+
+
+def _is_platform_managed_browser_payload(
+    payload: Mapping[str, Any] | None,
+) -> bool:
+    """Return True when the dispatch payload uses a platform-managed browser account."""
+    if not isinstance(payload, Mapping):
+        return False
+    metadata = payload.get("metadata")
+    if not isinstance(metadata, Mapping):
+        return False
+    remote = metadata.get("remote_browser")
+    if not isinstance(remote, Mapping):
+        return False
+    provider = _normalize_provider(str(remote.get("provider") or ""))
+    if provider not in _MANAGED_BROWSER_PROVIDERS:
+        return False
+    agent = payload.get("agent")
+    refs = agent.get("secret_refs") if isinstance(agent, Mapping) else None
+    if isinstance(refs, Mapping):
+        alias = str(remote.get("credential_alias") or "").strip()
+        if alias and isinstance(refs.get(alias), Mapping):
+            ref = refs[alias]
+            if ref.get("purpose") == "browser_provider":
+                return str(ref.get("manager") or "").strip() == "platform-config"
+        browser_refs = [
+            ref
+            for ref in refs.values()
+            if isinstance(ref, Mapping) and ref.get("purpose") == "browser_provider"
+        ]
+        if browser_refs:
+            return all(
+                str(ref.get("manager") or "").strip() == "platform-config"
+                for ref in browser_refs
+            )
+    return not bool(str(remote.get("project_id") or "").strip())
+
+
 def default_live_web_budget_usd() -> float:
     """Return the operator-configured default per-run live-web budget ceiling in USD."""
     return _operator_float(
@@ -368,7 +455,7 @@ class _InMemorySemaphoreStore:
         self._lock = threading.Lock()
         self._leases: dict[str, dict[str, float]] = {}
         self._buckets: dict[str, tuple[float, float]] = {}
-        self._job_index: dict[str, tuple[str, str, str]] = {}
+        self._job_index: dict[str, tuple[str, str, str, bool]] = {}
 
     def acquire(
         self,
@@ -384,6 +471,8 @@ class _InMemorySemaphoreStore:
         ttl_s: float,
         max_concurrent: int,
         creates_per_min: int,
+        record_index: bool = True,
+        platform_managed: bool = False,
     ) -> tuple[int, int, float]:
         with self._lock:
             leases = self._leases.setdefault(sem_key, {})
@@ -420,13 +509,20 @@ class _InMemorySemaphoreStore:
             expiry = now + ttl_s
             for idx in range(slots):
                 leases[f"{job_id}:{idx}"] = expiry
-            self._job_index[job_id] = (org_id, provider, account_key)
+            if record_index:
+                self._job_index[job_id] = (
+                    org_id,
+                    provider,
+                    account_key,
+                    platform_managed,
+                )
             return 1, len(leases), 0.0
 
-    def release(self, sem_key: str, *, job_id: str) -> int:
+    def release(self, sem_key: str, *, job_id: str, delete_index: bool = True) -> int:
         with self._lock:
             leases = self._leases.get(sem_key)
-            self._job_index.pop(job_id, None)
+            if delete_index:
+                self._job_index.pop(job_id, None)
             if not leases:
                 return 0
             prefix = f"{job_id}:"
@@ -439,7 +535,7 @@ class _InMemorySemaphoreStore:
                 del leases[member]
             return len(to_remove)
 
-    def lookup_job(self, job_id: str) -> tuple[str, str, str] | None:
+    def lookup_job(self, job_id: str) -> tuple[str, str, str, bool] | None:
         with self._lock:
             return self._job_index.get(job_id)
 
@@ -510,6 +606,8 @@ class RemoteBrowserAccountSemaphore:
         lease_ttl_s: int = HARD_SESSION_CEILING_S,
         max_concurrent: int | None = None,
         creates_per_min: int | None = None,
+        platform_org_max_concurrent: int | None = None,
+        platform_org_creates_per_min: int | None = None,
         clock: Callable[[], float] | None = None,
         use_default_redis: bool = True,
     ) -> None:
@@ -518,6 +616,8 @@ class RemoteBrowserAccountSemaphore:
         self._lease_ttl_s = max(1, min(int(lease_ttl_s), HARD_SESSION_CEILING_S))
         self._max_concurrent_override = max_concurrent
         self._creates_per_min_override = creates_per_min
+        self._platform_org_max_override = platform_org_max_concurrent
+        self._platform_org_rate_override = platform_org_creates_per_min
         self._clock = clock or time.time
         self._local = _InMemorySemaphoreStore()
         self._client_lock = threading.Lock()
@@ -537,6 +637,18 @@ class RemoteBrowserAccountSemaphore:
         )
 
     @staticmethod
+    def platform_semaphore_key(provider: str) -> str:
+        return RemoteBrowserAccountSemaphore.semaphore_key(
+            PLATFORM_ACCOUNT_ORG_ID, provider, PLATFORM_ACCOUNT_KEY
+        )
+
+    @staticmethod
+    def platform_rate_key(provider: str) -> str:
+        return RemoteBrowserAccountSemaphore.rate_key(
+            PLATFORM_ACCOUNT_ORG_ID, provider, PLATFORM_ACCOUNT_KEY
+        )
+
+    @staticmethod
     def job_index_key(job_id: Any) -> str:
         return f"{_JOB_INDEX_PREFIX}:{str(job_id).strip()}"
 
@@ -553,6 +665,24 @@ class RemoteBrowserAccountSemaphore:
             else op_rate
         )
         return max_concurrent, creates_per_min
+
+    def _platform_org_limits_for(
+        self, provider: str, *, max_concurrent: int, creates_per_min: int
+    ) -> tuple[int, int]:
+        op_org_max, op_org_rate = platform_org_subquota_limits(
+            provider, max_concurrent=max_concurrent, creates_per_min=creates_per_min
+        )
+        org_max = (
+            min(max_concurrent, max(1, int(self._platform_org_max_override)))
+            if self._platform_org_max_override is not None
+            else op_org_max
+        )
+        org_rate = (
+            min(creates_per_min, max(1, int(self._platform_org_rate_override)))
+            if self._platform_org_rate_override is not None
+            else op_org_rate
+        )
+        return org_max, org_rate
 
     def _redis(self) -> Any | None:
         if self._explicit_redis is not None:
@@ -577,8 +707,9 @@ class RemoteBrowserAccountSemaphore:
         ttl_s: float,
         max_concurrent: int,
         creates_per_min: int,
+        job_meta_override: str | None = None,
     ) -> tuple[int, int, float]:
-        job_meta = f"{org_id}\x1f{provider}\x1f{account_key}"
+        job_meta = job_meta_override or f"{org_id}\x1f{provider}\x1f{account_key}"
         if callable(getattr(client, "eval", None)):
             try:
                 raw = client.eval(
@@ -643,6 +774,132 @@ class RemoteBrowserAccountSemaphore:
                 client.set(job_key, job_meta, ex=sem_ttl)
             return 1, other_active + slots, 0.0
 
+    def _acquire_single(
+        self,
+        *,
+        org_str: str,
+        normalized_provider: str,
+        acct_str: str,
+        job_str: str,
+        slot_count: int,
+        now: float,
+        ttl_s: float,
+        max_concurrent: int,
+        creates_per_min: int,
+        capacity_reason: str = "capacity_exceeded",
+        record_index: bool = True,
+        platform_managed: bool = False,
+        index_org_id: str | None = None,
+        index_account_key: str | None = None,
+    ) -> None:
+        sem_key = self.semaphore_key(org_str, normalized_provider, acct_str)
+        r_key = self.rate_key(org_str, normalized_provider, acct_str)
+        j_key = self.job_index_key(job_str)
+        idx_org = index_org_id or org_str
+        idx_acct = index_account_key or acct_str
+        job_meta_override = (
+            f"{idx_org}\x1f{normalized_provider}\x1f{idx_acct}\x1fplatform"
+            if platform_managed
+            else f"{idx_org}\x1f{normalized_provider}\x1f{idx_acct}"
+        )
+
+        client = self._redis()
+        eff_max = max_concurrent
+        eff_rate = creates_per_min
+        status: int
+        active: int
+        retry_after_s: float
+        if client is not None:
+            try:
+                status, active, retry_after_s = self._acquire_via_redis(
+                    client,
+                    sem_key=sem_key,
+                    rate_key=r_key,
+                    job_key=j_key,
+                    org_id=idx_org,
+                    provider=normalized_provider,
+                    account_key=idx_acct,
+                    job_id=job_str,
+                    slots=slot_count,
+                    now=now,
+                    ttl_s=ttl_s,
+                    max_concurrent=max_concurrent,
+                    creates_per_min=creates_per_min,
+                    job_meta_override=job_meta_override,
+                )
+            except Exception as exc:
+                if self._explicit_redis is not None:
+                    raise
+                eff_max, eff_rate = redis_fallback_limits(
+                    max_concurrent=max_concurrent, creates_per_min=creates_per_min
+                )
+                logger.warning(
+                    "remote_browser_semaphore_redis_unavailable_fallback "
+                    "key=%s fallback_max=%d fallback_rate=%d error_type=%s error=%s",
+                    _redact_urls_in_text(sem_key),
+                    eff_max,
+                    eff_rate,
+                    type(exc).__name__,
+                    _redact_urls_in_text(exc),
+                )
+                status, active, retry_after_s = self._local.acquire(
+                    sem_key,
+                    r_key,
+                    org_id=idx_org,
+                    provider=normalized_provider,
+                    account_key=idx_acct,
+                    job_id=job_str,
+                    slots=slot_count,
+                    now=now,
+                    ttl_s=ttl_s,
+                    max_concurrent=eff_max,
+                    creates_per_min=eff_rate,
+                    record_index=record_index,
+                    platform_managed=platform_managed,
+                )
+        else:
+            if self._use_default_redis:
+                eff_max, eff_rate = redis_fallback_limits(
+                    max_concurrent=max_concurrent, creates_per_min=creates_per_min
+                )
+            status, active, retry_after_s = self._local.acquire(
+                sem_key,
+                r_key,
+                org_id=idx_org,
+                provider=normalized_provider,
+                account_key=idx_acct,
+                job_id=job_str,
+                slots=slot_count,
+                now=now,
+                ttl_s=ttl_s,
+                max_concurrent=eff_max,
+                creates_per_min=eff_rate,
+                record_index=record_index,
+                platform_managed=platform_managed,
+            )
+
+        if status == 0:
+            raise RemoteBrowserCapacityError(
+                f"Remote browser concurrency limit reached for {normalized_provider} "
+                f"({active}/{eff_max} active, requested {slot_count}).",
+                provider=normalized_provider,
+                reason=capacity_reason,
+                active_count=active,
+                max_concurrent=eff_max,
+                creates_per_min=eff_rate,
+            )
+        if status == -1:
+            raise RemoteBrowserCapacityError(
+                f"Remote browser session creation rate limit exceeded for "
+                f"{normalized_provider} ({eff_rate}/min).",
+                provider=normalized_provider,
+                reason="rate_limited",
+                active_count=active,
+                max_concurrent=eff_max,
+                creates_per_min=eff_rate,
+                retry_after_s=round(max(0.01, retry_after_s), 3),
+            )
+
     def acquire(
         self,
         org_id: Any,
@@ -652,6 +909,7 @@ class RemoteBrowserAccountSemaphore:
         job_id: Any,
         slots: int = 1,
         lease_ttl_s: int | None = None,
+        platform_managed: bool = False,
     ) -> list[str]:
         """Atomically acquire ``slots`` concurrent session leases for ``job_id``."""
         normalized_provider = _normalize_provider(provider)
@@ -669,129 +927,101 @@ class RemoteBrowserAccountSemaphore:
             else self._lease_ttl_s
         )
         max_concurrent, creates_per_min = self._limits_for(normalized_provider)
-        sem_key = self.semaphore_key(org_str, normalized_provider, acct_str)
-        r_key = self.rate_key(org_str, normalized_provider, acct_str)
-        j_key = self.job_index_key(job_str)
         now = float(self._clock())
 
-        client = self._redis()
-        status: int
-        active: int
-        retry_after_s: float
-        if client is not None:
-            try:
-                status, active, retry_after_s = self._acquire_via_redis(
-                    client,
-                    sem_key=sem_key,
-                    rate_key=r_key,
-                    job_key=j_key,
-                    org_id=org_str,
-                    provider=normalized_provider,
-                    account_key=acct_str,
-                    job_id=job_str,
-                    slots=slot_count,
-                    now=now,
-                    ttl_s=float(ttl_s),
-                    max_concurrent=max_concurrent,
-                    creates_per_min=creates_per_min,
-                )
-            except Exception as exc:
-                if self._explicit_redis is not None:
-                    raise
-                logger.warning(
-                    "remote_browser_semaphore_redis_unavailable_fallback "
-                    "key=%s error_type=%s error=%s",
-                    _redact_urls_in_text(sem_key),
-                    type(exc).__name__,
-                    _redact_urls_in_text(exc),
-                )
-                status, active, retry_after_s = self._local.acquire(
-                    sem_key,
-                    r_key,
-                    org_id=org_str,
-                    provider=normalized_provider,
-                    account_key=acct_str,
-                    job_id=job_str,
-                    slots=slot_count,
-                    now=now,
-                    ttl_s=float(ttl_s),
-                    max_concurrent=max_concurrent,
-                    creates_per_min=creates_per_min,
-                )
-        else:
-            status, active, retry_after_s = self._local.acquire(
-                sem_key,
-                r_key,
-                org_id=org_str,
-                provider=normalized_provider,
-                account_key=acct_str,
-                job_id=job_str,
-                slots=slot_count,
+        if platform_managed:
+            org_max, org_rate = self._platform_org_limits_for(
+                normalized_provider,
+                max_concurrent=max_concurrent,
+                creates_per_min=creates_per_min,
+            )
+            # 1. Enforce bounded per-org sub-quota so no single org can starve the shared account.
+            self._acquire_single(
+                org_str=org_str,
+                normalized_provider=normalized_provider,
+                acct_str=PLATFORM_ACCOUNT_KEY,
+                job_str=job_str,
+                slot_count=slot_count,
                 now=now,
                 ttl_s=float(ttl_s),
-                max_concurrent=max_concurrent,
-                creates_per_min=creates_per_min,
+                max_concurrent=org_max,
+                creates_per_min=org_rate,
+                capacity_reason="org_subquota_exceeded",
+                record_index=False,
+                platform_managed=True,
+                index_org_id=org_str,
+                index_account_key=PLATFORM_ACCOUNT_KEY,
             )
+            # 2. Enforce shared platform-account cap across all orgs; roll back org sub-quota on failure.
+            try:
+                self._acquire_single(
+                    org_str=PLATFORM_ACCOUNT_ORG_ID,
+                    normalized_provider=normalized_provider,
+                    acct_str=PLATFORM_ACCOUNT_KEY,
+                    job_str=job_str,
+                    slot_count=slot_count,
+                    now=now,
+                    ttl_s=float(ttl_s),
+                    max_concurrent=max_concurrent,
+                    creates_per_min=creates_per_min,
+                    capacity_reason="capacity_exceeded",
+                    record_index=True,
+                    platform_managed=True,
+                    index_org_id=org_str,
+                    index_account_key=PLATFORM_ACCOUNT_KEY,
+                )
+            except Exception:
+                self._release_single(
+                    org_str,
+                    normalized_provider,
+                    PLATFORM_ACCOUNT_KEY,
+                    job_id=job_str,
+                    delete_index=True,
+                )
+                raise
+            return [f"{job_str}:{idx}" for idx in range(slot_count)]
 
-        if status == 0:
-            raise RemoteBrowserCapacityError(
-                f"Remote browser concurrency limit reached for {normalized_provider} "
-                f"({active}/{max_concurrent} active, requested {slot_count}).",
-                provider=normalized_provider,
-                reason="capacity_exceeded",
-                active_count=active,
-                max_concurrent=max_concurrent,
-                creates_per_min=creates_per_min,
-            )
-        if status == -1:
-            raise RemoteBrowserCapacityError(
-                f"Remote browser session creation rate limit exceeded for "
-                f"{normalized_provider} ({creates_per_min}/min).",
-                provider=normalized_provider,
-                reason="rate_limited",
-                active_count=active,
-                max_concurrent=max_concurrent,
-                creates_per_min=creates_per_min,
-                retry_after_s=round(max(0.01, retry_after_s), 3),
-            )
+        self._acquire_single(
+            org_str=org_str,
+            normalized_provider=normalized_provider,
+            acct_str=acct_str,
+            job_str=job_str,
+            slot_count=slot_count,
+            now=now,
+            ttl_s=float(ttl_s),
+            max_concurrent=max_concurrent,
+            creates_per_min=creates_per_min,
+        )
         return [f"{job_str}:{idx}" for idx in range(slot_count)]
 
-    def release(
+    def _release_single(
         self,
-        org_id: Any,
-        provider: str,
-        account_key: str,
+        org_str: str,
+        normalized_provider: str,
+        acct_str: str,
         *,
-        job_id: Any,
+        job_id: str,
+        delete_index: bool = True,
     ) -> int:
-        """Idempotently release all leases held by ``job_id``."""
-        normalized_provider = _normalize_provider(provider)
-        org_str = str(org_id or "default").strip()
-        acct_str = _normalize_account_key(account_key)
-        job_str = str(job_id or "").strip()
-        if not job_str:
-            return 0
         sem_key = self.semaphore_key(org_str, normalized_provider, acct_str)
-        j_key = self.job_index_key(job_str)
+        j_key = self.job_index_key(job_id)
 
         client = self._redis()
         if client is not None:
             try:
-                if callable(getattr(client, "eval", None)):
+                if delete_index and callable(getattr(client, "eval", None)):
                     try:
-                        return int(
-                            client.eval(_RELEASE_LUA, 2, sem_key, j_key, job_str)
-                        )
+                        return int(client.eval(_RELEASE_LUA, 2, sem_key, j_key, job_id))
                     except NotImplementedError:
                         pass
                 with self._client_lock:
                     members = [_decode_str(m) for m in client.zrange(sem_key, 0, -1)]
-                    prefix = f"{job_str}:"
+                    prefix = f"{job_id}:"
                     to_remove = [
-                        m for m in members if m == job_str or m.startswith(prefix)
+                        m for m in members if m == job_id or m.startswith(prefix)
                     ]
                     removed = int(client.zrem(sem_key, *to_remove)) if to_remove else 0
-                    if callable(getattr(client, "delete", None)):
+                    if delete_index and callable(getattr(client, "delete", None)):
                         client.delete(j_key)
                     return removed
             except Exception as exc:
@@ -804,7 +1034,43 @@ class RemoteBrowserAccountSemaphore:
                     type(exc).__name__,
                     _redact_urls_in_text(exc),
                 )
-        return self._local.release(sem_key, job_id=job_str)
+        return self._local.release(sem_key, job_id=job_id, delete_index=delete_index)
+
+    def release(
+        self,
+        org_id: Any,
+        provider: str,
+        account_key: str,
+        *,
+        job_id: Any,
+        platform_managed: bool = False,
+    ) -> int:
+        """Idempotently release all leases held by ``job_id``."""
+        normalized_provider = _normalize_provider(provider)
+        org_str = str(org_id or "default").strip()
+        acct_str = _normalize_account_key(account_key)
+        job_str = str(job_id or "").strip()
+        if not job_str:
+            return 0
+        if platform_managed:
+            org_removed = self._release_single(
+                org_str,
+                normalized_provider,
+                PLATFORM_ACCOUNT_KEY,
+                job_id=job_str,
+                delete_index=False,
+            )
+            platform_removed = self._release_single(
+                PLATFORM_ACCOUNT_ORG_ID,
+                normalized_provider,
+                PLATFORM_ACCOUNT_KEY,
+                job_id=job_str,
+                delete_index=True,
+            )
+            return max(platform_removed, org_removed)
+        return self._release_single(
+            org_str, normalized_provider, acct_str, job_id=job_str
+        )
 
     def release_by_job_id(self, job_id: Any) -> int:
         """Release leases for ``job_id`` using the stored reverse index."""
@@ -818,9 +1084,15 @@ class RemoteBrowserAccountSemaphore:
                 raw_meta = client.get(j_key)
                 if raw_meta is not None:
                     parts = _decode_str(raw_meta).split("\x1f")
-                    if len(parts) == 3:
+                    if len(parts) in (3, 4):
                         return self.release(
-                            parts[0], parts[1], parts[2], job_id=job_str
+                            parts[0],
+                            parts[1],
+                            parts[2],
+                            job_id=job_str,
+                            platform_managed=(
+                                len(parts) == 4 and parts[3] == "platform"
+                            ),
                         )
             except Exception as exc:
                 if self._explicit_redis is not None:
@@ -835,9 +1107,19 @@ class RemoteBrowserAccountSemaphore:
         local_meta = self._local.lookup_job(job_str)
         if local_meta is not None:
             return self.release(
-                local_meta[0], local_meta[1], local_meta[2], job_id=job_str
+                local_meta[0],
+                local_meta[1],
+                local_meta[2],
+                job_id=job_str,
+                platform_managed=local_meta[3],
             )
         return 0
+
+    def platform_active_count(self, provider: str) -> int:
+        """Return live non-expired lease count on the shared platform account for ``provider``."""
+        return self.active_count(
+            PLATFORM_ACCOUNT_ORG_ID, provider, PLATFORM_ACCOUNT_KEY
+        )
 
     def active_count(self, org_id: Any, provider: str, account_key: str) -> int:
         """Return live non-expired lease count for ``(org_id, provider, account_key)``."""
@@ -887,6 +1169,7 @@ def acquire_remote_browser_semaphore(
     job_id: Any,
     slots: int = 1,
     lease_ttl_s: int | None = None,
+    platform_managed: bool = False,
     semaphore: RemoteBrowserAccountSemaphore | None = None,
 ) -> list[str]:
     sem = semaphore or _DEFAULT_SEMAPHORE
@@ -897,6 +1180,7 @@ def acquire_remote_browser_semaphore(
         job_id=job_id,
         slots=slots,
         lease_ttl_s=lease_ttl_s,
+        platform_managed=platform_managed,
     )
 
 
@@ -906,10 +1190,17 @@ def release_remote_browser_semaphore(
     account_key: str,
     *,
     job_id: Any,
+    platform_managed: bool = False,
     semaphore: RemoteBrowserAccountSemaphore | None = None,
 ) -> int:
     sem = semaphore or _DEFAULT_SEMAPHORE
-    return sem.release(org_id, provider, account_key, job_id=job_id)
+    return sem.release(
+        org_id,
+        provider,
+        account_key,
+        job_id=job_id,
+        platform_managed=platform_managed,
+    )
 
 
 def _remote_browser_identity(
@@ -984,6 +1275,7 @@ def acquire_remote_browser_semaphore_for_job(
         job_id=str(job_id),
         slots=slots,
         lease_ttl_s=lease_ttl_s,
+        platform_managed=_is_platform_managed_browser_payload(dispatch_payload),
         semaphore=semaphore,
     )
 
@@ -998,12 +1290,21 @@ def release_remote_browser_semaphore_for_job(
     if job_id is None:
         return 0
     sem = semaphore or _DEFAULT_SEMAPHORE
+    released = sem.release_by_job_id(str(job_id))
+    if released:
+        return released
     payload = getattr(job, "payload", None)
     identity = _remote_browser_identity(payload, job=job)
     if identity is not None:
         org_id, provider, account_key, _slots, _ttl = identity
-        return sem.release(org_id, provider, account_key, job_id=str(job_id))
-    return sem.release_by_job_id(str(job_id))
+        return sem.release(
+            org_id,
+            provider,
+            account_key,
+            job_id=str(job_id),
+            platform_managed=_is_platform_managed_browser_payload(payload),
+        )
+    return 0
 
 
 def check_live_web_run_budget(

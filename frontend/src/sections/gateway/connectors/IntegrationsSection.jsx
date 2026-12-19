@@ -150,10 +150,10 @@ const UnifiedMcpHubPanels = lazy(() => import("./UnifiedMcpHubPanels"));
 
 const HUB_TABS = [
   { id: "connectors", icon: "integrations" },
-  { id: "mcp", label: "MCP Servers & Bundles", icon: "mcp" },
-  { id: "try", label: "Try a Tool", icon: "cache" },
-  { id: "security", label: "Security & Approvals", icon: "guardrails" },
-  { id: "calls", label: "Analytics & Tool Calls", icon: "logs" },
+  { id: "mcp", label: "MCP servers & bundles", icon: "mcp" },
+  { id: "try", label: "Try a tool", icon: "cache" },
+  { id: "security", label: "Security & approvals", icon: "guardrails" },
+  { id: "calls", label: "Analytics & tool calls", icon: "logs" },
 ];
 
 function HubTabLabel({ icon, labelText, badgeCount }) {
@@ -194,9 +194,12 @@ HubTabLabel.propTypes = {
   badgeCount: PropTypes.number,
 };
 
-const formatHubSubtitle = (catalogCounts) => {
+const formatHubSubtitle = (catalogCounts, { complete = true } = {}) => {
   if (!catalogCounts || catalogCounts.total <= 0) {
     return "Connect SaaS apps and custom MCP servers to your gateway.";
+  }
+  if (!complete) {
+    return "Loading full connector catalog — showing apps loaded so far.";
   }
   const unique = catalogCounts.uniqueApps || catalogCounts.total;
   const appNoun = unique === 1 ? "unique app" : "unique apps";
@@ -361,8 +364,16 @@ function catalogCorrection(apps, filters, readiness) {
     catalogResults(apps, { ...filters, search: name }, readiness).length
   )
     return name;
-  const query = filters.search.trim().toLowerCase();
-  if (!/^[\p{L}\p{M}\p{N}]{4,}$/u.test(query)) return null;
+  const rawQuery = filters.search.trim().toLowerCase();
+  const compactQuery = (rawQuery.match(/[\p{L}\p{M}\p{N}]+/gu) || []).join(
+    "",
+  );
+  const query = /^[\p{L}\p{M}\p{N}]{4,}$/u.test(rawQuery)
+    ? rawQuery
+    : compactQuery.length >= 4 && /\s|-|_/.test(rawQuery)
+      ? compactQuery
+      : "";
+  if (!query) return null;
   const scope = filterApps(apps, { ...filters, search: "" }, readiness);
   const words = new Set();
   for (const app of scope) {
@@ -1449,10 +1460,14 @@ export default function IntegrationsSection() {
     filters.category || filters.auth || filters.availability,
   );
   const showFilters = !isLoading && !failed && apps.length > 0;
+  const isCatalogComplete = Boolean(
+    catalogComplete && data?._partial !== true && !catalogLoadingMore,
+  );
   const countText = appCountText({
     total: apps.length,
     shown: visible.length,
     filtered: hasQuery || hasFacets || filters.view !== "all",
+    complete: isCatalogComplete,
   });
   // One shared tier claim only when every shown row is explicitly unreviewed
   // and no native catalog connectors (rest_openapi or current-release vendor
@@ -1864,7 +1879,9 @@ export default function IntegrationsSection() {
 
   const connectorCountSuffix =
     catalogCounts && catalogCounts.total > 0
-      ? ` (${catalogCounts.total.toLocaleString()})`
+      ? isCatalogComplete
+        ? ` (${catalogCounts.total.toLocaleString()})`
+        : ` (${catalogCounts.total.toLocaleString()}+)`
       : "";
   const connectorsInnerTab = activeSub === "workspace" ? "workspace" : "marketplace";
 
@@ -1872,7 +1889,9 @@ export default function IntegrationsSection() {
     <GatewayPageFrame
       adminNotice
       title="Connectors & MCP"
-      description={formatHubSubtitle(catalogCounts)}
+      description={formatHubSubtitle(catalogCounts, {
+        complete: isCatalogComplete,
+      })}
       testId="integrations-page"
       actions={
         <Box
@@ -2143,6 +2162,7 @@ export default function IntegrationsSection() {
           totalTools={totalTools}
           connectedCount={connectedCount}
           upstreamOAuth={upstreamOAuth}
+          isComplete={isCatalogComplete}
         />
       )}
       {showFilters &&

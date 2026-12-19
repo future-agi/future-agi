@@ -66,7 +66,7 @@ describe("GatewayRail spacing contract (browser fit pending)", () => {
     ).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
   });
-  it("has 19 items in 6 groups, Connected Accounts, Connectors & MCP among them, Billing & credits not", () => {
+  it("has 19 items in 6 groups, Connected accounts, Connectors & MCP among them, Billing & credits not", () => {
     const groups = gatewayRailGroups({ integrations: true });
     expect(groups).toHaveLength(6);
     const titles = groups.flatMap((group) => group.items.map((i) => i.title));
@@ -94,8 +94,8 @@ describe("GatewayRail spacing contract (browser fit pending)", () => {
     const groups = within(rail).getAllByRole("group");
     const itemsOf = (group) => group.lastElementChild;
     groups.forEach((group) =>
-      expect(window.getComputedStyle(itemsOf(group)).marginBottom).not.toBe(
-        "10px",
+      expect(["", "0px"]).toContain(
+        window.getComputedStyle(itemsOf(group)).marginBottom,
       ),
     );
     const content = document.querySelector(".simplebar-content");

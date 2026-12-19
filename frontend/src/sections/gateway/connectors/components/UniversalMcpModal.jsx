@@ -21,6 +21,7 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 
 import { GATEWAY_MONO } from "../../utils/fonts";
+import { isPlaceholderGatewayUrl } from "../../mcp/connect/clientInstalls";
 import {
   buildMcpEndpointUrl,
   buildUniversalClientSnippet,
@@ -57,7 +58,9 @@ export default function UniversalMcpModal({
 }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
-  const [authMode, setAuthMode] = useState("token");
+  const [authMode, setAuthMode] = useState(() =>
+    clientOAuthEnabled === true ? "oauth" : "token",
+  );
   const [visibility, setVisibility] = useState("all");
   const [clientTab, setClientTab] = useState("claude-code");
   const [selectedKeyId, setSelectedKeyId] = useState("");
@@ -93,6 +96,9 @@ export default function UniversalMcpModal({
     () => buildMcpEndpointUrl(baseUrl, activeVirtualSlug),
     [baseUrl, activeVirtualSlug],
   );
+
+  const urlIsPlaceholder =
+    Boolean(baseUrl?.isPlaceholder) || isPlaceholderGatewayUrl(mcpUrl);
 
   const inventoryTools = personalTools + workspaceTools;
 
@@ -389,6 +395,7 @@ export default function UniversalMcpModal({
               size="small"
               variant="outlined"
               data-testid="copy-universal-mcp-url-btn"
+              disabled={urlIsPlaceholder}
               startIcon={
                 <Iconify
                   icon={
@@ -405,6 +412,16 @@ export default function UniversalMcpModal({
               {copiedKey === "url" ? "Copied" : "Copy URL"}
             </Button>
           </Box>
+
+          {urlIsPlaceholder && (
+            <Alert
+              severity="info"
+              data-testid="universal-mcp-placeholder-notice"
+            >
+              The gateway URL is not configured yet. Set a reachable gateway
+              address before copying this endpoint or client snippet.
+            </Alert>
+          )}
 
           {hasGatewayConfig && (
             <Box
@@ -568,7 +585,9 @@ export default function UniversalMcpModal({
                 : []),
               {
                 id: "token",
-                title: "API Key / Scoped Token",
+                title: showOAuthOption
+                  ? "API Key / Scoped Token"
+                  : "API Key / Scoped Token (Recommended)",
                 icon: "solar:key-minimalistic-linear",
                 description:
                   "Authenticate with a scoped Future AGI gateway key via Authorization: Bearer header.",
@@ -733,6 +752,7 @@ export default function UniversalMcpModal({
               size="small"
               variant="text"
               data-testid="copy-universal-mcp-snippet-btn"
+              disabled={urlIsPlaceholder}
               startIcon={
                 <Iconify
                   icon={
@@ -779,7 +799,7 @@ UniversalMcpModal.propTypes = {
   onClose: PropTypes.func.isRequired,
   baseUrl: PropTypes.oneOfType([
     PropTypes.string,
-    PropTypes.shape({ url: PropTypes.string }),
+    PropTypes.shape({ url: PropTypes.string, isPlaceholder: PropTypes.bool }),
   ]),
   personalCount: PropTypes.number,
   workspaceCount: PropTypes.number,

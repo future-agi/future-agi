@@ -80,7 +80,13 @@ import {
   getQueryReadMessage,
 } from "src/utils/queryReadState";
 import { useExactTraceAttributeProperties } from "./useExactTraceAttributeProperties";
-import { OBSERVE_SKILL_COPY, SKILL_COL_TYPE } from "./skillFilters";
+import {
+  OBSERVE_SKILL_COPY,
+  SKILL_COL_TYPE,
+  isSkillFileValue,
+  isUuid,
+  skillPickerBounds,
+} from "./skillFilters";
 import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 import { useRuntimeFilterValues } from "src/api/skills/runtime";
 import {
@@ -348,6 +354,13 @@ export const getSkillFilterFields = (tab) => {
       ]),
     }),
     skillField("skill.digest", { operators: ["in"] }),
+    // The files one skill's published versions hold, as the server lists
+    // them; the picker asks for a Skill row first.
+    skillField("skill.file", {
+      operators: ["in"],
+      runtimeValues: "skill.file",
+      allowCustomValue: false,
+    }),
     ...(tab === "spans"
       ? [
           skillField("skill.in_scope", {
@@ -388,6 +401,20 @@ export const skillValueOptions = (data, field) => {
           label: entry.skillName ? `${entry.skillName} ${label}` : label,
         };
       }
+      if (field === "skill.file") {
+        // The value is "<version id>:<ordinal>"; the published path is only
+        // ever its label.
+        if (!isSkillFileValue(entry.value)) return null;
+        const path = entry.label ?? entry.value;
+        return {
+          value: entry.value,
+          label: OBSERVE_SKILL_COPY.fileOption(
+            entry.skillName,
+            entry.version,
+            path,
+          ),
+        };
+      }
       const value = entry.value ?? null;
       if (value === null || value === undefined) return null;
       return { value, label: entry.label ?? String(value) };
@@ -395,26 +422,79 @@ export const skillValueOptions = (data, field) => {
     .filter(Boolean);
 };
 
+// ISO `{from, to}` bounds, as observeRange returns them.
+const isoInstant = PropTypes.string.isRequired;
+const isoRangeShape = PropTypes.shape({ from: isoInstant, to: isoInstant });
+
 /**
  * Renders nothing; reads endpoint 5 for one Skills field while its picker is
  * open, and reports picker options to `onChange`. Mounted only for `SKILL`
  * fields, so no other picker depends on the Skills API.
+ *
+ * `range` is the `{from, to}` of the list being filtered. With it, values
+ * come from that range, cut to what the read accepts (skillPickerBounds), so
+ * a past range lists what was loaded then; the cut is worked out once, when
+ * the picker opens. Without it (panels outside Observe) the read keeps its
+ * default window. File read lists one skill's files, so it reads nothing
+ * until `skillId` is set.
  */
-function SkillValueOptionsProbe({ projectId, field, search, onChange }) {
+function SkillValueOptionsProbe({
+  projectId,
+  field,
+  search,
+  skillId,
+  range,
+  onChange,
+}) {
+  const filesOfOneSkill = field === "skill.file";
+  const rangeStart = range?.from;
+  const rangeEnd = range?.to;
+  // undefined: no range was given. null: none of the range has happened yet.
+  const bounds = useMemo(() => {
+    if (!rangeStart || !rangeEnd) return undefined;
+    return skillPickerBounds({ from: rangeStart, to: rangeEnd });
+  }, [rangeStart, rangeEnd]);
+  const rangeNotStarted = bounds === null;
   const query = useRuntimeFilterValues({
     projectId,
     field,
     q: search || undefined,
+    ...(bounds ? { from: bounds.from, to: bounds.to } : {}),
+    ...(filesOfOneSkill ? { skillId: skillId || undefined } : {}),
+    enabled: !rangeNotStarted && (!filesOfOneSkill || Boolean(skillId)),
   });
   const failed = query.isError;
   const pending = query.isPending && query.fetchStatus !== "idle";
+  const rangeClipped = Boolean(bounds?.clipped);
   const options = useMemo(
     () => (query.data ? skillValueOptions(query.data, field) : []),
     [query.data, field],
   );
+  // Retry in the picker re-reads this query. The callback handed up never
+  // changes, so the report below is not sent again on every render.
+  const latestRefetch = useRef(query.refetch);
   useEffect(() => {
-    onChange({ options, loading: pending, error: failed });
-  }, [options, pending, failed, onChange]);
+    latestRefetch.current = query.refetch;
+  }, [query.refetch]);
+  const retry = useCallback(() => latestRefetch.current?.(), []);
+  useEffect(() => {
+    onChange({
+      options,
+      loading: pending,
+      error: failed,
+      rangeClipped,
+      rangeNotStarted,
+      retry,
+    });
+  }, [
+    options,
+    pending,
+    failed,
+    rangeClipped,
+    rangeNotStarted,
+    retry,
+    onChange,
+  ]);
   useEffect(() => () => onChange(null), [onChange]);
   return null;
 }
@@ -423,7 +503,25 @@ SkillValueOptionsProbe.propTypes = {
   projectId: PropTypes.string,
   field: PropTypes.string.isRequired,
   search: PropTypes.string,
+  skillId: PropTypes.string,
+  range: isoRangeShape,
   onChange: PropTypes.func.isRequired,
+};
+
+/**
+ * The skill the panel's Skill rows select, when they select exactly one, or
+ * null. File read lists the published files of that one skill.
+ */
+export const selectedSkillId = (rows = []) => {
+  const chosen = new Set();
+  for (const row of rows || []) {
+    const includes = row?.operator === "in" || row?.operator === "equals";
+    if (row?.field === "skill.id" && includes) {
+      const values = Array.isArray(row.value) ? row.value : [row.value];
+      values.filter(isUuid).forEach((id) => chosen.add(id));
+    }
+  }
+  return chosen.size === 1 ? [...chosen][0] : null;
 };
 
 // Map a static trace field to a picker property. In spans view the root
@@ -484,6 +582,7 @@ export function mergeTraceFilterProperties({
   dynamicProperties = [],
   filterFields = [],
   skillTraces = false,
+  excludeFieldIds = [],
 }) {
   const effectivePropertyNamespace =
     propertyNamespace || defaultPropertyNamespace(tab, source);
@@ -564,6 +663,17 @@ export function mergeTraceFilterProperties({
         { suppliedRegistryId: field.registryId || field.property_id },
       );
     });
+  // A caller can leave out some of the panel's own static or Skills fields
+  // by id. Only those fields are dropped here; catalog properties are left
+  // as they are.
+  if (excludeFieldIds?.length) {
+    const excluded = new Set(excludeFieldIds);
+    return [
+      ...staticProps.filter((property) => !excluded.has(property.id)),
+      ...dynamicExtras,
+      ...fieldExtras,
+    ];
+  }
   return [...staticProps, ...dynamicExtras, ...fieldExtras];
 }
 
@@ -3748,6 +3858,31 @@ const SESSION_FREE_TEXT_FIELDS = new Set(["first_message", "last_message"]);
 const FREE_TEXT_NO_OPTIONS_TEXT =
   "No retained values found — type to search, or add an exact value";
 
+// A search that matches no listed value, on a field with no "Specify" row.
+const NO_MATCH_TEXT = "No values match this search.";
+
+// Copy for the closed Skills lists (allowCustomValue: false). They hold
+// recorded values only, so nothing here offers an exact value. The per-field
+// texts are keyed by the runtime values field.
+const SKILL_LIST_EMPTY_TEXT = Object.freeze({
+  "skill.name": "No skills were loaded in this time range.",
+  "skill.version_id": "No versions were loaded in this time range.",
+  "skill.file": "This skill read no files in this time range.",
+});
+const SKILL_LIST_NO_MATCH_TEXT = Object.freeze({
+  "skill.name": "No skills match this search.",
+  "skill.version_id": "No versions match this search.",
+  "skill.file": "No files match this search.",
+});
+const SKILL_PICKER_COPY = Object.freeze({
+  empty: SKILL_LIST_EMPTY_TEXT,
+  emptyFallback: "Nothing to list in this time range.",
+  noMatch: SKILL_LIST_NO_MATCH_TEXT,
+  notStarted: "Nothing in this time range has happened yet.",
+  unavailable: "This list couldn't be loaded. Please retry.",
+  triggerUnavailable: "Couldn't load values",
+});
+
 // Retain one extra code unit so the picker can report a clear limit error
 // instead of silently truncating oversized pasted values. The stored state and
 // every outbound search remain bounded even for an arbitrarily large paste.
@@ -3790,6 +3925,10 @@ function ValuePicker({
   source = "traces",
   property,
   singleSelect = false,
+  // Skills pickers only: the one skill whose files File read lists, and the
+  // `{from, to}` range their values are read for.
+  fileSkillId = null,
+  skillValueRange,
 }) {
   const [anchorEl, setAnchorEl] = useState(null);
   const [search, setSearch] = useState("");
@@ -4010,17 +4149,28 @@ function ValuePicker({
           : dashError
             ? "error"
             : dashboardReadState;
-  // A property whose values are fixed (`fixedValues`, from a schema field
-  // with allowCustomValue: false) takes no typed value, so its read message
-  // asks for none. Every other property keeps the message as it was.
-  const readMessage = getFilterValueReadMessage(readState, {
-    fixedValues: property?.fixedValues === true,
-  });
-  // A property that searches its own values retries through the screen
-  // (`onValuesRetry`), and offers Retry only when the screen gives one.
+  const readFailed = readState === "error" || readState === "degraded";
+  // A closed Skills list (Skill, Version, Ran after loading, File read) takes
+  // no exact value, so none of its copy may offer one. Likewise a property
+  // whose values are fixed (`fixedValues`, from a schema field with
+  // allowCustomValue: false) takes no typed value, so its read message asks
+  // for none. Every other property keeps the message as it was.
+  const closedSkillList = isSkillField && property?.allowCustomValue === false;
+  const readMessage =
+    closedSkillList && readFailed
+      ? SKILL_PICKER_COPY.unavailable
+      : getFilterValueReadMessage(readState, {
+          fixedValues: property?.fixedValues === true,
+        });
+  // Retry re-reads where the values came from: a property that searches its
+  // own values retries through the screen (`onValuesRetry`), and offers Retry
+  // only when the screen gives one; Skills fields re-run the runtime read; the
+  // rest re-read the dashboard catalog.
   const refetchOptions = searchesOwnValues
     ? property.onValuesRetry
-    : retryDashboardOptions || refetchDashboardOptions;
+    : isSkillField
+      ? skillValues?.retry
+      : retryDashboardOptions || refetchDashboardOptions;
   const canRetryOptions =
     !searchesOwnValues || typeof refetchOptions === "function";
 
@@ -4131,6 +4281,53 @@ function ValuePicker({
       !searchMatchesExistingOption,
   );
 
+  // What the closed trigger says while nothing is chosen. A closed Skills
+  // list has no options at rest (it reads them only while open), so it
+  // never falls back to asking for an exact value. With no options, a
+  // property's own words for an empty list (`noValuesText`) come first.
+  let triggerPlaceholder;
+  if (isLoading) {
+    triggerPlaceholder = "Loading...";
+  } else if (closedSkillList && readFailed) {
+    triggerPlaceholder = SKILL_PICKER_COPY.triggerUnavailable;
+  } else if (options.length === 0 && !closedSkillList) {
+    triggerPlaceholder =
+      noValuesText ||
+      (readFailed
+        ? "Enter an exact value or retry"
+        : "Search or enter an exact value");
+  } else {
+    triggerPlaceholder = singleSelect
+      ? "Select a value..."
+      : "Select values...";
+  }
+
+  // Why the list is empty. A missing skill (File read) and a range that has
+  // not started come first, whatever was typed into the search.
+  let emptyListText;
+  if (runtimeValuesField === "skill.file" && !fileSkillId) {
+    emptyListText = OBSERVE_SKILL_COPY.chooseSkillForFiles;
+  } else if (isSkillField && skillValues?.rangeNotStarted) {
+    emptyListText = SKILL_PICKER_COPY.notStarted;
+  } else if (noValuesText && (searchesOwnValues || !search)) {
+    // The property's own words. A property that searches its own values
+    // sets them while its answer is empty, whatever was searched.
+    emptyListText = noValuesText;
+  } else if (closedSkillList) {
+    emptyListText = search
+      ? SKILL_PICKER_COPY.noMatch[runtimeValuesField] || NO_MATCH_TEXT
+      : SKILL_PICKER_COPY.empty[runtimeValuesField] ||
+        SKILL_PICKER_COPY.emptyFallback;
+  } else if (search) {
+    emptyListText = hasMoreDashboardValues
+      ? "No matching values found yet. Continue searching."
+      : NO_MATCH_TEXT;
+  } else {
+    emptyListText = hasMoreDashboardValues
+      ? "No values found yet. Continue searching or enter an exact value."
+      : FREE_TEXT_NO_OPTIONS_TEXT;
+  }
+
   const closePicker = useCallback(
     ({ restoreFocus = false } = {}) => {
       const triggerEl = anchorEl;
@@ -4168,6 +4365,8 @@ function ValuePicker({
           projectId={projectId}
           field={runtimeValuesField}
           search={backendValueSearch}
+          skillId={fileSkillId || undefined}
+          range={skillValueRange}
           onChange={setSkillValues}
         />
       )}
@@ -4200,16 +4399,7 @@ function ValuePicker({
       >
         {selectedValues.length === 0 ? (
           <Typography sx={{ fontSize: 11, color: "text.disabled", flex: 1 }}>
-            {isLoading
-              ? "Loading..."
-              : options.length === 0
-                ? noValuesText ||
-                  (readState === "error" || readState === "degraded"
-                    ? "Enter an exact value or retry"
-                    : "Search or enter an exact value")
-                : singleSelect
-                  ? "Select a value..."
-                  : "Select values..."}
+            {triggerPlaceholder}
           </Typography>
         ) : singleSelect ? (
           // Plain text instead of a chip — chips read as "removable token
@@ -4378,6 +4568,17 @@ function ValuePicker({
               ? "Select a single value"
               : "Select one or more values (multi-select)"}
           </Typography>
+          {isSkillField && skillValues?.rangeClipped && (
+            // The read covers the last 30 days of a longer range; say so.
+            <Typography
+              variant="s3"
+              color="text.secondary"
+              data-filter-value-range-note
+              sx={{ display: "block", mt: 0.5, px: 0.25 }}
+            >
+              {OBSERVE_SKILL_COPY.pickerRangeClipped}
+            </Typography>
+          )}
         </Box>
         <Divider />
         <Box
@@ -4451,14 +4652,14 @@ function ValuePicker({
           {!isLoading &&
             !isFetchingNextDashboardPage &&
             !readMessage &&
+            !showCustomValueRow &&
             // A property that searches its own values also says when a
             // search found none. Its screen sets `noValuesText` while its
             // answer is empty, so the words show even above a value it still
             // lists (the selected one).
             (searchesOwnValues
-              ? (Boolean(noValuesText) || filtered.length === 0) &&
-                !showCustomValueRow
-              : !search && filtered.length === 0) && (
+              ? Boolean(noValuesText) || filtered.length === 0
+              : !customSearchValueTooLong && filtered.length === 0) && (
               <Typography
                 sx={{
                   p: 1.5,
@@ -4467,10 +4668,7 @@ function ValuePicker({
                   color: "text.disabled",
                 }}
               >
-                {noValuesText ||
-                  (hasMoreDashboardValues
-                    ? "No values found yet. Continue searching or enter an exact value."
-                    : FREE_TEXT_NO_OPTIONS_TEXT)}
+                {emptyListText}
               </Typography>
             )}
           {/* Custom-value row is rendered below in the showCustomValueRow
@@ -4711,9 +4909,13 @@ function FilterRow({
   propertyFilter,
   customProperty,
   takenRowGroups = NO_ROW_GROUPS,
+  skillScopeId = null,
+  skillValueRange,
 }) {
   const [pickerAnchor, setPickerAnchor] = useState(null);
   const selectedProp = findTraceFilterProperty(properties, filter);
+  const isSkillRow =
+    (selectedProp?.apiColType ?? filter.apiColType) === SKILL_COL_TYPE;
   // Properties that share a `rowGroup` go on one row at a time: while another
   // row holds one of them, this row's picker leaves the whole group out, the
   // typed property included.
@@ -5186,8 +5388,20 @@ function FilterRow({
     }
 
     const PickerComponent = ValuePickerOverride || ValuePicker;
+    // Skills pickers read values for the filtered list's range, and File
+    // read also needs the one skill the panel selects. Other pickers get
+    // neither prop.
+    const skillPickerProps = isSkillRow
+      ? {
+          skillValueRange,
+          ...(filter.field === "skill.file"
+            ? { fileSkillId: skillScopeId }
+            : {}),
+        }
+      : {};
     return (
       <PickerComponent
+        {...skillPickerProps}
         propertyId={filter.field}
         propertyCategory={filter.fieldCategory}
         fieldType={normalizedType}
@@ -5387,6 +5601,15 @@ const TraceFilterPanel = ({
   // on. Panels whose filters are not sent to the list APIs (the trace
   // drawer's client-side span filter) pass false.
   skillFields = true,
+  // The `{from, to}` range of the list this panel filters, when the page has
+  // one (Observe). The Skills pickers read their values for that range.
+  skillPickerWindow: skillValueRange,
+  // Ids of the panel's own static or Skills fields to leave out. Unlike
+  // propertyFilter it never touches catalog properties, so the picker keeps
+  // the catalog's exact category counts. Pass an array that keeps its
+  // identity between renders. It is not applied when the caller passes its
+  // own properties list.
+  excludeFieldIds,
   isSpansView = false,
   attributeSource: attributeSourceOverride,
   catalogError: externalCatalogError = false,
@@ -5477,6 +5700,7 @@ const TraceFilterPanel = ({
       dynamicProperties,
       filterFields,
       skillTraces,
+      excludeFieldIds,
     });
     return propertyFilter ? merged.filter(propertyFilter) : merged;
   }, [
@@ -5489,6 +5713,7 @@ const TraceFilterPanel = ({
     tab,
     isSpansView,
     skillTraces,
+    excludeFieldIds,
   ]);
   const propsLoading = skipDynamicProperties ? false : dynamicPropsLoading;
   const hasSkillProperties = useMemo(
@@ -6486,6 +6711,9 @@ const TraceFilterPanel = ({
     if (!open) setAiNotice("");
   }, [open]);
 
+  // File read lists the files of the one skill the Skill rows select.
+  const fileReadSkillId = selectedSkillId(rows);
+
   return (
     <Popover
       open={open}
@@ -6658,6 +6886,8 @@ const TraceFilterPanel = ({
                   index={idx}
                   properties={properties}
                   projectId={observeId}
+                  skillScopeId={fileReadSkillId}
+                  skillValueRange={skillValueRange}
                   allowWorkspaceScope={allowWorkspaceScope}
                   onChange={handleChange}
                   onRemove={handleRemove}
@@ -6940,6 +7170,8 @@ TraceFilterPanel.propTypes = {
   isSimulator: PropTypes.bool,
   freeSoloValues: PropTypes.oneOfType([PropTypes.bool, PropTypes.func]),
   skillFields: PropTypes.bool,
+  skillPickerWindow: isoRangeShape,
+  excludeFieldIds: PropTypes.arrayOf(PropTypes.string),
   isSpansView: PropTypes.bool,
   attributeSource: PropTypes.oneOf(["traces", "spans"]),
   catalogError: PropTypes.bool,

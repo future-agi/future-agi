@@ -178,8 +178,8 @@ export default function PathsView({
     Boolean(absentTemplateOf("/model-hub/r4/runs/launch-check/paths/"));
   const A = useRunPaths(prun, { enabled: !pathsHeld && Boolean(prun) });
   const B = useRunPaths(pcmp, { enabled: !pathsHeld && Boolean(pcmp) });
-  const agg = pathsHeld ? null : A.data ?? null;
-  const cmpAgg = !pathsHeld && pcmp ? B.data ?? null : null;
+  const agg = pathsHeld || A.held ? null : A.data ?? null;
+  const cmpAgg = !pathsHeld && !B.held && pcmp ? B.data ?? null : null;
   const compare = Boolean(pcmp && cmpAgg);
   // While the paths route is not in this release the tab is one notice that
   // says what Paths will do and opens Matrix — no toolbar of dead controls.
