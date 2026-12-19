@@ -274,6 +274,11 @@ def test_test_executor_column_mismatch_excludes_other_org_and_names_same_org():
         patch.object(
             test_executor, "build_simulation_context_map", return_value=({}, {})
         ),
+        patch.object(
+            test_executor,
+            "failed_evaluation_reason",
+            side_effect=lambda err: str(err),
+        ),
     ):
         eval_other = SimpleNamespace(
             id=uuid.uuid4(),
@@ -281,6 +286,8 @@ def test_test_executor_column_mismatch_excludes_other_org_and_names_same_org():
             eval_template=SimpleNamespace(name="tpl"),
             mapping={"input": other_col_id},
             config={},
+            status=None,
+            save=MagicMock(),
         )
         with pytest.raises(test_executor.EvalConfigError) as exc_other:
             executor._run_single_simulate_evaluation(
@@ -297,6 +304,8 @@ def test_test_executor_column_mismatch_excludes_other_org_and_names_same_org():
             eval_template=SimpleNamespace(name="tpl"),
             mapping={"input": own_col_id},
             config={},
+            status=None,
+            save=MagicMock(),
         )
         with pytest.raises(test_executor.EvalConfigError) as exc_own:
             executor._run_single_simulate_evaluation(
@@ -382,7 +391,7 @@ def test_xl_column_mismatch_excludes_other_org_and_names_same_org():
     mh_tasks = types.ModuleType("model_hub.tasks.user_evaluation")
     mh_tasks.trigger_error_localization_for_simulate = MagicMock()
     mh_evals = types.ModuleType("model_hub.views.utils.evals")
-    mh_evals.failed_evaluation_reason = MagicMock(return_value="failed")
+    mh_evals.failed_evaluation_reason = MagicMock(side_effect=lambda err: str(err))
     mh_evals.run_eval_func = MagicMock()
     sim_models = types.ModuleType("simulate.models")
     sim_models.Scenarios = fake_scenarios
