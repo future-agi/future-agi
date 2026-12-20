@@ -29,6 +29,10 @@ test('AUTH-E2E-026: AWS Marketplace onboarding exchange fails closed on invalid 
       headers: { Origin: appOrigin, 'Content-Type': 'application/json' },
       data: { code: 'synthetic-unknown-exchange-code' },
     });
+    test.skip(
+      unknownCode.status() === 405,
+      'AWS Marketplace onboarding-exchange route is not mounted on OSS self-host installs',
+    );
     expect(unknownCode.status()).toBe(400);
     expect(unknownCode.headers()['cache-control']).toContain('no-store');
     expect(unknownCode.headers()['referrer-policy']).toBe('no-referrer');

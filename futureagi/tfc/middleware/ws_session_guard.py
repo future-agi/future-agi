@@ -143,7 +143,7 @@ class SessionGuard:
         # The app finds this guard here to name the organization it serves.
         scope = {**scope, "session_guard": self}
         inbox: asyncio.Queue[Any] = asyncio.Queue()
-        reader: dict[str, Any] = {}
+        pending_read: dict[str, Any] = {}
         disconnected = asyncio.Event()
 
         async def pump():
@@ -158,7 +158,7 @@ class SessionGuard:
         async def close(message):
             """Send a close (the guard's or the consumer's) so that it reaches the client."""
             self.closed = True
-            pending = reader.get("task")
+            pending = pending_read.get("task")
             stopped = False
             if not disconnected.is_set() and pending is not None and not pending.done():
                 pending.cancel()
@@ -200,8 +200,8 @@ class SessionGuard:
                 )
                 return
 
-        reader["task"] = asyncio.ensure_future(pump())
-        tasks = [reader["task"], asyncio.ensure_future(watch())]
+        pending_read["task"] = asyncio.ensure_future(pump())
+        tasks = [pending_read["task"], asyncio.ensure_future(watch())]
         try:
             return await app(scope, inbox.get, guarded_send)
         finally:
