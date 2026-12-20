@@ -191960,6 +191960,15 @@ export const TracerTopicsEditsListResponse = zod.object({
   status: zod.boolean().default(tracerTopicsEditsListResponseStatusDefault),
   result: zod.object({
     version: zod.number(),
+    current_at: zod.iso.datetime({ offset: true }).optional(),
+    first: zod
+      .object({
+        version: zod.number(),
+        at: zod.iso.datetime({ offset: true }),
+        topics: zod.number(),
+        units: zod.string().min(1),
+      })
+      .optional(),
     edits: zod.array(
       zod.object({
         id: zod.guid(),

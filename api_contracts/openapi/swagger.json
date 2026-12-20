@@ -379255,6 +379255,37 @@
                 }
             }
         },
+        "TopicFirstList": {
+            "required": [
+                "version",
+                "at",
+                "topics",
+                "units"
+            ],
+            "type": "object",
+            "properties": {
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "topics": {
+                    "title": "Topics",
+                    "type": "integer"
+                },
+                "units": {
+                    "title": "Units",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
         "TopicActor": {
             "required": [
                 "id",
@@ -379361,6 +379392,15 @@
                 "version": {
                     "title": "Version",
                     "type": "integer"
+                },
+                "current_at": {
+                    "title": "Current at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "first": {
+                    "$ref": "#/definitions/TopicFirstList"
                 },
                 "edits": {
                     "type": "array",

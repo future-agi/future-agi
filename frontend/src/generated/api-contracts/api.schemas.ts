@@ -80964,6 +80964,14 @@ export interface TopicsDashboardWidgetResponseApi {
   result: TopicsDashboardWidgetResultApi;
 }
 
+export interface TopicFirstListApi {
+  version: number;
+  at: string;
+  topics: number;
+  /** @minLength 1 */
+  units: string;
+}
+
 export type TopicEditItemApiOp =
   (typeof TopicEditItemApiOp)[keyof typeof TopicEditItemApiOp];
 
@@ -81008,6 +81016,8 @@ export interface TopicHiddenItemApi {
 
 export interface TopicEditsApi {
   version: number;
+  current_at?: string;
+  first?: TopicFirstListApi;
   edits: TopicEditItemApi[];
   hidden?: TopicHiddenItemApi[];
 }
