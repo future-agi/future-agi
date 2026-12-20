@@ -611,7 +611,10 @@ describe("Agent Connect scan & PreflightStatus wiring", () => {
       "ImportError: missing sdk",
     );
     await user.click(screen.getByRole("button", { name: "Logs" }));
-    expect(screen.getByText("sbx-preflight")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Copy debug details" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("sbx-preflight")).not.toBeInTheDocument();
   });
 });
 
