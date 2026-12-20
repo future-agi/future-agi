@@ -1,5 +1,7 @@
 import json
+from collections.abc import Callable
 from decimal import Decimal
+from typing import Any
 
 from agentcc.services.cost_pricing import is_unpriced_log, log_cost_source
 from tfc.services.csv_export import DEFAULT_MAX_EXPORT_ROWS, ExportColumn, ExportService
@@ -52,10 +54,16 @@ def _json_field(log, col):
     return str(val) if val is not None else None
 
 
+def _column_extractor(col: str) -> Callable[[Any], Any]:
+    def _extract(log: Any) -> Any:
+        return _csv_cell(log, col)
+
+    return _extract
+
+
 def _export_column_specs() -> list[ExportColumn]:
     return [
-        ExportColumn(header=col, source=lambda log, c=col: _csv_cell(log, c))
-        for col in CSV_COLUMNS
+        ExportColumn(header=col, source=_column_extractor(col)) for col in CSV_COLUMNS
     ]
 
 

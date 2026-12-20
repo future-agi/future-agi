@@ -30,6 +30,7 @@ def test_sanitize_csv_cell_escapes_prefixes_and_preserves_numbers() -> None:
     assert sanitize_csv_cell("@SUM(1,2)") == "'@SUM(1,2)"
     assert sanitize_csv_cell("\t=1") == "'\t=1"
     assert sanitize_csv_cell("\r=1") == "'\r=1"
+    assert sanitize_csv_cell("\n=1") == "'\n=1"
     assert sanitize_csv_cell("  =cmd") == "'  =cmd"
     assert sanitize_csv_cell("normal text") == "normal text"
     assert sanitize_csv_cell(None) == ""

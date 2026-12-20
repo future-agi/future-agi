@@ -13,7 +13,7 @@ from typing import Any
 from django.http import StreamingHttpResponse
 
 DEFAULT_MAX_EXPORT_ROWS = 10_000
-_SPREADSHEET_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_SPREADSHEET_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
