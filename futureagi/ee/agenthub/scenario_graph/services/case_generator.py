@@ -26,6 +26,7 @@ from ee.agenthub.scenario_graph.services.case_transformer import (
 from ee.agenthub.scenario_graph.services.payload_builder import (
     build_sda_payload,
 )
+from tfc.constants.api_calls import APICallTypeChoices
 
 logger = structlog.get_logger(__name__)
 
@@ -102,19 +103,18 @@ def generate_cases_for_intent(
     org_id = agent_context.get("organization_id")
     if org_id:
         try:
-            from ee.usage.models.usage import APICallTypeChoices
-        except ImportError:
-            APICallTypeChoices = None
-        try:
             from ee.usage.services.metering import check_usage
         except ImportError:
+            # Usage metering is not installed (OSS build): generate unmetered.
+            logger.info("usage_metering_unavailable", step="case_generation_precheck")
             check_usage = None
 
-        usage_check = check_usage(
-            org_id, APICallTypeChoices.SYNTHETIC_DATA_GENERATION.value
-        )
-        if not usage_check.allowed:
-            raise ValueError(usage_check.reason or "Usage limit exceeded")
+        if check_usage is not None:
+            usage_check = check_usage(
+                org_id, APICallTypeChoices.SYNTHETIC_DATA_GENERATION.value
+            )
+            if not usage_check.allowed:
+                raise ValueError(usage_check.reason or "Usage limit exceeded")
 
     # Generate raw data via SDA
     generated_data, actual_cost = _generate_raw_data_from_sda(
@@ -347,17 +347,14 @@ def _log_generation_cost(
     """Log token usage and deduct cost for the generation."""
     try:
         try:
-            from ee.usage.models.usage import APICallTypeChoices
-        except ImportError:
-            APICallTypeChoices = None
-        try:
             from ee.usage.utils.usage_entries import (
                 count_text_tokens,
                 log_and_deduct_cost_for_api_request,
             )
         except ImportError:
-            count_text_tokens = None
-            log_and_deduct_cost_for_api_request = None
+            # Usage metering is not installed (OSS build): nothing to log.
+            logger.info("usage_metering_unavailable", step="case_generation_cost")
+            return
 
         if not hasattr(generated_data, "columns"):
             return

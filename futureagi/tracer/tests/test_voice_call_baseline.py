@@ -399,7 +399,11 @@ def _run_top_span(patch: pytest.MonkeyPatch, call: dict) -> tuple[dict, Any]:
     patch.setattr(collector_ingest, "resolve_system_emit_credentials", _system_key)
     patch.setattr(collector_ingest, "resolve_workspace_emit_credentials", _system_key)
     patch.setattr(sim_emit, "export_sim_spans", _keep_dict)
-    patch.setattr(sim_emit, "OTLPSpanExporter", _KeepingExporter)
+    patch.setattr(
+        sim_emit,
+        "span_exporter",
+        lambda protocol, **kwargs: _KeepingExporter(**kwargs),
+    )
     patch.setattr(
         op, "emit_span_ingestion_usage", lambda **kw: seen["usage"].append(kw)
     )

@@ -1565,6 +1565,7 @@ class CandidateScope(unittest.TestCase):
             (".github/scripts/ci_scope.py",),
             (".github/actions/backend-test-packages/database/action.yml",),
             (".github/actions/checkout-ee/action.yml",),
+            (".github/actions/release-pointer/action.yml",),
         ):
             with self.subTest(paths=paths):
                 result = self.pull_request(*paths)

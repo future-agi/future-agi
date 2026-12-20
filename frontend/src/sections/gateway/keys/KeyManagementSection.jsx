@@ -61,6 +61,12 @@ import CreateKeyDialog from "./CreateKeyDialog";
 import EditKeyDialog from "./EditKeyDialog";
 import KeyDetailDrawer from "./KeyDetailDrawer";
 import OneTimeKeyReveal from "./OneTimeKeyReveal";
+import RotateSecretDialog from "./RotateSecretDialog";
+import {
+  CONFIG_KEY_ROTATE_REASON,
+  canRotateSecret,
+  isConfigKey,
+} from "./secretRotation";
 import { useKeyRevocation } from "./useKeyRevocation";
 import {
   canRotate,
@@ -376,6 +382,18 @@ function ActionsCell({ data, context }) {
             Rotate
           </MenuItem>
         )}
+        {effectiveStatus === "active" && canRevoke && (
+          <MenuItem
+            disabled={!canRotateSecret(data, context.canRevoke)}
+            title={isConfigKey(data) ? CONFIG_KEY_ROTATE_REASON : undefined}
+            onClick={run(
+              canRotateSecret(data, context.canRevoke),
+              context.onRotateSecret,
+            )}
+          >
+            Rotate secret
+          </MenuItem>
+        )}
         <MenuItem
           disabled={!canRevoke}
           onClick={run(canRevoke, context.onRevoke)}
@@ -492,6 +510,7 @@ export default function KeyManagementSection() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState(null);
   const [rotateTarget, setRotateTarget] = useState(null);
+  const [rotateSecretTarget, setRotateSecretTarget] = useState(null);
   const [revokeTarget, setRevokeTarget] = useState(null);
   const [revokeWarning, setRevokeWarning] = useState(null);
   const detailRef = useRef(null);
@@ -753,6 +772,14 @@ export default function KeyManagementSection() {
     });
   };
 
+  // Rotate secret takes the same permission as Revoke (TH-14033).
+  const requestRotateSecret = useCallback(
+    (key) => {
+      if (canRotateSecret(key, canRevoke)) setRotateSecretTarget(key);
+    },
+    [canRevoke],
+  );
+
   const gridContext = useMemo(
     () => ({
       canWrite,
@@ -761,9 +788,17 @@ export default function KeyManagementSection() {
       onOpen: (key) => setOpenId(key.id),
       onEdit: (key) => setEditTarget(key),
       onRotate: requestRotate,
+      onRotateSecret: requestRotateSecret,
       onRevoke: requestRevoke,
     }),
-    [canWrite, canRevoke, userId, requestRotate, requestRevoke],
+    [
+      canWrite,
+      canRevoke,
+      userId,
+      requestRotate,
+      requestRotateSecret,
+      requestRevoke,
+    ],
   );
 
   const columnDefs = useMemo(
@@ -1087,8 +1122,22 @@ export default function KeyManagementSection() {
         }
         onEdit={(key) => setEditTarget(key)}
         onRotate={requestRotate}
+        onRotateSecret={requestRotateSecret}
         onRevoke={requestRevoke}
       />
+
+      {rotateSecretTarget && (
+        <RotateSecretDialog
+          open
+          keyData={rotateSecretTarget}
+          onClose={(rotated) => {
+            const target = rotateSecretTarget;
+            setRotateSecretTarget(null);
+            // Show the key's page, where the switch to the new secret is followed.
+            if (rotated && target) setOpenId(target.id);
+          }}
+        />
+      )}
 
       <CreateKeyDialog
         open={createShown}

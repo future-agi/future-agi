@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import chevron
+import chevron.tokenizer
 import litellm
 import structlog
 import yaml
@@ -909,7 +910,11 @@ chevron.renderer._get_key = _mustache_get_key
 
 
 def render_template(
-    template_str: str, context: dict, template_format: str | None = None
+    template_str: str,
+    context: dict,
+    template_format: str | None = None,
+    *,
+    escape_mustache: bool = True,
 ) -> str:
     """
     Render a template string with the given context.
@@ -919,6 +924,8 @@ def render_template(
         template_str: The template string
         context: Dictionary of variables to substitute
         template_format: One of 'f-string', 'mustache', 'jinja2' (default: jinja2)
+        escape_mustache: HTML-escape Mustache variables. Experiments pass False
+            so cell values (JSON, quotes, <, &) reach the model as written.
 
     Returns:
         Rendered string
@@ -946,7 +953,14 @@ def render_template(
     elif template_format == TEMPLATE_FORMAT_MUSTACHE:
         # Keys are looked up as data only (_mustache_get_key). Partials are
         # not supported, so nothing is read from disk.
-        rendered = str(chevron.render(template_str, context, partials_path=None))
+        template: str | list = template_str
+        if not escape_mustache:
+            # {{name}} renders like {{{name}}}: the value is inserted raw.
+            template = [
+                ("no escape", key) if tag == "variable" else (tag, key)
+                for tag, key in chevron.tokenizer.tokenize(template_str)
+            ]
+        rendered = str(chevron.render(template, context, partials_path=None))
         if len(rendered) > _MAX_JINJA_RENDER_CHARS:
             raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS)
         return rendered
@@ -1021,7 +1035,14 @@ def _is_list_literal(value: str) -> bool:
 
 
 def populate_placeholders(
-    messages: list[dict], dataset_id, row_id, col_id, model_name, template_format=None
+    messages: list[dict],
+    dataset_id,
+    row_id,
+    col_id,
+    model_name,
+    template_format=None,
+    *,
+    escape_mustache=True,
 ):
     try:
         dataset = Dataset.objects.get(id=dataset_id)
@@ -1122,6 +1143,7 @@ def populate_placeholders(
                     model_name,
                     template_format=template_format,
                     prepared_texts=prepared_texts,
+                    escape_mustache=escape_mustache,
                 )
             elif isinstance(content, str):
                 processed_content = process_string_content(
@@ -1132,6 +1154,7 @@ def populate_placeholders(
                     model_name,
                     template_format=template_format,
                     prepared_texts=prepared_texts,
+                    escape_mustache=escape_mustache,
                 )
 
             if not processed_content and template_format != TEMPLATE_FORMAT_FSTRING:
@@ -1172,6 +1195,7 @@ def process_list_content(
     template_format=None,
     *,
     prepared_texts=None,
+    escape_mustache=True,
 ):
     """Process list-type content with proper media handling"""
     processed_content = []
@@ -1187,6 +1211,7 @@ def process_list_content(
                 model_name,
                 template_format=template_format,
                 prepared_texts=prepared_texts,
+                escape_mustache=escape_mustache,
             )
             processed_content.extend(text_segments)
         else:
@@ -1213,6 +1238,7 @@ def process_string_content(
     template_format=None,
     *,
     prepared_texts=None,
+    escape_mustache=True,
 ):
     """Process string-type content with proper media handling."""
     return process_text_with_media(
@@ -1223,6 +1249,7 @@ def process_string_content(
         model_name,
         template_format=template_format,
         prepared_texts=prepared_texts,
+        escape_mustache=escape_mustache,
     )
 
 
@@ -1359,6 +1386,7 @@ def process_text_with_media(
     template_format=None,
     *,
     prepared_texts=None,
+    escape_mustache=True,
 ):
     """Process text content, handling both templates and media placeholders."""
     part = _PreparedText(text) if prepared_texts is None else prepared_texts[text]
@@ -1375,6 +1403,7 @@ def process_text_with_media(
                 part.text,
                 context,
                 template_format=effective_format,
+                escape_mustache=escape_mustache,
             )
         except PromptRenderLimitError:
             raise

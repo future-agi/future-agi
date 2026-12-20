@@ -262,6 +262,10 @@ def _run_first_signup_for_mcp_seed(
         stack.enter_context(
             patch.dict("os.environ", {"ALLOW_ANY_EMAIL": "true"}, clear=False)
         )
+        # The blocked-domain lookup is a database read; no domain is blocked.
+        stack.enter_context(
+            patch("accounts.utils.is_blocked_email_domain", return_value=False)
+        )
         stack.enter_context(
             patch(
                 "accounts.utils.UserSignupSerializer", return_value=serializer_instance
