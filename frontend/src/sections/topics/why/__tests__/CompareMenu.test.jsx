@@ -578,6 +578,44 @@ describe("Compare, for a topic", () => {
     });
   });
 
+  it("asks the same topic as two groups of its sessions", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e6", status: "pending" } },
+    });
+    renderMenu("Member", topicExplanation());
+    fireEvent.click(compareButton());
+    fireEvent.click(await screen.findByTestId("why-compare-groups"));
+    fireEvent.change(await screen.findByTestId("why-compare-groups-key"), {
+      target: { value: "language" },
+    });
+    fireEvent.change(screen.getByTestId("why-compare-groups-a"), {
+      target: { value: "Spanish" },
+    });
+    fireEvent.change(screen.getByTestId("why-compare-groups-b"), {
+      target: { value: "English" },
+    });
+    fireEvent.click(screen.getByTestId("why-compare-groups-go"));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    // The topic and its lens stay: only a topic's gap is split by lane.
+    expect(axios.post).toHaveBeenCalledWith("/tracer/why/explanations/", {
+      project_id: "p1",
+      metric: {
+        type: "topic_measure",
+        id: "resolution_rate",
+        topic_id: TOPIC_ID,
+        lens: "want",
+      },
+      start: "2026-11-18T00:00:00+00:00",
+      end: "2026-12-02T00:00:00+00:00",
+      bucket: "day",
+      compare: "groups",
+      split: { key: "attr:language", a: "Spanish", b: "English" },
+    });
+  });
+
   it.each([
     [
       "a filtered topic",

@@ -320,7 +320,9 @@ def _metric(project, topic):
 
 
 @pytest.mark.django_db
-def test_a_topic_group_comparison_runs_every_stage(observe_project, monkeypatch):
+def test_a_topic_group_comparison_runs_every_stage(
+    observe_project, monkeypatch, auth_client, opened
+):
     topic = _seed(observe_project)
     metric = _metric(observe_project, topic)
     monkeypatch.setattr(
@@ -384,6 +386,14 @@ def test_a_topic_group_comparison_runs_every_stage(observe_project, monkeypatch)
     assert "change_journey" not in result
     assert explanations.recheck(saved, now=now) == UNKNOWN
     assert explanations.relane(pk) is False
+    # The page reads both groups from the detail, as saved.
+    detail = auth_client.get(f"/tracer/why/explanations/{pk}/")
+    assert detail.status_code == 200, detail.content
+    served = detail.json()["result"]
+    assert served["request"]["compare"] == {"mode": groups.GROUPS}
+    assert served["request"]["split"] == SPLIT
+    assert served["result"]["series"]["reference"]["label"] == "English"
+    assert served["result"]["change"]["groups"]["a"]["value"] == "Spanish"
 
 
 @pytest.mark.django_db
