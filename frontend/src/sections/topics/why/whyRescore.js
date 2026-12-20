@@ -45,6 +45,36 @@ export function rescoreOffer(explanation) {
 }
 
 /**
+ * The ⋯ menu's re-score once one has finished: a toggle between the
+ * re-scored page and the original scores, as the design's "Re-score with
+ * v4" toggles ("Showing the original scores again."). `{ label, toast }`
+ * for the item while `showsOriginal` is as given, or null while no finished
+ * re-score is saved on the explanation.
+ */
+export function rescoreToggle(explanation, showsOriginal = false) {
+  const offer = rescoreOffer(explanation);
+  const model = rescoreModel(explanation);
+  if (!offer || model?.status !== RESCORE_STATUS.COMPLETED) return null;
+  return showsOriginal
+    ? {
+        label: `Show ${model.new} (re-scored)`,
+        toast: `Showing the ${model.noun} re-scored with ${model.new} again.`,
+      }
+    : {
+        label: "Show original scores",
+        toast: "Showing the original scores again.",
+      };
+}
+
+/**
+ * The explanation as it reads with its original scores: without its
+ * re-score, so no re-scored ruler, check or flips are drawn.
+ */
+export function withoutRescore(explanation) {
+  return explanation ? { ...explanation, rescore: null } : explanation;
+}
+
+/**
  * Asks the server for a re-score. Without `confirmedRows` nothing starts:
  * `{ quote, old, new }` comes back, the estimate to confirm. With the
  * quote's rows (and `confirm` when the quote needs it), the run starts and

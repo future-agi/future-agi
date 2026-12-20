@@ -121,9 +121,13 @@ export default function DoseChart({ model, worse = null, eventId = null }) {
     y2: py(fit(to)),
   });
   // The fitted line's way, not a claim that every day follows it.
+  // Drawn from the same-days check, the line runs between its two levels.
   let tip =
     "Each dot is a day: across, its mean hourly rollout; up, the number. " +
-    "The line is the straight fit through the dots";
+    (model.fromCheck
+      ? "The line runs from the runs without the change to the runs with " +
+        "it, on the same days"
+      : "The line is the straight fit through the dots");
   if (model.sign === 0) tip += ", and it is flat.";
   else tip += `: it ${model.sign < 0 ? "falls" : "rises"} as rollout grows.`;
   // Screen readers hear which part of the line is measured and which runs
@@ -434,6 +438,8 @@ DoseChart.propTypes = {
       text: PropTypes.string.isRequired,
     }),
     unit: PropTypes.string,
+    /** true when the line runs between the same-days check's levels. */
+    fromCheck: PropTypes.bool,
     /** The line's two ends, named: `{ start, end }`. */
     ends: PropTypes.shape({
       start: PropTypes.string.isRequired,

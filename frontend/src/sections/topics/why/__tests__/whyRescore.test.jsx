@@ -45,7 +45,9 @@ import {
   requestRescore,
   rescoreModel,
   rescoreOffer,
+  rescoreToggle,
   rescoredResult,
+  withoutRescore,
 } from "../whyRescore";
 
 const theme = createTheme({ palette: palette("light") });
@@ -154,6 +156,34 @@ describe("The re-score's offer and request", () => {
     agent.result = { ...agent.result, family: "agent" };
     expect(rescoreOffer(agent)).toBeNull();
     expect(rescoreOffer({ ...measured(), status: "running" })).toBeNull();
+  });
+
+  it("turns the item into a toggle back to the original scores once a re-score finished", () => {
+    // None while no re-score is saved, or while it runs: the item offers
+    // the re-score itself.
+    expect(rescoreToggle(measured())).toBeNull();
+    expect(
+      rescoreToggle(measured({ rescore: { ...RESCORE, status: "running" } })),
+    ).toBeNull();
+    // Finished: the page shows the re-score, and the item goes back to the
+    // original scores with the design's toast, then forth again.
+    const done = measured({ rescore: RESCORE });
+    expect(rescoreToggle(done)).toEqual({
+      label: "Show original scores",
+      toast: "Showing the original scores again.",
+    });
+    expect(rescoreToggle(done, true)).toEqual({
+      label: "Show Tone v4 (re-scored)",
+      toast: "Showing the traces re-scored with Tone v4 again.",
+    });
+    // The original scores are the explanation without its re-score: no
+    // re-scored ruler or check is read from it.
+    const original = withoutRescore(done);
+    expect(original.rescore).toBeNull();
+    expect(original.result).toBe(done.result);
+    expect(rescoreModel(original)).toBeNull();
+    expect(rescoredResult(original)).toBe(done.result);
+    expect(withoutRescore(null)).toBeNull();
   });
 
   it("reads the estimate from the 409 that starts nothing", async () => {

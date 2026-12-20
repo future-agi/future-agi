@@ -27,10 +27,15 @@ import { LANE_ICON, windowText } from "./whyApi";
 const FALLBACK_ICON = "solar:notes-linear";
 const WEEKLY_ORIGIN = { from: "weekly-changes" };
 
+// Two lines, as the design's row: the lane icon, the whole name (wrapped,
+// never cut to a few letters) and the day on the first; the lane and role
+// under the name on the second.
 const rowSx = {
-  display: "flex",
-  alignItems: "center",
-  gap: 1,
+  display: "grid",
+  gridTemplateColumns: "16px minmax(0, 1fr) auto",
+  alignItems: "start",
+  columnGap: 1,
+  rowGap: 0.25,
   width: "100%",
   px: 1,
   py: 0.75,
@@ -84,7 +89,7 @@ function AllChangesRow({
     };
   }
   // What the change is in full (its whole name, time, lane and where it was
-  // read), on hover, as the design's row tip; the row cuts a long name.
+  // read), on hover, as the design's row tip.
   const details = changeDetails(change);
   return (
     <Box component="li" sx={{ listStyle: "none" }}>
@@ -97,32 +102,31 @@ function AllChangesRow({
           <Iconify
             icon={LANE_ICON[change.lane] ?? FALLBACK_ICON}
             width={14}
-            sx={{ flexShrink: 0, color: "text.secondary" }}
+            sx={{ mt: 0.25, color: "text.secondary" }}
           />
-          <Typography variant="s1" noWrap sx={{ minWidth: 0 }}>
+          <Typography
+            variant="s1"
+            data-testid="why-all-changes-name"
+            sx={{ minWidth: 0, overflowWrap: "anywhere" }}
+          >
             {change.label}
           </Typography>
-          {change.day && (
-            <Typography
-              variant="s3"
-              noWrap
-              sx={{
-                flexShrink: 0,
-                color: "text.tertiary",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {change.day}
-            </Typography>
-          )}
+          <Typography
+            variant="s3"
+            noWrap
+            sx={{
+              color: "text.tertiary",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {change.day ?? ""}
+          </Typography>
           {role && (
             <Typography
               variant="s3"
-              noWrap
               data-testid="why-all-changes-role"
               sx={{
-                ml: "auto",
-                flexShrink: 0,
+                gridColumn: "2 / 4",
                 color: change.lead ? "text.primary" : "text.tertiary",
                 fontWeight: change.lead ? 500 : 400,
               }}
