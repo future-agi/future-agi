@@ -197,6 +197,11 @@ describe("EvalCreatePage few-shot and ground-truth parity across Agents and LLM-
 
     expect(await screen.findByTestId("few-shot-selector")).toBeInTheDocument();
 
+    // Trigger a baseline render once capability defaults have settled so
+    // initialSnapshotRef captures the empty form before the user selects a dataset.
+    await act(async () => {
+      mocks.fewShotProps.onChange([]);
+    });
     await act(async () => {
       mocks.fewShotProps.onChange([{ id: "ds-1", name: "Ground Truth" }]);
     });
