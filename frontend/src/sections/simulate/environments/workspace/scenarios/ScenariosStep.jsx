@@ -1738,7 +1738,7 @@ export default function ScenariosStep({
                           <NeedsReviewMenu
                             notProvedCount={
                               showProofStates
-                                ? (pageData.proofCounts?.not_proved ?? 0)
+                                ? pageData.proofCounts?.not_proved ?? 0
                                 : 0
                             }
                             validatableCount={validatableNotProvedCount}
