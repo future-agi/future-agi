@@ -2524,21 +2524,29 @@ _ARCHIVED_MODEL_COST: dict[str, dict[str, Any]] = {
     "gemini-1.5-pro-001": {
         "input_cost_per_token": 0.00000125,
         "output_cost_per_token": 0.000005,
+        "input_cost_per_token_above_128k_tokens": 0.0000025,
+        "output_cost_per_token_above_128k_tokens": 0.00001,
         "litellm_provider": "vertex_ai-language-models",
     },
     "gemini-1.5-flash-001": {
         "input_cost_per_token": 0.000000075,
         "output_cost_per_token": 0.0000003,
+        "input_cost_per_token_above_128k_tokens": 0.000001,
+        "output_cost_per_token_above_128k_tokens": 0.0000006,
         "litellm_provider": "vertex_ai-language-models",
     },
     "gemini/gemini-1.5-pro-001": {
         "input_cost_per_token": 0.0000035,
         "output_cost_per_token": 0.0000105,
+        "input_cost_per_token_above_128k_tokens": 0.000007,
+        "output_cost_per_token_above_128k_tokens": 0.000021,
         "litellm_provider": "gemini",
     },
     "gemini/gemini-1.5-flash-001": {
         "input_cost_per_token": 0.000000075,
         "output_cost_per_token": 0.0000003,
+        "input_cost_per_token_above_128k_tokens": 0.00000015,
+        "output_cost_per_token_above_128k_tokens": 0.0000006,
         "litellm_provider": "gemini",
     },
     "o1-preview": {
@@ -2585,7 +2593,12 @@ def _provider_prefixed_key(model: str) -> str | None:
     return None
 
 
-def _archived_model_rates(model: str) -> dict[str, float] | None:
+_ARCHIVED_ABOVE_128K_THRESHOLD = 128_000
+
+
+def _archived_model_rates(
+    model: str, *, prompt_tokens: int = 0
+) -> dict[str, float] | None:
     """Archived per-token rates for a retired model absent from litellm.model_cost."""
     entry = _ARCHIVED_MODEL_COST.get(model)
     if entry is None:
@@ -2605,9 +2618,18 @@ def _archived_model_rates(model: str) -> dict[str, float] | None:
                     break
     if entry is None:
         return None
+    input_rate = float(entry["input_cost_per_token"])
+    output_rate = float(entry["output_cost_per_token"])
+    if prompt_tokens > _ARCHIVED_ABOVE_128K_THRESHOLD:
+        above_input = entry.get("input_cost_per_token_above_128k_tokens")
+        if above_input:
+            input_rate = float(above_input)
+        above_output = entry.get("output_cost_per_token_above_128k_tokens")
+        if above_output:
+            output_rate = float(above_output)
     return {
-        "input_cost_per_token": float(entry["input_cost_per_token"]),
-        "output_cost_per_token": float(entry["output_cost_per_token"]),
+        "input_cost_per_token": input_rate,
+        "output_cost_per_token": output_rate,
     }
 
 
@@ -2666,7 +2688,7 @@ def calculate_cost_from_tokens(
         return unavailable
     price_key = _catalogue_key(model) or _provider_prefixed_key(model)
     if price_key is None:
-        archived = _archived_model_rates(model)
+        archived = _archived_model_rates(model, prompt_tokens=prompt_tokens)
         if archived is None:
             return unavailable
         total = (

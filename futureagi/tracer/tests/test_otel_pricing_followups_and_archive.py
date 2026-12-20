@@ -202,7 +202,12 @@ def test_archived_model_cost_matches_bundled_collector_model_prices_json() -> No
     prices_path = repo_root / "fi-collector" / "pkg" / "pricing" / "model_prices.json"
     bundled = json.loads(prices_path.read_text(encoding="utf-8"))
 
+    tier_fields = (
+        "input_cost_per_token_above_128k_tokens",
+        "output_cost_per_token_above_128k_tokens",
+    )
     checked = 0
+    absent: set[str] = set()
     for model_name, archived in otel._ARCHIVED_MODEL_COST.items():
         if model_name in bundled:
             checked += 1
@@ -216,6 +221,16 @@ def test_archived_model_cost_matches_bundled_collector_model_prices_json() -> No
             assert archived["litellm_provider"] == live["litellm_provider"], (
                 f"provider mismatch for {model_name}"
             )
+            for field in tier_fields:
+                if field in live:
+                    assert field in archived, f"missing {field} for {model_name}"
+                    assert archived[field] == pytest.approx(live[field]), (
+                        f"{field} mismatch for {model_name}"
+                    )
+                else:
+                    assert field not in archived, f"unexpected {field} for {model_name}"
+        else:
+            absent.add(model_name)
         if "/" not in model_name and archived.get("litellm_provider"):
             prefixed = f"{archived['litellm_provider']}/{model_name}"
             if prefixed in bundled and prefixed not in otel._ARCHIVED_MODEL_COST:
@@ -226,7 +241,25 @@ def test_archived_model_cost_matches_bundled_collector_model_prices_json() -> No
                 assert archived["output_cost_per_token"] == pytest.approx(
                     live_prefixed["output_cost_per_token"]
                 ), f"prefixed output rate mismatch for {prefixed}"
-    assert checked >= 30
+                for field in tier_fields:
+                    if field in live_prefixed:
+                        assert field in archived, (
+                            f"missing {field} for prefixed {prefixed}"
+                        )
+                        assert archived[field] == pytest.approx(live_prefixed[field]), (
+                            f"prefixed {field} mismatch for {prefixed}"
+                        )
+                    else:
+                        assert field not in archived, (
+                            f"unexpected {field} for prefixed {prefixed}"
+                        )
+    assert checked == 30
+    assert absent == {
+        "claude-3-sonnet-20240229",
+        "claude-2.1",
+        "claude-2.0",
+        "claude-instant-1.2",
+    }
 
 
 def test_archived_gemini_1x_prefix_rates_match_collector() -> None:
@@ -287,3 +320,44 @@ def test_archived_model_fallback_matches_dotted_claude_2_names() -> None:
 
     assert c21 == pytest.approx(0.0104)
     assert c20 == pytest.approx(0.0104)
+
+
+def test_archived_gemini_15_above_128k_tier_matches_collector() -> None:
+    with patch.object(otel, "model_cost", {}):
+        gemini_pro_200k = otel.calculate_cost_from_tokens(
+            prompt_tokens=200_000,
+            completion_tokens=10_000,
+            model="gemini/gemini-1.5-pro-001",
+        )
+        vertex_pro_200k = otel.calculate_cost_from_tokens(
+            prompt_tokens=200_000,
+            completion_tokens=10_000,
+            model="gemini-1.5-pro-001",
+        )
+        vertex_pro_prefixed_200k = otel.calculate_cost_from_tokens(
+            prompt_tokens=200_000,
+            completion_tokens=10_000,
+            model="vertex_ai-language-models/gemini-1.5-pro-001",
+        )
+        vertex_flash_200k = otel.calculate_cost_from_tokens(
+            prompt_tokens=200_000,
+            completion_tokens=10_000,
+            model="gemini-1.5-flash-001",
+        )
+        gemini_flash_200k = otel.calculate_cost_from_tokens(
+            prompt_tokens=200_000,
+            completion_tokens=10_000,
+            model="gemini/gemini-1.5-flash-001",
+        )
+        gemini_pro_at_128k = otel.calculate_cost_from_tokens(
+            prompt_tokens=128_000,
+            completion_tokens=10_000,
+            model="gemini/gemini-1.5-pro-001",
+        )
+
+    assert gemini_pro_200k == pytest.approx(1.61)
+    assert vertex_pro_200k == pytest.approx(0.60)
+    assert vertex_pro_prefixed_200k == pytest.approx(0.60)
+    assert vertex_flash_200k == pytest.approx(0.206)
+    assert gemini_flash_200k == pytest.approx(0.036)
+    assert gemini_pro_at_128k == pytest.approx(0.553)
