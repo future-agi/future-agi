@@ -147,6 +147,9 @@ describe("answerState", () => {
   });
 });
 
+// Columns enough for a week an hour a column.
+const HOURLY_WEEK = 200;
+
 describe("timeline binning", () => {
   // A week was 2-hour columns; the design (and the summary's bars) read it in
   // 3-hour columns.
@@ -228,11 +231,14 @@ describe("timeline binning", () => {
     expect(new Set(states)).toEqual(
       new Set(["answered", "reading", "waiting"]),
     );
+    // Hourly columns, so the outage's own hours are columns of their own (a
+    // week reads in 3-hour columns otherwise).
     const done = buildTimeline({
       records: run.records,
       configId: RESOLVED,
       question: QUESTIONS[0],
       window: run.window,
+      maxColumns: HOURLY_WEEK,
     });
     const outage = done.columns.find(
       (column) =>
@@ -243,28 +249,30 @@ describe("timeline binning", () => {
   });
 
   it("selects a dragged range of columns and names it", () => {
+    // Hourly columns: the drag spans the outage's 2 PM to 5 PM.
     const timeline = buildTimeline({
       records: run.records,
       configId: RESOLVED,
       question: QUESTIONS[0],
       window: run.window,
+      maxColumns: HOURLY_WEEK,
     });
     const day = new Date(run.outage.day).getTime();
     const from = timeline.columns.findIndex((c) => c.start === day + 14 * HOUR);
     const { count, filter, label } = selectColumns(
       timeline.columns,
-      from + 1,
+      from + 2,
       from,
     );
     const expected = run.records
       .filter((r) => {
         const ms = new Date(r.time).getTime();
-        return ms >= day + 14 * HOUR && ms < day + 18 * HOUR;
+        return ms >= day + 14 * HOUR && ms < day + 17 * HOUR;
       })
       .map((r) => r.id);
     expect(filter).toEqual({
       time_from: new Date(day + 14 * HOUR).toISOString(),
-      time_to: new Date(day + 18 * HOUR).toISOString(),
+      time_to: new Date(day + 17 * HOUR).toISOString(),
     });
     expect(count).toBe(expected.length);
     const ids = run.records
@@ -272,8 +280,8 @@ describe("timeline binning", () => {
       .map((r) => r.id);
     expect(new Set(ids)).toEqual(new Set(expected));
     run.outage.ids.forEach((id) => expect(ids).toContain(id));
-    expect(label).toBe(`${rangeText(day + 14 * HOUR, day + 18 * HOUR)}`);
-    expect(label).toMatch(/, 2 PM – 6 PM$/);
+    expect(label).toBe(`${rangeText(day + 14 * HOUR, day + 17 * HOUR)}`);
+    expect(label).toMatch(/, 2 PM – 5 PM$/);
     expect(rangeText(day, day + 2 * DAY)).toMatch(/^\w+ \d+ – \w+ \d+$/);
   });
 });
@@ -387,6 +395,43 @@ describe("findPatterns", () => {
       ).toHaveLength(p.k);
       expect(p.text).toContain(`${p.k} of ${p.n}`);
     });
+  });
+
+  // Five 3-hour windows of one day listed apart read as one day.
+  it("says it once of the day when several stretches of it stand out", () => {
+    const outageDay = run.outage.day;
+    const sameDay = (record) =>
+      new Date(record.time).toDateString() === outageDay.toDateString();
+    const no = (record) => ({
+      ...record,
+      answers: {
+        ...record.answers,
+        [RESOLVED]: { ...record.answers[RESOLVED], answer: "No" },
+      },
+    });
+    const outage = run.records.filter((r) => run.outage.ids.includes(r.id));
+    // A morning as bad as the afternoon, the rest of that day bad too.
+    const morning = outage.map((record, i) => {
+      const at = new Date(record.time);
+      at.setHours(9, i * 5);
+      return { ...no(record), id: `${record.id}-am`, time: at.toISOString() };
+    });
+    const records = [
+      ...run.records.map((r) => (sameDay(r) ? no(r) : r)),
+      ...morning,
+    ];
+    const found = findPatterns({
+      records,
+      questions: QUESTIONS,
+      focus: { configId: RESOLVED, answer: null },
+    });
+    const onDay = found.patterns.filter(
+      (p) =>
+        (p.dimension === "window" || p.dimension === "day") &&
+        records.some((r) => sameDay(r) && matchesFilter(r, p.filter)),
+    );
+    expect(onDay).toHaveLength(1);
+    expect(onDay[0].dimension).toBe("day");
   });
 
   it("counts a group once when another holds the same rows", () => {

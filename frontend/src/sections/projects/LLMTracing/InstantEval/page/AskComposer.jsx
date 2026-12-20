@@ -1907,7 +1907,18 @@ export default function AskComposer({
         select
         fullWidth
         size="small"
-        label="Reads"
+        // The design's tip on the label: what Jev looks at in each unit.
+        label={
+          <CustomTooltip
+            show
+            describeChild
+            placement="top"
+            title={`What the AI reviewer (Jev) looks at in each ${meta.noun}`}
+          >
+            <span>Reads</span>
+          </CustomTooltip>
+        }
+        InputLabelProps={{ sx: { pointerEvents: "auto" } }}
         value={reads}
         onChange={(event) => setReads(event.target.value)}
         SelectProps={{

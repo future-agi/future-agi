@@ -841,6 +841,19 @@ describe("what Jev reads", () => {
     expect(onAsk.mock.calls[0][0].reads).toBe("trace_tree");
   });
 
+  // The design's tip on the "Reads" label says what Jev looks at.
+  it("says on the Reads label what Jev looks at in each unit", async () => {
+    renderComposer({ hub: true, unit: "sessions" });
+    await screen.findByRole("button", { name: HUB_ASK });
+    // The label first (an outlined field repeats it in its notch).
+    fireEvent.mouseOver(screen.getAllByText("Reads")[0]);
+    expect(
+      await screen.findByText(
+        "What the AI reviewer (Jev) looks at in each session",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("offers a voice session's transcript only", async () => {
     fakes.project.mockReturnValue({ data: { source: "simulator" } });
     const onAsk = renderComposer({ hub: true, unit: "sessions" });

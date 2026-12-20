@@ -5,9 +5,9 @@ describe("the pick page's cards", () => {
   it("are tipped with the tab and project they open, and what it is", () => {
     const support = { id: "s", name: "support-agent", kind: "chat" };
     expect(pickTip(support, "ask")).toBe("Open Ask for support-agent · Chat");
-    expect(
-      pickTip({ ...support, description: "Retail chat" }, "reports"),
-    ).toBe("Open Reports for support-agent · Retail chat");
+    expect(pickTip({ ...support, description: "Retail chat" }, "reports")).toBe(
+      "Open Reports for support-agent · Retail chat",
+    );
   });
 
   it("run largest first, by this week's count, else the 30-day traces", () => {

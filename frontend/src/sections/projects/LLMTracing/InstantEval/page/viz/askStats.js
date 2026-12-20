@@ -1054,15 +1054,48 @@ export function findPatterns({
     );
     if (!overlaps) keptWindows.push(t);
   });
+  // Several stretches of one day standing out the same way say it of the
+  // day: "on Dec 13" once, not five 3-hour windows of it. The day stands in
+  // for them when it stands out that way itself, else the strongest
+  // stretch does.
+  const dayTests = new Map(
+    tests
+      .filter((t) => t.group.dimension === "day")
+      .map((t) => [`${t.label}|${t.group.day}`, t]),
+  );
+  const sameDay = new Map();
+  keptWindows.forEach((t) => {
+    const key = `${t.label}|${t.group.day}|${Math.sign(t.delta)}`;
+    sameDay.set(key, [...(sameDay.get(key) || []), t]);
+  });
+  const foldedWindows = new Set();
+  const dayFindings = [];
+  sameDay.forEach(([strongest, ...rest]) => {
+    if (!rest.length) return;
+    rest.forEach((t) => foldedWindows.add(t));
+    const day = dayTests.get(`${strongest.label}|${strongest.group.day}`);
+    if (
+      day &&
+      day.q < Q_MAX &&
+      passesEffect(day) &&
+      sure(day) &&
+      Math.sign(day.delta) === Math.sign(strongest.delta)
+    ) {
+      foldedWindows.add(strongest);
+      dayFindings.push(day);
+    }
+  });
+  const shownWindows = keptWindows.filter((t) => !foldedWindows.has(t));
   passing = passing.filter((t) =>
     t.group.dimension === "window"
-      ? keptWindows.includes(t)
+      ? shownWindows.includes(t)
       : t.group.dimension === "day"
         ? !keptWindows.some(
             (w) => sameLabel(w, t) && w.group.day === t.group.day,
           )
         : true,
   );
+  passing.push(...dayFindings);
 
   // A model changing on several days is one finding: its clearest split.
   const splits = new Map();

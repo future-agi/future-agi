@@ -49,6 +49,7 @@ vi.mock("src/api/project/project-detail", async (importOriginal) => ({
       enabled && fakes.projectSource
         ? { source: fakes.projectSource }
         : undefined,
+    isLoading: Boolean(enabled && fakes.projectLoading),
   }),
 }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
@@ -522,6 +523,7 @@ beforeEach(() => {
   fakes.saved = QUESTIONS;
   fakes.historyError = null;
   fakes.projectSource = undefined;
+  fakes.projectLoading = false;
   globalThis.sessionStorage?.clear?.();
   globalThis.localStorage?.clear?.();
 });
@@ -529,6 +531,17 @@ beforeEach(() => {
 // A voice project has no Sessions or Users, as its Observe tab bar shows:
 // the hub asks about its calls (traces) from the start.
 describe("a new question in a voice project's hub", () => {
+  // Before the project is read a voice project would be worded as traces,
+  // with another project's examples: the composer waits.
+  it("waits for the project before showing the composer", async () => {
+    fakes.projectLoading = true;
+    renderAt(`/dashboard/observe/${PROJECT}/ask?new=1`, { hub: true });
+    expect(await screen.findByTestId("ask-composer-wait")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: "What to ask about" }),
+    ).toBeNull();
+  });
+
   it("offers Traces and Spans only, and starts on Traces", async () => {
     fakes.projectSource = "simulator";
     renderAt(`/dashboard/observe/${PROJECT}/ask?new=1`, { hub: true });

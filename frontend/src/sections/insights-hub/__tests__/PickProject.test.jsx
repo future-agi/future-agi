@@ -66,7 +66,10 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
 // The card's own read and states are in RecentQuestions.test.jsx.
 vi.mock("../recentQuestions.js", async (importOriginal) => ({
   ...(await importOriginal()),
-  useRecentQuestions: () => state.recent,
+  useRecentQuestions: (options) => {
+    state.recentAsked.push(options?.enabled ?? true);
+    return state.recent;
+  },
 }));
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -161,6 +164,7 @@ beforeEach(() => {
   };
   state.workspace = { currentWorkspaceId: "ws-1", isReady: true };
   state.recent = { runs: [], isLoading: false, isError: false, hidden: false };
+  state.recentAsked = [];
   state.headlines = undefined;
   state.headlinesAsked = [];
   state.headlinesLoading = false;
@@ -179,6 +183,18 @@ afterEach(() => {
 });
 
 describe("PickProject", () => {
+  // Recent questions is read beside the project list, not once it lands.
+  it("reads Ask's recent questions while the projects still load", () => {
+    state.projects = { data: undefined, isLoading: true, isError: false };
+    renderAt("/dashboard/insights/ask");
+    expect(state.recentAsked).toContain(true);
+  });
+
+  it("reads no recent questions on the Reports pick page", () => {
+    renderAt("/dashboard/insights/reports");
+    expect(state.recentAsked).toEqual([]);
+  });
+
   it("asks for a project and opens the tab for the one picked", () => {
     renderAt("/dashboard/insights/ask");
     expect(screen.getByText("Pick a project")).toBeInTheDocument();

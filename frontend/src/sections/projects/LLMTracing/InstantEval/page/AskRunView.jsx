@@ -1246,6 +1246,9 @@ export default function AskRunView({
   // split by version a change explanation asked for, and for a sample of a
   // "did it resolve?" question, how it stands against Topics.
   const origin = summary?.scope?.origin || null;
+  // Run again's tip, in the hub's words for the unit.
+  const againWords = inHub ? hubUnitMeta(unit, unitWord) : meta;
+  const runAgainTip = `Ask again on the same ${againWords.plural}`;
   // A topic's run that kept no origin (seeded, or from before origins were
   // kept) still goes back to its topic.
   const back = inHub
@@ -2099,36 +2102,54 @@ export default function AskRunView({
                 />
               )}
               {onRunAgain && RERUNNABLE_STATES.has(run.status) && (
-                <Button
-                  size="small"
-                  // The way forward from a cancelled or failed run; a
-                  // selection's Find patterns takes the primary while it's on.
-                  variant={
-                    run.status === "done" || filterLabel
-                      ? "outlined"
-                      : "contained"
+                <Tooltip
+                  arrow
+                  describeChild
+                  // The design's tip, on Run again only.
+                  title={
+                    rerunning || needsEvaluator || failedBeforeAnswering
+                      ? ""
+                      : runAgainTip
                   }
-                  color={
-                    run.status === "done" || filterLabel ? "inherit" : "primary"
-                  }
-                  disabled={
-                    !canRun ||
-                    !jev.available ||
-                    jev.isLoading ||
-                    rerunning ||
-                    Boolean(runAgainConfirm)
-                  }
-                  startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
-                  onClick={() => onRunAgain()}
                 >
-                  {rerunning
-                    ? "Starting…"
-                    : needsEvaluator
-                      ? "Recreate question"
-                      : failedBeforeAnswering
-                        ? "Retry"
-                        : "Run again"}
-                </Button>
+                  <span>
+                    <Button
+                      size="small"
+                      // The way forward from a cancelled or failed run; a
+                      // selection's Find patterns takes the primary while
+                      // it's on.
+                      variant={
+                        run.status === "done" || filterLabel
+                          ? "outlined"
+                          : "contained"
+                      }
+                      color={
+                        run.status === "done" || filterLabel
+                          ? "inherit"
+                          : "primary"
+                      }
+                      disabled={
+                        !canRun ||
+                        !jev.available ||
+                        jev.isLoading ||
+                        rerunning ||
+                        Boolean(runAgainConfirm)
+                      }
+                      startIcon={
+                        <Iconify icon="solar:refresh-linear" width={16} />
+                      }
+                      onClick={() => onRunAgain()}
+                    >
+                      {rerunning
+                        ? "Starting…"
+                        : needsEvaluator
+                          ? "Recreate question"
+                          : failedBeforeAnswering
+                            ? "Retry"
+                            : "Run again"}
+                    </Button>
+                  </span>
+                </Tooltip>
               )}
               {/* Without Jev's key a run can't start again: why, beside it,
                   as the composer says it beside Ask. */}
