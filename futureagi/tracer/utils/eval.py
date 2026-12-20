@@ -1004,8 +1004,13 @@ def build_trace_context(
 ) -> dict | None:
     """Build the ``trace_context`` payload that AgentEvaluator receives.
 
-    Includes span aggregates and an inline list of span identifiers capped
-    at 200. ``digest`` adds bounded span input/output context.
+    Includes span aggregates (count, error count, tokens, latency) AND an
+    inline list of span identifiers so the agent can drill into spans via
+    ``span_detail`` directly — no preliminary ``list_trace_spans`` call
+    required. Span list capped at 200 to bound payload size; aggregates
+    cover the full trace. Each span also carries ``tool_call_evidence``
+    (tool-call ids, tool names and ``fi.tool.retry_of`` links, never tool
+    arguments). ``digest`` adds bounded span input/output context.
 
     ``anchor_span_id`` is set by the span handler to pin the originating
     span — null for trace-level evals. Aggregate query failures fall back
@@ -1043,9 +1048,6 @@ def build_trace_context(
     _spans_truncated = False
 
     try:
-        from tracer.services.clickhouse.query_builders.trace_usage import (
-            repeated_usage_summary_ids,
-        )
         # Read from CH 25.3 (was ObservationSpan.objects.filter(trace=trace,
         # deleted=False).aggregate(...) + .order_by("start_time").values(...)).
         # CHSpanReader.list_by_trace already filters is_deleted=0 and orders
@@ -1053,6 +1055,9 @@ def build_trace_context(
         # Count(filter=Q(status='ERROR')) shape without a new reader method.
         # Per-trace span count is bounded (UI/agent already caps display at
         # 200) so a single pass over the rows is cheap.
+        from tracer.services.clickhouse.query_builders.trace_usage import (
+            repeated_usage_summary_ids,
+        )
         from tracer.services.clickhouse.v2 import get_reader
         from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
 
@@ -1088,9 +1093,7 @@ def build_trace_context(
 
             _span_count = len(_ch_spans)
             _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")
-            repeated_ids = repeated_usage_summary_ids(
-                [vars(s) for s in _ch_spans]
-            )
+            repeated_ids = repeated_usage_summary_ids([vars(s) for s in _ch_spans])
             _total_tokens = sum(
                 s.total_tokens or 0
                 for s in _ch_spans
@@ -1192,6 +1195,7 @@ def build_trace_context(
     if anchor_span_id is not None:
         payload["span_id"] = anchor_span_id
     return payload
+
 
 _SESSION_CONTEXT_TRACE_LIMIT = 100
 

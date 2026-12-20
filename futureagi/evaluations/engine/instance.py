@@ -1076,8 +1076,6 @@ def create_eval_instance(
         else:
             effective_template = eval_template
 
-    _template_config = effective_template.config or {}
-
     # Trace-derived deterministic evaluator does not use model dispatch.
     if (eval_template.config or {}).get("eval_type_id") == "ToolCallErrorRecovery":
         config, criteria = prepare_eval_config(
@@ -1213,8 +1211,8 @@ def create_eval_instance(
 
     # Runtime override merge.
     #
-    # Priority (lowest to highest): template default -> binding run_config
-    #                              -> API-level runtime_config.run_config
+    # Priority (lowest to highest): template default → UserEvalMetric.run_config
+    #                              → API-level runtime_config.run_config
     #
     # The caller passes the merged binding config (UserEvalMetric.config /
     # CustomEvalConfig.config / SimulateEvalConfig.config) as `runtime_config`,

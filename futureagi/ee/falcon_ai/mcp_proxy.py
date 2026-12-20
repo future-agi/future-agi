@@ -41,6 +41,7 @@ except ImportError:
     get_tracer = None
     get_tracer_provider = None
     create_tool_span = None
+
 _DEFAULT_DECRYPT_TOKEN = decrypt_token
 logger = structlog.get_logger(__name__)
 
@@ -361,7 +362,6 @@ class MCPConnectorProxy:
     def _next_id(self):
         MCPConnectorProxy._request_id += 1
         return MCPConnectorProxy._request_id
-
 
     def _get_endpoint_urls(self, connector):
         """Return a list of URLs to try for JSON-RPC requests.
