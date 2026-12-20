@@ -972,6 +972,7 @@ def inspect_source(
     entry_path = _relative_source_path(entry if isinstance(entry, str) else "")
 
     def observe_member(rel_path: str, _size: int) -> None:
+        nonlocal has_root_node_source
         nonlocal \
             total_files, \
             folder_files, \
@@ -1316,11 +1317,7 @@ def inspect_source(
                 fields={"languages": sorted(explicit_supported | supported_found)},
             )
         )
-    elif (
-        primary_unsupported_labels
-        and not has_scope_manifest
-        and subdir_manifest_dirs
-    ):
+    elif primary_unsupported_labels and not has_scope_manifest and subdir_manifest_dirs:
         findings.append(
             SourceFinding(
                 id="source.subfolder",
