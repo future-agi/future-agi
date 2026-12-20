@@ -314,7 +314,7 @@ def _failed_run_count(failed_runs) -> int:
         return 0
 
 
-def _backoff_seconds_left(failed_runs, now) -> float:
+def _backoff_seconds_left(failed_runs, now: float) -> float:
     """Seconds runs still wait after ``failed_runs`` ({"count", "at"}): 30 s
     after the last such run, doubling per run, at most 300 s. 0 when runs may
     send now, or when the state is unreadable."""
@@ -322,10 +322,10 @@ def _backoff_seconds_left(failed_runs, now) -> float:
     if count < 1:
         return 0
     try:
-        at = float(failed_runs["at"])
+        at: float = float(failed_runs["at"])
     except (KeyError, TypeError, ValueError):
         return 0
-    wait = min(
+    wait: float = min(
         NOTICE_SWEEP_BACKOFF_SECONDS * 2 ** min(count - 1, 16),
         NOTICE_SWEEP_BACKOFF_MAX_SECONDS,
     )
