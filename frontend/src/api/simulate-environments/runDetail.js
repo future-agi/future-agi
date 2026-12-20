@@ -23,6 +23,11 @@ import {
 import { TRIAL_UNDER_WAY } from "src/sections/simulate/environments/workspace/runs/detail/trialChanges.constants";
 import { fetchRunCalls, runSummaryKey } from "./runCalls";
 import { scenarioCountsOf } from "./runs";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /**
  * The run/execution DETAIL data source.
@@ -189,6 +194,17 @@ export function useRunDetail(
   { envName, callsShown = false } = {},
 ) {
   const queryClient = useQueryClient();
+  const summaryEnabled = !!executionId && !callsShown;
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: summaryEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB) &&
+      event.test_execution_id === String(executionId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
+    },
+  });
   const query = useQuery({
     queryKey: runSummaryKey(executionId),
     queryFn: async () => {
@@ -198,13 +214,18 @@ export function useRunDetail(
       return current?.requestedAt > data.requestedAt ? current : data;
     },
     // The calls table's own polls keep this fresh while it feeds it.
-    enabled: !!executionId && !callsShown,
+    enabled: summaryEnabled,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     // Like the calls table, a finished run is read again while calls are scoring.
-    refetchInterval: (query) =>
-      ACTIVE_EXECUTION_STATUSES.has(query.state.data?.execution?.status) ||
-      query.state.data?.summary?.scoring?.pending > 0
-        ? 3000
-        : false,
+    refetchInterval: (queryState) =>
+      fallbackRefetchInterval(queryState, {
+        active:
+          ACTIVE_EXECUTION_STATUSES.has(
+            queryState.state.data?.execution?.status,
+          ) || queryState.state.data?.summary?.scoring?.pending > 0,
+        baseMs: MIN_FALLBACK_POLL_MS,
+      }),
     staleTime: 1000 * 60 * 5,
   });
   const execution = query.data?.execution;
@@ -858,6 +879,33 @@ export function mapCallDetail(raw) {
  * @param {Object} [options]  Extra react-query options (e.g. `retry`, `meta`).
  */
 export function useCallExecutionV3Detail(callExecId, enabled = true, options) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(enabled && callExecId);
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) => {
+      if (event.resource !== ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN) {
+        return false;
+      }
+      if (event.call_execution_id) {
+        return event.call_execution_id === String(callExecId);
+      }
+      const cached = queryClient.getQueryData([
+        "simulation-call-detail-v3",
+        callExecId,
+      ]);
+      return Boolean(
+        cached?.test_execution_id &&
+          event.test_execution_id === String(cached.test_execution_id),
+      );
+    },
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["simulation-call-detail-v3", callExecId],
+      });
+    },
+  });
+
   return useQuery({
     ...options,
     queryKey: ["simulation-call-detail-v3", callExecId],
@@ -865,10 +913,12 @@ export function useCallExecutionV3Detail(callExecId, enabled = true, options) {
       axios
         .get(endpoints.runResultsV3.callDetail(callExecId))
         .then((response) => response.data),
-    enabled: enabled && !!callExecId,
+    enabled: isEnabled,
     staleTime: 1000 * 60 * 5,
-    refetchInterval: (query) => {
-      const data = query.state.data;
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (queryState) => {
+      const data = queryState.state.data;
       // An eval still being scored lands while the drawer is open.
       const isScoring = (data?.evaluations ?? []).some(
         (evaluation) => evaluation?.status === SCORING_STATUS.PENDING,
@@ -883,13 +933,15 @@ export function useCallExecutionV3Detail(callExecId, enabled = true, options) {
       const liveCall = ["pending", "queued", "ongoing", "analyzing"].includes(
         data?.status?.toLowerCase(),
       );
-      return liveCall ||
-        isScoring ||
-        isLocalizing ||
-        data?.csat_status === "pending" ||
-        data?.scoring_status === "pending"
-        ? 3000
-        : false;
+      return fallbackRefetchInterval(queryState, {
+        active:
+          liveCall ||
+          isScoring ||
+          isLocalizing ||
+          data?.csat_status === "pending" ||
+          data?.scoring_status === "pending",
+        baseMs: MIN_FALLBACK_POLL_MS,
+      });
     },
   });
 }
@@ -944,7 +996,7 @@ export function useTrialRoutes(
 }
 
 // The shortest wait before reading a pending worker record again.
-export const READ_AGAIN_MIN_MS = 1000;
+export const READ_AGAIN_MIN_MS = MIN_FALLBACK_POLL_MS;
 
 /**
  * How long until a pending worker record is read again; false when none is due. Never 0, which turns polling off:
@@ -970,6 +1022,19 @@ export function useCallWorkers(
   callStatus = null,
   attempt = null,
 ) {
+  const queryClient = useQueryClient();
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: Boolean(callExecutionId),
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+      event.call_execution_id === String(callExecutionId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["simulation-call-workers-v3", callExecutionId],
+      });
+    },
+  });
+
   return useQuery({
     queryKey: [
       "simulation-call-workers-v3",
@@ -1010,10 +1075,18 @@ export function useCallWorkers(
         : undefined,
     enabled: !!callExecutionId,
     retry: false,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     // The panel says so inline; this tab must not toast about a call the user isn't looking at.
     meta: { errorHandled: true },
-    refetchInterval: (query) =>
-      query.state.error ? false : readAgainDelay(query.state.data?.readAgainAt),
+    refetchInterval: (queryState) => {
+      if (queryState.state.error) return false;
+      const waitMs = readAgainDelay(queryState.state.data?.readAgainAt);
+      return fallbackRefetchInterval(queryState, {
+        active: waitMs !== false,
+        baseMs: waitMs || MIN_FALLBACK_POLL_MS,
+      });
+    },
   });
 }
 

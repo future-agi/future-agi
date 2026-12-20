@@ -105,6 +105,11 @@ export function createFalconStore() {
       currentConversationId: id,
       selectionToken,
       messages: [],
+      // A reply still being written belongs to the chat being left: its frames
+      // are dropped here, and Stop would point at its message. The picker
+      // restores this from the opened chat's own stream status.
+      isStreaming: false,
+      streamingMessageId: null,
       conversationGeneration: s.conversationGeneration + 1,
     }));
     return () => get().selectionToken === selectionToken;

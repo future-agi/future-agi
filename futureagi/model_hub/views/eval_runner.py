@@ -795,9 +795,19 @@ def _resolve_special_value(value, row, runner):
                     "and no run_prompter"
                 )
                 return None
+            from model_hub.services.experiment_config_resolver import (
+                DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
+                resolve_prompt_config,
+                snapshot_template_format,
+            )
+
+            # Render the chain the way the experiment run rendered the prompt:
+            # same template format, cell values inserted as written.
             epc = getattr(runner.experiment_dataset, "prompt_config", None)
             if epc:
                 messages = epc.get_messages()
+                # Resolved through the version ownership check.
+                tf = resolve_prompt_config(epc)["configuration"]["template_format"]
             else:
                 # Check if this is an agent experiment
                 eac = getattr(runner.experiment_dataset, "agent_config", None)
@@ -808,6 +818,12 @@ def _resolve_special_value(value, row, runner):
                     )
                     return None
                 messages = _get_agent_node_messages(eac, runner.column)
+                # The agent runtime renders the node in its saved format, so
+                # read it before the snapshot is flattened into messages.
+                tf = (
+                    snapshot_template_format(messages)
+                    or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT
+                )
 
             if not messages:
                 logger.warning(
@@ -826,10 +842,6 @@ def _resolve_special_value(value, row, runner):
             from model_hub.views.run_prompt import populate_placeholders
 
             col_id = runner.column.id if runner.column else None
-            # Extract template_format from experiment prompt config if available
-            tf = None
-            if epc and hasattr(epc, "configuration"):
-                tf = (epc.configuration or {}).get("template_format")
             populated_messages = populate_placeholders(
                 messages,
                 runner.dataset.id,
@@ -837,6 +849,7 @@ def _resolve_special_value(value, row, runner):
                 col_id,
                 model_name="",
                 template_format=tf,
+                escape_mustache=False,
             )
 
             return _format_messages_to_prompt_chain(populated_messages)
