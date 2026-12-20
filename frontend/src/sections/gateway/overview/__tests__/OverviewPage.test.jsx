@@ -1408,7 +1408,6 @@ describe("AI Gateway overview: who runs a health check", () => {
   );
 });
 
-
 describe("GatewayOverviewPage request logging banner", () => {
   beforeEach(() => {
     state.gateway = { ...GATEWAY, status: "healthy" };
@@ -1457,5 +1456,105 @@ describe("GatewayOverviewPage request logging banner", () => {
     renderPage();
 
     expect(screen.queryByTestId("request-logging-off-banner")).toBeNull();
+    expect(screen.queryByTestId("logs-not-arriving-banner")).toBeNull();
+  });
+
+  it("shows Logs not arriving banner and request counter when logging is on, logs are empty, and successful gateway traffic was counted", () => {
+    state.config = {
+      gateway_log_storage_mode: "raw_050",
+      logging: { request_logging: true, storage_mode: "raw_050" },
+    };
+    state.logCount = 0;
+    state.overview = {
+      total_requests: { value: 9 },
+      error_rate: { value: 0 },
+    };
+    renderPage();
+
+    const banner = screen.getByTestId("logs-not-arriving-banner");
+    expect(banner).toHaveTextContent(/Logs not arriving/i);
+    expect(banner).toHaveTextContent(/9 requests/i);
+    expect(
+      within(banner).getByRole("link", { name: "Deployment health" }),
+    ).toHaveAttribute("href", "/dashboard/settings/deployment-health");
+    expect(screen.getByTestId("gateway-request-counter")).toHaveTextContent(
+      "9 requests observed",
+    );
+  });
+
+  it("does NOT show Logs not arriving when logging is on and all requests failed (error rows arrived)", () => {
+    state.config = {
+      gateway_log_storage_mode: "raw_050",
+      logging: { request_logging: true, storage_mode: "raw_050" },
+    };
+    state.providers = [{ ...PROVIDERS[0], request_count: 5, error_rate: 100 }];
+    state.keys = [
+      { id: "k1", status: "active", lastUsedAt: "2026-12-20T00:00:00Z" },
+    ];
+    state.logCount = 0;
+    state.overview = {
+      total_requests: { value: 5 },
+      error_rate: { value: 100 },
+    };
+    renderPage();
+
+    expect(screen.queryByTestId("logs-not-arriving-banner")).toBeNull();
+    expect(screen.queryByTestId("request-logging-off-banner")).toBeNull();
+  });
+
+  it("does NOT complete First successful request when logging is off and only failed attempts occurred", () => {
+    state.config = {
+      gateway_log_storage_mode: "off",
+      logging: { request_logging: false, storage_mode: "off" },
+    };
+    state.providers = [{ ...PROVIDERS[0], request_count: 0 }];
+    state.keys = [
+      { id: "k1", status: "active", lastUsedAt: "2026-12-20T00:00:00Z" },
+    ];
+    state.logCount = 0;
+    state.overview = {
+      total_requests: { value: 4 },
+      error_rate: { value: 100 },
+    };
+    renderPage();
+
+    expect(
+      screen.getByTestId("request-logging-off-banner"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("logs-not-arriving-banner")).toBeNull();
+    // Step 3 ("First successful request") must remain incomplete when all 4 attempts failed.
+    const card = screen.getByTestId("overview-getting-started");
+    expect(card).toHaveTextContent("2 of 3 done");
+    expect(
+      within(card).getByLabelText("First successful request: Not complete"),
+    ).toBeInTheDocument();
+  });
+
+  it("completes First successful request from successful gateway counter when request logging is off", () => {
+    state.config = {
+      gateway_log_storage_mode: "off",
+      logging: { request_logging: false, storage_mode: "off" },
+    };
+    state.providers = [{ ...PROVIDERS[0], request_count: 0 }];
+    state.keys = [
+      { id: "k1", status: "active", lastUsedAt: "2026-12-20T00:00:00Z" },
+    ];
+    state.logCount = 0;
+    state.overview = {
+      total_requests: { value: 4 },
+      error_rate: { value: 25 },
+    };
+    renderPage();
+
+    expect(
+      screen.getByTestId("request-logging-off-banner"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("gateway-request-counter")).toHaveTextContent(
+      "4 requests observed",
+    );
+    // All 3 onboarding steps (provider, key, successful request) complete so GettingStarted collapses to "Show setup".
+    expect(
+      screen.getByRole("button", { name: "Show setup" }),
+    ).toBeInTheDocument();
   });
 });
