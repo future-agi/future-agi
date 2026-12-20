@@ -30,6 +30,7 @@ import {
   roundLikeHeadline,
   ruledOutRows,
   scopeText,
+  segmentName,
   segmentPlural,
   segmentWord,
   sourceTip,
@@ -1703,6 +1704,29 @@ describe("whereModel", () => {
     expect(picked).toMatchObject({ key: "attr:plan", by: "plan" });
     expect(picked.answer).toBe("Even across plans · −31 overall");
     expect(keptWhereModel(result, "attr:language")).toBeNull();
+  });
+
+  it("names the even splits and their values in plain words", () => {
+    // Raw keys read "plan_tier", "shop.coupon_code" and "Even across ides".
+    expect(segmentName("attr:plan_tier")).toBe("plan tier");
+    expect(segmentName("attr:shop.coupon_code")).toBe("shop coupon code");
+    expect(segmentName("attr:ide")).toBe("IDE");
+    expect(segmentPlural("attr:ide")).toBe("IDEs");
+    expect(segmentPlural("attr:plan_tier")).toBe("plan tiers");
+    expect(segmentName("service_name")).toBe("service");
+    const base = serviceSplit({}, { segment_key: "attr:channel" });
+    const decompose = {
+      ...base,
+      scored: [
+        { key: "attr:channel", score: 40, even: false },
+        { key: "attr:plan_tier", score: 2, even: true },
+        { key: "attr:repo_language", score: 1, even: true },
+      ],
+    };
+    expect(whereModel(resultWith({ decompose })).evenSplits).toEqual([
+      "plan tier",
+      "repo language",
+    ]);
   });
 });
 

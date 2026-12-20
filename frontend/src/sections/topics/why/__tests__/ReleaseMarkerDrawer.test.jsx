@@ -364,6 +364,63 @@ describe("The release marker drawer", () => {
     );
   });
 
+  it("sends a gateway's rule and the share of runs it routes", async () => {
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "m3", name: "Routing" } },
+    });
+    renderDrawer("Member", { showCi: false });
+    // What the change's row shows for these lanes comes from these values.
+    await pickType("Gateway");
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "Routing" },
+    });
+    fireEvent.change(screen.getByLabelText("Rule (optional)"), {
+      target: { value: " Runs over 8k tokens → larger model " },
+    });
+    fireEvent.change(screen.getByLabelText("Routes (optional)"), {
+      target: { value: "46%" },
+    });
+    expect(screen.queryByLabelText("Document (optional)")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add change" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(axios.post).mock.calls[0][1]).toEqual(
+      expect.objectContaining({
+        kind: "gateway",
+        metadata: {
+          rule: "Runs over 8k tokens → larger model",
+          routed_share: "46%",
+        },
+      }),
+    );
+  });
+
+  it("sends a document's name and how often replies found it", async () => {
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "m4", name: "Refund doc" } },
+    });
+    renderDrawer("Member", { showCi: false });
+    await pickType("Knowledge base");
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "Refund doc" },
+    });
+    fireEvent.change(screen.getByLabelText("Document (optional)"), {
+      target: { value: "refund-policy.md" },
+    });
+    fireEvent.change(screen.getByLabelText("Found before (optional)"), {
+      target: { value: "62%" },
+    });
+    fireEvent.change(screen.getByLabelText("Found after (optional)"), {
+      target: { value: "18%" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add change" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(axios.post).mock.calls[0][1].metadata).toEqual({
+      doc: "refund-policy.md",
+      found_before: "62%",
+      found_after: "18%",
+    });
+  });
+
   it("sends a release's versions when they are given", async () => {
     vi.mocked(axios.post).mockResolvedValue({
       data: { result: { id: "m1", name: "Agent 1.9" } },

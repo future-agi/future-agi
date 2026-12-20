@@ -3289,6 +3289,29 @@ const SPLIT_REASONS = {
   no_segments: "No values to split by in these windows",
 };
 
+// Words a key names that are written in capitals: "ide" reads "IDE".
+const ACRONYMS = new Set(["ide", "api", "llm", "url", "sdk", "ui"]);
+
+/**
+ * The segment key in plain words, as a list of splits names it: "plan
+ * tier" for plan_tier, "shop coupon code" for shop.coupon_code, "IDE" for
+ * ide; "service" for the service split; an attribute that cannot be written
+ * plainly as segmentWord quotes it.
+ */
+export function segmentName(key) {
+  const word = segmentWord(key);
+  if (!word || word.startsWith("Attribute ")) return word;
+  return word
+    .replace(/[_.]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .map((part) =>
+      ACRONYMS.has(part.toLowerCase()) ? part.toUpperCase() : part,
+    )
+    .join(" ");
+}
+
 /**
  * The segment key's values in words, for "Even across …": "services", an
  * attribute's own name in words and made plural ("channels", "plan tiers",
@@ -3296,11 +3319,10 @@ const SPLIT_REASONS = {
  */
 export function segmentPlural(key) {
   if (key === SERVICE_NAME) return "services";
-  const word = segmentWord(key);
-  if (!word || word.startsWith("Attribute ")) return "values";
-  // An attribute's key in words: "plan_tier" reads "plan tier".
-  const words = word.replace(/[_.]+/g, " ").replace(/\s+/g, " ").trim();
-  if (!words) return "values";
+  const words = segmentName(key);
+  if (!words || words.startsWith("Attribute ")) return "values";
+  // "IDEs", never "ides".
+  if (ACRONYMS.has(words.split(" ").at(-1).toLowerCase())) return `${words}s`;
   if (/s$/i.test(words)) return words;
   if (/[^aeiou]y$/i.test(words)) return `${words.slice(0, -1)}ies`;
   if (/(x|z|ch|sh)$/i.test(words)) return `${words}es`;
@@ -3454,7 +3476,7 @@ export function whereModel(result, saved = result?.decompose) {
     // Which they are, in words, as the opened list names them.
     evenSplits: scored
       .filter((item) => item.even === true)
-      .map((item) => segmentWord(item.key) || item.key),
+      .map((item) => segmentName(item.key) || item.key),
     options: [key, ...scored.map((item) => item.key)].filter(
       (option) => option === key || isRow(splits[option]),
     ),
