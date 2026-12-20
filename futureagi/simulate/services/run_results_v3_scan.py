@@ -39,6 +39,7 @@ from simulate.services.harness_scenarios import (
 from simulate.services.run_reliability_v3 import (
     ScenarioCounts,
     TrialPass,
+    rollup_trial_outcome,
     run_ended,
     scenario_counts,
     scenario_result,
@@ -1485,12 +1486,13 @@ def scan_run_verdicts(
                     withheld=bool(withheld),
                 )
                 all_outcomes[exec_uuid][outcome] += 1
-                if (
+                is_env_error = (
                     hosted
                     and outcome == "error"
                     and harness_status in _HARNESS_ERROR
                     and failure_domain != "agent"
-                ):
+                )
+                if is_env_error:
                     env_errors[exec_uuid] += 1
                 if start_state in _NOT_COMPARABLE_STATES:
                     excluded_not_comparable[exec_uuid] += 1
@@ -1507,7 +1509,9 @@ def scan_run_verdicts(
                     ref = str(scenario_id)
                 else:
                     ref = str(call_id)
-                by_scenario[exec_uuid][ref].append(outcome)
+                by_scenario[exec_uuid][ref].append(
+                    rollup_trial_outcome(outcome, environment_error=is_env_error)
+                )
 
     rollups: dict[Any, RunVerdictRollup] = {}
     for exec_uuid, execution in exec_by_uuid.items():

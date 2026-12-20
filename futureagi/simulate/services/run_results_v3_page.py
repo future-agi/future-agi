@@ -36,6 +36,7 @@ from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.services.call_provider import call_agent_provider_expression
 from simulate.services.harness_scenarios import level_label
 from simulate.services.run_reliability_v3 import (
+    rollup_trial_outcome,
     scenario_ref,
     scenario_rollup,
     scenario_trials,
@@ -110,10 +111,10 @@ CALL_VALUE_FIELDS = (
 ROWS_SHAPE = "calls:v15"
 GRADING_RULES_VERSION = "v6"
 RUN_SUMMARY_SHAPE = f"run-summary:{GRADING_RULES_VERSION}"
-RUN_VERDICTS_SHAPE = f"run-verdicts:v2:{GRADING_RULES_VERSION}"
+RUN_VERDICTS_SHAPE = f"run-verdicts:v3:{GRADING_RULES_VERSION}"
 TRIALS_SHAPE = f"trials:v2:{GRADING_RULES_VERSION}"
-# scenarios v4: a trial that never finished in an ended run is not scored.
-SCENARIOS_SHAPE = f"scenarios:v5:{GRADING_RULES_VERSION}"
+# scenarios v6: non-hosted-environment errors count as failed in scenario rollups.
+SCENARIOS_SHAPE = f"scenarios:v6:{GRADING_RULES_VERSION}"
 METRIC_FIELDS = {
     "duration": "duration_seconds",
     "latency": "result_latency_ms",
@@ -1022,6 +1023,17 @@ def scenario_page(
                         for row in rows
                     ),
                     ended=ended,
+                    rollup_outcomes=[
+                        rollup_trial_outcome(
+                            row["result_outcome"],
+                            environment_error=bool(
+                                row.get("result_environment_error")
+                            ),
+                        )
+                        for row in sorted(
+                            rows, key=lambda r: trial_number(r["result_trial_index"])
+                        )
+                    ],
                 ),
                 "metrics": {
                     name: _average([row[field] for row in rows])
