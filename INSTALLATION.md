@@ -441,6 +441,16 @@ Code evaluation never falls back inside the API or worker processes
 `code-executor` cannot be reached or is unhealthy, evals fail closed with
 `Code executor unavailable`.
 
+Eval code can import any module installed in the `code-executor` image; there is
+no separate import allowlist, and the jail described below is the boundary. To
+make sure the modules your evals depend on are present, set
+`CODE_EVAL_EXTRA_MODULES` (comma-separated module names, for example
+`yaml,bs4`) in the `code-executor` service's environment. It does not add or
+allow anything: at start the server checks each listed module, logs any that are
+missing, and `/health` returns `503` until they are installed in the image, which
+also marks the container unhealthy (and fails the Helm readiness and liveness
+probes).
+
 `code-executor` runs **without** `privileged: true`: it starts as UID/GID
 `65534` with a read-only root filesystem, `cap_drop: [ALL]`, only init-time
 `CAP_NET_ADMIN` (dropped with `no_new_privs` before gunicorn starts), a

@@ -2999,6 +2999,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Deployment internal IPv4 or IPv6 CIDRs, comma-separated, blocked in addition to the built-in private, loopback, metadata and reserved deny list inside `code-executor`. Only the nsjail `code-executor` reads this variable."
 
     [[part.section.row]]
+    keys = ["CODE_EVAL_EXTRA_MODULES"]
+    default = "empty (no check)"
+    setups = ["S", "D", "H"]
+    text = "Python modules your code evals depend on, comma-separated (for example `yaml,bs4`). It allows nothing extra: evals can import whatever the `code-executor` image has installed. At start the executor logs any listed module the image lacks, and `/health` returns 503 until it is installed, so the container turns unhealthy. Only `code-executor` reads it; set it in that service's environment. See [INSTALLATION.md](repo:INSTALLATION.md#code-evals-and-the-sandbox)."
+
+    [[part.section.row]]
     keys = ["CODE_EXECUTOR_APPARMOR_PROFILE"]
     default = "`fa-code-executor`"
     setups = ["S", "D"]
