@@ -13,10 +13,12 @@ const dndSpy = vi.hoisted(() => ({
   onDragEnd: null,
   sortableItems: [],
   useSortableCalls: [],
+  pointerDownSpy: vi.fn(),
   reset() {
     this.onDragEnd = null;
     this.sortableItems = [];
     this.useSortableCalls = [];
+    this.pointerDownSpy.mockReset();
   },
 }));
 
@@ -49,7 +51,17 @@ vi.mock("@dnd-kit/sortable", async (importOriginal) => {
     SortableContext: MockSortableContext,
     useSortable: (args) => {
       dndSpy.useSortableCalls.push(args.id);
-      return actual.useSortable(args);
+      const res = actual.useSortable(args);
+      return {
+        ...res,
+        listeners: {
+          ...res.listeners,
+          onPointerDown: (...eventArgs) => {
+            dndSpy.pointerDownSpy(args.id);
+            return res.listeners?.onPointerDown?.(...eventArgs);
+          },
+        },
+      };
     },
   };
 });
@@ -272,5 +284,30 @@ describe("EditImages", () => {
     expect(onCellValueChanged.mock.calls[0][0].newValue).toBe(
       JSON.stringify([addedUrl, URL_A, URL_B]),
     );
+  });
+
+  it("scopes touchAction and drag listeners to the drag handle so the grid stays touch-scrollable", () => {
+    render(
+      <EditImages
+        params={{ value: JSON.stringify([URL_A, URL_B]) }}
+        onClose={vi.fn()}
+        onCellValueChanged={vi.fn()}
+      />,
+    );
+
+    const firstImg = screen.getByRole("img", { name: "Image 1" });
+    const thumbnail = firstImg.closest('[aria-roledescription="sortable"]');
+    const handle = screen.getByRole("button", { name: "Reorder image 1" });
+
+    expect(thumbnail).not.toBeNull();
+    expect(window.getComputedStyle(thumbnail).touchAction).not.toBe("none");
+    expect(window.getComputedStyle(handle).touchAction).toBe("none");
+
+    fireEvent.pointerDown(thumbnail);
+    expect(dndSpy.pointerDownSpy).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(handle);
+    expect(dndSpy.pointerDownSpy).toHaveBeenCalledTimes(1);
+    expect(dndSpy.pointerDownSpy).toHaveBeenCalledWith(dndSpy.sortableItems[0]);
   });
 });

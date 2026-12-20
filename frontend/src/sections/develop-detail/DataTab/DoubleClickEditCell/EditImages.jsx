@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import ErrorMessage from "./ErrorMessage";
 import { LoadingButton } from "@mui/lab";
+import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import { ShowComponent } from "src/components/show";
 import { enqueueSnackbar } from "notistack";
@@ -30,6 +31,7 @@ const SortableImageItem = ({ id, url, index, onDelete }) => {
   const {
     attributes,
     listeners,
+    setActivatorNodeRef,
     setNodeRef,
     transform,
     transition,
@@ -48,32 +50,38 @@ const SortableImageItem = ({ id, url, index, onDelete }) => {
       ref={setNodeRef}
       style={style}
       {...attributes}
-      {...listeners}
       sx={{
         position: "relative",
         aspectRatio: "1",
-        cursor: isDragging ? "grabbing" : "grab",
-        touchAction: "none",
         userSelect: "none",
         "&:hover .delete-btn": {
           opacity: 1,
         },
-        "&:hover .drag-handle": {
+        "&:hover .drag-handle, &:focus-within .drag-handle": {
           opacity: 1,
         },
       }}
     >
       <Box
+        ref={setActivatorNodeRef}
         className="drag-handle"
+        role="button"
+        tabIndex={0}
+        aria-label={`Reorder image ${index + 1}`}
+        {...listeners}
         sx={{
           position: "absolute",
           top: 4,
           left: 4,
-          opacity: 0,
-          backgroundColor: "rgba(0,0,0,0.6)",
-          borderRadius: "4px",
-          padding: "2px",
-          pointerEvents: "none",
+          opacity: { xs: 1, sm: isDragging ? 1 : 0 },
+          bgcolor: "background.paper",
+          color: "text.primary",
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: 0.5,
+          p: 0.25,
+          cursor: isDragging ? "grabbing" : "grab",
+          touchAction: "none",
           transition: "opacity 0.2s",
           zIndex: 2,
           display: "flex",
@@ -81,10 +89,7 @@ const SortableImageItem = ({ id, url, index, onDelete }) => {
           justifyContent: "center",
         }}
       >
-        <SvgColor
-          src="/assets/icons/components/ic_drag.svg"
-          sx={{ width: 16, height: 16, color: "common.white" }}
-        />
+        <Iconify icon="solar:hamburger-menu-linear" width={16} />
       </Box>
       <GridIcon
         src={url}
