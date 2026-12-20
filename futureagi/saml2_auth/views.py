@@ -599,6 +599,63 @@ def _ended_oauth_login(request, provider):
         return None
 
 
+def _google_profile_name(access_token):
+    """Display name from Google's userinfo, or None when it cannot be read.
+
+    Failures are logged as warnings by stage; they never block a sign-in whose
+    identity has already been verified.
+    """
+    if not access_token:
+        logger.warning(
+            "oauth_profile_exchange_failed", provider="google", reason="no_token"
+        )
+        return None
+    try:
+        # Keep credentials out of URLs, including HTTP debug logs.
+        response = requests.get(
+            GOOGLE_USERINFO_API,
+            params={"alt": "json"},
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=10,
+        )
+    except requests.RequestException as exc:
+        logger.warning(
+            "oauth_profile_exchange_failed",
+            provider="google",
+            error_class=type(exc).__name__,
+        )
+        return None
+    logger.info(
+        "oauth_profile_exchange_completed",
+        provider="google",
+        status_code=response.status_code,
+    )
+    if response.status_code != 200:
+        logger.warning(
+            "oauth_profile_exchange_failed",
+            provider="google",
+            status_code=response.status_code,
+        )
+        return None
+    try:
+        profile = response.json()
+    except ValueError:
+        logger.warning(
+            "oauth_profile_exchange_failed", provider="google", reason="bad_body"
+        )
+        return None
+    name = profile.get("name") if isinstance(profile, dict) else None
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    return None
+
+
+def _name_from_email(email):
+    """Local part of an address as a fallback display name."""
+    local_part = (email or "").split("@", 1)[0].strip()
+    return local_part or "User"
+
+
 def _code_refused(response):
     """True when the token endpoint refused the authorization code itself.
 
@@ -1486,25 +1543,11 @@ class Auth0CallbackView(APIView):
                 name = decoded.get("name")
                 if not name:
                     fault_reason = "profile_exchange_failed"
-                    # Keep credentials out of URLs, including HTTP debug logs.
-                    user_info_response = requests.get(
-                        GOOGLE_USERINFO_API,
-                        params={"alt": "json"},
-                        headers={"Authorization": f"Bearer {access_token}"},
-                        timeout=10,
-                    )
-                    logger.info(
-                        "oauth_profile_exchange_completed",
-                        provider="google",
-                        status_code=user_info_response.status_code,
-                    )
-                    if user_info_response.status_code == 200:
-                        name = user_info_response.json().get("name")
-                    else:
-                        raise OAuthStageFailed(
-                            "oauth_profile_exchange_failed",
-                            status_code=user_info_response.status_code,
-                        )
+                    name = _google_profile_name(access_token)
+                if not name:
+                    # The identity is already verified; a display name is only
+                    # cosmetic, so its absence never blocks sign-in.
+                    name = _name_from_email(user_email)
 
                 fault_reason = "account_resolution_failed"
                 user_model, next_url, new_org = resolve_sso_user(

@@ -657,20 +657,23 @@ def test_google_state_store_fault_is_reported_before_exchange(providers):
 
 
 @pytest.mark.django_db
-def test_google_profile_fault_stops_sign_in(providers, owner):
+def test_google_profile_fault_does_not_block_sign_in(providers, owner):
+    # The identity is verified before the name lookup; a missing display name
+    # is logged as a warning and the sign-in completes.
     client = APIClient()
     state = _start(client, "google", providers)["state"]
-    counts = _counts()
+    before = AuthToken.objects.filter(user=owner, is_active=True).count()
     providers.google_name = None
     with patch.object(views, "logger") as log:
         response = _callback(client, "google", state)
-    _assert_refused(response, reason_code="oauth_callback_failed")
+    _signed_in(response)
     # The fake profile endpoint answers 404.
-    log.error.assert_called_once_with(
-        "oauth_profile_exchange_failed", provider="auth0", status_code=404
+    log.warning.assert_called_once_with(
+        "oauth_profile_exchange_failed", provider="google", status_code=404
     )
+    log.error.assert_not_called()
     assert [method for method, _url in providers.calls] == ["POST", "GET"]
-    assert _counts() == counts
+    assert AuthToken.objects.filter(user=owner, is_active=True).count() == before + 1
 
 
 @pytest.mark.django_db

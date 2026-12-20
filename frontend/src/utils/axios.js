@@ -3067,7 +3067,7 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/mcp-status/", { id: id }),
     mcpTools: (id) => apiPath("/agentcc/gateways/{id}/mcp-tools/", { id: id }),
     mcpServedTools: (id) =>
-      uncontractedApiPath("/agentcc/gateways/{id}/mcp-served-tools/", { id }),
+      apiPath("/agentcc/gateways/{id}/mcp-served-tools/", { id: id }),
     // Public RFC 8414 metadata of the MCP client OAuth server; the Universal
     // MCP dialog reads its authorize and token URLs for the Omega CLI command.
     mcpOAuthServerMetadata: uncontractedApiPath(
@@ -3168,6 +3168,10 @@ export const endpoints = {
     apiKeyDetail: (id) => apiPath("/agentcc/api-keys/{id}/", { id: id }),
     updateApiKey: (id) => apiPath("/agentcc/api-keys/{id}/", { id: id }),
     revokeApiKey: (id) => apiPath("/agentcc/api-keys/{id}/revoke/", { id: id }),
+    rotateApiKeySecret: (id) =>
+      apiPath("/agentcc/api-keys/{id}/rotate-secret/", { id: id }),
+    endApiKeyGracePeriod: (id) =>
+      apiPath("/agentcc/api-keys/{id}/end-grace-period/", { id: id }),
     syncApiKeys: apiPath("/agentcc/api-keys/sync/"),
     guardrailPolicies: apiPath("/agentcc/guardrail-policies/"),
     guardrailPolicyDetail: (id) =>
