@@ -1768,6 +1768,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-environments/{id}/observability/": ["put"],
       "/simulate/api/harness-environments/{id}/run-plan/": ["get"],
       "/simulate/api/harness-environments/{id}/run/": ["post"],
+      "/simulate/api/harness-environments/{id}/runs/by-idempotency-key/": [
+        "get",
+      ],
       "/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/":
         ["post"],
       "/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/run/":
@@ -1982,6 +1985,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/rl/v1/runs/{run_id}/cancel/": ["post"],
       "/simulate/api/rl/v1/runs/{run_id}/episodes/": ["get"],
       "/simulate/api/rl/v1/training_runs/finish/": ["post"],
+      "/simulate/api/run-groups/": ["post"],
+      "/simulate/api/run-groups/{group_id}/": ["get"],
       "/simulate/api/run-policy/": ["get", "put"],
       "/simulate/api/run-tests/": ["get"],
       "/simulate/api/test-executions/": ["get"],
@@ -2096,6 +2101,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/v3/call-executions/{call_execution_id}/": ["get"],
       "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/": ["get"],
       "/simulate/v3/call-executions/{call_execution_id}/workers/": ["get"],
+      "/simulate/v3/shared-runs/{token}/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/analytics/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/asks/": ["get", "post"],
       "/simulate/v3/test-executions/{test_execution_id}/asks/check/": ["post"],
@@ -2109,6 +2115,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "post",
       ],
       "/simulate/v3/test-executions/{test_execution_id}/calls/": ["get"],
+      "/simulate/v3/test-executions/{test_execution_id}/cost/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/export/": ["post"],
       "/simulate/v3/test-executions/{test_execution_id}/insights/configs/": [
         "get",
@@ -2131,8 +2138,18 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         ["post"],
       "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/units/":
         ["get"],
+      "/simulate/v3/test-executions/{test_execution_id}/live/": ["get"],
+      "/simulate/v3/test-executions/{test_execution_id}/live/events/": ["get"],
+      "/simulate/v3/test-executions/{test_execution_id}/live/trials/{call_execution_id}/":
+        ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/reliability/": ["get"],
+      "/simulate/v3/test-executions/{test_execution_id}/resume-plan/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/": ["get"],
+      "/simulate/v3/test-executions/{test_execution_id}/share/": [
+        "delete",
+        "get",
+        "post",
+      ],
       "/simulate/v3/test-executions/{test_execution_id}/traces/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/trial-routes/": ["get"],
     },
@@ -4364,6 +4381,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-environments/{id}/observability/": ["put"],
   "/simulate/api/harness-environments/{id}/run-plan/": ["get"],
   "/simulate/api/harness-environments/{id}/run/": ["post"],
+  "/simulate/api/harness-environments/{id}/runs/by-idempotency-key/": ["get"],
   "/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/": [
     "post",
   ],
@@ -4559,6 +4577,8 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/rl/v1/runs/{run_id}/cancel/": ["post"],
   "/simulate/api/rl/v1/runs/{run_id}/episodes/": ["get"],
   "/simulate/api/rl/v1/training_runs/finish/": ["post"],
+  "/simulate/api/run-groups/": ["post"],
+  "/simulate/api/run-groups/{group_id}/": ["get"],
   "/simulate/api/run-policy/": ["get", "put"],
   "/simulate/api/run-tests/": ["get"],
   "/simulate/api/test-executions/": ["get"],
@@ -4668,6 +4688,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/v3/call-executions/{call_execution_id}/": ["get"],
   "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/": ["get"],
   "/simulate/v3/call-executions/{call_execution_id}/workers/": ["get"],
+  "/simulate/v3/shared-runs/{token}/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/analytics/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/asks/": ["get", "post"],
   "/simulate/v3/test-executions/{test_execution_id}/asks/check/": ["post"],
@@ -4677,6 +4698,7 @@ export const API_SURFACE_PATHS = Object.freeze({
     "post",
   ],
   "/simulate/v3/test-executions/{test_execution_id}/calls/": ["get"],
+  "/simulate/v3/test-executions/{test_execution_id}/cost/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/export/": ["post"],
   "/simulate/v3/test-executions/{test_execution_id}/insights/configs/": [
     "get",
@@ -4698,8 +4720,18 @@ export const API_SURFACE_PATHS = Object.freeze({
     ["post"],
   "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/units/":
     ["get"],
+  "/simulate/v3/test-executions/{test_execution_id}/live/": ["get"],
+  "/simulate/v3/test-executions/{test_execution_id}/live/events/": ["get"],
+  "/simulate/v3/test-executions/{test_execution_id}/live/trials/{call_execution_id}/":
+    ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/reliability/": ["get"],
+  "/simulate/v3/test-executions/{test_execution_id}/resume-plan/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/": ["get"],
+  "/simulate/v3/test-executions/{test_execution_id}/share/": [
+    "delete",
+    "get",
+    "post",
+  ],
   "/simulate/v3/test-executions/{test_execution_id}/traces/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/trial-routes/": ["get"],
   "/telemetry/heartbeat/": ["post"],
