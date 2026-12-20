@@ -464,8 +464,11 @@ describe("FixRunPage", () => {
 
   it("keeps raw sandbox ID out of the Epoch logs drawer subtitle", async () => {
     hooks.fixLog = {
+      // Live, so the viewer shows the sandbox line (an ended log with no
+      // steps shows only the empty state).
       data: {
         available: true,
+        live: true,
         sandbox: { id: "sbx-epoch-42" },
         steps: [],
       },
