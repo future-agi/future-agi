@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import re
+import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -332,9 +333,12 @@ class LLM:
             "prompt_tokens": 0,
             "completion_tokens": 0,
         }
-        # The part of token_usage already priced. A judge copy (as_judge)
-        # shares it with the counters, so neither prices the other's calls.
+        # The part of token_usage already priced, and the lock that counts and
+        # prices one call at a time. A judge copy (as_judge) shares both with
+        # the counters, so neither prices the other's calls, and callers that
+        # run a judge on several threads count and price each call once.
         self._priced_usage: dict[str, int | float] = {}
+        self._usage_lock = threading.Lock()
         if self._managed_route_active():
             # One key: managed calls take their client from the gateway port
             # per call; no provider SDK client, deployment key or retained
@@ -1248,6 +1252,10 @@ class LLM:
         Args:
             response: The completion response containing usage information.
         """
+        with self._accounting()[1]:
+            self._count_usage(response)
+
+    def _count_usage(self, response: Any) -> None:
         if hasattr(response, "usage") and response.usage:
             self.token_usage.update(
                 {
@@ -1273,17 +1281,24 @@ class LLM:
                     self.token_usage.get("cache_read_input_tokens", 0) + cache_read
                 )
 
+    def _accounting(self) -> tuple[dict[str, int | float], Any]:
+        """The priced part of the usage and the accounting lock, made once
+        for an instance built without __init__ and shared by its judges."""
+        priced = self.__dict__.setdefault("_priced_usage", {})
+        lock = self.__dict__.setdefault("_usage_lock", threading.Lock())
+        return priced, lock
+
     def _unpriced_usage(self) -> dict[str, int | float]:
-        """The usage added since the last pricing, now counted as priced."""
-        priced = self.__dict__.get("_priced_usage")
-        if priced is None:
-            priced = self._priced_usage = {}
-        added = {
-            key: value - priced.get(key, 0)
+        """The usage added since the last pricing, now counted as priced.
+        The caller holds the accounting lock."""
+        priced = self._accounting()[0]
+        current = {
+            key: value
             for key, value in self.token_usage.items()
             if isinstance(value, (int, float)) and not isinstance(value, bool)
         }
-        priced.update({key: self.token_usage[key] for key in added})
+        added = {key: value - priced.get(key, 0) for key, value in current.items()}
+        priced.update(current)
         return added
 
     def _add_cost(self, catalog: dict[str, Any]) -> None:
@@ -1305,6 +1320,10 @@ class LLM:
         own rates and models. Each pricing rounds to six decimals, so a sum of
         calls can differ in its last decimals from one pricing of the total.
         """
+        with self._accounting()[1]:
+            self._price_new_usage(response, model_name)
+
+    def _price_new_usage(self, response: Any, model_name: str | None) -> None:
         effective_model = model_name or self.model_name
         catalog = calculate_total_cost(effective_model, self._unpriced_usage())
 
@@ -1328,6 +1347,7 @@ class LLM:
         """Share clients and usage counters without changing the caller's policy."""
         if self.is_judge:
             return self
+        self._accounting()  # made before the copy, so the judge shares them
         judge = copy(self)
         judge.is_judge = True
         return judge

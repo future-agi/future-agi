@@ -4,6 +4,7 @@ The running usage is never priced again: a call keeps the rate in force when
 it happened, and the model it ran on.
 """
 
+import threading
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -92,4 +93,108 @@ def test_each_call_is_priced_at_the_model_it_ran_on(clock):
     assert _price(OTHER_MODEL, FIRST, DECEMBER) != _price(MODEL, FIRST, DECEMBER)
     assert llm.cost["prompt_cost"] + llm.cost["completion_cost"] == pytest.approx(
         llm.cost["total_cost"]
+    )
+
+
+def test_a_judge_made_before_the_first_call_prices_only_its_own_call(clock):
+    llm = _llm()
+    judge = llm.as_judge()
+    _call(llm, FIRST)
+    _call(judge, SECOND)
+
+    assert llm.cost["total_cost"] == pytest.approx(
+        _price(MODEL, FIRST, DECEMBER) + _price(MODEL, SECOND, DECEMBER)
+    )
+
+
+def test_a_managed_route_llm_and_its_judge_price_each_call_once(clock, monkeypatch):
+    from model_hub.services import model_route
+
+    monkeypatch.setattr(model_route, "is_managed_route_binding", lambda route: True)
+    route = SimpleNamespace(mode="managed", organization_id="org", workspace_id="ws")
+    llm = llm_module.LLM(provider="gemini", model_name=MODEL, model_route=route)
+    assert llm._managed_route_active()
+
+    judge = llm.as_judge()
+    _call(llm, FIRST)
+    clock["at"] = JANUARY
+    _call(judge, SECOND)
+
+    assert llm.cost["total_cost"] == pytest.approx(
+        _price(MODEL, FIRST, DECEMBER) + _price(MODEL, SECOND, JANUARY)
+    )
+
+
+class _PauseOnce(dict):
+    """A dict that, read or written at ``method`` by the armed thread, stops
+    there until the other call finishes (or a second passes, if a lock holds
+    the other call back)."""
+
+    def __init__(self, data, method):
+        super().__init__(data)
+        self.method = method
+        self.armed = None
+        self.paused = threading.Event()
+        self.other_done = threading.Event()
+
+    def _maybe_pause(self, name):
+        if name == self.method and threading.get_ident() == self.armed:
+            self.armed = None
+            self.paused.set()
+            self.other_done.wait(timeout=1)
+
+    def items(self):
+        snapshot = list(super().items())
+        self._maybe_pause("items")
+        return snapshot
+
+    def __setitem__(self, key, value):
+        if key == "total_cost":
+            self._maybe_pause("setitem")
+        super().__setitem__(key, value)
+
+
+def _race(llm, watched):
+    """The first call is counted, then stopped inside its pricing at the
+    watched dict; a judge sharing the counters makes the second call there."""
+    llm._priced_usage = {}  # shared by the judge whatever as_judge does
+    judge = llm.as_judge()
+    first = _response(FIRST)
+    llm._update_token_usage(first)
+
+    def first_pricing():
+        watched.armed = threading.get_ident()
+        llm._update_cost(first)
+
+    def second_call():
+        _call(judge, SECOND)
+        watched.other_done.set()
+
+    a = threading.Thread(target=first_pricing)
+    a.start()
+    assert watched.paused.wait(timeout=5)
+    b = threading.Thread(target=second_call)
+    b.start()
+    a.join(timeout=10)
+    b.join(timeout=10)
+    assert not a.is_alive() and not b.is_alive()
+
+
+def test_a_call_counted_while_another_is_being_priced_is_billed_once(clock):
+    llm = _llm()
+    llm.token_usage = _PauseOnce(llm.token_usage, "items")
+    _race(llm, llm.token_usage)
+
+    assert llm.cost["total_cost"] == pytest.approx(
+        _price(MODEL, FIRST, DECEMBER) + _price(MODEL, SECOND, DECEMBER)
+    )
+
+
+def test_a_cost_added_while_another_is_being_added_is_kept(clock):
+    llm = _llm()
+    llm.cost = _PauseOnce(llm.cost, "setitem")
+    _race(llm, llm.cost)
+
+    assert llm.cost["total_cost"] == pytest.approx(
+        _price(MODEL, FIRST, DECEMBER) + _price(MODEL, SECOND, DECEMBER)
     )
