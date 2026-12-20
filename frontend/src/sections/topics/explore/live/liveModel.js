@@ -173,7 +173,9 @@ const RELATIVE_PERIOD = /^\d{1,2}$/;
  * start and end.
  */
 export function overviewCall(params, host = "", period = null) {
-  const range = RELATIVE_PERIOD.test(String(period ?? "")) ? `${period}d` : null;
+  const range = RELATIVE_PERIOD.test(String(period ?? ""))
+    ? `${period}d`
+    : null;
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (PAGE_ONLY_PARAMS.has(key)) continue;
