@@ -21,6 +21,10 @@ vi.mock("src/utils/axios", () => ({
       edit: (id: string) => `/simulate/agent-definitions/${id}/edit/`,
       codeTree: (id: string, versionId: string) =>
         `/simulate/agent-definitions/${id}/versions/${versionId}/code/tree/`,
+      versionValues: (id: string, versionId: string) =>
+        `/simulate/agent-definitions/${id}/versions/${versionId}/values/`,
+      storedAgent: (id: string, versionId: string) =>
+        `/simulate/agent-definitions/${id}/versions/${versionId}/agent/`,
     },
   },
 }));
@@ -67,14 +71,30 @@ const CODE_TREE_RESPONSE = {
   truncated: false,
 };
 
+const EMPTY_VERSION_VALUES = {
+  names: [],
+  missing_required_names: [],
+  required_choices: [],
+  missing_required_choices: [],
+  made_by_environment: [],
+};
+
 function serveAgent(
   overrides: Record<string, unknown> = {},
   codeTree: unknown = CODE_TREE_RESPONSE,
+  versionValues: unknown = EMPTY_VERSION_VALUES,
+  storedAgent: unknown = null,
 ) {
   let current: Record<string, unknown> = { ...BASE_CODE_AGENT, ...overrides };
   axiosGet.mockImplementation((url: string) => {
     if (url.includes("/code/tree/")) {
       return Promise.resolve({ data: codeTree });
+    }
+    if (url.includes("/values/")) {
+      return Promise.resolve({ data: { result: versionValues } });
+    }
+    if (url.includes("/agent/")) {
+      return Promise.resolve({ data: { result: storedAgent } });
     }
     return Promise.resolve({ data: { result: current } });
   });
@@ -313,6 +333,151 @@ describe("AgentConstraintsTab", () => {
           },
         },
       ),
+    );
+  });
+
+  it("keeps a typed model in the list when unticked so it can be ticked again, and only deletes it on explicit remove", async () => {
+    const user = userEvent.setup();
+    serveAgent();
+    renderTab();
+
+    await screen.findByTestId("tab-constraints");
+    await user.click(screen.getByRole("button", { name: "Approved list" }));
+    await screen.findByTestId("constraints-approved-models");
+
+    const addInput = screen.getByLabelText("Add an approved model");
+    await user.type(addInput, "openai/gpt-4o{Enter}");
+
+    const typedChip = await screen.findByTestId(
+      "approved-model-chip-openai/gpt-4o",
+    );
+
+    // Untick: stays in list, approved becomes empty.
+    await user.click(typedChip);
+    await waitFor(() =>
+      expect(axiosPut).toHaveBeenLastCalledWith(
+        "/simulate/agent-definitions/agent-1/edit/",
+        { epoch_constraints: { model: { mode: "approved", approved: [] } } },
+      ),
+    );
+    expect(
+      screen.getByTestId("approved-model-chip-openai/gpt-4o"),
+    ).toBeInTheDocument();
+
+    // Tick again: re-approves the same typed model without retyping.
+    await user.click(screen.getByTestId("approved-model-chip-openai/gpt-4o"));
+    await waitFor(() =>
+      expect(axiosPut).toHaveBeenLastCalledWith(
+        "/simulate/agent-definitions/agent-1/edit/",
+        {
+          epoch_constraints: {
+            model: { mode: "approved", approved: ["openai/gpt-4o"] },
+          },
+        },
+      ),
+    );
+
+    // Explicit remove deletes it from both the approved list and the UI.
+    await user.click(
+      within(
+        screen.getByTestId("approved-model-chip-openai/gpt-4o"),
+      ).getByTestId("CancelIcon"),
+    );
+    await waitFor(() =>
+      expect(axiosPut).toHaveBeenLastCalledWith(
+        "/simulate/agent-definitions/agent-1/edit/",
+        { epoch_constraints: { model: { mode: "approved", approved: [] } } },
+      ),
+    );
+    expect(
+      screen.queryByTestId("approved-model-chip-openai/gpt-4o"),
+    ).toBeNull();
+  });
+
+  it("suggests models for each provider detected from the agent's scan and keys", async () => {
+    const user = userEvent.setup();
+    serveAgent(
+      { model: "openai/gpt-4o-mini" },
+      CODE_TREE_RESPONSE,
+      {
+        ...EMPTY_VERSION_VALUES,
+        names: [
+          {
+            name: "OPENAI_API_KEY",
+            required: true,
+            made_by_environment: false,
+            provider_key: true,
+          },
+          {
+            name: "ANTHROPIC_API_KEY",
+            required: false,
+            made_by_environment: false,
+            provider_key: true,
+          },
+        ],
+      },
+      null,
+    );
+    renderTab();
+
+    await screen.findByTestId("tab-constraints");
+    await user.click(screen.getByRole("button", { name: "Approved list" }));
+
+    expect(
+      await screen.findByTestId("approved-model-chip-gpt-4.1"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("approved-model-chip-claude-sonnet-4"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("approved-model-chip-gemini-2.5-pro"),
+    ).toBeNull();
+  });
+
+  it("warns when a typed model name does not match a known model for the detected provider", async () => {
+    const user = userEvent.setup();
+    serveAgent({ model: "openai/gpt-4o-mini" });
+    renderTab();
+
+    await screen.findByTestId("tab-constraints");
+    await user.click(screen.getByRole("button", { name: "Approved list" }));
+    await screen.findByTestId("constraints-approved-models");
+
+    const addInput = screen.getByLabelText("Add an approved model");
+    await user.type(addInput, "gpt-4o-typpo");
+
+    const warning = await screen.findByTestId(
+      "constraints-unknown-model-warning",
+    );
+    expect(warning).toHaveTextContent(/gpt-4o-typpo/);
+    expect(warning).toHaveTextContent(/OpenAI/);
+
+    // Still allows adding as free-text fallback and keeps warning visible.
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(axiosPut).toHaveBeenLastCalledWith(
+        "/simulate/agent-definitions/agent-1/edit/",
+        {
+          epoch_constraints: {
+            model: { mode: "approved", approved: ["gpt-4o-typpo"] },
+          },
+        },
+      ),
+    );
+    expect(
+      screen.getByTestId("constraints-unknown-model-warning"),
+    ).toHaveTextContent(/gpt-4o-typpo/);
+
+    // Explicit remove clears the warning.
+    await user.click(
+      within(
+        screen.getByTestId("approved-model-chip-gpt-4o-typpo"),
+      ).getByTestId("CancelIcon"),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("constraints-unknown-model-warning"),
+      ).toBeNull(),
     );
   });
 

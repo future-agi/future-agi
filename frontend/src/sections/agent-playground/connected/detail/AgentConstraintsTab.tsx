@@ -18,7 +18,9 @@ import {
 } from "@mui/material";
 import type { SelectChangeEvent } from "@mui/material";
 import {
+  useAgentVersionValues,
   useCodeTree,
+  useStoredAgent,
   useUpdateAgentConstraints,
 } from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
@@ -38,14 +40,17 @@ import {
   CONSTRAINT_BUDGET_STEPS,
   CONSTRAINT_MINUTE_STEPS,
   constraintsReadOnlyReason,
+  detectedProvidersFor,
   isCodeAgentForConstraints,
   isCustomConstraints,
   modelOptionsFor,
   normalizeConstraints,
   plural,
   stepsWithCurrent,
+  suggestedModelsForProviders,
   surfacesForAgent,
   unavailableSurfaceReasons,
+  unknownModelWarningFor,
   type AgentEpochConstraints,
   type AgentEpochConstraintsPatch,
   type AgentMustPassSummary,
@@ -360,6 +365,10 @@ export default function AgentConstraintsTab() {
   );
   const updateConstraints = useUpdateAgentConstraints(agentId);
   const [customModel, setCustomModel] = useState("");
+  const [typedModelsByAgent, setTypedModelsByAgent] = useState<
+    Record<string, string[]>
+  >({});
+  const typedModels = typedModelsByAgent[agentId] ?? [];
 
   const isCodeAgent = isCodeAgentForConstraints(agent);
   // The edit route refuses an agent an environment manages (409
@@ -373,6 +382,53 @@ export default function AgentConstraintsTab() {
   const codeTreeQuery = useCodeTree(agentId, versionId, {
     enabled: !!agent && isCodeAgent && !!versionId,
   });
+
+  const wantProviderModels =
+    !!agent &&
+    isCodeAgent &&
+    !!versionId &&
+    normalizeConstraints(agent.epochConstraints).model.mode === "approved";
+
+  const versionValuesQuery = useAgentVersionValues(
+    wantProviderModels ? agentId : null,
+    wantProviderModels ? versionId : null,
+  );
+  const storedAgentQuery = useStoredAgent(agentId, versionId, {
+    enabled: wantProviderModels,
+  });
+
+  const detectedProviders = useMemo(() => {
+    const values = versionValuesQuery.data;
+    const envNames: string[] = [];
+    if (values) {
+      for (const entry of values.names ?? []) {
+        if (entry?.name) envNames.push(entry.name);
+      }
+      for (const name of values.missingRequired ?? []) {
+        if (name) envNames.push(name);
+      }
+      for (const group of values.requiredChoices ?? []) {
+        if (Array.isArray(group)) {
+          for (const name of group) {
+            if (name) envNames.push(name);
+          }
+        }
+      }
+    }
+    const storedModel = storedAgentQuery.data?.agent?.model;
+    return detectedProvidersFor({
+      provider: agent?.provider,
+      model: agent?.model,
+      envNames,
+      storedModelProvider: storedModel?.provider,
+      storedModelName: storedModel?.name,
+    });
+  }, [
+    agent?.provider,
+    agent?.model,
+    versionValuesQuery.data,
+    storedAgentQuery.data,
+  ]);
 
   const codeFiles = useMemo<string[]>(() => {
     const raw = codeTreeQuery.data?.files;
@@ -413,7 +469,38 @@ export default function AgentConstraintsTab() {
   const unavailableRows = unavailableSurfaceReasons(agent);
   const onCount = isCodeAgent ? constraints.surfaces.length : 0;
   const custom = isCustomConstraints(constraints);
-  const modelOptions = modelOptionsFor(agent.model, constraints.model.approved);
+  const suggestedModels = suggestedModelsForProviders(detectedProviders);
+  const suggestedSet = new Set(suggestedModels);
+  const modelOptions = modelOptionsFor(
+    agent.model,
+    constraints.model.approved,
+    {
+      providers: detectedProviders,
+      customModels: typedModels,
+    },
+  );
+  const draftModelWarning = unknownModelWarningFor(
+    customModel,
+    detectedProviders,
+  );
+  const listedModelWarnings = modelOptions
+    .filter((name) => name !== agent.model && !suggestedSet.has(name))
+    .map((name) => unknownModelWarningFor(name, detectedProviders))
+    .filter((warning): warning is string => Boolean(warning));
+  const modelWarnings = draftModelWarning
+    ? [
+        draftModelWarning,
+        ...listedModelWarnings.filter((w) => w !== draftModelWarning),
+      ]
+    : listedModelWarnings;
+
+  const keepTypedModel = (name: string) => {
+    setTypedModelsByAgent((prev) => {
+      const existing = prev[agentId] ?? [];
+      if (existing.includes(name)) return prev;
+      return { ...prev, [agentId]: [...existing, name] };
+    });
+  };
 
   const savePatch = (
     patch: AgentEpochConstraintsPatch | null,
@@ -456,6 +543,9 @@ export default function AgentConstraintsTab() {
 
   const toggleApprovedModel = (name: string) => {
     const exists = constraints.model.approved.includes(name);
+    if (exists && name !== agent.model && !suggestedSet.has(name)) {
+      keepTypedModel(name);
+    }
     const nextApproved = exists
       ? constraints.model.approved.filter((m) => m !== name)
       : [...constraints.model.approved, name];
@@ -468,18 +558,33 @@ export default function AgentConstraintsTab() {
     const trimmed = customModel.trim();
     if (!trimmed) return;
     setCustomModel("");
-    if (
-      trimmed === agent.model ||
-      constraints.model.approved.includes(trimmed)
-    ) {
-      return;
+    if (trimmed === agent.model) return;
+    if (!suggestedSet.has(trimmed)) {
+      keepTypedModel(trimmed);
     }
+    if (constraints.model.approved.includes(trimmed)) return;
     savePatch({
       model: {
         mode: constraints.model.mode,
         approved: [...constraints.model.approved, trimmed],
       },
     });
+  };
+
+  const removeCustomModel = (name: string) => {
+    setTypedModelsByAgent((prev) => {
+      const existing = prev[agentId] ?? [];
+      if (!existing.includes(name)) return prev;
+      return { ...prev, [agentId]: existing.filter((m) => m !== name) };
+    });
+    if (constraints.model.approved.includes(name)) {
+      savePatch({
+        model: {
+          mode: constraints.model.mode,
+          approved: constraints.model.approved.filter((m) => m !== name),
+        },
+      });
+    }
   };
 
   const handleBudgetChange = (event: SelectChangeEvent<number>) => {
@@ -495,6 +600,12 @@ export default function AgentConstraintsTab() {
   };
 
   const handleReset = () => {
+    setTypedModelsByAgent((prev) => {
+      if (!(agentId in prev)) return prev;
+      const next = { ...prev };
+      delete next[agentId];
+      return next;
+    });
     savePatch(null, "Reset to safe defaults");
   };
 
@@ -711,89 +822,134 @@ export default function AgentConstraintsTab() {
           </SettingRow>
 
           {constraints.model.mode === "approved" && (
-            <Stack
-              direction="row"
-              flexWrap="wrap"
-              alignItems="center"
-              gap={0.75}
-              data-testid="constraints-approved-models"
-              sx={{ px: 2, pb: 1.25 }}
-            >
-              {modelOptions.map((modelName) => {
-                const isCurrent = !!agent.model && modelName === agent.model;
-                const selected =
-                  isCurrent || constraints.model.approved.includes(modelName);
-                return (
-                  <CustomTooltip
-                    key={modelName}
-                    show={isCurrent}
-                    type="dark"
-                    title="Current model — always allowed"
-                    size="small"
-                    arrow
-                  >
-                    <Box component="span">
-                      <Chip
-                        size="small"
-                        label={modelName}
-                        clickable={!controlsDisabled && !isCurrent}
-                        disabled={controlsDisabled}
-                        onClick={
-                          controlsDisabled || isCurrent
-                            ? undefined
-                            : () => toggleApprovedModel(modelName)
-                        }
-                        icon={
-                          selected ? (
-                            <Iconify
-                              icon={
-                                isCurrent
-                                  ? "solar:lock-keyhole-minimalistic-linear"
-                                  : "solar:check-linear"
-                              }
-                              width={14}
-                            />
-                          ) : undefined
-                        }
-                        sx={{
-                          fontFamily: MONO,
-                          color: "text.primary",
-                          "& .MuiChip-icon": { color: "text.primary" },
-                          bgcolor: "transparent",
-                          border: "1px solid",
-                          borderColor: selected ? "text.primary" : "divider",
-                        }}
-                      />
-                    </Box>
-                  </CustomTooltip>
-                );
-              })}
+            <Box sx={{ px: 2, pb: 1.25 }}>
+              <Stack
+                direction="row"
+                flexWrap="wrap"
+                alignItems="center"
+                gap={0.75}
+                data-testid="constraints-approved-models"
+              >
+                {modelOptions.map((modelName) => {
+                  const isCurrent = !!agent.model && modelName === agent.model;
+                  const isSuggested = suggestedSet.has(modelName);
+                  const isRemovable = !isCurrent && !isSuggested;
+                  const isUnknown =
+                    isRemovable &&
+                    Boolean(
+                      unknownModelWarningFor(modelName, detectedProviders),
+                    );
+                  const selected =
+                    isCurrent || constraints.model.approved.includes(modelName);
+                  return (
+                    <CustomTooltip
+                      key={modelName}
+                      show={isCurrent}
+                      type="dark"
+                      title="Current model — always allowed"
+                      size="small"
+                      arrow
+                    >
+                      <Box component="span">
+                        <Chip
+                          size="small"
+                          data-testid={`approved-model-chip-${modelName}`}
+                          label={modelName}
+                          clickable={!controlsDisabled && !isCurrent}
+                          disabled={controlsDisabled}
+                          onClick={
+                            controlsDisabled || isCurrent
+                              ? undefined
+                              : () => toggleApprovedModel(modelName)
+                          }
+                          onDelete={
+                            controlsDisabled || !isRemovable
+                              ? undefined
+                              : () => removeCustomModel(modelName)
+                          }
+                          icon={
+                            selected ? (
+                              <Iconify
+                                icon={
+                                  isCurrent
+                                    ? "solar:lock-keyhole-minimalistic-linear"
+                                    : "solar:check-linear"
+                                }
+                                width={14}
+                              />
+                            ) : undefined
+                          }
+                          sx={{
+                            fontFamily: MONO,
+                            color: "text.primary",
+                            "& .MuiChip-icon": { color: "text.primary" },
+                            bgcolor: "transparent",
+                            border: "1px solid",
+                            borderColor: isUnknown
+                              ? "warning.main"
+                              : selected
+                                ? "text.primary"
+                                : "divider",
+                          }}
+                        />
+                      </Box>
+                    </CustomTooltip>
+                  );
+                })}
 
-              {!controlsDisabled && (
-                <InputBase
-                  value={customModel}
-                  onChange={(e) => setCustomModel(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      addCustomModel();
-                    }
-                  }}
-                  onBlur={addCustomModel}
-                  placeholder="Add model, press Enter"
-                  inputProps={{ "aria-label": "Add an approved model" }}
-                  sx={{
-                    minWidth: 160,
-                    px: 1,
-                    height: 24,
-                    border: "1px solid",
-                    borderColor: "divider",
-                    borderRadius: "4px",
-                    "& .MuiInputBase-input": { typography: "s3", p: 0 },
-                  }}
-                />
+                {!controlsDisabled && (
+                  <InputBase
+                    value={customModel}
+                    onChange={(e) => setCustomModel(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addCustomModel();
+                      }
+                    }}
+                    onBlur={addCustomModel}
+                    placeholder="Add model, press Enter"
+                    inputProps={{ "aria-label": "Add an approved model" }}
+                    sx={{
+                      minWidth: 160,
+                      px: 1,
+                      height: 24,
+                      border: "1px solid",
+                      borderColor: draftModelWarning
+                        ? "warning.main"
+                        : "divider",
+                      borderRadius: "4px",
+                      "& .MuiInputBase-input": { typography: "s3", p: 0 },
+                    }}
+                  />
+                )}
+              </Stack>
+
+              {modelWarnings.length > 0 && (
+                <Stack
+                  spacing={0.5}
+                  data-testid="constraints-unknown-model-warning"
+                  sx={{ mt: 1 }}
+                >
+                  {modelWarnings.map((warning) => (
+                    <Stack
+                      key={warning}
+                      direction="row"
+                      alignItems="center"
+                      spacing={0.5}
+                      sx={{ color: "warning.main" }}
+                    >
+                      <Iconify icon="solar:danger-triangle-linear" width={14} />
+                      <Typography
+                        sx={{ typography: "s3", color: "warning.main" }}
+                      >
+                        {warning}
+                      </Typography>
+                    </Stack>
+                  ))}
+                </Stack>
               )}
-            </Stack>
+            </Box>
           )}
 
           <MustPassSection summary={agent.mustPassSummary} />

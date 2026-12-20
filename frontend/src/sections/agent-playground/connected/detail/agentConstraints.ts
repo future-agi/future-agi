@@ -71,6 +71,357 @@ export const COMMON_APPROVED_MODELS: readonly string[] = [
   "gemini-2.5-pro",
 ];
 
+export type LlmProviderId =
+  | "openai"
+  | "anthropic"
+  | "google"
+  | "groq"
+  | "mistral"
+  | "deepseek"
+  | "cohere"
+  | "xai"
+  | "bedrock";
+
+export interface ProviderModelCatalogEntry {
+  id: LlmProviderId;
+  label: string;
+  suggested: readonly string[];
+  known: readonly string[];
+}
+
+export const PROVIDER_MODEL_CATALOG: Record<
+  LlmProviderId,
+  ProviderModelCatalogEntry
+> = {
+  openai: {
+    id: "openai",
+    label: "OpenAI",
+    suggested: ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "o3-mini"],
+    known: [
+      "gpt-4o",
+      "gpt-4o-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4.1-nano",
+      "gpt-4-turbo",
+      "gpt-4",
+      "gpt-3.5-turbo",
+      "o1",
+      "o1-mini",
+      "o3",
+      "o3-mini",
+      "o4-mini",
+      "gpt-5",
+      "gpt-5-mini",
+      "gpt-5-nano",
+    ],
+  },
+  anthropic: {
+    id: "anthropic",
+    label: "Anthropic",
+    suggested: [
+      "claude-sonnet-4",
+      "claude-opus-4",
+      "claude-3-7-sonnet",
+      "claude-3-5-sonnet",
+      "claude-3-5-haiku",
+    ],
+    known: [
+      "claude-sonnet-4",
+      "claude-sonnet-4-0",
+      "claude-sonnet-4-5",
+      "claude-sonnet-4-6",
+      "claude-opus-4",
+      "claude-opus-4-0",
+      "claude-opus-4-5",
+      "claude-opus-4-6",
+      "claude-haiku-4-5",
+      "claude-3-7-sonnet",
+      "claude-3-7-sonnet-latest",
+      "claude-3-5-sonnet",
+      "claude-3-5-sonnet-latest",
+      "claude-3-5-haiku",
+      "claude-3-5-haiku-latest",
+    ],
+  },
+  google: {
+    id: "google",
+    label: "Google",
+    suggested: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"],
+    known: [
+      "gemini-2.5-pro",
+      "gemini-2.5-flash",
+      "gemini-2.5-flash-lite",
+      "gemini-2.0-flash",
+      "gemini-2.0-flash-lite",
+      "gemini-1.5-pro",
+      "gemini-1.5-flash",
+    ],
+  },
+  groq: {
+    id: "groq",
+    label: "Groq",
+    suggested: [
+      "llama-3.3-70b-versatile",
+      "llama-3.1-8b-instant",
+      "mixtral-8x7b-32768",
+    ],
+    known: [
+      "llama-3.3-70b-versatile",
+      "llama-3.1-8b-instant",
+      "mixtral-8x7b-32768",
+      "llama3-70b-8192",
+      "llama3-8b-8192",
+      "gemma2-9b-it",
+    ],
+  },
+  mistral: {
+    id: "mistral",
+    label: "Mistral",
+    suggested: [
+      "mistral-large-latest",
+      "mistral-medium-latest",
+      "mistral-small-latest",
+      "codestral-latest",
+    ],
+    known: [
+      "mistral-large-latest",
+      "mistral-medium-latest",
+      "mistral-small-latest",
+      "codestral-latest",
+      "mistral-large",
+      "mistral-medium",
+      "mistral-small",
+      "ministral-8b-latest",
+    ],
+  },
+  deepseek: {
+    id: "deepseek",
+    label: "DeepSeek",
+    suggested: ["deepseek-chat", "deepseek-reasoner"],
+    known: ["deepseek-chat", "deepseek-reasoner", "deepseek-v3", "deepseek-r1"],
+  },
+  cohere: {
+    id: "cohere",
+    label: "Cohere",
+    suggested: ["command-a-03-2025", "command-r-plus", "command-r"],
+    known: [
+      "command-a-03-2025",
+      "command-r-plus",
+      "command-r",
+      "command-r-08-2024",
+      "command-r-plus-08-2024",
+    ],
+  },
+  xai: {
+    id: "xai",
+    label: "xAI",
+    suggested: ["grok-3", "grok-3-mini", "grok-2"],
+    known: ["grok-3", "grok-3-mini", "grok-3-fast", "grok-2", "grok-2-latest"],
+  },
+  bedrock: {
+    id: "bedrock",
+    label: "Bedrock",
+    suggested: [
+      "anthropic.claude-sonnet-4-20250514-v1:0",
+      "anthropic.claude-3-5-sonnet-20241022-v2:0",
+      "amazon.nova-pro-v1:0",
+    ],
+    known: [
+      "anthropic.claude-sonnet-4-20250514-v1:0",
+      "anthropic.claude-3-5-sonnet-20241022-v2:0",
+      "anthropic.claude-3-5-haiku-20241022-v1:0",
+      "amazon.nova-pro-v1:0",
+      "amazon.nova-lite-v1:0",
+    ],
+  },
+};
+
+const ALL_LLM_PROVIDERS = Object.keys(
+  PROVIDER_MODEL_CATALOG,
+) as LlmProviderId[];
+
+const PROVIDER_ALIASES: Record<string, LlmProviderId> = {
+  openai: "openai",
+  azure: "openai",
+  azure_openai: "openai",
+  "azure-openai": "openai",
+  anthropic: "anthropic",
+  claude: "anthropic",
+  google: "google",
+  gemini: "google",
+  google_genai: "google",
+  "google-genai": "google",
+  vertex: "google",
+  vertex_ai: "google",
+  vertexai: "google",
+  groq: "groq",
+  mistral: "mistral",
+  mistralai: "mistral",
+  deepseek: "deepseek",
+  cohere: "cohere",
+  xai: "xai",
+  "x-ai": "xai",
+  bedrock: "bedrock",
+  aws_bedrock: "bedrock",
+  "aws-bedrock": "bedrock",
+};
+
+const DATED_SUFFIX_RE = /-(?:\d{4}-\d{2}-\d{2}|\d{8})$/;
+
+export function normalizeLlmProvider(
+  raw: string | null | undefined,
+): LlmProviderId | null {
+  const key = (raw || "").trim().toLowerCase();
+  if (!key) return null;
+  return PROVIDER_ALIASES[key] ?? null;
+}
+
+export function providerFromModelName(
+  model: string | null | undefined,
+): LlmProviderId | null {
+  const trimmed = (model || "").trim().toLowerCase();
+  if (!trimmed) return null;
+  const slashIdx = trimmed.indexOf("/");
+  if (slashIdx > 0) {
+    const prefix = normalizeLlmProvider(trimmed.slice(0, slashIdx));
+    if (prefix) return prefix;
+  }
+  if (/^(gpt-|o1($|-)|o3($|-)|o4($|-)|chatgpt-)/.test(trimmed)) return "openai";
+  if (/^claude-/.test(trimmed)) return "anthropic";
+  if (/^gemini-/.test(trimmed)) return "google";
+  if (/^(mistral-|codestral-|ministral-|pixtral-)/.test(trimmed)) {
+    return "mistral";
+  }
+  if (/^deepseek-/.test(trimmed)) return "deepseek";
+  if (/^command-/.test(trimmed)) return "cohere";
+  if (/^grok-/.test(trimmed)) return "xai";
+  if (/^(anthropic\.|amazon\.nova)/.test(trimmed)) return "bedrock";
+  return null;
+}
+
+export function providerFromEnvKey(
+  envName: string | null | undefined,
+): LlmProviderId | null {
+  const upper = (envName || "").trim().toUpperCase();
+  if (!upper) return null;
+  if (/^(AZURE_)?OPENAI_/.test(upper)) return "openai";
+  if (/^(ANTHROPIC|CLAUDE)_/.test(upper)) return "anthropic";
+  if (
+    /^(GEMINI|GOOGLE_GENAI|GOOGLE_API_KEY|GOOGLE_AI|VERTEX_AI|GOOGLE_APPLICATION_CREDENTIALS)/.test(
+      upper,
+    )
+  ) {
+    return "google";
+  }
+  if (/^GROQ_/.test(upper)) return "groq";
+  if (/^MISTRAL_/.test(upper)) return "mistral";
+  if (/^DEEPSEEK_/.test(upper)) return "deepseek";
+  if (/^COHERE_/.test(upper)) return "cohere";
+  if (/^XAI_/.test(upper)) return "xai";
+  if (/^(AWS_)?BEDROCK_/.test(upper)) return "bedrock";
+  return null;
+}
+
+export interface ProviderDetectionInput {
+  provider?: string | null;
+  model?: string | null;
+  envNames?: readonly string[];
+  storedModelProvider?: string | null;
+  storedModelName?: string | null;
+}
+
+export function detectedProvidersFor(
+  input: ProviderDetectionInput,
+): LlmProviderId[] {
+  const seen = new Set<LlmProviderId>();
+  const add = (id: LlmProviderId | null) => {
+    if (id && !seen.has(id)) seen.add(id);
+  };
+  add(normalizeLlmProvider(input.provider));
+  add(normalizeLlmProvider(input.storedModelProvider));
+  add(providerFromModelName(input.model));
+  add(providerFromModelName(input.storedModelName));
+  for (const name of input.envNames ?? []) {
+    add(providerFromEnvKey(name));
+  }
+  return [...seen];
+}
+
+export function suggestedModelsForProviders(
+  providers: readonly LlmProviderId[],
+): string[] {
+  if (providers.length === 0) return [...COMMON_APPROVED_MODELS];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const provider of providers) {
+    for (const model of PROVIDER_MODEL_CATALOG[provider].suggested) {
+      if (!seen.has(model)) {
+        seen.add(model);
+        out.push(model);
+      }
+    }
+  }
+  return out;
+}
+
+function matchesKnownModelForProvider(
+  bareModel: string,
+  provider: LlmProviderId,
+): boolean {
+  const lower = bareModel.toLowerCase();
+  const strippedDate = lower.replace(DATED_SUFFIX_RE, "");
+  return PROVIDER_MODEL_CATALOG[provider].known.some((known) => {
+    const k = known.toLowerCase();
+    return k === lower || k === strippedDate;
+  });
+}
+
+export function unknownModelWarningFor(
+  modelName: string,
+  providers: readonly LlmProviderId[],
+): string | null {
+  const trimmed = modelName.trim();
+  if (!trimmed) return null;
+
+  const slashIdx = trimmed.indexOf("/");
+  if (slashIdx > 0) {
+    const prefixRaw = trimmed.slice(0, slashIdx);
+    const bare = trimmed.slice(slashIdx + 1).trim();
+    const prefixProvider = normalizeLlmProvider(prefixRaw);
+    if (prefixProvider) {
+      const label = PROVIDER_MODEL_CATALOG[prefixProvider].label;
+      if (providers.length > 0 && !providers.includes(prefixProvider)) {
+        const detectedLabels = providers
+          .map((p) => PROVIDER_MODEL_CATALOG[p].label)
+          .join(", ");
+        return `"${trimmed}" uses ${label}, which isn't among this agent's detected providers (${detectedLabels}).`;
+      }
+      if (bare && matchesKnownModelForProvider(bare, prefixProvider)) {
+        return null;
+      }
+      return `"${trimmed}" doesn't match a known ${label} model — check for typos.`;
+    }
+  }
+
+  const targetProviders = providers.length > 0 ? providers : ALL_LLM_PROVIDERS;
+  if (
+    targetProviders.some((provider) =>
+      matchesKnownModelForProvider(trimmed, provider),
+    )
+  ) {
+    return null;
+  }
+
+  if (providers.length > 0) {
+    const labels = providers
+      .map((p) => PROVIDER_MODEL_CATALOG[p].label)
+      .join(" or ");
+    return `"${trimmed}" doesn't match a known ${labels} model — check for typos.`;
+  }
+  return `"${trimmed}" doesn't match a known model — check for typos.`;
+}
+
 // Whole credits ($1 each), up to the API's budget_credits maximum.
 export const CONSTRAINT_BUDGET_STEPS: readonly number[] = [
   5, 10, 15, 25, 50, 100, 250, 500,
@@ -245,9 +596,15 @@ export function stepsWithCurrent(
   return [...next].sort((a, b) => a - b);
 }
 
+export interface ModelOptionsExtra {
+  providers?: readonly LlmProviderId[];
+  customModels?: readonly string[];
+}
+
 export function modelOptionsFor(
   currentModel: string | null | undefined,
   approved: readonly string[],
+  extra?: ModelOptionsExtra,
 ): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -258,8 +615,9 @@ export function modelOptionsFor(
     out.push(trimmed);
   };
   add(currentModel);
-  COMMON_APPROVED_MODELS.forEach(add);
+  suggestedModelsForProviders(extra?.providers ?? []).forEach(add);
   approved.forEach(add);
+  (extra?.customModels ?? []).forEach(add);
   return out;
 }
 
