@@ -384,8 +384,8 @@ def test_notify_fix_run_completed_walks_retry_chain_to_root_issue_job() -> None:
         evidence_import=SimpleNamespace(source_issue=issue),
     )
     issue_job_qs = MagicMock()
-    issue_job_qs.select_related.return_value.filter.side_effect = (
-        lambda **kw: SimpleNamespace(
+    issue_job_qs.select_related.return_value.filter.side_effect = lambda **kw: (
+        SimpleNamespace(
             first=lambda: issue_job if kw.get("fix_run_id") == root_id else None
         )
     )
