@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "src/utils/test-utils";
+import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
 
 import BuilderConsole from "../BuilderConsole";
 import { Turn } from "../ConsoleTurn";
@@ -17,7 +17,7 @@ const builderTurn = (steps, extra = {}) => ({
 });
 
 describe("ActivityStepGroup in ConsoleTurn and BuilderConsole", () => {
-  it("collapses consecutive build activity steps between assistant messages by default and expands in order", () => {
+  it("collapses consecutive build activity steps between assistant messages by default and expands in order", async () => {
     render(
       <Turn
         turn={builderTurn([
@@ -69,10 +69,12 @@ describe("ActivityStepGroup in ConsoleTurn and BuilderConsole", () => {
       /Scanning repository.*Moved to Generating world.*write_world.*world\.py/,
     );
 
-    // Clicking again collapses the group.
+    // Clicking again collapses the group (Collapse unmounts after exit transition).
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByTestId("step-group-list")).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByTestId("step-group-list")).toBeNull(),
+    );
   });
 
   it("shows the current running step and spinner while a group is running", () => {
