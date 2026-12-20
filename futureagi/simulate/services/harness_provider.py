@@ -6737,8 +6737,6 @@ class HostedHarnessProvider:
                 ),
                 suite_version_id=request.validated_data.get("suite_version_id"),
             )
-            # Also before a Run exists, on the agent the picked versions run.
-            _refuse_paused_run(environment, picks=picks)
             rerun_of = None
             trials = request.validated_data["trials"]
             if (

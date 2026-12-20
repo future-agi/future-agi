@@ -469,6 +469,11 @@ def _launch_reproduce_chunks(
 
     try:
         if chunks_to_launch:
+            from simulate.services.harness_provider import _refuse_paused_run
+
+            # Refuse paused platform telephony before building private versions or
+            # deleting canceled relaunch links.
+            _refuse_paused_run(environment)
             require_harness_call_usage(environment)
             env_ver, suite_ver = _build_private_versions(
                 environment, evidence_import, cases
