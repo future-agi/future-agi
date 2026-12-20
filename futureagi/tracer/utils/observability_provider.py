@@ -3,6 +3,7 @@ import json
 import random
 import re
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -1991,7 +1992,7 @@ def process_and_store_logs(
         raw_org_id = getattr(provider, "organization_id", None)
     mirror_organization_id = str(raw_org_id) if raw_org_id else None
 
-    normalization_functions = {
+    normalization_functions: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
         ProviderChoices.VAPI: lambda log: normalize_vapi_data(
             log,
             api_key=api_key,
@@ -2001,11 +2002,15 @@ def process_and_store_logs(
         ProviderChoices.RETELL: lambda log: normalize_retell_data(
             log, project_id=str(project.id)
         ),
-        ProviderChoices.ELEVEN_LABS: normalize_eleven_labs_data,
+        ProviderChoices.ELEVEN_LABS: lambda log: normalize_eleven_labs_data(
+            log, project_id=str(project.id)
+        ),
         ProviderChoices.BLAND: lambda log: normalize_bland_data(
             log, project_id=str(project.id)
         ),
-        ProviderChoices.TWILIO: normalize_twilio_data,
+        ProviderChoices.TWILIO: lambda log: normalize_twilio_data(
+            log, project_id=str(project.id)
+        ),
     }
 
     if provider.provider not in normalization_functions:
