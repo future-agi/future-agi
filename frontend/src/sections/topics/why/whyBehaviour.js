@@ -3,6 +3,7 @@ import {
   changeOf,
   countWords,
   eventById,
+  explainedTopic,
   formatWhen,
   leadEventId,
   metricLabel,
@@ -877,13 +878,33 @@ export function versionSplitOf(result) {
   };
 }
 
+// A topic's sessions as its measure counts them failing, which is how its
+// matched pairs count a session as worse: "Yes" is what went wrong.
+const TOPIC_FAILING = {
+  resolution_rate: "Was this session left unresolved?",
+  unresolved_rate: "Was this session left unresolved?",
+  ended_badly: "Did this session end badly?",
+  escalation_rate: "Was this session escalated to a person?",
+  error_share: "Did this session hit an error?",
+  negative_share: "Did the user feel negative in this session?",
+  sentiment: "Did the user feel negative in this session?",
+  sentiment_avg: "Did the user feel negative in this session?",
+};
+// The design's own question where a measure has no yes or no of its own.
+const TOPIC_FALLBACK = "Did this session show the new behaviour?";
+
 /**
  * The question asked of every trace about the behaviour the example shows
  * failing: the eval the explanation is about, or else an error, which is how
- * the matched pairs count a run as failed.
+ * the matched pairs count a run as failed. A topic's sessions are asked
+ * about its measure.
  */
 export function failingQuestion(explanation) {
-  if (explanation?.request?.metric?.type === "eval_metric") {
+  const metric = explanation?.request?.metric;
+  if (metric?.type === "topic_measure") {
+    return TOPIC_FAILING[metric.id] || TOPIC_FALLBACK;
+  }
+  if (metric?.type === "eval_metric") {
     const label = metricLabel(explanation);
     return label
       ? `Did this trace fail ${label}?`
@@ -896,24 +917,30 @@ export function failingQuestion(explanation) {
  * What the hub's Ask opens with from "See all": the explanation's scope over
  * the window after the change, a yes or no question about the failing
  * behaviour, the windows either side of the change and the split by
- * version. Null without a window to ask about.
+ * version, as the design's goAsk hands over. A topic's pairs are its own
+ * sessions, scored by its own measure, so a topic's explanation hands the
+ * topic over (Ask reads the sessions Topics put in it) and asks about the
+ * measure. Null without a window to ask about, and for a report sample's
+ * topic, which has no live topic to hand over.
  */
 export function seeAllSeed(explanation) {
-  // A topic's pairs are its own sessions, scored by its own measure: every
-  // trace of the project asked about an error flag is not what they count,
-  // so "See all" is not offered there.
-  if (explanation?.request?.metric?.type === "topic_measure") return null;
+  const topic = explainedTopic(explanation);
+  if (explanation?.request?.metric?.type === "topic_measure" && !topic) {
+    return null;
+  }
   const windows = changeWindowsOf(explanation);
   if (!windows) return null;
   const window = windows.after ?? windows.whole;
   const scope = explanation?.request?.scope;
   const last = timeOf(window[1]) - 1;
+  const named = topic ? topic.name || "This topic" : "Whole project";
   return {
-    unit: "traces",
+    unit: topic ? "sessions" : "traces",
     filters: Array.isArray(scope?.filters) ? scope.filters : [],
+    ...(topic ? { topic } : {}),
     dateOption: "Custom",
     window,
-    label: `Whole project · ${dayOf(timeOf(window[0]))} – ${dayOf(last)}`,
+    label: `${named} · ${dayOf(timeOf(window[0]))} – ${dayOf(last)}`,
     source: "Change explanation",
     windows: { before: windows.before, after: windows.after },
     split: versionSplitOf(explanation?.result),

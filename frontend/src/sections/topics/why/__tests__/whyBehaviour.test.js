@@ -911,15 +911,59 @@ describe("the example's span trees", () => {
 });
 
 describe("See all", () => {
-  it("is not offered on a topic's pairs, which no trace question counts", () => {
+  // The design's See all hands a topic's story to Ask too (goAsk): the
+  // topic's sessions, asked about the measure its pairs are scored on.
+  it("hands a topic's pairs over as the topic's sessions, asked about its measure", () => {
     const base = explanation();
     const topic = explanation({
       request: {
         ...base.request,
-        metric: { type: "topic_measure", id: "resolution_rate" },
+        metric: {
+          type: "topic_measure",
+          id: "resolution_rate",
+          topic_id: "t-refund",
+          lens: "want",
+          name: "Refund status",
+        },
       },
     });
-    expect(seeAllSeed(topic)).toBeNull();
+    const seed = seeAllSeed(topic);
+    expect(seed.unit).toBe("sessions");
+    expect(seed.topic).toEqual({
+      lens: "want",
+      topicId: "t-refund",
+      name: "Refund status",
+    });
+    expect(seed.label).toBe("Refund status · Nov 24 – Dec 1");
+    expect(seed.window).toEqual([
+      "2026-11-24T22:00:00.000Z",
+      "2026-12-02T00:00:00.000Z",
+    ]);
+    expect(seed.split?.label).toBe("Prompt v2.4");
+    expect(seed.problem).toBe("Yes");
+    expect(seed.questions).toEqual([
+      { question: "Was this session left unresolved?", answerType: "yes_no" },
+    ]);
+    // A measure with no yes or no of its own asks the design's question.
+    const latency = {
+      ...topic,
+      request: {
+        ...topic.request,
+        metric: { ...topic.request.metric, id: "latency_p95" },
+      },
+    };
+    expect(failingQuestion(latency)).toBe(
+      "Did this session show the new behaviour?",
+    );
+    // A report sample's topic has no live topic to hand over.
+    const sample = {
+      ...topic,
+      request: {
+        ...topic.request,
+        metric: { ...topic.request.metric, run_id: "run-1" },
+      },
+    };
+    expect(seeAllSeed(sample)).toBeNull();
   });
 
   it("asks every trace after the change about the failing behaviour", () => {

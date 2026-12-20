@@ -3335,11 +3335,31 @@ describe("a sample size typed in", () => {
       });
       expect(all).not.toContainElement(link);
       fireEvent.click(link);
-      expect(
-        screen.getByRole("spinbutton", { name: "Custom sample size" }),
-      ).toBeInTheDocument();
+      const box = screen.getByRole("spinbutton", {
+        name: "Custom sample size",
+      });
       expect(
         screen.queryByRole("button", { name: "Read a sample instead" }),
+      ).toBeNull();
+      // The sample is a choice of its own, chosen, in the same radio group
+      // as every row: one of the two always reads as picked.
+      const group = screen.getByRole("radiogroup", {
+        name: "How many to read",
+      });
+      const radios = within(group).getAllByRole("radio");
+      expect(radios).toHaveLength(2);
+      const sample = radios.find((radio) => radio.contains(box));
+      expect(sample).toHaveAttribute("aria-checked", "true");
+      expect(all).toHaveAttribute("aria-checked", "false");
+      // And back: every row is chosen again.
+      fireEvent.click(
+        screen.getByRole("button", { name: "Read every one instead" }),
+      );
+      expect(
+        screen.getByRole("radio", { name: /Every one of the 42/ }),
+      ).toHaveAttribute("aria-checked", "true");
+      expect(
+        screen.queryByRole("spinbutton", { name: "Custom sample size" }),
       ).toBeNull();
     });
 

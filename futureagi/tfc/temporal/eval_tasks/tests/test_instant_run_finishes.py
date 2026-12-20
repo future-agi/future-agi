@@ -90,9 +90,7 @@ def test_a_run_whose_last_rows_fail_for_good_finishes_with_them_errored(
         if name == "fail_eval_entry_activity":
             return await sync_to_async(activities._fail_entry_sync)(arg.entry_id)
         if name == "claim_eval_batch_activity":
-            return await sync_to_async(activities._claim_batch_sync)(
-                arg.task_id, arg.n
-            )
+            return await sync_to_async(activities._claim_batch_sync)(arg.task_id, arg.n)
         if name == "get_eval_task_state_activity":
             return await sync_to_async(activities._get_task_state_sync)(arg.task_id)
         if name == "finalize_eval_task_activity":
@@ -131,9 +129,7 @@ def test_a_run_whose_last_rows_fail_for_good_finishes_with_them_errored(
     assert result is not None and result.status == "completed"
     assert result.processed == 5
     statuses = sorted(
-        EvalLogger.objects.filter(eval_task_id=task_id).values_list(
-            "status", flat=True
-        )
+        EvalLogger.objects.filter(eval_task_id=task_id).values_list("status", flat=True)
     )
     expected = [EvalEntryStatus.COMPLETED] * 3 + [EvalEntryStatus.ERRORED] * 2
     assert statuses == sorted(expected)

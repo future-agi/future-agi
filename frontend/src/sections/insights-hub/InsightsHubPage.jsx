@@ -24,7 +24,11 @@ import {
   carriedFrom,
   createLiveCohorts,
 } from "../topics/explore/live/liveCohort";
-import { forgetProject, rememberProject } from "./hubContext";
+import {
+  forgetProject,
+  readRememberedProject,
+  rememberProject,
+} from "./hubContext";
 import { useTopicsTabFlag } from "src/sections/topics/topicsTabFlag";
 import { useEarlyTopicRead } from "src/sections/topics/explore/topic/earlyTopicRead";
 import { useEarlyMapRead } from "src/sections/topics/explore/live/earlyMapRead";
@@ -76,7 +80,27 @@ export default function InsightsHubPage() {
   // organization is known to have Insights, never before that check (nor
   // without the licence), as the tabs' own gates read them.
   const insights = useFeatureAllowed(CAPABILITY.INSIGHTS);
-  const licensed = insights.allowed && !insights.isLoading;
+  const { currentWorkspaceId } = useWorkspace();
+  const {
+    data: project,
+    error,
+    isError,
+    refetch,
+    // The page says itself when the project can't be read (its
+    // unavailable page), so no app-wide toast repeats it.
+  } = useGetProjectDetails(observeId, Boolean(observeId), false, {
+    errorHandled: true,
+  });
+  // And only for a project that can be shown: once its check has passed,
+  // or while it runs for the project this browser last opened here (a
+  // returning link stays fast). A link to an unknown, deleted or someone
+  // else's project waits for the check, so its unavailable page reads no
+  // Topics, map or Reports data.
+  const knownProject =
+    !error &&
+    (Boolean(project) ||
+      readRememberedProject(currentWorkspaceId) === observeId);
+  const licensed = insights.allowed && !insights.isLoading && knownProject;
   // A topic page (topics/<lens>/<id>) starts its read now, beside the
   // project's details, not once they and the page's code have loaded.
   const topicId =
@@ -101,7 +125,6 @@ export default function InsightsHubPage() {
     licensed && segment === HUB_TABS.REPORTS && below.length === 0 && !preview,
     searchParams,
   );
-  const { currentWorkspaceId } = useWorkspace();
   const { user } = useSafeAuthContext();
   // The app's cache, when there is one (a page rendered on its own may have
   // none).
@@ -140,17 +163,6 @@ export default function InsightsHubPage() {
       cohort,
     };
   });
-  const {
-    data: project,
-    error,
-    isError,
-    refetch,
-    // The page says itself when the project can't be read (its
-    // unavailable page), so no app-wide toast repeats it.
-  } = useGetProjectDetails(observeId, Boolean(observeId), false, {
-    errorHandled: true,
-  });
-
   // The legacy 400 can also mean a transient failure: keep cached content
   // then, but honour a definitive refusal even after a successful load. A
   // 400 for an id that is no project id at all (a mistyped link) is final

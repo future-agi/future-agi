@@ -816,20 +816,23 @@ InertDatePill.propTypes = {
 };
 
 // Keep the change link separate from Reports so each is independently
-// focusable. "N new", as the design words it, counts the week's changes new
-// since this browser last opened What changed this week (all of them when
-// it never did); it shows only with at least one: nothing while the count
-// loads, cannot be read, or is zero. It reads the changes summary the
-// Topics pill and What changed this week read, so the week's count agrees.
+// focusable. "N new", as the design words it, counts the week's changes and
+// shows on every Insights screen of the project, What changed this week and
+// its explanations included, also once they have been opened (the design's
+// changesBadge). Its tooltip adds how many are new since this browser last
+// opened the list. It shows only with at least one change: nothing while
+// the count loads, cannot be read, or is zero. It reads the changes summary
+// the Topics pill and What changed this week read, so the count agrees.
 function ChangeBadge({ projectId }) {
   const { summary } = useChangesSummary(projectId);
-  const count = summary?.fresh;
+  const count = summary?.changes;
   if (!(count > 0)) return null;
-  const week = summary.changes;
-  const changes = `${week} ${week === 1 ? "change" : "changes"} this week`;
-  const tip = summary.seen
-    ? `${count} new since you last looked · ${changes}`
-    : changes;
+  const changes = `${count} ${count === 1 ? "change" : "changes"} this week`;
+  const fresh = summary.fresh;
+  const tip =
+    summary.seen && fresh > 0 && fresh < count
+      ? `${changes} · ${fresh} new since you last looked`
+      : changes;
   return (
     <CustomTooltip show describeChild arrow title={tip} placement="bottom">
       <Box
