@@ -53,9 +53,16 @@ export default function RequestShares({ rows }) {
             key={row.key}
             component="li"
             data-testid="why-request-share"
+            data-new={row.isNew ? "true" : undefined}
             sx={{ display: "contents" }}
           >
-            <Typography variant="s1" noWrap title={row.name}>
+            {/* The new kind of request, the cause, reads a step stronger. */}
+            <Typography
+              variant="s1"
+              noWrap
+              title={row.name}
+              sx={{ fontWeight: row.isNew ? 500 : 400 }}
+            >
               {row.name}
             </Typography>
             <Stack gap="2px" aria-hidden>

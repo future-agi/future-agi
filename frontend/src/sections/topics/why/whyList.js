@@ -287,8 +287,10 @@ export function readMove(snapshot) {
  *   list holds explanations, not changes, so nothing is put there: the
  *   page fills it from the change events.
  * Rows without an id are left out. "Moved your numbers" holds one card a
- * number (numberKey): runs of the same measure, scope and onset day show
- * once, the one saved to the project's changes if any, else the newest.
+ * move (numberKey): runs of the same measure and scope whose onsets are a
+ * day apart or less, or that name the same cause, show once, the one saved
+ * to the project's changes if any, else one that named a cause, else the
+ * newest.
  * The line's "M moved your numbers" is the size of that group, as the
  * server's changes summary counts it for the pill.
  */
@@ -310,28 +312,48 @@ export function groupExplanations(rows, since = null, snapshots = null) {
     } else if (snapshot && !readMove(snapshot)) {
       groups[GROUP.UNFINISHED].push(row);
     } else {
-      moved.push({ row, key: numberKey(row, snapshot), day: moveDay(at) });
+      const cause = snapshot?.result?.cause_event_id;
+      moved.push({
+        row,
+        key: numberKey(row, snapshot),
+        day: moveDay(at),
+        cause: isText(cause) ? cause : null,
+        rank: (row.saved_at ? 2 : 0) + (isText(cause) || row.family ? 1 : 0),
+      });
     }
   });
   // One card a move: runs of one number whose onsets are a day apart or
-  // less read the same move, shown as the saved run, else the first
-  // (newest) one.
+  // less, or that name the same change as the cause, read the same move.
+  // The card shows the saved run, else one that named a cause (a newer
+  // "Not sure yet" does not hide it), else the first (newest) one.
   const cards = new Map();
-  moved.forEach(({ row, key, day }) => {
+  moved.forEach(({ row, key, day, cause, rank }, index) => {
     const held = cards.get(key) ?? [];
-    cards.set(key, held);
-    const card =
-      day === null
-        ? null
-        : held.find((one) =>
-            [...one.days].some((other) => Math.abs(day - other) <= SAME_MOVE),
-          );
-    if (!card) {
-      held.push({ row, days: new Set(day === null ? [] : [day]) });
-      return;
-    }
-    card.days.add(day);
-    if (!card.row.saved_at && row.saved_at) card.row = row;
+    const near = (one) =>
+      (cause !== null && one.causes.has(cause)) ||
+      (day !== null &&
+        [...one.days].some((other) => Math.abs(day - other) <= SAME_MOVE));
+    // A run can join two cards (one by its day, one by its cause): they
+    // are one move.
+    const joined = held.filter(near);
+    const card = {
+      row,
+      rank,
+      index,
+      days: new Set(day === null ? [] : [day]),
+      causes: new Set(cause === null ? [] : [cause]),
+    };
+    joined.forEach((one) => {
+      one.days.forEach((other) => card.days.add(other));
+      one.causes.forEach((other) => card.causes.add(other));
+      const better =
+        one.rank > card.rank ||
+        (one.rank === card.rank && one.index < card.index);
+      if (better) {
+        Object.assign(card, { row: one.row, rank: one.rank, index: one.index });
+      }
+    });
+    cards.set(key, [...held.filter((one) => !joined.includes(one)), card]);
   });
   const shown = new Set(
     [...cards.values()].flatMap((held) => held.map((card) => card.row)),

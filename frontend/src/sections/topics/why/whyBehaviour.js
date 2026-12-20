@@ -95,6 +95,8 @@ const REASON_TEXT = {
   unavailable: "Traces could not be read",
 };
 const NOTHING_TO_COMPARE = "No runs to compare";
+// Runs on both sides, but nothing they do moved clearly.
+const NO_CLEAR_DIFFERENCE = "Nothing the runs do moved clearly";
 
 function rowOf(row) {
   if (!isObject(row) || !isText(row.label)) return null;
@@ -364,7 +366,12 @@ export function behaviourOf(result) {
     a: isText(summary?.a?.label) ? summary.a.label : SIDE_FALLBACK.a,
     b: isText(summary?.b?.label) ? summary.b.label : SIDE_FALLBACK.b,
   };
-  const rows = rowsOf(summary?.rows);
+  const read = rowsOf(summary?.rows);
+  // Rows of which none moved by a small effect or more (none is coloured)
+  // say nothing the agent does differently: they are left out, so the
+  // section leads with its path, its pairs and its example.
+  const rows = read.some((row) => row.hot) ? read : [];
+  const quiet = read.length > 0 && rows.length === 0;
   const path = pathOf(summary?.path);
   // A topic's release is read from its own sessions only: its part holds
   // matched pairs and no rows or path, and no reason for them is owed.
@@ -378,7 +385,7 @@ export function behaviourOf(result) {
   const why =
     REASON_TEXT[summary?.reason] ??
     REASON_TEXT[behaviour.reason] ??
-    NOTHING_TO_COMPARE;
+    (quiet ? NO_CLEAR_DIFFERENCE : NOTHING_TO_COMPARE);
   return {
     sides,
     rows,

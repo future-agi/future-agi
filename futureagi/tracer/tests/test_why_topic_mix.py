@@ -74,6 +74,24 @@ def test_the_split_by_topic_adds_up_as_what_moved_does():
     assert rows[CANCEL]["new"] is True
 
 
+def test_a_new_kind_of_request_leads_which_requests_however_small():
+    """The new request the verdict names is the design's first share row
+    ("Cancel subscription 0% → 6%"), even when five larger topics would
+    otherwise fold it into Other."""
+    big = {f"t{i}": [100, 7000.0, 700000.0, 100, 7000.0, 700000.0] for i in range(6)}
+    found = topic_mix.mix_of(
+        {**big, CANCEL: [0, 0.0, 0.0, 30, 600.0, 60000.0]},
+        {**{key: key.upper() for key in big}, CANCEL: "Cancel subscription"},
+        True,
+    )
+    shares = found["mix"]["shares"]
+    assert shares[0]["topic_id"] == CANCEL and shares[0]["new"] is True
+    assert shares[0]["before"] == 0
+    assert shares[0]["after"] == pytest.approx(100 * 30 / 630)
+    assert len(shares) == topic_mix.MAX_SHARES + 1
+    assert shares[-1]["name"] == topic_mix.OTHER_TOPICS
+
+
 def test_unassigned_sessions_are_never_a_new_kind_of_request():
     found = topic_mix.mix_of({**cells(), None: [0, 0.0, 0.0, 30, 0.0, 0.0]}, NAMES)
     assert all(row["topic_id"] is not None for row in found["mix"]["new_topics"])

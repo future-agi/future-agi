@@ -129,6 +129,8 @@ describe("groupExplanations", () => {
             ...explanation().result.change,
             onset: { ...explanation().result.change.onset, t },
           },
+          // Each found the drop by itself, naming no cause.
+          cause_event_id: null,
         },
       });
     // A run around the release shipped at 23:59 and runs that found the
@@ -163,7 +165,7 @@ describe("groupExplanations", () => {
   });
 
   it("joins one number's runs whose moves are a day apart, newest first", () => {
-    const at = (id, t) =>
+    const at = (id, t, cause = null) =>
       explanation({
         id,
         result: {
@@ -171,6 +173,7 @@ describe("groupExplanations", () => {
             ...explanation().result.change,
             onset: { ...explanation().result.change.onset, t },
           },
+          cause_event_id: cause,
         },
       });
     const groups = groupExplanations(
@@ -183,6 +186,38 @@ describe("groupExplanations", () => {
       ]),
     );
     expect(ids(groups[GROUP.MOVED])).toEqual(["dec14", "dec10"]);
+  });
+
+  it("joins runs that name the same cause, fronted by one that names it", () => {
+    const at = (id, t, cause = null) =>
+      explanation({
+        id,
+        result: {
+          change: {
+            ...explanation().result.change,
+            onset: { ...explanation().result.change.onset, t },
+          },
+          cause_event_id: cause,
+        },
+      });
+    const v24 = "prompt:v24:20261213T0000";
+    const groups = groupExplanations(
+      [
+        // The newest run found only timing, around the release at 23:59.
+        row({ id: "unsure", family: null, headline: "Not sure yet" }),
+        row({ id: "dec16" }),
+        row({ id: "dec13" }),
+      ],
+      null,
+      new Map([
+        ["unsure", at("unsure", "2026-12-12T23:59:00+00:00")],
+        // Compare's "Previous 7 days" split the same drop at Dec 16.
+        ["dec16", at("dec16", "2026-12-16T00:00:00+00:00", v24)],
+        ["dec13", at("dec13", "2026-12-13T00:00:00+00:00", v24)],
+      ]),
+    );
+    // One Refund status card, and it names Prompt v2.4.
+    expect(ids(groups[GROUP.MOVED])).toEqual(["dec16"]);
   });
 
   it("names the group of working and failed runs for both", () => {

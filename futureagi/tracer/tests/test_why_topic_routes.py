@@ -1,6 +1,6 @@
 """The signed-in Why entry points enforce a scoped, bounded contract."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -190,6 +190,29 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
         {"project_id": str(observe_project.pk), **week},
     )
     assert response.json()["result"]["moved"] == 4
+
+
+def test_runs_of_one_number_are_one_move_by_day_or_by_cause():
+    """As What changed this week shows one card a move: one number's runs a
+    day apart, or naming the same cause, are one move."""
+    from tracer.services.why import lookup
+
+    dec16 = datetime(2026, 12, 16, tzinfo=UTC)
+    dec13 = dec16 - timedelta(days=3)
+    v24 = "prompt:v24:20261213T0000"
+    next_day = [("a", dec13 + timedelta(days=1), None), ("a", dec13, None)]
+    assert lookup.count_moves(next_day) == 1
+    assert lookup.count_moves([("a", dec16, None), ("a", dec13, None)]) == 2
+    # A run that joins one move by its day and another by its cause makes
+    # them one: a "Not sure yet" at 23:59 and two runs naming Prompt v2.4.
+    joined = [
+        ("a", dec13 - timedelta(minutes=1), None),
+        ("a", dec16, v24),
+        ("a", dec13, v24),
+    ]
+    assert lookup.count_moves(joined) == 1
+    # Another number never joins.
+    assert lookup.count_moves([("a", dec16, v24), ("b", dec16, v24)]) == 2
 
 
 def test_a_number_opens_its_strongest_saved_answer_not_its_newest():

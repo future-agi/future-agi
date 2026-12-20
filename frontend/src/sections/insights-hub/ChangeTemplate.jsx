@@ -8,9 +8,8 @@ import { useFeatureAllowed, CAPABILITY } from "src/hooks/useCapabilities";
 import { useWhyExplainerFlag } from "src/sections/topics/why/whyExplainerFlag";
 import { useInsightsHub } from "./hubContext";
 
-// The row's tooltip, as the design's template words it.
-const TEMPLATE_TIP =
-  "What changed this week: each number that moved, what led to it and how sure we are";
+// The row's tooltip, word for word as the design's template row has it.
+const TEMPLATE_TIP = "Each number that moved this week and what led to it";
 
 // "Why did a number change?" as one more template row: the same spacing,
 // icon size and text as the Reports rail's template rows it sits among. Like

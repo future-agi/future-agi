@@ -396,6 +396,15 @@ def test_a_topic_with_no_closed_reading_says_why(
     assert words in verdict["sentence"]
 
 
+def test_a_compared_release_is_never_split_by_its_own_service_version():
+    """A release's sessions are a value of their service version: auto-pick
+    leaves that attribute out, as it does a prompt's version and a model,
+    so a split never reads the release itself as a mix of old and new."""
+    own = topic_compare.OWN_KEYS[topic_compare.AGENT]
+    assert {"service_version", "service.version"} <= own
+    assert not own & topic_compare.OWN_KEYS[topic_compare.PROMPT]
+
+
 def test_a_topic_change_is_split_by_the_attribute_it_moved_most_unevenly_across(
     story,
 ):

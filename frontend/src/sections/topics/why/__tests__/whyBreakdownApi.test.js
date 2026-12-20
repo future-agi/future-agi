@@ -1499,6 +1499,45 @@ describe("whereModel", () => {
     expect(score.answer).toBe("checkout −37 · overall −31.4");
   });
 
+  it("writes money to the cents the title writes, not to whole dollars", () => {
+    // Cost per session $0.049 → $0.061, a +$0.011 rise the split rounded
+    // for a rate (one decimal), which wrote "$0 overall" and "$0" rows.
+    const row = (key, r0, r1) => ({
+      key,
+      kind: "value",
+      n0: 400,
+      n1: 420,
+      r0,
+      r1,
+      change: r1 - r0,
+      range: 0.002,
+    });
+    const where = whereModel(
+      resultWith({
+        decompose: serviceSplit(
+          {
+            unit: "USD",
+            before: 0.0491,
+            after: 0.0605,
+            delta: 0.0114,
+            delta_display: 0,
+            digits: 1,
+            even: true,
+            worst: null,
+            segments: [row("US", 0.049, 0.061), row("DE", 0.05, 0.061)],
+          },
+          { segment_key: "attr:country" },
+        ),
+      }),
+    );
+    expect(where.title).toBe("Where it rose");
+    expect(where.answer).toMatch(/· \+\$0\.011 overall$/);
+    expect(where.rows.map((r) => r.changeText)).toEqual([
+      "+$0.012",
+      "+$0.011",
+    ]);
+  });
+
   it("says an even split is even, and marks no row", () => {
     const where = whereModel(
       resultWith({ decompose: serviceSplit({ even: true, worst: null }) }),
@@ -1530,6 +1569,25 @@ describe("whereModel", () => {
       cause_event_id: MODEL_EVENT,
     });
     expect(whereModel(modelByModel)).toBeNull();
+  });
+
+  it("leaves out a split by a release's own service version", () => {
+    const release = {
+      id: "agent:Concierge 3.2:r1:20261124T2200",
+      kind: "agent",
+      label: "Concierge 3.2",
+      at: "2026-11-24T22:00:00+00:00",
+    };
+    const byVersion = serviceSplit({}, { segment_key: "attr:service_version" });
+    const releaseLeads = resultWith({
+      decompose: byVersion,
+      events: [...(resultWith({}).events ?? []), release],
+      cause_event_id: release.id,
+    });
+    // Old and new release sessions read as a mix: the split says nothing.
+    expect(whereModel(releaseLeads)).toBeNull();
+    // With a prompt leading, the split by service version stays.
+    expect(whereModel(resultWith({ decompose: byVersion }))).not.toBeNull();
   });
 
   const unsplit = (reason) => ({

@@ -948,27 +948,28 @@ def _move_day(at: datetime) -> date:
     return (at.astimezone(UTC) + timedelta(hours=12)).date()
 
 
-def count_moves(found: list[tuple[str, datetime]]) -> int:
-    """How many moves ``(number key, onset)`` pairs hold: one number's onsets
-    SAME_MOVE_DAYS or fewer days from a move already counted (by nearest
-    midnight) join it, so one drop found at Dec 13 by one run and at Dec 14
-    by another counts once. In the order given, newest first."""
-    moves: dict[str, list[set[date]]] = {}
-    for key, at in found:
+def count_moves(found: list[tuple[str, datetime, str | None]]) -> int:
+    """How many moves ``(number key, onset, cause event id)`` runs hold, as
+    What changed this week shows one card a move: one number's runs whose
+    onsets are SAME_MOVE_DAYS or fewer days apart (by nearest midnight), or
+    that name the same change as the cause, are one move, so one drop found
+    at Dec 13 by one run and at Dec 14 by another counts once. A run that
+    joins two moves (one by its day, one by its cause) makes them one."""
+    moves: dict[str, list[tuple[set[date], set[str]]]] = {}
+    for key, at, cause in found:
         day = _move_day(at)
-        held = moves.setdefault(key, [])
-        near = next(
-            (
-                days
-                for days in held
-                if any(abs((day - other).days) <= SAME_MOVE_DAYS for other in days)
-            ),
-            None,
-        )
-        if near is None:
-            held.append({day})
-        else:
-            near.add(day)
+        held = moves.get(key, [])
+        joined = [
+            move
+            for move in held
+            if (cause and cause in move[1])
+            or any(abs((day - other).days) <= SAME_MOVE_DAYS for other in move[0])
+        ]
+        days, causes = {day}, {cause} if cause else set()
+        for move_days, move_causes in joined:
+            days |= move_days
+            causes |= move_causes
+        moves[key] = [move for move in held if move not in joined] + [(days, causes)]
     return sum(len(held) for held in moves.values())
 
 
@@ -998,7 +999,7 @@ def moved_numbers(project, now: datetime, since: datetime | None = None) -> int:
         .order_by("-created_at")
         .values(*fields)[:SAVED_LIMIT]
     )
-    found: list[tuple[str, datetime]] = []
+    found: list[tuple[str, datetime, str | None]] = []
     for row in rows:
         change = row.get("result__change")
         if row.get("result__family") == explain.NOISE:
@@ -1009,7 +1010,8 @@ def moved_numbers(project, now: datetime, since: datetime | None = None) -> int:
         onset = change.get("onset") if moved else None
         at = _utc((onset or {}).get("t")) or _utc(row.get("request__window__end"))
         if at is not None and at >= since:
-            found.append((_number_key(row), at))
+            cause = row.get("result__cause_event_id")
+            found.append((_number_key(row), at, str(cause) if cause else None))
     return count_moves(found)
 
 

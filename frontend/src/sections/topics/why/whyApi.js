@@ -3276,6 +3276,8 @@ export const OWN_ATTRIBUTES = {
     "gen_ai.response.model",
     "llm.request.model",
   ],
+  // A release is a value of the service version its sessions ran.
+  agent: ["service_version", "service.version"],
 };
 
 const WHERE_ROWS = 4;
@@ -3379,9 +3381,12 @@ export function whereModel(result, saved = result?.decompose) {
         }
       : null;
   }
-  const digits = Number.isInteger(split.digits)
+  const own = Number.isInteger(split.digits)
     ? split.digits
     : partDigits(delta, unit);
+  // Money keeps at least the cents the title writes it with ("$0.061
+  // ↑$0.011"): a split rounded for a rate would write a $0.011 rise as $0.
+  const digits = unit === "USD" ? Math.max(own, partDigits(delta, unit)) : own;
   const even = typeof split.even === "boolean" ? split.even : null;
   const rows = segments.slice(0, WHERE_ROWS).map((row, i) => {
     const before = isNumber(row.r0) ? row.r0 : null;
@@ -3419,11 +3424,11 @@ export function whereModel(result, saved = result?.decompose) {
   const points = sameChange
     ? wholePoints(headline.before, headline.after, unit)
     : null;
-  const own = isNumber(split.delta_display) ? split.delta_display : delta;
+  const shown = isNumber(split.delta_display) ? split.delta_display : delta;
   const overall =
     points !== null
       ? formatPart(points, unit, 0)
-      : formatPart(own, unit, digits);
+      : formatPart(unit === "USD" ? delta : shown, unit, digits);
   const worst = rows.find((row) => row.worst);
   let answer = `${overall} overall`;
   if (worst) {

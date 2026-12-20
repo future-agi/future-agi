@@ -188,16 +188,37 @@ describe("The behaviour rows", () => {
     });
   });
 
-  it("colours no row when no measure changed", () => {
+  it("leaves out rows of which none moved clearly, leading with the path", () => {
     state.query = withResult({
       behaviour: behaviour({
         summary: {
-          rows: ROWS.map((row, i) => ({ ...row, change: i ? null : 0 })),
+          rows: ROWS.map((row, i) => ({ ...row, change: i ? null : 0.05 })),
         },
       }),
     });
     renderPage();
-    expect(rows().some((row) => row.dataset.hot === "true")).toBe(false);
+    // None reaches a small effect: no row is coloured, so none is shown.
+    expect(
+      screen.queryByRole("list", {
+        name: "Measures, without and with the change",
+      }),
+    ).toBeNull();
+    expect(pathList("Prompt v2.4")).toBeInTheDocument();
+  });
+
+  it("says nothing moved clearly when no row did and there is no path", () => {
+    state.query = withResult({
+      behaviour: behaviour({
+        summary: {
+          rows: ROWS.map((row) => ({ ...row, change: 0.01 })),
+          path: null,
+        },
+      }),
+    });
+    renderPage();
+    expect(screen.getByTestId("why-behaviour-reason")).toHaveTextContent(
+      "Nothing the runs do moved clearly",
+    );
   });
 
   it("shows three rows and puts the rest behind +n more", () => {
