@@ -7,6 +7,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
+from django.utils import timezone
 
 from accounts.models import Organization
 from simulate.models import (
@@ -80,6 +81,9 @@ def _make_refused_candidate(
         payload={},
         seed=1,
         scenario_count=1,
+        artifact_level="minimal",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now(),
     )
     fix_run = AgentFixRun.no_workspace_objects.create(
         organization=organization,
@@ -183,7 +187,13 @@ class TestEpochShipGuardContentDigest:
             source_fingerprint=first["source_fingerprint"],
         )
 
-        with pytest.raises(HostedHarnessError) as refused:
+        with (
+            patch(
+                "simulate.services.hosted_harness_gateway.stored_upload_fingerprint",
+                return_value=None,
+            ),
+            pytest.raises(HostedHarnessError) as refused,
+        ):
             refuse_outside_the_epoch(
                 organization_id=organization.id,
                 archive_artifact_id=second["source_id"],

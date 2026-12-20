@@ -1570,9 +1570,7 @@ def _archive_tree_digest(
     if digest:
         return digest
     try:
-        raw = get_archive(
-            _source_object_key(organization_id, str(archive_artifact_id))
-        )
+        raw = get_archive(_source_object_key(organization_id, str(archive_artifact_id)))
     except Exception:  # noqa: BLE001 - missing/unreadable upload falls back to id
         return None
     limit = getattr(settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024)
