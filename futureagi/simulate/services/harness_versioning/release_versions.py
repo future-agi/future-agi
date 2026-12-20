@@ -249,9 +249,7 @@ def number_unnumbered_scenarios(job: Any) -> int:
         row.number = next_number
         row.updated_at = now
         next_number += 1
-    HostedHarnessScenario._base_manager.bulk_update(
-        to_number, ["number", "updated_at"]
-    )
+    HostedHarnessScenario._base_manager.bulk_update(to_number, ["number", "updated_at"])
     return len(to_number)
 
 
