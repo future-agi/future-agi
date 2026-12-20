@@ -166,7 +166,10 @@ vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => h.canRun,
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
-vi.mock("notistack", () => ({
+// The rest of notistack stays real: the breakdown's Split by loads lazily
+// with the filter panel, whose imports reach the app's snackbar styles.
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   enqueueSnackbar: vi.fn(),
   closeSnackbar: vi.fn(),
 }));
@@ -2989,6 +2992,59 @@ describe("live topic scope controls", () => {
       "t1",
       expect.not.objectContaining({ cohort: expect.anything() }),
     );
+  });
+
+  it("counts what the filters keep in the panel's footer, as the list does", () => {
+    h.live.mockImplementation((kind, params) =>
+      kind === "overview" && params.filters?.length
+        ? { data: { totals: { sessions: 8410, matched_sessions: 752 } } }
+        : { data: { topics: LENS_TOPICS } },
+    );
+    const store = createLiveCohorts("p1", "ws");
+    const id = store.save([{ ...panelRow }]);
+    mount({ store, cohort: id, client: new QueryClient() });
+    expect(h.live).toHaveBeenCalledWith(
+      "overview",
+      expect.objectContaining({
+        project_id: "p1",
+        lens: "want",
+        filters: [expect.objectContaining({ column_id: "tenant" })],
+      }),
+      true,
+    );
+    expect(h.filter.mock.calls.at(-1)[0].matchCount).toEqual({
+      matched: 752,
+      total: 8410,
+      many: "sessions",
+    });
+  });
+
+  it("says it is counting while that read runs, and nothing with no filters", () => {
+    h.live.mockImplementation((kind, params) =>
+      kind === "overview" && params.filters?.length
+        ? { isLoading: true }
+        : { data: { topics: LENS_TOPICS } },
+    );
+    const store = createLiveCohorts("p1", "ws");
+    const id = store.save([{ ...panelRow }]);
+    mount({ store, cohort: id, client: new QueryClient() });
+    expect(h.filter.mock.calls.at(-1)[0].matchCount).toEqual({
+      pending: true,
+    });
+    act(() => h.filter.mock.calls.at(-1)[0].onApply([]));
+    expect(h.filter.mock.calls.at(-1)[0].matchCount).toBeNull();
+  });
+
+  it("reads no count where the page has no query client", () => {
+    const store = createLiveCohorts("p1", "ws");
+    const id = store.save([{ ...panelRow }]);
+    mount({ store, cohort: id });
+    expect(h.live).not.toHaveBeenCalledWith(
+      "overview",
+      expect.objectContaining({ filters: expect.anything() }),
+      true,
+    );
+    expect(h.filter.mock.calls.at(-1)[0].matchCount).toBeNull();
   });
 });
 

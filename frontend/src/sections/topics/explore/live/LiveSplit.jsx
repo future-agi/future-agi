@@ -9,6 +9,7 @@ import {
 import { cutMiddle, measureLabel, measureWord } from "../api/splitApi";
 import { useLiveRead } from "./liveApi";
 import {
+  recordedAttributeKeys,
   splitPickerProperties,
   splitSuggestionOption,
   splitTriggerTip,
@@ -61,10 +62,15 @@ export default function LiveSplit({
   // attributes). The picker is the hub's (`designed`): each System field is
   // listed once, though the catalog and the server's split keys both name
   // it.
-  const { usable, unavailable, eligible, toSplit } = splitPickerProperties([
-    ...(fields.data ?? []),
-    ...topicAttributeProperties(suggestions.data, fields.data),
-  ]);
+  // An attribute the topics hold no values for can't split ("No values
+  // recorded"), once the server has listed every key they hold.
+  const { usable, unavailable, eligible, toSplit } = splitPickerProperties(
+    [
+      ...(fields.data ?? []),
+      ...topicAttributeProperties(suggestions.data, fields.data),
+    ],
+    recordedAttributeKeys(suggestions),
+  );
   const suggested = suggestions.isError
     ? []
     : (suggestions.data?.suggested ?? []).slice(0, 3);

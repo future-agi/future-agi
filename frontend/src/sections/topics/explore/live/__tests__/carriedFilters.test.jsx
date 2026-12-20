@@ -3,6 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import axios from "src/utils/axios";
 import { carriedFrom, createLiveCohorts } from "../liveCohort";
 import {
+  readWholeValuePage,
   removedNote,
   supportedRows,
   useCarriedFilters,
@@ -99,6 +100,24 @@ describe("carrying a selection to another project", () => {
     expect(next.peekCarried()).toEqual({ rows: [MODEL], from: "support" });
     expect(next.takeCarried().rows).toEqual([MODEL]);
     expect(next.takeCarried()).toBeNull();
+  });
+});
+
+describe("readWholeValuePage", () => {
+  it("asks for no further page once its signal aborts", async () => {
+    const controller = new AbortController();
+    const read = vi.fn(async () => {
+      controller.abort();
+      return { values: [], has_more: true, next_cursor: "c2" };
+    });
+    const page = await readWholeValuePage(
+      read,
+      "gpt-5.1-mini",
+      15000,
+      controller.signal,
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(page).toEqual({ values: [], has_more: true });
   });
 });
 
@@ -261,6 +280,53 @@ describe("useCarriedFilters", () => {
     read.mockRestore();
   });
 
+  it("follows the list's empty pages to rule a Model value out", async () => {
+    toast.mockReset();
+    catalog.current = {
+      data: [{ id: "model", name: "Model", category: "system" }],
+      isLoading: false,
+      hasNextPage: false,
+    };
+    // Two slices with nothing yet, then the whole list without the value.
+    const read = vi
+      .spyOn(axios, "post")
+      .mockResolvedValueOnce({
+        data: { result: { values: [], has_more: true, next_cursor: "c2" } },
+      })
+      .mockResolvedValueOnce({
+        data: { result: { values: [], has_more: true, next_cursor: "c3" } },
+      })
+      .mockResolvedValueOnce(codingModels(["gpt-5.1-codex"]));
+    const store = createLiveCohorts("coding", "ws", "u1", {
+      rows: [MODEL_ROW],
+      from: "support",
+    });
+    const onApply = vi.fn();
+    renderHook(() =>
+      useCarriedFilters({
+        store,
+        projectId: "coding",
+        unit: "traces",
+        projectName: "coding-agent",
+        onApply,
+      }),
+    );
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        "Filters that coding-agent does not have were removed.",
+        { variant: "info" },
+      ),
+    );
+    expect(onApply).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(read).toHaveBeenLastCalledWith(
+      expect.stringContaining("filter_values"),
+      expect.objectContaining({ cursor: "c3", search: "gpt-5.1-mini" }),
+      expect.anything(),
+    );
+    read.mockRestore();
+  });
+
   it("keeps a Model value the project sees, or can't rule out", async () => {
     for (const page of [
       codingModels(["gpt-5.1-mini"]),
@@ -286,6 +352,52 @@ describe("useCarriedFilters", () => {
       expect(toast).not.toHaveBeenCalled();
       read.mockRestore();
     }
+  });
+
+  it("stops the value check's pages once the project is left", async () => {
+    toast.mockReset();
+    catalog.current = {
+      data: [{ id: "model", name: "Model", category: "system" }],
+      isLoading: false,
+      hasNextPage: false,
+    };
+    let answer;
+    const read = vi.spyOn(axios, "post").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const store = createLiveCohorts("coding", "ws", "u1", {
+      rows: [MODEL_ROW],
+      from: "support",
+    });
+    const onApply = vi.fn();
+    const { unmount } = renderHook(() =>
+      useCarriedFilters({
+        store,
+        projectId: "coding",
+        unit: "traces",
+        projectName: "coding-agent",
+        onApply,
+      }),
+    );
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    const { signal } = read.mock.calls[0][2];
+    expect(signal.aborted).toBe(false);
+    unmount();
+    expect(signal.aborted).toBe(true);
+    // The page in flight answers with more to read: no next page is asked.
+    answer({
+      data: { result: { values: [], has_more: true, next_cursor: "c2" } },
+    });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(onApply).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+    read.mockRestore();
   });
 
   it("does nothing without carried filters", () => {

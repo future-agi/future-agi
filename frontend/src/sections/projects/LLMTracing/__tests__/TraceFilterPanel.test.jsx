@@ -7358,12 +7358,12 @@ describe("filter-value picker bounded-read UX", () => {
     expect(fetchNextPage).not.toHaveBeenCalled();
     rerenderPanel();
     expect(fetchNextPage).not.toHaveBeenCalled();
-    expect(
-      screen.queryByText(/No retained values found/i),
-    ).not.toBeInTheDocument();
+    // The design's one empty sentence, also while older values may still be
+    // read at the end of the list (was "No values found yet. Continue
+    // searching or enter an exact value.").
     expect(
       screen.getByText(
-        "No values found yet. Continue searching or enter an exact value.",
+        "No retained values found — type to search, or add an exact value",
       ),
     ).toBeInTheDocument();
     expect(

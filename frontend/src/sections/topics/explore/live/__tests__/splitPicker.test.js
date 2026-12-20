@@ -1,11 +1,86 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  NO_VALUES_REASON,
+  RECORDED_KEYS_MAX,
+  recordedAttributeKeys,
   splitPickerProperties,
   splitSuggestionOption,
   splitTriggerTip,
   suggestionProperty,
   topicAttributeProperties,
 } from "../splitPicker";
+
+describe("an attribute the topics hold no values for", () => {
+  // The server's key list, read from every unit of the scope (whole).
+  const read = (keys, extra = {}, whole = true) => ({
+    data: {
+      attributes: keys.map((key) => ({ key, value_type: "string" })),
+      attributes_whole: whole,
+    },
+    isError: false,
+    ...extra,
+  });
+  const userId = { id: "user.id", name: "user.id", category: "attribute" };
+  const plan = {
+    id: "metadata.plan_tier",
+    name: "metadata.plan_tier",
+    category: "attribute",
+  };
+
+  it("can't split, with 'No values recorded' as the reason", () => {
+    const recorded = recordedAttributeKeys(read(["metadata.plan_tier"]));
+    const { usable, unavailable } = splitPickerProperties(
+      [userId, plan],
+      recorded,
+    );
+    expect(usable.map((p) => p.id)).toContain("metadata.plan_tier");
+    expect(usable.map((p) => p.id)).not.toContain("user.id");
+    expect(
+      unavailable.find(({ property }) => property.id === "user.id").reason,
+    ).toBe(NO_VALUES_REASON);
+  });
+
+  it("keeps the keys the server never lists, which may hold values", () => {
+    const recorded = recordedAttributeKeys(read(["metadata.plan_tier"]));
+    const version = {
+      id: "prompt_version",
+      name: "prompt_version",
+      category: "attribute",
+    };
+    const helpful = {
+      id: "annotation.helpful",
+      name: "annotation.helpful",
+      category: "attribute",
+    };
+    const { usable } = splitPickerProperties([version, helpful], recorded);
+    expect(usable.map((p) => p.id)).toEqual(
+      expect.arrayContaining(["prompt_version", "annotation.helpful"]),
+    );
+  });
+
+  it("is not ruled out while the key list is unread, failed or cut short", () => {
+    expect(recordedAttributeKeys(undefined)).toBeNull();
+    expect(recordedAttributeKeys({ data: undefined })).toBeNull();
+    expect(recordedAttributeKeys(read(["a"], { isError: true }))).toBeNull();
+    // An empty list (a cached answer, a filter matching nothing) says nothing.
+    expect(recordedAttributeKeys(read([]))).toBeNull();
+    const many = Array.from({ length: RECORDED_KEYS_MAX }, (_, i) => `k${i}`);
+    expect(recordedAttributeKeys(read(many))).toBeNull();
+    // Keys read from the newest units only (a split reads many more), or
+    // from a server that doesn't say: a key older units hold may be absent.
+    expect(recordedAttributeKeys(read(["a"], {}, false))).toBeNull();
+    expect(
+      recordedAttributeKeys({
+        data: { attributes: [{ key: "a", value_type: "string" }] },
+        isError: false,
+      }),
+    ).toBeNull();
+    const { usable } = splitPickerProperties([userId], null);
+    expect(usable.map((p) => p.id)).toEqual(
+      expect.arrayContaining(["user.id"]),
+    );
+  });
+});
 
 // Split by lists the filter's catalog: what a split can use, and what it
 // can't with the reason, plus the server's own split keys.

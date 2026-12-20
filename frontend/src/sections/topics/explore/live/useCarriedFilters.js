@@ -13,7 +13,40 @@ import { hubFilterConfig } from "../TopicsScope";
 // a property it lacks, or a System field's values it never sees.
 
 const VALUE_CHECK_PAGE = 20;
-const VALUE_CHECK_MS = 8000;
+// How long one value's check may follow the list's pages, in all.
+const VALUE_CHECK_MS = 15000;
+// The most pages one value's check reads.
+const VALUE_CHECK_PAGES = 12;
+
+/**
+ * One value's search, following the list's continuation pages (the list
+ * reads its values a slice of time at a time, so a page can come back
+ * empty with more to read) until the value is listed, the list is whole,
+ * or the time or page budget runs out, or `signal` aborts (the check is no
+ * longer wanted: no further page is asked for). Answers as one page: listed
+ * values, `has_more: false` once whole, `has_more: true` when it can't tell.
+ */
+export async function readWholeValuePage(read, value, budgetMs, signal) {
+  const deadline = Date.now() + budgetMs;
+  let cursor = null;
+  for (let n = 0; n < VALUE_CHECK_PAGES; n += 1) {
+    const left = deadline - Date.now();
+    if (left <= 0 || signal?.aborted) break;
+    // Each page is read in turn: the next one needs this one's cursor.
+    // eslint-disable-next-line no-await-in-loop
+    const page = await read(cursor, left);
+    if (!page) return null;
+    if (signal?.aborted) break;
+    const listed = (page.values ?? []).some(
+      (option) => String(option?.value) === String(value),
+    );
+    if (listed) return page;
+    if (page.has_more === false) return { values: [], has_more: false };
+    if (!page.next_cursor || page.next_cursor === cursor) break;
+    cursor = page.next_cursor;
+  }
+  return { values: [], has_more: true };
+}
 
 /** The first carried System row that picks listed values, or null. */
 export function valueListRow(rows) {
@@ -54,25 +87,35 @@ function useCarriedValuesSeen(projectId, row) {
   useEffect(() => {
     if (!key) return undefined;
     let live = true;
+    // A switch away or an unmount stops every value's chain of pages.
+    const controller = new AbortController();
     const [project, registryId, values] = JSON.parse(key);
     const [, source, ...name] = String(registryId).split(":");
-    // The value list's own read (a POST, as the value picker sends it). The
-    // carried filters wait for it, so it gets a few seconds at most; a read
-    // that runs out keeps the row.
+    // The value list's own read (a POST, as the value picker sends it),
+    // with its continuation pages. The carried filters wait for it, so it
+    // gets VALUE_CHECK_MS in all; a read that runs out keeps the row.
     Promise.all(
       values.map((value) =>
-        readQuery(endpoints.dashboard.filterValues, {
-          timeout: Math.min(FILTER_VALUE_REQUEST_TIMEOUT_MS, VALUE_CHECK_MS),
-          params: {
-            property_id: registryId,
-            metric_name: name.join(":"),
-            metric_type: "system_metric",
-            project_ids: project,
-            source,
-            search: String(value),
-            page_size: VALUE_CHECK_PAGE,
-          },
-        }).then((res) => res.data?.result ?? null),
+        readWholeValuePage(
+          (cursor, left) =>
+            readQuery(endpoints.dashboard.filterValues, {
+              timeout: Math.min(FILTER_VALUE_REQUEST_TIMEOUT_MS, left),
+              signal: controller.signal,
+              params: {
+                property_id: registryId,
+                metric_name: name.join(":"),
+                metric_type: "system_metric",
+                project_ids: project,
+                source,
+                search: String(value),
+                page_size: VALUE_CHECK_PAGE,
+                ...(cursor ? { cursor } : {}),
+              },
+            }).then((res) => res.data?.result ?? null),
+          value,
+          VALUE_CHECK_MS,
+          controller.signal,
+        ),
       ),
     )
       .then((pages) => valuesSeen(values, pages))
@@ -83,6 +126,7 @@ function useCarriedValuesSeen(projectId, row) {
       });
     return () => {
       live = false;
+      controller.abort();
     };
   }, [key]);
   return {

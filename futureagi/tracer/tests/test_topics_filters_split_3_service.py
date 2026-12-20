@@ -1302,6 +1302,49 @@ def test_the_picker_lists_every_attribute_the_units_hold(observe_project):
         {"key": "turns", "value_type": "number", "distinct": 6, "units": 6},
         {"key": "vip", "value_type": "bool", "distinct": 1, "units": 2},
     ]
+    # Read from every unit and not cut short: every key the units hold.
+    read, whole = split_service.attribute_keys_read(
+        observe_project, lens="want", window=WINDOW, unit_ids=None
+    )
+    assert read == keys
+    assert whole is True
+
+
+def test_attribute_keys_cut_short_are_not_whole(observe_project, monkeypatch):
+    """A key list read from the newest units only, or cut at its cap, may
+    leave out keys older units hold, which a split (reading up to
+    SPLIT_MAX_UNITS) would find: such a list is not whole."""
+    refunds = topic(observe_project, "Refund status")
+    for i in range(6):
+        live_fact(
+            observe_project,
+            refunds,
+            attrs={"language": "en", "turns": i, "vip": True},
+        )
+
+    monkeypatch.setattr(split_service, "SUGGEST_MAX_UNITS", 4)
+    keys, whole = split_service.attribute_keys_read(
+        observe_project, lens="want", window=WINDOW, unit_ids=None
+    )
+    assert [item["key"] for item in keys] == ["language", "turns", "vip"]
+    assert whole is False
+
+
+def test_attribute_keys_at_their_cap_are_not_whole(observe_project, monkeypatch):
+    refunds = topic(observe_project, "Refund status")
+    for i in range(3):
+        live_fact(
+            observe_project,
+            refunds,
+            attrs={"language": "en", "turns": i, "vip": True},
+        )
+
+    monkeypatch.setattr(split_service, "ATTRIBUTE_KEYS_MAX", 2)
+    keys, whole = split_service.attribute_keys_read(
+        observe_project, lens="want", window=WINDOW, unit_ids=None
+    )
+    assert [item["key"] for item in keys] == ["language", "turns"]
+    assert whole is False
 
 
 def test_grouped_reads_hold_no_skill_file_read_evidence(observe_project):

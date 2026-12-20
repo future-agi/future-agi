@@ -217,6 +217,10 @@ class TopicSplitSuggestResultSerializer(serializers.Serializer):
     # The attribute keys the scope's units hold, most held first, for the
     # picker's Attributes.
     attributes = TopicAttributeKeySerializer(many=True, required=False)
+    # Whether `attributes` are every key the scope's units hold: read from
+    # all of them and not cut short. Only then does a key they don't list
+    # hold no value in the scope.
+    attributes_whole = serializers.BooleanField(required=False)
 
 
 class TopicSplitSuggestResponseSerializer(serializers.Serializer):

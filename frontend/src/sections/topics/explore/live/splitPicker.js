@@ -43,8 +43,61 @@ function topicsReason(property) {
   return SERVER_SPLITS.has(key) ? null : NOT_KEPT;
 }
 
-const eligible = (property) =>
-  splitEligibility(property).eligible && !topicsReason(property);
+// The most attribute keys the server lists from the topics' own units
+// (split.py ATTRIBUTE_KEYS_MAX). A list this long may leave keys out, so a
+// key missing from it says nothing.
+export const RECORDED_KEYS_MAX = 100;
+export const NO_VALUES_REASON = "No values recorded: can’t be split";
+
+/**
+ * The attribute keys the scope's topics hold values for (E15's
+ * `attributes`), or null when that list is unread, failed or may be cut
+ * short: then no attribute is ruled out for having no values. The server
+ * reads the keys from the scope's newest units, a split from many more, so
+ * only a list it marks whole (`attributes_whole`: read from every unit, not
+ * cut at its cap) can say a key holds no value.
+ */
+export function recordedAttributeKeys(suggestions) {
+  if (!suggestions || suggestions.isError) return null;
+  if (suggestions.data?.attributes_whole !== true) return null;
+  const attributes = suggestions.data?.attributes;
+  // None listed reads the same as a list not kept (a cached answer, a
+  // filter that matches nothing): it rules nothing out.
+  if (
+    !Array.isArray(attributes) ||
+    attributes.length === 0 ||
+    attributes.length >= RECORDED_KEYS_MAX
+  )
+    return null;
+  return new Set(
+    attributes.filter((item) => item?.key).map((item) => String(item.key)),
+  );
+}
+
+// Keys the server never lists among the topics' attributes though they may
+// hold values (split.py attribute_keys): its own System split keys, the
+// ones it never groups by, and annotations.
+const NEVER_LISTED = new Set([
+  "model",
+  "provider",
+  "prompt_version",
+  "service_version",
+  "environment",
+  "user_id",
+  "tool_name",
+  "status",
+  "error_rate",
+]);
+
+// An attribute the topics' units never hold: a split by it would always
+// answer "No values recorded", so it is listed as one that can't split.
+function emptyReason(property, recorded) {
+  if (!recorded || lowerCategory(property) !== "attribute") return null;
+  const key = String(property.id ?? property.key ?? "");
+  if (!key || NEVER_LISTED.has(key) || key.startsWith("annotation."))
+    return null;
+  return recorded.has(key) ? null : NO_VALUES_REASON;
+}
 
 // A property's name as the picker compares names: "User Id Type" and
 // "user_id_type" are one.
@@ -71,9 +124,14 @@ function distinctByName(properties) {
  * a split can use, with the server's System keys the catalog lacks placed
  * after its own System fields; the ones it can't, as `{property, reason}`;
  * the rule; and a picked property as the split it starts (null when it
- * can't split).
+ * can't split). `recorded` (`recordedAttributeKeys`) moves the attributes
+ * the topics hold no values for among the ones that can't split.
  */
-export function splitPickerProperties(catalog) {
+export function splitPickerProperties(catalog, recorded = null) {
+  const eligible = (property) =>
+    splitEligibility(property).eligible &&
+    !topicsReason(property) &&
+    !emptyReason(property, recorded);
   const found = distinctByName([...(catalog ?? [])]);
   const ids = new Set(found.map((property) => property.id));
   const wanted = (key) => SERVER_DIMS[key] && !ids.has(key);
@@ -113,6 +171,7 @@ export function splitPickerProperties(catalog) {
         reason:
           splitEligibility(property).reason ||
           topicsReason(property) ||
+          emptyReason(property, recorded) ||
           FALLBACK_REASON,
       })),
     eligible,

@@ -14,6 +14,7 @@ import TraceFilterPanel, {
   aiSchemaAccepts,
   buildQueryPropertyEntries,
   designedPickerProperties,
+  propertySearchMatches,
   queryTokenFieldMap,
 } from "../TraceFilterPanel";
 
@@ -576,6 +577,111 @@ describe("the designed property picker", () => {
       catalog("session_id", "Session ID"),
     ]);
     expect(both.map((p) => p.id)).toEqual(["session_id"]);
+  });
+
+  it("finds a property by its words, with _ - . read as spaces", () => {
+    const traceId = { id: "trace_id", name: "Trace ID", category: "system" };
+    const model = {
+      id: "gen_ai.request.model",
+      name: "gen_ai.request.model",
+      category: "attribute",
+    };
+    expect(propertySearchMatches(traceId, "trace_id")).toBe(true);
+    expect(propertySearchMatches(traceId, "Trace")).toBe(true);
+    expect(propertySearchMatches(model, "request model")).toBe(true);
+    expect(propertySearchMatches(model, "Request-Model")).toBe(true);
+    expect(propertySearchMatches(model, "trace")).toBe(false);
+    expect(propertySearchMatches(model, "")).toBe(true);
+  });
+
+  it("lists the Skills fields after System, Evals, Annotations and Attributes", () => {
+    const listed = designedPickerProperties([
+      { id: "model", name: "Model", category: "system" },
+      { id: "skill.id", name: "Skill", category: "skills" },
+      { id: "skill.version", name: "Version", category: "skills" },
+      { id: "tone", name: "Tone", category: "eval" },
+      { id: "helpful", name: "Helpful", category: "annotation" },
+      { id: "plan", name: "plan", category: "attribute" },
+    ]);
+    expect(listed.map((p) => p.id)).toEqual([
+      "model",
+      "tone",
+      "helpful",
+      "plan",
+      "skill.id",
+      "skill.version",
+    ]);
+  });
+});
+
+describe("First Message's empty value", () => {
+  it("asks to select values as other text fields do", () => {
+    panel({
+      source: "sessions",
+      propertyNamespace: "sessions",
+      ValuePickerOverride: undefined,
+      properties: [
+        {
+          id: "first_message",
+          name: "First Message",
+          category: "system",
+          type: "string",
+          apiColType: "SYSTEM_METRIC",
+        },
+      ],
+      currentFilters: [
+        {
+          field: "first_message",
+          fieldName: "First Message",
+          fieldCategory: "system",
+          fieldType: "string",
+          apiColType: "SYSTEM_METRIC",
+          operator: "in",
+          value: [],
+        },
+      ],
+    });
+    const trigger = document.querySelector(
+      '[data-filter-value-trigger="first_message"]',
+    );
+    expect(trigger).toHaveTextContent("Select values...");
+    expect(trigger).not.toHaveTextContent("Search or enter an exact value");
+  });
+});
+
+describe("a field list that failed to read", () => {
+  it("says so in the caller's words with Retry, not 'No properties found'", () => {
+    const onCatalogRetry = vi.fn();
+    panel({
+      properties: [],
+      designedPicker: true,
+      catalogError: true,
+      catalogErrorText: "Filter fields could not load. Try again.",
+      onCatalogRetry,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    expect(
+      screen.getByText("Filter fields could not load. Try again."),
+    ).toBeVisible();
+    expect(screen.queryByText("No properties found")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onCatalogRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("says it is loading while Retry reads again, not 'No properties found'", () => {
+    panel({
+      properties: [],
+      designedPicker: true,
+      catalogLoading: true,
+      onCatalogRetry: vi.fn(),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    expect(screen.queryByText("No properties found")).toBeNull();
+    const loading = screen.getAllByText("Loading properties…");
+    expect(loading.length).toBeGreaterThan(0);
+    loading.forEach((line) => expect(line).toBeVisible());
+    // The read is running: no Retry to press twice.
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 });
 

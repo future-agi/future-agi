@@ -398,6 +398,27 @@ ScopeFilter.propTypes = {
   matchCount: PropTypes.object,
 };
 
+// A thumbs annotation's stored values, as its value picker names them.
+const THUMBS_LABELS = { thumbs_up: "Thumbs Up", thumbs_down: "Thumbs Down" };
+
+/**
+ * The chips' value names (`{[column]: {[value]: label}}`): a thumbs
+ * annotation reads "Helpful = Thumbs Up", as its picker lists the value,
+ * not the stored "thumbs_up". Other values read as they are.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function annotationValueLabels(filters) {
+  const labels = {};
+  (filters ?? []).forEach((filter) => {
+    const config = filter?.filter_config;
+    if (!filter?.column_id || config?.col_type !== "ANNOTATION") return;
+    const values = [config.filter_value].flat();
+    if (values.some((value) => THUMBS_LABELS[value]))
+      labels[filter.column_id] = THUMBS_LABELS;
+  });
+  return labels;
+}
+
 /**
  * The applied filters as chips, in a bordered box under the toolbar: each
  * with its tooltip and ×, a click to edit it in the panel (anchored to the
@@ -406,6 +427,7 @@ ScopeFilter.propTypes = {
  */
 export function ScopeChips({ rows, filters, onApply, onAnchor }) {
   if (!filters?.length) return null;
+  const fieldLabelMap = annotationValueLabels(filters);
   return (
     <Box
       data-testid="topics-filter-chips"
@@ -419,6 +441,7 @@ export function ScopeChips({ rows, filters, onApply, onAnchor }) {
     >
       <FilterChips
         extraFilters={filters}
+        fieldLabelMap={fieldLabelMap}
         onRemoveFilter={(index) => {
           // Chips are keyed by index: a removal closes a chip's panel.
           onAnchor(null);
