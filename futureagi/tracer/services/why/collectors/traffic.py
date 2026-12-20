@@ -16,6 +16,7 @@ The lane is connected once the project's Topics is on.
 
 from datetime import UTC, timedelta
 
+from django.core.cache import cache
 from django.db.models import Count
 from django.db.models.functions import TruncDay
 
@@ -45,6 +46,11 @@ SHIFT_MIN_SESSIONS = 30
 # At most this many shifts, the largest first: the lane names the moves
 # worth reading, not every wobble.
 SHIFT_MAX = 5
+# The sessions' day counts by topic are kept this long, by project and
+# window, as the changes summary keeps its whole events read: a share shift
+# holds for days, and the grouped read is the lane's slowest part (every
+# session of the window and the week before it).
+SHIFT_COUNTS_CACHE_S = 300
 
 
 def _shift(days, counts, totals, first, end) -> tuple | None:
@@ -71,25 +77,22 @@ def _shift(days, counts, totals, first, end) -> tuple | None:
     return found
 
 
-def share_shifts(project, since, end, skip: set[str]) -> list[dict]:
-    """A traffic event for each top-level "want" topic not in ``skip`` (the
-    new ones) whose share of the sessions stepped on a day in ``[since,
-    end)``: the largest ``SHIFT_MAX``, each at the UTC midnight it stepped,
-    named "Refund status share 8% → 15%" with ``diff`` ``{topic_id, lens,
-    name, new: False, before, after}`` (percent). One grouped read of the
-    sessions' assignments by topic and day, from ``SHIFT_BASE_DAYS`` before
-    ``since``; sessions in no topic count in the day's total."""
-    from tracer.models.topics import Topic, TopicAssignment
+def _day_counts(project, first, end) -> list[tuple]:
+    """``[(day, topic_id or None, sessions)]``: the "want" lens's sessions
+    from ``SHIFT_BASE_DAYS`` before ``first`` to ``end``, grouped by UTC day
+    and topic in one read, kept SHIFT_COUNTS_CACHE_S by project and window."""
+    from tracer.models.topics import TopicAssignment
 
-    since, end = lanes.utc(since), lanes.utc(end)
-    first = since.replace(hour=0, minute=0, second=0, microsecond=0)
-    if since > first:
-        first += DAY
+    since = first - SHIFT_BASE_DAYS * DAY
+    key = f"why-traffic-days:v1:{project.pk}:{since.isoformat()}:{end.isoformat()}"
+    kept = cache.get(key)
+    if isinstance(kept, list):
+        return kept
     rows = (
         TopicAssignment.no_workspace_objects.filter(
             project_id=project.pk,
             lens=REQUESTS_LENS,
-            started_at__gte=first - SHIFT_BASE_DAYS * DAY,
+            started_at__gte=since,
             started_at__lt=end,
             deleted=False,
         )
@@ -98,13 +101,39 @@ def share_shifts(project, since, end, skip: set[str]) -> list[dict]:
         .annotate(n=Count("id"))
         .order_by()
     )
+    counts = [
+        (
+            lanes.utc(row["day"]),
+            None if row["topic_id"] is None else str(row["topic_id"]),
+            int(row["n"]),
+        )
+        for row in rows
+    ]
+    cache.set(key, counts, SHIFT_COUNTS_CACHE_S)
+    return counts
+
+
+def share_shifts(project, since, end, skip: set[str]) -> list[dict]:
+    """A traffic event for each top-level "want" topic not in ``skip`` (the
+    new ones) whose share of the sessions stepped on a day in ``[since,
+    end)``: the largest ``SHIFT_MAX``, each at the UTC midnight it stepped,
+    named "Refund status share 8% → 15%" with ``diff`` ``{topic_id, lens,
+    name, new: False, before, after}`` (percent). One grouped read of the
+    sessions' assignments by topic and day, from ``SHIFT_BASE_DAYS`` before
+    ``since`` (``_day_counts``, kept a few minutes); sessions in no topic
+    count in the day's total. Topic names and states are read fresh."""
+    from tracer.models.topics import Topic
+
+    since, end = lanes.utc(since), lanes.utc(end)
+    first = since.replace(hour=0, minute=0, second=0, microsecond=0)
+    if since > first:
+        first += DAY
     totals: dict = {}
     by_topic: dict = {}
-    for row in rows:
-        day, n = lanes.utc(row["day"]), int(row["n"])
+    for day, topic_id, n in _day_counts(project, first, end):
         totals[day] = totals.get(day, 0) + n
-        if row["topic_id"] is not None:
-            by_topic.setdefault(str(row["topic_id"]), {})[day] = n
+        if topic_id is not None:
+            by_topic.setdefault(topic_id, {})[day] = n
     if not by_topic:
         return []
     days = sorted(totals)
