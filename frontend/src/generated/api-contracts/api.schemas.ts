@@ -3388,6 +3388,11 @@ export interface AgentccAPIKeyApi {
   readonly updated_at?: string;
 }
 
+/**
+ * The sync_version of each key in result, by its id. The version rises with every change to what the gateway loads of the key; the gateway keeps a key it holds at a higher version rather than load an older row.
+ */
+export type APIKeyBulkResponseApiVersions = { [key: string]: number };
+
 export type APIKeyBulkItemApiMetadataEnforcement =
   (typeof APIKeyBulkItemApiMetadataEnforcement)[keyof typeof APIKeyBulkItemApiMetadataEnforcement];
 
@@ -3423,6 +3428,8 @@ export interface APIKeyBulkResponseApi {
   complete?: boolean;
   /** Primary-key cursor for the next page when limit is provided and more live keys remain. */
   next_after_id?: string;
+  /** The sync_version of each key in result, by its id. The version rises with every change to what the gateway loads of the key; the gateway keeps a key it holds at a higher version rather than load an older row. */
+  versions?: APIKeyBulkResponseApiVersions;
 }
 
 export type AgentccErrorResponseApiType =

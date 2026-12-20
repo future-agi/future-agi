@@ -15812,6 +15812,11 @@ live key has no stored hash (the gateway cannot load it, so it is not in
 ``result``) the marker is left out; an error response never carries it.
 The payload and completeness marker use the same primary-database rows.
 
+``versions`` maps the gateway ID of each key in ``result`` to its
+``sync_version``, which the database raises with every change to what the
+gateway loads. A gateway that reads it keeps a key it holds at a higher
+version rather than load an older row; one that predates it ignores it.
+
 Authenticated by admin token (not user JWT).
  */
 export const agentccApiKeysBulkList = async (

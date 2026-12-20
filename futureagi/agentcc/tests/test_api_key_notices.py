@@ -37,9 +37,9 @@ def _rows():
 
 def _key(organization, workspace, gateway_key_id, **fields):
     fields.setdefault("key_hash", "a" * 64)
+    fields.setdefault("name", gateway_key_id)
     return AgentccAPIKey.objects.create(
         gateway_key_id=gateway_key_id,
-        name=gateway_key_id,
         organization=organization,
         workspace=workspace,
         **fields,
@@ -67,9 +67,7 @@ def _error(status, code=None):
 
 def test_a_changed_key_is_sent_at_its_version_and_confirmed(organization, workspace):
     key = _confirmed(organization, workspace, "gw-notice-update")
-    _rows().filter(pk=key.pk).update(
-        name="renamed", metadata_enforcement="reject"
-    )
+    _rows().filter(pk=key.pk).update(name="renamed", metadata_enforcement="reject")
     assert _versions(key.pk) == (2, 1)
     client = _client()
 

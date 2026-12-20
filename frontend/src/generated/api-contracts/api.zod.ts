@@ -5971,6 +5971,11 @@ live key has no stored hash (the gateway cannot load it, so it is not in
 ``result``) the marker is left out; an error response never carries it.
 The payload and completeness marker use the same primary-database rows.
 
+``versions`` maps the gateway ID of each key in ``result`` to its
+``sync_version``, which the database raises with every change to what the
+gateway loads. A gateway that reads it keeps a key it holds at a higher
+version rather than load an older row; one that predates it ignores it.
+
 Authenticated by admin token (not user JWT).
  */
 export const AgentccApiKeysBulkListQueryParams = zod.object({
@@ -6020,6 +6025,12 @@ export const AgentccApiKeysBulkListResponse = zod.object({
     .optional()
     .describe(
       "Primary-key cursor for the next page when limit is provided and more live keys remain.",
+    ),
+  versions: zod
+    .record(zod.string(), zod.number().min(1))
+    .optional()
+    .describe(
+      "The sync_version of each key in result, by its id. The version rises with every change to what the gateway loads of the key; the gateway keeps a key it holds at a higher version rather than load an older row.",
     ),
 });
 
