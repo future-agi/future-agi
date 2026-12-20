@@ -18,7 +18,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { useLocation, useParams, useNavigate } from "react-router";
+import { useParams, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { Helmet } from "react-helmet-async";
@@ -207,8 +207,9 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   const navigate = useNavigate();
   // Opened on a topic still sorting, with no session yet: the topic bar's
   // "Sorting into <topic>…" stands in place of the chart and the grid.
-  const { search } = useLocation();
-  const topicPending = useTopicFilterPending("sessions", search) && !isUserMode;
+  const topicPending =
+    useTopicFilterPending("sessions", globalThis.location?.search) &&
+    !isUserMode;
   const queryClient = useQueryClient();
   const sessionGridApiRef = useRef(null);
   const {
