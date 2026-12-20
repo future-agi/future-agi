@@ -566,16 +566,7 @@ def build_reliability(
     rollup_outcomes_by_key: dict[str, list[str | None]] = defaultdict(list)
     excluded_not_comparable = 0
     failure_codes: set[str | None] = set()
-    for (
-        call_id,
-        scenario_key,
-        scenario_label,
-        outcome,
-        trial_index,
-        comparable,
-        failure_code,
-        env_error,
-    ) in (
+    for row in (
         queryset.order_by("started_at", "id")
         .annotate(
             reliability_ref=scenario_ref(),
@@ -600,13 +591,28 @@ def build_reliability(
         )
         .iterator(chunk_size=2000)
     ):
+        (
+            call_id,
+            scenario_key,
+            scenario_label,
+            outcome,
+            trial_index,
+            comparable,
+            failure_code,
+            *rest,
+        ) = row
+        env_error = bool(rest[0]) if rest else False
+        code = str(failure_code).strip() if failure_code else None
         key = str(scenario_key)
         labels[key] = str(scenario_label or key)
         calls[key].append((call_id, trial_index, outcome))
         rollup_outcomes_by_key[key].append(
-            rollup_trial_outcome(outcome, environment_error=bool(env_error))
+            rollup_trial_outcome(
+                outcome,
+                environment_error=env_error or code in _FIXED_FAILURE_REASONS,
+            )
         )
-        failure_codes.add(str(failure_code).strip() if failure_code else None)
+        failure_codes.add(code)
         if comparable:
             counts[key][outcome] += 1
         else:

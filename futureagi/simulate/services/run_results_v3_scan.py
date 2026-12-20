@@ -1403,6 +1403,9 @@ def scan_run_verdicts(
     by_scenario: dict[uuid.UUID, dict[str, list[str]]] = defaultdict(
         lambda: defaultdict(list)
     )
+    by_scenario_rollup: dict[uuid.UUID, dict[str, list[str]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
     all_outcomes: dict[uuid.UUID, Counter[str]] = defaultdict(Counter)
     env_errors: dict[uuid.UUID, int] = defaultdict(int)
 
@@ -1509,7 +1512,8 @@ def scan_run_verdicts(
                     ref = str(scenario_id)
                 else:
                     ref = str(call_id)
-                by_scenario[exec_uuid][ref].append(
+                by_scenario[exec_uuid][ref].append(outcome)
+                by_scenario_rollup[exec_uuid][ref].append(
                     rollup_trial_outcome(outcome, environment_error=is_env_error)
                 )
 
@@ -1517,6 +1521,7 @@ def scan_run_verdicts(
     for exec_uuid, execution in exec_by_uuid.items():
         ended = run_ended(execution)
         scenarios_map = dict(by_scenario.get(exec_uuid) or {})
+        rollup_map = dict(by_scenario_rollup.get(exec_uuid) or {})
         outcomes_counter = all_outcomes.get(exec_uuid) or Counter()
         passed_count = outcomes_counter["passed"]
         graded_failed = outcomes_counter["failed"] + max(
@@ -1530,7 +1535,7 @@ def scan_run_verdicts(
             ),
             "scenario_outcomes": scenarios_map,
             "scenario_counts": scenario_counts(
-                scenario_result(one, ended=ended) for one in scenarios_map.values()
+                scenario_result(one, ended=ended) for one in rollup_map.values()
             ),
             "graded_passed": passed_count,
             "graded_measured": measured,
