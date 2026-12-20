@@ -411,11 +411,14 @@ def test_same_name_match_only_for_active_topics(auth_client, observe_project, re
     assert Topic.objects.count() == 3
 
 
-def test_the_guard_counts_the_topic_pages_window(observe_project):
+def test_the_guard_counts_the_topic_pages_window(observe_project, monkeypatch):
     # The 7 days to the next whole hour, as the topic page reads them, so
-    # the guard's "N sessions this week" is the page's number.
+    # the guard's "N sessions this week" is the page's number. Read with
+    # the real store, not this file's stand-in.
+    from tracer.services.topics import store as real_store
     from tracer.tests.test_topics_topic_page_1_detail_service import add_facts
 
+    monkeypatch.setattr(track_views, "topic_store", real_store)
     live(observe_project)
     orders = topic(observe_project, "Orders")
     now = timezone.now()
