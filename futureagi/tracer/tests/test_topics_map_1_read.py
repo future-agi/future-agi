@@ -1438,12 +1438,20 @@ def test_units_the_layout_did_not_place_are_shared_out_among_the_dots(
         f = fact(live_project, f"u-{i:03d}", NOW - timedelta(days=1, minutes=i))
         assign(live_project, "want", f, refunds)
         unplaced.add(f.unit_id)
-    dots = [
-        p["id"]
-        for p in model_for(live_project)["points"]
-        if p["cluster_id"] == str(refunds.id)
-    ]
+    # Other: a few placed, the rest not (the islands are carved from those).
+    scattered(live_project, "want", None, 20, prefix="o", offset=6.0)
+    for i in range(40):
+        f = fact(live_project, f"ou-{i:03d}", NOW - timedelta(days=1, minutes=i))
+        assign(live_project, "want", f, None)
+    points = model_for(live_project)["points"]
+    dots = [p["id"] for p in points if p["cluster_id"] == str(refunds.id)]
     assert len(dots) > 2
+    others = [p["id"] for p in points if p["cluster_id"] == map_read.OTHER]
+    assert others
+    # Other's dots stand for its placed units only.
+    from_other = map_read.represented_units(live_project, "want", others, end=NOW)
+    assert from_other
+    assert not [u for u in from_other if u.startswith("ou-") and u not in others]
 
     each = [
         set(map_read.represented_units(live_project, "want", [dot], end=NOW))

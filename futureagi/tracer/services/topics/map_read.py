@@ -1275,9 +1275,10 @@ def represented_units(
     the map they were picked on. A dot stands for the units of its group and
     week whose place on the map is nearer it than any other dot of that
     group and week, and for an even share (by a stable hash) of the units
-    of that group and week the layout did not place, so every unit there is
-    stood for by exactly one dot. A dot of a suggestion's island or of a
-    grouping with no map drawn stands for its own unit only. The groups
+    of that group and week the layout did not place (not for Other, whose
+    unplaced units the islands are carved from), so every unit of a topic
+    there is stood for by exactly one dot. A dot of a suggestion's island
+    or of a grouping with no map drawn stands for its own unit only. The groups
     read are the picked dots' own, one week each, so the read is bounded by
     those groups' units."""
     from tracer.models.topics import TopicConfig, TopicMapPoint
@@ -1332,13 +1333,20 @@ def represented_units(
             if dot_id in chosen and unit_id not in seen:
                 seen.add(unit_id)
                 found.append(unit_id)
-        # The layout places a sample of the units: the rest of the group's
-        # week has no place to be nearest a dot. They are shared out among
-        # its dots by a stable hash, so each dot stands for about as many
-        # units as the dot scale says, and a selection moves what it shows.
+        # The layout places a sample of the units (about 1 in 28 of a large
+        # group's week): the rest have no place to be nearest a dot. They
+        # are shared out among the group's dots by a stable hash, so each
+        # dot stands for about as many units as the dot scale says, and a
+        # selection moves what it shows. Other keeps its placed units only:
+        # the suggestions' islands are carved out of its unplaced units, so
+        # a share of those would move sessions its dots never counted.
+        if key == OTHER:
+            continue
         order = sorted(str(dot["id"]) for dot in dots)
         here = {str(row[0]) for row in placed} | set(order)
         for raw in rows.values_list("unit_id", flat=True).iterator():
+            if len(found) >= limit:
+                break
             unit_id = str(raw)
             if unit_id in here or unit_id in seen:
                 continue
