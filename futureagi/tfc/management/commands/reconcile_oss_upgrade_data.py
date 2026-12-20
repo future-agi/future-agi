@@ -385,7 +385,9 @@ def reconcile_monitor_delivery_credentials(
             skip_status = "skipped_invalid_key"
     if skip_status is not None:
         pending_count = _pending_plaintext_count()
-        if not pending_count:
+        # An invalid key is a configuration error even with nothing pending:
+        # keep reporting it so the command exits non-zero (see handle()).
+        if not pending_count and skip_status != "skipped_invalid_key":
             return {"monitor_rows_encrypted": 0, "status": "clean"}
         if skip_status == "skipped_invalid_key":
             logger.warning(
@@ -858,3 +860,21 @@ class Command(BaseCommand):
         if summary.get("phase") in ("all", "post-rollout"):
             summary["org_api_keys_check"] = verify_org_api_keys_sealed(using=using)
         self.stdout.write(json.dumps(summary, sort_keys=True))
+        # Every step has run and the summary is written. An invalid
+        # INTEGRATION_ENCRYPTION_KEY still fails the command, so the
+        # post-upgrade Job fails and the operator fixes the key and re-runs.
+        # Name the steps only; never the key or any stored value.
+        invalid_key_steps = [
+            name
+            for name, result in summary.items()
+            if isinstance(result, dict)
+            and result.get("status") == "skipped_invalid_key"
+        ]
+        if invalid_key_steps:
+            raise CommandError(
+                "INTEGRATION_ENCRYPTION_KEY is not a valid Fernet key (or is "
+                "ephemeral outside local/test mode); skipped steps: "
+                + ", ".join(invalid_key_steps)
+                + ". The other steps ran. Fix the key and re-run "
+                "`python manage.py reconcile_oss_upgrade_data --phase post-rollout`."
+            )
