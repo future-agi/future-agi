@@ -21,6 +21,7 @@ import TaskPanels from "./components/task_panels";
 import TaskLogsView from "src/sections/common/EvalsTasks/TaskLogsView";
 import { useGetTaskData } from "src/sections/common/EvalsTasks/common";
 import { isResumableTaskStatus } from "src/sections/common/EvalsTasks/task_status";
+import { useResumeEvalTask } from "src/sections/common/EvalsTasks/useResumeEvalTask";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import CustomPopover, { usePopover } from "src/components/custom-popover";
@@ -153,13 +154,13 @@ const TaskDetailPage = () => {
         ...(payload.sampling_policy !== undefined
           ? { sampling_policy: samplingPolicyForApi(payload.sampling_policy) }
           : {}),
-        eval_task_id: taskId,
       }),
-    onSuccess: (_data, { mode }) => {
+    onSuccess: (_data, { mode, payload: { eval_task_id: updatedId } }) => {
       // A fresh run archives/replaces the cohort. Do not leave its old audit
       // visible while the current cohort is being fetched or has not frozen.
-      queryClient.resetQueries({ queryKey: ["samplingAudit", taskId] });
-      queryClient.invalidateQueries({ queryKey: ["taskDetails", taskId] });
+      queryClient.resetQueries({ queryKey: ["samplingAudit", updatedId] });
+      queryClient.resetQueries({ queryKey: ["eval-task-logs", updatedId] });
+      queryClient.invalidateQueries({ queryKey: ["taskDetails", updatedId] });
       queryClient.invalidateQueries({ queryKey: ["eval-tasks"] });
       enqueueSnackbar(
         mode === "rerun" ? "Re-run started" : "Task updated successfully",
@@ -220,9 +221,7 @@ const TaskDetailPage = () => {
     onSettled: reconcileStatus,
   });
 
-  const { mutate: resumeTask } = useMutation({
-    mutationFn: () => axios.post(endpoints.project.resumeEvalTask(taskId), {}),
-    meta: { errorHandled: true },
+  const { mutate: resumeTask } = useResumeEvalTask({
     // pending (not running): resume re-queues, so the badge moves forward only.
     onMutate: () => optimisticStatus("pending"),
     onError: (_e, _v, ctx) => {
@@ -376,6 +375,7 @@ const TaskDetailPage = () => {
       }
 
       const transformedData = {
+        eval_task_id: taskId,
         evals: data.evalsDetails?.map((item) => item.id || item) || [],
         ...filterFields,
         project_id: data.project,
@@ -392,7 +392,7 @@ const TaskDetailPage = () => {
       updateTask({ payload: transformedData, mode: confirmMode });
       setConfirmMode(null);
     },
-    [formValues, updateTask, confirmMode, taskDetails],
+    [formValues, updateTask, confirmMode, taskDetails, taskId],
   );
 
   if (isLoading && !taskDetails) {
@@ -521,7 +521,7 @@ const TaskDetailPage = () => {
               variant="outlined"
               size="small"
               disabled={!canEditTask}
-              onClick={() => resumeTask()}
+              onClick={() => resumeTask(taskId)}
               startIcon={<Iconify icon="solar:play-circle-linear" width={14} />}
             >
               Resume

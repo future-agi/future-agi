@@ -84,6 +84,7 @@ flows/evals/link-destinations.spec.ts	send req.get `${url}/requests`	2	reviewed 
 flows/evals/recalculate-task-result.spec.ts	factory req=request	1	collector
 flows/evals/task-filter-submit.spec.ts	factory req=request	1	collector
 flows/evals/task-usage-trace-drawer.spec.ts	factory req=request	1	collector
+flows/evals/version-test-mapping.spec.ts	factory req=request	1	collector
 flows/gateway/guardrail-rule-beside-policy.spec.ts	factory accounts=request	1	ApiClient
 flows/gateway/guardrail-rule-beside-policy.spec.ts	factory context=browser	1	browser; not an API context
 flows/gateway/key-guardrail-policy-builtins.parts.ts	factory gateway=request	1	gateway → mock-LLM
@@ -144,6 +145,7 @@ flows/observe/copilot-agent-usage-timing.spec.ts	binding page,request,actor,prob
 flows/observe/custom-date-picker-future-dates.spec.ts	factory req=request	1	collector
 flows/observe/eval-count-tiles.spec.ts	factory req=request	1	collector
 flows/observe/graph-metric-scoping.spec.ts	factory req=request	1	collector
+flows/observe/input-output-search.spec.ts	factory req=request	1	collector
 flows/observe/insights-new-report.spec.ts	factory req=request	1	collector
 flows/observe/list-pagination-boundaries.spec.ts	factory req=request	3	collector
 flows/observe/list-pagination-interaction.spec.ts	factory req=request	2	collector

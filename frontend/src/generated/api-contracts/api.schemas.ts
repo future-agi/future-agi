@@ -24297,6 +24297,8 @@ export type EvalTemplateVersionItemApiConfigSnapshot = {
   [key: string]: unknown;
 };
 
+export type EvalTemplateVersionItemApiTestMapping = { [key: string]: unknown };
+
 export interface EvalTemplateVersionItemApi {
   jev_mapping?: EvalTemplateVersionItemApiJevMapping;
   id: string;
@@ -24307,6 +24309,7 @@ export interface EvalTemplateVersionItemApi {
   config_snapshot?: EvalTemplateVersionItemApiConfigSnapshot;
   created_by_name?: string;
   created_at?: string;
+  test_mapping?: EvalTemplateVersionItemApiTestMapping;
 }
 
 export interface EvalTemplateVersionListResponseResultApi {
@@ -24328,17 +24331,27 @@ export type EvalTemplateVersionCreateRequestApiConfigSnapshot = {
   [key: string]: unknown;
 };
 
+export type EvalTemplateVersionCreateRequestApiTestMapping = {
+  [key: string]: unknown;
+};
+
 export interface EvalTemplateVersionCreateRequestApi {
   jev_mapping?: EvalTemplateVersionCreateRequestApiJevMapping;
   criteria?: string;
   model?: string;
   config_snapshot?: EvalTemplateVersionCreateRequestApiConfigSnapshot;
+  test_mapping?: EvalTemplateVersionCreateRequestApiTestMapping;
 }
+
+export type EvalTemplateVersionResponseResultApiTestMapping = {
+  [key: string]: unknown;
+};
 
 export interface EvalTemplateVersionResponseResultApi {
   id: string;
   version_number: number;
   is_default: boolean;
+  test_mapping?: EvalTemplateVersionResponseResultApiTestMapping;
 }
 
 export interface EvalTemplateVersionResponseApi {
@@ -24346,10 +24359,15 @@ export interface EvalTemplateVersionResponseApi {
   result: EvalTemplateVersionResponseResultApi;
 }
 
+export type EvalTemplateVersionRestoreResponseResultApiTestMapping = {
+  [key: string]: unknown;
+};
+
 export interface EvalTemplateVersionRestoreResponseResultApi {
   id: string;
   version_number: number;
   is_default: boolean;
+  test_mapping?: EvalTemplateVersionRestoreResponseResultApiTestMapping;
   restored_from: number;
 }
 
@@ -35052,9 +35070,23 @@ export const SkillsContextEvidenceRefApiVisibility = {
   workspace: "workspace",
 } as const;
 
+export type SkillsContextTextConfigurationApiJudge = {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  model_id: string;
+  temperature: number;
+  /**
+   * @minimum 1
+   * @maximum 8192
+   */
+  max_output_tokens: number;
+} | null;
+
 export interface SkillsContextTextConfigurationApi {
   model: SkillsHubV11ModelConfigApi;
-  judge: SkillsHubV11ModelConfigApi;
+  judge: SkillsContextTextConfigurationApiJudge;
   /**
    * @minLength 1
    * @maxLength 100
@@ -36551,6 +36583,7 @@ export interface SkillsContextReleasePacketApi {
   candidate_digest: string;
   transition: SkillsContextPointerTransitionApi;
   target: SkillsContextTargetConfigurationApi | null;
+  /** @maxItems 20 */
   evidence: SkillsContextEvidenceRefApi[];
   external_pipeline: SkillsContextExternalPipelineReferenceApi | null;
 }
@@ -36613,6 +36646,7 @@ export interface SkillsContextInspectionInputApi {
   kind: SkillsContextInspectionInputApiKind;
   candidate_version_id: string;
   target?: SkillsContextTargetConfigurationApi | null;
+  /** @maxItems 20 */
   evidence?: SkillsContextEvidenceSelectionApi[];
   external_pipeline?: SkillsContextExternalPipelineReferenceApi | null;
   /**
@@ -36876,6 +36910,7 @@ export interface SkillsContextPreviewApi {
   kind: SkillsContextPreviewApiKind;
   candidate_version_id: string;
   target?: SkillsContextTargetConfigurationApi | null;
+  /** @maxItems 20 */
   evidence?: SkillsContextEvidenceSelectionApi[];
   external_pipeline?: SkillsContextExternalPipelineReferenceApi | null;
   /**
@@ -71681,6 +71716,8 @@ export interface EvalTaskApi {
   run_type: EvalTaskApiRunType;
   row_type?: EvalTaskApiRowType;
   status?: EvalTaskApiStatus;
+  /** @minLength 1 */
+  readonly failure_reason?: string | null;
   readonly start_time?: string;
   readonly end_time?: string;
   readonly created_at?: string;
@@ -72015,6 +72052,8 @@ export interface EvalTaskDetailsResultApi {
   project_id: string;
   project_name: string | null;
   status: EvalTaskDetailsResultApiStatus | null;
+  /** @minLength 1 */
+  failure_reason?: string | null;
   filters_applied: EvalTaskDetailsResultApiFiltersApplied | null;
   created_at: string;
   evals_applied: EvalTaskDetailsEvalApi[];
@@ -72029,6 +72068,48 @@ export interface EvalTaskDetailsResultApi {
 export interface EvalTaskDetailsResponseApi {
   status?: boolean;
   result: EvalTaskDetailsResultApi;
+}
+
+export interface EvalTaskLogsErrorGroupApi {
+  /** @minLength 1 */
+  normalized: string;
+  count: number;
+  sample: string;
+}
+
+export interface EvalTaskLogsWarningGroupApi {
+  /** @minLength 1 */
+  type: string;
+  empty_keys: string[];
+  filled_keys: string[];
+  message: string;
+  count: number;
+}
+
+export interface EvalTaskLogsResultApi {
+  start_time: string | null;
+  end_time: string | null;
+  status: string | null;
+  /** @minLength 1 */
+  failure_reason?: string | null;
+  run_type: string | null;
+  errors_count: number;
+  success_count: number;
+  skipped_count: number;
+  warnings_count: number;
+  total_count: number;
+  target_count: number;
+  error_groups: EvalTaskLogsErrorGroupApi[];
+  warning_groups: EvalTaskLogsWarningGroupApi[];
+  error_groups_truncated: boolean;
+  warning_groups_truncated: boolean;
+  /** @minLength 1 */
+  row_type: string;
+}
+
+export interface EvalTaskLogsResponseApi {
+  status?: boolean;
+  result: EvalTaskLogsResultApi;
 }
 
 export interface EvalTaskUsageStatsApi {
@@ -72259,6 +72340,8 @@ export interface _EvalTaskListRowResponseApi {
   project_name?: string;
   /** @minLength 1 */
   status: string;
+  /** @minLength 1 */
+  failure_reason?: string | null;
   /** @minLength 1 */
   run_type: string;
   /** @minLength 1 */
@@ -101886,24 +101969,7 @@ export type TracerEvalTaskGetEvalDetailsParams = {
 };
 
 export type TracerEvalTaskGetEvalTaskLogsParams = {
-  /**
-   * A one-based page number. Deep pages whose offset exceeds 50000 are rejected.
-   * @minimum 1
-   */
-  page?: number;
-  /**
-   * Number of results to return per page.
-   * @minimum 1
-   * @maximum 100
-   */
-  limit?: number;
-};
-
-export type TracerEvalTaskGetEvalTaskLogs200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: EvalTaskApi[];
+  eval_task_id: string;
 };
 
 export type TracerEvalTaskGetUsageParams = {

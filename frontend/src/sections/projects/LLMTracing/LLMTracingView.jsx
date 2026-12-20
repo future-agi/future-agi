@@ -206,6 +206,10 @@ import {
 import TracingControls from "./TracingControls";
 import ObserveToolbar from "./ObserveToolbar";
 import {
+  inputOutputSearchValue,
+  replaceInputOutputSearch,
+} from "./inputOutputSearch";
+import {
   combineGraphFilters,
   resolveAgentGraphProjectScopes,
   selectPanelGraphFilters,
@@ -2921,6 +2925,39 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     localStorage.removeItem(filtersStorageKey);
   }, [setCompareExtraFilters, filtersStorageKey]);
 
+  // The toolbar search is one reserved "input_output" contains leaf in the
+  // graph's own filters, so chips, Clear all, saved views and the stored
+  // filters carry it like any other filter. In compare mode it edits the
+  // graph whose pane is selected.
+  const inputOutputSearchTarget =
+    showCompare && selectedGraph === "compare" ? "compare" : "primary";
+  const inputOutputSearch = inputOutputSearchValue(
+    inputOutputSearchTarget === "compare" ? compareExtraFilters : extraFilters,
+  );
+  const handleInputOutputSearchChange = useCallback(
+    (value) => {
+      if (inputOutputSearchTarget === "compare") {
+        applyReconciledFilters(
+          compareExtraFilters,
+          replaceInputOutputSearch(compareExtraFilters, value),
+          setCompareExtraFilters,
+        );
+        return;
+      }
+      const next = replaceInputOutputSearch(extraFilters, value);
+      startObserveFilterTimer("search", next.length);
+      applyReconciledFilters(extraFilters, next, setExtraFilters);
+    },
+    [
+      applyReconciledFilters,
+      compareExtraFilters,
+      extraFilters,
+      inputOutputSearchTarget,
+      setCompareExtraFilters,
+      setExtraFilters,
+    ],
+  );
+
   // Pending custom cols, queued until the backend returns real columns so
   // the grid doesn't render with only-custom-col headers mid-load. One ref
   // per grid instance — a shared ref would race across the 4 mounted grids.
@@ -4807,6 +4844,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 setExternalFilterAnchor(null);
                 setIsPrimaryFilterOpen(!isPrimaryFilterOpen);
               }}
+              inputOutputSearch={inputOutputSearch}
+              inputOutputSearchScope={filtersStorageKey}
+              inputOutputSearchTarget={inputOutputSearchTarget}
+              onInputOutputSearchChange={handleInputOutputSearchChange}
               onApplyExtraFilters={handlePanelApplyExtraFilters}
               onClearExtraFilters={handlePanelClearExtraFilters}
               graphFilters={selectPanelGraphFilters(

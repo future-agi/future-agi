@@ -34,8 +34,11 @@ class _PendingCleanupStorage:
     def bucket_exists(self, _bucket: str) -> bool:
         return True
 
-    def put_object(self, _bucket: str, key: str, data, _length: int) -> None:
-        self.objects[key] = data.read()
+    def put_object(
+        self, bucket_name: str, object_name: str, data, length: int, **_kwargs
+    ) -> None:
+        del bucket_name, length
+        self.objects[object_name] = data.read()
 
     def list_objects(self, _bucket: str, prefix: str = "", recursive: bool = False):
         del recursive
