@@ -35,7 +35,7 @@ from scripts.update_rehearsal_eval_task_reference import (
 from scripts.update_rehearsal_usage_reference import (
     USAGE_REFERENCE_MODELS, seed_usage_reference, verify_usage_reference,
 )
-from scripts.update_rehearsal_inventory import SHAPE_CHECK, check_shapes
+from scripts.update_rehearsal_inventory import check_shapes, shape_check
 from scripts.update_rehearsal_investigation_reference import (
     INVESTIGATION_REFERENCE_MODELS, INVESTIGATION_REFERENCE_SHARED_TABLES, seed_investigation_reference_family,
 )
@@ -533,7 +533,7 @@ ERROR_FEED_REFERENCE_INVENTORY = check_shapes({
 })
 
 
-_ERROR_FEED_REFERENCE_COMMON = DJANGO_PREFIX + SHAPE_CHECK + (
+_ERROR_FEED_REFERENCE_COMMON = DJANGO_PREFIX + shape_check('error_feed') + (
     '\nINVENTORY = ' + repr(ERROR_FEED_REFERENCE_INVENTORY) + '\n') + """
 import uuid, hashlib
 from datetime import datetime, timedelta
@@ -579,7 +579,7 @@ assert connection.vendor=='postgresql', 'error_feed_reference: PostgreSQL requir
 expected_tables={Group:'tracer_trace_error_group',Member:'tracer_error_cluster_traces',Log:'tracer_eval_logger'}
 for model in (Group,Member,Log):
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'error_feed_reference: table/managed drift'
-    inventory_shape(model,INVENTORY[model.__name__],'error_feed')
+    inventory_shape(model,INVENTORY[model.__name__])
     assert model._meta.pk.get_internal_type()=='UUIDField', 'error_feed_reference: UUID pk required'
     assert not any(f.unique and not f.primary_key for f in model._meta.concrete_fields), 'error_feed_reference: unexpected unique field'
     for name,kind in [('deleted','BooleanField'),('deleted_at','DateTimeField'),('created_at','DateTimeField'),('updated_at','DateTimeField')]:

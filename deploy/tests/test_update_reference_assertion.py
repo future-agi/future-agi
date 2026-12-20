@@ -11,7 +11,35 @@ from types import SimpleNamespace
 from unittest import mock
 
 from scripts import rehearse_update_compatibility as rehearsal
+from scripts import update_rehearsal_call_snapshot_reference as call_snapshot
+from scripts import update_rehearsal_eval_task_reference as eval_task
+from scripts import update_rehearsal_investigation_reference as investigation
 from scripts import update_rehearsal_shipping as shipping
+from scripts import update_rehearsal_test_execution_reference as test_execution
+from scripts import update_rehearsal_trace_reference as trace
+
+# (family, the program that runs its shape check, its reviewed inventory)
+FAMILY_PROGRAMS = (
+    (
+        "error_feed",
+        shipping.ERROR_FEED_REFERENCE_PREPARE,
+        shipping.ERROR_FEED_REFERENCE_INVENTORY,
+    ),
+    ("eval_task", eval_task.PREPARE, eval_task.EVAL_TASK_REFERENCE_INVENTORY),
+    (
+        "investigation",
+        investigation.PLAIN_PREPARE,
+        investigation.INVESTIGATION_REFERENCE_INVENTORY,
+    ),
+    ("call_snapshot", call_snapshot.PREPARE, call_snapshot.SNAPSHOT_INVENTORY),
+    ("test_execution", test_execution.PREPARE, test_execution.TEST_EXECUTION_INVENTORY),
+    (
+        "call_execution",
+        test_execution.CALL_PREPARE,
+        test_execution.CALL_EXECUTION_INVENTORY,
+    ),
+    ("trace", trace.PREPARE, trace.TRACE_REFERENCE_INVENTORY),
+)
 
 PROGRAM = """
 Group=apps.get_model('tracer','TraceErrorGroup')
@@ -111,14 +139,23 @@ class ReferenceAssertionTests(unittest.TestCase):
             with self.subTest(stderr=stderr):
                 self.assertIsNone(self.recorded(stderr))
 
-    def test_the_failed_error_feed_drift_assert_names_its_model(self):
-        stderr = traceback_ending(
-            "AssertionError: error_feed_reference: field inventory drift TraceErrorGroup"
-        )
-        self.assertEqual(
-            self.recorded(stderr, shipping.ERROR_FEED_REFERENCE_PREPARE),
-            "error_feed_reference: field inventory drift TraceErrorGroup",
-        )
+    def test_each_family_shape_check_assert_is_recorded_from_its_program(self):
+        # Every family embeds the shared shape check; both of its asserts must be
+        # recorded in full from the program that family runs.
+        for family, program, models in FAMILY_PROGRAMS:
+            name, shapes = next(iter(models.items()))
+            field = sorted({n for names in shapes.values() for n in names})[0]
+            for message in (
+                family + "_reference: field inventory drift " + name,
+                family
+                + "_reference: unwritten field without default "
+                + name
+                + "."
+                + field,
+            ):
+                with self.subTest(family=family, message=message):
+                    stderr = traceback_ending("AssertionError: " + message)
+                    self.assertEqual(self.recorded(stderr, program), message)
 
     def test_publication_drops_an_assertion_the_program_cannot_produce(self):
         driver = failed_operation(

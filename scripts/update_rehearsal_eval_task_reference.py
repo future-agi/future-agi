@@ -35,7 +35,7 @@ from pathlib import Path
 # By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
 # with runpy from futureagi/, where `scripts` is futureagi/scripts.
 _INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
-SHAPE_CHECK, check_shapes, common_fields = _INVENTORY['SHAPE_CHECK'], _INVENTORY['check_shapes'], _INVENTORY['common_fields']
+shape_check, check_shapes, common_fields = _INVENTORY['shape_check'], _INVENTORY['check_shapes'], _INVENTORY['common_fields']
 
 
 EVAL_TASK_REFERENCE_MODELS = {('tracer', 'EvalTask'): 'tracer_eval_task'}
@@ -379,7 +379,7 @@ def observation():
 # Reviewed nullable relations that are not CASCADE: unwritten by the seed.
 SET_NULL_RELATIONS = (('CustomEvalConfig', 'pinned_version'),)
 
-SCHEMA_CHECK = SHAPE_CHECK + '\nSET_NULL_RELATIONS = ' + repr(SET_NULL_RELATIONS) + '\n' + """
+SCHEMA_CHECK = shape_check('eval_task') + '\nSET_NULL_RELATIONS = ' + repr(SET_NULL_RELATIONS) + '\n' + """
 assert connection.vendor=='postgresql', 'eval_task_reference: PostgreSQL required'
 expected_tables={Project:'tracer_project',Template:'model_hub_evaltemplate',
     Config:'tracer_custom_eval_config',Task:'tracer_eval_task',Membership:'tracer_eval_task_evals'}
@@ -389,7 +389,7 @@ unique={Project:[models.UniqueConstraint(fields=['name','trace_type','organizati
 for model in (Project,Template,Config,Task,Membership):
     name=model._meta.object_name
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'eval_task_reference: table/managed drift'
-    label=inventory_shape(model,{key:tuple(shape) for key,shape in INVENTORY[name].items()},'eval_task')
+    label=inventory_shape(model,{key:tuple(shape) for key,shape in INVENTORY[name].items()})
     specs=INVENTORY[name][label]
     for field in model._meta.concrete_fields:
         # Common fields the seed leaves to the model too: nullable, defaulted or sequence-assigned.
