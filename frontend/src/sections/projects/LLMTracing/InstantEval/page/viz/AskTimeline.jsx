@@ -20,6 +20,7 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha, keyframes, useTheme } from "@mui/material/styles";
+import { visuallyHidden } from "@mui/utils";
 import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
@@ -597,7 +598,12 @@ function SquaresPlot({
       return { x, col, column: true, hover: { col, column: true } };
     const idx = Math.floor((baseY - y) / pitch);
     const item = idx >= 0 && y <= baseY ? stacks[col]?.items[idx] : null;
-    return { x, col, item, hover: item ? { col, idx } : null };
+    if (item) return { x, col, item, hover: { col, idx } };
+    // Above a column's squares the column answers as a whole: its counts
+    // ("Dec 15 · 3–6 AM · 12 Yes · 4 No"), and a click selects it.
+    if (columns[col]?.items.length && y <= baseY && y >= TOP - 4)
+      return { x, col, column: true, hover: { col, column: true } };
+    return { x, col, item: null, hover: null };
   };
   const { drag, band, cursor, select, handlers } = useColumnSelection({
     columns,
@@ -841,6 +847,12 @@ function SquaresPlot({
           </TipCard>
         )}
       </Popper>
+      {/* The keyboard cursor's column, read out as hovering it shows it. */}
+      <Box component="span" aria-live="polite" sx={visuallyHidden}>
+        {cursor !== null && columns[cursor]
+          ? `${rangeText(columns[cursor].start, columns[cursor].end)}: ${columnSummary(columns[cursor], unit)}`
+          : ""}
+      </Box>
     </Box>
   );
 }

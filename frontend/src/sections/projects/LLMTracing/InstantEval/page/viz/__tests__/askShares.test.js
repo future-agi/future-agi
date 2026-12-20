@@ -1,10 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
-import { formatShares, wholePercents } from "../askAnswers";
+import { formatShares, shortCount, wholePercents } from "../askAnswers";
 import { legendAnswers } from "../vizParts";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
 const sum = (values) => values.reduce((total, value) => total + value, 0);
+
+// A group's "k of n" fits its column: "2.4k of 2.4k", not "2,417 of 2,4…".
+describe("shortCount", () => {
+  it("shortens past a thousand and keeps smaller counts whole", () => {
+    expect(shortCount(2417)).toBe("2.4k");
+    expect(shortCount(12480)).toBe("12.5k");
+    expect(shortCount(999)).toBe("999");
+    expect(shortCount(undefined)).toBe("–");
+  });
+});
 
 describe("wholePercents", () => {
   it("gives a 70.5 / 29.5 split 71 / 29, not 71 / 30", () => {

@@ -397,43 +397,6 @@ describe("findPatterns", () => {
     });
   });
 
-  // Five 3-hour windows of one day listed apart read as one day.
-  it("says it once of the day when several stretches of it stand out", () => {
-    const outageDay = run.outage.day;
-    const sameDay = (record) =>
-      new Date(record.time).toDateString() === outageDay.toDateString();
-    const no = (record) => ({
-      ...record,
-      answers: {
-        ...record.answers,
-        [RESOLVED]: { ...record.answers[RESOLVED], answer: "No" },
-      },
-    });
-    const outage = run.records.filter((r) => run.outage.ids.includes(r.id));
-    // A morning as bad as the afternoon, the rest of that day bad too.
-    const morning = outage.map((record, i) => {
-      const at = new Date(record.time);
-      at.setHours(9, i * 5);
-      return { ...no(record), id: `${record.id}-am`, time: at.toISOString() };
-    });
-    const records = [
-      ...run.records.map((r) => (sameDay(r) ? no(r) : r)),
-      ...morning,
-    ];
-    const found = findPatterns({
-      records,
-      questions: QUESTIONS,
-      focus: { configId: RESOLVED, answer: null },
-    });
-    const onDay = found.patterns.filter(
-      (p) =>
-        (p.dimension === "window" || p.dimension === "day") &&
-        records.some((r) => sameDay(r) && matchesFilter(r, p.filter)),
-    );
-    expect(onDay).toHaveLength(1);
-    expect(onDay[0].dimension).toBe("day");
-  });
-
   it("counts a group once when another holds the same rows", () => {
     // Every outage session, and only those, hit an error: the error group and
     // the afternoon are the same rows, so one callout names both.

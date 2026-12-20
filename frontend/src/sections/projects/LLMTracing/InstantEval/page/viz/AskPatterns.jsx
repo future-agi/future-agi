@@ -20,6 +20,7 @@ import {
   pointsText,
   problemAnswer as namedProblemAnswer,
   questionLabels,
+  shortCount,
 } from "./askAnswers";
 import { chartQuestions, runTally } from "./askSummary";
 import {
@@ -411,7 +412,7 @@ function HubPatternRow({
             sx={{ fontVariantNumeric: "tabular-nums" }}
           >
             {formatShare(pattern.rate)} {pattern.label} ·{" "}
-            {formatCount(pattern.k)} of {formatCount(pattern.n)}
+            {shortCount(pattern.k)} of {shortCount(pattern.n)}
           </Typography>
           <DeltaChip
             pattern={pattern}

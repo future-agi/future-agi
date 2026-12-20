@@ -1312,6 +1312,22 @@ export default function AskComposer({
   );
   const readChoices = runReads ? HUB_RUN_READS : readsFor(unit);
   const estimate = population.estimate;
+  // A run's "Ask on 1,000" hands its question over to be asked on a random
+  // sample: once the count is in, a toast says so with the whole count, as
+  // the design words it. Once per hand-over.
+  const sampleNotice = inHub ? Number(seed?.sampleNotice) || null : null;
+  const toldSample = useRef(false);
+  const noticeTotal =
+    estimate && !estimate.population_is_lower_bound
+      ? estimate.population
+      : null;
+  useEffect(() => {
+    if (!sampleNotice || toldSample.current || noticeTotal == null) return;
+    toldSample.current = true;
+    enqueueSnackbar(
+      `Same question, on a random ${sampleNotice.toLocaleString()} of all ${noticeTotal.toLocaleString()} ${noticeTotal === 1 ? meta.noun : meta.plural}. Check it and press Ask.`,
+    );
+  }, [sampleNotice, noticeTotal, meta.noun, meta.plural]);
   // Whether answers cost credits here; where they don't, no credit figure
   // or billing line is shown.
   const billed = creditsPerAnswer(estimate) != null;

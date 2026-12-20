@@ -148,6 +148,17 @@ const NUMBER = new Intl.NumberFormat("en-US");
 export const formatCount = (value) =>
   Number.isFinite(value) ? NUMBER.format(value) : "–";
 
+// "2.4k" past a thousand, for a count in a narrow column (a group's "k of
+// n" was cut to "2,417 of 2,4…"); its tip keeps the whole number.
+const SHORT = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+export const shortCount = (value) =>
+  Number.isFinite(value) && value >= 1000
+    ? SHORT.format(value).toLowerCase()
+    : formatCount(value);
+
 export function formatShare(value) {
   if (!Number.isFinite(value)) return "–";
   const pct = value * 100;

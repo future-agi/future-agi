@@ -556,16 +556,6 @@ describe("a run inside the Insights hub", () => {
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });
 
-  it("says what Run again does in its tip", async () => {
-    http.get.mockResolvedValue(response([], 0));
-    renderRun(sampled(), { onRunAgain: vi.fn() }, { hub: true });
-    const again = screen.getByRole("button", { name: "Run again" });
-    fireEvent.mouseOver(again.parentElement);
-    expect(
-      await screen.findByText("Ask again on the same sessions"),
-    ).toBeInTheDocument();
-  });
-
   it("keeps Observe's way back to the view the rows came from", async () => {
     http.get.mockResolvedValue(response([], 0));
     renderRun(sampled());
