@@ -11,7 +11,8 @@ from django.conf import settings
 from django.core import signing
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError
-from django.http import HttpResponseRedirect
+from django.http import HttpResponseRedirect, JsonResponse
+from django.views.decorators.csrf import csrf_exempt
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.renderers import JSONRenderer
@@ -19,6 +20,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.utils import get_request_organization
+from agentcc import permissions as agentcc_perms
+from agentcc.admin_token import insecure_admin_token_allowed, usable_admin_token
 from agentcc.serializers.account_pools import (
     AccountPoolCreateRequestSerializer,
     AccountPoolMutationResponseSerializer,
@@ -43,6 +46,7 @@ from agentcc.serializers.account_pools import (
 from agentcc.serializers.contracts import AgentccEmptyRequestSerializer
 from agentcc.services import gateway_client
 from agentcc.services.account_pool_persistence import (
+    export_internal_rehydration_state,
     gateway_policy_payload,
     get_persisted_pool_policy,
     is_codex_account,
@@ -453,14 +457,24 @@ def _reconnect_required_error(gw_status, body):
 
 
 def _forward_gateway(
-    method, path, caller, *, params=None, json_body=None, timeout=20.0
+    method,
+    path,
+    caller,
+    *,
+    params=None,
+    json_body=None,
+    timeout=20.0,
+    extra_headers=None,
 ):
     try:
         client = gateway_client.get_gateway_client()
+        headers = _proxy_headers(*caller)
+        if extra_headers:
+            headers.update(extra_headers)
         return client.account_pools_request(
             method,
             path,
-            headers=_proxy_headers(*caller),
+            headers=headers,
             params=params,
             json_body=json_body,
             timeout=timeout,
@@ -940,7 +954,11 @@ class AccountPoolOAuthExchangeView(APIView):
         if blocked is not None:
             return blocked
         gw_status, body = _forward_gateway(
-            "POST", "/-/account-pools/oauth/exchange", caller, json_body=data
+            "POST",
+            "/-/account-pools/oauth/exchange",
+            caller,
+            json_body=data,
+            extra_headers={"X-Agentcc-Mirror-Credentials": "1"},
         )
         if gw_status >= status.HTTP_400_BAD_REQUEST:
             friendly = _friendly_oauth_exchange_error(gw_status, body)
@@ -949,9 +967,13 @@ class AccountPoolOAuthExchangeView(APIView):
         if 200 <= gw_status < 300 and isinstance(body, dict):
             raw_acc = body.get("account")
             acc: dict[str, Any] = raw_acc if isinstance(raw_acc, dict) else body
+            exchanged_creds = body.pop("credentials", None)
+            if isinstance(raw_acc, dict):
+                acc_creds = raw_acc.pop("credentials", None)
+                if exchanged_creds is None:
+                    exchanged_creds = acc_creds
             acc_id = str(acc.get("id") or "").strip()
             if acc_id:
-                exchanged_creds = acc.get("credentials") or body.get("credentials")
                 persist_account_record(
                     org_id,
                     acc_id,
@@ -988,7 +1010,10 @@ class AccountPoolsOAuthRefreshView(APIView):
                 status.HTTP_400_BAD_REQUEST, "invalid_account_id", "Invalid account ID."
             )
         gw_status, body = _forward_gateway(
-            "POST", f"/-/account-pools/{account_id}/oauth/refresh", caller
+            "POST",
+            f"/-/account-pools/{account_id}/oauth/refresh",
+            caller,
+            extra_headers={"X-Agentcc-Mirror-Credentials": "1"},
         )
         if gw_status >= status.HTTP_400_BAD_REQUEST:
             reconnect = _reconnect_required_error(gw_status, body)
@@ -997,10 +1022,20 @@ class AccountPoolsOAuthRefreshView(APIView):
         elif isinstance(body, dict):
             raw_acc = body.get("account")
             acc: dict[str, Any] = raw_acc if isinstance(raw_acc, dict) else body
+            refreshed_creds = body.pop("credentials", None)
+            if isinstance(raw_acc, dict):
+                acc_creds = raw_acc.pop("credentials", None)
+                if refreshed_creds is None:
+                    refreshed_creds = acc_creds
+            patch: dict[str, Any] = {}
             models = acc.get("models")
             if isinstance(models, list) and models:
                 # Persist only what the gateway actually reported, never a static list.
-                update_persisted_account(caller[0], account_id, {"models": models})
+                patch["models"] = models
+            if isinstance(refreshed_creds, dict) and refreshed_creds:
+                patch["credentials"] = refreshed_creds
+            if patch:
+                update_persisted_account(caller[0], account_id, patch)
         return Response(body or {}, status=gw_status)
 
 
@@ -1218,13 +1253,18 @@ class AccountPoolsOAuthCallbackView(APIView):
             "/-/account-pools/oauth/callback",
             caller,
             params=params or None,
+            extra_headers={"X-Agentcc-Mirror-Credentials": "1"},
         )
         if 200 <= gw_status < 300 and isinstance(body, dict):
             raw_acc = body.get("account")
             acc: dict[str, Any] = raw_acc if isinstance(raw_acc, dict) else body
+            exchanged_creds = body.pop("credentials", None)
+            if isinstance(raw_acc, dict):
+                acc_creds = raw_acc.pop("credentials", None)
+                if exchanged_creds is None:
+                    exchanged_creds = acc_creds
             acc_id = str(acc.get("id") or "").strip()
             if acc_id:
-                exchanged_creds = acc.get("credentials") or body.get("credentials")
                 persist_account_record(
                     org_id,
                     acc_id,
@@ -1272,3 +1312,121 @@ class AccountPoolsOAuthCallbackView(APIView):
             samesite=samesite,
         )
         return resp
+
+
+def _verify_internal_admin_token(request) -> bool:
+    sent = (
+        request.headers.get("X-Agentcc-Admin-Token")
+        or request.META.get("HTTP_X_AGENTCC_ADMIN_TOKEN")
+        or ""
+    ).strip()
+    if not sent:
+        return False
+    allow_insecure = insecure_admin_token_allowed()
+    expected = usable_admin_token(
+        (getattr(agentcc_perms, "AGENTCC_ADMIN_TOKEN", "") or "").strip(),
+        allow_insecure,
+    )
+    previous = usable_admin_token(
+        (getattr(agentcc_perms, "AGENTCC_ADMIN_TOKEN_PREVIOUS", "") or "").strip(),
+        allow_insecure,
+    )
+    if expected and hmac.compare_digest(sent.encode("utf-8"), expected.encode("utf-8")):
+        return True
+    if previous and hmac.compare_digest(sent.encode("utf-8"), previous.encode("utf-8")):
+        return True
+    return False
+
+
+@csrf_exempt
+def account_pools_internal_state(request):
+    """Gateway-only startup rehydration endpoint (returns durable policies and
+    mirrored OAuth accounts so a store wipe never reverts policy settings or
+    drops OAuth accounts)."""
+    if request.method != "GET":
+        return JsonResponse(
+            {
+                "type": "error",
+                "code": "method_not_allowed",
+                "detail": "Method not allowed",
+                "error": "method_not_allowed",
+            },
+            status=405,
+        )
+    if not _verify_internal_admin_token(request):
+        return JsonResponse(
+            {
+                "type": "error",
+                "code": "unauthorized",
+                "detail": "Unauthorized",
+                "error": "unauthorized",
+            },
+            status=401,
+        )
+    resp = JsonResponse(export_internal_rehydration_state(), status=200)
+    resp["Cache-Control"] = "no-store"
+    return resp
+
+
+@csrf_exempt
+def account_pools_internal_mirror(request):
+    """Gateway-only callback to persist rotated OAuth tokens after background refresh."""
+    import json  # noqa: PLC0415
+
+    if request.method != "POST":
+        return JsonResponse(
+            {
+                "type": "error",
+                "code": "method_not_allowed",
+                "detail": "Method not allowed",
+                "error": "method_not_allowed",
+            },
+            status=405,
+        )
+    if not _verify_internal_admin_token(request):
+        return JsonResponse(
+            {
+                "type": "error",
+                "code": "unauthorized",
+                "detail": "Unauthorized",
+                "error": "unauthorized",
+            },
+            status=401,
+        )
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}")
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse(
+            {
+                "type": "error",
+                "code": "invalid_json",
+                "detail": "Invalid JSON",
+                "error": "invalid_json",
+            },
+            status=400,
+        )
+    if not isinstance(payload, dict):
+        return JsonResponse(
+            {
+                "type": "error",
+                "code": "invalid_payload",
+                "detail": "Invalid payload",
+                "error": "invalid_payload",
+            },
+            status=400,
+        )
+    ws_raw = str(payload.get("workspace_id") or "").strip()
+    acc_id = str(payload.get("account_id") or "").strip()
+    creds = payload.get("credentials")
+    if not ws_raw or not acc_id or not isinstance(creds, dict) or not creds:
+        return JsonResponse(
+            {
+                "type": "error",
+                "code": "missing_fields",
+                "detail": "Missing required fields",
+                "error": "missing_fields",
+            },
+            status=400,
+        )
+    updated = update_persisted_account(ws_raw, acc_id, {"credentials": creds})
+    return JsonResponse({"mirrored": updated is not None}, status=200)
