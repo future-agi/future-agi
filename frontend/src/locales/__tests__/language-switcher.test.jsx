@@ -20,8 +20,11 @@ import {
 } from "src/locales/use-locales";
 import JwtLoginView from "src/sections/auth/jwt/jwt-login-view";
 import JwtRegisterView from "src/sections/auth/jwt/jwt-register-view";
+import PasswordSentView from "src/sections/auth/jwt/password-sent-view";
 
 const mocks = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
   mode: {
     isOSS: false,
     isCloud: true,
@@ -48,10 +51,12 @@ vi.mock("src/auth/context/jwt/utils", () => ({
   adoptRefreshCookie: vi.fn(),
 }));
 vi.mock("src/utils/axios", () => ({
-  default: { get: vi.fn(), post: vi.fn() },
+  default: { get: mocks.get, post: mocks.post },
   endpoints: {
     auth: {
       login: "/login",
+      config: "/accounts/config/",
+      passwordResetInitiate: "/accounts/password-reset/",
       service: () => "",
       gcpSignUp: "",
       awsSignUp: "",
@@ -82,17 +87,16 @@ vi.mock("src/components/snackbar", () => ({
   useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
   enqueueSnackbar: vi.fn(),
 }));
+vi.mock("notistack", () => ({
+  enqueueSnackbar: vi.fn(),
+}));
 vi.mock("@simplewebauthn/browser", () => ({
   browserSupportsWebAuthn: () => true,
   startAuthentication: vi.fn(),
 }));
-vi.mock("src/components/RegionSelect", () => ({ default: () => null }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("src/sections/auth/signal/use-signal-canvas", () => ({
   default: () => ({ current: null }),
-}));
-vi.mock("src/sections/auth/jwt/password-sent-view", () => ({
-  default: () => null,
 }));
 
 function renderAuthRoute(path, element) {
@@ -111,6 +115,18 @@ function renderAuthRoute(path, element) {
 }
 
 beforeEach(() => {
+  mocks.get.mockResolvedValue({
+    data: {
+      result: {
+        cloud: true,
+        region: "us",
+        available_regions: [
+          { code: "us", label: "US (Ohio)", app_url: "https://app.futureagi.com" },
+          { code: "eu", label: "EU (Frankfurt)", app_url: "https://eu.futureagi.com" },
+        ],
+      },
+    },
+  });
   mocks.mode = {
     isOSS: false,
     isCloud: true,
@@ -168,21 +184,26 @@ describe("auth locale key parity", () => {
 });
 
 describe("LanguagePopover on real auth views", () => {
-  it("renders in the login top nav, translates JwtLoginView to es and ar, and keeps RTL/locale scoped to auth", () => {
+  it("renders in the login top nav, translates JwtLoginView (including RegionSelect and validation errors), sets lang/dir on auth root, and keeps RTL/locale scoped to auth", async () => {
     const { container } = renderAuthRoute("/auth/jwt/login", <JwtLoginView />);
 
     const sgRoot = container.querySelector(".sg");
     expect(sgRoot).toHaveAttribute("dir", "ltr");
+    expect(sgRoot).toHaveAttribute("lang", "en");
 
-    const trigger = screen.getByRole("button", { name: "Language" });
+    const trigger = screen.getByRole("button", { name: "Language: English" });
+    expect(trigger).toHaveTextContent("English");
     expect(trigger.closest(".sg-top-right")).not.toBeNull();
-    expect(screen.getByRole("heading", { name: "Log in to Future AGI" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Log in to Future AGI" }),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Continue with Google" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Sign in with Passkey" }),
     ).toBeInTheDocument();
+    expect(await screen.findByText("Data region")).toBeInTheDocument();
 
     // Switch to Spanish
     fireEvent.click(trigger);
@@ -194,6 +215,7 @@ describe("LanguagePopover on real auth views", () => {
     expect(
       screen.getByText("Bienvenido de nuevo. Inicia sesión para continuar."),
     ).toBeInTheDocument();
+    expect(screen.getByText("Región de datos")).toBeInTheDocument();
     expect(screen.getByLabelText("Correo electrónico")).toBeInTheDocument();
     expect(screen.getByLabelText("Contraseña")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Recuérdame" })).toBeInTheDocument();
@@ -207,15 +229,32 @@ describe("LanguagePopover on real auth views", () => {
     expect(
       screen.getByRole("button", { name: "Continuar con Google" }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Iniciar sesión con Passkey" }),
-    ).toBeInTheDocument();
+    const passkeyBtn = screen.getByRole("button", {
+      name: "Iniciar sesión con llave de acceso",
+    });
+    expect(passkeyBtn).toHaveTextContent("Llave de acceso");
     expect(sgRoot).toHaveAttribute("dir", "ltr");
+    expect(sgRoot).toHaveAttribute("lang", "es");
     expect(window.localStorage.getItem(AUTH_LANG_STORAGE_KEY)).toBe("es");
     expect(window.localStorage.getItem("i18nextLng")).toBeNull();
 
+    // Submit empty login form in Spanish — assert translated Yup validation errors
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar sesión" }));
+    expect(
+      await screen.findByText("El correo electrónico es obligatorio"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("La contraseña es requerida"),
+    ).toBeInTheDocument();
+
+    // Switch to Chinese — verify 'cn' maps to BCP-47 'zh' on auth root
+    fireEvent.click(screen.getByRole("button", { name: "Idioma: Español" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "中文" }));
+    expect(sgRoot).toHaveAttribute("lang", "zh");
+    expect(sgRoot).toHaveAttribute("dir", "ltr");
+
     // Switch to Arabic — RTL applies only on the auth layout, never app-wide
-    fireEvent.click(screen.getByRole("button", { name: "Idioma" }));
+    fireEvent.click(screen.getByRole("button", { name: "语言: 中文" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "العربية" }));
 
     expect(
@@ -224,10 +263,12 @@ describe("LanguagePopover on real auth views", () => {
     expect(
       screen.getByText("مرحبًا بعودتك. سجّل الدخول للمتابعة."),
     ).toBeInTheDocument();
+    expect(screen.getByText("منطقة البيانات")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "تسجيل الدخول" }),
     ).toBeInTheDocument();
     expect(sgRoot).toHaveAttribute("dir", "rtl");
+    expect(sgRoot).toHaveAttribute("lang", "ar");
     expect(document.documentElement.getAttribute("dir")).not.toBe("rtl");
     expect(window.localStorage.getItem(AUTH_LANG_STORAGE_KEY)).toBe("ar");
     expect(window.localStorage.getItem("i18nextLng")).toBeNull();
@@ -237,7 +278,7 @@ describe("LanguagePopover on real auth views", () => {
     expect(appLocales.current.currentLang.value).toBe("en");
   });
 
-  it("renders in the register top nav and translates JwtRegisterView including OSS password fields", () => {
+  it("renders in the register top nav, translates JwtRegisterView including OSS password fields, and shows translated validation errors on empty submit in es", async () => {
     mocks.mode = {
       isOSS: true,
       isCloud: false,
@@ -254,8 +295,9 @@ describe("LanguagePopover on real auth views", () => {
 
     const sgRoot = container.querySelector(".sg");
     expect(sgRoot).toHaveAttribute("dir", "ltr");
+    expect(sgRoot).toHaveAttribute("lang", "en");
 
-    const trigger = screen.getByRole("button", { name: "Language" });
+    const trigger = screen.getByRole("button", { name: "Language: English" });
     expect(trigger.closest(".sg-top-right")).not.toBeNull();
     expect(screen.getByLabelText("Set password")).toBeInTheDocument();
     expect(screen.getByLabelText("Confirm password")).toBeInTheDocument();
@@ -279,9 +321,25 @@ describe("LanguagePopover on real auth views", () => {
       screen.getByRole("link", { name: "Iniciar sesión" }),
     ).toBeInTheDocument();
     expect(sgRoot).toHaveAttribute("dir", "ltr");
+    expect(sgRoot).toHaveAttribute("lang", "es");
+
+    // Submit empty register form in Spanish — assert translated Yup validation errors
+    fireEvent.click(screen.getByRole("button", { name: "Crear cuenta" }));
+    expect(
+      await screen.findByText("El nombre completo es obligatorio"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("El correo electrónico es obligatorio"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("La contraseña es requerida"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("Por favor confirma tu contraseña"),
+    ).toBeInTheDocument();
 
     // Switch to Arabic
-    fireEvent.click(screen.getByRole("button", { name: "Idioma" }));
+    fireEvent.click(screen.getByRole("button", { name: "Idioma: Español" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "العربية" }));
 
     expect(
@@ -293,6 +351,34 @@ describe("LanguagePopover on real auth views", () => {
       screen.getByRole("button", { name: "إنشاء حساب" }),
     ).toBeInTheDocument();
     expect(sgRoot).toHaveAttribute("dir", "rtl");
+    expect(sgRoot).toHaveAttribute("lang", "ar");
     expect(window.localStorage.getItem("i18nextLng")).toBeNull();
+  });
+
+  it("translates post-sign-up PasswordSentView copy under the selected auth locale", () => {
+    setAuthLangCode("es");
+    renderAuthRoute(
+      "/auth/jwt/register",
+      <PasswordSentView
+        email="ana@example.com"
+        setRegisterSuccess={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByRole("heading", { name: "Establece tu contraseña" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Abre el enlace que enviamos a tu correo para establecer tu contraseña.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Correo electrónico")).toHaveValue(
+      "ana@example.com",
+    );
+    expect(screen.getByRole("button", { name: "Reenviar" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Volver al registro" }),
+    ).toBeInTheDocument();
   });
 });

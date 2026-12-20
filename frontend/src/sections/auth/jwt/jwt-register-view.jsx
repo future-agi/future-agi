@@ -224,22 +224,44 @@ export default function JwtRegisterView() {
   const RegisterSchema = Yup.object().shape({
     fullName: Yup.string()
       .transform((value) => (typeof value === "string" ? value.trim() : value))
-      .required("Full name required"),
+      .required(
+        t("auth.fullNameRequired", { defaultValue: "Full name required" }),
+      ),
     email: Yup.string()
       .transform((value) => (typeof value === "string" ? value.trim() : value))
-      .required("Email is required")
-      .email("Email must be a valid email address"),
+      .required(t("auth.emailRequired", { defaultValue: "Email is required" }))
+      .email(
+        t("auth.emailInvalid", {
+          defaultValue: "Email must be a valid email address",
+        }),
+      ),
     // OSS sets the password here at sign-up (name → email → password →
     // confirm, one screen). Cloud still sets it via an emailed link.
     password: isOSS
       ? Yup.string()
-          .required("Password is required")
-          .min(8, "Password must be at least 8 characters")
+          .required(
+            t("auth.passwordRequired", { defaultValue: "Password is required" }),
+          )
+          .min(
+            8,
+            t("auth.passwordMinLength", {
+              defaultValue: "Password must be at least 8 characters",
+            }),
+          )
       : Yup.string().notRequired(),
     confirmPassword: isOSS
       ? Yup.string()
-          .required("Please confirm your password")
-          .oneOf([Yup.ref("password")], "Passwords do not match")
+          .required(
+            t("auth.confirmPasswordRequired", {
+              defaultValue: "Please confirm your password",
+            }),
+          )
+          .oneOf(
+            [Yup.ref("password")],
+            t("auth.passwordsDoNotMatch", {
+              defaultValue: "Passwords do not match",
+            }),
+          )
       : Yup.string().notRequired(),
   });
 
@@ -679,15 +701,17 @@ export default function JwtRegisterView() {
             <>
               <span className="sg-help-line">{errors.email?.message}</span>
               <span className="sg-help-line">
-                Personal addresses such as Gmail or Outlook can&apos;t be used
-                to create an account. No work email?{" "}
+                {t("auth.workEmailNoticePrefix", {
+                  defaultValue:
+                    "Personal addresses such as Gmail or Outlook can't be used to create an account. No work email?",
+                })}{" "}
                 <a
                   className="sg-link"
                   href={CONTACT_US_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  Contact us
+                  {t("auth.contactUs", { defaultValue: "Contact us" })}
                 </a>
                 .
               </span>

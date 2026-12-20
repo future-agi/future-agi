@@ -14,6 +14,7 @@ export default function LanguagePopover() {
   const [anchorEl, setAnchorEl] = useState(null);
   const { allLangs, currentLang, dir } = useAuthLocales();
   const { t, onChangeLang } = useAuthTranslate();
+  const htmlLang = currentLang.value === "cn" ? "zh" : currentLang.value;
 
   const open = Boolean(anchorEl);
 
@@ -39,7 +40,7 @@ export default function LanguagePopover() {
         size="small"
         variant="outlined"
         color="inherit"
-        aria-label={t("auth.language", { defaultValue: "Language" })}
+        aria-label={`${t("auth.language", { defaultValue: "Language" })}: ${currentLang.label}`}
         aria-haspopup="menu"
         aria-expanded={open ? "true" : undefined}
         onClick={handleOpen}
@@ -78,6 +79,7 @@ export default function LanguagePopover() {
         slotProps={{
           paper: {
             className: "sg-layer",
+            lang: htmlLang,
             dir,
             sx: {
               minWidth: 160,

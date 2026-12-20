@@ -271,9 +271,15 @@ export default function JwtLoginView() {
   const LoginSchema = Yup.object().shape({
     email: Yup.string()
       .transform((value) => (typeof value === "string" ? value.trim() : value))
-      .required("Email is required")
-      .email("Email must be a valid email address"),
-    password: Yup.string().required("Password is required"),
+      .required(t("auth.emailRequired", { defaultValue: "Email is required" }))
+      .email(
+        t("auth.emailInvalid", {
+          defaultValue: "Email must be a valid email address",
+        }),
+      ),
+    password: Yup.string().required(
+      t("auth.passwordRequired", { defaultValue: "Password is required" }),
+    ),
     rememberMe: Yup.boolean(),
   });
 
@@ -723,14 +729,22 @@ export default function JwtLoginView() {
           )}
           {nextStep === OAUTH_DENIAL.callbackFailed && (
             <span className="sg-alert-line">
-              Try again, or sign in with your email and password.
+              {t("auth.oauthCallbackRetryHint", {
+                defaultValue:
+                  "Try again, or sign in with your email and password.",
+              })}
             </span>
           )}
           {nextStep === OAUTH_DENIAL.emailUnverified && (
             <span className="sg-alert-line">
-              Verify the address with your provider and try again, or{" "}
+              {t("auth.oauthEmailUnverifiedPrefix", {
+                defaultValue:
+                  "Verify the address with your provider and try again, or",
+              })}{" "}
               <LinkBtn to={paths.auth.jwt.register}>
-                sign up with your email address
+                {t("auth.oauthEmailUnverifiedLink", {
+                  defaultValue: "sign up with your email address",
+                })}
               </LinkBtn>
               .
             </span>
@@ -745,20 +759,24 @@ export default function JwtLoginView() {
                   disabled={!!socialLoading || passkeyLoading}
                   onClick={handleUseDifferentGoogleAccount}
                 >
-                  Use a different Google account
+                  {t("auth.useDifferentGoogleAccount", {
+                    defaultValue: "Use a different Google account",
+                  })}
                 </LinkBtn>
                 ,{" "}
                 <LinkBtn to={paths.auth.jwt.register}>
-                  Sign up with your work email
+                  {t("auth.signUpWithWorkEmail", {
+                    defaultValue: "Sign up with your work email",
+                  })}
                 </LinkBtn>{" "}
-                or{" "}
+                {t("auth.or", { defaultValue: "or" })}{" "}
                 <a
                   className="sg-link"
                   href={CONTACT_US_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  contact us
+                  {t("auth.contactUsLower", { defaultValue: "contact us" })}
                 </a>
                 .
               </span>
@@ -768,24 +786,33 @@ export default function JwtLoginView() {
             nextStep === OAUTH_DENIAL.accountAmbiguous) && (
             <span className="sg-alert-line">
               {nextStep === OAUTH_DENIAL.accountInactive
-                ? "If you are the administrator, "
-                : "For help resolving this, "}
+                ? t("auth.ifAdministratorPrefix", {
+                    defaultValue: "If you are the administrator,",
+                  })
+                : t("auth.forHelpResolvingPrefix", {
+                    defaultValue: "For help resolving this,",
+                  })}{" "}
               <a
                 className="sg-link"
                 href={CONTACT_US_URL}
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                contact us
+                {t("auth.contactUsLower", { defaultValue: "contact us" })}
               </a>
               .
             </span>
           )}
           {nextStep === OAUTH_DENIAL.accountExists && (
             <span className="sg-alert-line">
-              Sign in to that account with its email and password, or{" "}
+              {t("auth.accountExistsPrefix", {
+                defaultValue:
+                  "Sign in to that account with its email and password, or",
+              })}{" "}
               <a className="sg-link" href={paths.auth.jwt["forget-password"]}>
-                reset the password
+                {t("auth.resetPasswordLink", {
+                  defaultValue: "reset the password",
+                })}
               </a>
               .
             </span>
@@ -793,7 +820,7 @@ export default function JwtLoginView() {
           {RETRYABLE_DENIALS.has(nextStep) && retryProvider && (
             <span className="sg-alert-line">
               <LinkBtn disabled={!!socialLoading} onClick={handleRetrySocial}>
-                Try again
+                {t("auth.tryAgain", { defaultValue: "Try again" })}
               </LinkBtn>
             </span>
           )}
@@ -817,12 +844,19 @@ export default function JwtLoginView() {
         error={
           noAccount ? (
             selfHostedSignupClosed ? (
-              "No account found with this email. Ask your workspace admin for an invite."
+              t("auth.noAccountInvite", {
+                defaultValue:
+                  "No account found with this email. Ask your workspace admin for an invite.",
+              })
             ) : (
               <>
-                No account found with this email. Please{" "}
-                <LinkBtn to={paths.auth.jwt.register + search}>sign up</LinkBtn>{" "}
-                to create one.
+                {t("auth.noAccountPrefix", {
+                  defaultValue: "No account found with this email. Please",
+                })}{" "}
+                <LinkBtn to={paths.auth.jwt.register + search}>
+                  {t("auth.signUpLink", { defaultValue: "sign up" })}
+                </LinkBtn>{" "}
+                {t("auth.noAccountSuffix", { defaultValue: "to create one." })}
               </>
             )
           ) : undefined

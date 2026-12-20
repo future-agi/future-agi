@@ -36,7 +36,8 @@ export default function AuthSignalLayout({
   showLanguageSwitcher = false,
   children,
 }) {
-  const { t, dir } = useAuthTranslate();
+  const { t, currentLang, dir } = useAuthTranslate();
+  const htmlLang = currentLang.value === "cn" ? "zh" : currentLang.value;
   const canvasRef = useSignalCanvas(mode);
   const bodyRef = useRef(null);
   const firstStep = useRef(true);
@@ -73,6 +74,7 @@ export default function AuthSignalLayout({
     <div
       className="sg"
       data-mode={mode}
+      lang={showLanguageSwitcher ? htmlLang : undefined}
       dir={showLanguageSwitcher ? dir : undefined}
     >
       <canvas ref={canvasRef} className="sg-canvas" aria-hidden="true" />
