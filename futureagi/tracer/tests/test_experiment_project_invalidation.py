@@ -61,10 +61,10 @@ def test_update_project_name_invalidation_for_experiment_rename(
         ) as publish,
     ):
         response = view.update_project_name(request)
+        for cb in callbacks:
+            cb()
 
     assert response.status_code == 200
-    for cb in callbacks:
-        cb()
     if should_publish:
         publish.assert_called_once_with(
             [str(project_id)],
@@ -126,10 +126,10 @@ def test_get_or_create_project_invalidation_on_experiment_create(
             user_id=str(uuid.uuid4()),
             workspace_id=str(ws_id),
         )
+        for cb in callbacks:
+            cb()
 
     assert result is created
-    for cb in callbacks:
-        cb()
     if should_publish:
         publish.assert_called_once_with(
             [str(project_id)],
