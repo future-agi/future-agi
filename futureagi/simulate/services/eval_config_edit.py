@@ -22,8 +22,8 @@ from model_hub.utils.eval_knowledge_base import (
 from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 from simulate.models import SimulateEvalConfig
-from tfc.utils.tenant_scope import scope_to_accessible_workspace
 from simulate.services.harness_evals import regrade_mapping
+from tfc.utils.tenant_scope import scope_to_accessible_workspace
 
 # Machine-readable code returned with 409 when editing or re-running a harness result column.
 HARNESS_RESULT_COLUMN = "harness_result_column"
