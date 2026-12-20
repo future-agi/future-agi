@@ -85,6 +85,7 @@ from simulate.serializers.run_resume import RunResumeSerializer
 from simulate.serializers.test_execution import CallExecutionDetailSerializer
 from simulate.serializers.trial_pass import TrialPassFieldsSerializer, TrialSerializer
 from simulate.services.browser_surface import build_visual_evidence
+from simulate.services.eval_config_edit import has_own_mapping, is_harness_managed
 from simulate.services.harness_cancel import stop_summary
 from simulate.services.harness_evals import runnable_eval_config_ids
 from simulate.services.harness_trial_routes import TrialNotCompared
@@ -120,9 +121,9 @@ from simulate.services.run_results_v3 import (
 )
 from simulate.services.run_results_v3_page import (
     ACTOR_GROUP,
-    GRADING_RULES_VERSION,
     SCENARIO_ORDERINGS,
     SCENARIO_PAGE_SIZE_MAX,
+    facets_cache_spec,
     page_calls,
     page_groups,
     run_calls_page,
@@ -1469,10 +1470,12 @@ class RunCallsV3View(APIView):
         # scoring counts. A finished run's pass can be minutes old, but it holds
         # stored state only, so both still read the scoring clocks as of now.
         now = timezone.now()
-        # The live configs are loaded once per request; a runnable one has a
-        # mapping, as ``runnable_eval_config_ids`` reads it.
+        # The live configs are loaded once per request; a runnable one is user-owned
+        # and has a mapping, matching ``runnable_eval_config_ids``.
         runnable_ids = {
-            eval_id for eval_id, live in live_evals.items() if live.config.mapping
+            eval_id
+            for eval_id, live in live_evals.items()
+            if not is_harness_managed(live.config) and has_own_mapping(live.config)
         }
         page_rows, columns = build_call_rows(
             execution,
@@ -1490,22 +1493,19 @@ class RunCallsV3View(APIView):
             runnable_ids=runnable_ids,
             now=now,
         )
-        facets_cache_key = None
+        facets_cache_key: str | None = None
+        facets_timeout = 60 * 60
         # Facets span the whole run so filter options never vanish, except under
-        # a hand-off of specific calls, which scopes the counts too.
+        # a hand-off of specific calls, which scopes the counts too. The key carries
+        # the grading rules version, so a rules change misses cached facets.
         filters = query.get("filters") or {}
         call_ids = filters.get("call_execution_id")
         finished_only = RunTrialScope.FINISHED in (filters.get("trial_scope") or [])
-        if (
-            not call_ids
-            and not finished_only
-            and execution.status == TestExecution.ExecutionStatus.COMPLETED
-        ):
-            version = execution.completed_at or execution.updated_at
-            # A deleted call moves the run's total and nothing else in this key.
-            facets_cache_key = (
-                f"simulate:v3:facets:outcomes-v7:{GRADING_RULES_VERSION}:{execution.id}"
-                f":{version.timestamp()}:{calls_page['execution_summary']['total']}"
+        if not call_ids and not finished_only:
+            facets_cache_key, facets_timeout = facets_cache_spec(
+                execution,
+                total=calls_page["execution_summary"]["total"],
+                watermark=calls_page.get("watermark"),
             )
         facets = run_call_facets(
             lambda: _facet_rows(
@@ -1517,6 +1517,7 @@ class RunCallsV3View(APIView):
             ),
             lambda: _facet_calls(execution, call_ids, finished_only=finished_only),
             facets_cache_key,
+            timeout=facets_timeout,
         )
         is_coding_agent = coding_agent_key(request) is not None
         regrade_available = (

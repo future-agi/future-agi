@@ -18,8 +18,9 @@ from simulate.constants.hosted_harness import (
 )
 from simulate.models import CallExecution, TestExecution
 from simulate.models.call_log_entry import CallLogEntry
+from simulate.models.chat_message import ChatMessageModel
 from simulate.models.chat_simulator import SDKPromptChatSend
-from simulate.models.test_execution import CallExecutionSnapshot
+from simulate.models.test_execution import CallExecutionSnapshot, CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.eval_result_store import ClearedVerdicts, Replacement
 from simulate.services.harness_run_evals import (
@@ -37,6 +38,7 @@ from simulate.services.harness_workers import (
     WORKERS_KEY,
     attempt_end,
     timed_messages,
+    timed_messages_by_call,
 )
 from simulate.services.hosted_harness_ingestion import WORLD_ACTIONS_KEY
 from simulate.temporal.constants import (
@@ -251,6 +253,7 @@ def _build_call_snapshot(
     *,
     strip_recordings: bool,
     recording_urls: frozenset[str],
+    transcripts: list[dict] | None = None,
 ) -> CallExecutionSnapshot:
     recording_url = None if strip_recordings else call_execution.recording_url
     stereo_recording_url = (
@@ -317,7 +320,11 @@ def _build_call_snapshot(
         ai_interruption_rate=call_execution.ai_interruption_rate,
         avg_stop_time_after_interruption_ms=call_execution.avg_stop_time_after_interruption_ms,
         conversation_metrics_data=call_execution.conversation_metrics_data,
-        transcripts=transcript_snapshot(call_execution),
+        transcripts=(
+            transcripts
+            if transcripts is not None
+            else transcript_snapshot(call_execution)
+        ),
     )
     return snapshot
 
@@ -836,3 +843,144 @@ def clear_call_for_rerun(
             recording_urls=urls,
         )
         call_execution.save()
+
+
+CLEAR_CALLS_BATCH_SIZE = 500
+
+
+def _transcript_snapshots_by_call(
+    call_executions: Sequence[CallExecution],
+    *,
+    batch_size: int = CLEAR_CALLS_BATCH_SIZE,
+) -> dict[Any, list[dict]]:
+    """`transcript_snapshot` for many calls in bounded batch queries: per chunk, one query for the chat calls' timed
+    messages and one for the stored transcripts of the calls that have none."""
+    call_ids = list(dict.fromkeys(call.id for call in call_executions))
+    by_call: dict[Any, list[dict]] = {call_id: [] for call_id in call_ids}
+    for start in range(0, len(call_ids), batch_size):
+        chunk_ids = call_ids[start : start + batch_size]
+        chat_by_call = timed_messages_by_call(chunk_ids)
+        need_db_ids: list[Any] = []
+        for call_id in chunk_ids:
+            chat = chat_by_call.get(call_id)
+            if chat:
+                by_call[call_id] = chat
+            else:
+                need_db_ids.append(call_id)
+        if not need_db_ids:
+            continue
+        for row in with_speakers(
+            CallTranscript.objects.filter(call_execution_id__in=need_db_ids)
+        ).values(
+            "call_execution_id",
+            "speaker_role",
+            "content",
+            "start_time_ms",
+            "end_time_ms",
+            "confidence_score",
+            "speaker_name",
+            "actor_id",
+        ):
+            call_id = row.pop("call_execution_id")
+            by_call[call_id].append(dict(row))
+    return by_call
+
+
+def clear_calls_for_rerun(
+    call_executions: Sequence[CallExecution],
+    *,
+    keep_metadata_keys: tuple[str, ...] = (),
+    clear_metadata: bool = True,
+    batch_size: int = CLEAR_CALLS_BATCH_SIZE,
+) -> list[CallExecutionSnapshot]:
+    """Snapshot and reset many calls for rerun using set-based batched queries.
+
+    Preserves the exact per-call snapshot, transcript/log/investigation cleanup,
+    and ``closed_attempt_metadata`` semantics of ``clear_call_for_rerun`` while
+    avoiding O(N) per-call locks, savepoints, inserts, deletes, and updates.
+    """
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
+    # A call listed twice is still snapshotted and reset once.
+    unique: dict[Any, CallExecution] = {}
+    for call in call_executions:
+        unique.setdefault(call.id, call)
+    calls = list(unique.values())
+    if not calls:
+        return []
+
+    call_ids = sorted(unique)
+    from tracer.services.simulation_investigation import retire_call_investigations
+
+    with transaction.atomic():
+        locked_metadata: dict[Any, Any] = {}
+        for start in range(0, len(call_ids), batch_size):
+            chunk_ids = call_ids[start : start + batch_size]
+            locked_metadata.update(
+                CallExecution.objects.select_for_update()
+                .filter(pk__in=chunk_ids)
+                .order_by("id")
+                .values_list("id", "call_metadata")
+            )
+
+        for call in calls:
+            if call.id in locked_metadata:
+                call.call_metadata = locked_metadata[call.id]
+
+        transcripts_by_call = _transcript_snapshots_by_call(
+            calls, batch_size=batch_size
+        )
+        recordings_memo: dict[Any, Any] = {}
+        snapshots: list[CallExecutionSnapshot] = []
+        closing: list[
+            tuple[CallExecution, Any, dict[str, Any] | None, bool, frozenset[str], Any]
+        ] = []
+
+        for call in calls:
+            raw_metadata = call.call_metadata
+            ending = attempt_end(call)
+            strip_recordings, urls = _strip_recordings_if_needed(call, recordings_memo)
+            snapshot = _build_call_snapshot(
+                call,
+                strip_recordings=strip_recordings,
+                recording_urls=urls,
+                transcripts=transcripts_by_call.get(call.id, []),
+            )
+            snapshots.append(snapshot)
+            closing.append(
+                (call, raw_metadata, ending, strip_recordings, urls, snapshot.id)
+            )
+
+        CallExecutionSnapshot.objects.bulk_create(snapshots, batch_size=batch_size)
+
+        for start in range(0, len(call_ids), batch_size):
+            chunk_ids = call_ids[start : start + batch_size]
+            CallTranscript.objects.filter(call_execution_id__in=chunk_ids).delete()
+            # The earlier attempt's chat turns, kept in the snapshot: left on the call, the next attempt's turns
+            # would be read together with them.
+            ChatMessageModel.objects.filter(call_execution_id__in=chunk_ids).delete()
+            SDKPromptChatSend.objects.filter(call_execution_id__in=chunk_ids).delete()
+            retire_call_investigations(chunk_ids)
+            hide_earlier_call_logs(chunk_ids)
+
+        now = timezone.now()
+        for call, raw_metadata, ending, strip_recordings, urls, snapshot_id in closing:
+            call.reset_to_default(save=False)
+            call.call_metadata = closed_attempt_metadata(
+                raw_metadata,
+                call_id=call.id,
+                snapshot_id=snapshot_id,
+                ending=ending,
+                keep_metadata_keys=keep_metadata_keys,
+                clear_metadata=clear_metadata,
+                strip_recordings=strip_recordings,
+                recording_urls=urls,
+            )
+            call.updated_at = now
+
+        update_fields = list(
+            dict.fromkeys([*CallExecution.RESET_FIELDS, "call_metadata", "updated_at"])
+        )
+        CallExecution.objects.bulk_update(calls, update_fields, batch_size=batch_size)
+
+    return snapshots

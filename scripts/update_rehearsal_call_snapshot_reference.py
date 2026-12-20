@@ -42,7 +42,7 @@ _V1_66_SNAPSHOT_FIELDS = (
 )
 SNAPSHOT_INVENTORY = check_shapes({'CallExecutionSnapshot': {
     'v1.66.0': _V1_66_SNAPSHOT_FIELDS,
-    # Adds customer_call_id (nullable, simulate 0202); unreleased.
+    # Adds customer_call_id (nullable, simulate 0204); unreleased.
     'dev': (*_V1_66_SNAPSHOT_FIELDS, 'customer_call_id'),
 }})
 SNAPSHOT_FIELDS = list(SNAPSHOT_INVENTORY['CallExecutionSnapshot']['v1.66.0'])

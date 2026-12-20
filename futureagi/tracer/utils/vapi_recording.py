@@ -9,6 +9,7 @@ import logging
 import math
 import os
 import uuid
+import zlib
 from contextlib import nullcontext
 from datetime import datetime
 from datetime import timezone as dt_timezone
@@ -104,6 +105,15 @@ class VapiRateLimitError(VapiArtifactHTTPError):
     ) -> None:
         super().__init__(message, status_code=status_code)
         self.retry_after = retry_after
+
+
+class CallLogFetchError(RuntimeError):
+    """Sanitized, user-facing failure while fetching provider call logs."""
+
+    def __init__(self, user_message: str, *, status_code: int | None = None):
+        super().__init__(user_message)
+        self.user_message = user_message
+        self.status_code = status_code
 
 
 class VapiRecordingService:
@@ -583,6 +593,7 @@ class VapiRecordingService:
         legacy_url: Optional[str] = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         verify_ssl: bool = True,
+        raise_on_error: bool = False,
     ) -> Optional[list[dict[str, Any]]]:
         """Fetch and parse gzip-JSONL call logs (Tier 1 auth then Tier 2 legacy fallback)."""
         content = cls._fetch_call_logs_content(
@@ -591,6 +602,7 @@ class VapiRecordingService:
             legacy_url=legacy_url,
             timeout_seconds=timeout_seconds,
             verify_ssl=verify_ssl,
+            raise_on_error=raise_on_error,
         )
         if content is None:
             return None
@@ -629,8 +641,11 @@ class VapiRecordingService:
         legacy_url: Optional[str],
         timeout_seconds: float,
         verify_ssl: bool,
+        *,
+        raise_on_error: bool = False,
     ) -> Optional[bytes]:
         del verify_ssl  # TLS certificate verification is always enforced.
+        last_error: CallLogFetchError | None = None
         if call_id and api_key:
             try:
                 url = cls.build_artifact_url(call_id, VapiArtifactType.CALL_LOGS)
@@ -649,7 +664,16 @@ class VapiRecordingService:
                         call_id=call_id,
                         status=response.status_code,
                     )
+                    last_error = CallLogFetchError(
+                        f"Provider rejected credentials while fetching call logs (HTTP {response.status_code}).",
+                        status_code=response.status_code,
+                    )
                 else:
+                    if response.status_code >= 400:
+                        last_error = CallLogFetchError(
+                            f"Provider returned HTTP {response.status_code} while fetching call logs.",
+                            status_code=response.status_code,
+                        )
                     response.raise_for_status()
                     return bytes(response.content)
             except Exception:
@@ -658,6 +682,10 @@ class VapiRecordingService:
                     call_id=call_id,
                     exc_info=True,
                 )
+                if last_error is None:
+                    last_error = CallLogFetchError(
+                        "Could not reach provider to fetch call logs."
+                    )
 
         if legacy_url:
             try:
@@ -669,16 +697,35 @@ class VapiRecordingService:
                     max_bytes=MAX_AUDIO_FILE_SIZE,
                     follow_redirects=True,
                 )
+                if response.status_code in (401, 403):
+                    last_error = CallLogFetchError(
+                        f"Provider rejected credentials while fetching call logs (HTTP {response.status_code}).",
+                        status_code=response.status_code,
+                    )
+                elif response.status_code >= 400:
+                    last_error = CallLogFetchError(
+                        f"Provider returned HTTP {response.status_code} while fetching call logs.",
+                        status_code=response.status_code,
+                    )
                 response.raise_for_status()
                 return bytes(response.content)
             except SsrfBlocked:
                 logger.warning("vapi_call_logs_tier2_blocked", call_id=call_id)
+                last_error = CallLogFetchError(
+                    "Provider log URL was blocked by network safety policy."
+                )
             except Exception:
                 logger.warning(
                     "vapi_call_logs_tier2_failed",
                     call_id=call_id,
                     exc_info=True,
                 )
+                if last_error is None:
+                    last_error = CallLogFetchError(
+                        "Could not reach provider to fetch call logs."
+                    )
+        if raise_on_error and last_error is not None:
+            raise last_error
         return None
 
     @classmethod
@@ -713,6 +760,7 @@ class VapiRecordingService:
         legacy_url: Optional[str] = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         verify_ssl: bool = True,
+        raise_on_error: bool = False,
     ) -> Iterable[dict[str, Any]]:
         """Yield RAW parsed JSON records from the gzip-JSONL log file.
 
@@ -726,14 +774,29 @@ class VapiRecordingService:
             legacy_url=legacy_url,
             timeout_seconds=timeout_seconds,
             verify_ssl=verify_ssl,
+            raise_on_error=raise_on_error,
         )
         if content is None:
             return
 
         buffer = io.BytesIO(content)
-        with gzip.GzipFile(fileobj=buffer) as gz:
-            for raw_line in gz:
-                line = raw_line.decode("utf-8").strip()
+        gz = gzip.GzipFile(fileobj=buffer)
+        try:
+            while True:
+                try:
+                    raw_line = gz.readline()
+                    if not raw_line:
+                        break
+                    line = raw_line.decode("utf-8").strip()
+                except (OSError, EOFError, zlib.error, UnicodeDecodeError) as exc:
+                    # Truncated, corrupt or non-gzip bodies surface as a
+                    # sanitized fetch error instead of an unhandled crash.
+                    logger.warning("vapi_call_logs_malformed", call_id=call_id)
+                    if raise_on_error:
+                        raise CallLogFetchError(
+                            "Provider returned a malformed compressed call log."
+                        ) from exc
+                    raise
                 if not line:
                     continue
                 try:
@@ -744,6 +807,8 @@ class VapiRecordingService:
                         call_id=call_id,
                     )
                     yield {"raw_line": line}
+        finally:
+            gz.close()
 
     @staticmethod
     def _normalise_call_log_entry(payload: dict[str, Any]) -> dict[str, Any]:

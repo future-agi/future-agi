@@ -282,3 +282,16 @@ def _ephemeral_sandbox_key_gateway(request, monkeypatch):
     monkeypatch.setattr(
         sandbox_ephemeral_key, "_resolve_platform_org_id", _resolve_platform_org_id
     )
+
+
+@pytest.fixture(autouse=True)
+def _fresh_sandbox_provider_cache():
+    """get_sandbox_provider() caches one instance per configuration; tests swap
+    SDK modules and settings, so each test starts and ends with an empty cache."""
+    from simulate.services.hosted_sandbox.factory import (
+        clear_sandbox_provider_cache,
+    )
+
+    clear_sandbox_provider_cache()
+    yield
+    clear_sandbox_provider_cache()
