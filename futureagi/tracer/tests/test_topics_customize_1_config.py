@@ -159,6 +159,44 @@ def test_a_new_lens_says_how_far_its_sorting_got(auth_client, observe_project, c
     assert plan["enabled"] is True
 
 
+def test_a_stalled_first_sort_reads_as_a_failed_start(
+    auth_client, observe_project, counts, monkeypatch
+):
+    """Backfilling 0/0 with no enable workflow left reads as a start that
+    failed, so the setup page offers Turn on again. Reading writes nothing."""
+    from datetime import timedelta
+
+    from tracer.services.topics import enable_state
+
+    started = datetime.now(UTC) - timedelta(hours=1)
+    config = TopicConfig.objects.create(
+        project=observe_project,
+        enabled=True,
+        status=TopicConfigStatus.BACKFILLING,
+        backfill_progress={"done": 0, "total": 0, "started_at": started.isoformat()},
+    )
+    monkeypatch.setattr(enable_state, "_describe_gone", lambda project_id: True)
+    cache.clear()
+
+    result = get(auth_client, observe_project).json()["result"]
+
+    assert (
+        result["enabled"],
+        result["status"],
+        result["paused_reason"],
+        result["backfill"],
+    ) == (False, "off", "start_failed", None)
+    config.refresh_from_db()
+    assert config.status == TopicConfigStatus.BACKFILLING
+
+    # While its workflow still runs it reads as sorting.
+    monkeypatch.setattr(enable_state, "_describe_gone", lambda project_id: False)
+    cache.clear()
+    result = get(auth_client, observe_project).json()["result"]
+    assert result["status"] == "backfilling"
+    assert result["backfill"]["done"] == 0
+
+
 def test_the_map_only_lens_shows_only_while_the_map_is_on(
     auth_client, observe_project, counts, monkeypatch
 ):

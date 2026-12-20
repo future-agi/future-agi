@@ -360,6 +360,129 @@ def test_a_page_keeps_the_share_and_leaves_out_read_units(
     ]
 
 
+def test_a_page_cancelled_mid_sort_resumes_where_it_stopped(
+    observe_project, config, store, monkeypatch
+):
+    """A start cancelled after some of a page's units were sorted reads the
+    page again from the same cursor and hands out only the units still
+    unsorted: the retry resumes instead of sorting them twice."""
+    Rows(monkeypatch, [("u1", 1), ("u2", 2), ("u3", 3), ("u4", 4)], population=4)
+    page_input = {
+        "project_id": str(observe_project.id),
+        "window": "recent",
+        "after": None,
+        "limit": 4,
+        "lens": None,
+        "queued": 0,
+        "cap": 20000,
+    }
+
+    first = enable.run_backfill_ids(page_input)
+    assert first["unit_ids"] == ["u1", "u2", "u3", "u4"]
+    # The cancelled attempt had sorted two of them before it stopped.
+    store.upsert_fact(observe_project, "sessions", "u1")
+    store.upsert_fact(observe_project, "sessions", "u2")
+
+    retried = enable.run_backfill_ids(page_input)
+
+    assert retried["unit_ids"] == ["u3", "u4"]
+    assert retried["next_after"] == first["next_after"]
+    assert retried["total"] == first["total"]
+
+
+def _page_error(name):
+    from temporalio.exceptions import ActivityError, TimeoutType
+    from temporalio.exceptions import TimeoutError as ActivityTimeoutError
+
+    exc = ActivityError(
+        "page failed",
+        scheduled_event_id=1,
+        started_event_id=2,
+        identity="worker",
+        activity_type=name,
+        activity_id="1",
+        retry_state=None,
+    )
+    exc.__cause__ = ActivityTimeoutError(
+        "activity StartToClose timeout",
+        type=TimeoutType.START_TO_CLOSE,
+        last_heartbeat_details=[],
+    )
+    return exc
+
+
+def test_a_slow_page_gets_its_time_and_a_failed_start_is_recorded_patiently(
+    monkeypatch,
+):
+    """A page reads for up to half an hour while it heartbeats (five minutes
+    cancelled every attempt on a busy stack), and when the start fails
+    anyway, the step that records it retries for minutes, not three
+    30-second tries, so the project is left off and can be turned on again."""
+    from asgiref.sync import async_to_sync
+    from temporalio.exceptions import ActivityError
+
+    calls = []
+
+    async def execute(name, arg, **kwargs):
+        calls.append((name, arg, kwargs))
+        if name == "topics_enable_discover":
+            return {"sampled": 0}
+        if name == "topics_enable_backfill_ids":
+            raise _page_error(name)
+        return {}
+
+    monkeypatch.setattr(enable.workflow, "execute_activity", execute)
+
+    with pytest.raises(ActivityError):
+        async_to_sync(enable._sort)({"project_id": "p"}, None)
+
+    assert [name for name, _, _ in calls] == [
+        "topics_enable_discover",
+        "topics_enable_backfill_ids",
+        "topics_enable_fail",
+    ]
+    page = calls[1][2]
+    assert page["start_to_close_timeout"] == timedelta(minutes=30)
+    assert page["heartbeat_timeout"] == enable.HEARTBEAT_TIMEOUT
+    assert page["retry_policy"].maximum_attempts == 3
+    assert page["retry_policy"].initial_interval >= timedelta(seconds=10)
+    failed, fail = calls[2][1], calls[2][2]
+    assert failed["reason"] == "start_failed"
+    assert fail["start_to_close_timeout"] >= timedelta(minutes=5)
+    assert fail["heartbeat_timeout"] == enable.HEARTBEAT_TIMEOUT
+    assert fail["retry_policy"].maximum_attempts >= 10
+
+
+def test_progress_and_finish_wait_out_a_busy_database(monkeypatch):
+    from asgiref.sync import async_to_sync
+
+    calls = []
+
+    async def execute(name, arg, **kwargs):
+        calls.append((name, kwargs))
+        if name == "topics_enable_discover":
+            return {"sampled": 0}
+        if name == "topics_enable_backfill_ids":
+            return {"unit_ids": [], "next_after": None, "total": 0}
+        return {}
+
+    monkeypatch.setattr(enable.workflow, "execute_activity", execute)
+
+    assert async_to_sync(enable._sort)({"project_id": "p"}, None)["status"] == "live"
+
+    steps = [
+        kw
+        for name, kw in calls
+        if name in ("topics_enable_progress", "topics_enable_finish")
+    ]
+    # One progress write per window (this week, then the rest), then finish.
+    assert len(steps) == 3
+    for kw in steps:
+        assert kw["start_to_close_timeout"] >= timedelta(minutes=5)
+        assert kw["heartbeat_timeout"] == enable.HEARTBEAT_TIMEOUT
+        assert kw["retry_policy"].maximum_attempts >= 5
+
+
 def test_the_older_window_is_days_8_to_30(observe_project, config, store, monkeypatch):
     found = Rows(monkeypatch, [])
 

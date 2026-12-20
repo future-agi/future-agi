@@ -52,6 +52,7 @@ from tracer.serializers.topics_setup import (
     TopicConfigV2ResponseSerializer,
 )
 from tracer.services.topics import setup_preview
+from tracer.services.topics.enable_state import STALLED_REASON, start_stalled
 from tracer.services.topics.gate import topics_gated
 from tracer.utils.workspace_scope import (
     get_request_organization,
@@ -395,16 +396,25 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
         if project is None:
             return self._gm.not_found("Project not found")
         config = TopicConfig.objects.filter(project=project).first()
-        return self._gm.success_response(
-            _config_item(
-                config
-                or TopicConfig(project=project, basic_only=True, reading_mode="basic"),
-                project=project,
-                organization=get_request_organization(request),
-                user=request.user,
-                saved=config is not None,
-            )
+        item = _config_item(
+            config
+            or TopicConfig(project=project, basic_only=True, reading_mode="basic"),
+            project=project,
+            organization=get_request_organization(request),
+            user=request.user,
+            saved=config is not None,
         )
+        if config is not None and start_stalled(config):
+            # A first sort whose workflow ended without marking it live or
+            # off reads as the failed start it is, so the setup page offers
+            # Turn on again (which records it so and starts over).
+            item.update(
+                enabled=False,
+                status=TopicConfigStatus.OFF,
+                paused_reason=STALLED_REASON,
+                backfill=None,
+            )
+        return self._gm.success_response(item)
 
     @topics_gated
     @validated_request(
