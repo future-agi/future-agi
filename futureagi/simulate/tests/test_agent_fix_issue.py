@@ -3194,7 +3194,7 @@ class TestApi:
 
         assert response.status_code == 503, response.content
         body = response.json()
-        assert body["code"] == "fix_traces_unreadable"
+        assert body["error"] == "fix_traces_unreadable"
         assert body["retryable"] is True
 
     def test_plan_serializes_blank_issue_title_as_null(
