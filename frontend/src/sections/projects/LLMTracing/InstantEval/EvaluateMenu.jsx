@@ -49,6 +49,7 @@ export default function EvaluateMenu({
   onAddEvaluators,
   topicsHref,
   count,
+  onScoreAnalytics,
 }) {
   const [anchor, setAnchor] = useState(null);
   const menuId = useId();
@@ -87,6 +88,13 @@ export default function EvaluateMenu({
         : "Run saved evaluators on this view, once or continuously.",
       tip: "Run saved evaluators on this view, once or continuously",
       onClick: onAddEvaluators,
+    },
+    onScoreAnalytics && {
+      key: "score-analytics",
+      icon: "solar:chart-2-linear",
+      title: "Score analytics",
+      detail: "Inspect score distributions, trends, and annotator agreement.",
+      onClick: onScoreAnalytics,
     },
     sortIntoTopics && {
       key: "topics",
@@ -238,4 +246,5 @@ EvaluateMenu.propTypes = {
   topicsHref: PropTypes.string,
   // How many rows are in view, when known: Ask's tip names them.
   count: PropTypes.number,
+  onScoreAnalytics: PropTypes.func,
 };

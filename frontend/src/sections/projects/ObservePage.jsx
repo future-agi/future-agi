@@ -35,6 +35,7 @@ const TAB_TO_ROUTE = {
   sessions: { route: "sessions", params: {} },
   users: { route: "users", params: {} },
   query: { route: "query", params: {} },
+  "score-analytics": { route: "score-analytics", params: {} },
   insights: { route: "insights", params: {} },
 };
 
@@ -88,6 +89,8 @@ const ObservePage = React.memo(() => {
     if (tab && tab.startsWith("view-")) return;
     if (currentRouteSegment === "query") {
       setActiveTab("query");
+    } else if (currentRouteSegment === "score-analytics") {
+      setActiveTab("score-analytics");
     } else if (currentRouteSegment === "sessions") {
       setActiveTab("sessions");
     } else if (currentRouteSegment === "users") {
