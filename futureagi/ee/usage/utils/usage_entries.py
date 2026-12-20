@@ -2,6 +2,7 @@ import json
 import math
 import time
 import traceback
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -1478,6 +1479,41 @@ def _connect_usage_databases(api_call_type):
                 time.sleep(_CONNECT_TIMEOUT_RETRY_DELAY_SECONDS)
 
 
+_DETECTED_MAPPING_MODALITIES: ContextVar[set[str] | None] = ContextVar(
+    "_DETECTED_MAPPING_MODALITIES", default=None
+)
+_API_CALL_TYPE_TO_ROUTABLE_TURING_MODEL: dict[str, str] = {
+    APICallTypeChoices.TURING_FLASH_EVALUATOR.value: "turing_flash",
+    APICallTypeChoices.TURING_SMALL_EVALUATOR.value: "turing_small",
+}
+
+
+def _resolve_api_call_type_for_modalities(
+    api_call_type: str,
+    detected_modalities: set[str],
+    config: dict[str, Any],
+) -> str:
+    """Promote flash/small Turing call types when audio/PDF inputs route to Large."""
+    model_name = _API_CALL_TYPE_TO_ROUTABLE_TURING_MODEL.get(api_call_type)
+    if not model_name or config.get("inputs_as_text"):
+        return api_call_type
+    from agentic_eval.core.utils.model_config import ModelConfigs
+    from sdk.utils.helpers import _detect_routable_modalities
+
+    media_map = _detect_routable_modalities(
+        config.get("mappings"),
+        runtime_config=config,
+        inputs_as_text=bool(config.get("inputs_as_text")),
+        required_keys=config.get("required_keys"),
+    )
+    for idx, modality in enumerate(sorted(detected_modalities)):
+        media_map[f"detected_{idx}"] = modality
+    resolved = ModelConfigs.resolve_turing_model_for_modalities(model_name, media_map)
+    if resolved == ModelConfigs.TURING_LARGE.model_name:
+        return APICallTypeChoices.TURING_LARGE_EVALUATOR.value
+    return api_call_type
+
+
 # Function to log api call request in APICallLog table
 def log_and_deduct_cost_for_api_request(
     organization,
@@ -1499,7 +1535,15 @@ def log_and_deduct_cost_for_api_request(
         source_id = str(source_id)
 
     try:
-        has_audio, audio_second = check_audio_in_mappings(config, organization)
+        detected_modalities: set[str] = set()
+        modalities_token = _DETECTED_MAPPING_MODALITIES.set(detected_modalities)
+        try:
+            has_audio, audio_second = check_audio_in_mappings(config, organization)
+        finally:
+            _DETECTED_MAPPING_MODALITIES.reset(modalities_token)
+        api_call_type = _resolve_api_call_type_for_modalities(
+            api_call_type, detected_modalities, config
+        )
         _connect_usage_databases(api_call_type)
         api_call_type_instance = APICallType.objects.get(name=api_call_type)
 
@@ -1800,6 +1844,33 @@ def log_and_deduct_cost_for_resource_request(
             logger.debug("emit_resource_event_failed", api_call_type=api_call_type)
 
 
+def get_eval_api_call_price(
+    api_call_type_instance,
+    organization=None,
+    organization_subscription=None,
+) -> Decimal | None:
+    """Return the per-call price for an evaluation APICallType, or None."""
+    pricing = None
+    if organization is not None:
+        sub = organization_subscription
+        if sub is None:
+            sub = (
+                OrganizationSubscription.objects.select_related("subscription_tier")
+                .filter(organization=organization)
+                .first()
+            )
+        tier = getattr(sub, "subscription_tier", None)
+        if getattr(tier, "name", None) == SubscriptionTierChoices.CUSTOM.value:
+            pricing = Pricing.objects.filter(
+                api_call_type=api_call_type_instance, organization=organization
+            ).first()
+    if pricing is None:
+        pricing = Pricing.objects.filter(
+            api_call_type=api_call_type_instance, organization=None
+        ).first()
+    return pricing.price_per_call if pricing is not None else None
+
+
 # Function to deduct cost for api call or resource request
 def deduct_cost_for_request(
     organization,
@@ -1985,21 +2056,12 @@ def deduct_cost_for_request(
             "protect_evaluator",
             "protect_flash_evaluator",
         ]:
-            pricing = None
-            cost = 0
-
-            if (
-                organization_subscription.subscription_tier.name
-                == SubscriptionTierChoices.CUSTOM.value
-            ):
-                pricing = Pricing.objects.filter(
-                    api_call_type=api_call_type_instance, organization=organization
-                ).first()
-            if pricing is None:
-                pricing = Pricing.objects.filter(
-                    api_call_type=api_call_type_instance, organization=None
-                ).first()
-            cost += pricing.price_per_call
+            price = get_eval_api_call_price(
+                api_call_type_instance,
+                organization=organization,
+                organization_subscription=organization_subscription,
+            )
+            cost = price if price is not None else Decimal(0)
 
         elif (
             api_call_type == "error_localizer"
@@ -2768,6 +2830,11 @@ def process_audio(value, organization_id=None):
     return duration_seconds
 
 
+def _record_detected_modality(collector: set[str] | None, kind: Any) -> None:
+    if collector is not None and kind in ("audio", "pdf"):
+        collector.add(kind)
+
+
 def check_audio_in_mappings(config, organization=None):
     """
     Check config mappings for audio content and calculate total audio length.
@@ -2790,6 +2857,13 @@ def check_audio_in_mappings(config, organization=None):
         mappings = config["mappings"]
         has_audio = False
         total_audio_length = 0.0
+        collector = _DETECTED_MAPPING_MODALITIES.get()
+        raw_required_keys = config.get("required_keys")
+        required_key_set = (
+            {str(k) for k in raw_required_keys if isinstance(k, str) and k}
+            if isinstance(raw_required_keys, list | tuple | set) and raw_required_keys
+            else None
+        )
 
         for key, value in mappings.items():
             # Detect input type for the current value
@@ -2799,8 +2873,13 @@ def check_audio_in_mappings(config, organization=None):
             input_type = detect_input_type(value)
 
             if isinstance(input_type, dict):
+                detected_kind = input_type.get("type")
+                if isinstance(value, str | list) and (
+                    required_key_set is None or str(key) in required_key_set
+                ):
+                    _record_detected_modality(collector, detected_kind)
                 # Check if audio type is detected
-                if input_type.get("type") == "audio":
+                if detected_kind == "audio":
                     has_audio = True
                     # Download and process audio to get length
                     try:

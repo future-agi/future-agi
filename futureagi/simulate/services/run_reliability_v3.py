@@ -9,12 +9,13 @@ from typing import TYPE_CHECKING, Any, TypedDict, overload
 
 from django.db.models import (
     BooleanField,
+    Case,
     ExpressionWrapper,
-    F,
     Q,
     QuerySet,
     TextField,
     Value,
+    When,
 )
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast, Coalesce
@@ -28,6 +29,7 @@ from simulate.services.run_results_v3 import (
     truncate_reason,
 )
 from simulate.services.run_results_v3_expressions import _json_text
+from simulate.services.run_results_v3_scoring import HARNESS_INCONCLUSIVE
 
 if TYPE_CHECKING:
     from simulate.services.run_results_v3_scoring import LiveEvals
@@ -60,21 +62,77 @@ def run_ended(execution: Any) -> bool:
     return getattr(execution, "status", None) in RUN_ENDED_STATUSES
 
 
-@overload
-def rollup_trial_outcome(outcome: str, *, environment_error: bool = False) -> str: ...
+# A run in one of these was stopped or cancelled before all its trials ran.
+RUN_STOPPED_STATUSES = frozenset({"cancelled", "cancelling"})
+
+
+def stopped_skip(outcome: str | None, harness_status: Any, run_status: Any) -> bool:
+    """A trial the harness skipped (or left inconclusive) in a run that was
+    stopped or cancelled: the stop cut it off, so nothing about it failed."""
+    return (
+        outcome == "error"
+        and run_status in RUN_STOPPED_STATUSES
+        and harness_status in HARNESS_INCONCLUSIVE
+    )
+
+
+def stopped_skip_expression() -> Case:
+    """``stopped_skip`` over a call queryset annotated with ``result_outcome``.
+
+    Twin: ``stopped_skip`` above and its callers in run_results_v3_scan.
+    """
+    return Case(
+        When(_stopped_skip_q(), then=Value(True)),
+        default=Value(False),
+        output_field=BooleanField(),
+    )
+
+
+def _stopped_skip_q() -> Q:
+    return (
+        Q(result_outcome="error")
+        & Q(call_metadata__harness_outcome_status__in=HARNESS_INCONCLUSIVE)
+        & Q(test_execution__status__in=RUN_STOPPED_STATUSES)
+    )
+
+
+def unscored_error_expression() -> Case:
+    """True for an error trial the rollup keeps ``not_scored``: a hosted-environment
+    error (``result_environment_error``) or a skip in a stopped run."""
+    return Case(
+        When(Q(result_environment_error=True) | _stopped_skip_q(), then=Value(True)),
+        default=Value(False),
+        output_field=BooleanField(),
+    )
 
 
 @overload
-def rollup_trial_outcome(outcome: None, *, environment_error: bool = False) -> None: ...
+def rollup_trial_outcome(
+    outcome: str, *, environment_error: bool = False, stopped_skip: bool = False
+) -> str: ...
+
+
+@overload
+def rollup_trial_outcome(
+    outcome: None, *, environment_error: bool = False, stopped_skip: bool = False
+) -> None: ...
 
 
 def rollup_trial_outcome(
-    outcome: str | None, *, environment_error: bool = False
+    outcome: str | None,
+    *,
+    environment_error: bool = False,
+    stopped_skip: bool = False,
 ) -> str | None:
     """Normalise a trial outcome for scenario rollup: an errored call without a
     proven hosted-environment cause counts as ``failed`` (matching the Analytics
-    pass rate), while hosted-environment errors stay ``error`` (``not_scored``)."""
-    if outcome == "error" and not environment_error:
+    pass rate), while hosted-environment errors stay ``error`` (``not_scored``).
+
+    A trial skipped because its run was stopped or cancelled (``stopped_skip``)
+    also stays ``error`` (``not_scored``): the user's stop cut it off, so its
+    scenario must not read as failed. A skip in a run that was not stopped keeps
+    the failed rule above."""
+    if outcome == "error" and not environment_error and not stopped_skip:
         return "failed"
     return outcome
 
@@ -373,6 +431,7 @@ def run_scenario_totals(
             rollup_trial_outcome(
                 row["result_outcome"],
                 environment_error=bool(row.get("result_environment_error")),
+                stopped_skip=bool(row.get("result_stopped_skip")),
             )
         )
     return {
@@ -407,7 +466,8 @@ def call_rollups(
         .annotate(
             rollup_ref=scenario_ref(),
             rollup_trial=KT("call_metadata__harness_trial_index"),
-            rollup_env_error=F("result_environment_error"),
+            # Hosted-environment errors and skips in a stopped run stay not scored.
+            rollup_env_error=unscored_error_expression(),
         )
         .values_list(
             "id",
@@ -577,7 +637,8 @@ def build_reliability(
             reliability_failure_code=KT(
                 "call_metadata__hosted_harness_receipt__failure__code"
             ),
-            reliability_env_error=F("result_environment_error"),
+            # Hosted-environment errors and skips in a stopped run stay not scored.
+            reliability_env_error=unscored_error_expression(),
         )
         .values_list(
             "id",

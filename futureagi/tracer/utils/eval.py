@@ -34,11 +34,14 @@ from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_input_validation import is_empty_value
 from model_hub.utils.eval_mapping import require_mapping_paths
 from sdk.utils.helpers import (
+    _ROUTABLE_TURING_MODELS,
+    _ROUTED_TURING_LARGE_MODELS,
     _emit_jev_usage,
     _get_api_call_type,
     _get_billing_event_type,
+    _reconcile_turing_api_call_type,
 )
-from tfc.constants.api_calls import APICallStatusChoices
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.middleware.workspace_context import restores_workspace_context
 from tfc.routers import force_primary, primary_required
 from tfc.temporal import temporal_activity
@@ -2337,6 +2340,29 @@ def _eval_config_output(custom_eval_config, eval_template=None):
         return "score"
 
 
+def _enforce_tracer_routed_usage_limit(
+    organization, api_call_type: str, *, api_call_log_row=None
+) -> None:
+    """Enforce usage limits when audio/PDF inputs route a Turing call to Large."""
+    if organization is None:
+        return
+    try:
+        from ee.usage.services.metering import check_usage
+    except ImportError:
+        return
+    usage_check = check_usage(str(organization.id), api_call_type)
+    if not usage_check.allowed:
+        if api_call_log_row is not None:
+            api_call_log_row.status = APICallStatusChoices.ERROR.value
+            if hasattr(api_call_log_row, "save"):
+                api_call_log_row.save(update_fields=["status"])
+        try:
+            from ee.usage.exceptions import UsageLimitExceeded
+        except ImportError:
+            raise ValueError(usage_check.reason or "Usage limit exceeded") from None
+        raise UsageLimitExceeded(usage_check)
+
+
 def _emit_eval_billing(
     org_id: str,
     api_call_type,
@@ -2402,10 +2428,34 @@ def _emit_eval_billing(
         _token_usage = result.token_usage or {}
         credits = billing_config.calculate_ai_credits(_actual_cost)
 
+        evaluator = getattr(result, "evaluator", None)
+        raw_model_used = getattr(result, "model_used", None)
+        raw_effective = getattr(evaluator, "_effective_model", None)
+        api_call_type = _reconcile_turing_api_call_type(
+            api_call_type,
+            model,
+            evaluator=evaluator,
+            model_used=raw_model_used,
+            api_call_log_row=api_call_log_row,
+        )
+        routed_model = model
+        if model in _ROUTABLE_TURING_MODELS:
+            if (
+                isinstance(raw_model_used, str)
+                and raw_model_used in _ROUTED_TURING_LARGE_MODELS
+            ):
+                routed_model = raw_model_used
+            elif (
+                isinstance(raw_effective, str)
+                and raw_effective in _ROUTED_TURING_LARGE_MODELS
+            ):
+                routed_model = raw_effective
+            elif api_call_type == APICallTypeChoices.TURING_LARGE_EVALUATOR.value:
+                routed_model = "turing_large"
         _props = {
             "source": "tracer" if not feedback_id else "feedback",
             "source_id": source_id,
-            "model": model or "",
+            "model": routed_model or "",
             "workspace_id": ws_id or "",
             "log_id": str(api_call_log_row.log_id) if api_call_log_row else "",
             "target_type": target_type,
@@ -2422,8 +2472,9 @@ def _emit_eval_billing(
                 org_id=org_id,
                 event_type=_get_billing_event_type(
                     api_call_type,
-                    getattr(result, "model_used", None),
+                    raw_model_used,
                     model,
+                    evaluator=evaluator,
                 ),
                 amount=credits,
                 properties=_props,
@@ -3172,7 +3223,15 @@ def _execute_evaluation(
         run_model,
         template=run_template,
         runtime_config=custom_eval_config.config,
+        mappings=run_params,
     )
+    if (
+        api_call_type == APICallTypeChoices.TURING_LARGE_EVALUATOR.value
+        and run_model in _ROUTABLE_TURING_MODELS
+    ):
+        _enforce_tracer_routed_usage_limit(
+            observation_span.project.organization, api_call_type
+        )
 
     api_call_log_row = None
     if log_and_deduct_cost_for_api_request is not None:
@@ -3188,6 +3247,20 @@ def _execute_evaluation(
             raise ValueError("API call not allowed : Error validating the api call.")
         if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
             raise ValueError("API call not allowed : ", api_call_log_row.status)
+        logged_call_type = getattr(
+            getattr(api_call_log_row, "api_call_type", None), "name", None
+        )
+        if (
+            isinstance(logged_call_type, str)
+            and logged_call_type
+            and logged_call_type != api_call_type
+        ):
+            api_call_type = logged_call_type
+            _enforce_tracer_routed_usage_limit(
+                observation_span.project.organization,
+                api_call_type,
+                api_call_log_row=api_call_log_row,
+            )
 
     _inputs_built = False
     try:
@@ -5674,7 +5747,13 @@ def _execute_evaluation_for_trace(
         run_model,
         template=run_template,
         runtime_config=custom_eval_config.config,
+        mappings=run_params,
     )
+    if (
+        api_call_type == APICallTypeChoices.TURING_LARGE_EVALUATOR.value
+        and run_model in _ROUTABLE_TURING_MODELS
+    ):
+        _enforce_tracer_routed_usage_limit(trace.project.organization, api_call_type)
     api_call_log_row = None
     if log_and_deduct_cost_for_api_request is not None:
         api_call_log_row = log_and_deduct_cost_for_api_request(
@@ -5689,6 +5768,20 @@ def _execute_evaluation_for_trace(
             raise ValueError("API call not allowed : Error validating the api call.")
         if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
             raise ValueError("API call not allowed : ", api_call_log_row.status)
+        logged_call_type = getattr(
+            getattr(api_call_log_row, "api_call_type", None), "name", None
+        )
+        if (
+            isinstance(logged_call_type, str)
+            and logged_call_type
+            and logged_call_type != api_call_type
+        ):
+            api_call_type = logged_call_type
+            _enforce_tracer_routed_usage_limit(
+                trace.project.organization,
+                api_call_type,
+                api_call_log_row=api_call_log_row,
+            )
 
     # --- Set workspace context for tools that need org-scoping ---
     # See _execute_evaluation_for_session for rationale; same applies here.
@@ -5943,7 +6036,15 @@ def _execute_evaluation_for_session(
         run_model,
         template=run_template,
         runtime_config=custom_eval_config.config,
+        mappings=run_params,
     )
+    if (
+        api_call_type == APICallTypeChoices.TURING_LARGE_EVALUATOR.value
+        and run_model in _ROUTABLE_TURING_MODELS
+    ):
+        _enforce_tracer_routed_usage_limit(
+            trace_session.project.organization, api_call_type
+        )
     api_call_log_row = None
     if log_and_deduct_cost_for_api_request is not None:
         api_call_log_row = log_and_deduct_cost_for_api_request(
@@ -5958,6 +6059,20 @@ def _execute_evaluation_for_session(
             raise ValueError("API call not allowed : Error validating the api call.")
         if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
             raise ValueError("API call not allowed : ", api_call_log_row.status)
+        logged_call_type = getattr(
+            getattr(api_call_log_row, "api_call_type", None), "name", None
+        )
+        if (
+            isinstance(logged_call_type, str)
+            and logged_call_type
+            and logged_call_type != api_call_type
+        ):
+            api_call_type = logged_call_type
+            _enforce_tracer_routed_usage_limit(
+                trace_session.project.organization,
+                api_call_type,
+                api_call_log_row=api_call_log_row,
+            )
 
     # --- Set workspace context for tools that need org-scoping ---
     # The explore_trace tool's live DB actions (list_trace_spans, span_detail)

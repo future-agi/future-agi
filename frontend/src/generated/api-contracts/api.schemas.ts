@@ -719,6 +719,22 @@ export interface SecretKeysResponseApi {
   data: SecretKeyDataResponseApi;
 }
 
+export interface SystemKeyRotateDataApi {
+  id: string;
+  /** @minLength 1 */
+  api_key: string;
+  /** @minLength 1 */
+  secret_key: string;
+  previous_key_id: string;
+  rotated_at: string;
+}
+
+export interface SystemKeyRotateResponseApi {
+  /** @minLength 1 */
+  status: string;
+  data: SystemKeyRotateDataApi;
+}
+
 export interface LogoutRequestApi {
   refresh?: string;
 }
@@ -917,11 +933,66 @@ export interface OrgTwoFactorAffectedKeyApi {
   user_email: string;
 }
 
+export type OrgTwoFactorAffectedMachineKeyApiType =
+  (typeof OrgTwoFactorAffectedMachineKeyApiType)[keyof typeof OrgTwoFactorAffectedMachineKeyApiType];
+
+export const OrgTwoFactorAffectedMachineKeyApiType = {
+  system: "system",
+  coding_agent: "coding_agent",
+  rl_trainer: "rl_trainer",
+} as const;
+
+export type OrgTwoFactorAffectedMachineKeyApiReason =
+  (typeof OrgTwoFactorAffectedMachineKeyApiReason)[keyof typeof OrgTwoFactorAffectedMachineKeyApiReason];
+
+export const OrgTwoFactorAffectedMachineKeyApiReason = {
+  minted_without_2fa: "minted_without_2fa",
+  read_without_2fa: "read_without_2fa",
+  untraced_history: "untraced_history",
+} as const;
+
+export interface OrgTwoFactorAffectedMachineKeyApi {
+  id: string;
+  name: string;
+  type: OrgTwoFactorAffectedMachineKeyApiType;
+  /**
+   * The key's public part, masked.
+   * @minLength 1
+   */
+  api_key: string;
+  workspace_id: string;
+  workspace_name: string;
+  created_at: string;
+  expires_at: string;
+  minted_by_id: string;
+  minted_by_name: string;
+  minted_by_email: string;
+  reason: OrgTwoFactorAffectedMachineKeyApiReason;
+  can_rotate: boolean;
+}
+
+export interface OrgTwoFactorSystemKeyReadApi {
+  id: string;
+  key_id: string;
+  /**
+   * The key's public part, masked.
+   * @minLength 1
+   */
+  api_key: string;
+  read_at: string;
+  user_id: string;
+  user_name: string;
+  user_email: string;
+}
+
 export interface OrgTwoFactorAffectedKeysResponseApi {
   require_2fa: boolean;
   status: OrgTwoFactorAffectedKeysResponseApiStatus;
   grace_ends_at: string;
   keys: OrgTwoFactorAffectedKeyApi[];
+  machine_keys: OrgTwoFactorAffectedMachineKeyApi[];
+  system_key_reads: OrgTwoFactorSystemKeyReadApi[];
+  has_active_system_key: boolean;
 }
 
 /**
@@ -3207,6 +3278,62 @@ export interface AgentccRequestLogApi {
   readonly organization?: string;
   readonly workspace?: string;
   readonly created_at?: string;
+}
+
+export type AgentccAPIKeyListItemApiStatus =
+  (typeof AgentccAPIKeyListItemApiStatus)[keyof typeof AgentccAPIKeyListItemApiStatus];
+
+export const AgentccAPIKeyListItemApiStatus = {
+  active: "active",
+  revoked: "revoked",
+  expired: "expired",
+} as const;
+
+export type AgentccAPIKeyListItemApiMetadataEnforcement =
+  (typeof AgentccAPIKeyListItemApiMetadataEnforcement)[keyof typeof AgentccAPIKeyListItemApiMetadataEnforcement];
+
+export const AgentccAPIKeyListItemApiMetadataEnforcement = {
+  off: "off",
+  log_only: "log_only",
+  reject: "reject",
+} as const;
+
+export type AgentccAPIKeyListItemApiMetadata = { [key: string]: unknown };
+
+export interface AgentccAPIKeyListItemApi {
+  id: string;
+  project: string | null;
+  user: string | null;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  gateway_key_id: string;
+  /** @maxLength 20 */
+  key_prefix: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /** @maxLength 255 */
+  owner: string;
+  status: AgentccAPIKeyListItemApiStatus;
+  allowed_models: string[];
+  allowed_providers: string[];
+  metadata: AgentccAPIKeyListItemApiMetadata;
+  metadata_enforcement: AgentccAPIKeyListItemApiMetadataEnforcement;
+  last_used_at: string | null;
+  expires_at: string | null;
+  organization: string;
+  workspace: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentccAPIKeyListResponseApi {
+  status: boolean;
+  result: AgentccAPIKeyListItemApi[];
 }
 
 export type AgentccAPIKeyApiStatus =
@@ -30260,6 +30387,7 @@ export interface SkillsHubConflictDetailApi {
   revision?: number;
   updated_at?: string | null;
   release_revision?: number;
+  protected_labels?: string[];
   retry_at?: string | null;
   /** @minLength 1 */
   reason?: string;
@@ -38900,6 +39028,52 @@ export interface SkillsHubFilesByHashResultApi {
 export interface SkillsFilesByHashResultResponseApi {
   status: boolean;
   result: SkillsHubFilesByHashResultApi;
+}
+
+export interface SkillsHubSetVersionLabelsRequestApi {
+  /**
+   * The complete list of labels this version should have.
+   * @maxItems 20
+   */
+  labels: string[];
+  /** @minimum 0 */
+  expected_release_revision: number;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[0-9a-f]{64}$
+   */
+  expected_digest?: string;
+  /** @maxLength 500 */
+  note?: string;
+}
+
+export type SkillsHubVersionLabelSetResultApiVersion = {
+  id: string;
+  number: number;
+  /** @minLength 1 */
+  digest: string;
+};
+
+export type SkillsHubVersionLabelSetResultApiMovedItem = {
+  /** @minLength 1 */
+  label: string;
+  from_version: number;
+};
+
+export interface SkillsHubVersionLabelSetResultApi {
+  version: SkillsHubVersionLabelSetResultApiVersion;
+  labels: string[];
+  added: string[];
+  moved: SkillsHubVersionLabelSetResultApiMovedItem[];
+  removed: string[];
+  unchanged: string[];
+  release_revision: number;
+  changed: boolean;
+}
+
+export interface SkillsVersionLabelSetResultResponseApi {
+  status: boolean;
+  result: SkillsHubVersionLabelSetResultApi;
 }
 
 export interface SkillsHubRestoreRequestApi {
@@ -52796,6 +52970,7 @@ export type DesignEditApiOp =
 export const DesignEditApiOp = {
   remove: "remove",
   edit: "edit",
+  add: "add",
 } as const;
 
 export type DesignEditApiKind =
@@ -52885,6 +53060,7 @@ export type DesignEditRequestApiOp =
 export const DesignEditRequestApiOp = {
   remove: "remove",
   edit: "edit",
+  add: "add",
 } as const;
 
 export type DesignEditRequestApiKind =
@@ -52900,11 +53076,8 @@ export const DesignEditRequestApiKind = {
 export interface DesignEditRequestApi {
   op: DesignEditRequestApiOp;
   kind: DesignEditRequestApiKind;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  id: string;
+  /** @maxLength 255 */
+  id?: string;
   /**
    * @minLength 1
    * @maxLength 2000
@@ -92234,13 +92407,6 @@ export type AgentccApiKeysListParams = {
   limit?: number;
 };
 
-export type AgentccApiKeysList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: AgentccAPIKeyApi[];
-};
-
 export type AgentccApiKeysBulkListParams = {
   /**
    * Optional page size (1 to 5000) for keyset pagination.
@@ -97798,11 +97964,13 @@ export type Saml2AuthCompleteListParams = {
 export type Saml2AuthGithubCallbackListParams = {
   code?: string;
   state?: string;
+  error?: string;
 };
 
 export type Saml2AuthGithubReadParams = {
   code?: string;
   state?: string;
+  error?: string;
 };
 
 export type Saml2AuthIdpLoginListParams = {
@@ -97901,11 +98069,13 @@ export const Saml2AuthReadProvider = {
 export type Saml2AuthMicrosoftCallbackListParams = {
   code?: string;
   state?: string;
+  error?: string;
 };
 
 export type Saml2AuthMicrosoftReadParams = {
   code?: string;
   state?: string;
+  error?: string;
 };
 
 export type SdkApiV1EvaluatePipelineListParams = {

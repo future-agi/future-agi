@@ -106,6 +106,9 @@
     "marketplaceResumeNotice": "Seu cadastro no Google Cloud Marketplace ainda está aberto. Para concluí-lo, continue novamente com Google ou GitHub, ou cadastre-se com seu nome e e-mail.",
     "marketplaceOtherAccountNotice": "Seu cadastro no Google Cloud Marketplace ainda está aberto. Para concluí-lo, continue com outra conta Google ou GitHub, ou cadastre-se com outro e-mail.",
     "marketplaceUnverifiedNotice": "Seu cadastro no Google Cloud Marketplace ainda está aberto. Para concluí-lo, verifique o endereço com seu provedor e continue com Google ou GitHub, ou cadastre-se com seu nome e e-mail.",
-    "marketplaceSignInNotice": "Entrar em uma conta existente não concluirá seu cadastro no Google Cloud Marketplace."
+    "marketplaceSignInNotice": "Entrar em uma conta existente não concluirá seu cadastro no Google Cloud Marketplace.",
+    "accountDeactivatedAdmin": "Sua conta foi desativada. Entre em contato com seu administrador.",
+    "passwordResetSuccess": "Nova senha definida com sucesso",
+    "passwordInviteSetSuccess": "Senha definida com sucesso. Faça login."
   }
 }
