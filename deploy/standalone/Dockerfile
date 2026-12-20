@@ -27,8 +27,9 @@
 #     -t futureagi/standalone:local deploy/standalone
 #
 # Runs as uid 10001 (`futureagi`; https://docs.futureagi.com/docs/self-hosting/images#users):
-# supervisord and every program it starts (API, Temporal, Redis, MinIO,
-# nginx, collector, gateway) run as that uid. The container starts as root
+# supervisord and every program it starts (API, Temporal, Redis, nginx,
+# collector, gateway) run as that uid; the bundled object storage (VersityGW)
+# runs as its own unprivileged uid 18061 (`objects`). The container starts as root
 # (the image's USER, and docker-compose.yml's) only so bin/start can hand
 # /data over to it (an install upgraded from an image that ran as root);
 # bin/start then drops to it with no capabilities left. Code evals run in the dedicated `code-executor`
@@ -47,20 +48,24 @@ ARG AGENTCC_GATEWAY_IMAGE=futureagi/agentcc-gateway:latest
 # toolchain: the upstream temporalio/temporal:1.10.2 binary is built with
 # go1.26.11 and x/net 0.62.0, which govulncheck -mode=binary reports as 5
 # fixable findings. The Go image is pinned by digest (multi-arch index), like
-# MinIO; the source archive by sha256.
+# the object storage image; the source archive by sha256.
 ARG TEMPORAL_GO_IMAGE=golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
 ARG TEMPORAL_CLI_VERSION=1.10.2
 ARG TEMPORAL_CLI_COMMIT=1740694e64d7c667e880a0c48c78178c3acce386
 ARG TEMPORAL_CLI_SHA256=faf13c8ca4a158a3f25915d4959ee750f4d912e02ba7b6c67b4582d4aaa14be4
 ARG TEMPORAL_XNET_VERSION=v0.64.0
-# Frozen S3-compatible object-storage binary (pinned by digest, matching
-# docker-compose.distributed.yml). Upstream MinIO archived community releases;
-# in standalone this binary is strictly confined to an unprivileged `objects`
-# uid (18061, HOME=/nonexistent, MINIO_BROWSER=off, no capabilities) listening
-# on loopback 127.0.0.1:9007 behind nginx on loopback 127.0.0.1:9005 with
-# advisory header mitigations. Production deployments should use external managed S3/GCS/Azure
-# object storage via STORAGE_BACKEND=s3 (or override MINIO_IMAGE).
-ARG MINIO_IMAGE=ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
+# S3-compatible object storage: VersityGW (Apache-2.0, maintained), pinned by
+# multi-arch digest. It replaces the MinIO community build that earlier
+# releases bundled: upstream archived it, and its last release has write
+# advisories with no fixed community build. In standalone it runs as the
+# unprivileged `objects` uid (18061, HOME=/nonexistent, no capabilities) on
+# loopback 127.0.0.1:9007, behind nginx on :9005 with the advisory header
+# mitigations, and serves /data/objects as plain files (posix backend, object
+# metadata in /data/objects-meta). An install whose /data/objects still holds
+# the earlier MinIO's files runs deploy/standalone/migrate-object-store once
+# (INSTALLATION.md › Upgrading). Production deployments should use external
+# managed S3/GCS/Azure object storage via STORAGE_BACKEND=s3.
+ARG OBJECT_STORAGE_IMAGE=versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
 
 FROM ${FRONTEND_IMAGE} AS frontend
 FROM ${FI_COLLECTOR_IMAGE} AS collector
@@ -81,7 +86,7 @@ RUN wget -qO /tmp/cli.tgz "https://github.com/temporalio/cli/archive/${TEMPORAL_
         -o /usr/local/bin/temporal ./cmd/temporal \
     && /usr/local/bin/temporal --version | grep -F "temporal version ${TEMPORAL_CLI_VERSION} " \
     && rm -rf /tmp/cli.tgz /src /root/.cache /go/pkg
-FROM ${MINIO_IMAGE} AS minio
+FROM ${OBJECT_STORAGE_IMAGE} AS object_storage
 
 FROM ${BACKEND_IMAGE}
 ARG BACKEND_IMAGE
@@ -134,7 +139,7 @@ RUN apt-get update \
     && install -d -m 0710 -o futureagi -g objects /data \
     && install -d -m 0700 -o futureagi -g futureagi \
         /data/temporal /data/collector /data/telemetry \
-    && install -d -m 0700 -o objects -g objects /data/objects
+    && install -d -m 0700 -o objects -g objects /data/objects /data/objects-meta
 
 COPY --from=collector /usr/local/bin/fi-collector /usr/local/bin/fi-collector
 # Indexes the attributes of spans stored while nothing collected them
@@ -144,8 +149,8 @@ COPY --from=collector /etc/fi-collector/config.yaml /etc/fi-collector/config.yam
 COPY --from=gateway /app/agentcc-gateway /usr/local/bin/agentcc-gateway
 COPY --from=gateway /app/catalog.json.gz /app/backend/agentcc/connector_catalog/catalog.json.gz
 COPY --from=temporal /usr/local/bin/temporal /usr/local/bin/temporal
-COPY --from=minio /usr/bin/minio /usr/local/bin/minio
-RUN chmod 0755 /usr/local/bin/minio && chmod u-s,g-s /usr/local/bin/minio
+COPY --from=object_storage /usr/local/bin/versitygw /usr/local/bin/versitygw
+RUN chmod 0755 /usr/local/bin/versitygw && chmod u-s,g-s /usr/local/bin/versitygw
 COPY --from=frontend /usr/share/nginx/html /srv/frontend
 COPY --from=frontend /docker-entrypoint.sh /opt/futureagi/bin/frontend-config
 COPY --from=frontend /etc/nginx/security-headers.conf /etc/nginx/security-headers.conf
@@ -176,18 +181,23 @@ COPY bin/ /opt/futureagi/bin/
 # A Windows checkout (core.autocrlf) turns `#!/usr/bin/env bash` into
 # `bash\r`, and the entrypoint then fails to start.
 RUN sed -i 's/\r$//' /opt/futureagi/bin/start /opt/futureagi/bin/after-bootstrap \
-        /opt/futureagi/bin/run-bootstrap \
+        /opt/futureagi/bin/run-bootstrap /opt/futureagi/bin/objects-store \
         /opt/futureagi/bin/bootstrap.py /opt/futureagi/bin/verify-binaries \
+        /opt/futureagi/bin/migrate_objects.py \
         /etc/futureagi/supervisord.conf \
         /etc/nginx/nginx.conf /etc/nginx/nginx-objects.conf \
         /etc/nginx/security-headers.conf \
         /etc/nginx/starting.html \
     && chmod 0755 /opt/futureagi/bin/start /opt/futureagi/bin/after-bootstrap \
-        /opt/futureagi/bin/run-bootstrap \
+        /opt/futureagi/bin/run-bootstrap /opt/futureagi/bin/objects-store \
         /opt/futureagi/bin/bootstrap.py /opt/futureagi/bin/verify-binaries
 
 # glibc: fewer malloc arenas keeps the threaded Python processes smaller.
 ENV MALLOC_ARENA_MAX=2
+# The bundled object storage is VersityGW, not MinIO: with STORAGE_BUNDLED the
+# app writes its upload bucket's policy in the form VersityGW accepts
+# (tfc/utils/storage_client.py, BUNDLED_VERSITYGW).
+ENV STORAGE_BUNDLED_SERVER=versitygw
 # Postgres -> ClickHouse change data capture without PeerDB: capture triggers
 # drained by the embedded Temporal worker. The backend's default is peerdb.
 ENV FI_CDC_MODE=outbox
@@ -227,7 +237,7 @@ ARG AGENTCC_GATEWAY_IMAGE
 ARG TEMPORAL_GO_IMAGE
 ARG TEMPORAL_CLI_VERSION
 ARG TEMPORAL_CLI_COMMIT
-ARG MINIO_IMAGE
+ARG OBJECT_STORAGE_IMAGE
 # Deployment telemetry reports it when FUTURE_AGI_VERSION names no release
 # (tfc/deployment_telemetry/config.py).
 ENV SERVICE_VERSION=${VERSION}
@@ -248,4 +258,4 @@ LABEL org.opencontainers.image.title="Future AGI standalone" \
       ai.futureagi.temporal.version="${TEMPORAL_CLI_VERSION}" \
       ai.futureagi.temporal.source="https://github.com/temporalio/cli/archive/${TEMPORAL_CLI_COMMIT}.tar.gz" \
       ai.futureagi.temporal.builder="${TEMPORAL_GO_IMAGE}" \
-      ai.futureagi.minio.image="${MINIO_IMAGE}"
+      ai.futureagi.object-storage.image="${OBJECT_STORAGE_IMAGE}"
