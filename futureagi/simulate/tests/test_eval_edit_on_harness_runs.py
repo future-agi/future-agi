@@ -1214,11 +1214,21 @@ def test_backfill_migration_0201_classification_and_idempotency(
         harness_managed=False,
     )
 
+    # 7. Ordinary uuid4 unmapped row on a hosted run with a stored harness verdict -> flagged.
+    unmapped_hosted_with_verdict = SimulateEvalConfig.objects.create(
+        name="Legacy Unmapped Hosted Eval",
+        eval_template=user_template,
+        run_test=harness_run,
+        mapping={},
+        harness_managed=False,
+    )
+
     hosted_exec = scoring._run(harness_run, TestExecution.ExecutionStatus.COMPLETED)
     scoring._call(
         hosted_exec,
         eval_outputs={
             str(renamed_hosted.id): pending_placeholder(HARNESS_VERDICT),
+            str(unmapped_hosted_with_verdict.id): dict(HARNESS_VERDICT),
             str(unrelated_uuid5_user.id): {
                 "status": "completed",
                 "output": "Passed",
@@ -1241,6 +1251,7 @@ def test_backfill_migration_0201_classification_and_idempotency(
         unrelated_uuid5_user,
         selected_eval,
         unmapped_ask,
+        unmapped_hosted_with_verdict,
     ):
         cfg.refresh_from_db()
 
@@ -1250,6 +1261,7 @@ def test_backfill_migration_0201_classification_and_idempotency(
     assert unrelated_uuid5_user.harness_managed is False
     assert selected_eval.harness_managed is False
     assert unmapped_ask.harness_managed is False
+    assert unmapped_hosted_with_verdict.harness_managed is True
 
     # Running a second time is a no-op and preserves every classification.
     migration.backfill_harness_managed_eval_configs(django_apps, schema_editor)
@@ -1262,10 +1274,11 @@ def test_backfill_migration_0201_classification_and_idempotency(
                 unrelated_uuid5_user.id,
                 selected_eval.id,
                 unmapped_ask.id,
+                unmapped_hosted_with_verdict.id,
             ],
             harness_managed=True,
         ).count()
-        == 3
+        == 4
     )
 
 
