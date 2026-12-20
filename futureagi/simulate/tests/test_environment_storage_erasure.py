@@ -52,16 +52,18 @@ class _FakeStorageClient:
 
 def test_organization_pre_delete_receiver_registered_on_app_ready():
     """Verify the pre_delete receiver is live from a fresh django.setup() subprocess."""
-    script = (
-        "import django; "
-        "django.setup(); "
-        "from django.db.models.signals import pre_delete; "
-        "from accounts.models import Organization; "
-        "if not pre_delete.has_listeners(Organization): "
-        "raise SystemExit('Organization has no pre_delete listeners'); "
-        "uids = {entry[0][0] for entry in pre_delete.receivers}; "
-        "if 'simulate_erase_organization_environment_storage' not in uids: "
-        "raise SystemExit(f'missing dispatch_uid in {sorted(map(str, uids))}')"
+    script = "\n".join(
+        [
+            "import django",
+            "django.setup()",
+            "from django.db.models.signals import pre_delete",
+            "from accounts.models import Organization",
+            "if not pre_delete.has_listeners(Organization):",
+            "    raise SystemExit('Organization has no pre_delete listeners')",
+            "uids = {entry[0][0] for entry in pre_delete.receivers}",
+            "if 'simulate_erase_organization_environment_storage' not in uids:",
+            "    raise SystemExit(f'missing dispatch_uid in {sorted(map(str, uids))}')",
+        ]
     )
     app_root = str(Path(__file__).resolve().parents[2])
     env = os.environ.copy()
