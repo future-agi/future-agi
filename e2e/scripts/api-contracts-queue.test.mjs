@@ -384,7 +384,7 @@ test('a stale backend schema regenerates the frontend contracts in the same run'
   assert.match(convert.run, /bash check-go.sh/);
   assert.ok(backend.steps.indexOf(convert) > backend.steps.indexOf(mcpCheck));
   const publish = backend.steps[backend.steps.indexOf(convert) + 1];
-  assert.match(publish.uses, /^actions\/upload-artifact@[0-9a-f]{40} /);
+  assert.match(publish.uses, /^actions\/upload-artifact@[0-9a-f]{40}$/);
   assert.equal(publish.with.name, 'openapi-v3');
   assert.equal(publish.with.path, 'api_contracts/openapi/openapi.json');
   assert.equal(backend.outputs.swagger_stale, '${{ steps.swagger.outputs.stale }}');
