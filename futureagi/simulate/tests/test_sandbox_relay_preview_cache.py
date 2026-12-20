@@ -454,7 +454,9 @@ def _refused() -> requests.ConnectionError:
 @pytest.mark.parametrize(
     "first_error",
     [
-        pytest.param(lambda: requests.ConnectTimeout("connect timed out"), id="connect"),
+        pytest.param(
+            lambda: requests.ConnectTimeout("connect timed out"), id="connect"
+        ),
         pytest.param(_refused, id="refused"),
     ],
 )
@@ -549,7 +551,9 @@ def test_request_never_sent_classification():
     assert not never_sent(requests.ReadTimeout("x"))
     assert not never_sent(requests.exceptions.ChunkedEncodingError("x"))
     assert not never_sent(
-        requests.ConnectionError(urllib3.exceptions.ProtocolError("Connection aborted."))
+        requests.ConnectionError(
+            urllib3.exceptions.ProtocolError("Connection aborted.")
+        )
     )
 
 
