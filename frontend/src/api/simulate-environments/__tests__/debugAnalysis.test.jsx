@@ -304,4 +304,29 @@ describe("useDebugAnalysis", () => {
     });
     expect(result.current.analysis.status).toBe("running");
   });
+
+  it("does not poll while poll is false even when diagnosis is running", async () => {
+    vi.useFakeTimers();
+    try {
+      axios.get.mockResolvedValue({ data: { status: "running", findings: [] } });
+
+      const { result } = renderHook(
+        () => useDebugAnalysis("ex1", { poll: false }),
+        { wrapper },
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(result.current.analysis.status).toBe("running");
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10000);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

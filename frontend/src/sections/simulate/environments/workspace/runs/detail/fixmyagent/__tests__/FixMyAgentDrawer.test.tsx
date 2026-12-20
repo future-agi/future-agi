@@ -59,6 +59,35 @@ beforeEach(() => {
 });
 
 describe("FixMyAgentDrawer request errors", () => {
+  it("allows retrying the read when loading an existing diagnosis fails", async () => {
+    axios.get
+      .mockRejectedValueOnce(new Error("Network Error"))
+      .mockResolvedValueOnce({
+        data: {
+          status: "completed",
+          summary: {
+            measured_call_count: 15,
+            broken_goal_count: 0,
+            broken_call_count: 0,
+          },
+          goals: [],
+          one_offs: [],
+        },
+      });
+    const user = userEvent.setup();
+    renderDrawer();
+
+    expect(
+      await screen.findByText("Couldn't read this run. Try again."),
+    ).toBeVisible();
+    expect(axios.post).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
   it("says so when a retry of a failed diagnosis fails too", async () => {
     axios.get.mockResolvedValue({
       data: { status: "failed", error_message: "Debug analysis failed" },

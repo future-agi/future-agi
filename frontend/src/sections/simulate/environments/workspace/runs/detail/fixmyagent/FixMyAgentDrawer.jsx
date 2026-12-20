@@ -51,8 +51,15 @@ export default function FixMyAgentDrawer({
   onViewCalls,
 }) {
   const [tab, setTab] = useState("diagnosis");
-  const { analysis, isLoading, request, isRequesting, requestError } =
-    useDebugAnalysis(open ? executionId : null);
+  const {
+    analysis,
+    isLoading,
+    loadError,
+    refetch,
+    request,
+    isRequesting,
+    requestError,
+  } = useDebugAnalysis(open ? executionId : null, { poll: open });
 
   // Every open starts from the run as it is now. The drawer stays mounted while
   // closed, so without this a reopen would send no request and keep showing the
@@ -64,12 +71,15 @@ export default function FixMyAgentDrawer({
   }, [open, executionId]);
 
   // An open of an unanalyzed run queues its diagnosis; an analyzed one is read.
+  // Never auto-POST when reading the existing diagnosis failed — show a read
+  // retry instead so the user can retry the GET without starting a new job.
   useEffect(() => {
-    if (!open || isLoading || analysis.status !== "not_requested") return;
+    if (!open || isLoading || loadError || analysis.status !== "not_requested")
+      return;
     if (requested.current === executionId) return;
     requested.current = executionId;
     request();
-  }, [open, isLoading, analysis.status, executionId, request]);
+  }, [open, isLoading, loadError, analysis.status, executionId, request]);
 
   // One-offs carry Omega's own prose; their calls give its call ids readable labels.
   const citedIds = useMemo(
@@ -90,21 +100,32 @@ export default function FixMyAgentDrawer({
   // error replaces the old failure, or Try again would look like it did nothing.
   const view = useMemo(() => {
     const base =
-      requestError &&
-      (analysis.status === "not_requested" || analysis.status === "failed")
+      loadError && analysis.status === "not_requested"
         ? {
             ...analysis,
             status: "failed",
-            errorMessage: refusalMessage(requestError),
-            refused: !!DEBUG_FAILURES_REFUSALS[requestError.code],
+            errorMessage: "Couldn't read this run. Try again.",
+            refused: false,
           }
-        : analysis;
+        : requestError &&
+            (analysis.status === "not_requested" ||
+              analysis.status === "failed")
+          ? {
+              ...analysis,
+              status: "failed",
+              errorMessage: refusalMessage(requestError),
+              refused: !!DEBUG_FAILURES_REFUSALS[requestError.code],
+            }
+          : analysis;
     // A failed diagnosis of a run the rule blocks is not read again, so a retry
-    // would do nothing: the rule's reason is the next step instead.
+    // would do nothing: the rule's reason is the next step instead. A failed
+    // GET of an existing diagnosis is always retryable.
     const retryBlockedBy =
-      base.status === "failed" && !base.refused ? blockedReason || null : null;
+      base.status === "failed" && !base.refused && !loadError
+        ? blockedReason || null
+        : null;
     return withCallContext({ ...base, retryBlockedBy }, citedCalls);
-  }, [analysis, requestError, citedCalls, blockedReason]);
+  }, [analysis, loadError, requestError, citedCalls, blockedReason]);
 
   // Once diagnosed, the header counts what the diagnosis counts, so they agree.
   // Before that only the run's failing count shows: it holds errored calls, which
@@ -205,7 +226,7 @@ export default function FixMyAgentDrawer({
             analysis={view}
             isLoading={isLoading}
             isRequesting={isRequesting}
-            onRetry={() => request()}
+            onRetry={() => (loadError ? refetch() : request())}
             onViewCalls={onViewCalls}
           />
         ) : (
