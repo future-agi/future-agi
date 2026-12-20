@@ -43,7 +43,6 @@ describe("kpisQueryOptions abort signal forwarding", () => {
 
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/test-executions/exec-2/kpis/",
-      undefined,
     );
     expect(result).toEqual({ total_calls: 10 });
   });
