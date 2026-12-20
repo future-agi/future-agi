@@ -265,6 +265,11 @@ export function useDisableTopics() {
         queryKey: [...topicsKeys.all, body.project_id],
         refetchType: "none",
       });
+      // All projects counts this project too: its reads (any params) load
+      // fresh.
+      queryClient.invalidateQueries({
+        queryKey: topicsKeys.org().slice(0, 2),
+      });
       queryClient.invalidateQueries({ queryKey: configKey });
     },
     meta: { errorHandled: true },

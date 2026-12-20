@@ -354,18 +354,24 @@ class _Change:
                 self.gm, "Topics in this grouping come from its list.", LIST_LENS
             )
 
-    def sort_progress(self) -> dict:
+    def sort_progress(self, held_by=None) -> dict:
         """A new topic's progress: nothing sorted yet of the lens's last 30
-        days."""
+        days, or of what the topic ``held_by`` holds of them (a split's
+        parts sort only the units of the topic split into them)."""
         from tracer.services.topics import store
 
-        unit = getattr(self.config, "unit", None) or "sessions"
-        facts = store.facts(
-            self.project, unit=unit, window=(self.now - SORT_WINDOW, self.now)
-        )
+        window = (self.now - SORT_WINDOW, self.now)
+        if held_by is not None:
+            rows = store.assignments(
+                self.project, self.lens, window=window, topic_ids=[str(held_by.id)]
+            )
+            total = max(_count(rows), 1)
+        else:
+            unit = getattr(self.config, "unit", None) or "sessions"
+            total = _count(store.facts(self.project, unit=unit, window=window))
         return {
             "done": 0,
-            "total": min(_count(facts), MAX_SORT_TOTAL),
+            "total": min(total, MAX_SORT_TOTAL),
             "started_at": self.now.isoformat(),
             "finished_at": None,
         }
@@ -662,7 +668,9 @@ class _Change:
         }
         lens_topic_ids = None
         version = self.next_version()
-        progress = self.sort_progress()
+        # The parts sort only what the source holds: that is the progress
+        # denominator from the first write, as the re-sort counts it.
+        progress = self.sort_progress(held_by=source)
         made, shown = [], []
         for part in parts:
             name = " ".join(part["name"].split())

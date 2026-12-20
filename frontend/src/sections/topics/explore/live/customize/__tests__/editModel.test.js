@@ -322,7 +322,11 @@ describe("topic list history", () => {
       }),
     ]);
   });
-  it("keeps time order where a version number comes back", () => {
+  // Was: a number that came back was listed again ([3, 2, 3]), so QA saw
+  // "Version 2" twice with different days' changes. A number that rises
+  // again (newest first) was used on a list Topics made again; it and what
+  // is older are left out.
+  it("lists no version twice where the count started over", () => {
     const at = (name, version, time) => ({
       ...edit("rename", version, { from: "A", name }),
       id: `${name}-${time}`,
@@ -330,10 +334,11 @@ describe("topic list history", () => {
     });
     const versions = historyVersions({
       version: 3,
-      edits: [at("c", 3, 5), at("b", 2, 4), at("a", 3, 3)],
+      edits: [at("c", 3, 6), at("b", 2, 5), at("a", 13, 4), at("z", 2, 3)],
     });
-    expect(versions.map((v) => v.version)).toEqual([3, 2, 3]);
-    expect(versions.map((v) => v.current)).toEqual([true, false, false]);
+    expect(versions.map((v) => v.version)).toEqual([3, 2]);
+    expect(versions.map((v) => v.current)).toEqual([true, false]);
     expect(versions[0].changes).toEqual(["Renamed “A” to “c”"]);
+    expect(versions[1].changes).toEqual(["Renamed “A” to “b”"]);
   });
 });

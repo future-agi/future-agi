@@ -19,6 +19,7 @@ vi.mock("../topicsKeys", () => ({
   topicsKeys: {
     all: ["topics"],
     config: (pid) => ["topics", "config", pid],
+    org: (params) => ["topics", "org", params],
   },
   invalidateTopics: vi.fn(),
 }));
@@ -255,6 +256,7 @@ describe("hooks", () => {
       status: "live",
       enabled: true,
     });
+    client.setQueryData(["topics", "org", { range: "7d" }], { rows: [] });
     const Wrapper = ({ children }) =>
       React.createElement(QueryClientProvider, { client }, children);
     Wrapper.propTypes = { children: PropTypes.node };
@@ -269,6 +271,10 @@ describe("hooks", () => {
       enabled: false,
     });
     expect(invalidateTopics).not.toHaveBeenCalled();
+    // All projects counted this project: its reads load fresh.
+    expect(
+      client.getQueryState(["topics", "org", { range: "7d" }]).isInvalidated,
+    ).toBe(true);
   });
 
   it("refreshes Topics after turning it on", async () => {

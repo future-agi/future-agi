@@ -37,7 +37,12 @@ import {
 import OutcomeBar, { OutcomeLegend } from "../../OutcomeBars";
 import { compactCount } from "../liveModel";
 import { CountBars, DailyBars, InfoTip, StepHeading } from "./customizeParts";
-import { PREVIEW_PATIENCE_MS, setupFound, setupWeek } from "./setupModel";
+import {
+  PREVIEW_PATIENCE_MS,
+  setupFound,
+  setupWeek,
+  topicCount,
+} from "./setupModel";
 
 // Topics before it is on for a project: what it would show, from a sample
 // of the project's own units (the server starts the preview when this page
@@ -513,7 +518,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   const max = Math.max(1, ...found.map((t) => t.sessions));
   const sampled = formatCount(data?.sampled ?? SAMPLE);
   const foundText = found.length
-    ? `Found ${found.length} topics in a sample of ${sampled}`
+    ? `Found ${topicCount(found.length)} in a sample of ${sampled}`
     : undefined;
   return (
     <Stack
@@ -641,7 +646,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
             <Box sx={{ ...panelSx, p: 1.5 }}>
               <Stack direction="row" alignItems="center" gap={1} sx={{ mb: 1 }}>
                 <Typography variant="s1" sx={{ fontWeight: 600 }}>
-                  {`${found.length} topics · ${formatCount(data.sampled ?? SAMPLE)} ${unit}`}
+                  {`${topicCount(found.length)} · ${formatCount(data.sampled ?? SAMPLE)} ${unit}`}
                 </Typography>
                 <Box sx={{ flex: 1 }} />
                 <OutcomeLegend topics={found} soft live />

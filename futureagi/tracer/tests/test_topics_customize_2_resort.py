@@ -525,12 +525,23 @@ def test_a_splits_progress_counts_the_split_topics_units_only(
     world.fact("r1", Y, topic_id=source.id)
     world.fact("r2", Z, topic_id=source.id)
     world.fact("r3", X, topic_id=source.id)
+    writes = []
+    set_progress = resort._set_progress
+
+    def record(topic_row, progress):
+        writes.append((str(topic_row.id), dict(progress)))
+        set_progress(topic_row, progress)
+
+    monkeypatch.setattr(resort, "_set_progress", record)
 
     run(observe_project, [late.id, source.id])
 
     late.refresh_from_db()
     assert late.sort_progress["finished_at"]
     assert (late.sort_progress["done"], late.sort_progress["total"]) == (3, 3)
+    # From the first write on, never the whole lens (5).
+    first = next(p for key, p in writes if key == str(late.id))
+    assert first["total"] == 3
 
 
 def test_a_source_stays_shown_when_a_part_could_not_sort(
