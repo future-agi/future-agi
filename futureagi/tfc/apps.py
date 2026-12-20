@@ -43,6 +43,7 @@ class TfcConfig(AppConfig):
         if (sys.argv and sys.argv[0] == "-c") or any(
             arg in sys.argv
             for arg in (
+                "-c",
                 "pytest",
                 "test",
                 "migrate",

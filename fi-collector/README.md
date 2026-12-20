@@ -450,10 +450,15 @@ previously accepted batch still fits, nor acceptance of burst-delivery loss.
 
 Quota refusals are HTTP 429 without Retry-After and gRPC RESOURCE_EXHAUSTED
 without RetryInfo. The Go SDK and Collector otlp exporter do not retry that
-gRPC status; some other SDKs do. When Redis is configured but the quota check
-gets no answer from it, or the org's plan cannot be read (from the Redis cache
-or, on a cache miss, PostgreSQL), the request is not admitted unchecked: it is
-refused with 503 + Retry-After: 1 / UNAVAILABLE (counted as
+gRPC status; some other SDKs do. Usage caps (such as the Developer 1 GB/month
+ingest cap) are enforced only while the Redis usage counters can be read. When
+Redis is configured but does not answer the quota check (cached plan, billing
+mode or allowance, the counter, or a budget pause flag), the request is
+admitted without the check, whatever the plan (fail open), and counted in
+`fi_collector_quota_checks_failed_open_total`; the collector logs at most one
+line a minute about it. A pause flag that is read and set still refuses. When
+the org's plan or allowance cannot be read from PostgreSQL on a cache miss,
+the request is refused with 503 + Retry-After: 1 / UNAVAILABLE (counted as
 `quota_unavailable`), and exporters retry it. A failed plan read is not cached,
 so the next request reads it again; an org without a subscription row is on
 the free plan. Temporary project resolution failures are
@@ -585,6 +590,7 @@ following process-wide series have no labels:
 |---|---|---|
 | `fi_collector_usage_events_enabled` | gauge | always: 1 when usage events are written, 0 when they are disabled |
 | `fi_collector_start_time_seconds` | gauge | always: process start, Unix seconds |
+| `fi_collector_quota_checks_failed_open_total` | counter | always: quota checks admitted without enforcing usage caps because the Redis usage counter store did not answer |
 | `fi_collector_writer_dead_letter_write_failures_total` | counter | always: span dead-letter file writes that failed (one write can hold many rows) |
 | `fi_collector_writer_rows_lost_total` | counter | always: span rows neither confirmed inserted nor durably dead-lettered (every row of a failed dead-letter write; may overcount rows of an unconfirmed insert that ClickHouse did store, or rows already written before a dead-letter write failed part-way) |
 | `fi_collector_writer_rows_accepted_total` | counter | always: span rows acknowledged to clients and parked for the writer; rows not drained yet are in no other counter |

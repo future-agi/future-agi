@@ -1,0 +1,15 @@
+{% extends "admin/change_form.html" %}
+
+{% block object-tools %}
+{{ block.super }}
+{% if entry_actions %}
+<div class="waitlist-entry-actions" style="display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px;">
+  {% for name, label in entry_actions %}
+  <form method="post" action="{% url 'admin:accounts_waitlistentry_run_action' original.pk name %}">
+    {% csrf_token %}
+    <button type="submit" class="button">{{ label }}</button>
+  </form>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}
