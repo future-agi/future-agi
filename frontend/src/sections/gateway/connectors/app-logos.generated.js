@@ -43,6 +43,7 @@ export const APP_LOGOS = Object.freeze({
     dark: "/assets/icons/apps/airtable-dark.svg",
   },
   "akaunting-mcp": { light: "/assets/icons/apps/akaunting-mcp.svg" },
+  akeneo: { light: "/assets/icons/apps/akeneo.svg" },
   "aleph-finance": {
     light: "/assets/icons/apps/aleph-finance.svg",
     dark: "/assets/icons/apps/aleph-finance-dark.svg",
