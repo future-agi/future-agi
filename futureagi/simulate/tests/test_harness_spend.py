@@ -522,7 +522,9 @@ def test_record_harness_spend_archives_equal_total_resets(organization):
     spend_unpriced = _spend(job_unpriced)
     assert spend_unpriced["total_usd"] == 0.0
     assert spend_unpriced["unpriced_turns"] == 2
-    assert spend_unpriced["attempts"]["1"]["completed_sources"]["cli"] == [first_unpriced]
+    assert spend_unpriced["attempts"]["1"]["completed_sources"]["cli"] == [
+        first_unpriced
+    ]
 
     # (b) Equal $0.50 total with tokens_in drop archives prior snapshot and sums totals.
     job_tokens, _ = create_hosted_job(
