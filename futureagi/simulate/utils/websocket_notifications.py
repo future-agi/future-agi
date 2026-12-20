@@ -11,13 +11,15 @@ from channels.layers import get_channel_layer
 from django.conf import settings
 from django.db import transaction
 
-from sockets.org_scope import epoch_updates_group
+from sockets.org_scope import epoch_updates_environment_group, epoch_updates_group
 
 logger = structlog.get_logger(__name__)
 
 _redis_client = None
 _redis_lock = threading.Lock()
 _EPOCH_QUEUE_DEBOUNCE_SECONDS = 3
+_REDIS_CONNECT_TIMEOUT_SECONDS = 1.0
+_REDIS_SOCKET_TIMEOUT_SECONDS = 1.0
 
 
 def _get_redis():
@@ -27,9 +29,9 @@ def _get_redis():
             if _redis_client is None:
                 _redis_client = redis.from_url(
                     settings.REDIS_URL,
-                    socket_connect_timeout=5,
-                    socket_timeout=5,
-                    retry_on_timeout=True,
+                    socket_connect_timeout=_REDIS_CONNECT_TIMEOUT_SECONDS,
+                    socket_timeout=_REDIS_SOCKET_TIMEOUT_SECONDS,
+                    retry_on_timeout=False,
                 )
     return _redis_client
 
@@ -72,17 +74,32 @@ def _send_epoch_group_event(
     *,
     event_type: str,
     payload: dict[str, Any],
+    environment_id: Any = None,
+    environment_ids: Sequence[Any] = (),
     **log_context: str,
 ) -> None:
-    """Publish an Epoch notification to the org Channels group; fail open on error."""
+    """Publish an Epoch notification to environment-scoped and org Channels groups; fail open."""
     try:
         layer = get_channel_layer()
         if layer is None:
             return
-        async_to_sync(layer.group_send)(
-            epoch_updates_group(organization_id),
-            {"type": event_type, "payload": payload},
-        )
+        target_groups: list[str] = []
+        if environment_id is not None and str(environment_id):
+            target_groups.append(
+                epoch_updates_environment_group(organization_id, environment_id)
+            )
+        for env_id in environment_ids:
+            if env_id is not None and str(env_id):
+                group = epoch_updates_environment_group(organization_id, env_id)
+                if group not in target_groups:
+                    target_groups.append(group)
+        org_group = epoch_updates_group(organization_id)
+        if org_group not in target_groups:
+            target_groups.append(org_group)
+        send = async_to_sync(layer.group_send)
+        message = {"type": event_type, "payload": payload}
+        for group in target_groups:
+            send(group, message)
     except Exception:
         logger.exception(
             "epoch_ws_notify_failed",
@@ -124,6 +141,7 @@ def notify_epoch_update(
         organization_id,
         event_type="epoch_update",
         payload=payload,
+        environment_id=environment_id,
         fix_run_id=str(fix_run_id),
         fix_event=event,
     )
@@ -155,6 +173,7 @@ def notify_epoch_queue_changed(
     organization_id: Any,
     workspace_id: Any = None,
     affected_fix_run_ids: Sequence[Any] = (),
+    environment_ids: Sequence[Any] = (),
     debounce: bool = True,
 ) -> None:
     """Push a debounced (<=1 per 3s per org) queue-rank shift notice to org tabs."""
@@ -176,6 +195,7 @@ def notify_epoch_queue_changed(
         organization_id,
         event_type="epoch_queue_changed",
         payload=payload,
+        environment_ids=environment_ids,
     )
 
 
@@ -201,6 +221,7 @@ def notify_issue_epoch_update(
         organization_id,
         event_type="issue_epoch_update",
         payload=payload,
+        environment_id=environment_id,
         job_id=str(job_id),
     )
 
@@ -234,16 +255,21 @@ def schedule_epoch_queue_changed(
     organization_id: Any,
     workspace_id: Any = None,
     affected_fix_run_ids: Sequence[Any] = (),
+    environment_ids: Sequence[Any] = (),
 ) -> None:
     """Publish a debounced ``epoch_queue_changed`` notification after commit."""
     ids = tuple(str(one) for one in affected_fix_run_ids if one is not None)
     if not ids:
         return
+    env_ids = tuple(
+        dict.fromkeys(str(one) for one in environment_ids if one is not None)
+    )
     callback = partial(
         notify_epoch_queue_changed,
         organization_id=str(organization_id),
         workspace_id=str(workspace_id) if workspace_id else None,
         affected_fix_run_ids=ids,
+        environment_ids=env_ids,
     )
     transaction.on_commit(callback, robust=True)
 

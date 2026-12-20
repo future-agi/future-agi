@@ -1311,6 +1311,46 @@ class TestWhatAFixLeavesBehind:
         stop.assert_called_once_with(str(command.conversation_id), lease.provider_ref)
         assert _command(fix_run).state == HostedHarnessConversationMessage.State.FAILED
 
+    def test_a_failed_sandbox_stop_retains_marker_and_still_restarts_waiting_messages(
+        self, environment, fix_run
+    ):
+        from simulate.services.hosted_harness_conversation import enqueue_message
+
+        command = _command(fix_run)
+        HostedHarnessConversationMessage.no_workspace_objects.filter(
+            id=command.id
+        ).update(state=HostedHarnessConversationMessage.State.DELIVERED)
+        lease = _lease(command.conversation)
+        enqueue_message(
+            environment,
+            content="follow up after fix",
+            client_request_id="after-fix-waiting",
+        )
+
+        with (
+            patch(
+                "simulate.tasks.harness_nudges.schedule_sandbox_stop",
+                side_effect=TimeoutError("temporal frontend unreachable"),
+            ),
+            patch(
+                "simulate.services.chat_sandbox_cleanup.retain_pending_sandbox_stop",
+                return_value=True,
+            ) as retained,
+            patch(
+                "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime"
+            ) as restart,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            close_fix_run(fix_run.id, AgentFixRun.State.STOPPED)
+
+        lease.refresh_from_db()
+        assert lease.state == HostedHarnessConversationLease.State.EXPIRED
+        retained.assert_called_once_with(
+            str(command.conversation_id), lease.provider_ref
+        )
+        restart.assert_called_once()
+        assert restart.call_args.args[0] == str(command.conversation_id)
+
     def test_a_failed_builder_turn_outdates_the_chat_s_workspace(
         self, environment, fix_run
     ):

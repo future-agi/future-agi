@@ -1147,7 +1147,8 @@ class TestBootLimits:
         assert response.status_code == 200, response.content
         assert order == ["lock", "count"]
         assert any(
-            "FOR UPDATE" in query["sql"] and "accounts_organization" in query["sql"]
+            "FOR NO KEY UPDATE" in query["sql"]
+            and "accounts_organization" in query["sql"]
             for query in queries.captured_queries
         )
 

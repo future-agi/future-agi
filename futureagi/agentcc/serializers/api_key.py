@@ -64,6 +64,36 @@ class AgentccAPIKeySerializer(serializers.ModelSerializer):
         ]
 
 
+class AgentccAPIKeyListItemSerializer(serializers.Serializer):
+    """List response fields are always present, including nullable values."""
+
+    id = serializers.UUIDField()
+    project = serializers.UUIDField(allow_null=True)
+    user = serializers.UUIDField(allow_null=True)
+    gateway_key_id = serializers.CharField(max_length=255)
+    key_prefix = serializers.CharField(max_length=20, allow_blank=True)
+    name = serializers.CharField(max_length=255)
+    owner = serializers.CharField(max_length=255, allow_blank=True)
+    status = serializers.ChoiceField(choices=AgentccAPIKey.STATUS_CHOICES)
+    allowed_models = serializers.ListField(child=serializers.CharField())
+    allowed_providers = serializers.ListField(child=serializers.CharField())
+    metadata = serializers.JSONField()
+    metadata_enforcement = serializers.ChoiceField(
+        choices=AgentccAPIKey.METADATA_ENFORCEMENT_CHOICES
+    )
+    last_used_at = serializers.DateTimeField(allow_null=True)
+    expires_at = serializers.DateTimeField(allow_null=True)
+    organization = serializers.UUIDField()
+    workspace = serializers.UUIDField(allow_null=True)
+    created_at = serializers.DateTimeField()
+    updated_at = serializers.DateTimeField()
+
+
+class AgentccAPIKeyListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccAPIKeyListItemSerializer(many=True)
+
+
 class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
     name = serializers.CharField(max_length=255, required=False)
     owner = serializers.CharField(max_length=255, required=False, allow_blank=True)

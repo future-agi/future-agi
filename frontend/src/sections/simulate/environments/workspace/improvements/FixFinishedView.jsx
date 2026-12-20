@@ -161,10 +161,10 @@ function WhatToTryNext({ fix, onTab, onLaunch }) {
             <Typography sx={line}>
               Read why each candidate was rejected.
             </Typography>
-            <Button size="small" onClick={() => onTab?.("trials")}>
+            <Button variant="outlined" size="small" onClick={() => onTab?.("trials")}>
               See the candidates
             </Button>
-            <Button size="small" onClick={() => setDeciding(true)}>
+            <Button variant="outlined" size="small" onClick={() => setDeciding(true)}>
               How it was decided
             </Button>
           </Stack>
@@ -176,7 +176,7 @@ function WhatToTryNext({ fix, onTab, onLaunch }) {
               the agent.
             </Typography>
             <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
-              <Button size="small" disabled={!canRun} onClick={onLaunch}>
+              <Button variant="outlined" size="small" disabled={!canRun} onClick={onLaunch}>
                 Run a new epoch
               </Button>
             </ViewerLock>
@@ -261,7 +261,7 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
   let button = null;
   if (fix.issue) {
     button = (
-      <Button
+      <Button variant="outlined"
         {...again}
         component={RouterLink}
         href={paths.dashboard.errorFeed.detail(fix.issue.cluster_id)}
@@ -271,7 +271,7 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
     );
   } else if (fix.source_run_id && fix.state !== "no_improvement") {
     button = (
-      <Button {...again} onClick={onLaunch}>
+      <Button variant="outlined" {...again} onClick={onLaunch}>
         Run Epoch again
       </Button>
     );

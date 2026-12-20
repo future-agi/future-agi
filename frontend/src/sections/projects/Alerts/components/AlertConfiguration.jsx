@@ -88,6 +88,9 @@ export default function AlertConfiguration({
     setPreviewAwaitingLabel(Boolean(awaitingLabel));
   }, []);
 
+  const isAnomalyPreviewUnsupported =
+    selectedThresHoldType === "anomaly_detection";
+
   const savedGraphQuery = useQuery({
     queryKey: ["alert-graph", openSheetView, dateFilter],
     queryFn: ({ signal }) =>
@@ -95,7 +98,9 @@ export default function AlertConfiguration({
         endpoints.project.getAlertGraph(openSheetView),
         monitorGraphRequestConfig({ signal, dateFilter }),
       ),
-    enabled: Boolean(openSheetView && !isFormDirty),
+    enabled: Boolean(
+      openSheetView && !isFormDirty && !isAnomalyPreviewUnsupported,
+    ),
     placeholderData: keepPreviousMonitorGraphData,
     retry: false,
   });
@@ -108,16 +113,25 @@ export default function AlertConfiguration({
         queryPayload,
         monitorGraphRequestConfig({ signal, dateFilter }),
       ),
-    enabled: Boolean(isQueryEnabled && Boolean(queryPayload)),
+    enabled: Boolean(
+      isQueryEnabled &&
+        Boolean(queryPayload) &&
+        !isAnomalyPreviewUnsupported &&
+        queryPayload?.threshold_type !== "anomaly_detection",
+    ),
     placeholderData: keepPreviousMonitorGraphData,
     retry: false,
   });
 
   const useSavedGraph = Boolean(openSheetView && !isFormDirty);
   // The saved graph already has its label; only a preview can be waiting.
-  const showAwaitingLabel = !useSavedGraph && previewAwaitingLabel;
+  const showAwaitingLabel =
+    !isAnomalyPreviewUnsupported && !useSavedGraph && previewAwaitingLabel;
   const activeGraphQuery = useSavedGraph ? savedGraphQuery : previewGraphQuery;
   const latestFetchedData = activeGraphQuery.data;
+  const showAnomalyUnsupported =
+    isAnomalyPreviewUnsupported ||
+    latestFetchedData?.data?.result?.reason === "anomaly_not_supported";
 
   useEffect(() => {
     if (latestFetchedData !== undefined) {
@@ -365,8 +379,10 @@ export default function AlertConfiguration({
             // A whole 44px touch target on a phone, like the date ranges.
             [theme.breakpoints.down("sm")]: { minHeight: 44 },
           }}
+          disabled={showAnomalyUnsupported}
           startIcon={<SvgColor src={"/assets/icons/ic_reload.svg"} />}
           onClick={() => {
+            if (showAnomalyUnsupported) return;
             if (openSheetView && !isFormDirty) {
               savedGraphQuery.refetch();
             } else if (isQueryEnabled && Boolean(queryPayload)) {
@@ -383,7 +399,18 @@ export default function AlertConfiguration({
           </Typography>
         </Button>
       </Stack>
-      {showAwaitingLabel && (
+      {showAnomalyUnsupported && (
+        <Alert
+          severity="info"
+          sx={{ mb: 2 }}
+          data-testid="anomaly-preview-unsupported"
+        >
+          Historical threshold replay preview is not available for anomaly
+          detection alerts. Anomaly bands are learned from metric history after
+          the alert is saved.
+        </Alert>
+      )}
+      {!showAnomalyUnsupported && showAwaitingLabel && (
         <Alert
           severity="info"
           sx={{ mb: 2 }}
@@ -392,7 +419,7 @@ export default function AlertConfiguration({
           Pick a label to preview this alert.
         </Alert>
       )}
-      {!showAwaitingLabel && graphState.showError && (
+      {!showAnomalyUnsupported && !showAwaitingLabel && graphState.showError && (
         <Alert
           severity="error"
           sx={{ mb: 2 }}
@@ -410,7 +437,10 @@ export default function AlertConfiguration({
           {graphErrorMessage}
         </Alert>
       )}
-      {!showAwaitingLabel && graphState.showGraph && renderChart()}
+      {!showAnomalyUnsupported &&
+        !showAwaitingLabel &&
+        graphState.showGraph &&
+        renderChart()}
       <Divider />
       <Box
         sx={{

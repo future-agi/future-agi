@@ -25,6 +25,15 @@ def maybe_pin_new_version(eval_metric, request_data, user, organization, workspa
     """
     from model_hub.models.choices import OwnerChoices
 
+    # Jury definitions are versioned in the composite editor, not on mapping edits.
+    if eval_metric.template.template_type == "composite" and (
+        (eval_metric.template.config or {}).get("jury")
+        or (getattr(eval_metric.pinned_version, "config_snapshot", None) or {}).get(
+            "jury"
+        )
+    ):
+        return None
+
     has_config_changes = bool(
         request_data.get("config")
         or request_data.get("composite_weight_overrides") is not None

@@ -22,7 +22,7 @@ from ee.usage.deployment import DeploymentMode
 from ee.usage.schemas.events import CheckResult, UpgradeCTA
 from ee.usage.services.config import BillingConfig
 from ee.usage.services.emitter import get_redis
-from ee.usage.services.metering import _get_cached_plan
+from ee.usage.services.metering import get_cached_plan
 
 logger = structlog.get_logger(__name__)
 
@@ -145,9 +145,9 @@ class Entitlements:
 
         # 3. DB plan default
         plan = (
-            _get_cached_plan(org_id)
+            get_cached_plan(org_id)
             if use_cache
-            else _get_cached_plan(org_id, use_cache=False)
+            else get_cached_plan(org_id, use_cache=False)
         )
         default = (
             rows.filter(
@@ -417,7 +417,7 @@ def _find_upgrade_cta(org_id: str, feature: str) -> UpgradeCTA | None:
             text="Add Security Pack",
             plan="business",
         )
-    plan = _get_cached_plan(org_id)
+    plan = get_cached_plan(org_id)
     config = BillingConfig.get()
 
     # Plan upgrade order

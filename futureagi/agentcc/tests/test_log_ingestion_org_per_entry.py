@@ -258,7 +258,7 @@ class TestKeyUseStaysWithItsOrg:
         assert _last_used("key-owner") is not None
 
     def test_a_key_now_in_another_org_is_not_marked_used(self, organization, other_org):
-        def move_key(org, logs):
+        def move_key(org, logs, keys=None):
             # The key changes organization after its entry was placed.
             key = AgentccAPIKey.no_workspace_objects.filter(gateway_key_id="key-owner")
             key.update(organization=other_org)

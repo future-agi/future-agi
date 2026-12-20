@@ -54,6 +54,9 @@ class FoundAgentSerializer(serializers.Serializer):
         read_only=True,
         default="none",
     )
+    code_project = serializers.CharField(
+        read_only=True, required=False, allow_null=True
+    )
     connected_agent_id = serializers.UUIDField(read_only=True, allow_null=True)
 
 

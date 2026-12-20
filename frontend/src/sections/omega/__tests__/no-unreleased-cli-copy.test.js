@@ -29,6 +29,7 @@ const CLI_WORDS = [
 
 const HUB_CLI = "OMEGA_PART.HUB_CLI";
 const DEPLOY_CLI = "OMEGA_PART.DEPLOY_CLI";
+const SDK_PYTHON = "OMEGA_PART.SDK_PYTHON";
 
 // File -> how it is gated. `self`: text its own code must contain.
 // `importers`: text every file that imports it must contain. `lines`: how
@@ -60,7 +61,7 @@ const GATED = {
     lines: 1,
   },
   "sandboxes/components/SandboxSdkModal.jsx": {
-    importers: DEPLOY_CLI,
+    importers: SDK_PYTHON,
     lines: 2,
   },
 };
@@ -97,9 +98,9 @@ const DATA_LABELS = {
 // name the Docker CLI it ships. Exact lines only, so any other "CLI" in the
 // same file is still checked.
 const OTHER_CLI = {
-  "sandboxes/api/sandboxesApi.js": [
+  "sandboxes/api/templateCatalog.js": [
     'summary: "Ubuntu 24.04 LTS with bash, curl, build-essential & Docker CLI",',
-    'contents: ["Ubuntu 24.04 LTS base", "Docker CLI & build-essential", "bash, curl, jq & git"],',
+    '"Docker CLI & build-essential",',
   ],
 };
 const isOtherCli = (hit) =>
@@ -217,7 +218,7 @@ describe("No copy names an unreleased Omega CLI", () => {
         expect(mine, `${file}: ${line}`).toContain(line);
       }
     }
-    const target = "sandboxes/api/sandboxesApi.js";
+    const target = "sandboxes/api/templateCatalog.js";
     const planted = 'const copy = "Run it from the CLI";';
     const stray = sweep(files, CLI_WORDS, (source, file) =>
       relative(file) === target ? `${source}\n${planted}\n` : source,

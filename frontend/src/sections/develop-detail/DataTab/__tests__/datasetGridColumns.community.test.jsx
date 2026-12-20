@@ -1,5 +1,5 @@
 import React from "react";
-import { render, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A keyless install: AG Grid Community only, like a default self-hosted UI.
@@ -27,10 +27,11 @@ const column = (id, dataType, originType = "dataset") => ({
   source_id: originType.startsWith("evaluation") ? "eval-1" : undefined,
 });
 
-const config = (eachCol, children) =>
+const config = (eachCol, children, versioned = false) =>
   getColumnConfig({
     eachCol,
     children,
+    versioned,
     dataset: "dataset-1",
     queryClient: {},
     getWaveSurferInstance: vi.fn(),
@@ -137,5 +138,93 @@ describe("dataset grid column definitions on AG Grid Community", () => {
     expect(config(column("b", "float")).cellDataType).toBe(false);
     expect(config(column("c", "text")).cellDataType).toBe("text");
     expect(getTypeDefinitions().json.extendsDataType).toBe("object");
+  });
+});
+
+const promptHeader = (status, versioned = true, stats) => {
+  const prompt = { ...column("Reply", "text", "run_prompt"), status, stats };
+  const [def] = toGridColumnDefs([config(prompt, undefined, versioned)]);
+  const Header = def.headerComponent;
+  return (
+    <Header
+      {...def.headerComponentParams}
+      displayName={def.headerName}
+      eGridHeader={{ style: {} }}
+    />
+  );
+};
+
+describe("Run Prompt dataset header", () => {
+  it.each([true, false])(
+    "replaces the previous result on rerun (versioned %s)",
+    (versioned) => {
+      const { rerender } = render(promptHeader("Completed", versioned));
+      for (const status of [
+        "Completed",
+        "Running",
+        "Failed",
+        "Running",
+        "Completed",
+      ]) {
+        rerender(promptHeader(status, versioned));
+        expect(screen.getByRole("status")).toHaveAccessibleName(
+          "Run Prompt: " + status,
+        );
+        expect(screen.queryAllByRole("progressbar")).toHaveLength(
+          status === "Running" ? 1 : 0,
+        );
+        expect(screen.getByText("Reply")).toBeInTheDocument();
+      }
+    },
+  );
+  it.each([
+    ["NotStarted", "Not started"],
+    ["Queued", "Queued"],
+    ["PartialCompleted", "Partially completed"],
+    ["Cancelled", "Cancelled"],
+    ["Error", "Failed"],
+  ])("describes %s", (status, label) => {
+    render(promptHeader(status));
+    expect(screen.getByRole("status")).toHaveAccessibleName(
+      "Run Prompt: " + label,
+    );
+  });
+  it.each(["NotStarted", "Queued"])(
+    "does not report %s as running in the statistics line",
+    (status) => {
+      render(promptHeader(status, true, { total: 10, completed: 0 }));
+      expect(screen.queryByText(/Running/)).toBeNull();
+    },
+  );
+  it("keeps evaluation error counts on the group header", () => {
+    const evaluation = {
+      ...column("Quality", "text", "evaluation"),
+      originType: "evaluation",
+      status: "Failed",
+      metadata: { error_count: 1, cell_count: 2 },
+    };
+    const reason = column("Reason", "text", "evaluation_reason");
+    const [group] = toGridColumnDefs([
+      config(evaluation, [config(evaluation), config(reason)], true),
+    ]);
+    const Group = group.headerGroupComponent;
+    render(
+      <Group
+        {...group.headerGroupComponentParams}
+        displayName={group.headerName}
+      />,
+    );
+    expect(
+      screen.getByLabelText("Failed: 1 of 2 cells errored", {
+        selector: "svg",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it.each([null, "", "Unexpected"])("keeps %s neutral", (status) => {
+    render(promptHeader(status));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByText("Reply")).toBeInTheDocument();
   });
 });

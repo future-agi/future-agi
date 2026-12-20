@@ -26,11 +26,16 @@ import importlib
 import json
 import os
 import uuid
+from io import StringIO
 from typing import Any
 
+import structlog
 from django.conf import settings
-from django.core.management.base import BaseCommand
+from django.core.management import call_command
+from django.core.management.base import BaseCommand, CommandError
 from django.db import DEFAULT_DB_ALIAS, transaction
+
+logger = structlog.get_logger(__name__)
 
 HOSTED_ENV_TYPES = frozenset({"prod", "production", "staging"})
 BATCH_SIZE = 500
@@ -306,6 +311,7 @@ def reconcile_monitor_delivery_credentials(
     atomic batches with ``FOR UPDATE``, leaving NULL, empty, and already-encrypted
     rows untouched and never encrypting under ephemeral local keys.
     """
+    from integrations.services.credentials import EncryptionKeyNotConfigured
     from tracer.models import monitor as monitor_mod
     from tracer.models.monitor import UserAlertMonitor
 
@@ -369,12 +375,26 @@ def reconcile_monitor_delivery_credentials(
     skip_status: str | None = None
     if encrypt_fn is None and _is_ephemeral_integration_key():
         skip_status = "skipped_ephemeral_key"
-    elif encrypt_fn is None and monitor_mod._delivery_fernet() is None:
-        skip_status = "skipped_no_key"
+    elif encrypt_fn is None:
+        # A malformed key (or an ephemeral one outside local/test) raises here.
+        # Report and skip this step so the rest of the reconcile pass still runs.
+        try:
+            if monitor_mod._delivery_fernet() is None:
+                skip_status = "skipped_no_key"
+        except EncryptionKeyNotConfigured:
+            skip_status = "skipped_invalid_key"
     if skip_status is not None:
         pending_count = _pending_plaintext_count()
-        if not pending_count:
+        # An invalid key is a configuration error even with nothing pending:
+        # keep reporting it so the command exits non-zero (see handle()).
+        if not pending_count and skip_status != "skipped_invalid_key":
             return {"monitor_rows_encrypted": 0, "status": "clean"}
+        if skip_status == "skipped_invalid_key":
+            logger.warning(
+                "monitor_delivery_credentials_encrypt_skipped",
+                reason="invalid_encryption_key",
+                pending_rows=pending_count,
+            )
         return {
             "monitor_rows_encrypted": 0,
             "pending_plaintext_rows": pending_count,
@@ -455,14 +475,18 @@ def reconcile_model_hub_credentials(
 ) -> dict[str, Any]:
     """Idempotently encrypt any legacy Model Hub provider, secret, and custom model credentials.
 
-    Runs only after rolling deploy completes (or in standalone upgrades) and
-    skips when an ephemeral per-process local key is active.
+    Runs in the post-rollout (or standalone ``all``) phase, after every pod can
+    read ``enc::``. Fernet is the default; it is skipped only when the operator
+    set ``FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false``, when the integration key
+    is ephemeral, or when no persistent, valid key is configured. A row that
+    cannot be converted keeps its readable stored value and is reported in
+    ``failed_rows``; the step never logs or returns credential values.
     """
     from model_hub.utils.credential_encryption import (
         backfill_provider_credentials,
         count_pending_provider_credentials,
+        fernet_writes_opted_out,
         has_persistent_encryption_key,
-        should_write_fernet_credentials,
     )
 
     pending = count_pending_provider_credentials(using=using)
@@ -474,39 +498,44 @@ def reconcile_model_hub_credentials(
             "custom_models_encrypted": 0,
         }
 
-    if not should_write_fernet_credentials():
-        return {
-            "status": "skipped_write_fernet_disabled",
-            "pending_rows": pending["total"],
-            "api_keys_encrypted": 0,
-            "secrets_encrypted": 0,
-            "custom_models_encrypted": 0,
-        }
+    skipped = {
+        "pending_rows": pending["total"],
+        "api_keys_encrypted": 0,
+        "secrets_encrypted": 0,
+        "custom_models_encrypted": 0,
+    }
+    if fernet_writes_opted_out():
+        return {"status": "skipped_write_fernet_disabled", **skipped}
 
     if _is_ephemeral_integration_key():
-        return {
-            "status": "skipped_ephemeral_key",
-            "pending_rows": pending["total"],
-            "api_keys_encrypted": 0,
-            "secrets_encrypted": 0,
-            "custom_models_encrypted": 0,
-        }
+        return {"status": "skipped_ephemeral_key", **skipped}
 
-    if not has_persistent_encryption_key():
-        return {
-            "status": "skipped_no_encryption_key",
-            "pending_rows": pending["total"],
-            "api_keys_encrypted": 0,
-            "secrets_encrypted": 0,
-            "custom_models_encrypted": 0,
-        }
+    try:
+        key_ok = has_persistent_encryption_key()
+    except ValueError:
+        key_ok = False
+    if not key_ok:
+        logger.warning(
+            "model_hub_credentials_reencrypt_skipped",
+            reason="no_persistent_valid_encryption_key",
+            pending_rows=pending["total"],
+        )
+        return {"status": "skipped_no_encryption_key", **skipped}
 
-    counts = backfill_provider_credentials(using=using)
+    counts = backfill_provider_credentials(using=using, continue_on_error=True)
+    failed = counts.get("failed", 0)
+    if failed:
+        logger.warning(
+            "model_hub_credentials_reencrypt_partial",
+            failed_rows=failed,
+            encrypted_rows=counts["encrypted"],
+        )
     return {
-        "status": "encrypted",
+        "status": "partial" if failed else "encrypted",
         "api_keys_encrypted": counts["api_keys_encrypted"],
         "secrets_encrypted": counts["secrets_encrypted"],
         "custom_models_encrypted": counts["custom_models_encrypted"],
+        "failed_rows": failed,
     }
 
 
@@ -573,6 +602,63 @@ def reconcile_org_api_keys(*, using: str = DEFAULT_DB_ALIAS) -> dict[str, Any]:
         }
 
     return run_backfill(batch_size=BATCH_SIZE, using=using)
+
+
+def _seal_command_supports_check(seal_mod: Any) -> bool:
+    """Return True when seal_org_api_keys exposes the --check status gate."""
+    if hasattr(seal_mod, "check_status"):
+        return True
+    cmd_cls = getattr(seal_mod, "Command", None)
+    if cmd_cls is None:
+        return False
+    parser = cmd_cls().create_parser("manage.py", "seal_org_api_keys")
+    return "--check" in parser._option_string_actions
+
+
+def verify_org_api_keys_sealed(*, using: str = DEFAULT_DB_ALIAS) -> dict[str, Any]:
+    """Run the read-only OrgApiKey seal/hash status check and fail closed on pending rows."""
+    from accounts import api_secrets
+    from accounts.management.commands import seal_org_api_keys as seal_mod
+    from accounts.services.org_api_key_secret import has_api_secret_pepper
+
+    if not seal_mod.seal_columns_present(using=using):
+        return {"status": "skipped_schema_not_migrated"}
+
+    if _seal_command_supports_check(seal_mod):
+        out = StringIO()
+        call_command(
+            "seal_org_api_keys",
+            "--status",
+            "--check",
+            "--database",
+            using,
+            stdout=out,
+        )
+        raw = out.getvalue().strip()
+        return json.loads(raw) if raw else {"status": "clean"}
+
+    try:
+        pepper_configured = has_api_secret_pepper()
+    except api_secrets.ApiSecretConfigError as exc:
+        raise CommandError(str(exc)) from exc
+    counts = seal_mod.inspect_status(using=using)
+    if not pepper_configured:
+        return counts
+    pending_keys = (
+        "legacy_plaintext",
+        "missing_hash",
+        "rehash_needed",
+        "missing_hint",
+        "undecryptable",
+    )
+    failing = [f"{key}={counts[key]}" for key in pending_keys if counts[key] > 0]
+    if failing:
+        raise CommandError(
+            "OrgApiKey seal/hash check failed ("
+            + ", ".join(failing)
+            + "). Run `python manage.py seal_org_api_keys` to seal and hash remaining keys."
+        )
+    return counts
 
 
 def reconcile_mcp_usage(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
@@ -651,14 +737,44 @@ def reconcile_v2_dataset_experiment_state(
     return normalized
 
 
+def _guardrail_secret_blob_count(using: str) -> int | None:
+    """Count guardrail policies that hold an encrypted credential blob.
+
+    Read only. Returns None when the table cannot be read (for example on a
+    partial migrate), so the caller never fails because of this check.
+    """
+    try:
+        gp_mod = importlib.import_module("agentcc.models.guardrail_policy")
+        Policy = getattr(gp_mod, "AgentccGuardrailPolicy", None)
+        if Policy is None:
+            return None
+        with transaction.atomic(using=using):
+            return int(
+                Policy._base_manager.using(using)
+                .filter(encrypted_check_configs__isnull=False)
+                .exclude(encrypted_check_configs=b"")
+                .count()
+            )
+    except Exception:
+        logger.warning("guardrail_secret_blob_count_unavailable", exc_info=True)
+        return None
+
+
 def reconcile_all(
     *,
     phase: str | None = None,
     using: str = DEFAULT_DB_ALIAS,
 ) -> dict[str, Any]:
-    """Run all requested reconciliation steps idempotently and return a structured summary."""
+    """Run all requested reconciliation steps idempotently and return a structured summary.
+
+    No step may change guardrail credential blobs. Their count is read before
+    and after the steps and reported in the summary; a drop is logged as a
+    warning. It is not raised: during a rolling deploy, live traffic can
+    legitimately change the count, and the post_migrate hook re-raises.
+    """
     effective_phase = phase or default_reconcile_phase()
     summary: dict[str, Any] = {"phase": effective_phase}
+    blobs_before = _guardrail_secret_blob_count(using)
 
     if effective_phase in ("all", "expand"):
         summary["datasets"] = reconcile_datasets(using=using)
@@ -674,6 +790,41 @@ def reconcile_all(
         summary["model_hub_credentials"] = reconcile_model_hub_credentials(using=using)
         summary["org_api_keys"] = reconcile_org_api_keys(using=using)
         summary["mcp_usage"] = reconcile_mcp_usage(using=using)
+
+    # A step that skips (for example because the encryption key is missing or
+    # invalid) leaves its rows for a later run; the other steps still run.
+    # Name those steps so the pass reports a clear partial result.
+    skipped_steps = [
+        name
+        for name, result in summary.items()
+        if isinstance(result, dict)
+        and str(result.get("status", "")).startswith("skipped_")
+    ]
+    summary["skipped_steps"] = skipped_steps
+    summary["status"] = "partial" if skipped_steps else "complete"
+    if skipped_steps:
+        logger.warning(
+            "oss_upgrade_reconcile_partial",
+            phase=effective_phase,
+            skipped_steps=skipped_steps,
+        )
+
+    blobs_after = _guardrail_secret_blob_count(using)
+    summary["guardrail_secret_blobs"] = {
+        "before": blobs_before,
+        "after": blobs_after,
+    }
+    if (
+        blobs_before is not None
+        and blobs_after is not None
+        and blobs_after < blobs_before
+    ):
+        logger.warning(
+            "guardrail_secret_blobs_dropped_during_reconcile",
+            phase=effective_phase,
+            before=blobs_before,
+            after=blobs_after,
+        )
 
     return summary
 
@@ -701,8 +852,29 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        using = options.get("database") or DEFAULT_DB_ALIAS
         summary = reconcile_all(
             phase=options.get("phase"),
-            using=options.get("database") or DEFAULT_DB_ALIAS,
+            using=using,
         )
+        if summary.get("phase") in ("all", "post-rollout"):
+            summary["org_api_keys_check"] = verify_org_api_keys_sealed(using=using)
         self.stdout.write(json.dumps(summary, sort_keys=True))
+        # Every step has run and the summary is written. An invalid
+        # INTEGRATION_ENCRYPTION_KEY still fails the command, so the
+        # post-upgrade Job fails and the operator fixes the key and re-runs.
+        # Name the steps only; never the key or any stored value.
+        invalid_key_steps = [
+            name
+            for name, result in summary.items()
+            if isinstance(result, dict)
+            and result.get("status") == "skipped_invalid_key"
+        ]
+        if invalid_key_steps:
+            raise CommandError(
+                "INTEGRATION_ENCRYPTION_KEY is not a valid Fernet key (or is "
+                "ephemeral outside local/test mode); skipped steps: "
+                + ", ".join(invalid_key_steps)
+                + ". The other steps ran. Fix the key and re-run "
+                "`python manage.py reconcile_oss_upgrade_data --phase post-rollout`."
+            )

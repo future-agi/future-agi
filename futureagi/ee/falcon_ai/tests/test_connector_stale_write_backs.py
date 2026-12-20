@@ -559,7 +559,11 @@ class TestStartingSignIn:
             "https://auth.example.com/authorize?"
         )
         row = _row(connector)
-        assert row.oauth_server_metadata == METADATA
+        assert {
+            k: v
+            for k, v in row.oauth_server_metadata.items()
+            if k != "_registered_redirect_uri"
+        } == METADATA
         assert row.oauth_client_id == OLD_CLIENT_ID
         assert _decoded(row.oauth_client_secret) == OLD_CLIENT_SECRET
         assert row.oauth_state != ""
@@ -1204,7 +1208,11 @@ class TestRediscoveredMetadata:
 
         assert resp.status_code == 200, resp.content
         row = _row(connector)
-        assert row.oauth_server_metadata == METADATA
+        assert {
+            k: v
+            for k, v in row.oauth_server_metadata.items()
+            if k != "_registered_redirect_uri"
+        } == METADATA
         assert row.oauth_client_id == OLD_CLIENT_ID
         assert _decoded(row.oauth_client_secret) == OLD_CLIENT_SECRET
         assert row.oauth_access_token == ""

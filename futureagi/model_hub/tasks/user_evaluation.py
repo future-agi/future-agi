@@ -344,6 +344,7 @@ def process_single_evaluation(user_eval_metric):
         source="dataset_evaluation",
         source_id=user_eval_metric.template.id,
         source_configs=source_configs,
+        actor_user_id=getattr(user_eval_metric, "user_id", None),
     )
     cols_used = runner._get_all_column_ids_being_used()
 
@@ -788,6 +789,8 @@ def process_eval_batch_async_task(column_id, row_ids, runner_params):
         # Pass column parameter only for experiments (matching experiment_runner.py pattern)
         if experiment_dataset:
             runner_kwargs["column"] = column
+        if runner_params.get("actor_user_id") is not None:
+            runner_kwargs["actor_user_id"] = runner_params["actor_user_id"]
 
         runner = EvaluationRunner(**runner_kwargs)
 

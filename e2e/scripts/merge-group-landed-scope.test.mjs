@@ -170,6 +170,17 @@ test("a merge group runs the collector jobs for what it lands, and all of them w
   );
   assert.deepEqual(collector.on.pull_request.paths, collector.on.push.paths);
   assert.deepEqual(listed, [...collector.on.push.paths, ".github/**"]);
+  // The collector bills from a byte copy of the gateway's price schedule and
+  // tests that it still matches, so a change to the gateway's file must start
+  // the collector's CI in all three places.
+  const schedule = "agentcc-gateway/internal/modeldb/price_schedule.json";
+  for (const [where, paths] of [
+    ["pull_request.paths", collector.on.pull_request.paths],
+    ["push.paths", collector.on.push.paths],
+    ["the merge-group path list", listed],
+  ]) {
+    assert.ok(paths.includes(schedule), `${where} lacks ${schedule}`);
+  }
 
   const dir = mkdtempSync(path.join(tmpdir(), "collector-queue-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

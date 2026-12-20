@@ -67,8 +67,11 @@ spec:
         - name: post-upgrade
           image: {{ include "futureagi.image" (dict "root" . "image" $b.image "digestKey" "backend") }}
           imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" . "image" $b.image) }}
-          command: ["python", "manage.py", "reconcile_oss_upgrade_data"]
-          args: ["--phase", "post-rollout"]
+          command: ["sh", "-eu", "-c"]
+          args:
+            - |
+              python manage.py reconcile_oss_upgrade_data --phase post-rollout
+              python manage.py seal_org_api_keys --status --check
           env:
             {{- include "futureagi.env.python" (dict "root" . "component" $component "direct" true) | trim | nindent 12 }}
           {{- with .Values.config.extraEnvFrom }}

@@ -310,7 +310,11 @@ class RunTestChatExecutionView(APIView):
 
             # Get the run test
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
             # Each chat here is metered as text, whatever the agent.
             refusal = call_usage_response(run_test, action="text_call")

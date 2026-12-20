@@ -406,7 +406,11 @@ def test_authenticate_reads_oauth_replies_but_no_redirect_body(
     assert oauth.encodings == {"identity"}
     assert oauth.probe_body.pulled == oauth.redirect_body.pulled == 0
     connector.refresh_from_db()
-    assert connector.oauth_server_metadata == METADATA
+    assert {
+        k: v
+        for k, v in connector.oauth_server_metadata.items()
+        if k != "_registered_redirect_uri"
+    } == METADATA
     assert connector.oauth_client_id == "synthetic-client"
 
 

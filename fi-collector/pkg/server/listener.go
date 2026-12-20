@@ -5,6 +5,7 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // connLimitListener closes, at once, connections past max open ones, so a
@@ -94,13 +95,19 @@ const (
 // closed. The guard keeps per-stream state for at most guardStreams streams,
 // forgetting the oldest (lowest id) first.
 const (
-	smallDataFrame   = 1 << 10
-	smallFrameCredit = 8
-	smallFrameEvery  = 16 << 10
-	guardStreams     = 4 * grpcMaxStreamsPerConn
+	smallDataFrame     = 1 << 10
+	smallFrameCredit   = 8
+	smallFrameEvery    = 16 << 10
+	guardStreams       = 4 * grpcMaxStreamsPerConn
+	maxConnSmallFrames = 1024 // open-stream small-DATA cap; refunded on stream end, not eviction
+	maxConnRSTFrames   = 256  // RST_STREAM burst cap (Rapid Reset guard)
+	rstRefillPerSec    = 4.0  // sustained RST_STREAM decay rate (240/min) so spaced cancels survive
 )
 
-var errSmallFrames = errors.New("otlp grpc: too many small DATA frames on a stream")
+var (
+	errSmallFrames = errors.New("otlp grpc: too many small DATA frames on a stream")
+	errRapidReset  = errors.New("otlp grpc: too many RST_STREAM frames on a connection")
+)
 
 // frameGuardConn reads the HTTP/2 frame headers a client sends, as grpc-go
 // reads them, and fails the read (which closes the connection) when a
@@ -113,9 +120,15 @@ type frameGuardConn struct {
 	hdrN    int
 	payload int64 // bytes of the current frame's payload still to pass
 	// streams is the small-frame credit of each stream that sent DATA and
-	// has not ended.
-	streams map[uint32]int64
-	err     error
+	// has not ended; streamSmall tracks how many small DATA frames each open
+	// stream has charged to openSmallFrames so stream completion refunds them.
+	streams         map[uint32]int64
+	streamSmall     map[uint32]int64
+	openSmallFrames int64
+	rstDebt         float64
+	rstLast         time.Time
+	now             func() time.Time // injectable clock for tests; nil uses time.Now
+	err             error
 	closed  *atomic.Int64
 	conns   *sync.Map
 	once    sync.Once
@@ -184,7 +197,7 @@ func (c *frameGuardConn) frame() error {
 	switch typ {
 	case http2FrameData:
 		if flags&http2FlagEndStream != 0 {
-			delete(c.streams, id)
+			c.endStream(id)
 			return nil
 		}
 		credit, ok := c.streams[id]
@@ -195,22 +208,55 @@ func (c *frameGuardConn) frame() error {
 		credit += length / smallFrameEvery
 		if length < smallDataFrame || flags&http2FlagPadded != 0 {
 			credit--
-			if credit < 0 {
+			c.openSmallFrames++
+			if c.streamSmall == nil {
+				c.streamSmall = map[uint32]int64{}
+			}
+			c.streamSmall[id]++
+			if credit < 0 || c.openSmallFrames > maxConnSmallFrames {
 				return errSmallFrames
 			}
 		}
 		c.streams[id] = credit
 	case http2FrameHeaders:
 		if flags&http2FlagEndStream != 0 {
-			delete(c.streams, id)
+			c.endStream(id)
 		}
 	case http2FrameRST:
-		delete(c.streams, id)
+		c.endStream(id)
+		nowFn := c.now
+		if nowFn == nil {
+			nowFn = time.Now
+		}
+		now := nowFn()
+		if !c.rstLast.IsZero() {
+			if dt := now.Sub(c.rstLast).Seconds(); dt > 0 {
+				c.rstDebt = max(0, c.rstDebt-dt*rstRefillPerSec)
+			}
+		}
+		c.rstLast = now
+		c.rstDebt++
+		if c.rstDebt > maxConnRSTFrames {
+			return errRapidReset
+		}
 	}
 	return nil
 }
 
-// forgetOldest makes room for one more stream.
+// endStream releases a finished stream and refunds its small-frame count.
+func (c *frameGuardConn) endStream(id uint32) {
+	delete(c.streams, id)
+	if n, ok := c.streamSmall[id]; ok {
+		c.openSmallFrames -= n
+		if c.openSmallFrames < 0 {
+			c.openSmallFrames = 0
+		}
+		delete(c.streamSmall, id)
+	}
+}
+
+// forgetOldest makes room for one more stream without refunding openSmallFrames,
+// so opening many unclosed streams cannot bypass the connection cap via eviction.
 func (c *frameGuardConn) forgetOldest() {
 	if len(c.streams) < guardStreams {
 		return
@@ -220,4 +266,5 @@ func (c *frameGuardConn) forgetOldest() {
 		oldest = min(oldest, id)
 	}
 	delete(c.streams, oldest)
+	delete(c.streamSmall, oldest)
 }
