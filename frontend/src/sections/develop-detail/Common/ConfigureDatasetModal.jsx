@@ -138,7 +138,7 @@ const ConfigureDatasetModal = ({
   return (
     <>
       <ClosableDialog
-      closeLabel="Close share dataset"
+        closeLabel="Close share dataset"
         open={open}
         onClose={onClose}
         PaperProps={{

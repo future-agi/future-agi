@@ -62,7 +62,7 @@ def test_omega_session_exchange_browser_token_and_api_key_and_invalid_refusal():
         if isinstance(settings.SECRET_KEY, str)
         else settings.SECRET_KEY
     )
-    _fkey = base64.b64encode(hashlib.sha256(_sk).digest())
+    _fkey = base64.urlsafe_b64encode(hashlib.sha256(_sk).digest())
     bearer = (
         Fernet(_fkey)
         .encrypt(

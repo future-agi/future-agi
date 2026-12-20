@@ -91,6 +91,52 @@ class TestJson:
         assert "\\u0000" in text
         assert _turns(text, "json") == [("user", "hi there")]
 
+    def test_reads_gemini_parts_messages(self):
+        text = json.dumps(
+            [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": "Need help with order 42."},
+                        {"inlineData": {"mimeType": "image/png", "data": "abc"}},
+                        {"text": "It arrived damaged."},
+                    ],
+                },
+                {
+                    "role": "model",
+                    "parts": [{"text": "I can process a replacement right away."}],
+                },
+            ]
+        )
+        assert _turns(text, "json") == [
+            ("user", "Need help with order 42.\nIt arrived damaged."),
+            ("agent", "I can process a replacement right away."),
+        ]
+
+    def test_none_text_column_falls_through_to_parts(self):
+        text = json.dumps(
+            [
+                {
+                    "role": "user",
+                    "content": None,
+                    "parts": [{"text": "Need help with my booking."}],
+                },
+                {
+                    "role": "model",
+                    "text": None,
+                    "parts": [{"text": "Happy to help."}],
+                },
+            ]
+        )
+        assert _turns(text, "json") == [
+            ("user", "Need help with my booking."),
+            ("agent", "Happy to help."),
+        ]
+
+    def test_none_text_column_and_none_parts_is_still_refused(self):
+        text = json.dumps([{"role": "user", "content": None, "parts": None}])
+        assert _fails(text, "json") == "Line 1: A message has no content."
+
     def test_not_a_list_of_messages(self):
         assert _fails('{"turns": []}', "json").startswith(
             "Line 1: Expected a list of messages"
@@ -129,6 +175,127 @@ class TestText:
             _fails(text, "text")
             == "Line 3: Unknown speaker 'Manager': use User or Agent."
         )
+
+    def test_an_unknown_speaker_before_any_turn_names_its_line(self):
+        text = "\n\nManager: let me see\nUser: hi"
+        assert (
+            _fails(text, "text")
+            == "Line 3: Unknown speaker 'Manager': use User or Agent."
+        )
+
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            (
+                "User: e2e-ask-0: where is my refund\nManager: let me check",
+                "Line 2: Unknown speaker 'Manager': use User or Agent.",
+            ),
+            (
+                "User: hi\nSupervisor: I will take over",
+                "Line 2: Unknown speaker 'Supervisor': use User or Agent.",
+            ),
+            (
+                "User: hi\nCaller 2: I also need help",
+                "Line 2: Unknown speaker 'Caller 2': use User or Agent.",
+            ),
+            (
+                "User: hi\n[10:31] Manager: let me check",
+                "Line 2: Unknown speaker 'Manager': use User or Agent.",
+            ),
+            (
+                "System: prompt\nManager: let me check\nUser: hi",
+                "Line 2: Unknown speaker 'Manager': use User or Agent.",
+            ),
+        ],
+    )
+    def test_mid_turn_unknown_speakers_are_still_refused(self, text, expected):
+        assert _fails(text, "text") == expected
+
+    def test_mid_turn_word_colon_lines_stay_part_of_open_turn(self):
+        text = (
+            "User: I want a refund.\n"
+            "Order: 123\n"
+            "Time: 10:30\n"
+            "URL: https://help.example.com/orders/123\n"
+            "Agent: Sure, I started it.\n"
+            "Note: your refund takes 3-5 days\n"
+            "Step 1: check your email\n"
+            "Status: OK\n"
+            '{"refund_id": "rf_1", "status": "pending"}\n'
+            "order_id: 123\n"
+        )
+        assert _turns(text, "text") == [
+            (
+                "user",
+                "I want a refund.\n"
+                "Order: 123\n"
+                "Time: 10:30\n"
+                "URL: https://help.example.com/orders/123",
+            ),
+            (
+                "agent",
+                "Sure, I started it.\n"
+                "Note: your refund takes 3-5 days\n"
+                "Step 1: check your email\n"
+                "Status: OK\n"
+                '{"refund_id": "rf_1", "status": "pending"}\n'
+                "order_id: 123",
+            ),
+        ]
+
+    def test_unlisted_mid_turn_word_colon_lines_stay_part_of_open_turn(self):
+        text = (
+            "User: I am filling out the intake form.\n"
+            "Question: Does the warranty cover water damage?\n"
+            "Symptom: Screen flickers after charging\n"
+            "Agent: Here is what I found.\n"
+            "Answer: Accidental damage requires the extended plan.\n"
+            "Greeting: Hope that helps!\n"
+        )
+        assert _turns(text, "text") == [
+            (
+                "user",
+                "I am filling out the intake form.\n"
+                "Question: Does the warranty cover water damage?\n"
+                "Symptom: Screen flickers after charging",
+            ),
+            (
+                "agent",
+                "Here is what I found.\n"
+                "Answer: Accidental damage requires the extended plan.\n"
+                "Greeting: Hope that helps!",
+            ),
+        ]
+
+    def test_unlisted_label_before_any_turn_is_still_refused(self):
+        text = "Question: Can I return this?\nUser: hi"
+        assert (
+            _fails(text, "text")
+            == "Line 1: Unknown speaker 'Question': use User or Agent."
+        )
+
+    def test_timestamped_unlisted_label_mid_turn_is_still_refused(self):
+        text = "User: hi\n[10:31] Question: Can I return this?"
+        assert (
+            _fails(text, "text")
+            == "Line 2: Unknown speaker 'Question': use User or Agent."
+        )
+
+    def test_leading_timestamps_before_speakers_are_stripped(self):
+        text = (
+            "[10:31] Customer: hi\n"
+            "[10:31:05] Agent: hello, how can I help?\n"
+            "(10:32) User: check order 42\n"
+            "10:32 AM Assistant: checking now\n"
+            "10:33:10 PM - Bot: done\n"
+        )
+        assert _turns(text, "text") == [
+            ("user", "hi"),
+            ("agent", "hello, how can I help?"),
+            ("user", "check order 42"),
+            ("agent", "checking now"),
+            ("agent", "done"),
+        ]
 
     def test_text_before_any_speaker_names_its_line(self):
         assert _fails("\nhello there\nUser: hi", "text") == (

@@ -1,0 +1,848 @@
+{
+  "schema": "connector-top30-acceptance-cassettes/v1",
+  "version": "2026.12.18",
+  "updated_at": "2026-12-18",
+  "app_count": 30,
+  "workflow_count": 37,
+  "apps": [
+    {
+      "rank": 1,
+      "app": "gmail",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "cassette_kind": "http",
+      "cassette": "apps/gmail/providers/futureagi-rest/fixtures/cassettes/gmail.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Google Workspace Gmail API",
+        "api_version": "v1",
+        "docs_url": "https://developers.google.com/workspace/gmail/api/reference/rest",
+        "schema_url": "https://gmail.googleapis.com/$discovery/rest?version=v1",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "gmail-profile",
+          "name": "Verify mailbox profile",
+          "tools": [
+            "get_profile"
+          ]
+        },
+        {
+          "id": "gmail-triage",
+          "name": "Search and label threads",
+          "tools": [
+            "search_threads",
+            "get_thread",
+            "label_thread"
+          ]
+        },
+        {
+          "id": "gmail-filters",
+          "name": "List, create, and delete mailbox filters",
+          "tools": [
+            "list_filters",
+            "create_filter",
+            "delete_filter"
+          ]
+        },
+        {
+          "id": "gmail-send",
+          "name": "Draft and send email",
+          "tools": [
+            "create_draft",
+            "send_draft",
+            "send_message"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 2,
+      "app": "twilio",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "cassette_kind": "http",
+      "cassette": "apps/twilio/providers/futureagi-rest/fixtures/cassettes/twilio.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Twilio Programmable Messaging & Voice REST API",
+        "api_version": "2010-04-01",
+        "docs_url": "https://www.twilio.com/docs/usage/api",
+        "schema_url": "https://raw.githubusercontent.com/twilio/twilio-oai/main/spec/json/twilio_api_v2010.json",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "twilio-sms",
+          "name": "List and send SMS messages",
+          "tools": [
+            "list_messages",
+            "send_sms"
+          ]
+        },
+        {
+          "id": "twilio-voice",
+          "name": "List and place voice calls",
+          "tools": [
+            "list_calls",
+            "create_call"
+          ]
+        },
+        {
+          "id": "twilio-recordings",
+          "name": "List recordings, inspect metadata, and download audio media",
+          "tools": [
+            "list_recordings",
+            "get_recording",
+            "get_recording_media"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 3,
+      "app": "jira",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "cassette_kind": "http",
+      "cassette": "apps/jira/providers/futureagi-rest/fixtures/cassettes/jira.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Atlassian Jira Cloud Platform REST API",
+        "api_version": "v3",
+        "docs_url": "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/",
+        "schema_url": "https://developer.atlassian.com/cloud/jira/platform/swagger-v3.v3.json",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "jira-auth",
+          "name": "Verify Jira account",
+          "tools": [
+            "get_myself"
+          ]
+        },
+        {
+          "id": "jira-search-create",
+          "name": "Search issues with JQL and create issue",
+          "tools": [
+            "search_issues_jql",
+            "get_issue",
+            "create_issue"
+          ]
+        },
+        {
+          "id": "jira-transition-comment",
+          "name": "Transition issue status and add comment",
+          "tools": [
+            "transition_issue",
+            "add_comment"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 4,
+      "app": "slack",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/slack/providers/mcp/fixtures/cassettes/slack.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Slack Remote MCP Server",
+        "api_version": "2026-12",
+        "docs_url": "https://docs.slack.dev/ai/slack-mcp-server/",
+        "schema_url": "https://mcp.slack.com/mcp",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "slack-channel-post",
+          "name": "Post and read channel messages via vendor MCP",
+          "tools": [
+            "slack_read_channel",
+            "slack_send_message"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 5,
+      "app": "github",
+      "provider": "remote-pat",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/github/providers/remote-pat/fixtures/cassettes/github.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "GitHub Remote MCP Server",
+        "api_version": "2026-12",
+        "docs_url": "https://github.com/github/github-mcp-server",
+        "schema_url": "https://api.githubcopilot.com/mcp/",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "github-pr-issues",
+          "name": "Manage pull requests and issues via vendor MCP",
+          "tools": [
+            "list_issues",
+            "create_issue"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 6,
+      "app": "hubspot",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/hubspot/providers/mcp/fixtures/cassettes/hubspot.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "HubSpot Remote MCP Server",
+        "api_version": "2026-12",
+        "docs_url": "https://developers.hubspot.com/docs/build-with-ai/remote-mcp-server",
+        "schema_url": "https://mcp.hubspot.com",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "hubspot-crm",
+          "name": "Search and update CRM contacts and deals via vendor MCP",
+          "tools": [
+            "search_crm_objects",
+            "update_crm_object"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 7,
+      "app": "salesforce",
+      "provider": "hosted-mcp",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/salesforce/providers/hosted-mcp/fixtures/cassettes/salesforce.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Salesforce Hosted MCP Server",
+        "api_version": "v1",
+        "docs_url": "https://developer.salesforce.com/docs/platform/hosted-mcp-servers/guide/hosted-mcp-servers-overview.html",
+        "schema_url": "https://api.salesforce.com/platform/mcp/v1/platform/{server}",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "salesforce-soql",
+          "name": "Query and update CRM objects via vendor MCP",
+          "tools": [
+            "run_soql_query"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 8,
+      "app": "stripe",
+      "provider": "agent-key",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/stripe/providers/agent-key/fixtures/cassettes/stripe.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Stripe Remote MCP Server",
+        "api_version": "2026-12",
+        "docs_url": "https://docs.stripe.com/api/authentication.md",
+        "schema_url": "https://mcp.stripe.com",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "stripe-billing",
+          "name": "Inspect customers, invoices, and payments via vendor MCP",
+          "tools": [
+            "list_customers",
+            "list_invoices"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 9,
+      "app": "notion",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/notion/providers/mcp/fixtures/cassettes/notion.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Notion Hosted MCP Server",
+        "api_version": "2026-12",
+        "docs_url": "https://developers.notion.com/guides/mcp/overview",
+        "schema_url": "https://mcp.notion.com/mcp",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "notion-docs",
+          "name": "Search and update workspace pages via vendor MCP",
+          "tools": [
+            "notion-search",
+            "notion-fetch"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 10,
+      "app": "linear",
+      "provider": "api-key",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/linear/providers/api-key/fixtures/cassettes/linear.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Linear Remote MCP Server",
+        "api_version": "2026-12",
+        "docs_url": "https://linear.app/docs/mcp",
+        "schema_url": "https://mcp.linear.app/mcp",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "linear-issues",
+          "name": "Create and triage engineering issues via vendor MCP",
+          "tools": [
+            "list_issues",
+            "create_issue"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 11,
+      "app": "shopify",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "generic_api",
+      "cassette_kind": "http",
+      "cassette": "apps/shopify/providers/futureagi-rest/fixtures/cassettes/shopify.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Shopify Admin GraphQL API",
+        "api_version": "2026-10",
+        "docs_url": "https://shopify.dev/docs/api/admin-graphql/2026-10",
+        "schema_url": "https://shopify.dev/docs/api/admin-graphql/2026-10/queries/orders",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "shopify-graphql",
+          "name": "Query orders/products and mutate store state via Admin GraphQL",
+          "tools": [
+            "shopify_graphql_query",
+            "shopify_graphql_mutation"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 12,
+      "app": "google-calendar",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "cassette_kind": "http",
+      "cassette": "apps/google-calendar/providers/futureagi-rest/fixtures/cassettes/google-calendar.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Google Calendar API",
+        "api_version": "v3",
+        "docs_url": "https://developers.google.com/workspace/calendar/api/v3/reference",
+        "schema_url": "https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "gcal-schedule",
+          "name": "List calendars, check availability, and inspect events",
+          "tools": [
+            "list_calendars",
+            "list_events",
+            "get_event",
+            "query_free_busy"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 13,
+      "app": "google-drive",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "cassette_kind": "http",
+      "cassette": "apps/google-drive/providers/futureagi-rest/fixtures/cassettes/google-drive.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Google Drive API",
+        "api_version": "v3",
+        "docs_url": "https://developers.google.com/workspace/drive/api/reference/rest/v3",
+        "schema_url": "https://www.googleapis.com/discovery/v1/apis/drive/v3/rest",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "gdrive-files",
+          "name": "List, inspect, copy, and create Drive files",
+          "tools": [
+            "list_files",
+            "get_file",
+            "copy_file",
+            "create_file"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 14,
+      "app": "google-sheets",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "cassette_kind": "http",
+      "cassette": "apps/google-sheets/providers/futureagi-rest/fixtures/cassettes/google-sheets.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Google Sheets API",
+        "api_version": "v4",
+        "docs_url": "https://developers.google.com/workspace/sheets/api/reference/rest",
+        "schema_url": "https://sheets.googleapis.com/$discovery/rest?version=v4",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "gsheets-read-write",
+          "name": "Inspect spreadsheets and read cell ranges",
+          "tools": [
+            "get_spreadsheet",
+            "create_spreadsheet",
+            "get_values",
+            "batch_get_values"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 15,
+      "app": "google-docs",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "cassette_kind": "http",
+      "cassette": "apps/google-docs/providers/futureagi-rest/fixtures/cassettes/google-docs.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Google Docs API",
+        "api_version": "v1",
+        "docs_url": "https://developers.google.com/workspace/docs/api/reference/rest",
+        "schema_url": "https://docs.googleapis.com/$discovery/rest?version=v1",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "gdocs-edit",
+          "name": "Create documents and insert or replace text",
+          "tools": [
+            "get_document",
+            "create_document",
+            "insert_text",
+            "replace_text"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 16,
+      "app": "confluence",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "cassette_kind": "http",
+      "cassette": "apps/confluence/providers/futureagi-rest/fixtures/cassettes/confluence.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Atlassian Confluence Cloud REST API",
+        "api_version": "v2",
+        "docs_url": "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/",
+        "schema_url": "https://developer.atlassian.com/cloud/confluence/rest/v2/api-group-page/",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "confluence-pages",
+          "name": "Browse spaces and read or publish wiki pages",
+          "tools": [
+            "list_spaces",
+            "list_pages",
+            "get_page",
+            "create_page"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 17,
+      "app": "zendesk",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/zendesk/providers/mcp/fixtures/cassettes/zendesk.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Zendesk MCP Server",
+        "api_version": "2026-12",
+        "docs_url": "https://support.zendesk.com/api/v2/help_center/en-us/articles/11400026079130.json",
+        "schema_url": "https://mcp.zendesk.com/integrations/mcp",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "zendesk-tickets",
+          "name": "Inspect and update support tickets via vendor MCP",
+          "tools": [
+            "search_tickets"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 18,
+      "app": "dropbox",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/dropbox/providers/mcp/fixtures/cassettes/dropbox.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Dropbox Remote MCP Server",
+        "api_version": "2026-12",
+        "docs_url": "https://docs.dropboxapi.com/dropbox-api/api-reference/user-endpoints",
+        "schema_url": "https://mcp.dropbox.com/mcp",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "dropbox-files",
+          "name": "Browse and share cloud files via vendor MCP",
+          "tools": [
+            "list_folder"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 19,
+      "app": "asana",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/asana/providers/mcp/fixtures/cassettes/asana.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Asana Remote MCP Server",
+        "api_version": "v2",
+        "docs_url": "https://developers.asana.com/docs/integrating-with-asanas-mcp-server",
+        "schema_url": "https://mcp.asana.com/v2/mcp",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "asana-tasks",
+          "name": "Create and track project tasks via vendor MCP",
+          "tools": [
+            "asana_search_tasks"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 20,
+      "app": "trello",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/trello/providers/mcp/fixtures/cassettes/trello.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Trello Remote MCP Server",
+        "api_version": "v1",
+        "docs_url": "https://github.com/atlassian/trello-mcp-server",
+        "schema_url": "https://mcp.trello.com/v1",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "trello-cards",
+          "name": "Manage boards and cards via vendor MCP",
+          "tools": [
+            "get_lists",
+            "add_card_to_list"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 21,
+      "app": "airtable",
+      "provider": "pat",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/airtable/providers/pat/fixtures/cassettes/airtable.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Airtable Remote MCP Server",
+        "api_version": "2026-12",
+        "docs_url": "https://airtable.com/developers/agents/mcp/getting-started",
+        "schema_url": "https://mcp.airtable.com/mcp",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "airtable-records",
+          "name": "Query and update base records via vendor MCP",
+          "tools": [
+            "list_records"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 22,
+      "app": "discord",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "cassette_kind": "http",
+      "cassette": "apps/discord/providers/futureagi-rest/fixtures/cassettes/discord.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Discord HTTP API",
+        "api_version": "v10",
+        "docs_url": "https://discord.com/developers/docs/reference",
+        "schema_url": "https://raw.githubusercontent.com/discord/discord-api-spec/main/specs/openapi.json",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "discord-guilds",
+          "name": "Inspect bot identity, guilds, and channels",
+          "tools": [
+            "get_current_bot_user",
+            "list_my_guilds",
+            "get_guild",
+            "list_guild_channels"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 23,
+      "app": "sentry",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/sentry/providers/mcp/fixtures/cassettes/sentry.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Sentry Remote MCP Server",
+        "api_version": "2026-12",
+        "docs_url": "https://mcp.sentry.dev/",
+        "schema_url": "https://mcp.sentry.dev/mcp",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "sentry-errors",
+          "name": "Triage production error issues via vendor MCP",
+          "tools": [
+            "search_issues"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 24,
+      "app": "typeform",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/typeform/providers/mcp/fixtures/cassettes/typeform.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Typeform Remote MCP Server",
+        "api_version": "2026-12",
+        "docs_url": "https://www.typeform.com/developers/mcp/",
+        "schema_url": "https://api.typeform.com/mcp",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "typeform-responses",
+          "name": "Read form definitions and submissions via vendor MCP",
+          "tools": [
+            "list_forms",
+            "get_form_responses"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 25,
+      "app": "zoom",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/zoom/providers/mcp/fixtures/cassettes/zoom.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Zoom Streamable MCP Server",
+        "api_version": "2026-12",
+        "docs_url": "https://developers.zoom.us/docs/mcp/servers.md",
+        "schema_url": "https://mcp.zoom.us/mcp/zoom/streamable",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "zoom-meetings",
+          "name": "Schedule and inspect video meetings via vendor MCP",
+          "tools": [
+            "list_meetings"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 26,
+      "app": "pagerduty",
+      "provider": "api-key",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/pagerduty/providers/api-key/fixtures/cassettes/pagerduty.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "PagerDuty Remote MCP Server",
+        "api_version": "2026-12",
+        "docs_url": "https://docs.pagerduty.com/developer/mcp-tooling-remote-server",
+        "schema_url": "https://{mcpHost}/mcp",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "pagerduty-incidents",
+          "name": "Inspect and acknowledge on-call incidents via vendor MCP",
+          "tools": [
+            "list_incidents"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 27,
+      "app": "box",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/box/providers/mcp/fixtures/cassettes/box.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Box Remote MCP Server",
+        "api_version": "2026-12",
+        "docs_url": "https://developer.box.com/guides/api-calls/permissions-and-errors/scopes",
+        "schema_url": "https://mcp.box.com/",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "box-content",
+          "name": "Search and manage enterprise files via vendor MCP",
+          "tools": [
+            "box_search_folder_by_name"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 28,
+      "app": "gitlab",
+      "provider": "pat",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/gitlab/providers/pat/fixtures/cassettes/gitlab.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "GitLab Remote MCP Server",
+        "api_version": "v4",
+        "docs_url": "https://docs.gitlab.com/user/model_context_protocol/mcp_server/",
+        "schema_url": "https://gitlab.com/api/v4/mcp",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "gitlab-mrs",
+          "name": "Inspect projects, merge requests, and pipelines via vendor MCP",
+          "tools": [
+            "list_merge_requests"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 29,
+      "app": "datadog",
+      "provider": "access-token",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/datadog/providers/access-token/fixtures/cassettes/datadog.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Datadog Remote MCP Server",
+        "api_version": "v1",
+        "docs_url": "https://docs.datadoghq.com/mcp_server/setup/",
+        "schema_url": "https://mcp.{site}/v1/mcp",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "datadog-monitors",
+          "name": "Query metrics, logs, and monitors via vendor MCP",
+          "tools": [
+            "list_monitors"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 30,
+      "app": "intercom",
+      "provider": "api-key",
+      "tool_source_kind": "runtime_mcp",
+      "cassette_kind": "mcp",
+      "cassette": "apps/intercom/providers/api-key/fixtures/cassettes/intercom.workflows.cassette.json",
+      "spec_source": {
+        "vendor": "Intercom Remote MCP Server",
+        "api_version": "2026-12",
+        "docs_url": "https://developers.intercom.com/docs/guides/mcp",
+        "schema_url": "https://{mcpHost}/mcp",
+        "capture_mode": "documented-vendor-contract-replay",
+        "verified_at": "2026-12-18"
+      },
+      "workflows": [
+        {
+          "id": "intercom-conversations",
+          "name": "Search and respond to customer conversations via vendor MCP",
+          "tools": [
+            "search_conversations"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -20,6 +20,7 @@ class AuditAction:
     WS_MEMBER_ADDED = "workspace_member.added"
     WS_MEMBER_REMOVED = "workspace_member.removed"
     WS_MEMBER_ROLE_UPDATED = "workspace_member.role_updated"
+    STEP_UP_VERIFIED = "step_up.verified"
     WS_MEMBER_REACTIVATED = "workspace_member.reactivated"
     WORKSPACE_CREATED = "workspace.created"
     WORKSPACE_UPDATED = "workspace.updated"
@@ -34,6 +35,8 @@ class AuditAction:
     API_KEY_ENABLED = "api_key.enabled"
     API_KEY_DISABLED = "api_key.disabled"
     API_KEY_REVOKED = "api_key.revoked"
+    SYSTEM_KEY_READ = "api_key.system_read"
+    SYSTEM_KEY_ROTATED = "api_key.system_rotated"
     GATEWAY_KEY_CREATED = "gateway_api_key.created"
     GATEWAY_KEY_UPDATED = "gateway_api_key.updated"
     GATEWAY_KEY_REVOKED = "gateway_api_key.revoked"
@@ -103,6 +106,7 @@ class AuditAction:
         (WS_MEMBER_ROLE_UPDATED, "Workspace Member Role Updated"),
         (WAITLIST_GRANTED, "Waitlist Granted"),
         (WAITLIST_REJECTED, "Waitlist Rejected"),
+        (STEP_UP_VERIFIED, "Step-up Verified"),
     ]
 
 

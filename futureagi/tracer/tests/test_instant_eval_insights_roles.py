@@ -120,7 +120,13 @@ def _every_endpoint():
 
 
 def _writes(method, path) -> bool:
-    return method != "get" and path not in READ_POSTS
+    # A run's slice and its eval results read what the run holds and write
+    # nothing.
+    return (
+        method != "get"
+        and path not in READ_POSTS
+        and not path.endswith(("/slice/", "/evals/"))
+    )
 
 
 def _call(client, method, path, project):
@@ -155,9 +161,10 @@ def test_a_viewer_reads_every_run_summary_row_export_report_and_estimate(
     viewer, observe_project
 ):
     reads = [(m, p) for m, p, _ in _every_endpoint() if not _writes(m, p)]
-    # Runs, summary, estimate, rows and export (GET and POST); config list
-    # and detail, estimate, run detail, units and a unit's cited image.
-    assert len(reads) == 7 + 6
+    # Runs, recent, summary, estimate, rows and export (GET and POST); config
+    # list and detail, estimate, run detail, units, slice, evals and a unit's
+    # cited image.
+    assert len(reads) == 8 + 8
     for method, path in reads:
         response = _call(viewer, method, path, observe_project)
         # Each reaches its handler: a 200, or its own answer to these ids.

@@ -6,14 +6,29 @@ import {
   PLAN_ALIAS_MAP,
 } from "src/sections/settings/PricingV3/constants";
 
+/** Fail-safe default tier when a workspace plan is unknown or missing (never assumes Team). */
+export const DEFAULT_UNKNOWN_DEPLOYMENT_PLAN = "developer";
+
+const EXTRA_PLAN_ALIASES = Object.freeze({
+  dev: "developer",
+  pro: "team",
+  pro_plus: "business",
+  contract: "enterprise",
+  byoc: "enterprise",
+});
+
 export const PLAN_MAX_REPLICAS = Object.freeze({
   dev: DEPLOYMENT_TIER_LIMITS.developer.maxReplicas,
   developer: DEPLOYMENT_TIER_LIMITS.developer.maxReplicas,
   free: DEPLOYMENT_TIER_LIMITS.developer.maxReplicas,
+  pro: DEPLOYMENT_TIER_LIMITS.team.maxReplicas,
   startup: DEPLOYMENT_TIER_LIMITS.team.maxReplicas,
   team: DEPLOYMENT_TIER_LIMITS.team.maxReplicas,
+  pro_plus: DEPLOYMENT_TIER_LIMITS.business.maxReplicas,
   business: DEPLOYMENT_TIER_LIMITS.business.maxReplicas,
   enterprise: DEPLOYMENT_TIER_LIMITS.enterprise.maxReplicas,
+  contract: DEPLOYMENT_TIER_LIMITS.enterprise.maxReplicas,
+  byoc: DEPLOYMENT_TIER_LIMITS.enterprise.maxReplicas,
   custom: DEPLOYMENT_TIER_LIMITS.enterprise.maxReplicas,
 });
 
@@ -21,18 +36,25 @@ export const PLAN_LABELS = Object.freeze({
   dev: DEPLOYMENT_TIER_LIMITS.developer.label,
   developer: DEPLOYMENT_TIER_LIMITS.developer.label,
   free: DEPLOYMENT_TIER_LIMITS.developer.label,
+  pro: DEPLOYMENT_TIER_LIMITS.team.label,
   startup: DEPLOYMENT_TIER_LIMITS.team.label,
   team: DEPLOYMENT_TIER_LIMITS.team.label,
+  pro_plus: DEPLOYMENT_TIER_LIMITS.business.label,
   business: DEPLOYMENT_TIER_LIMITS.business.label,
   enterprise: DEPLOYMENT_TIER_LIMITS.enterprise.label,
+  contract: DEPLOYMENT_TIER_LIMITS.enterprise.label,
+  byoc: DEPLOYMENT_TIER_LIMITS.enterprise.label,
   custom: DEPLOYMENT_TIER_LIMITS.enterprise.label,
 });
 
-export function normalizeDeploymentPlan(rawPlan, fallback = "team") {
+export function normalizeDeploymentPlan(
+  rawPlan,
+  fallback = DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
+) {
   if (typeof rawPlan !== "string") return fallback;
   const key = rawPlan.trim().toLowerCase();
   if (!key) return fallback;
-  if (key === "dev") return "developer";
+  if (Object.hasOwn(EXTRA_PLAN_ALIASES, key)) return EXTRA_PLAN_ALIASES[key];
   if (Object.hasOwn(PLAN_ALIAS_MAP, key)) return PLAN_ALIAS_MAP[key];
   if (Object.hasOwn(DEPLOYMENT_TIER_LIMITS, key)) return key;
   return fallback;
@@ -43,11 +65,14 @@ export function isUnlimitedReplicaCap(cap) {
   return typeof cap === "string" && cap.trim().toLowerCase() === "unlimited";
 }
 
-export function planMaxReplicasFor(plan, fallback = "team") {
+export function planMaxReplicasFor(
+  plan,
+  fallback = DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
+) {
   const tier = normalizeDeploymentPlan(plan, fallback);
   return (
     DEPLOYMENT_TIER_LIMITS[tier]?.maxReplicas ??
-    DEPLOYMENT_TIER_LIMITS.team.maxReplicas
+    DEPLOYMENT_TIER_LIMITS[DEFAULT_UNKNOWN_DEPLOYMENT_PLAN].maxReplicas
   );
 }
 
@@ -56,6 +81,26 @@ export function clampReplicaCountToCap(value, cap) {
   const n = Number(cap);
   if (!Number.isFinite(n) || n <= 0) return value;
   return Math.min(n, value);
+}
+
+function positiveIntegerOrNull(value) {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+export function isGrandfatheredReplicaCap(planCap, existingMaxReplicas) {
+  if (isUnlimitedReplicaCap(planCap)) return false;
+  const cap = positiveIntegerOrNull(planCap);
+  const existing = positiveIntegerOrNull(existingMaxReplicas);
+  return cap !== null && existing !== null && existing > cap;
+}
+
+export function effectiveReplicaCap(planCap, existingMaxReplicas) {
+  if (isUnlimitedReplicaCap(planCap)) return planCap;
+  const cap = positiveIntegerOrNull(planCap);
+  if (cap === null) return planCap;
+  const existing = positiveIntegerOrNull(existingMaxReplicas);
+  return existing !== null && existing > cap ? existing : cap;
 }
 
 export const DEFAULT_SCALING = Object.freeze({
@@ -217,16 +262,33 @@ export function normalizeTracing(raw = {}, observeFallback = null) {
   const projectId = String(src.projectId || linkedObserve?.projectId || "");
   const projectName = String(src.projectName || linkedObserve?.projectName || "");
   const sampleRate = normalizeSampleRate(src.sampleRate ?? DEFAULT_TRACING.sampleRate);
+  const fallback =
+    observeFallback && typeof observeFallback === "object"
+      ? observeFallback
+      : null;
+  const captureContent =
+    typeof src.captureContent === "boolean"
+      ? src.captureContent
+      : typeof fallback?.captureContent === "boolean"
+        ? fallback.captureContent
+        : undefined;
 
   return {
     enabled,
     projectId,
     projectName,
     sampleRate,
+    // Preserve the stored content-capture setting of a deployment being
+    // reloaded or redeployed (from EE's observe view); absent on a new
+    // deployment, where it follows `enabled`.
+    ...(typeof captureContent === "boolean" ? { captureContent } : {}),
   };
 }
 
-export function scalingProblems(scaling, { plan, planCap } = {}) {
+export function scalingProblems(
+  scaling,
+  { plan, planCap, existingMaxReplicas } = {},
+) {
   const s = scaling || DEFAULT_SCALING;
   const problems = {};
   const minR = Number(s.minReplicas);
@@ -238,7 +300,7 @@ export function scalingProblems(scaling, { plan, planCap } = {}) {
       ? planCap
       : plan !== undefined
         ? planMaxReplicasFor(plan)
-        : PLAN_MAX_REPLICAS.team;
+        : PLAN_MAX_REPLICAS[DEFAULT_UNKNOWN_DEPLOYMENT_PLAN];
   const numericCap =
     !isUnlimitedReplicaCap(resolvedCap) &&
     typeof resolvedCap === "number" &&
@@ -246,6 +308,11 @@ export function scalingProblems(scaling, { plan, planCap } = {}) {
     resolvedCap > 0
       ? resolvedCap
       : null;
+  const grandfathered = isGrandfatheredReplicaCap(
+    numericCap,
+    existingMaxReplicas,
+  );
+  const maxAllowed = grandfathered ? Number(existingMaxReplicas) : numericCap;
 
   if (!Number.isInteger(minR) || minR < 0) {
     problems.minReplicas = "Min replicas must be 0 or greater.";
@@ -254,8 +321,10 @@ export function scalingProblems(scaling, { plan, planCap } = {}) {
     problems.maxReplicas = "Max replicas must be at least 1.";
   } else if (Number.isInteger(minR) && maxR < minR) {
     problems.maxReplicas = "Max replicas must be at least min replicas.";
-  } else if (numericCap !== null && maxR > numericCap) {
-    problems.maxReplicas = `Exceeds plan cap of ${numericCap} replicas.`;
+  } else if (maxAllowed !== null && maxR > maxAllowed) {
+    problems.maxReplicas = grandfathered
+      ? `Exceeds plan cap of ${numericCap} replicas (existing deployment is grandfathered at ${maxAllowed}).`
+      : `Exceeds plan cap of ${numericCap} replicas.`;
   }
   if (!Number.isInteger(conc) || conc < 1 || conc > 100) {
     problems.concurrencyPerReplica = "Concurrency must be between 1 and 100.";

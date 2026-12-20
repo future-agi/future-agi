@@ -501,6 +501,7 @@ func main() {
 		redis:          redisClient,
 		stateRedis:     stateRedis,
 		keyStore:       keyStore,
+		tenantStore:    tenantStore,
 		catalogStore:   catalogStore,
 		catalogSources: catalogSources,
 		creditStore:    redisCreditStore,
@@ -510,6 +511,11 @@ func main() {
 	if err := runWiring(wiring, wiringOrder); err != nil {
 		_ = earlyHTTP.Close()
 		slog.Error("failed to wire the gateway", "error", err)
+		os.Exit(1)
+	}
+	if err := configureConnectorTriggerControlPlane(wiring); err != nil {
+		_ = earlyHTTP.Close()
+		slog.Error("failed to configure connector trigger control plane", "error", err)
 		os.Exit(1)
 	}
 	plugins = wiring.plugins
@@ -659,14 +665,28 @@ func main() {
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
 	srv.SetCatalogue(catalogue)
 	srv.SetTelemetryDropSources(func() int64 { return loggingPlugin.Dropped() })
+	// otelPlugin is nil when OTel is off; (*Plugin).Dropped is nil-safe and
+	// reports 0, so the endpoint and metric always carry the field.
+	otelDropped := func() int64 { return otelPlugin.Dropped() }
+	srv.SetOTelDropSource(otelDropped)
 	if metricsRegistry != nil {
 		metricsRegistry.RegisterCounterFunc(
 			"agentcc_log_flusher_dropped_records_total",
 			"Total request log records dropped by the webhook log flusher",
 			func() int64 { return loggingPlugin.Dropped() },
 		)
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_otel_spans_dropped_total",
+			"Total OTel trace spans dropped by the gateway exporter",
+			otelDropped,
+		)
 	}
 	srv.SetEarlyHTTPListener(earlyHTTP)
+	// Channel tests send through the alerting plugin's own egress dialer, so
+	// a test is refused or delivered exactly as a real alert would be.
+	if alertingPlugin != nil {
+		srv.SetAlertEgress(alertingPlugin.Dialer())
+	}
 	if redisDurability != nil {
 		srv.SetStateStoreDurability(redisDurability)
 	}
@@ -796,25 +816,36 @@ func main() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 		defer cancel()
 
-		// When requests outlast shutdown_timeout, still deliver what is
-		// buffered below, then exit 1.
-		shutdownErr := srv.Shutdown(shutdownCtx)
-		if shutdownErr != nil {
-			slog.Error("shutdown error", "error", shutdownErr)
-		}
+		drainTimeout := resolveShutdownDrainTimeout(cfg)
 
-		// Drain buffered trace records and deliver the buffered request logs.
-		loggingPlugin.Close()
+		targets := shutdownDrainTargets{
+			stopServer:      srv.Shutdown,
+			drainMCPCredits: wiring.mcpCreditsDrain,
+			closeLogging:    loggingPlugin.CloseContext,
+			droppedLogs:     loggingPlugin.Dropped,
+		}
+		if wiring.creditsPlugin != nil {
+			targets.drainCredits = wiring.creditsPlugin.Drain
+		}
 		if auditPlugin != nil {
-			auditPlugin.Close()
+			targets.closeAudit = auditPlugin.Close
 		}
 		if otelPlugin != nil {
-			otelPlugin.Close()
+			targets.closeOTel = otelPlugin.Close
 		}
 		if redisClient != nil {
-			redisClient.Close()
+			targets.closeRedis = func() {
+				if err := redisClient.Close(); err != nil {
+					slog.Warn("shutdown: failed to close redis client", "error", err)
+				}
+			}
 		}
-		if shutdownErr != nil {
+
+		// When requests outlast shutdown_timeout, still flush buffered state
+		// within a fresh post-shutdown drainTimeout window before closing Redis,
+		// then exit 1.
+		summary := executeGracefulShutdown(shutdownCtx, drainTimeout, targets)
+		if summary.ServerErr != nil {
 			os.Exit(1)
 		}
 	}()

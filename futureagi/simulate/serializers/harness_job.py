@@ -33,6 +33,7 @@ from simulate.credential_validation import (
     has_encrypted_prefix,
     is_runner_reserved_environment,
     is_sensitive_environment_name,
+    is_valid_stored_credential_alias,
     usable_env_choices,
 )
 from simulate.models.harness_versioning import TaskSplit
@@ -655,7 +656,15 @@ class HarnessAgentSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     "SIMULATOR_ aliases are reserved for platform-managed credentials"
                 )
-            if is_runner_reserved_environment(alias):
+            allow_legacy = bool(
+                self.context.get("adaptation") or self.context.get("composition")
+            )
+            reserved_alias = (
+                not is_valid_stored_credential_alias(alias)
+                if allow_legacy
+                else is_runner_reserved_environment(alias)
+            )
+            if reserved_alias:
                 raise serializers.ValidationError(
                     f"runner-reserved environment-variable alias: {alias!r}"
                 )
@@ -1076,7 +1085,12 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             data.get("credential_values"), Mapping
         ):
             secret_values = data["credential_values"]
-            problems = check_credential_values(secret_values)
+            allow_legacy = bool(
+                self.context.get("adaptation") or self.context.get("composition")
+            )
+            problems = check_credential_values(
+                secret_values, allow_legacy_stored=allow_legacy
+            )
             if problems:
                 raise serializers.ValidationError({"credential_values": problems})
             agent = data.get("agent")
@@ -1201,12 +1215,24 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                     )
                 }
             )
-        provider_target_mode = agent["connector"] == HOSTED_AGENT or agent.get(
-            "mode"
-        ) in (
-            {"connect_only", "provider_import"} if release_context else {"connect_only"}
+        provider_target_mode = (
+            agent["connector"] == HOSTED_AGENT
+            or (
+                agent["connector"] in {"http", "chat_endpoint"}
+                and agent.get("mode") in (None, "connect_only")
+            )
+            or agent.get("mode")
+            in (
+                {"connect_only", "provider_import"}
+                if release_context
+                else {"connect_only"}
+            )
         )
-        no_source = PROVIDER_TARGET_CONNECTORS | {HOSTED_AGENT}
+        no_source = PROVIDER_TARGET_CONNECTORS | {
+            "http",
+            "chat_endpoint",
+            HOSTED_AGENT,
+        }
         if source is None:
             if agent["connector"] not in no_source or not provider_target_mode:
                 raise serializers.ValidationError(
@@ -1387,7 +1413,12 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             for alias, value in existing_credentials.items():
                 if value or alias not in merged_credentials:
                     merged_credentials[alias] = value
-            problems = check_credential_values(merged_credentials)
+            allow_legacy = bool(
+                self.context.get("adaptation") or self.context.get("composition")
+            )
+            problems = check_credential_values(
+                merged_credentials, allow_legacy_stored=allow_legacy
+            )
             if problems:
                 raise serializers.ValidationError({"credential_values": problems})
             attrs["credential_values"] = merged_credentials
@@ -1562,7 +1593,7 @@ def missing_provider_credentials(agent, detected_connectors=()):
     # its version's own, whatever its code reads. Kept out of
     # ``CONNECTOR_ALIASES`` so an empty family cannot satisfy ``complete_provider_families`` for
     # every other connector.
-    if connector in ("phone", "http", HOSTED_AGENT, MCP_CLIENT):
+    if connector in ("phone", "http", "chat_endpoint", HOSTED_AGENT, MCP_CLIENT):
         return []
     if connector != "auto":
         return [alias for alias in CONNECTOR_ALIASES[connector] if alias not in present]
@@ -1629,8 +1660,10 @@ class HarnessDesignCreateSerializer(HarnessJobCreateSerializer):
 
 
 class HarnessJobActionSerializer(serializers.Serializer):
+    # Only ``user_canceled`` is accepted on the public cancel endpoint;
+    # ``ttl_exceeded`` is reserved for internal deadline enforcement.
     reason = serializers.ChoiceField(
-        choices=("user_canceled", "ttl_exceeded"), default="user_canceled"
+        choices=("user_canceled",), default="user_canceled"
     )
 
 

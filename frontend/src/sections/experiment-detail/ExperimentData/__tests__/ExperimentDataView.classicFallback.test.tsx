@@ -28,15 +28,12 @@ vi.mock("src/api/develop/eval-movement", () => ({
   useEvalMovementRefusal: () => false,
 }));
 
-vi.mock(
-  "src/sections/experiment-detail/experiment-context",
-  () => ({
-    useExperimentDetailContext: () => ({
-      evaluateOpen: false,
-      setEvaluateOpen: vi.fn(),
-    }),
+vi.mock("src/sections/experiment-detail/experiment-context", () => ({
+  useExperimentDetailContext: () => ({
+    evaluateOpen: false,
+    setEvaluateOpen: vi.fn(),
   }),
-);
+}));
 
 vi.mock(
   "src/sections/experiment-detail-classic/ExperimentData/ClassicExperimentDataView",
@@ -129,6 +126,110 @@ describe("ExperimentDataView classic results fallback", () => {
     expect(
       screen.getByText("This experiment could not be loaded."),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("classic-experiment-data-view"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders ClassicExperimentDataView when detail resolved via dataset-runs fallback with empty runs", () => {
+    mockUseExperimentDetail.mockReturnValue({
+      data: {
+        id: "exp-classic-1",
+        dataset_id: "ds-1",
+        runs: [],
+        runs_total: 0,
+        runs_has_more: false,
+        runs_next: null,
+        runs_catalog_fallback: true,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+      failureReason: null,
+    });
+
+    render(<ExperimentDataView />);
+
+    expect(
+      screen.getByTestId("classic-experiment-data-view"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("dsx-run-results-view"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders ClassicExperimentDataView when detail resolved via dataset-runs fallback even with populated runs", () => {
+    mockUseExperimentDetail.mockReturnValue({
+      data: {
+        id: "exp-classic-1",
+        dataset_id: "ds-1",
+        runs: [{ run_id: "run-1", label: "R1" }],
+        runs_total: 1,
+        runs_has_more: false,
+        runs_next: null,
+        runs_catalog_fallback: true,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+      failureReason: null,
+    });
+
+    render(<ExperimentDataView />);
+
+    expect(
+      screen.getByTestId("classic-experiment-data-view"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("dsx-run-results-view"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders ClassicExperimentDataView when experiments/v2/<id>/ returns an empty inline run catalog", () => {
+    mockUseExperimentDetail.mockReturnValue({
+      data: {
+        id: "exp-classic-1",
+        dataset_id: "ds-1",
+        runs: [],
+        runs_total: 0,
+        runs_has_more: false,
+        runs_next: null,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+      failureReason: null,
+    });
+
+    render(<ExperimentDataView />);
+
+    expect(
+      screen.getByTestId("classic-experiment-data-view"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("dsx-run-results-view"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders RunResultsView when experiments/v2/<id>/ returns an inline canonical run catalog", () => {
+    mockUseExperimentDetail.mockReturnValue({
+      data: {
+        id: "exp-classic-1",
+        dataset_id: "ds-1",
+        runs: [{ run_id: "run-1", label: "R1" }],
+        runs_total: 1,
+        runs_has_more: false,
+        runs_next: null,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+      failureReason: null,
+    });
+
+    render(<ExperimentDataView />);
+
+    expect(screen.getByTestId("dsx-run-results-view")).toBeInTheDocument();
     expect(
       screen.queryByTestId("classic-experiment-data-view"),
     ).not.toBeInTheDocument();

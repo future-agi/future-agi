@@ -1,6 +1,5 @@
 """Classification HTTP contract over persisted immutable run evidence."""
 
-import importlib.util
 import json
 import uuid
 
@@ -24,12 +23,19 @@ pytestmark = [
     pytest.mark.usefixtures("urlconf_loaded_without_workspace_context"),
 ]
 
+
 # The per-dataset access layer (saved grants on top of the workspace role) ships
-# with the dataset sharing routes; until then a workspace viewer is refused by
-# the workspace write check.
-DATASET_ACL_ROUTES = (
-    importlib.util.find_spec("model_hub.services.dataset_permissions") is not None
-)
+# with the dataset sharing routes; until secure_dataset_routes wraps this route,
+# a workspace viewer is refused by the workspace write check.
+def _dataset_acl_route_enabled(dataset) -> bool:
+    callback = resolve(_url(dataset)).func
+    view_cls = getattr(callback, "cls", None) or getattr(callback, "view_class", None)
+    if view_cls is None:
+        return False
+    return bool(
+        getattr(view_cls, "_dataset_acl_boundary", False)
+        or getattr(getattr(view_cls, "put", None), "_dataset_acl_boundary", False)
+    )
 
 
 def _url(dataset):
@@ -358,7 +364,7 @@ def test_workspace_write_refusal_keeps_saved_setup(
         format="json",
     )
     assert response.status_code == 403
-    if DATASET_ACL_ROUTES:
+    if _dataset_acl_route_enabled(dataset):
         assert response.json()["result"] == "You need edit access to this dataset."
         assert response.json()["missing_permission"] == "edit"
     else:

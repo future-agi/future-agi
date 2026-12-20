@@ -135,6 +135,7 @@ func isMessagesPath(p string) bool {
 // shape on the Messages API, whose clients read only that shape, else the
 // OpenAI shape. A 401 carries the gateway's Bearer challenge either way.
 func writeGateError(w http.ResponseWriter, r *http.Request, apiErr *models.APIError) {
+	defer notifyGateRefusal(w, r, apiErr)
 	if !isMessagesPath(r.URL.Path) {
 		models.WriteError(w, apiErr)
 		return

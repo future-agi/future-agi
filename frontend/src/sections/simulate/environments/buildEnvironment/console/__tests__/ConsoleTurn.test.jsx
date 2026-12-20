@@ -6,7 +6,7 @@ import { Turn } from "../ConsoleTurn";
 const builder = (steps) => ({ id: "t1", role: "builder", steps });
 
 describe("ConsoleTurn new step kinds", () => {
-  it("renders a running tool row with an ellipsis and a completed one with its result", () => {
+  it("shows a running step group with spinner and reveals running and completed tool rows when expanded", () => {
     render(
       <Turn
         turn={builder([
@@ -21,6 +21,14 @@ describe("ConsoleTurn new step kinds", () => {
         ])}
       />,
     );
+    const toggle = screen.getByTestId("step-group-toggle");
+    expect(toggle).toHaveTextContent("Running 2 steps · Read");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("step-group-spinner")).toBeInTheDocument();
+    expect(screen.queryByText("42 lines")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Read")).toBeInTheDocument();
     expect(screen.getByText("…")).toBeInTheDocument();
     expect(screen.getByText("42 lines")).toBeInTheDocument();

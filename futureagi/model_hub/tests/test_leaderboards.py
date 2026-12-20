@@ -92,7 +92,7 @@ def test_create_ranks_all_source_pages_and_preserves_unranked(auth_client, sourc
     assert board["definition"]["created_by"] == "Test User"
     assert board["definition"]["sort"] == {"column": KEY, "dir": "desc"}
     assert board["datasets"] == [{"id": str(source[0].id), "name": "Examples"}]
-    assert [(r["label"], r["rank"]) for r in board["rows"]] == [("#2", 1), ("#10", 2)]
+    assert [(r["label"], r["rank"]) for r in board["rows"]] == [("#2", 1), ("#10", 1)]
     assert board["rows"][0] == {
         "rank": 1,
         "run_id": source[1][1]["run_id"],
@@ -152,7 +152,7 @@ def test_output_paging_keeps_global_ranks_and_totals(auth_client, source):
     results = [p.data["result"] for p in pages]
     assert [p["next"] for p in results] == [1, 2, None]
     assert [p["count"] for p in results] == [3, 3, 3]
-    assert results[1]["rows"][0]["rank"] == 2
+    assert results[1]["rows"][0]["rank"] == 1
     assert results[2]["rows"] == []
     assert results[2]["unranked"][0]["label"] == "#3"
     assert auth_client.get(detail(board), {"limit": 0}).status_code == 400
@@ -782,3 +782,56 @@ def test_a_sort_must_name_one_of_the_board_columns(auth_client, source):
         detail(board), {"sort": {"column": "eval:absent", "dir": "asc"}}, format="json"
     )
     assert response.status_code == 400, response.data
+
+
+def test_tied_runs_use_competition_ranking_1_1_3_desc_and_asc(auth_client, source):
+    # source starts with #10 (0.8) and #2 (0.8); add a third scored run at 0.6
+    # and a fourth at 0.6 so competition ranks are 1, 1, 3, 3 (desc) and 1, 1, 3, 3 (asc).
+    third = {
+        "run_id": str(uuid.uuid4()),
+        "label": "#5",
+        "name": "Third",
+        "experiment_id": None,
+        "experiment_name": None,
+        "status": "completed",
+        "created_at": "2026-01-01T00:00:00Z",
+        "metrics": {KEY: {"value": 0.6, "n": 2}},
+    }
+    fourth = {
+        "run_id": str(uuid.uuid4()),
+        "label": "#12",
+        "name": "Fourth",
+        "experiment_id": None,
+        "experiment_name": None,
+        "status": "completed",
+        "created_at": "2026-01-01T00:00:00Z",
+        "metrics": {KEY: {"value": 0.6, "n": 2}},
+    }
+    source[1].extend([third, fourth])
+
+    board = create(auth_client, source)
+    assert [(r["label"], r["rank"]) for r in board["rows"]] == [
+        ("#2", 1),
+        ("#10", 1),
+        ("#5", 3),
+        ("#12", 3),
+    ]
+
+    # Global competition rank 3 is preserved on later pages.
+    page_three = auth_client.get(detail(board), {"limit": 1, "offset": 2})
+    assert page_three.status_code == 200
+    assert [(r["label"], r["rank"]) for r in page_three.data["result"]["rows"]] == [
+        ("#5", 3)
+    ]
+
+    # Ascending sort also applies competition ranking (1, 1, 3, 3).
+    asc = auth_client.patch(
+        detail(board), {"sort": {"column": KEY, "dir": "asc"}}, format="json"
+    )
+    assert asc.status_code == 200, asc.data
+    assert [(r["label"], r["rank"]) for r in asc.data["result"]["rows"]] == [
+        ("#5", 1),
+        ("#12", 1),
+        ("#2", 3),
+        ("#10", 3),
+    ]

@@ -15,7 +15,7 @@
 #     none of the modules alpine-slim leaves out (njs, geoip, image-filter,
 #     xslt, acme) nor nginx:alpine's curl are used.
 ARG NODE_IMAGE=futureagi/frontend-base:v1.1.0-dev@sha256:bc90d2229b7155ed6ba69c47f3e5a634a0cd85fafab1e8f6c6609f0c1762e2ad
-ARG NGINX_IMAGE=nginx:1.31.11-alpine-slim@sha256:4914b6d4001f5e5b0543ff428395c5ed68f636cd0316559d5f510bc2ec07f8ca
+ARG NGINX_IMAGE=nginx:1.31.11-alpine-slim@sha256:16e1ee2677b0d3bd86f318c5d92e53e77fd84ee60a51313f712b805367059865
 
 # Stage 1: Build the React app.
 # dist/ is architecture-independent, so build it once on the build host
@@ -38,6 +38,11 @@ ARG VITE_HOST_API=http://localhost:8000
 ARG VITE_ENVIRONMENT=production
 ARG VITE_SKILL_TRACES=off
 ARG VITE_INSIGHTS_HUB=off
+ARG VITE_TOPICS_TAB=off
+ARG VITE_TOPICS_EXPLORE=off
+ARG VITE_TOPICS_LIVE=off
+ARG VITE_TOPICS_CLOSE_LOOP=off
+ARG VITE_WHY_EXPLAINER=off
 # Skills UI flags, each off unless an image build or the container env turns it on.
 ARG VITE_SKILL_CONFLICT_COMPARE=off
 ARG VITE_SKILL_LINK_TOOLS=off
@@ -62,7 +67,7 @@ COPY . ./
 # The files stay in git (README.md links to assets/readme). The build fails if
 # the bundle ever references one of these paths; pass an empty value to keep
 # them all: --build-arg PRUNE_PUBLIC_ASSETS=
-ARG PRUNE_PUBLIC_ASSETS="assets/readme assets/login_signup assets/images/home assets/images/about assets/images/contact assets/images/faqs assets/background"
+ARG PRUNE_PUBLIC_ASSETS="assets/readme assets/login_signup assets/images/home assets/images/about assets/images/contact assets/images/faqs assets/images/evals assets/images/get-started assets/images/conversation assets/background mock/multimodal prototype-mock-sw.js"
 
 # vite.config.js already sets build.sourcemap=false; deleting *.map is a guard
 # so a config change cannot ship source maps.
@@ -75,7 +80,9 @@ RUN yarn build \
             echo "dist/ references a pruned public/ directory above; drop it from PRUNE_PUBLIC_ASSETS" >&2; \
             exit 1; \
         fi; \
-    fi
+    fi \
+    && node scripts/prototype-leak-scan.mjs dist \
+    && rm -f dist/offline-icon-coverage.json dist/.public-bundle-modules.json
 
 # Stage 1b (dev only): live Vite dev server for hot reload. Selected via
 # `target: dev` in docker-compose.dev.yml. Source is bind-mounted at runtime;

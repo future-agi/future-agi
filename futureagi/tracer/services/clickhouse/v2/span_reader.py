@@ -38,7 +38,7 @@ import uuid
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tracer.services.clickhouse.v2.id_remap_sql import (
     NIL_UUID,
@@ -77,6 +77,14 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     restore_promoted_in_attributes_extra,
     trajectory_read_state,
 )
+from tracer.utils.skill_files_read import (
+    nonspan_attributes,
+    stored_events,
+    stored_file_attributes,
+)
+
+if TYPE_CHECKING:
+    from tracer.services.clickhouse.read_budget import ReadDeadline
 
 logger = logging.getLogger(__name__)
 
@@ -386,6 +394,14 @@ def _active_select_sql(
 # ReplacingMergeTree(_version, is_deleted) engine already drops deleted rows under
 # FINAL, so the predicate is redundant and only arms the resurrection bug.
 _FINAL_SKIP_INDEX_SETTINGS = {"use_skip_indexes_if_final": 1}
+
+
+def _utc_text(value: datetime) -> str:
+    """UTC text with microseconds for ``toDateTime64(..., 6, 'UTC')``."""
+    if value.tzinfo is None:
+        raise ValueError("naive datetime")
+    return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S.%f")
+
 
 # A read "as of" a cutoff keeps a row only when its latest version was written by
 # then: a row rewritten later has no eligible version. Both predicates must run
@@ -852,6 +868,27 @@ class TraceUnit:
     observation_type: str
     session_id: str | None
     start_time: datetime
+
+
+@dataclass(frozen=True)
+class SessionRootId:
+    """A trace's earliest root in a session, as ids: the session id asked for,
+    the trace, the root span and its start."""
+
+    trace_session_id: str
+    trace_id: str
+    id: str
+    start_time: datetime
+
+
+def _deadline_settings(deadline: ReadDeadline | None) -> dict[str, Any]:
+    """``_TRACE_UNIT_SETTINGS``, stopping the statement at what is left of
+    ``deadline`` (``ReadDeadlineExceeded`` when too little is left to send it)."""
+    settings: dict[str, Any] = dict(_TRACE_UNIT_SETTINGS)
+    if deadline is not None:
+        cap_ms = deadline.remaining_ms(settings["max_execution_time"] * 1000)
+        settings["max_execution_time"] = max(1, (cap_ms + 999) // 1000)
+    return settings
 
 
 class UnscopedSpanReadError(ValueError):
@@ -2194,6 +2231,107 @@ class CHSpanReader:
         )
         return self._resolve_other(roots, "end_user_id", "end_user_id_remap")
 
+    def root_ids_by_session_ids(
+        self,
+        session_ids: list[str],
+        *,
+        project_id: str,
+        limit: int,
+        deadline: ReadDeadline | None = None,
+    ) -> list[SessionRootId]:
+        """The earliest live root of each trace in the given sessions of one
+        project, as ids only (no span content), ordered by the id asked for,
+        then oldest first.
+
+        Remap-aware like ``roots_by_session_ids``: a root comes back under
+        every id asked for that resolves to its session's survivor, and its
+        latest raw session id decides membership. At most ``limit`` distinct
+        traces are read, so a caller that passes its row ceiling plus one can
+        refuse a larger selection without reading it. Each statement stops at
+        what is left of ``deadline``.
+        """
+        askers, aliases = self.resolve_ids("trace_session_id_remap", session_ids)
+        if not askers or limit <= 0:
+            return []
+        # A span's trace and parent are the same in every version, so the
+        # roots are found first and then reduced to their latest versions.
+        sql = (
+            "SELECT toString(trace_id), toString(id), toString(root_session),"
+            " root_start FROM ("
+            " SELECT trace_id, id,"
+            # A tuple keeps a latest NULL: argMax skips NULL values themselves.
+            " argMax(tuple(trace_session_id), _version).1 AS root_session,"
+            " argMax(start_time, _version) AS root_start,"
+            " argMax(is_deleted, _version) AS root_deleted"
+            " FROM spans"
+            " WHERE project_id = %(pid)s"
+            " AND (parent_span_id IS NULL OR parent_span_id = '')"
+            " AND trace_id IN (SELECT trace_id FROM spans"
+            " WHERE project_id = %(pid)s AND trace_session_id IN %(raw)s"
+            " AND (parent_span_id IS NULL OR parent_span_id = ''))"
+            " GROUP BY trace_id, id"
+            ") WHERE root_deleted = 0 AND root_session IN %(raw)s"
+            " ORDER BY trace_id, root_start, id"
+            " LIMIT 1 BY trace_id"
+            " LIMIT %(limit)s"
+        )
+        raw_ids = sorted(aliases)
+        out: list[SessionRootId] = []
+        traces: set[str] = set()
+        for start in range(0, len(raw_ids), _REMAP_ID_BATCH):
+            rows = self._client.query(
+                sql,
+                parameters={
+                    "pid": str(project_id),
+                    "raw": tuple(raw_ids[start : start + _REMAP_ID_BATCH]),
+                    "limit": int(limit),
+                },
+                settings=_deadline_settings(deadline),
+            ).result_rows
+            for trace_id, span_id, session, started in rows:
+                survivor = aliases.get(str(session))
+                if survivor is None or str(trace_id) in traces:
+                    continue
+                traces.add(str(trace_id))
+                out.extend(
+                    SessionRootId(
+                        trace_session_id=caller,
+                        trace_id=str(trace_id),
+                        id=str(span_id),
+                        start_time=started,
+                    )
+                    for caller in askers[survivor]
+                )
+            if len(traces) >= limit:
+                break
+        out.sort(key=lambda r: (r.trace_session_id, r.start_time, r.id))
+        return out
+
+    def span_ids_in_several_traces(
+        self,
+        span_ids: list[str],
+        *,
+        project_id: str,
+        deadline: ReadDeadline | None = None,
+    ) -> set[str]:
+        """The given span ids that more than one trace of the project holds,
+        in any version. A read keyed by such an id does not name one span."""
+        ids = sorted({str(span_id) for span_id in span_ids if span_id})
+        found: set[str] = set()
+        for start in range(0, len(ids), _REMAP_ID_BATCH):
+            rows = self._client.query(
+                "SELECT id FROM spans"
+                " PREWHERE project_id = %(pid)s AND id IN %(ids)s"
+                " GROUP BY id HAVING uniqExact(trace_id) > 1",
+                parameters={
+                    "pid": str(project_id),
+                    "ids": tuple(ids[start : start + _REMAP_ID_BATCH]),
+                },
+                settings=_deadline_settings(deadline),
+            ).result_rows
+            found.update(str(row[0]) for row in rows)
+        return found
+
     def roots_by_end_user_ids(
         self,
         end_user_ids: list[str],
@@ -2565,6 +2703,7 @@ class CHSpanReader:
                 query_fn=query_fn,
                 state=state,
                 surface="span_activity",
+                project_id=project_id,
             )
             if any(p.missing for p in prefixes):
                 raise TrajectoryContentUnavailable(
@@ -2787,6 +2926,8 @@ class CHSpanReader:
         org_id: str | None = None,
         dedup_via_limit_by: bool = False,
         columns: list[str] | None = None,
+        trace_ids: list[str] | None = None,
+        start_window: tuple[datetime, datetime] | None = None,
     ) -> list[CHSpan] | list[dict]:
         """Equivalent to ObservationSpan.objects.filter(id__in=span_ids).
 
@@ -2808,6 +2949,14 @@ class CHSpanReader:
         ``project_id``, ``project_ids`` or ``org_id`` is required
         (``UnscopedSpanReadError`` otherwise): a span id can be held by
         several projects and organizations.
+
+        ``trace_ids`` and ``start_window`` narrow that scoped read further.
+        ``start_window`` takes two aware datetimes and selects the hour buckets
+        overlapping the window. It filters on the sorting-key expression
+        ``toStartOfHour(start_time)`` and the partition key ``toDate(start_time)``,
+        never on raw ``start_time``: every version of a row that FINAL collapses
+        shares both, so the filter can only drop whole rows, never an inner
+        version (which would resurrect an older one).
         """
         pids = _scope_project_ids(project_ids)
         _require_scope(
@@ -2853,6 +3002,20 @@ class CHSpanReader:
         if org_id:
             where.append("org_id = %(oid)s")
             params["oid"] = str(org_id)
+        if trace_ids is not None:
+            where.append("trace_id IN %(tids)s")
+            params["tids"] = tuple(str(trace_id) for trace_id in trace_ids)
+        if start_window is not None:
+            low, high = start_window
+            where.append(
+                "toDate(start_time) BETWEEN toDate(toDateTime64(%(start_lo)s, 6, 'UTC'))"
+                " AND toDate(toDateTime64(%(start_hi)s, 6, 'UTC'))"
+                " AND toStartOfHour(start_time)"
+                " BETWEEN toStartOfHour(toDateTime64(%(start_lo)s, 6, 'UTC'))"
+                " AND toStartOfHour(toDateTime64(%(start_hi)s, 6, 'UTC'))"
+            )
+            params["start_lo"] = _utc_text(low)
+            params["start_hi"] = _utc_text(high)
         if dedup_via_limit_by:
             sql = _dedup_sql(
                 " AND ".join(where),
@@ -2912,7 +3075,9 @@ class CHSpanReader:
 
         ``project_id``, ``project_ids`` or ``org_id`` is required
         (``UnscopedSpanReadError`` otherwise): a span id can be held by
-        several projects and organizations.
+        several projects and organizations. With ``project_id`` too, a row
+        with no ``org_id`` (the collector writes NULL when the resource has
+        none) belongs to that project and is read; another org's row is not.
         """
         pids = _scope_project_ids(project_ids)
         _require_scope(
@@ -2923,6 +3088,9 @@ class CHSpanReader:
         )
         if not span_ids or (pids is not None and not pids):
             return {}
+        org_predicate = (
+            "(org_id = %(oid)s OR org_id IS NULL)" if project_id else "org_id = %(oid)s"
+        )
 
         columns = _export_columns_for_fields(field_names)
         include_traj = self._traj_state().projects_pointers
@@ -2947,7 +3115,7 @@ class CHSpanReader:
             where.append("project_id IN %(pids)s")
             params["pids"] = pids
         if org_id:
-            where.append("org_id = %(oid)s")
+            where.append(org_predicate)
             params["oid"] = str(org_id)
 
         # With the pointers projected, content, pointers and attributes come
@@ -3011,7 +3179,7 @@ class CHSpanReader:
                     io_where.append("project_id IN %(pids)s")
                     io_params["pids"] = pids
                 if org_id:
-                    io_where.append("org_id = %(oid)s")
+                    io_where.append(org_predicate)
                     io_params["oid"] = str(org_id)
                 io_sql, io_aliases = _export_select_sql(io_cols, io_where, packed=True)
                 io_rows = self._client.query(
@@ -5393,10 +5561,7 @@ class CHSpanReader:
             (most cases — frontend just renders what's present) or will
             need the CH schema to add them in a future migration.
         """
-        try:
-            metadata_parsed = json.loads(span.metadata) if span.metadata else {}
-        except json.JSONDecodeError:
-            metadata_parsed = {}
+        metadata_parsed = nonspan_attributes(span.metadata)
         # span_attributes is the legacy serializer field that flattens
         # attrs_string/number/bool + attributes_extra into one dict — the
         # shape v1 consumers expect. Single source of truth: _ch_span_attributes.
@@ -5407,12 +5572,6 @@ class CHSpanReader:
             tags_parsed = json.loads(span.tags) if span.tags else []
         except json.JSONDecodeError:
             tags_parsed = []
-        try:
-            span_events_parsed = (
-                json.loads(span.span_events) if span.span_events else []
-            )
-        except json.JSONDecodeError:
-            span_events_parsed = []
         return {
             "id": span.id,
             "project": span.project_id,
@@ -5440,7 +5599,7 @@ class CHSpanReader:
             "status_message": span.status_message,
             "tags": tags_parsed,
             "metadata": metadata_parsed,
-            "span_events": span_events_parsed,
+            "span_events": stored_events(span.span_events),
             "provider": span.provider,
             "provider_logo": _provider_logo_url(span.provider),
             "span_attributes": span_attributes,
@@ -5564,7 +5723,8 @@ def merge_span_attributes(
         span_output=span_output,
         payload_encoding=payload_encoding,
     )
-    return out
+    merged: dict[str, Any] = stored_file_attributes(out, ch_numbers=True)
+    return merged
 
 
 def _ch_span_attributes(span: CHSpan) -> dict[str, Any]:
@@ -5599,7 +5759,6 @@ def chspan_to_annotation_source_dict(span: CHSpan) -> dict[str, Any]:
     owns the CHSpan field renames (attrs_* merge, json.loads of the string columns,
     latency→response_time, start/end→created/updated, eval_attributes={}) so the
     preview and content branches never diverge. Pure (no IO)."""
-    metadata = _ch_json_obj(span.metadata, default={})
     return {
         "type": "observation_span",
         "span_id": str(span.id),
@@ -5613,8 +5772,8 @@ def chspan_to_annotation_source_dict(span: CHSpan) -> dict[str, Any]:
         "end_time": span.end_time,
         "input": _maybe_json(span.input),
         "output": _maybe_json(span.output),
-        "metadata": metadata if isinstance(metadata, dict) else {},
-        "events": _ch_json_obj(span.span_events, default=[]),
+        "metadata": nonspan_attributes(span.metadata),
+        "events": stored_events(span.span_events),
         "latency_ms": span.latency_ms,
         # CH has no response_time column; latency_ms is the only timing signal.
         "response_time_ms": span.latency_ms,
@@ -5628,7 +5787,7 @@ def chspan_to_annotation_source_dict(span: CHSpan) -> dict[str, Any]:
         "status_message": span.status_message or None,
         "tags": _ch_json_obj(span.tags, default=[]),
         "span_attributes": _ch_span_attributes(span),
-        "resource_attributes": _ch_json_obj(span.resource_attrs, default={}),
+        "resource_attributes": nonspan_attributes(span.resource_attrs),
         # empty (not omitted) for PG-branch shape parity — CH has no per-eval dict
         "eval_attributes": {},
         # A side listed here is the stored preview, not the full content: the

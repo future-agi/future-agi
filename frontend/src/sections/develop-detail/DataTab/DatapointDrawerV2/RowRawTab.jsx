@@ -204,7 +204,7 @@ export const CopyRowJsonButton = ({ getText }) => {
         }}
         startIcon={
           <Iconify
-            icon={copied ? "solar:check-linear" : "tabler:copy"}
+            icon={copied ? "solar:check-linear" : "solar:copy-linear"}
             width={15}
             sx={{ color: copied ? "status.success.fg" : undefined }}
           />

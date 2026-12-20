@@ -34,6 +34,7 @@ from model_hub.services.experiment_run_writes import (
     _planned,
     _scope,
     _uuid,
+    same_dataset_snapshot,
 )
 from model_hub.services.trial_stability import TrialStability, summarize_trial_stability
 from tfc.routers import primary_required
@@ -94,7 +95,7 @@ def _load_run(
     workspace_id: UUID | str | None,
 ) -> ExperimentRun:
     try:
-        return ExperimentRun.no_workspace_objects.get(
+        return ExperimentRun.no_workspace_objects.select_related("dataset_version").get(
             id=_uuid(run_id), **_scope(organization_id, workspace_id)
         )
     except ExperimentRun.DoesNotExist as exc:
@@ -319,7 +320,7 @@ def compare_experiment_runs(
         metric_id = _uuid(metric_id)
         baseline = _load_run(baseline_run_id, organization_id, workspace_id)
         candidate = _load_run(candidate_run_id, organization_id, workspace_id)
-        if baseline.dataset_version_id != candidate.dataset_version_id:
+        if not same_dataset_snapshot(baseline, candidate):
             raise RunComparisonError("runs must share the same dataset version")
         plan = _plan(baseline)
         if plan != _plan(candidate):

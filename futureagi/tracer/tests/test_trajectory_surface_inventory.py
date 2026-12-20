@@ -364,6 +364,14 @@ CONTENT_READY_HANDLING: dict[str, str] = {
         "runs only while NOT_READY"
     ),
     "tracer/services/clickhouse/v2/physical_span_detail_reads.py": HYDRATES_OR_REFUSES,
+    "tracer/services/clickhouse/v2/query_builders/why_behaviour.py": (
+        "gap: transcript_query cuts each LLM and tool span's stored input and "
+        "output to MAX_TEXT_CHARS for the Why explainer's example pair "
+        "(tracer/services/why/pairs.py), so an items_v1 row gives it the "
+        "preview, not the full text; recorded, not handled. The collector's "
+        "dormant-mode refusal (Config.RequireDormant) keeps every row inline "
+        "in this release, so no items_v1 row reaches it yet"
+    ),
     "tracer/services/clickhouse/v2/span_reader.py": (
         "full rows are hydrated (hydrate_chspans / hydrate_span_dicts); the "
         "activity heads are cut from content refs (hydrate_ref_prefixes) and a "

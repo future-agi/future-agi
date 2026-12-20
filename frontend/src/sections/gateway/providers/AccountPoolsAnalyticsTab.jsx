@@ -5,6 +5,7 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import ButtonBase from "@mui/material/ButtonBase";
 import Chip from "@mui/material/Chip";
+import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
@@ -197,7 +198,11 @@ function AttributionTable({ rows, kind, selectedAccountId, allAccountIdsCsv }) {
           {rows.length === 0 ? (
             <TableRow>
               <TableCell colSpan={8}>
-                <Typography typography="s2" color="text.secondary" sx={{ py: 2 }}>
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  sx={{ py: 2 }}
+                >
                   No attributed requests in this window.
                 </Typography>
               </TableCell>
@@ -212,9 +217,21 @@ function AttributionTable({ rows, kind, selectedAccountId, allAccountIdsCsv }) {
                     : row.account_pool_id || row.id || String(idx);
               const primaryLabel =
                 kind === "user"
-                  ? row.display_name || row.user_label || row.email || row.user_email || (row.user_id === "unattributed" ? "Unattributed" : "Workspace member")
+                  ? row.display_name ||
+                    row.user_label ||
+                    row.email ||
+                    row.user_email ||
+                    (row.user_id === "unattributed"
+                      ? "Unattributed"
+                      : "Workspace member")
                   : kind === "api_key"
-                    ? row.key_name || row.api_key_name || row.key_label || row.key_prefix || (row.api_key_id === "unattributed" ? "Unattributed" : "API key")
+                    ? row.key_name ||
+                      row.api_key_name ||
+                      row.key_label ||
+                      row.key_prefix ||
+                      (row.api_key_id === "unattributed"
+                        ? "Unattributed"
+                        : "API key")
                     : row.label || row.account_label || "Connected account";
               const userEmail = row.email || row.user_email;
               const secondaryLabel =
@@ -224,7 +241,14 @@ function AttributionTable({ rows, kind, selectedAccountId, allAccountIdsCsv }) {
                     : ""
                   : kind === "api_key"
                     ? row.key_prefix || ""
-                    : [row.provider, row.scope === "workspace_pool" ? "Team Shared" : row.scope === "personal" ? "Personal" : row.scope]
+                    : [
+                        row.provider,
+                        row.scope === "workspace_pool"
+                          ? "Team Shared"
+                          : row.scope === "personal"
+                            ? "Personal"
+                            : row.scope,
+                      ]
                         .filter(Boolean)
                         .join(" · ");
 
@@ -265,7 +289,8 @@ function AttributionTable({ rows, kind, selectedAccountId, allAccountIdsCsv }) {
                         allAccountIdsCsv,
                       ),
                 userId: kind === "user" ? row.user_id || row.id : undefined,
-                apiKeyId: kind === "api_key" ? row.api_key_id || row.id : undefined,
+                apiKeyId:
+                  kind === "api_key" ? row.api_key_id || row.id : undefined,
               });
 
               return (
@@ -280,7 +305,11 @@ function AttributionTable({ rows, kind, selectedAccountId, allAccountIdsCsv }) {
                         {primaryLabel}
                       </Typography>
                       {secondaryLabel && (
-                        <Typography typography="s3" color="text.secondary" noWrap>
+                        <Typography
+                          typography="s3"
+                          color="text.secondary"
+                          noWrap
+                        >
                           {secondaryLabel}
                         </Typography>
                       )}
@@ -310,15 +339,15 @@ function AttributionTable({ rows, kind, selectedAccountId, allAccountIdsCsv }) {
                   </TableCell>
                   <TableCell align="right">
                     {!unattributed && (
-                      <Button
-                        size="small"
-                        variant="text"
+                      <Link
                         component={RouterLink}
                         href={logsHref}
                         data-testid={`account-analytics-view-logs-${kind}-${rowId}`}
+                        underline="always"
+                        typography="s2"
                       >
                         View Logs
-                      </Button>
+                      </Link>
                     )}
                   </TableCell>
                 </TableRow>
@@ -359,7 +388,11 @@ function RecentLogsTable({ logs, selectedAccountId }) {
           {logs.length === 0 ? (
             <TableRow>
               <TableCell colSpan={9}>
-                <Typography typography="s2" color="text.secondary" sx={{ py: 2 }}>
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  sx={{ py: 2 }}
+                >
                   No recent requests in this window.
                 </Typography>
               </TableCell>
@@ -369,7 +402,8 @@ function RecentLogsTable({ logs, selectedAccountId }) {
               const id = entry.id || entry.request_id || String(idx);
               const isError =
                 Boolean(entry.is_error) ||
-                (Number(entry.status_code) >= 400 && Number(entry.status_code) < 600);
+                (Number(entry.status_code) >= 400 &&
+                  Number(entry.status_code) < 600);
               const logsHref = buildGatewayLogsHref({
                 accountPoolId: entry.account_pool_id || selectedAccountId,
                 logId: entry.id || undefined,
@@ -383,7 +417,9 @@ function RecentLogsTable({ logs, selectedAccountId }) {
                 >
                   <TableCell sx={NUM_SX}>
                     <Typography typography="s3" color="text.secondary" noWrap>
-                      {formatLastUsed(entry.started_at || entry.created_at || entry.timestamp)}
+                      {formatLastUsed(
+                        entry.started_at || entry.created_at || entry.timestamp,
+                      )}
                     </Typography>
                   </TableCell>
                   <TableCell>
@@ -399,8 +435,19 @@ function RecentLogsTable({ logs, selectedAccountId }) {
                   <TableCell>
                     <Typography typography="s3" color="text.secondary" noWrap>
                       {[
-                        entry.user_label || entry.user_email || (entry.user_id === "unattributed" ? "Unattributed" : entry.user_id ? "Workspace member" : null),
-                        entry.api_key_name || (entry.api_key_id === "unattributed" ? "Unattributed" : entry.api_key_id ? "API key" : null),
+                        entry.user_label ||
+                          entry.user_email ||
+                          (entry.user_id === "unattributed"
+                            ? "Unattributed"
+                            : entry.user_id
+                              ? "Workspace member"
+                              : null),
+                        entry.api_key_name ||
+                          (entry.api_key_id === "unattributed"
+                            ? "Unattributed"
+                            : entry.api_key_id
+                              ? "API key"
+                              : null),
                       ]
                         .filter(Boolean)
                         .join(" · ") || "—"}
@@ -413,7 +460,9 @@ function RecentLogsTable({ logs, selectedAccountId }) {
                     {formatUsd(entry.cost_usd ?? entry.total_cost_usd ?? 0)}
                   </TableCell>
                   <TableCell align="right" sx={NUM_SX}>
-                    {entry.latency_ms != null ? `${Math.round(Number(entry.latency_ms))} ms` : "—"}
+                    {entry.latency_ms != null
+                      ? `${Math.round(Number(entry.latency_ms))} ms`
+                      : "—"}
                   </TableCell>
                   <TableCell>
                     <Chip
@@ -430,15 +479,15 @@ function RecentLogsTable({ logs, selectedAccountId }) {
                     />
                   </TableCell>
                   <TableCell align="right">
-                    <Button
-                      size="small"
-                      variant="text"
+                    <Link
                       component={RouterLink}
                       href={logsHref}
                       data-testid={`account-analytics-recent-view-${id}`}
+                      underline="always"
+                      typography="s2"
                     >
                       View Logs
-                    </Button>
+                    </Link>
                   </TableCell>
                 </TableRow>
               );
@@ -491,7 +540,11 @@ export default function AccountPoolsAnalyticsTab({
       if (id && !map.has(id)) {
         map.set(id, {
           id,
-          label: row.label || row.account_label || row.provider || "Connected account",
+          label:
+            row.label ||
+            row.account_label ||
+            row.provider ||
+            "Connected account",
         });
       }
     }
@@ -535,7 +588,13 @@ export default function AccountPoolsAnalyticsTab({
         alignItems={{ xs: "stretch", md: "center" }}
         spacing={1.25}
       >
-        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          flexWrap="wrap"
+          useFlexGap
+        >
           <SegmentedControl
             ariaLabel="Usage time range"
             testIdPrefix="account-analytics-range"
@@ -571,7 +630,13 @@ export default function AccountPoolsAnalyticsTab({
           </TextField>
         </Stack>
 
-        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          flexWrap="wrap"
+          useFlexGap
+        >
           <Button
             size="small"
             variant="outlined"
@@ -602,6 +667,7 @@ export default function AccountPoolsAnalyticsTab({
           data-testid="account-analytics-error"
           action={
             <Button
+              variant="outlined"
               size="small"
               color="inherit"
               onClick={() => analyticsQuery.refetch()}
@@ -695,7 +761,11 @@ export default function AccountPoolsAnalyticsTab({
               <Typography typography="m3" fontWeight={600} sx={{ mb: 0.5 }}>
                 No routed requests in this window
               </Typography>
-              <Typography typography="s2" color="text.secondary" sx={{ mb: 1.5 }}>
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                sx={{ mb: 1.5 }}
+              >
                 {selectedAccountId
                   ? "No requests have routed through this connected account in the selected time range."
                   : "Send requests through your connected accounts to see per-user, per-API-key, and per-account attribution here."}

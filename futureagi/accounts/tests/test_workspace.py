@@ -142,9 +142,11 @@ STORED_ROLE = {
     "Owner": "workspace_admin",
     "Admin": "workspace_admin",
     "Member": "workspace_member",
+    "Operator": "workspace_operator",
     "Viewer": "workspace_viewer",
     "Workspace Admin": "workspace_admin",
     "Workspace Member": "workspace_member",
+    "Workspace Operator": "workspace_operator",
     "Workspace Viewer": "workspace_viewer",
 }
 
@@ -1789,7 +1791,7 @@ class TestWorkspaceMembersAddAPI:
         assert membership.level == Level.STRING_TO_LEVEL[expected]
         assert membership.level <= Level.WORKSPACE_ADMIN
 
-    @pytest.mark.parametrize("role", ["Owner", "Admin", "Member", "Viewer"])
+    @pytest.mark.parametrize("role", ["Owner", "Admin", "Member", "Operator", "Viewer"])
     def test_a_workspace_admin_cannot_assign_an_organization_role(
         self, workspace_admin_client, second_workspace, organization, workspace, role
     ):

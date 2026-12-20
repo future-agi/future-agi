@@ -280,10 +280,18 @@ describe("VersionsPanel", () => {
   });
 
   it("shows the uploaded bundle's local build time in History", () => {
-    state.versions = { ...VERSIONS, environment: [item({
-      id: "uploaded", label: "v1", source_kind: "bundle",
-      built_at: "2026-12-01T10:00:00Z", bundle_digest: "sha256:abc",
-    })] };
+    state.versions = {
+      ...VERSIONS,
+      environment: [
+        item({
+          id: "uploaded",
+          label: "v1",
+          source_kind: "bundle",
+          built_at: "2026-12-01T10:00:00Z",
+          bundle_digest: "sha256:abc",
+        }),
+      ],
+    };
     render(<VersionsPanel env={ENV} />);
     expect(row("environment", "v1")).toHaveTextContent(
       `Uploaded bundle (built locally at ${fDateTime("2026-12-01T10:00:00Z")})`,
@@ -1290,7 +1298,7 @@ describe("VersionsPanel", () => {
         "New runs use it. If this combination hasn't run before, the next run prepares it first.",
       );
       await user.click(
-        within(dialog).getByRole("button", { name: "Roll back to env v1" }),
+        within(dialog).getByRole("button", { name: "Roll back" }),
       );
 
       expect(move.calls).toEqual([
@@ -1313,6 +1321,33 @@ describe("VersionsPanel", () => {
       ).toBeInTheDocument();
     });
 
+    it("names a long-named version by its number in the roll back actions", async () => {
+      const longName =
+        "Add 8 skip-the-draft scenarios for cooperative and skeptical callers";
+      state.versions = {
+        ...VERSIONS,
+        environment: VERSIONS.environment.map((version) =>
+          version.id === "e1" ? { ...version, name: longName } : version,
+        ),
+      };
+      const user = userEvent.setup();
+      render(<VersionsPanel env={ENV} />);
+
+      const menu = await openActions(user, "environment", `v1 · ${longName}`);
+      await user.click(
+        within(menu).getByRole("menuitem", {
+          name: "Roll back to environment v1",
+        }),
+      );
+
+      const dialog = confirmDialog(
+        `Roll back to environment v1 · ${longName}?`,
+      );
+      expect(
+        within(dialog).getByRole("button", { name: "Roll back" }),
+      ).toBeInTheDocument();
+    });
+
     it("checks against the default seen when the roll back was opened", async () => {
       const user = userEvent.setup();
       const { rerender } = render(<VersionsPanel env={ENV} />);
@@ -1330,7 +1365,7 @@ describe("VersionsPanel", () => {
       };
       rerender(<VersionsPanel env={ENV} />);
       await user.click(
-        within(dialog).getByRole("button", { name: "Roll back to env v1" }),
+        within(dialog).getByRole("button", { name: "Roll back" }),
       );
 
       // The server can then refuse it instead of moving a default the reader
@@ -1352,7 +1387,7 @@ describe("VersionsPanel", () => {
       const dialog = confirmDialog("Roll back to scenarios v0?");
       await user.click(
         within(dialog).getByRole("button", {
-          name: "Roll back to scenarios v0",
+          name: "Roll back",
         }),
       );
 
@@ -1438,7 +1473,7 @@ describe("VersionsPanel", () => {
       await rollBack(user, "environment", "v1");
       const dialog = confirmDialog("Roll back to environment v1?");
       await user.click(
-        within(dialog).getByRole("button", { name: "Roll back to env v1" }),
+        within(dialog).getByRole("button", { name: "Roll back" }),
       );
 
       expect(
@@ -1471,7 +1506,7 @@ describe("VersionsPanel", () => {
       await rollBack(user, "environment", "v1");
       const dialog = confirmDialog("Roll back to environment v1?");
       await user.click(
-        within(dialog).getByRole("button", { name: "Roll back to env v1" }),
+        within(dialog).getByRole("button", { name: "Roll back" }),
       );
       await waitFor(() =>
         expect(confirmDialog("Roll back to environment v1?")).toBeNull(),
@@ -1529,7 +1564,7 @@ describe("VersionsPanel", () => {
       await rollBack(user, "environment", "v1");
       const dialog = confirmDialog("Roll back to environment v1?");
       await user.click(
-        within(dialog).getByRole("button", { name: "Roll back to env v1" }),
+        within(dialog).getByRole("button", { name: "Roll back" }),
       );
 
       await waitFor(() =>

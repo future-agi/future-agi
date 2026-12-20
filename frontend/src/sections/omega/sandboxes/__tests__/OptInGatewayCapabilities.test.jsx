@@ -51,6 +51,7 @@ const ADMITTED_MANIFEST_ROUTES = Object.freeze([
   "exec",
   "cancel",
   "files",
+  "filesWatch",
   "file",
   "download",
   "upload",

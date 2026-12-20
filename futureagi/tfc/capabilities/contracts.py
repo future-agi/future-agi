@@ -65,5 +65,7 @@ class CapabilitiesResponseSerializer(serializers.Serializer):
     metrics_enabled = serializers.BooleanField(default=False)
     # A person's own coding agent can submit an Epoch attempt (rollout, not plan).
     coding_agent_attempts_enabled = serializers.BooleanField(default=False)
+    # Managed voice provider call-log import into Observe (deployment switch, not plan).
+    voice_provider_import_enabled = serializers.BooleanField(default=False)
     license = LicenseDetailsSerializer(required=False, allow_null=True)
     instance_id = serializers.UUIDField(required=False, allow_null=True)

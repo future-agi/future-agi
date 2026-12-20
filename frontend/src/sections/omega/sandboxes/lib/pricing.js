@@ -4,7 +4,7 @@
  * Mirrors the sealed rate card in omega-ee (`packages/billing/src/sandbox-pricing.ts`):
  *   - Compute CPU: $0.048 / vCPU-hour ($0.00001333 / vCPU-second)
  *   - Compute RAM: $0.015 / GiB-hour  ($0.00000417 / GiB-second)
- *   - Egress:      $0.16 / GB (first 1 GB/month free)
+ *   - Egress:      $0.12 / GB std ($0.16 / GB prem; 1 GB Dev · 10 GB Team · 100 GB Business / mo free)
  *   - Storage:     $0.13 / GB-month (first 5 GB free)
  *   - Infrastructure failures (`failed_infra`): $0.00 billed.
  */
@@ -114,8 +114,10 @@ export const OMEGA_SANDBOX_RATES = Object.freeze({
   ramUsdPerGibHour: 0.015,
   cpuUsdPerVcpuSecond: 0.048 / SECONDS_PER_HOUR,
   ramUsdPerGibSecond: 0.015 / SECONDS_PER_HOUR,
-  egressUsdPerGb: 0.16,
+  egressUsdPerGb: 0.12,
+  egressPremiumUsdPerGb: 0.16,
   egressFreeGbPerMonth: 1,
+  egressFreeGbByPlan: Object.freeze({ developer: 1, team: 10, business: 100 }),
   storageUsdPerGbMonth: 0.13,
   storageFreeGb: 5,
   failedInfraChargeUsd: 0,

@@ -21,7 +21,12 @@ from model_hub.services.evaluator_comparison_identity import (
     comparison_trial,
     project_selection,
 )
-from model_hub.services.experiment_run_writes import RunWriteError, _canonical, _planned
+from model_hub.services.experiment_run_writes import (
+    RunWriteError,
+    _canonical,
+    _planned,
+    same_dataset_snapshot,
+)
 from model_hub.services.persisted_run_comparison import _bindings
 from model_hub.services.results_catalog import (
     INCOMPLETE_EVIDENCE_CODE,
@@ -910,7 +915,7 @@ def _select_population(
         signatures = _shared_signatures(signatures)
     for run in runs[1:]:
         if (
-            run.dataset_version_id != reference.dataset_version_id
+            not same_dataset_snapshot(run, reference)
             or plans[str(run.id)] != plan
             or signatures[str(run.id)] != signatures[str(reference.id)]
         ):

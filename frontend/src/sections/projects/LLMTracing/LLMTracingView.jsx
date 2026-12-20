@@ -143,11 +143,19 @@ import {
   getSystemMetricFilterDefinition,
 } from "src/utils/prototypeObserveUtils";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
+import {
+  displayTemplatesEqual,
+  normalizeDisplayTemplate,
+} from "./traceDisplayTemplate";
 import { useParams, useNavigate } from "react-router";
 import axios, { endpoints } from "src/utils/axios";
 
 import { PROJECT_SOURCE } from "src/utils/constants";
 import { OBSERVE_LIST_REFRESH_EVENT } from "../observeEvents";
+import TraceCompareDrawer, {
+  parseCompareTraces,
+  serializeCompareTraces,
+} from "./TraceCompareDrawer";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { viewSeed } from "../observeScope";
 import { useLLMTracingFilters } from "./useLLMTracingFilters";
@@ -208,16 +216,29 @@ import { getObservePaneTabLabel } from "./observePaneTabLabels";
 import SelectAllBanner from "./SelectAllBanner";
 import { getSelectionCountState } from "./listTotalMetadata";
 import { spanSourceIdsFromPhysicalRowIds } from "./spanPhysicalIdentity";
-import { traceIdsFromGridRowIds } from "./traceGridRowId";
+import DeleteTracesDialog from "src/components/traceDetail/DeleteTracesDialog";
+import {
+  traceListDeleteActions,
+  useCanDeleteTraces,
+} from "src/components/traceDetail/traceDelete";
+import {
+  traceIdsFromGridRowIds,
+  traceRefsFromGridRowIds,
+} from "./traceGridRowId";
 import { normalizeVoiceCallSavedFilters } from "./voiceCallFilterFields";
-import { serializeTraceFiltersForPersistence } from "./filter_persistence";
+import {
+  removeExtraFiltersAndSyncStorage,
+  serializeTraceFiltersForPersistence,
+} from "./filter_persistence";
 import useProjectFilterField from "../UsersView/useProjectFilterField";
 import FilterChips from "./FilterChips";
 import {
   OBSERVE_SKILL_COPY,
+  filterPanelDateFilter,
   filtersSignature,
   hasSkillFilter,
   hydrateFiltersWithSkills,
+  observeRange,
   parseLinkSort,
   parseSkillSource,
   reconcileSkillItems,
@@ -800,6 +821,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     false,
   );
   const [showCompare, setShowCompare] = useUrlState("showCompare", false);
+  const [compareTracesParam, setCompareTracesParam, removeCompareTracesParam] =
+    useUrlState("compareTraces", "");
+  const isTraceCompareOpen = Boolean(compareTracesParam);
   const [excludeSimulationCalls, setExcludeSimulationCalls] = useUrlState(
     "remove_simulation_calls",
   );
@@ -833,6 +857,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     totalMatchingIsLowerBound: false,
   });
   const [openAnnotateDrawer, setOpenAnnotateDrawer] = useState(false);
+  const canDeleteTraces = useCanDeleteTraces();
+  // The trace ids the delete dialog confirms. They stay set while the dialog
+  // closes, so its text does not change during the close.
+  const [deleteTraceIds, setDeleteTraceIds] = useState([]);
+  const [deleteTracesOpen, setDeleteTracesOpen] = useState(false);
   const [openCustomColumn, setOpenCustomColumn] = useState(false);
   // A link's chip scope seeds extraFilters synchronously, so the trace list's
   // first request already carries it. Seeding it from an effect left a first
@@ -1150,6 +1179,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     () => traceIdsFromGridRowIds(selectedTraces),
     [selectedTraces],
   );
+  const selectedTraceRefs = useMemo(
+    () => traceRefsFromGridRowIds(selectedTraces, observeId),
+    [selectedTraces, observeId],
+  );
+  const compareTraces = useMemo(
+    () => parseCompareTraces(compareTracesParam, observeId),
+    [compareTracesParam, observeId],
+  );
 
   const {
     openReplaySessionDrawer,
@@ -1288,6 +1325,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     setActiveViewConfig,
     registerGetViewConfig,
   } = useObserveHeader();
+  const [displayTemplate, setDisplayTemplate] = useState(null);
 
   // keepPrevious: hold `source` across refetch so projectSource doesn't flicker
   // undefined mid-switch (would drop the voice saved-view custom columns).
@@ -1337,7 +1375,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   useEffect(() => {
     if (projectSource !== PROJECT_SOURCE.SIMULATOR) return undefined;
 
-    const refreshSimulatorRows = () => {
+    const refreshSimulatorRows = (event) => {
+      if (event?.detail?.passive) return;
       const activeGridRef =
         selectedGraph === "compare"
           ? compareCallLogsGridRef
@@ -2340,6 +2379,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       // reset explicitly; AG Grid columnState also needs an imperative reset.
       setExtraFilters((prev) => (prev.length === 0 ? prev : []));
       setViewMode(DEFAULT_DISPLAY_CONFIG.viewMode);
+      setDisplayTemplate(null);
       pendingColumnStateRef.current = null;
       pendingSavedColsRef.current = null;
       appliedIdSetKeyRef.current = null;
@@ -2482,6 +2522,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     queryClient.invalidateQueries({ queryKey: ["primary-graph"] });
 
     // Apply display settings
+    setDisplayTemplate(
+      normalizeDisplayTemplate(activeViewConfig.display_template),
+    );
     const display = activeViewConfig.display || {};
     if (display.viewMode) setViewMode(display.viewMode);
     if (display.cellHeight) setCellHeight(display.cellHeight);
@@ -2789,9 +2832,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   const handleChipRemoveFilter = useCallback(
     (idx) => {
       startObserveFilterTimer("chip_remove");
-      setExtraFilters((prev) => prev.filter((_, i) => i !== idx));
+      const next = removeExtraFiltersAndSyncStorage(
+        extraFilters,
+        [idx],
+        filtersStorageKey,
+      );
+      setExtraFilters(next);
     },
-    [setExtraFilters],
+    [extraFilters, setExtraFilters, filtersStorageKey],
   );
   const handleChipClearFilters = useCallback(() => {
     startObserveFilterTimer("chip_clear", 0);
@@ -3099,6 +3147,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         selectedTab === "trace" ? primaryTraceFilters : primarySpanFilters,
       ),
       extra_filters: serializeTraceFiltersForPersistence(extraFilters),
+      ...(displayTemplate ? { display_template: displayTemplate } : {}),
     };
     if (showCompare) {
       config.compare_filters = serializeTraceFiltersForPersistence(
@@ -3135,6 +3184,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     isPhone,
     columns,
     columnKey,
+    displayTemplate,
   ]);
 
   useEffect(() => {
@@ -3579,9 +3629,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         if (!baselineIds.has(col?.id)) return true;
       }
     }
+    if (
+      !displayTemplatesEqual(displayTemplate, activeViewConfig.display_template)
+    ) {
+      return true;
+    }
     return false;
   }, [
     activeViewConfig,
+    displayTemplate,
     hydrateProjectFilterList,
     extraFilters,
     selectedTab,
@@ -3650,6 +3706,26 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     }
     return { from: from.toISOString(), to: to.toISOString() };
   }, [primaryTraceDateFilter]);
+  // The filter panel's Skills pickers (File read among them) list values for
+  // the range of the list the panel is editing, not a fixed last 7 days.
+  const skillValueRange = useMemo(() => {
+    const panelDates = filterPanelDateFilter({
+      tab: selectedTab,
+      target: filterTarget,
+      primaryTrace: primaryTraceDateFilter,
+      primarySpans: primarySpanDateFilter,
+      compareTrace: compareTraceDateFilter,
+      compareSpans: compareSpansDateFilter,
+    });
+    return observeRange(panelDates);
+  }, [
+    selectedTab,
+    filterTarget,
+    primaryTraceDateFilter,
+    primarySpanDateFilter,
+    compareTraceDateFilter,
+    compareSpansDateFilter,
+  ]);
   const extraFiltersSignature = useMemo(
     () => filtersSignature(toBackendFilters(extraFilters)),
     [extraFilters],
@@ -4190,10 +4266,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           }}
           onRemoveFilters={(indices) => {
             // A Skill chip is one correlation group of several items.
-            const remove = new Set(indices);
             setExternalFilterAnchor(null);
             startObserveFilterTimer("chip_remove");
-            setExtraFilters((prev) => prev.filter((_, i) => !remove.has(i)));
+            const next = removeExtraFiltersAndSyncStorage(
+              extraFilters,
+              indices,
+              filtersStorageKey,
+            );
+            setExtraFilters(next);
           }}
           onClearAll={() => {
             setExternalFilterAnchor(null);
@@ -4667,6 +4747,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 if (selectedTab === "trace") setPrimaryTraceDateFilter(update);
                 else setPrimarySpanDateFilter(update);
               }}
+              skillPickerWindow={skillValueRange}
               hasActiveFilter={hasActiveFilter}
               canSaveView={canSaveViewDeferred}
               onSaveView={handleSaveView}
@@ -4814,8 +4895,29 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 // Annotate requires a span — hide on trace tab. A test is
                 // made from whole conversations: first on the trace tab, and
                 // off on the spans tab, with the reason.
+                const compareAction = {
+                  id: "compare",
+                  label: "Compare traces",
+                  icon: "solar:columns-2-linear",
+                  requiresExactCount: 2,
+                  prominent: true,
+                };
+                // Delete is offered on the project's trace tab only, and
+                // refused for a select-all (see traceListDeleteActions).
+                const deleteAction = traceListDeleteActions({
+                  projectId: observeId,
+                  pickedIds: selectedTraceIds,
+                  selectAll: allTracesSelected || filterSelectionMode,
+                  selectAllCount: traceSelectionCount.count,
+                  canDelete: canDeleteTraces,
+                });
                 return selectedTab === "trace"
-                  ? [evidenceAction, ...all.filter((a) => a.id !== "annotate")]
+                  ? [
+                      evidenceAction,
+                      compareAction,
+                      ...all.filter((a) => a.id !== "annotate"),
+                      ...deleteAction,
+                    ]
                   : [
                       {
                         ...evidenceAction,
@@ -4951,6 +5053,18 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   setEvidenceAnchor(anchor);
                   return;
                 }
+                if (actionId === "compare") {
+                  if (
+                    selectedTab === "trace" &&
+                    !filterSelectionMode &&
+                    selectedTraceRefs.length === 2
+                  ) {
+                    setCompareTracesParam(
+                      serializeCompareTraces(selectedTraceRefs),
+                    );
+                  }
+                  return;
+                }
                 const isSelectAll =
                   selectedTab === "trace"
                     ? allTracesSelected
@@ -4976,7 +5090,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 // opted into filter-mode selection via the banner
                 // (`filterSelectionMode`). The popover's submit then
                 // dispatches a filter-mode payload to the backend.
-                if (isSelectAll && ["tags", "annotate"].includes(actionId)) {
+                if (
+                  isSelectAll &&
+                  ["tags", "annotate", "delete"].includes(actionId)
+                ) {
                   enqueueSnackbar(
                     "Deselect 'all' and pick specific items for this action",
                     { variant: "info" },
@@ -5036,6 +5153,19 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     break;
                   case "annotate":
                     setOpenAnnotateDrawer(true);
+                    break;
+                  case "delete":
+                    // The same ids the menu counted: the picked rows of the
+                    // trace list, never a select-all (refused above).
+                    if (
+                      selectedTab === "trace" &&
+                      observeId &&
+                      !filterSelectionMode &&
+                      selectedTraceIds.length > 0
+                    ) {
+                      setDeleteTraceIds(selectedTraceIds);
+                      setDeleteTracesOpen(true);
+                    }
                     break;
                   default:
                     break;
@@ -5558,6 +5688,23 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 }}
               />
             </Suspense>
+            <DeleteTracesDialog
+              open={deleteTracesOpen}
+              onClose={() => setDeleteTracesOpen(false)}
+              projectId={observeId}
+              traceIds={deleteTraceIds}
+              onDeleted={() => {
+                // Only after a delete: a refused or failed one keeps the
+                // selection so it can be retried.
+                setDeleteTracesOpen(false);
+                refreshGridRef(primaryTraceGridRef, { purge: true });
+                deselectGridRef(primaryTraceGridRef);
+                if (selectedGraph === "compare") {
+                  refreshGridRef(compareTraceGridRef, { purge: true });
+                  deselectGridRef(compareTraceGridRef);
+                }
+              }}
+            />
             <Suspense fallback={null}>
               <AnnotateDrawer
                 open={openAnnotateDrawer}
@@ -5682,6 +5829,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     }
                     sourceConfirmed={traceListProjectReady}
                     onSkillLinksExist={handleSkillLinksExist}
+                    displayTemplate={displayTemplate}
                   />
                 </Suspense>
               </Box>
@@ -5929,6 +6077,19 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           </Box>
         </Box>
       </Box>
+      <TraceCompareDrawer
+        open={isTraceCompareOpen}
+        traces={compareTraces}
+        projectId={observeId}
+        onClose={() => removeCompareTracesParam()}
+        onSwap={() => {
+          if (compareTraces.length === 2) {
+            setCompareTracesParam(
+              serializeCompareTraces([compareTraces[1], compareTraces[0]]),
+            );
+          }
+        }}
+      />
       {/* Old LLMFiltersDrawer removed — replaced by FilterPanel in ObserveToolbar */}
     </Box>
   );

@@ -16,7 +16,10 @@ import { UI_ONLY_FEATURES } from "../../../uiOnlyFeatures";
 import RunSimulationMenu from "../RunSimulationMenu";
 import {
   CLIENT_FIRST_WITH,
+  CI_PASS_THRESHOLD,
   CLIENT_INSTALL,
+  CLOUD_API_URL,
+  ciBlocks,
   cliSteps,
   nodeBlocks,
   openRewardExample,
@@ -210,11 +213,12 @@ describe("Run from code", () => {
       "CLI",
       "Python",
       "Node",
+      "Scheduled CI",
       "Your agent (MCP)",
       "Improve",
       "Train externally",
     ]);
-    for (const left of ["CI", "Environment release"])
+    for (const left of ["Environment release"])
       expect(within(panel).queryByRole("button", { name: left })).toBeNull();
   });
 
@@ -428,6 +432,7 @@ describe("Run from code", () => {
       "CLI",
       "Python",
       "Node",
+      "Scheduled CI",
       "Your agent (MCP)",
       "Train externally",
     ]);
@@ -558,5 +563,60 @@ describe("Run from code", () => {
     expect(snippet).not.toContain("/environments/");
     expect(snippet).not.toContain("/tools/call");
     expect(snippet).not.toContain("/finish");
+  });
+
+  it("shows a scheduled CI recipe over REST endpoints that exist", async () => {
+    renderMenu();
+    const { user, panel } = await openPanel();
+    await user.click(
+      within(panel).getByRole("button", { name: "Scheduled CI" }),
+    );
+    const workflow = within(panel).getByText(
+      (_, el) =>
+        el?.tagName === "PRE" &&
+        (el.textContent ?? "").startsWith("name: Scheduled simulation"),
+    );
+    const text = workflow.textContent ?? "";
+    expect(text).toContain('- cron: "0 6 * * *"');
+    expect(text).toContain(`FI_BASE_URL: ${CLOUD_API_URL}`);
+    expect(text).toContain("ENV_ID: 6f1c2a90-env");
+    expect(text).toContain("ENV_VERSION_ID: <environment-version-id>");
+    expect(text).toContain(`PASS_THRESHOLD: ${CI_PASS_THRESHOLD}`);
+    expect(text).toContain(
+      '"$FI_BASE_URL/simulate/api/harness-environments/$ENV_ID/run/"',
+    );
+    expect(text).toContain(
+      '-H "Idempotency-Key: gha-${{ github.run_id }}-${{ github.run_attempt }}"',
+    );
+    expect(text).toContain(
+      '\\"environment_version_id\\": \\"$ENV_VERSION_ID\\"',
+    );
+    expect(text).toContain("/simulate/v3/test-executions/$RUN_ID/calls/");
+    expect(text).toContain("FI_API_KEY: ${{ secrets.FI_API_KEY }}");
+    expect(text).toContain("exit !(rate >= min)");
+    // Only the REST API: no client flags that the CLI does not have.
+    expect(text).not.toMatch(/\bfagi\b/);
+    expect(
+      within(panel).getByText(
+        (_, el) =>
+          el?.tagName === "PRE" &&
+          (el.textContent ?? "").includes(
+            "/simulate/api/harness-environments/6f1c2a90-env/suite-schedules/",
+          ),
+      ),
+    ).toBeVisible();
+  });
+
+  it("points the CI recipe at a self-hosted install and its credit limit", () => {
+    const [workflow] = ciBlocks({
+      envId: "env-1",
+      trials: 2,
+      epochs: false,
+      sdkUrls: { apiUrl: "https://fi.acme.test", tracesUrl: "" },
+      maxCredits: 500,
+    });
+    expect(workflow.code).toContain("FI_BASE_URL: https://fi.acme.test");
+    expect(workflow.code).toContain('{\\"trials\\": 2,');
+    expect(workflow.code).toContain('\\"max_credits\\": 500}');
   });
 });

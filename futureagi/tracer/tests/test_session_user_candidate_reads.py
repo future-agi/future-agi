@@ -1252,7 +1252,7 @@ def test_session_has_eval_unknown_configs_are_resolved_once_for_all_batches(
         def values_list(*_args, **_kwargs):
             return [config_id]
 
-    def config_filter(**kwargs):
+    def config_filter(*_args, **kwargs):
         filter_calls.append(kwargs)
         return _ConfigQuery()
 
@@ -1529,7 +1529,7 @@ def test_org_session_has_eval_branches_colliding_trace_ids_by_project(monkeypatc
         def values_list(self, *_args, **_kwargs):
             return list(self.config_ids)
 
-    def _filter_configs(**kwargs):
+    def _filter_configs(*_args, **kwargs):
         project_ids = tuple(str(value) for value in kwargs["project_id__in"])
         return _ConfigQuery([config_by_project[value] for value in project_ids])
 

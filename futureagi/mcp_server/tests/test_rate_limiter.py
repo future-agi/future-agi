@@ -1,5 +1,6 @@
 """Tests for MCP Server rate limiter."""
 
+import datetime
 import os
 import sys
 import time
@@ -11,9 +12,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.core.cache import cache
 
-from mcp_server.exceptions import RateLimitExceededError
-from mcp_server.constants import RATE_LIMITS
 from mcp_server import rate_limiter
+from mcp_server.constants import RATE_LIMITS
+from mcp_server.exceptions import RateLimitExceededError
 from mcp_server.rate_limiter import (
     TIER_MAPPING,
     check_rate_limit,
@@ -295,6 +296,18 @@ class TestBasicPlanParity:
             check_rate_limit("org-basic", tier)
 
 
+def test_rate_limits_are_monotonic_across_tiers():
+    """Paying tiers must never have lower limits than lower tiers."""
+    tier_order = ("free", "basic", "pro", "enterprise")
+    for lower, higher in zip(tier_order[:-1], tier_order[1:], strict=True):
+        assert RATE_LIMITS[lower]["per_minute"] <= RATE_LIMITS[higher]["per_minute"]
+        assert RATE_LIMITS[lower]["per_day"] <= RATE_LIMITS[higher]["per_day"]
+        low_sessions = RATE_LIMITS[lower]["concurrent_sessions"]
+        high_sessions = RATE_LIMITS[higher]["concurrent_sessions"]
+        if high_sessions is not None:
+            assert low_sessions is not None and low_sessions <= high_sessions
+
+
 def test_other_plan_limits_are_unchanged():
     assert RATE_LIMITS["free"] == {
         "per_minute": 200,
@@ -302,7 +315,7 @@ def test_other_plan_limits_are_unchanged():
         "concurrent_sessions": 5,
     }
     assert RATE_LIMITS["pro"] == {
-        "per_minute": 100,
+        "per_minute": 200,
         "per_day": 10_000,
         "concurrent_sessions": 5,
     }
@@ -407,8 +420,13 @@ class TestConcurrentLimitBoundary:
         organization's daily window never actually reset. Only the first call
         of the day sets an expiry; the rest increment in place."""
         organization_id = f"ttl-{uuid.uuid4().hex}"
-        day_key = f"mcp_rl:day:{organization_id}"
-        with patch.object(rate_limiter, "RATE_LIMITS", _CONCURRENT_LIMITS):
+        fixed_now = datetime.datetime(2026, 6, 15, 12, 0, 0, tzinfo=datetime.UTC)
+        day_key = rate_limiter._day_key(organization_id, fixed_now)
+        with (
+            patch.object(rate_limiter, "RATE_LIMITS", _CONCURRENT_LIMITS),
+            patch.object(rate_limiter.datetime, "datetime") as mock_dt,
+        ):
+            mock_dt.now.return_value = fixed_now
             check_rate_limit(organization_id, "free")
             assert cache.get(day_key) == 1
 
@@ -418,6 +436,29 @@ class TestConcurrentLimitBoundary:
         assert spied.incr.call_args_list == [((day_key,),)]
         assert not [call for call in spied.set.call_args_list if call[0][0] == day_key]
         assert cache.get(day_key) == 2
+
+    def test_daily_quota_resets_across_utc_midnight(self):
+        """An org that exhausts its daily quota before UTC midnight is
+        immediately admitted on the next UTC calendar day."""
+        organization_id = f"midnight-{uuid.uuid4().hex}"
+        day_one = datetime.datetime(2026, 6, 15, 23, 59, 30, tzinfo=datetime.UTC)
+        day_two = datetime.datetime(2026, 6, 16, 0, 0, 5, tzinfo=datetime.UTC)
+        tight_limits = {"free": {"per_minute": 10, "per_day": 1}}
+
+        with (
+            patch.object(rate_limiter, "RATE_LIMITS", tight_limits),
+            patch.object(rate_limiter.datetime, "datetime") as mock_dt,
+        ):
+            mock_dt.now.return_value = day_one
+            check_rate_limit(organization_id, "free")
+            with pytest.raises(RateLimitExceededError, match="1 calls/day") as exc_info:
+                check_rate_limit(organization_id, "free")
+            assert exc_info.value.retry_after == 30
+
+            # Crossing UTC midnight switches to the next calendar day's key.
+            mock_dt.now.return_value = day_two
+            check_rate_limit(organization_id, "free")
+            assert cache.get(rate_limiter._day_key(organization_id, day_two)) == 1
 
 
 @pytest.mark.skipif(

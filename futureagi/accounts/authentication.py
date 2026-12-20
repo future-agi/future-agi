@@ -35,6 +35,8 @@ from rest_framework.exceptions import (
 )
 from rest_framework.response import Response
 
+from accounts.api_key_policy import APIKeyRetired, reject_if_retired
+from accounts.key_scopes import refuse_scoped_key_request
 from accounts.models import AuthScopeRevision, OrgApiKey, User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -61,6 +63,7 @@ from accounts.services.scope_selection import (
     selection_denied,
 )
 from accounts.services.workspace_membership import create_workspace_membership
+from accounts.waitlist.gate import enforce_waitlist_gate
 from tfc.constants.levels import Level
 from tfc.constants.roles import RolePermissions
 from tfc.ee_gating import is_oss
@@ -587,12 +590,18 @@ class APIKeyAuthentication(BaseAuthentication):
             )
 
             self._reject_if_expired(org_api_key)
+            reject_if_retired(org_api_key, request=request)
 
             self._refuse_key_type(request, org_api_key)
+            refuse_scoped_key_request(request, org_api_key)
 
             # Validate that the API key has a valid organization
             if not org_api_key.organization:
                 raise AuthenticationFailed("API key has no organization")
+
+            # Before the enabled check: a gated org's disabled system key answers
+            # 403 waitlisted, and a key enabled by mistake is still refused.
+            enforce_waitlist_gate(request, org_api_key.organization)
 
             # Validate that the API key is enabled
             if not org_api_key.enabled:
@@ -818,6 +827,10 @@ class APIKeyAuthentication(BaseAuthentication):
         from accounts.middleware.require_2fa import enforce_org_2fa_for_request
 
         enforce_org_2fa_for_request(user, organization, request=request)
+
+        # Launch waitlist: the one gate for every auth class that calls this.
+        # Before workspace resolution, so a refused request writes nothing.
+        enforce_waitlist_gate(request, organization)
 
         # --- Step 2: Resolve workspace within that org ---
         workspace = self._get_requested_workspace(request, user, organization)
@@ -1392,14 +1405,18 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
             raise AuthenticationFailed("Invalid API key or secret key") from e
 
         self._reject_if_expired(org_api_key)
+        reject_if_retired(org_api_key, request=request)
 
         if not org_api_key.organization:
             raise AuthenticationFailed("API key has no organization")
+
+        enforce_waitlist_gate(request, org_api_key.organization)
 
         if not org_api_key.enabled:
             raise AuthenticationFailed("API key is disabled")
 
         self._refuse_key_type(request, org_api_key)
+        refuse_scoped_key_request(request, org_api_key)
 
         # Same resolution as the parent class, except a coding agent key, whose
         # user is null, is never accepted here.
@@ -1638,7 +1655,7 @@ def generate_encrypted_message(key_value_pairs: dict) -> str:
         secret_key_bytes = secret_key
     else:
         secret_key_bytes = secret_key.encode()
-    key = base64.b64encode(hashlib.sha256(secret_key_bytes).digest())
+    key = base64.urlsafe_b64encode(hashlib.sha256(secret_key_bytes).digest())
     f = Fernet(key)
 
     # Encrypt the message
@@ -1664,7 +1681,7 @@ def decrypt_message(encrypted_message: str) -> dict[str, Any]:
             secret_key_bytes = secret_key
         else:
             secret_key_bytes = secret_key.encode()
-        key = base64.b64encode(hashlib.sha256(secret_key_bytes).digest())
+        key = base64.urlsafe_b64encode(hashlib.sha256(secret_key_bytes).digest())
         f = Fernet(key)
 
         # Decrypt the message
@@ -2284,16 +2301,17 @@ def _error_response(exc, context):
             pass
 
     if response is not None:
+        extra = None
+        if isinstance(exc, ViewerReadOnly) and exc.action:
+            extra = {"action": exc.action}
+        elif isinstance(exc, APIKeyRetired) and getattr(exc, "create_url", None):
+            extra = {"create_url": exc.create_url}
         response.data = build_error_envelope(
             response.data,
             status_code=response.status_code,
             code=exception_code(exc),
             details=error_details(response.data),
-            extra=(
-                {"action": exc.action}
-                if isinstance(exc, ViewerReadOnly) and exc.action
-                else None
-            ),
+            extra=extra,
         )
 
     return response
