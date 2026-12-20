@@ -133,9 +133,13 @@ def warm(project, config, now: datetime, *, deadline: float) -> int:
 
 def slow_measures(project, lens: str, default: str) -> list[str]:
     """The slow measures the grouping's Measure menu offers, but the one it
-    opens with (its rows are read first); none when the menu is unread."""
+    opens with (its rows are read first); none when the menu is unread, and
+    none on How users feel, whose picture's menu offers only the feelings'
+    shares."""
     from tracer.services.topics import measures
 
+    if lens == FEEL_LENS:
+        return []
     try:
         catalog = measures.catalog(project, lens)
     except Exception:  # noqa: BLE001 - those reads stay on request

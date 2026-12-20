@@ -646,14 +646,9 @@ def test_the_reads_ahead_read_the_feel_pictures_requests(observe_project, monkey
     monkeypatch.setattr(ahead, "lenses", lambda config: ["want", "feel"])
     ahead.warm(observe_project, config, timezone.now(), deadline=time.monotonic() + 600)
     assert ("want", "frustrated_share", "measure") in asked
-    # Only beside How users feel (its rows by its own measure, not by the
-    # Measure menu's slow measures, read later).
+    # Only beside How users feel.
     assert asked.count(("want", "frustrated_share", "measure")) == len(
-        [
-            entry
-            for entry in asked
-            if entry[0] == "feel" and entry[1] not in ahead.SLOW_MEASURES
-        ]
+        [entry for entry in asked if entry[0] == "feel"]
     )
 
 
@@ -677,7 +672,7 @@ def test_the_reads_ahead_read_the_rows_by_the_slow_measures(
 
     monkeypatch.setattr(analytics, "overview", overview)
     monkeypatch.setattr(changes, "cards", lambda project, lens, **kwargs: {})
-    monkeypatch.setattr(ahead, "lenses", lambda config: ["want"])
+    monkeypatch.setattr(ahead, "lenses", lambda config: ["want", "feel"])
     offered = {
         "default": "resolution_rate",
         "groups": [
@@ -700,6 +695,8 @@ def test_the_reads_ahead_read_the_rows_by_the_slow_measures(
     assert read.count(("want", "resolution_rate")) == len(
         {window for _, _, window in asked}
     )
+    # How users feel's picture offers only the feelings' shares.
+    assert ("feel", "cost_per_session") not in read
 
 
 def test_the_reads_ahead_stop_short_of_the_deadline(observe_project, monkeypatch):

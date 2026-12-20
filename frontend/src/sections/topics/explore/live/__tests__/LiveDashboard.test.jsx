@@ -1475,12 +1475,20 @@ describe("the toolbar's menus", () => {
 // How users feel was drawn as an ordinary grouping (four feelings, by
 // resolution rate); the design draws the requests split by feeling.
 describe("How users feel, by request", () => {
+  // A feeling's topic: all its sessions end in that feeling.
   const feelTopic = (id, name, sessions) => ({
     ...REFUNDS,
     id,
     lens: "feel",
     name,
     sessions,
+    feelings: {
+      satisfied: 0,
+      neutral: 0,
+      confused: 0,
+      frustrated: 0,
+      [name.toLowerCase()]: sessions,
+    },
   });
   const wantTopic = (id, name, value, feelings) => ({
     ...REFUNDS,
@@ -1543,6 +1551,27 @@ describe("How users feel, by request", () => {
       { id: "feel", name: "How users feel" },
     ],
   };
+
+  // QA: the feel Table's key led with the outcome colours and Ended badly.
+  // Its bars are drawn by feeling, and its key says only what those mean.
+  it("fills the feel Table by feeling and defines only the feelings", async () => {
+    answerFeel();
+    setup({ entry: "/?lens=feel&view=table", config: feelConfig });
+    const frustrated = await screen.findByRole(
+      "img",
+      { name: "Frustrated 100%" },
+      { timeout: 8000 },
+    );
+    expect(frustrated).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "What the colours mean" }),
+    );
+    const meaning = await screen.findByTestId("feel-legend-meaning");
+    expect(meaning).toHaveTextContent(
+      "Satisfied: thanked the agent or left happy.",
+    );
+    expect(screen.queryByTestId("ended-badly-meaning")).toBeNull();
+  });
 
   it("draws every session by feeling, then each request split by feeling with its share", async () => {
     answerFeel();
