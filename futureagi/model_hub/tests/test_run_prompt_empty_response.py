@@ -86,7 +86,9 @@ def test_process_row_marks_empty_output_as_error_and_does_not_bill_success():
             side_effect=lambda msgs: msgs,
         ),
         patch("model_hub.views.run_prompt.RunPrompt", return_value=fake_run_prompt),
-        patch("model_hub.views.run_prompt.Cell.objects.create", side_effect=fake_create),
+        patch(
+            "model_hub.views.run_prompt.Cell.objects.create", side_effect=fake_create
+        ),
         patch(
             "model_hub.views.run_prompt._persist_run_prompt_api_call_status"
         ) as persist_status,
