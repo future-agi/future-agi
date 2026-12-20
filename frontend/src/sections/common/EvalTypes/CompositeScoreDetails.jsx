@@ -14,13 +14,14 @@ import {
   levelText,
   splitLine,
   voteShareLine,
+  usesWeights,
 } from "./compositeModel";
 
 const verdictOf = (k) => (k.skipped ? "Skipped" : k.passed ? "Pass" : "Fail");
 const colorOf = (k) =>
   k.skipped ? "text.disabled" : k.passed ? "success.main" : "error.main";
 
-function ChildLine({ k }) {
+function ChildLine({ k, showWeight = false }) {
   return (
     <Box
       data-testid="composite-child"
@@ -35,9 +36,11 @@ function ChildLine({ k }) {
         <Typography typography="s2" fontWeight={600}>
           {k.name}
         </Typography>
-        <Typography typography="s3" color="text.secondary">
-          ×{k.weight}
-        </Typography>
+        {showWeight && k.weight != null ? (
+          <Typography typography="s3" color="text.secondary">
+            ×{k.weight}
+          </Typography>
+        ) : null}
         {k.judge_model ? (
           <Chip size="small" variant="outlined" label={k.judge_model} />
         ) : null}
@@ -74,7 +77,10 @@ function ChildLine({ k }) {
   );
 }
 
-ChildLine.propTypes = { k: PropTypes.object.isRequired };
+ChildLine.propTypes = {
+  k: PropTypes.object.isRequired,
+  showWeight: PropTypes.bool,
+};
 
 export default function CompositeScoreDetails({ cell, compact = false }) {
   const t = cell?.typed;
@@ -121,7 +127,7 @@ export default function CompositeScoreDetails({ cell, compact = false }) {
         ) : null}
       </Stack>
       {t.children.map((k) => (
-        <ChildLine key={k.id} k={k} />
+        <ChildLine key={k.id} k={k} showWeight={usesWeights(t.aggregation)} />
       ))}
     </Box>
   );

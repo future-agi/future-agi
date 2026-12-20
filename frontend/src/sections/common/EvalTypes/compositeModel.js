@@ -28,7 +28,7 @@ export const isVoteAggregation = (agg) =>
 
 /** Aggregations whose children carry a weight the author sets. */
 export const usesWeights = (agg) =>
-  agg === "weighted_avg" || isVoteAggregation(agg);
+  agg === "weighted_avg" || agg === "weighted_average" || isVoteAggregation(agg);
 
 export const LEVEL_OPTIONS = [
   { value: "row", label: "Whole row" },

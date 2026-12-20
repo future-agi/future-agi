@@ -6,7 +6,7 @@ import {
   getLabel,
   evalResultRole,
 } from "src/sections/develop-detail/DataTab/common";
-import { levelText } from "src/sections/common/EvalTypes/compositeModel";
+import { levelText, usesWeights } from "src/sections/common/EvalTypes/compositeModel";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 
 const AGGREGATION_LABELS = {
@@ -166,13 +166,16 @@ const CompositeResultView = ({ compositeResult }) => {
                   <Typography variant="body2" sx={{ fontWeight: 600 }}>
                     {child.child_name}
                   </Typography>
-                  {child.weight != null && child.weight !== 1 && (
-                    <Chip
-                      size="small"
-                      label={`w: ${child.weight}`}
-                      variant="outlined"
-                    />
-                  )}
+                  {aggregationEnabled &&
+                    usesWeights(aggregationFunction) &&
+                    child.weight != null &&
+                    child.weight !== 1 && (
+                      <Chip
+                        size="small"
+                        label={`w: ${child.weight}`}
+                        variant="outlined"
+                      />
+                    )}
                   {/* W7-5: the seat's judge and the child's level */}
                   {child.judge_model && (
                     <Chip

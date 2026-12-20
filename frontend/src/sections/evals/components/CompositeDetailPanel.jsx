@@ -557,15 +557,6 @@ const CompositeDetailPanel = ({
                       sx={{ width: 90 }}
                     />
                   )}
-                  {!showWeightInput &&
-                    child.weight != null &&
-                    child.weight !== 1 && (
-                      <Chip
-                        size="small"
-                        label={`weight: ${child.weight}`}
-                        variant="outlined"
-                      />
-                    )}
                   {editable && (
                     <IconButton
                       size="small"
