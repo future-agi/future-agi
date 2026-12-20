@@ -139,6 +139,7 @@ flows/observe/catalog-trace-filter-parity.spec.ts	factory req=request	1	collecto
 flows/observe/catalog-user-parity.parts.ts	factory context=browser	1	browser; not an API context
 flows/observe/catalog-user-parity.parts.ts	factory requestContext=request	1	collector
 flows/observe/copilot-agent-usage-timing.spec.ts	binding page,request,actor,probe	1	backendRequestContext
+flows/observe/custom-date-picker-future-dates.spec.ts	factory req=request	1	collector
 flows/observe/eval-count-tiles.spec.ts	factory req=request	1	collector
 flows/observe/graph-metric-scoping.spec.ts	factory req=request	1	collector
 flows/observe/insights-new-report.spec.ts	factory req=request	1	collector
