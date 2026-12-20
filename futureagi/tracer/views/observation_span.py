@@ -2176,9 +2176,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     project__organization=_get_request_organization(request),
                 )
             except ObservationSpan.DoesNotExist:
-                logger.info(
-                    "Observation span with id %s does not exist for this organization.",
-                    observation_span_id,
+                logger.warning(
+                    "observation_span_loading_not_found",
+                    observation_span_id=str(observation_span_id),
                 )
                 return self._gm.not_found(
                     get_error_message("OBSERVATION_SPAN_NOT_FOUND")
