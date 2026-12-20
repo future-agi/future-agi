@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { renderHook, waitFor, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import isEqual from "lodash/isEqual";
+import { MIN_FALLBACK_POLL_MS } from "src/hooks/useEnvironmentStatusSocket";
 
 // Real endpoints (so the path must exist in the generated contract); only the
 // transport is stubbed.
@@ -330,7 +331,7 @@ describe("useDebugAnalysis", () => {
     }
   });
 
-  it("polls every 3s while poll is true and diagnosis is running", async () => {
+  it("falls back to polling while poll is true, the socket is down and diagnosis is running", async () => {
     vi.useFakeTimers();
     try {
       axios.get.mockResolvedValue({ data: { status: "running", findings: [] } });
@@ -346,8 +347,14 @@ describe("useDebugAnalysis", () => {
       expect(result.current.analysis.status).toBe("running");
       expect(axios.get).toHaveBeenCalledTimes(1);
 
+      // With no live socket the poll starts at the fallback floor.
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(3000);
+        await vi.advanceTimersByTimeAsync(MIN_FALLBACK_POLL_MS - 1);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
       });
       expect(axios.get).toHaveBeenCalledTimes(2);
     } finally {

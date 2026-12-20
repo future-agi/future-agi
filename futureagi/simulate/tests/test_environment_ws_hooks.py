@@ -394,7 +394,6 @@ def test_cancel_settle_publishes_simulation_run_update(
     assert payload["data"]["state"] == TestExecution.ExecutionStatus.CANCELLED
 
 
-
 def test_user_cancel_publishes_simulation_run_update(
     organization, workspace, django_capture_on_commit_callbacks
 ):
@@ -429,6 +428,7 @@ def test_user_cancel_publishes_simulation_run_update(
     assert payload["data"]["resource"] == "simulation_run"
     assert payload["data"]["test_execution_id"] == str(execution.id)
     assert payload["data"]["state"] == TestExecution.ExecutionStatus.CANCELLED
+
 
 def test_agent_version_preflight_and_reading_updates_publish_versioning(
     organization, workspace, monkeypatch, django_capture_on_commit_callbacks
