@@ -290,9 +290,7 @@ _UNSUPPORTED_COMPOSE_LAUNCHERS: dict[str, tuple[str, str]] = {
     "zig": ("zig", "Zig"),
 }
 _DOCKER_FROM_LINE = re.compile(r"^FROM\s+(?:--platform=\S+\s+)?([^\s]+)", re.I)
-_DOCKER_HEREDOC_START = re.compile(
-    r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?"
-)
+_DOCKER_HEREDOC_START = re.compile(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
 _UNSUPPORTED_SUFFIXES: dict[str, tuple[str, str]] = {
     ".go": ("go", "Go"),
     ".rs": ("rust", "Rust"),
