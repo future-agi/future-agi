@@ -2648,14 +2648,16 @@ def _as_text(content: Any) -> str:
 
 
 _RAW_CHOICE_REASON_RE = re.compile(
-    r'^Jev chose "(?P<label>.+)" \(probability (?P<prob>\d+(?:\.\d+)?)\)$'
+    r'^(?P<model>.+?) chose "(?P<label>.+)" '
+    r"\(probability (?P<prob>\d+(?:\.\d+)?)\)$"
 )
 _RAW_NOUL_REASON_RE = re.compile(
-    r"^Jev probability (?P<prob>\d+(?:\.\d+)?) vs threshold "
+    r"^(?P<model>.+?) probability (?P<prob>\d+(?:\.\d+)?) vs threshold "
     r"(?P<threshold>\d+(?:\.\d+)?) → (?P<verdict>Pass|Fail)(?P<rev> \(reversed\))?$"
 )
 _RAW_SCORE_REASON_RE = re.compile(
-    r"^Jev scored level (?P<level>.+) \(normalized (?P<norm>\d+(?:\.\d+)?)\)$"
+    r"^(?P<model>.+?) scored level (?P<level>.+) "
+    r"\(normalized (?P<norm>\d+(?:\.\d+)?)\)$"
 )
 _BORDERLINE_CONFIDENCE_THRESHOLD = 0.70
 
@@ -2726,11 +2728,11 @@ def format_ask_reason(
             breakdown = ", ".join(f"{opt} {p * 100:.0f}%" for opt, p in ordered)
             return (
                 f'The evaluator selected "{chosen}" ({pct}, {band}: {breakdown}). '
-                "No text rationale is returned for fast typed questions."
+                "No text rationale is returned for typed questions."
             )
         return (
             f'The evaluator selected "{chosen}" ({pct}, {band}). '
-            "No text rationale is returned for fast typed questions."
+            "No text rationale is returned for typed questions."
         )
 
     noul_match = _RAW_NOUL_REASON_RE.match(stripped)
@@ -2739,8 +2741,9 @@ def format_ask_reason(
         threshold = float(noul_match.group("threshold"))
         verdict = noul_match.group("verdict")
         rev = " (reversed)" if noul_match.group("rev") else ""
+        band = _confidence_band(max(prob, 1.0 - prob))
         return (
-            f"The evaluator scored {prob * 100:.0f}% ({_confidence_band(prob)}) "
+            f"The evaluator scored {prob * 100:.0f}% ({band}) "
             f"against the {threshold * 100:.0f}% threshold → {verdict}{rev}."
         )
 
