@@ -71,6 +71,9 @@ const sessions = new Map();
 // The gateway reads back the entrypoint's command id to poll it (hosted_harness_gateway.py);
 // keep only that small file, never uploaded bundles.
 const COMMAND_ID_FILE = '/run/futureagi/entrypoint-command-id';
+const SOURCE_REQUEST_FILE = '/work/source-request.json';
+const SOURCE_RESPONSE_FILE = '/work/source-response.json';
+const SOURCE_RESPONSE_VERSION = 'environment-sources.response.v1';
 const uploads = new Map();
 // Sandboxes whose /work/job.json is an uploaded-bundle job. Every other launch, except the
 // pinned benchmark job below, keeps failing at create_session (404), which SIM-E2E-067's
@@ -211,6 +214,91 @@ function benchmarkOutput(action) {
     'environment_release.tar.gz': env.archive,
     'suite_release.tar.gz': suite.archive,
   });
+}
+
+function buildSourceResponse(request) {
+  if (!request || typeof request !== 'object') return null;
+  if (request.operation === 'prepare' && Array.isArray(request.sources)) {
+    const draftSources = request.sources.map((src) => {
+      const rawBytes = Buffer.from(String(src.content_base64 || ''), 'base64');
+      const sourceSha = 'sha256:' + createHash('sha256').update(rawBytes).digest('hex');
+      const decoded = rawBytes.toString('utf8').replace(/\s+/g, ' ').trim();
+      const text = (decoded && !decoded.includes('\uFFFD')
+        ? decoded
+        : `Source guidance from ${src.filename || src.source_id}`).slice(0, 240);
+      return {
+        pin: {
+          source_id: String(src.source_id || ''),
+          source_sha256: sourceSha,
+          parser_revision: 'e2e-mock-v1',
+          role: String(src.role || 'policy'),
+        },
+        filename: String(src.filename || ''),
+        media_type: String(src.media_type || 'application/octet-stream'),
+        statements: [{ statement_id: `stmt-${src.source_id}-1`, text }],
+      };
+    });
+    const schema = request.destination_schema && typeof request.destination_schema === 'object'
+      ? request.destination_schema : null;
+    const draftDigest = 'sha256:' + createHash('sha256')
+      .update(canonical({ sources: draftSources, destination_schema: schema }))
+      .digest('hex');
+    return {
+      version: SOURCE_RESPONSE_VERSION,
+      ok: true,
+      operation: 'prepare',
+      result: {
+        draft: {
+          draft_digest: draftDigest,
+          sources: draftSources,
+          proposals: { policy_rules: [] },
+          diagnostics: [],
+          ...(schema ? { destination_schema: schema } : {}),
+        },
+      },
+    };
+  }
+  if (request.operation === 'accept' && request.draft && typeof request.draft === 'object') {
+    const draftSources = Array.isArray(request.draft.sources) ? request.draft.sources : [];
+    const snapshotDigest = 'sha256:' + createHash('sha256')
+      .update(canonical({ draft_digest: request.draft.draft_digest || '', sources: draftSources }))
+      .digest('hex');
+    const schema = request.draft.destination_schema;
+    const simulationSchemaDigest = schema && typeof schema === 'object' && schema.origin === 'simulation'
+      ? 'sha256:' + createHash('sha256').update(canonical(schema)).digest('hex')
+      : null;
+    return {
+      version: SOURCE_RESPONSE_VERSION,
+      ok: true,
+      operation: 'accept',
+      result: {
+        snapshot: {
+          version: 'environment-inputs.snapshot.v2',
+          digest: snapshotDigest,
+          data: {
+            snapshot_digest: snapshotDigest,
+            snapshot_id: `snapshot-${snapshotDigest.slice(7, 19)}`,
+            sources: draftSources.map((src) => ({ pin: src.pin })),
+            diagnostics: [],
+            ...(simulationSchemaDigest ? { simulation_schema_digest: simulationSchemaDigest } : {}),
+          },
+        },
+        compiled: {
+          agent_environments: [],
+          evaluator_inputs: {
+            policies: [],
+            records: [],
+            references: draftSources.map((src) => ({
+              source_id: src.pin?.source_id || '',
+              documents: (src.statements || []).map((st) => st.text),
+            })),
+            rules: [],
+          },
+        },
+      },
+    };
+  }
+  return null;
 }
 
 function lookupFile(sandboxId, path) {
@@ -364,7 +452,23 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'DELETE') { sessions.delete(key); return reply(res, 200, {}); }
     }
     if (route === '/files/upload' && req.method === 'POST') {
-      await readBody(req);
+      const body = await readBody(req);
+      if (box && url.searchParams.get('path') === SOURCE_REQUEST_FILE) {
+        let payloadBuf = body;
+        const contentType = req.headers['content-type'] || '';
+        if (contentType.startsWith('multipart/form-data')) {
+          try {
+            const form = await new Response(body, { headers: { 'content-type': contentType } }).formData();
+            for (const [, file] of form) {
+              if (typeof file !== 'string') {
+                payloadBuf = Buffer.from(await file.arrayBuffer());
+                break;
+              }
+            }
+          } catch { /* keep raw body */ }
+        }
+        box.files.set(SOURCE_REQUEST_FILE, payloadBuf);
+      }
       return reply(res, 200, {});
     }
     if (route === '/files/bulk-upload' && req.method === 'POST') {
@@ -392,6 +496,9 @@ const server = http.createServer(async (req, res) => {
               if (JSON.parse(await form.get(`files[${index}].file`).text())?.metadata?.provided_bundle === true) bundleSandboxes.add(sandboxId);
             } catch { /* not a job document */ }
           }
+          if (box && index !== undefined && value === SOURCE_REQUEST_FILE) {
+            box.files.set(SOURCE_REQUEST_FILE, Buffer.from(await form.get(`files[${index}].file`).arrayBuffer()));
+          }
         }
       } catch {
         // An upload that is not a readable form is accepted and kept nowhere; a throw here would stop the mock.
@@ -403,6 +510,18 @@ const server = http.createServer(async (req, res) => {
       record(body);
       const fileHead = cappedFileHeadResponse(sandboxId, body.command);
       if (fileHead !== null) return reply(res, 200, fileHead);
+      if (box && typeof body.command === 'string' && body.command.includes('fi.alk.studio.environment_sources')) {
+        box.files.delete(SOURCE_RESPONSE_FILE);
+        const reqBuf = box.files.get(SOURCE_REQUEST_FILE);
+        if (reqBuf) {
+          try {
+            const response = buildSourceResponse(JSON.parse(reqBuf.toString('utf8')));
+            if (response !== null) {
+              box.files.set(SOURCE_RESPONSE_FILE, Buffer.from(JSON.stringify(response)));
+            }
+          } catch { /* leave response absent on malformed request */ }
+        }
+      }
       return reply(res, 200, { exitCode: 0, result: '' });
     }
     if (route === '/files/bulk-download' && req.method === 'POST') {

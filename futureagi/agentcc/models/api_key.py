@@ -85,6 +85,8 @@ class AgentccAPIKey(BaseModel):
     )
     previous_key_expires_at = models.DateTimeField(null=True, blank=True)
     secret_rotated_at = models.DateTimeField(null=True, blank=True)
+    is_platform_key = models.BooleanField(default=False, db_default=False)
+    encrypted_raw_key = models.BinaryField(null=True, blank=True)
 
     class Meta:
         db_table = "agentcc_api_key"
@@ -94,6 +96,13 @@ class AgentccAPIKey(BaseModel):
                 fields=["gateway_key_id"],
                 condition=models.Q(deleted=False),
                 name="unique_agentcc_api_key_id",
+            ),
+            models.UniqueConstraint(
+                fields=["organization"],
+                condition=models.Q(
+                    is_platform_key=True, status="active", deleted=False
+                ),
+                name="unique_agentcc_org_platform_key",
             ),
         ]
         indexes = [

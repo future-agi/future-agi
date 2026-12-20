@@ -29,6 +29,9 @@ let useSentryRoutes;
 
 const SOSLoginPage = lazyWithRetry(() => import("src/pages/SOSLoginPage"));
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
+const GatewayOAuthConsent = lazyWithRetry(
+  () => import("src/pages/mcp/GatewayOAuthConsent"),
+);
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
 import { SHOW_UNRELEASED_PARTS } from "src/launch/launchSwitch";
 import { madeRealSurfaceIds } from "src/launch/madeReal";
@@ -157,6 +160,18 @@ export default function Router() {
           <AuthGuard>
             <Suspense fallback={<SplashScreen />}>
               <OAuthConsent />
+            </Suspense>
+          </AuthGuard>
+        ),
+      },
+
+      // Gateway authorization server; distinct from the platform MCP flow.
+      {
+        path: "/gateway/mcp/authorize",
+        element: (
+          <AuthGuard>
+            <Suspense fallback={<SplashScreen />}>
+              <GatewayOAuthConsent />
             </Suspense>
           </AuthGuard>
         ),

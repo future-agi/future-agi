@@ -629,6 +629,13 @@ class AlertRuleConfig(GatewayAdminContractModel):
     cooldown: str | None = None
     channels: list[str] | None = None
     severity: Literal["info", "warning", "critical"] | None = None
+    filters: AlertRuleFilter | None = None
+
+
+class AlertRuleFilter(GatewayAdminContractModel):
+    api_keys: Annotated[list[Annotated[str, Field(min_length=1, max_length=256)]], Field(max_length=50)] | None = Field(None, validation_alias=AliasChoices('api_keys', 'apiKeys'))
+    metadata: dict[Annotated[Any, Field(min_length=1, max_length=64)], Annotated[list[Annotated[str, Field(min_length=1, max_length=256)]], Field(max_length=50)]] | None = None
+    status_classes: list[Literal["4xx", "5xx", "provider"]] | None = Field(None, validation_alias=AliasChoices('status_classes', 'statusClasses'))
 
 
 class AlertChannelConfig(GatewayAdminContractModel):
@@ -1328,6 +1335,14 @@ class KeyResponse(GatewayAdminContractModel):
     last_used_at: str | None = Field(None, validation_alias=AliasChoices('last_used_at', 'lastUsedAt'))
     credit_balance: float | None = Field(None, validation_alias=AliasChoices('credit_balance', 'creditBalance'))
     expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
+    budget: KeyBudgetReport | None = None
+
+
+class KeyBudgetReport(GatewayAdminContractModel):
+    limit_usd: float | None = Field(None, validation_alias=AliasChoices('limit_usd', 'limitUsd', 'limitUSD'))
+    period: str
+    spent_usd: float | None = Field(None, validation_alias=AliasChoices('spent_usd', 'spentUsd', 'spentUSD'))
+    state: Literal["ok", "unreadable", "invalid"]
 
 
 class KeyListResponse(GatewayAdminContractModel):

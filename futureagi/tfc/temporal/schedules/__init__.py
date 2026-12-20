@@ -50,6 +50,7 @@ from tfc.temporal.schedules.simulate import SIMULATE_SCHEDULES
 from tfc.temporal.schedules.simulate_stranded import SIMULATE_STRANDED_SCHEDULES
 from tfc.temporal.schedules.sql_workbench import SQL_WORKBENCH_SCHEDULES
 from tfc.temporal.schedules.tracer import TRACER_SCHEDULES
+from tfc.temporal.schedules.waitlist import WAITLIST_SCHEDULES
 from tfc.temporal.schedules.webhooks import (
     WEBHOOKS_SCHEDULE_IDS,
     WEBHOOKS_SCHEDULES,
@@ -86,6 +87,7 @@ ALL_SCHEDULES = [
     # Omega host events: membership and user revocations and workspace and organization
     # purges to Omega EE; hourly clean-up only where Omega is not configured.
     *OMEGA_HOST_EVENT_SCHEDULES,
+    *WAITLIST_SCHEDULES,
     # Workflow schedules on the ``webhooks`` queue, which the embedded and
     # all-queues workers poll; on hosted, opt in via WEBHOOKS_SCHEDULES_ENABLED=true.
     *webhooks_schedules(),
@@ -182,6 +184,7 @@ __all__ = [
     "SAML_SCHEDULES",
     "SQL_WORKBENCH_SCHEDULES",
     "STALE_TASK_RUNNER_PAUSE_MARKER",
+    "WAITLIST_SCHEDULES",
     # Async functions (a_ prefix)
     "a_schedule_exists",
     "a_reconcile_stale_task_runner_schedules",

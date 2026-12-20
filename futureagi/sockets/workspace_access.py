@@ -24,6 +24,7 @@ from django.core.exceptions import ValidationError
 
 from accounts.authentication import WORKSPACE_WRITE_DENIED
 from accounts.models import Workspace
+from accounts.waitlist.gate import org_is_gated, waitlist_env_enabled
 
 NOT_FOUND = "not_found"
 PERMISSION_DENIED = "permission_denied"
@@ -121,6 +122,15 @@ class WorkspaceAccessGate:
                     reason=PERMISSION_DENIED,
                     message=WORKSPACE_WRITE_DENIED,
                 )
+
+        if waitlist_env_enabled() and await database_sync_to_async(org_is_gated)(
+            workspace.organization_id
+        ):
+            return WorkspaceAccessResult(
+                workspace=None,
+                reason=PERMISSION_DENIED,
+                message="You're on the early-access list.",
+            )
 
         return WorkspaceAccessResult(
             workspace=workspace, org_id=workspace.organization_id
@@ -361,5 +371,86 @@ def run_test_workspace_access(
     except (ValueError, ValidationError, TypeError):
         return False, None, False
     if organization is not None and user.has_global_workspace_access(organization):
+        return True, None, True
+    return False, None, False
+
+
+def environment_workspace_access(
+    user,
+    organization_id,
+    environment_id,
+    *,
+    requested_workspace_id=None,
+) -> tuple[bool, str | None, bool]:
+    """Verify ``user`` may subscribe to Epoch updates for ``environment_id``.
+
+    Enforces organization and workspace ownership against ``HostedHarnessJob``
+    and fails closed when the environment does not exist, is deleted, or
+    belongs to another organization or workspace.
+    """
+
+    if (
+        user is None
+        or not getattr(user, "is_authenticated", False)
+        or organization_id is None
+        or not environment_id
+    ):
+        return False, None, False
+
+    from simulate.models.hosted_harness import HostedHarnessJob
+
+    try:
+        env_uuid = UUID(str(environment_id))
+    except (ValueError, TypeError, AttributeError):
+        return False, None, False
+
+    environment = (
+        HostedHarnessJob._base_manager.filter(id=env_uuid)
+        .select_related("organization", "workspace__organization")
+        .first()
+    )
+    if (
+        environment is None
+        or environment.deleted
+        or str(environment.organization_id) != str(organization_id)
+    ):
+        return False, None, False
+
+    workspace = environment.workspace
+    if workspace is not None:
+        if (
+            workspace.deleted
+            or not workspace.is_active
+            or workspace.organization_id != environment.organization_id
+        ):
+            return False, None, False
+        if requested_workspace_id is not None:
+            if str(workspace.id) != str(requested_workspace_id):
+                return False, None, False
+        if not user.can_access_workspace(workspace):
+            return False, None, False
+        return True, str(workspace.id), False
+
+    default_workspace = (
+        Workspace.no_workspace_objects.filter(
+            organization_id=environment.organization_id,
+            is_default=True,
+            is_active=True,
+            deleted=False,
+        )
+        .select_related("organization")
+        .first()
+    )
+    if default_workspace is not None:
+        if requested_workspace_id is not None:
+            if str(default_workspace.id) != str(requested_workspace_id):
+                return False, None, False
+        if not user.can_access_workspace(default_workspace):
+            return False, None, False
+        return True, str(default_workspace.id), False
+
+    if requested_workspace_id is not None:
+        return False, None, False
+    if user.has_global_workspace_access(environment.organization):
         return True, None, True
     return False, None, False

@@ -681,15 +681,54 @@ class WorkflowTest(unittest.TestCase):
         end = start + 1 + following.start() if following else len(job_text)
         return job_text[start:end]
 
-    def test_the_planning_job_runs_it_after_the_scope_step_and_no_job_is_added(self):
+    def test_the_planning_job_runs_it_after_the_scope_step_and_splits_dev_push(self):
         changes = self.job("backend-ci.yml", "changes")
         self.assertLess(
             changes.index("Plan from the event base and complete candidate diff"),
             changes.index(f"- name: {self.STEP}"),
         )
+        step = self.step(changes, self.STEP)
+        self.assertIn(
+            "if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/dev' }}",
+            step,
+        )
         text = (REPO / ".github/workflows/backend-ci.yml").read_text()
-        self.assertIn(f"- name: {self.STEP}", text)
-        self.assertNotIn("\n  released-migrations:\n", text)
+        self.assertIn("\n  released-migrations-dev:\n", text)
+        self.assertLess(
+            text.index("\n  released-migrations-dev:\n"),
+            text.index("\n  backend-tests:\n"),
+        )
+        dev_job = self.job("backend-ci.yml", "released-migrations-dev")
+        self.assertIn("name: Released migrations (dev push)", dev_job)
+        self.assertIn(
+            "if: ${{ !cancelled() && github.event_name == 'push'"
+            " && github.ref == 'refs/heads/dev' }}",
+            dev_job,
+        )
+        self.assertIn("fetch-depth: 0", dev_job)
+        self.assertIn("persist-credentials: false", dev_job)
+        self.assertIn("futureagi/.ci", dev_job)
+        self.assertNotIn(
+            "released-migrations-dev", self.job("backend-ci.yml", "backend-tests")
+        )
+        # Nothing depends on released-migrations-dev, so a hotfix migration on
+        # main alerts on dev pushes without skipping any downstream test job.
+        for name in re.findall(
+            r"^  ([a-z][a-z0-9-]*):$", text.split("\njobs:\n", 1)[1], re.MULTILINE
+        ):
+            if name == "released-migrations-dev":
+                continue
+            code_only = "\n".join(
+                line.split("#", 1)[0]
+                for line in self.job("backend-ci.yml", name).splitlines()
+            )
+            self.assertNotIn("released-migrations-dev", code_only, name)
+
+    def test_the_dev_push_job_is_excluded_from_the_base_health_breaker(self):
+        tick = (REPO / ".github/scripts/devflow_tick.py").read_text()
+        signals = tick.split("NOT_BASE_SIGNALS = frozenset({", 1)[1].split("})", 1)[0]
+        self.assertIn('"Released migrations (dev push)"', signals)
+        self.assertIn('"backend / Released migrations (dev push)"', signals)
 
     def test_the_step_runs_the_base_copy_as_one_isolated_file(self):
         step = self.step(self.job("backend-ci.yml", "changes"), self.STEP)
@@ -697,8 +736,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn('python3 -I "$copy"', step)
         self.assertNotIn("pull_request.base.sha", step)
 
-    def run_step(self, cwd, **env):
-        step = self.step(self.job("backend-ci.yml", "changes"), self.STEP)
+    def run_step(self, cwd, job="changes", **env):
+        step = self.step(self.job("backend-ci.yml", job), self.STEP)
         script = []
         for line in step.split("\n        run: |\n", 1)[1].splitlines():
             if line.strip() and not line.startswith(" " * 10):
@@ -736,10 +775,49 @@ class WorkflowTest(unittest.TestCase):
         self.with_script(repo)
         sha = repo.git("rev-parse", "HEAD")
         code, out = self.run_step(
-            repo.path, GITHUB_EVENT_NAME="push", GITHUB_SHA=sha, BASE_REF=""
+            repo.path,
+            GITHUB_EVENT_NAME="push",
+            GITHUB_SHA=sha,
+            GITHUB_REF="refs/heads/main",
+            BASE_REF="",
         )
         self.assertEqual(code, 1, out)
         self.assertIn(WAITLIST, out)
+
+    def test_the_dev_push_job_runs_strict_and_fails_closed_on_wrong_head(self):
+        incident = Incident(self)
+        repo = incident.repo
+        self.with_script(repo)
+        sha = repo.git("rev-parse", "HEAD")
+        code, out = self.run_step(
+            repo.path,
+            job="released-migrations-dev",
+            GITHUB_EVENT_NAME="push",
+            GITHUB_SHA=sha,
+            GITHUB_REF="refs/heads/dev",
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn(WAITLIST, out)
+        code, out = self.run_step(
+            repo.path,
+            job="released-migrations-dev",
+            GITHUB_EVENT_NAME="push",
+            GITHUB_SHA="0" * 40,
+            GITHUB_REF="refs/heads/dev",
+        )
+        self.assertNotEqual(code, 0, out)
+        clean = GitRepo(self)
+        clean.release("v1.68.0", {WAITLIST: "x\n"})
+        self.with_script(clean)
+        clean_sha = clean.git("rev-parse", "HEAD")
+        code, out = self.run_step(
+            clean.path,
+            job="released-migrations-dev",
+            GITHUB_EVENT_NAME="push",
+            GITHUB_SHA=clean_sha,
+            GITHUB_REF="refs/heads/dev",
+        )
+        self.assertEqual(code, 0, out)
 
     def test_a_pull_request_cannot_switch_the_guard_off_by_editing_it(self):
         repo = GitRepo(self)

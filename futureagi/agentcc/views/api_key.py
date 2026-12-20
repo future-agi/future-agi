@@ -18,6 +18,7 @@ from agentcc.serializers.api_key import (
     AgentccAPIKeyDetailResponseSerializer,
     AgentccAPIKeyDetailSerializer,
     AgentccAPIKeyEndGracePeriodResponseSerializer,
+    AgentccAPIKeyListResponseSerializer,
     AgentccAPIKeyRotateSecretResponseSerializer,
     AgentccAPIKeyRotateSecretResultSerializer,
     AgentccAPIKeyRotateSecretSerializer,
@@ -91,7 +92,9 @@ class AgentccAPIKeyViewSet(
         every key of the organization, and anyone else reads none.
         """
         request = getattr(self, "request", None)
-        qs = AgentccAPIKey.no_workspace_objects.filter(deleted=False)
+        qs = AgentccAPIKey.no_workspace_objects.filter(
+            deleted=False, is_platform_key=False
+        )
         qs = for_request_organization(qs, request)
         qs = scope_api_keys_for_request(
             qs,
@@ -100,6 +103,7 @@ class AgentccAPIKeyViewSet(
         )
         return qs.select_related("project", "user")
 
+    @swagger_auto_schema(responses={200: AgentccAPIKeyListResponseSerializer})
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()

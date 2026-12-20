@@ -537,4 +537,17 @@ describe("span list auto refresh after 503 responses", () => {
     await read(unavailable());
     expect(ticksToNextRefresh()).toBe(1);
   });
+
+  it("ignores passive observe-list-refresh events when polling is off", async () => {
+    startAutoRefresh();
+    const before = api.refreshServerSide.mock.calls.length;
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+          detail: { observeId: "project-1", passive: true, reason: "interval" },
+        }),
+      );
+    });
+    expect(api.refreshServerSide.mock.calls.length).toBe(before);
+  });
 });

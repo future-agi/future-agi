@@ -99,7 +99,8 @@ def _configuration(value: object) -> dict:
     ):
         _invalid("Use the exact test configuration fields and a supported profile.")
     if not isinstance(config["baselines"], list) or any(
-        value not in {"production", "without_target"} for value in config["baselines"]
+        value not in {"production", "without_target", "base"}
+        for value in config["baselines"]
     ):
         _invalid("Choose production or without-target baselines.")
     for key in ("model", "judge"):
@@ -167,8 +168,14 @@ def _configuration(value: object) -> dict:
     if not isinstance(candidate, dict) or candidate.get("kind") not in {
         "draft",
         "version",
+        "assist_proposal",
     }:
         _invalid("Choose an acknowledged draft or immutable version.")
+    if candidate["kind"] == "assist_proposal":
+        _proposal_configuration(config)
+        return config
+    if "base" in config["baselines"]:
+        _invalid("Only a revision proposal can be compared with its base draft.")
     ref = "revision" if candidate["kind"] == "draft" else "version"
     if (
         set(candidate) != {"kind", ref, "digest"}
@@ -177,6 +184,25 @@ def _configuration(value: object) -> dict:
     ):
         _invalid("Candidate must include its exact revision/version and digest.")
     return config
+
+
+def _proposal_configuration(config: dict) -> None:
+    """A proposal is checked only against its own frozen base draft, as a pair."""
+    candidate = config["candidate"]
+    if set(candidate) != {"kind", "proposal_id", "digest"} or not isinstance(
+        candidate["digest"], str
+    ):
+        _invalid("Candidate must include its exact proposal and digest.")
+    try:
+        candidate["proposal_id"] = str(UUID(str(candidate["proposal_id"])))
+    except ValueError:
+        _invalid("Candidate must include its exact proposal and digest.")
+    if (
+        config["baselines"] != ["base"]
+        or config["competitors"]
+        or config["parent_run_id"] is not None
+    ):
+        _invalid("Compare a proposal only with its base draft.")
 
 
 def snapshot_identity(bundle: dict) -> dict:
@@ -257,6 +283,123 @@ def _version_bundle(skill: HubSkill, number: int) -> dict:
     return _bundle(skill, files=files, version=version, stored=True)
 
 
+def _proposal_case_warnings(
+    proposal: HubSkillAssistProposal, cases: list[dict]
+) -> list[dict]:
+    stored: dict = proposal.input or {}
+    originals = stored["resolved"].get("overlap_cases") or []
+    frozen = {case["id"]: case for case in originals if _CASE_FIELDS <= case.keys()}
+    if not frozen or set(frozen) != set(proposal.selected_case_ids):
+        raise SkillsHubError(
+            "evidence_expired", "Original failing cases are unavailable.", status=410
+        )
+    selected = {case["id"]: case for case in cases}
+    warnings = []
+    for case_id, original in frozen.items():
+        if case_id not in selected:
+            warnings.append(
+                {
+                    "code": "case_omitted",
+                    "message": f"Original failing case {case_id} is not included in this check.",
+                }
+            )
+        elif any(
+            canonical_json(original[key]) != canonical_json(selected[case_id][key])
+            for key in _CASE_FIELDS
+        ):
+            warnings.append(
+                {
+                    "code": "case_changed",
+                    "message": f"Case {case_id} has changed. This check tests its selected contents, not the original failure.",
+                }
+            )
+    return warnings
+
+
+def _proposal_arms(
+    *,
+    principal: SkillPrincipal,
+    skill: HubSkill,
+    proposal_id: str,
+    cases: list[dict],
+    lock: bool,
+) -> tuple[dict, dict, str, list[dict]]:
+    """Proposed files and their frozen base; never the author's current draft."""
+    from model_hub.selectors.skills_hub_v11 import get_owned_proposal
+
+    proposal = get_owned_proposal(
+        principal=principal, proposal_id=UUID(proposal_id), skill_id=skill.pk
+    )
+    if lock:
+        # Locked after the skill, then every state below is re-read under the lock.
+        locked = (
+            HubSkillAssistProposal.objects.select_for_update(of=("self",))
+            .select_related("job")
+            .filter(
+                pk=proposal.pk,
+                skill=skill,
+                job__organization_id=principal.scope.organization_id,
+                job__workspace_id=principal.scope.workspace_id,
+                job__owner_user_id=principal.user_id,
+                job__kind="assist",
+            )
+            .first()
+        )
+        if locked is None:
+            raise SkillsHubError(
+                "resource_not_found", "Proposal not found.", status=404
+            )
+        proposal = locked
+    if proposal.kind != "revise":
+        _invalid("Only a revision proposal can be compared with its base draft.")
+    if (
+        proposal.payload_purged_at
+        or proposal.input is None
+        or (
+            proposal.payload_expires_at
+            and proposal.payload_expires_at <= timezone.now()
+        )
+    ):
+        raise SkillsHubError(
+            "evidence_expired", "This proposal's detailed payload expired.", status=410
+        )
+    if proposal.job.status != "completed" or not proposal.proposal:
+        raise SkillsHubError(
+            "test_plan_changed", "Check only a completed proposal.", status=409
+        )
+    resolved = proposal.input["resolved"]
+    candidate = _bundle(skill, files=proposal.proposal["files"])
+    base = _bundle(
+        skill, files=resolved["files"], draft_revision=proposal.base_revision
+    )
+    if base["digest"] != proposal.base_digest:
+        raise SkillsHubError(
+            "test_plan_changed", "The proposal's base draft changed.", status=409
+        )
+    return candidate, base, str(proposal.pk), _proposal_case_warnings(proposal, cases)
+
+
+def _identical_warnings(
+    *, candidate: dict, production: dict | None, base: dict | None
+) -> list[dict]:
+    warnings = []
+    if production and production["digest"] == candidate["digest"]:
+        warnings.append(
+            {
+                "code": "identical_inputs",
+                "message": "Candidate and production have identical files.",
+            }
+        )
+    if base and base["digest"] == candidate["digest"]:
+        warnings.append(
+            {
+                "code": "identical_inputs",
+                "message": "The proposal and its base draft have identical files.",
+            }
+        )
+    return warnings
+
+
 def _plan(
     *,
     principal: SkillPrincipal,
@@ -269,6 +412,12 @@ def _plan(
             "skills_unavailable", "Skills model testing is not enabled.", status=503
         )
     config = _configuration(configuration)
+    if config["candidate"]["kind"] == "assist_proposal" and not getattr(
+        settings, "SKILLS_ASSIST_ENABLED", False
+    ):
+        raise SkillsHubError(
+            "skills_unavailable", "Skills assistance is not enabled.", status=503
+        )
     validate_run_limits(config, skill_id=skill_id)
     assert principal.user_id is not None
     scope = principal.scope
@@ -329,7 +478,17 @@ def _plan(
             if check["kind"] == "json_schema":
                 validate_schema(check["config"]["schema"])
     candidate_ref = config["candidate"]
-    if candidate_ref["kind"] == "draft":
+    base, proposal_id = None, None
+    case_warnings: list[dict] = []
+    if candidate_ref["kind"] == "assist_proposal":
+        candidate, base, proposal_id, case_warnings = _proposal_arms(
+            principal=principal,
+            skill=skill,
+            proposal_id=candidate_ref["proposal_id"],
+            cases=cases,
+            lock=lock,
+        )
+    elif candidate_ref["kind"] == "draft":
         drafts = HubSkillDraft.objects.filter(skill=skill, user_id=principal.user_id)
         if lock:
             drafts = drafts.select_for_update()
@@ -411,7 +570,12 @@ def _plan(
         if config["profile"] == "quick"
         else limits["profiles"]["repeated"]
     )
-    bundles = [candidate, *([production] if production else []), *competitors]
+    bundles = [
+        candidate,
+        *([production] if production else []),
+        *([base] if base else []),
+        *competitors,
+    ]
     inventory = build_inventory(bundles=bundles, cases=cases)
     attempts = len(cases) * (1 + len(config["baselines"])) * config["repetitions"]
     semantic_attempts = (
@@ -477,6 +641,9 @@ def _plan(
         "exposed_source_group_ids": sorted(exposed_groups),
         **inventory,
     }
+    if base is not None:
+        # The proposal check pairs the proposed files with their frozen base draft.
+        snapshot.update(base=base, assist_proposal_id=proposal_id)
     plan_fingerprint = fingerprint(
         {
             "scope": [
@@ -485,6 +652,7 @@ def _plan(
                 str(principal.user_id),
             ],
             "snapshot": snapshot,
+            **({"case_warnings": case_warnings} if case_warnings else {}),
         }
     )
     snapshot["plan_fingerprint"] = plan_fingerprint
@@ -533,6 +701,8 @@ def _plan(
         "production_event_id": snapshot["production_event_id"],
         "release_revision": snapshot["release_revision"],
         "competitors": [snapshot_identity(bundle) for bundle in competitors],
+        "base": snapshot_identity(base) if base else None,
+        "assist_proposal_id": proposal_id,
         "case_count": len(cases),
         "variant_count": 1 + len(config["baselines"]),
         "repetitions": config["repetitions"],
@@ -546,16 +716,10 @@ def _plan(
         "limits": limits,
         "inventory": inventory["inventory"],
         "outbound_findings": snapshot["outbound_findings"],
-        "warnings": (
-            [
-                {
-                    "code": "identical_inputs",
-                    "message": "Candidate and production have identical files.",
-                }
-            ]
-            if production and production["digest"] == candidate["digest"]
-            else []
-        ),
+        "warnings": [
+            *case_warnings,
+            *_identical_warnings(candidate=candidate, production=production, base=base),
+        ],
         "provider_disclosure": {
             "task_provider": task_connection.provider,
             "judge_provider": (
@@ -692,6 +856,8 @@ def create_test_run(
             candidate_digest=snapshot["candidate"]["digest"],
             candidate=preview["candidate"],
             production=preview["production"],
+            base=preview["base"],
+            assist_proposal_id=preview["assist_proposal_id"],
             competitors=preview["competitors"],
             baseline_version_id=(
                 snapshot["production"]["version_id"] if snapshot["production"] else None

@@ -250,4 +250,29 @@ describe("FoundAgents", () => {
     ).toBeInTheDocument();
     expect(screen.queryByTestId("found-agent-py-agent-0")).toBeNull();
   });
+
+  it("forwards envSources to CodeEnvValues so file origins appear per key", () => {
+    render(
+      <AgentDetails
+        name="Support agent"
+        onName={vi.fn()}
+        envNames={["DEV_TOKEN", "EXAMPLE_KEY"]}
+        requiredEnvNames={["DEV_TOKEN", "EXAMPLE_KEY"]}
+        envSources={{
+          DEV_TOKEN: [".env.dev"],
+          EXAMPLE_KEY: [".env.example"],
+        }}
+        values={{}}
+        onValue={vi.fn()}
+        extra={[]}
+        onExtra={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("env-source-DEV_TOKEN")).toHaveTextContent(
+      "From .env.dev",
+    );
+    expect(screen.getByTestId("env-source-EXAMPLE_KEY")).toHaveTextContent(
+      "From .env.example",
+    );
+  });
 });

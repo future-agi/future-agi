@@ -40,3 +40,21 @@ def purge_expired_request_logs_task() -> dict[str, dict[str, int]]:
     from agentcc.services.retention import purge_expired_request_logs
 
     return purge_expired_request_logs()
+
+
+@shared_task(name="agentcc.revoke_lapsed_ee_credentials")
+def revoke_lapsed_ee_credentials():
+    """CN-3: revoke every EE service credential whose rotation overlap has
+    ended, on a schedule rather than only when one is presented."""
+    from agentcc.services import mcp_service_provisioning
+
+    return mcp_service_provisioning.revoke_lapsed_credentials()
+
+
+@shared_task(name="agentcc.revoke_rotated_ee_agent_keys")
+def revoke_rotated_ee_agent_keys():
+    """Revoke every EE agent key a rotation replaced once its overlap has
+    ended, and retry a revoke the gateway did not take (it alerts)."""
+    from agentcc.services import mcp_service_provisioning
+
+    return mcp_service_provisioning.revoke_rotated_keys()

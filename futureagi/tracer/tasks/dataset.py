@@ -6,11 +6,13 @@ Tasks for creating datasets from observation spans.
 
 import json
 import uuid
+from datetime import timedelta
 from typing import Any
 
 import structlog
 from django.db import DatabaseError, InterfaceError, close_old_connections, transaction
 from django.db.models import Q
+from django.utils import timezone
 
 from tfc.temporal import temporal_activity
 from tracer.services.clickhouse.v2.span_reader import (
@@ -21,6 +23,11 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryContentUnavailable,
     TrajectoryHydrationUnavailable,
     content_unavailable_sides,
+)
+from tracer.utils.skill_files_read import (
+    nonspan_attributes,
+    stored_events,
+    stored_file_attributes,
 )
 
 logger = structlog.get_logger(__name__)
@@ -35,6 +42,16 @@ class SpansUnavailableForExport(RuntimeError):
 CHUNK_SIZE = 500  # Process 500 spans at a time
 CH_EXPORT_READ_BATCH_SIZE = 25
 CH_CHILD_TREE_TRACE_BATCH_SIZE = 5
+DATASET_IMPORT_CHUNK_KEY = "_dataset_import_chunk"
+_DATASET_IMPORT_USAGE_NAMESPACE = uuid.UUID("14b691f7-b00d-42df-a7ce-1eeecf863fe8")
+_IMPORT_CHUNK_DRAIN_AGE = timedelta(minutes=5)
+_IMPORT_CHUNK_DRAIN_LIMIT = 100
+
+# Raw attribute columns a mapping can name directly: the typed maps and the
+# overflow JSON hold the same attributes as ``span_attributes``.
+_STORED_ATTRIBUTE_COLUMNS = frozenset(
+    {"attributes_extra", "attrs_string", "attrs_number", "attrs_bool"}
+)
 
 # Fields to include when serializing a child span
 _CHILD_SPAN_FIELDS = [
@@ -87,7 +104,10 @@ def _chspan_field_value(span, field_name):
         extra = CHSpanReader.attributes_extra_as_dict(span)
         if not isinstance(extra, dict):
             return None
-        return extra.get(field_name)
+        value = extra.get(field_name)
+        if field_name == "eval_attributes" and value is not None:
+            return stored_file_attributes(value)
+        return value
     if field_name == "span_attributes":
         from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 
@@ -106,22 +126,16 @@ def _chspan_field_value(span, field_name):
                 "eval_attributes",
             ):
                 merged[k] = v
-        return merged
+        return stored_file_attributes(merged, ch_numbers=True)
     if field_name == "metadata":
-        try:
-            return json.loads(span.metadata) if span.metadata else {}
-        except (json.JSONDecodeError, TypeError):
-            return {}
+        return nonspan_attributes(span.metadata)
     if field_name == "tags":
         try:
             return json.loads(span.tags) if span.tags else []
         except (json.JSONDecodeError, TypeError):
             return []
     if field_name == "span_events":
-        try:
-            return json.loads(span.span_events) if span.span_events else []
-        except (json.JSONDecodeError, TypeError):
-            return []
+        return stored_events(span.span_events)
     if field_name == "input":
         try:
             return json.loads(span.input) if span.input else None
@@ -132,6 +146,10 @@ def _chspan_field_value(span, field_name):
             return json.loads(span.output) if span.output else None
         except (json.JSONDecodeError, TypeError):
             return span.output
+    if field_name in _STORED_ATTRIBUTE_COLUMNS:
+        return stored_file_attributes(getattr(span, field_name, None), ch_numbers=True)
+    if field_name == "resource_attrs":
+        return nonspan_attributes(span.resource_attrs)
     if field_name in ("session_id", "trace_session_id"):
         raw = getattr(span, "trace_session_id", None)
         if raw is None:
@@ -177,7 +195,10 @@ def _export_span_field_value(span, field_name):
         extra = _json_value(span.get("attributes_extra"), default={})
         if not isinstance(extra, dict):
             return None
-        return extra.get(field_name)
+        value = extra.get(field_name)
+        if field_name == "eval_attributes" and value is not None:
+            return stored_file_attributes(value)
+        return value
 
     if field_name == "span_attributes":
         extra = _json_value(span.get("attributes_extra"), default={})
@@ -195,16 +216,17 @@ def _export_span_field_value(span, field_name):
                 "eval_attributes",
             ):
                 merged[key] = value
-        return merged
+        return stored_file_attributes(merged, ch_numbers=True)
 
-    if field_name in ("metadata", "resource_attributes"):
-        source_field = (
-            "resource_attrs" if field_name == "resource_attributes" else field_name
-        )
-        return _json_value(span.get(source_field), default={})
+    if field_name in ("metadata", "resource_attributes", "resource_attrs"):
+        source_field = "resource_attrs" if field_name != "metadata" else field_name
+        return nonspan_attributes(span.get(source_field))
 
-    if field_name in ("tags", "span_events"):
-        return _json_value(span.get(field_name), default=[])
+    if field_name == "span_events":
+        return stored_events(span.get("span_events"))
+
+    if field_name == "tags":
+        return _json_value(span.get("tags"), default=[])
 
     if field_name in ("input", "output"):
         parsed = _json_value(span.get(field_name), default=None)
@@ -215,6 +237,9 @@ def _export_span_field_value(span, field_name):
 
     if field_name == "trace":
         return span.get("trace_id")
+
+    if field_name in _STORED_ATTRIBUTE_COLUMNS:
+        return stored_file_attributes(span.get(field_name), ch_numbers=True)
 
     if field_name in ("session_id", "trace_session_id"):
         return _normalize_nullable_uuid(span.get("trace_session_id"))
@@ -646,6 +671,137 @@ def _column_data_types(column_span_mapping_data):
     return types
 
 
+def _parse_import_chunk(import_chunk):
+    """Normalize a serialized chunk pair, treating malformed identities as absent."""
+    if not isinstance(import_chunk, (list, tuple)) or len(import_chunk) != 2:
+        return None
+    operation_id, chunk_index = import_chunk
+    if type(chunk_index) is not int or not 0 <= chunk_index <= 2**31 - 1:
+        return None
+    if isinstance(operation_id, str):
+        try:
+            operation_id = uuid.UUID(operation_id)
+        except ValueError:
+            return None
+    if not isinstance(operation_id, uuid.UUID):
+        return None
+    return operation_id, chunk_index
+
+
+def _emit_dataset_storage_usage(
+    dataset_id, data_size, rows_created, *, event_id=None, organization_id=None
+):
+    """Publish after commit and report whether the publisher returned normally."""
+    try:
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+
+        if organization_id is None:
+            from model_hub.models.develop_dataset import Dataset
+
+            organization_id = (
+                Dataset.objects.only("organization_id")
+                .get(id=dataset_id)
+                .organization_id
+            )
+        emit(
+            UsageEvent(
+                **({"event_id": event_id} if event_id else {}),
+                org_id=str(organization_id),
+                event_type="dataset_row_from_spans",
+                amount=data_size,
+                properties={
+                    "source": "dataset_from_spans",
+                    "source_id": str(dataset_id),
+                    "rows_created": rows_created,
+                },
+            )
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("emit_dataset_storage_event_failed", dataset_id=str(dataset_id))
+        return False
+    return True
+
+
+def _import_chunk_receipts():
+    from tracer.models.dataset_import import DatasetImportChunkReceipt
+
+    # This is both the idempotency lookup and the outbox; a replica could miss
+    # a committed receipt just when a worker or the drain needs to find it.
+    return DatasetImportChunkReceipt.objects.using("default")
+
+
+def _publish_import_chunk_receipt(receipt_id):
+    pending = _import_chunk_receipts().filter(pk=receipt_id, published_at__isnull=True)
+    with transaction.atomic(using=pending.db):
+        # Claim only the receipt, so a drain and a redelivery cannot both emit
+        # it and publishers for other receipts of the same dataset can proceed.
+        # Resolve the owner via the join even if the dataset is soft deleted.
+        receipt = (
+            pending.select_for_update(of=("self",), skip_locked=True)
+            .select_related("dataset")
+            .only("dataset__organization_id", "data_size", "rows_created", "event_id")
+            .first()
+        )
+        if receipt is None:
+            return False
+        if not _emit_dataset_storage_usage(
+            receipt.dataset_id,
+            receipt.data_size,
+            receipt.rows_created,
+            event_id=str(receipt.event_id),
+            organization_id=receipt.dataset.organization_id,
+        ):
+            return False
+        # A crash after emit but before commit can still lead to a retry;
+        # the consumer handles it using the same event ID.
+        return bool(pending.update(published_at=timezone.now()))
+
+
+def publish_pending_import_chunk_receipts(limit):
+    """In autocommit, retry up to ``limit`` intents older than five minutes.
+
+    Return the number of receipts marked as published by this drain.
+    """
+    if limit <= 0:
+        return 0
+    receipt_ids = list(
+        _import_chunk_receipts()
+        .filter(
+            published_at__isnull=True,
+            created_at__lt=timezone.now() - _IMPORT_CHUNK_DRAIN_AGE,
+        )
+        .order_by("created_at", "pk")
+        .values_list("pk", flat=True)[:limit]
+    )
+    return sum(_publish_import_chunk_receipt(receipt_id) for receipt_id in receipt_ids)
+
+
+@temporal_activity(time_limit=120, queue="tasks_s", max_retries=0)
+def drain_pending_import_chunk_receipts() -> int:
+    """Retry a bounded batch of stale receipts without chunk redelivery."""
+    return int(publish_pending_import_chunk_receipts(limit=_IMPORT_CHUNK_DRAIN_LIMIT))
+
+
+def _schedule_import_chunk_publish(receipt):
+    receipt_id = receipt.pk
+    transaction.on_commit(lambda: _publish_import_chunk_receipt(receipt_id))
+
+
+def _replay_import_chunk(receipt, dataset_id):
+    if receipt.dataset_id != uuid.UUID(str(dataset_id)):
+        raise ValueError("Import chunk identity already belongs to another dataset")
+    if receipt.published_at is None:
+        _schedule_import_chunk_publish(receipt)
+    return {
+        "rows_created": receipt.rows_created,
+        "cells_created": receipt.cells_created,
+        # The activity exposes counts only. Unkeyed direct callers still get
+        # the row IDs from the writes they perform.
+        "row_ids": [],
+    }
+
+
 def _write_span_rows_and_cells(
     span_ids,
     dataset_id,
@@ -656,6 +812,7 @@ def _write_span_rows_and_cells(
     source_context=None,
     before_write=None,
     rejected: set[str] | None = None,
+    import_chunk_identity=None,
 ):
     """Read ``span_ids`` and write one dataset row (and its cells) per span.
 
@@ -678,8 +835,7 @@ def _write_span_rows_and_cells(
     needs_metrics = needs_eval_metrics or needs_annotation_metrics
 
     mapped_span_fields = _mapped_span_fields(column_span_mapping_data)
-    if needs_metrics:
-        mapped_span_fields.add("trace_id")
+    mapped_span_fields.update({"trace_id", "trace_session_id"})
     with get_reader() as reader:
         by_id = {}
         for start in range(0, len(span_ids), CH_EXPORT_READ_BATCH_SIZE):
@@ -771,23 +927,55 @@ def _write_span_rows_and_cells(
         )
 
     column_types = _column_data_types(column_span_mapping_data)
-    row_metadata = (
+    base_metadata: dict[str, Any] = (
         {"source_context": dict(source_context)}
         if isinstance(source_context, dict)
         else {}
     )
-    for i, _observation_span in enumerate(observation_spans):
+    for i, observation_span in enumerate(observation_spans):
+        metadata = dict(base_metadata)
+        source_trace_id = observation_span.get("trace_id")
+        if source_trace_id not in (None, ""):
+            metadata["source_trace_id"] = str(source_trace_id)
+        source_session_id = observation_span.get(
+            "trace_session_id"
+        ) or observation_span.get("session_id")
+        if source_session_id not in (None, ""):
+            metadata["source_session_id"] = str(source_session_id)
         row = Row(
             id=uuid.uuid4(),
             dataset_id=dataset_id,
             order=rows_count + i,
-            metadata=dict(row_metadata),
+            metadata=metadata,
         )
         rows_to_create.append(row)
 
     with transaction.atomic():
         if before_write is not None:
             before_write()
+
+        receipt = None
+        if import_chunk_identity is not None:
+            operation_id, chunk_index = import_chunk_identity
+            # The receipt is the first write. A concurrent insert waits on the
+            # unique key; get_or_create then retries the lookup after rolling
+            # back its savepoint, without writing duplicate rows.
+            receipt, created = _import_chunk_receipts().get_or_create(
+                operation_id=operation_id,
+                chunk_index=chunk_index,
+                defaults={
+                    "dataset_id": dataset_id,
+                    "event_id": uuid.uuid5(
+                        _DATASET_IMPORT_USAGE_NAMESPACE,
+                        f"{operation_id}:{chunk_index}",
+                    ),
+                    "rows_created": 0,
+                    "cells_created": 0,
+                    "data_size": 0,
+                },
+            )
+            if not created:
+                return None, _replay_import_chunk(receipt, dataset_id)
 
         created_rows = Row.objects.bulk_create(rows_to_create)
 
@@ -825,6 +1013,17 @@ def _write_span_rows_and_cells(
 
         Cell.objects.bulk_create(cells_to_create, batch_size=1000)
 
+        if receipt is not None:
+            data_size = sum(len(str(c.value or "").encode()) for c in cells_to_create)
+            receipt.data_size = data_size
+            receipt.rows_created = len(created_rows)
+            receipt.cells_created = len(cells_to_create)
+            receipt.save(
+                using="default",
+                update_fields=["data_size", "rows_created", "cells_created"],
+            )
+            _schedule_import_chunk_publish(receipt)
+
     return created_rows, cells_to_create
 
 
@@ -836,6 +1035,7 @@ def write_spans_to_dataset(
     org_id=None,
     *,
     source_context=None,
+    import_chunk=None,
 ):
     """Synchronously write ClickHouse spans into dataset rows and cells.
 
@@ -843,6 +1043,18 @@ def write_spans_to_dataset(
     span whose full content is unavailable raises
     ``TrajectoryContentUnavailable`` before anything is written.
     """
+    identity = _parse_import_chunk(import_chunk)
+    if identity is not None:
+        operation_id, chunk_index = identity
+        # A redelivery may arrive after the source spans have aged out.
+        committed = (
+            _import_chunk_receipts()
+            .filter(operation_id=operation_id, chunk_index=chunk_index)
+            .first()
+        )
+        if committed is not None:
+            return _replay_import_chunk(committed, dataset_id)
+
     created_rows, cells_to_create = _write_span_rows_and_cells(
         span_ids,
         dataset_id,
@@ -850,7 +1062,10 @@ def write_spans_to_dataset(
         project_id=project_id,
         org_id=org_id,
         source_context=source_context,
+        import_chunk_identity=identity,
     )
+    if created_rows is None:
+        return cells_to_create
     return {
         "row_ids": [row.id for row in created_rows],
         "rows_created": len(created_rows),
@@ -871,6 +1086,7 @@ def process_spans_chunk_task(
     org_id=None,
     *,
     scope=None,
+    import_chunk=None,
 ):
     """
     Process a chunk of observation spans and create rows + cells.
@@ -914,6 +1130,23 @@ def process_spans_chunk_task(
             scope, dataset_id=dataset_id, project_id=project_id, org_id=org_id
         )
 
+        if import_chunk is None and column_span_mapping_data:
+            import_chunk = column_span_mapping_data[0].get(DATASET_IMPORT_CHUNK_KEY)
+        identity = _parse_import_chunk(import_chunk)
+        if identity is not None:
+            operation_id, chunk_index = identity
+            committed = (
+                _import_chunk_receipts()
+                .filter(operation_id=operation_id, chunk_index=chunk_index)
+                .first()
+            )
+            if committed is not None:
+                replay = _replay_import_chunk(committed, dataset_id)
+                return {
+                    "rows_created": replay["rows_created"],
+                    "cells_created": replay["cells_created"],
+                }
+
         rejected_ids: set[str] = set()
         created_rows, cells_to_create = _write_span_rows_and_cells(
             span_ids,
@@ -929,7 +1162,13 @@ def process_spans_chunk_task(
                 org_id=org_id,
                 lock=True,
             ),
+            import_chunk_identity=identity,
         )
+        if created_rows is None:
+            return {
+                "rows_created": cells_to_create["rows_created"],
+                "cells_created": cells_to_create["cells_created"],
+            }
 
         logger.info(
             f"dataset_chunk_processed: chunk_size={len(span_ids)}, "
@@ -937,37 +1176,40 @@ def process_spans_chunk_task(
             f"dataset_id={dataset_id}"
         )
 
-        # Emit storage usage event for dataset row creation
-        try:
-            from model_hub.models.develop_dataset import Database
-
+        # Emit storage usage event for unkeyed callers; keyed chunks publish via their receipt outbox.
+        if identity is None:
             try:
-                from ee.usage.schemas.events import UsageEvent
-            except ImportError:
-                UsageEvent = None
-            try:
-                from ee.usage.services.emitter import emit
-            except ImportError:
-                emit = None
+                from model_hub.models.develop_dataset import Database
 
-            dataset = Database.objects.only("organization_id").get(id=dataset_id)
-            data_size = sum(len(str(c.value or "").encode()) for c in cells_to_create)
-            emit(
-                UsageEvent(
-                    org_id=str(dataset.organization_id),
-                    event_type="dataset_row_from_spans",
-                    amount=data_size,
-                    properties={
-                        "source": "dataset_from_spans",
-                        "source_id": str(dataset_id),
-                        "rows_created": len(created_rows),
-                    },
+                try:
+                    from ee.usage.schemas.events import UsageEvent
+                except ImportError:
+                    UsageEvent = None
+                try:
+                    from ee.usage.services.emitter import emit
+                except ImportError:
+                    emit = None
+
+                dataset = Database.objects.only("organization_id").get(id=dataset_id)
+                data_size = sum(
+                    len(str(c.value or "").encode()) for c in cells_to_create
                 )
-            )
-        except Exception:
-            logger.debug(
-                "emit_dataset_storage_event_failed", dataset_id=str(dataset_id)
-            )
+                emit(
+                    UsageEvent(
+                        org_id=str(dataset.organization_id),
+                        event_type="dataset_row_from_spans",
+                        amount=data_size,
+                        properties={
+                            "source": "dataset_from_spans",
+                            "source_id": str(dataset_id),
+                            "rows_created": len(created_rows),
+                        },
+                    )
+                )
+            except Exception:
+                logger.debug(
+                    "emit_dataset_storage_event_failed", dataset_id=str(dataset_id)
+                )
 
         summary = {
             "rows_created": len(created_rows),

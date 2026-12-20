@@ -502,6 +502,52 @@ class GatewayNameRequestSerializer(serializers.Serializer):
     name = serializers.CharField()
 
 
+class GatewayAlertChannelFieldsSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    type = serializers.ChoiceField(choices=("webhook", "slack", "log"))
+    url = serializers.CharField(required=False, allow_blank=True, trim_whitespace=False)
+    headers = serializers.DictField(
+        child=serializers.CharField(allow_blank=True, trim_whitespace=False),
+        required=False,
+    )
+
+
+class GatewayAlertChannelUpdateRequestSerializer(serializers.Serializer):
+    name = serializers.CharField(
+        help_text="The channel's current name, as rules refer to it."
+    )
+    channel = GatewayAlertChannelFieldsSerializer(
+        help_text=(
+            "The channel's new fields. A URL or header value sent back as a "
+            "read shows it keeps the stored value while the type and URL stay "
+            "as stored."
+        )
+    )
+
+
+class GatewayAlertChannelTestRequestSerializer(serializers.Serializer):
+    name = serializers.CharField()
+
+
+class GatewayAlertChannelTestResultSerializer(serializers.Serializer):
+    channel = serializers.CharField()
+    type = serializers.CharField(allow_blank=True)
+    delivered = serializers.BooleanField()
+    status_code = serializers.IntegerField(
+        help_text="HTTP status the destination answered; 0 when none came."
+    )
+    refused = serializers.BooleanField(
+        help_text="The gateway's egress guard refused the destination's address."
+    )
+    error = serializers.CharField(allow_blank=True)
+    response_body = serializers.CharField(allow_blank=True)
+
+
+class GatewayAlertChannelTestResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = GatewayAlertChannelTestResultSerializer()
+
+
 class GatewayToggleGuardrailRequestSerializer(serializers.Serializer):
     name = serializers.CharField()
     enabled = serializers.BooleanField()
@@ -516,6 +562,9 @@ class GatewayPlaygroundTestRequestSerializer(serializers.Serializer):
     prompt = serializers.CharField(trim_whitespace=False)
     model = serializers.CharField(required=False, allow_blank=True)
     system_prompt = serializers.CharField(required=False, allow_blank=True)
+    temperature = serializers.FloatField(required=False, min_value=0.0, max_value=2.0)
+    max_tokens = serializers.IntegerField(required=False, min_value=1)
+    top_p = serializers.FloatField(required=False, min_value=0.0, max_value=1.0)
     tools = serializers.ListField(
         child=serializers.DictField(child=JsonValueField()),
         required=False,

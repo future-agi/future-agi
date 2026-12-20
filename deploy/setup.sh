@@ -127,6 +127,12 @@ setting_text() { # NAME
   printf '%s' "$raw"
 }
 
+setting_missing() { # NAME
+  local raw
+  raw=$(setting_text "$1")
+  [[ -z "$raw" || "$raw" == '""' || "$raw" == "''" ]]
+}
+
 setting_literal() { # NAME
   local raw value
   local single="^'([^'\\\\]*)'[[:space:]]*(#.*)?$" double='^"([^"\\$]*)"[[:space:]]*(#.*)?$'
@@ -182,13 +188,19 @@ if [[ -f "$ENV_FILE" ]]; then
       exit 1
     fi
     new_pepper=""
-    if [[ -z "$pepper" ]] && ! pepper_replaced "${FI_API_SECRET_PEPPER:-}"; then
+    if [[ -z "$pepper" ]] && ! pepper_replaced "${FI_API_SECRET_PEPPER:-}" && (( ${#FI_API_SECRET_PEPPER} >= 32 )); then
       new_pepper=$FI_API_SECRET_PEPPER
     fi
     new_pepper=${new_pepper:-$(openssl rand -hex 32)}
     append_setting FI_API_SECRET_PEPPERS_RETIRED "$retired"
     append_setting FI_API_SECRET_PEPPER "$new_pepper"
     ok "Set a new FI_API_SECRET_PEPPER in $ENV_FILE and kept the previous value in FI_API_SECRET_PEPPERS_RETIRED; every other setting is unchanged."
+    added=1
+  fi
+  if setting_missing CODE_EXECUTOR_API_TOKEN; then
+    CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-$(openssl rand -hex 32)}
+    append_setting CODE_EXECUTOR_API_TOKEN "$CODE_EXECUTOR_API_TOKEN"
+    ok "Added the missing CODE_EXECUTOR_API_TOKEN to $ENV_FILE; every other setting is unchanged."
     added=1
   fi
   if (( ! added )); then
@@ -229,7 +241,9 @@ else
   say ""
   say "${BOLD}== Preparing new application secrets ==${RESET}"
   SECRET_KEY=${SECRET_KEY:-$(openssl rand -hex 32)}
-  FI_API_SECRET_PEPPER=${FI_API_SECRET_PEPPER:-$(openssl rand -hex 32)}
+  if pepper_replaced "${FI_API_SECRET_PEPPER:-}" || (( ${#FI_API_SECRET_PEPPER} < 32 )); then
+    FI_API_SECRET_PEPPER=$(openssl rand -hex 32)
+  fi
   AGENTCC_INTERNAL_API_KEY=${AGENTCC_INTERNAL_API_KEY:-$(openssl rand -hex 32)}
   AGENTCC_ADMIN_TOKEN=${AGENTCC_ADMIN_TOKEN:-$(openssl rand -hex 32)}
   # Shared by the gateway and the backend for request-log delivery.

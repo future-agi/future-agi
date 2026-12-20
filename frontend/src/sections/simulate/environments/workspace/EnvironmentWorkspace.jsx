@@ -1001,7 +1001,7 @@ export default function EnvironmentWorkspace() {
           <Alert
             severity="warning"
             action={
-              <Button
+              <Button variant="outlined"
                 color="inherit"
                 size="small"
                 onClick={() => jobQuery.refetch()}
@@ -1640,6 +1640,7 @@ export default function EnvironmentWorkspace() {
         )}
         locked={locked}
         backed={source === "harness"}
+        onReviewChanges={openReview}
         onFork={onFork}
         // Where runs go through the plan, Run brings back an open plan as it was left instead of starting it over.
         onStartRun={planned ? openRunPlan : startRun}

@@ -32,6 +32,7 @@ from deploy.update.baseline import BaselineStore, sha
 from deploy.update.contracts import ReasonCode, VerificationSnapshot
 from deploy.update.discovery import DiscoveredRelease, DiscoveryResult
 from deploy.update.envfile import read_env
+from deploy.update.host_facts import PATH_WRITABLE
 from deploy.update.manifest import canonical_json, manifest_hash
 from deploy.update.orchestrator import GuardRefused
 from deploy.update.receipt import StateDir
@@ -828,6 +829,50 @@ class SetupRefusalTextTests(unittest.TestCase):
         self.assertIn('Check host Python 3.9+', other)
         self.assertNotIn('Automatic updates are not available', other)
 
+    def test_a_named_prerequisite_is_printed_after_the_reason(self):
+        from deploy.update.__main__ import setup_refusal_lines
+        lines = setup_refusal_lines('ownership_unconfirmed', (), 'the docker command was not found on PATH')
+        self.assertEqual(lines[0], 'Setup incomplete: ownership_unconfirmed. Unattended work was not activated by this action.')
+        self.assertEqual(lines[1], 'Failing check: the docker command was not found on PATH.')
+        self.assertIn('Check host Python 3.9+', lines[2])
+        # The real harness accepts exactly one Setup/Reason header line.
+        self.assertFalse(any(line.startswith(('Setup', 'Reason')) for line in lines[1:]))
+        self.assertFalse(any(line.startswith('Failing check') for line in setup_refusal_lines('ownership_unconfirmed')))
+
+    def test_a_running_release_without_a_signed_manifest_says_so(self):
+        from deploy.update.orchestrator import PrerequisiteRefused
+        service = {'service': 'backend', 'image': 'ghcr.io/future-agi/backend:v1.68.0'}
+        for reason in (ReasonCode.RELEASE_INCOMPLETE, ReasonCode.MANIFEST_UNAVAILABLE):
+            discovery = SimpleNamespace(refresh=mock.Mock(return_value=DiscoveryResult(reason_codes=(reason,))))
+            with self.subTest(reason=reason), \
+                    mock.patch.object(en, '_images', return_value=[(service, {'version': 'v1.68.0'})]), \
+                    self.assertRaises(PrerequisiteRefused) as raised:
+                en.current_release(object(), discovery, 'stable')
+            self.assertEqual(raised.exception.reason_code, reason)
+            self.assertEqual(raised.exception.prerequisite, en.NO_SIGNED_MANIFEST)
+            discovery.refresh.assert_called_once_with('v1.68.0', channel='stable')
+        # Other discovery failures keep their own reason and add no manifest claim.
+        discovery = SimpleNamespace(refresh=mock.Mock(return_value=DiscoveryResult(
+            reason_codes=(ReasonCode.RATE_LIMITED,))))
+        with mock.patch.object(en, '_images', return_value=[(service, {'version': 'v1.68.0'})]), \
+                self.assertRaises(GuardRefused) as raised:
+            en.current_release(object(), discovery, 'stable')
+        self.assertEqual(raised.exception.reason_code, ReasonCode.RATE_LIMITED)
+        self.assertEqual(getattr(raised.exception, 'prerequisite', ''), '')
+
+    def test_docker_selection_refusals_name_the_variable_or_command(self):
+        host = en.SetupHost()
+        options = SimpleNamespace(docker_context=None)
+        cases = (({'DOCKER_CONFIG': '/x'}, en.DOCKER_CONFIG_SET), ({'DOCKER_HOST': 'tcp://x:2375'}, en.DOCKER_HOST_SET),
+                 ({'DOCKER_CONTEXT': 'two words'}, en.DOCKER_CONTEXT_INVALID), ({'PATH': '/nonexistent'}, en.DOCKER_MISSING))
+        for environment, text in cases:
+            clean = {k: v for k, v in os.environ.items() if k not in ('DOCKER_CONFIG', 'DOCKER_HOST', 'DOCKER_CONTEXT')}
+            with self.subTest(text=text), mock.patch.dict(os.environ, {**clean, **environment}, clear=True), \
+                    self.assertRaises(GuardRefused) as raised:
+                host.context(options)
+            self.assertEqual(raised.exception.reason_code, ReasonCode.OWNERSHIP_UNCONFIRMED)
+            self.assertEqual(raised.exception.prerequisite, text)
+
     def test_the_public_reason_vocabulary_is_unchanged(self):
         from deploy.update.contracts import ReasonCode
         self.assertNotIn('automatic_updates_not_covered', {code.value for code in ReasonCode})
@@ -887,6 +932,36 @@ class SetupCliTests(unittest.TestCase):
                 self.assertIn('Setup incomplete:', result.stdout)
                 self.assertNotIn('Setup active;', result.stdout)
                 self.assertFalse(RunnerStateStore(root, root / '.env').read_control().enabled_override)
+
+    def test_group_writable_checkout_names_the_permission_check_without_paths(self):
+        # A clone made with umask 0002: the bare "ownership_unconfirmed" used to be all setup said.
+        for writable in ('checkout', 'update.conf'):
+            with self.subTest(writable=writable), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp).resolve()
+                (root / '.env').write_text('FUTURE_AGI_VERSION=latest\n')
+                (root / '.env').chmod(0o600)
+                (root / 'docker-compose.yml').write_text('services: {}\n')
+                (root / 'update.conf').write_text('FUTURE_AGI_UPDATE_MANIFEST_URL=https://updates.example.invalid\n')
+                (root / 'update.conf').chmod(0o644)
+                binpath = root / 'bin'
+                binpath.mkdir()
+                for name, source in (('bash', '/bin/bash'), ('dirname', '/usr/bin/dirname')):
+                    (binpath / name).symlink_to(source)
+                if writable == 'checkout':
+                    root.chmod(0o775)
+                else:
+                    (root / 'update.conf').chmod(0o664)
+                environment = dict(os.environ, PYTHON=sys.executable, PATH=str(binpath))
+                result = subprocess.run([str(ROOT / 'bin/update'), '--root', str(root), 'setup', '--mode', 'apply',
+                    '--docker-context', 'private-fixture', '--yes'], env=environment, cwd=str(ROOT),
+                    capture_output=True, text=True, timeout=30)
+                root.chmod(0o700)
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+                self.assertIn('Setup incomplete: ownership_unconfirmed.', result.stdout)
+                self.assertIn('Failing check: ' + PATH_WRITABLE + '.', result.stdout)
+                self.assertNotIn(str(root), result.stdout + result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+                self.assertEqual(sum(line.startswith('Setup') for line in result.stdout.splitlines()), 1)
 
     def test_legacy_prefixes_and_full_diagnostics_stay_intact(self):
         from deploy.update.__main__ import build_parser
@@ -1010,6 +1085,7 @@ class SetupSignedUpdatesWarningTests(unittest.TestCase):
                     out, probe = self.warn(root, mode=mode)
                     self.assertTrue(out.startswith('Warning: ' + self.REASON), out)
                     self.assertIn('scheduled runs report it and update nothing', out)
+                    self.assertIn('stops incomplete when that release has none', out)
                     probe.assert_called_once_with(
                         'https://github.com/future-agi/future-agi/releases/latest/download/future-agi-update-manifest.json')
 

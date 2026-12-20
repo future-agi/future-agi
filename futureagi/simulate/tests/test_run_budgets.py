@@ -2851,3 +2851,129 @@ class TestLegacyCentJobCaps:
         new_job = HostedHarnessJob.no_workspace_objects.get(id=queued["job"]["job_id"])
         assert new_job.max_credits == 40
         assert new_job.credit_unit_migrated is True
+
+
+@pytest.mark.django_db
+class TestPostRunEvalCreditLimit:
+    def test_queue_eval_for_finished_calls_refuses_hosted_run_at_credit_limit(
+        self, finished_run, user, workspace, cloud_billing
+    ):
+        from model_hub.models.evals_metric import EvalTemplate
+        from simulate.models import SimulateEvalConfig
+        from simulate.services.harness_run_evals import queue_eval_for_finished_calls
+
+        job = finished_run
+        execution = TestExecution.no_workspace_objects.get(id=job.test_execution_id)
+        job.max_credits = 5
+        job.credit_unit_migrated = True
+        job.limit_reached_at = timezone.now()
+        job.save(
+            update_fields=[
+                "max_credits",
+                "credit_unit_migrated",
+                "limit_reached_at",
+                "updated_at",
+            ]
+        )
+
+        eval_template = EvalTemplate.objects.create(
+            name="post-run-budget-check",
+            organization=user.organization,
+            workspace=workspace,
+            config={"output": "Pass/Fail"},
+        )
+        eval_config = SimulateEvalConfig.objects.create(
+            run_test=execution.run_test,
+            eval_template=eval_template,
+            name="post-run-budget-check",
+            config={"eval_name": "post-run-budget-check"},
+            mapping={"output": "response"},
+        )
+
+        with pytest.raises(HostedHarnessError) as exc_info:
+            queue_eval_for_finished_calls(execution, eval_config, keep_replaced=False)
+        assert exc_info.value.status_code == 409
+        assert exc_info.value.code == "run_limit_reached"
+
+        # Also refused when limit_reached_at is unset but current spend >= max_credits
+        job.limit_reached_at = None
+        job.save(update_fields=["limit_reached_at", "updated_at"])
+        with (
+            patch(
+                "simulate.services.hosted_harness._current_run_spent_credits",
+                return_value=5.0,
+            ),
+            pytest.raises(HostedHarnessError) as exc_spend,
+        ):
+            queue_eval_for_finished_calls(execution, eval_config, keep_replaced=False)
+        assert exc_spend.value.status_code == 409
+        assert exc_spend.value.code == "run_limit_reached"
+
+    def test_queue_eval_for_finished_calls_refuses_native_run_at_credit_limit(
+        self, user, workspace, cloud_billing
+    ):
+        from model_hub.models.evals_metric import EvalTemplate
+        from simulate.models import AgentVersion, SimulateEvalConfig
+        from simulate.services.harness_run_evals import queue_eval_for_finished_calls
+        from simulate.services.harness_usage import NATIVE_RUN_BUDGET_KEY
+
+        agent = AgentDefinition.objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            agent_name="Native Budget Agent",
+            agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+            contact_number="+15550001234",
+            inbound=True,
+            description="Native Budget Agent",
+            languages=["en"],
+        )
+        version = AgentVersion.objects.create(
+            agent_definition=agent,
+            organization=user.organization,
+            workspace=workspace,
+            version_number=1,
+            status=AgentVersion.StatusChoices.ACTIVE,
+            description="v1",
+            configuration_snapshot={
+                "agent_type": AgentDefinition.AgentTypeChoices.VOICE,
+                "contact_number": "+15550001234",
+                "inbound": True,
+            },
+        )
+        run_test = RunTest.objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            name="Native Budget Test",
+            agent_definition=agent,
+            agent_version=version,
+        )
+        execution = TestExecution.no_workspace_objects.create(
+            run_test=run_test,
+            agent_definition=agent,
+            agent_version=version,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            execution_metadata={
+                NATIVE_RUN_BUDGET_KEY: {
+                    "max_credits": 3,
+                    "limit_reached_at": timezone.now().isoformat(),
+                }
+            },
+        )
+        eval_template = EvalTemplate.objects.create(
+            name="native-post-run-check",
+            organization=user.organization,
+            workspace=workspace,
+            config={"output": "Pass/Fail"},
+        )
+        eval_config = SimulateEvalConfig.objects.create(
+            run_test=run_test,
+            eval_template=eval_template,
+            name="native-post-run-check",
+            config={"eval_name": "native-post-run-check"},
+            mapping={"output": "response"},
+        )
+
+        with pytest.raises(HostedHarnessError) as exc_info:
+            queue_eval_for_finished_calls(execution, eval_config, keep_replaced=False)
+        assert exc_info.value.status_code == 409
+        assert exc_info.value.code == "run_limit_reached"

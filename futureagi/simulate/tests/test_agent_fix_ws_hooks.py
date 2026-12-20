@@ -53,7 +53,14 @@ pytestmark = pytest.mark.django_db
 
 
 def _captured_events(mock_layer: MagicMock) -> list[dict]:
-    return [call.args[1]["payload"] for call in mock_layer.group_send.call_args_list]
+    # Dual-emit publishes each environment-scoped event to both the
+    # environment group (``epoch_updates_<org>_env_<env>``) and the legacy
+    # org group (``epoch_updates_<org>``); count once per logical broadcast.
+    return [
+        call.args[1]["payload"]
+        for call in mock_layer.group_send.call_args_list
+        if "_env_" not in call.args[0]
+    ]
 
 
 class _FakeError(RuntimeError):

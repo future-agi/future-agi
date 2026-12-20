@@ -930,15 +930,9 @@ def poll_repository_heads(*, budget: int | None = None) -> dict[str, int]:
         credentials: dict[tuple[Any, Any], ReadCredential] = {}
         for read in order[:limit]:
             sources = groups[read]
-            credential = _held_credential(held, credentials, sources[0])
-            if credential is None or background_read_allowed(credential):
-                head = read_head(sources[0], purpose="poll", credential=credential)
-            else:
-                # The rest of GitHub's shared anonymous limit is kept for interactive
-                # reads: the pair waits for the reset as if limited.
-                head = HeadResult("rate_limited")
-            if head.status == "rate_limited":
-                counts[head.status] += 1
+            head = _poll_group_head(held, credentials, sources, purpose="poll")
+            if head.status in ("rate_limited", "org_rate_limited"):
+                counts["rate_limited"] += 1
                 continue
             cache.set(_checked_key(*read), time.time(), _DAY)
             for definition_id in dict.fromkeys(one.definition_id for one in sources):
@@ -950,6 +944,38 @@ def poll_repository_heads(*, budget: int | None = None) -> dict[str, int]:
                 ).values():
                     counts[outcome] += 1
     return dict(counts)
+
+
+def _poll_group_head(
+    held: ExitStack,
+    credentials: dict[tuple[Any, Any], ReadCredential],
+    sources: list[WatchedSource],
+    *,
+    purpose: str = "poll",
+) -> HeadResult:
+    """Read a shared (repo, ref) group across candidate organizations so one
+    organization hitting its shared cap does not starve co-watching organizations."""
+    seen_scopes: set[tuple[Any, Any]] = set()
+    candidates: list[WatchedSource] = []
+    for source in sources:
+        scope_key = (source.organization_id, source.workspace_id)
+        if scope_key in seen_scopes:
+            continue
+        seen_scopes.add(scope_key)
+        candidates.append(source)
+    last_limited = HeadResult("rate_limited")
+    for candidate in candidates:
+        credential = _held_credential(held, credentials, candidate)
+        if credential is not None and not background_read_allowed(credential):
+            # Keep interactive headroom; try another co-watching organization if any.
+            last_limited = HeadResult("org_rate_limited")
+            continue
+        head = read_head(candidate, purpose=purpose, credential=credential)
+        if head.status == "org_rate_limited":
+            last_limited = head
+            continue
+        return head
+    return last_limited
 
 
 def _held_credential(
@@ -1019,7 +1045,7 @@ def receive_push(
                 # As for the poller: the reserve is kept for interactive reads, and
                 # the poller reads this pair first once it may.
                 heads[read] = HeadResult("rate_limited")
-            if heads[read].status == "rate_limited":
+            if heads[read].status in ("rate_limited", "org_rate_limited"):
                 _poll_first(*read)
     counts: Counter[str] = Counter()
     for definition_id in dict.fromkeys(one.definition_id for one in matched):
@@ -1268,6 +1294,8 @@ def change_agent_source(
             refuse_outside_the_epoch(
                 organization_id=environment.organization_id,
                 archive_artifact_id=archive_artifact_id,
+                agent_definition_id=parent.agent_definition_id,
+                environment_id=environment.id,
             )
         previous_id = (facts.source or {}).get("archive_artifact_id")
         previous_key = _source_object_key(environment.organization_id, str(previous_id))

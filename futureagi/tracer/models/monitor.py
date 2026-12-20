@@ -194,10 +194,12 @@ def backfill_encrypted_monitor_webhooks(
             else sql.SQL(" FOR UPDATE")
         )
 
+    from accounts.services.hard_erase_sql import sql_authority
+
     updated = 0
     last_id: uuid.UUID | None = None
     while True:
-        with transaction.atomic(using=db_alias):
+        with transaction.atomic(using=db_alias), sql_authority(db_alias, "seal"):
             where_sql = sql.SQL("({pred})").format(pred=plaintext_pred)
             params: list[str | uuid.UUID | int] = [prefix_like] * len(columns)
             if last_id is not None:

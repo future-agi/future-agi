@@ -8,6 +8,7 @@ import {
   shownMs,
   pickHeadline,
   shipLine,
+  completionOf,
   successOf,
   successPts,
   timePerTaskMs,
@@ -186,5 +187,53 @@ describe("IT-R4 G2 P5/P8: New, Too close to call and the count ship line", () =>
       "Don't ship #1B yet: 4 calls got worse (all with Mike), which #1A handled.",
     );
     expect(s.rowText).toBe("Open Mike · call 3");
+  });
+});
+
+describe("external uploaded run scored pass rate", () => {
+  const makeUploadedRun = ({ id, createdAt, passed, total = 30 }) => ({
+    run_id: id,
+    experiment_id: "exp-1",
+    label: `#${id}`,
+    name: `Uploaded ${id}`,
+    status: "completed",
+    task_kind: "external",
+    created_at: createdAt,
+    progress: { done: total, total },
+    success_rate: { passed: total, total },
+    metrics: {
+      aggregates: {
+        exact_answer: {
+          passed,
+          total,
+          mean: passed / total,
+        },
+        "ops:cost": { sum: 0.0 },
+      },
+    },
+  });
+
+  it("prefers the 30/30 run over a newer 25/30 uploaded run and keeps completion separate", () => {
+    const run1 = makeUploadedRun({
+      id: "1",
+      createdAt: "2026-12-12T10:00:00Z",
+      passed: 30,
+    });
+    const run2 = makeUploadedRun({
+      id: "2",
+      createdAt: "2026-12-12T10:05:00Z",
+      passed: 25,
+    });
+
+    expect(successOf(run1)).toEqual({ passed: 30, total: 30, rate: 1 });
+    expect(successOf(run2)).toEqual({
+      passed: 25,
+      total: 30,
+      rate: 25 / 30,
+    });
+    expect(completionOf(run2)).toEqual({ done: 30, total: 30, rate: 1 });
+
+    expect(pickHeadline([run1, run2]).candidate.run_id).toBe("1");
+    expect(pickHeadline([run2, run1]).candidate.run_id).toBe("1");
   });
 });

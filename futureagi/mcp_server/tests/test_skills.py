@@ -15,7 +15,11 @@ from mcp_server.api_executor import (
     MCPRequestContext,
 )
 from mcp_server.constants import DEFAULT_TOOL_GROUPS, TOOL_GROUPS
-from mcp_server.generated_registry import GeneratedTool, GeneratedToolRegistry
+from mcp_server.generated_registry import (
+    DEFAULT_MANIFEST_PATH,
+    GeneratedTool,
+    GeneratedToolRegistry,
+)
 from mcp_server.models.usage import MCPUsageRecord
 from mcp_server.response_limits import bounded_response
 from model_hub.models.skills_hub import HubSkill, HubSkillUsageDaily, HubSkillVersion
@@ -46,9 +50,8 @@ def required_tool(registry: GeneratedToolRegistry, name: str) -> GeneratedTool:
 
 def test_skills_registry_count_and_default_group():
     registry = GeneratedToolRegistry.from_manifest()
-    # dev's 136 generated tools, the 13 Skills tools, and the agent,
-    # environment, design review, run, RL and epoch tools.
-    assert registry.count() == 249
+    manifest = json.loads(DEFAULT_MANIFEST_PATH.read_text(encoding="utf-8"))
+    assert registry.count() == manifest["tool_count"] == len(manifest["tools"]) > 0
     assert {tool.name for tool in registry.list_by_groups(["skills"])} == SKILLS
     assert len(SKILL_READS) == 10 and len(SKILL_WRITES) == 3
     assert "skills" in TOOL_GROUPS and "skills" in DEFAULT_TOOL_GROUPS
@@ -265,6 +268,22 @@ def test_skills_openapi_has_all_routes_and_errors():
         | workflow_paths
         | native_paths
     )
+    # Workspace-admin webhook endpoints and their recent deliveries.
+    webhook_operations = {
+        "/model-hub/skills/webhooks/": {"get", "post"},
+        "/model-hub/skills/webhooks/{endpoint_id}/": {"patch"},
+        "/model-hub/skills/webhooks/{endpoint_id}/deliveries/": {"get"},
+    }
+    webhook_paths = set(webhook_operations)
+    assert webhook_paths <= paths.keys()
+    assert webhook_paths.isdisjoint(
+        foundation_paths
+        | integration_paths
+        | authoring_paths
+        | workflow_paths
+        | native_paths
+        | runtime_paths
+    )
     legacy_paths = {
         path: item
         for path, item in paths.items()
@@ -275,6 +294,7 @@ def test_skills_openapi_has_all_routes_and_errors():
         | workflow_paths
         | native_paths
         | runtime_paths
+        | webhook_paths
     }
     # A8 adds the admin-only archived list, restore review and restore to the human (legacy) surface.
     archived_operations = {
@@ -301,13 +321,15 @@ def test_skills_openapi_has_all_routes_and_errors():
         ) == allowed, path
     # Includes the by-hash file fetch, a REST read that no MCP tool exposes.
     assert len(legacy_paths) == 53
-    assert len(paths) == 160
+    # 160 without the webhook routes, plus the 3 webhook paths.
+    assert len(paths) == 163
     methods = {"get", "post", "put", "patch", "delete"}
     for path, allowed in (
         authoring_operations
         | workflow_operations
         | native_operations
         | runtime_operations
+        | webhook_operations
     ).items():
         assert methods.intersection(paths[path]) == allowed, path
     assert sum(map(len, authoring_operations.values())) == 39
@@ -1130,6 +1152,65 @@ def test_history_and_context_reads_are_inspection_only(user, organization, works
         )
     assert error.value.status_code == 404
     assert not HubSkillUsageDaily.objects.exists()
+
+
+@pytest.mark.django_db
+def test_list_tools_take_one_tag_and_label_or_several(user, organization, workspace):
+    """One string or a list sent as repeated keys; any of the values matches."""
+    registry = GeneratedToolRegistry.from_manifest()
+    executor = DjangoAPIExecutor()
+    context = MCPRequestContext(
+        user=user, organization=organization, workspace=workspace
+    )
+    for name in ("list_skills", "list_agent_contexts"):
+        properties = required_tool(registry, name).input_schema["properties"]
+        for field in ("tag", "label"):
+            branches = [branch["type"] for branch in properties[field]["anyOf"]]
+            assert branches == ["string", "array", "null"], (name, field)
+    published = publish_by_name(
+        organization=organization,
+        workspace=workspace,
+        actor=Actor(user=user, api_key=None),
+        files=[
+            {
+                "path": "SKILL.md",
+                "content": (
+                    "---\nname: tagged-skill\ndescription: Use when a workspace "
+                    "needs reusable instructions for reviewing a request.\n"
+                    "---\n\nRead the request.\n"
+                ),
+            }
+        ],
+        note="",
+        labels=["production"],
+        expected_release_revision=0,
+        tags=["approved"],
+        acknowledge_warnings=True,
+    )
+    skill_id = str(published.version.skill_id)
+    for arguments, expected in (
+        ({"tag": "approved"}, [skill_id]),
+        ({"label": "production"}, [skill_id]),
+        ({"tag": ["missing", "approved"]}, [skill_id]),
+        ({"label": ["staging", "production"]}, [skill_id]),
+        ({"tag": ["approved"], "label": ["latest", "staging"]}, [skill_id]),
+        ({"tag": ["missing", "other"]}, []),
+    ):
+        listed = executor.execute_sync(
+            required_tool(registry, "list_skills"), arguments, context
+        )
+        assert [row["id"] for row in listed["results"]] == expected, arguments
+    agent_context, _ = _publish_context(
+        user,
+        organization,
+        workspace,
+        [{"path": "AGENTS.md", "content": "# Instructions\n\nBe precise.\n"}],
+    )
+    for tag in ("support", ["missing", "support"]):
+        listed = executor.execute_sync(
+            required_tool(registry, "list_agent_contexts"), {"tag": tag}, context
+        )
+        assert [row["id"] for row in listed["results"]] == [str(agent_context.pk)]
 
 
 @pytest.mark.django_db

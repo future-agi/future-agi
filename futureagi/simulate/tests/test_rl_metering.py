@@ -559,7 +559,9 @@ def test_ephemeral_key_bind_includes_person_metadata_all_models_and_joins_on_api
     key_id = rl_sessions._bind_rl_ephemeral_gateway_key(session, sim_env)
     assert key_id == f"gw-key-{session.id}"
     assert sim_env["AGENTCC_API_KEY"] == "sk-ephem-secret-test"
-    # Control-plane personMetadata (org_id + user_id) is sent on mint
+    # Control-plane personMetadata (org_id + user_id) and explicit org are sent on mint
+    assert captured_issue_kwargs["organization_id"] == str(session.organization_id)
+    assert captured_issue_kwargs["workspace_id"] == session.workspace_id
     meta = captured_issue_kwargs["extra_metadata"]
     assert meta["org_id"] == str(session.organization_id)
     assert meta["user_id"]

@@ -164,42 +164,120 @@ export function runningTooltip(exp, rows, { now } = {}) {
   return `Experiment #${exp.ordinal}${started}${progress}. Click to open it.`;
 }
 
+const normalizeNullableCount = (val) => {
+  if (val === null || val === undefined || val === "") return null;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.floor(num);
+};
+
+/**
+ * Summarize downstream dependencies affected by deleting dataset(s) using ONLY
+ * fields actually returned by the dataset-list/detail API (`number_of_experiments`
+ * / `numberOfExperiments`, `latest_version.number`, `derived_datasets` /
+ * `derivedDatasets`) plus live tenant-scoped overrides for `leaderboards` and
+ * stored `results`. Absent leaderboard/result counts stay `null` (unknown)
+ * rather than falsely reporting `0`.
+ */
+export function datasetDeleteDependencies(items, overrides = {}) {
+  const list = items ?? [];
+  const experiments =
+    overrides.experiments ??
+    list.reduce(
+      (n, d) =>
+        n + (Number(d?.numberOfExperiments ?? d?.number_of_experiments) || 0),
+      0,
+    );
+  const versions =
+    overrides.versions ??
+    list.reduce((n, d) => n + (Number(d?.latest_version?.number) || 0), 0);
+  const derivedDatasets =
+    overrides.derivedDatasets ??
+    list.reduce(
+      (n, d) => n + (Number(d?.derivedDatasets ?? d?.derived_datasets) || 0),
+      0,
+    );
+  const leaderboards = normalizeNullableCount(overrides.leaderboards);
+  const results = normalizeNullableCount(overrides.results);
+  return { experiments, versions, derivedDatasets, leaderboards, results };
+}
+
+function joinList(parts) {
+  if (parts.length <= 1) return parts[0] || "";
+  if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
+  return `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
+}
+
 /**
  * Delete confirm copy (DL#16, DL#45): title names the object, body states
- * what else goes, typed confirm only when experiments use the dataset.
+ * verified downstream counts (experiments, versions, leaderboards, and stored
+ * results), and avoids claiming `0` when leaderboard/result counts have not
+ * been verified from the tenant-scoped APIs.
  */
-export function deleteConfirmCopy(items) {
+export function deleteConfirmCopy(items, options = {}) {
   const list = items ?? [];
-  const experiments = list.reduce(
-    (n, d) => n + (Number(d.numberOfExperiments) || 0),
-    0,
-  );
-  const versions = list.reduce(
-    (n, d) => n + (Number(d.latest_version?.number) || 0),
-    0,
-  );
+  const dependencies = datasetDeleteDependencies(list, options);
+  const { experiments, versions, derivedDatasets, leaderboards, results } =
+    dependencies;
   const names = list.map((d) => d.name);
   const confirmLabel = list.length > 1 ? `Delete ${list.length}` : "Delete";
+  const single = list.length === 1;
+  const leaderboardCount = leaderboards ?? 0;
+  const resultCount = results ?? 0;
+  const hasLeaderboardOrResults = leaderboardCount > 0 || resultCount > 0;
+  const hasUnknownDownstream = leaderboards === null || results === null;
+  const unknownDownstreamWarning = `Deleting ${single ? "this dataset" : "these datasets"} may stop linked leaderboards or stored results from working. Export the ${single ? "dataset" : "datasets"} first to keep a backup.`;
+  const downstreamParts = [
+    leaderboardCount > 0 ? fmtCount(leaderboardCount, "leaderboard") : null,
+    resultCount > 0 ? fmtCount(resultCount, "stored result") : null,
+  ].filter(Boolean);
+  const downstreamSentence = hasLeaderboardOrResults
+    ? `Deleting ${single ? "this dataset" : "these datasets"} will stop ${joinList(downstreamParts)} from working. Export the ${single ? "dataset" : "datasets"} or results first to keep a backup.`
+    : options.includeUnknownDownstreamWarning && hasUnknownDownstream
+      ? unknownDownstreamWarning
+      : "";
+
   // A dataset that experiments use can't be deleted (the server refuses with
   // dataset_in_use); say so before sending anything.
   if (experiments > 0) {
+    const baseBlocked = `${single ? "This dataset is" : "These datasets are"} used by ${fmtCount(experiments, "experiment")}. Delete ${experiments === 1 ? "that experiment" : "those experiments"} first, then delete the ${single ? "dataset" : "datasets"}.`;
     return {
-      title:
-        list.length === 1
-          ? `Can't delete "${list[0].name}"`
-          : `Can't delete ${fmtCount(list.length, "dataset")}`,
-      body: `${list.length === 1 ? "This dataset is" : "These datasets are"} used by ${fmtCount(experiments, "experiment")}. Delete ${experiments === 1 ? "that experiment" : "those experiments"} first, then delete the ${list.length === 1 ? "dataset" : "datasets"}.`,
+      title: single
+        ? `Can't delete "${list[0].name}"`
+        : `Can't delete ${fmtCount(list.length, "dataset")}`,
+      body: downstreamSentence
+        ? `${baseBlocked} ${downstreamSentence}`
+        : baseBlocked,
       typedConfirm: undefined,
       confirmLabel,
       blocked: true,
       names,
+      dependencies,
+      hasUnknownDownstream,
+      unknownDownstreamWarning,
+      exportRecommended: true,
     };
   }
-  const title =
-    list.length === 1
-      ? `Delete "${list[0].name}"?`
-      : `Delete ${fmtCount(list.length, "dataset")}?`;
-  const body = `${versions ? `This also removes ${fmtCount(versions, "version")}. ` : ""}You can undo for 10 seconds.`;
+  const title = single
+    ? `Delete "${list[0].name}"?`
+    : `Delete ${fmtCount(list.length, "dataset")}?`;
+  const removedParts = [
+    versions > 0 ? fmtCount(versions, "version") : null,
+    leaderboardCount > 0 ? fmtCount(leaderboardCount, "leaderboard") : null,
+    resultCount > 0 ? fmtCount(resultCount, "stored result") : null,
+  ].filter(Boolean);
+  const impactText = hasLeaderboardOrResults
+    ? `This also affects ${joinList(removedParts)}. Affected leaderboards and stored results will stop working. Export before deleting to keep a copy. `
+    : versions
+      ? `This also removes ${fmtCount(versions, "version")}. ${
+          options.includeUnknownDownstreamWarning && hasUnknownDownstream
+            ? `${unknownDownstreamWarning} `
+            : ""
+        }`
+      : options.includeUnknownDownstreamWarning && hasUnknownDownstream
+        ? `${unknownDownstreamWarning} `
+        : "";
+  const body = `${impactText}You can undo for 10 seconds.`;
   return {
     title,
     body,
@@ -207,6 +285,14 @@ export function deleteConfirmCopy(items) {
     confirmLabel,
     blocked: false,
     names,
+    dependencies,
+    hasUnknownDownstream,
+    unknownDownstreamWarning,
+    exportRecommended:
+      hasLeaderboardOrResults ||
+      hasUnknownDownstream ||
+      versions > 0 ||
+      derivedDatasets > 0,
   };
 }
 
