@@ -2180,10 +2180,17 @@ class MemberRemoveAPIView(APIView):
                     lock_seats=True,
                     include_owner_rows=False,
                 )
-                if not locked.active_by_id.get(actor.pk) or not any(
-                    row.user_id == actor.pk and row.is_active and not row.deleted
-                    for row in locked.org_memberships
-                ):
+                actor_rows = [
+                    row for row in locked.org_memberships if row.user_id == actor.pk
+                ]
+                actor_still_here = (
+                    any(row.is_active and not row.deleted for row in actor_rows)
+                    if actor_rows
+                    # A legacy account with no membership row in its own
+                    # organization, as _revocable_workspace_ids admits it.
+                    else actor.organization_id == organization.id
+                )
+                if not locked.active_by_id.get(actor.pk) or not actor_still_here:
                     return gm.forbidden_response(get_error_message("WS_ADMIN_REQUIRED"))
                 # Only workspaces the actor still administers under the locks,
                 # and never more than were checked before the transaction.
