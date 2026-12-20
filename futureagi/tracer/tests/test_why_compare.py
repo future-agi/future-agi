@@ -807,6 +807,21 @@ def test_eval_rows_with_no_trace_are_read_apart_from_the_traces():
     assert "toUInt8(0) AS session_row" in spans
 
 
+def test_the_comparison_read_gets_its_own_longer_cap():
+    # One statement reads every span of the window, so it gets more than
+    # the lanes' cap, and only while it runs.
+    caps = []
+
+    def run(query, params):
+        caps.append(events.read_cap_ms())
+        return [cell(DAY1, True, 30, 20), cell(DAY1, False, 25, 25)]
+
+    compare.compare(PROJECT, PASS_RATE, START, END, MODEL, (), run)
+    assert caps == [compare.READ_CAP_MS]
+    assert compare.READ_CAP_MS > events.READ_CAP_MS
+    assert events.read_cap_ms() == events.READ_CAP_MS
+
+
 @pytest.mark.parametrize("metric", [PASS_RATE, ERROR_RATE])
 def test_the_comparison_read_is_bounded_per_config_and_window(metric):
     query, params = sql.compare_query("p1", metric, START, END, MODEL, [sql.DAY])

@@ -311,6 +311,17 @@ describe("Guard next version", () => {
       message: "Already saved: 1 failing conversation is in a dataset.",
       link: { label: "Open dataset", to: "/dashboard/develop/d1?tab=data" },
     });
+    // A new dataset with no scenario fills its rows after the answer.
+    expect(
+      guardSaved({
+        saved: 200,
+        existing: false,
+        simulate_url: null,
+        dataset_url: "/dashboard/develop/d1?tab=data",
+      }).message,
+    ).toBe(
+      "Saving 200 failing conversations as a dataset; its rows fill in over a few minutes. The next version is tested on them before release.",
+    );
   });
 });
 

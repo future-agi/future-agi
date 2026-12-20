@@ -709,6 +709,32 @@ def test_reads_run_on_the_direct_write_cluster_with_their_cap(
     assert caps == ([events.READ_CAP_MS] if rows else [])
 
 
+def test_a_read_inside_read_cap_gets_that_cap_and_only_there(monkeypatch):
+    caps = []
+
+    class Service:
+        def __init__(self):
+            self.ch_client = SimpleNamespace(
+                is_enabled=True, is_configured=True, is_available=True
+            )
+            self.supports_per_query_read_settings = True
+
+        def execute_ch_query(self, query, params, server_execution_cap_ms):
+            caps.append(server_execution_cap_ms)
+            return SimpleNamespace(data=[])
+
+    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
+    with events.read_cap(55_000):
+        events.connected_rows("SELECT 1", {})
+        assert events.read_cap_ms() == 55_000
+    events.connected_rows("SELECT 1", {})
+    # The block gives its cap back even when its read raises.
+    with pytest.raises(RuntimeError), events.read_cap(1):
+        raise RuntimeError
+    assert caps == [55_000, events.READ_CAP_MS]
+    assert events.read_cap_ms() == events.READ_CAP_MS
+
+
 @pytest.mark.parametrize(
     "build", [sql.prompt_linked_query, sql.prompt_unlinked_query, sql.model_ramp_query]
 )

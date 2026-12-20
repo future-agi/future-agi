@@ -5003,6 +5003,8 @@ export async function guardNextVersion(explanationId) {
   return response?.data?.result ?? null;
 }
 
+const GUARD_NEXT = "The next version is tested on them before release.";
+
 /**
  * What the toast says once the runs are saved, as the design words it, and
  * where its link goes: `{ message, link: { label, to } | null }`. Simulate
@@ -5017,9 +5019,14 @@ export function guardSaved(saved) {
   const scenario = isText(saved?.simulate_url);
   const where = scenario ? "a dataset and a Simulate scenario" : "a dataset";
   const verb = n === 1 ? "is" : "are";
-  const message = saved?.existing
-    ? `Already saved: ${runs} ${verb} in ${where}.`
-    : `Saved ${runs} as ${where}. The next version is tested on them before release.`;
+  // Without a scenario the server fills the dataset's rows after it answers,
+  // so the dataset can open empty for a minute or two: the toast says so.
+  let message = `Saved ${runs} as ${where}. ${GUARD_NEXT}`;
+  if (saved?.existing) {
+    message = `Already saved: ${runs} ${verb} in ${where}.`;
+  } else if (!scenario) {
+    message = `Saving ${runs} as a dataset; its rows fill in over a few minutes. ${GUARD_NEXT}`;
+  }
   let link = null;
   if (scenario) link = { label: "Open in Simulate", to: saved.simulate_url };
   else if (isText(saved?.dataset_url)) {

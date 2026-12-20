@@ -93,6 +93,11 @@ OTHER_MEASURES = (
 GRID_LEVELS = 2
 # What each group's own days are read from.
 DAILY_SUMS = ("traces", "m_sum", "y_sum")
+# Wall-time cap of the comparison's one statement. It reads every span of
+# the window to find what each trace ran, so on a project of a few hundred
+# thousand traces over two weeks it takes 10-20 s on a quiet cluster, about
+# the lanes' cap (events.READ_CAP_MS). It runs only when asked for.
+READ_CAP_MS = 45_000
 
 
 class DailyPoint(TypedDict):
@@ -509,9 +514,10 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
     """
     run = run or events.connected_rows
     dims = list(balance_on)
-    read = run(
-        *why_compare.compare_query(project.id, metric, start, end, candidate, dims)
-    )
+    with events.read_cap(READ_CAP_MS):
+        read = run(
+            *why_compare.compare_query(project.id, metric, start, end, candidate, dims)
+        )
     skipped = round(sum(float(row["m_sum"]) for row in read if row["session_row"]))
     rows = [row for row in read if not row["session_row"]]
     if skipped and not rows:
