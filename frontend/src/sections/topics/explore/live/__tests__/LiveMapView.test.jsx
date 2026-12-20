@@ -979,6 +979,27 @@ describe("a group's panel and a selection", () => {
     explained.data = refunds;
   });
 
+  // SPEC-v9-map §8: "312 sessions · mostly Refund status · 71% failed",
+  // with the standout chip in its short words ("Prompt v2.4", not
+  // "Prompt version v2.4").
+  it("says which group a selection mostly sits in, and names the value short", () => {
+    const { panel } = openRefunds();
+    explained.data = {
+      ...refunds,
+      kind: "selection",
+      stands_out: [{ ...refunds.stands_out[0], v_label: "v2.4" }],
+      clusters: [{ cluster_id: "Refunds", name: "Refunds", share: 0.9 }],
+    };
+    fireEvent.click(within(panel).getByRole("button", { name: "Select it" }));
+    const bar = screen.getByRole("toolbar", { name: "Selection" });
+    expect(within(bar).getByRole("status")).toHaveTextContent(
+      /sessions · mostly Refunds · \d+% failed$/,
+    );
+    expect(bar).toHaveTextContent("Prompt v2.4 ·");
+    expect(bar).not.toHaveTextContent("Prompt version v2.4");
+    explained.data = refunds;
+  });
+
   it("offers Open topic, Why different? and the ⋯ actions", () => {
     const onWhy = vi.fn();
     const onNavigate = vi.fn();
@@ -1387,8 +1408,16 @@ describe("the map's days", () => {
       shown: released.groups.map((g) => g.topic),
       baseline: "release:r1",
     });
-    fireEvent.click(screen.getByLabelText("Before Prompt v2.4"));
+    // The switch keeps its one word (map.js:2281); its tip names the week.
+    fireEvent.click(screen.getByLabelText("Compare"));
     expect(screen.getByText("Before")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Before Prompt v2.4")).toBeNull();
+    // The ghost bracket spans the days the rings draw: the seven before
+    // the release (days 2-8), never past its mark.
+    expect(document.querySelector("[data-ghost]")).toHaveAttribute(
+      "data-ghost",
+      "2-9",
+    );
   });
 
   // The hub's Compare is off the map's toolbar: the map's own offers the
@@ -1405,6 +1434,12 @@ describe("the map's days", () => {
       shown: released.groups.map((g) => g.topic),
       onBaseline,
     });
+    // The design's row has the Compare switch alone: what it compares with
+    // shows once it is on.
+    expect(
+      screen.queryByRole("button", { name: "Compare with: Last week" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByLabelText("Compare"));
     fireEvent.click(
       screen.getByRole("button", { name: "Compare with: Last week" }),
     );
@@ -1484,6 +1519,7 @@ describe("a dot read over the map", () => {
         topic: { id: "Refunds", name: "Refunds", lens: "want" },
         turns: [{ index: 0, role: "user", text: "Where is my refund?" }],
         links: { session_url: "/dashboard/session/1" },
+        started_at: "2026-12-20T00:28:00Z",
       },
     };
     const onOpenTopic = vi.fn();
@@ -1492,7 +1528,11 @@ describe("a dot read over the map", () => {
     expect(drawer).toHaveTextContent(point.label);
     expect(drawer).toHaveTextContent("Topic");
     expect(drawer).toHaveTextContent("Failed");
-    expect(drawer).toHaveTextContent("Prompt version: Prompt v2.4");
+    // The value already names its attribute: never "Prompt version:
+    // Prompt v2.4". The day is the session's own start.
+    expect(drawer).toHaveTextContent("Prompt v2.4");
+    expect(drawer).not.toHaveTextContent("Prompt version:");
+    expect(drawer).toHaveTextContent("Dec 20");
     expect(drawer).toHaveTextContent("Where is my refund?");
     expect(
       screen.getByRole("link", { name: "Open in Observe" }),

@@ -88,11 +88,18 @@ export function partFact(lobe) {
   return pure[0] ?? rows[0] ?? null;
 }
 
-/** "Fails 3.2× · 40% vs 12%". */
+// The base rate a "Fails N×" ratio is taken against at the least (the
+// server's REST_FLOOR): a rarer base reads "<2%", so the ratio and the
+// rates it is made of agree.
+const FAIL_BASE_FLOOR = 0.02;
+
+/** "Fails 3.2× · 40% vs 12%"; "Fails 23× · 45% vs <2%" on a rare base. */
 export function failText(row) {
-  const x = (row.bad_here || 0) / Math.max(row.bad_rest || 0, 0.02);
+  const rest = row.bad_rest || 0;
+  const x = (row.bad_here || 0) / Math.max(rest, FAIL_BASE_FLOOR);
   const times = x >= 10 ? Math.round(x) : Math.round(x * 10) / 10;
-  return `Fails ${times}× · ${pct(row.bad_here)} vs ${pct(row.bad_rest)}`;
+  const base = rest < FAIL_BASE_FLOOR ? "<2%" : pct(rest);
+  return `Fails ${times}× · ${pct(row.bad_here)} vs ${base}`;
 }
 
 /**

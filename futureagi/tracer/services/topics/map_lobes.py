@@ -170,6 +170,21 @@ def _value_label(key: str, value) -> str:
     return str(value)
 
 
+def _part_name(key: str, value) -> str:
+    """A failing part's name from the value its dots share. A value that
+    already says what it is reads '<value> part' ('Prompt v2.4 part'); a
+    release reads 'On Concierge 3.1', and a bare value carries its
+    attribute's name ('Model claude-sonnet-5-5'), never 'claude-sonnet-5-5
+    part'."""
+    key = str(key)
+    v_label = _value_label(key, value)
+    if key == "service_version":
+        return f"On {value}"
+    if value is not True and v_label == str(value):
+        return f"{_key_label(key)} {value}"
+    return f"{v_label} part"
+
+
 def _pct(x: float) -> str:
     """A share as a whole percent, rounded half up like the frontend."""
     return f"{int(math.floor(x * 100 + 0.5))}%"
@@ -310,6 +325,7 @@ def lobes_for(
     *,
     days: list[str] | None = None,
     handoff: frozenset | set | None = None,
+    earlier: dict[str, list[dict]] | None = None,
 ) -> dict[str, list[dict]]:
     """{cluster_id: [Lobe]}: the failing parts of each group.
 
@@ -324,7 +340,12 @@ def lobes_for(
     dots count as failing. Statistics use this week's dots (days 7–13);
     membership covers every dot received. Each member point gets
     ``lobe_id`` in place; an earlier lobe's id is never overwritten.
+    ``earlier`` ({cluster_id: points}, the days before those received) only
+    dates a part: its ``since_day`` is the first day over both that a dot of
+    the group carried its value, so a part there from the start of the
+    range has no "since" and one that began with a release has that day.
     """
+    earlier = {str(cid): list(pts or []) for cid, pts in (earlier or {}).items()}
     cluster_points = {
         str(cid): list(points or []) for cid, points in (cluster_points or {}).items()
     }
@@ -499,6 +520,7 @@ def lobes_for(
                     lens_value_dots=lens_value_dots,
                     lens_value_sessions=lens_value_sessions,
                     handoff=cid in handoff,
+                    before=earlier.get(cid),
                 )
             )
         result[cid] = lobes
@@ -523,6 +545,7 @@ def _lobe(
     lens_value_dots: Counter,
     lens_value_sessions: dict[tuple, float],
     handoff: bool = False,
+    before: list[dict] | None = None,
 ) -> dict:
     source, key, value = found.cand
 
@@ -565,7 +588,7 @@ def _lobe(
     else:
         v_label = _value_label(key, value)
         label = _key_label(key)
-        name = f"{v_label} {many()}" if found.whole else f"{v_label} part"
+        name = f"{v_label} {many()}" if found.whole else _part_name(key, value)
 
     overall = lens_value_sessions[found.cand] / lens_sessions if lens_sessions else 0.0
     first = {
@@ -581,12 +604,23 @@ def _lobe(
     extra = _extra_rows(found, points, week, banned, lens_dots, lens_value_dots)
     top_attrs = [first, *extra]
 
+    # The days before those received date the part, and nothing else.
+    group_days: list[int] = [p["day"] for p in points if isinstance(p.get("day"), int)]
+    for point in before or ():
+        day = point.get("day")
+        if not isinstance(day, int):
+            continue
+        group_days.append(day)
+        if found.cand in _candidates(point, link_lens, banned):
+            member_days.append(day)
     since_day = min(member_days) if member_days else None
     # "since" only when the part started after the first day this group's
     # dots were received for, so a caller that sends one week never makes
-    # every part look new.
-    group_days: list[int] = [p["day"] for p in points if isinstance(p.get("day"), int)]
+    # every part look new: a part there from the group's first day has no
+    # since_day at all.
     first_day = min(group_days) if group_days else 0
+    if since_day is not None and since_day <= first_day and before:
+        since_day = None
     fact = f"{v_label} {_pct(first['share'])} here vs {_pct(overall)} overall"
     # A part named after a group of the paired lens already says what it is:
     # its fact is the attribute its dots carry most ("Prompt v2.4 100% here

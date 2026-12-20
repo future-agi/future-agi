@@ -29,6 +29,7 @@ import {
   groupCount,
   labelCandidates,
   lobeRings,
+  lowMatchIds,
   morphPoints,
   moveRings,
   wholeLobe,
@@ -644,10 +645,10 @@ export default function ConversationPlot({
     if (target && scale?.id === "topic") return groupColor(target);
     return scale?.colorOf(p, group) ?? color;
   };
-  // A group most of whose dots a filter leaves out keeps a dim label.
-  const lowMatch = new Set(
-    labelled.filter((g) => g.match < 0.5).map((g) => g.topic.id),
-  );
+  // A group that matches a filter far less than the map as a whole keeps a
+  // dim label (map.js:929): a filter that matches a part of every group
+  // dims none.
+  const lowMatch = lowMatchIds(labelled);
   const dimmed = (label) =>
     (Boolean(selected) && label.owner !== selected) ||
     (Boolean(focusTopic) && label.kind === "group") ||
@@ -962,6 +963,7 @@ export default function ConversationPlot({
             key={label.key}
             label={label}
             unit={unitMany}
+            unitOne={meta.unit_label?.one}
             dim={dimmed(label)}
             selecting={selecting}
             onHover={hoverLabel}

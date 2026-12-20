@@ -28,6 +28,7 @@ import math
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import structlog
 from django.core.cache import cache
@@ -2363,9 +2364,13 @@ def _hook_lobes(project, lens, clusters, pts, days=None) -> None:
     if lobes_for is None:
         return
     by_cluster: dict[str, list[dict]] = defaultdict(list)
+    # The week before: only to date each part from the day it began.
+    before: dict[str, list[dict]] = defaultdict(list)
     for point in pts:
         if point["day"] >= WEEK:
             by_cluster[point["cluster_id"]].append(point)
+        else:
+            before[point["cluster_id"]].append(point)
     targets = {
         c["id"]: by_cluster.get(c["id"], [])
         for c in clusters
@@ -2378,7 +2383,10 @@ def _hook_lobes(project, lens, clusters, pts, days=None) -> None:
         for c in clusters
         if c["id"] in targets and c["flags"].get("handoff_expected")
     }
-    extra = {"handoff": handoff} if handoff else {}
+    extra: dict[str, Any] = {"handoff": handoff} if handoff else {}
+    earlier = {cid: before[cid] for cid in targets if before.get(cid)}
+    if earlier:
+        extra["earlier"] = earlier
     try:
         found = lobes_for(project, lens, targets, days=days, **extra) or {}
     except Exception:  # noqa: BLE001 - failing parts are optional; the map still draws

@@ -57,7 +57,15 @@ const BACKGROUND = {
 
 /** One label: plain text on a paper-coloured text halo; a suggested group
  * or a topic still sorting is a small callout. */
-export function MapLabel({ label, dim, unit, onClick, onHover, selecting }) {
+export function MapLabel({
+  label,
+  dim,
+  unit,
+  unitOne,
+  onClick,
+  onHover,
+  selecting,
+}) {
   const { kind, name, count, group, whole, left, top } = label;
   const { topic } = group;
   const callout = kind === "emerging" || kind === "added";
@@ -65,10 +73,11 @@ export function MapLabel({ label, dim, unit, onClick, onHover, selecting }) {
   const what = kind === "lobe" ? `${name}, failing part` : name;
   const moving = kind === "move";
   const grew = label.badge ? `, ${label.badge.text}` : "";
+  const word = count === 1 && unitOne ? unitOne : unit;
   return (
     <ButtonBase
       aria-label={
-        moving ? name : `${what}, ${formatCount(count)} ${unit}${grew}`
+        moving ? name : `${what}, ${formatCount(count)} ${word}${grew}`
       }
       aria-pressed={kind === "lobe" ? undefined : Boolean(label.selected)}
       onClick={onClick}
@@ -175,6 +184,8 @@ MapLabel.propTypes = {
   label: PropTypes.object.isRequired,
   dim: PropTypes.bool,
   unit: PropTypes.string.isRequired,
+  // The unit for a count of one ("1 call"); else `unit`.
+  unitOne: PropTypes.string,
   onClick: PropTypes.func.isRequired,
   onHover: PropTypes.func.isRequired,
   selecting: PropTypes.bool,

@@ -118,7 +118,7 @@ export function lobeRings(group) {
  * dots draw as Other until the next read leaves them out, and a merge's
  * take its target's colour (SPEC-v9-map §6).
  */
-export function withoutIslands(groups, decided) {
+export function withoutIslands(groups, decided, merged) {
   if (!decided?.size) return groups;
   const gone = groups.filter(
     (group) => decided.has(group.topic.id) && group.topic.kind === "emerging",
@@ -132,14 +132,31 @@ export function withoutIslands(groups, decided) {
         (group.points ?? []).map((p) => ({ ...p, source: other.topic })),
       )
     : [];
+  // Other's label counts the sessions of an ignored island, as its dots
+  // do; a merged island's go to its target after the sort run instead.
+  const added = gone.reduce((sum, group) => {
+    const size = group.topic.size;
+    if (merged?.has(group.topic.id) || !Number.isFinite(size)) return sum;
+    return sum + size;
+  }, 0);
   return groups.flatMap((group) => {
     if (gone.includes(group)) {
       if (other) return [];
       const topic = { ...group.topic, kind: "other", emerging: null };
       return [{ ...group, topic: { ...topic, name: "Other" } }];
     }
-    if (group === other && joined.length)
-      return [{ ...group, points: [...(group.points ?? []), ...joined] }];
+    if (group === other && joined.length) {
+      const size = Number.isFinite(other.topic.size)
+        ? other.topic.size + added
+        : other.topic.size;
+      return [
+        {
+          ...group,
+          topic: { ...other.topic, size },
+          points: [...(group.points ?? []), ...joined],
+        },
+      ];
+    }
     return [group];
   });
 }
@@ -204,6 +221,35 @@ export function moveRings(projected, moves) {
     rings.push({ key: `move:${move.into.id}`, into: move.into, x, y, r });
   }
   return rings;
+}
+
+// A label dims when its group matches a filter less than half as much as
+// the map as a whole does (map.js:929).
+export const LOW_MATCH = 0.5;
+
+/**
+ * The groups whose labels dim under a filter: those matching it less than
+ * half as much as the whole map does. A group's `match` is its matched
+ * share of dots (0 for one with none in view); its faded dots are those a
+ * filter leaves out. With no filter every share is 1 and none dims.
+ */
+export function lowMatchIds(groups) {
+  let hit = 0;
+  let all = 0;
+  for (const group of groups) {
+    const faded = [...(group.extra ?? []), ...(group.points ?? [])].filter(
+      (p) => p.look === "faded",
+    ).length;
+    const shown = group.match === 0 ? 0 : (group.points ?? []).length;
+    hit += shown;
+    all += shown + faded;
+  }
+  const overall = all ? hit / all : 1;
+  return new Set(
+    groups
+      .filter((group) => (group.match ?? 1) < LOW_MATCH * overall)
+      .map((group) => group.topic.id),
+  );
 }
 
 /** A group's count on its label: its exact size, else what is drawn. */
@@ -325,6 +371,14 @@ export function labelCandidates({
   const ranked = projected.filter((g) => g.topic.kind !== "other");
   ranked.sort((a, b) => (b.topic.size ?? 0) - (a.topic.size ?? 0));
   const rank = new Map(ranked.map((g, i) => [g.topic.id, i]));
+  // The Explore card names six groups in all: its answer group counts
+  // inside them (map.js:979), and Other is not one of them.
+  const answerOut =
+    mode === "card" &&
+    Boolean(answerId) &&
+    projected.some((g) => g.topic.id === answerId) &&
+    (rank.get(answerId) ?? Infinity) >= LABEL_LIMIT.card;
+  const limit = LABEL_LIMIT[mode] - (answerOut ? 1 : 0);
   const out = [];
   for (const group of projected) {
     const { topic } = group;
@@ -340,14 +394,14 @@ export function labelCandidates({
     // "Show me" groups and new topics are named on the full map only.
     const card = mode === "card";
     const always =
-      order < LABEL_LIMIT[mode] ||
+      order < limit ||
       callout ||
       (!card && Boolean(topic.flags?.new)) ||
       (!card && highlights.has(id)) ||
       id === answerId ||
       id === selected ||
       id === hovered ||
-      kind === "other";
+      (!card && kind === "other");
     const whole = showLobes ? wholeLobe(topic) : null;
     const count = groupCount(group, exact);
     const name =

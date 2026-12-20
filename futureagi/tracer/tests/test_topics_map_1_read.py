@@ -617,7 +617,7 @@ def test_did_clusters_are_behaviours_with_regions_lobes_and_highlights(
     group(live_project, "did", lookup, 12, prefix="l", centre=(5.0, 5.0))
     seen = {}
 
-    def lobes_for(project, lens, cluster_points, *, days=None):
+    def lobes_for(project, lens, cluster_points, *, days=None, **_dating):
         seen["days"] = days
         seen["lobes"] = {cid: len(points) for cid, points in cluster_points.items()}
         cid = str(said_done.id)

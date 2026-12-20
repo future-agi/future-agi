@@ -1044,9 +1044,18 @@ export function MapView({
   // Suggestions added as topics here draw as just added (a solid ring and
   // "Sorting") at once: island id → the new topic's id.
   const [added, setAdded] = useState(() => new Map());
+  // The islands merged here: their sessions go to the target, not Other.
+  const mergedIslands = useMemo(
+    () => new Set(moves.map((move) => move.island).filter(Boolean)),
+    [moves],
+  );
   const groups = useMemo(
-    () => withAdded(withoutIslands(regroup(sources, field), decided), added),
-    [sources, field, decided, added],
+    () =>
+      withAdded(
+        withoutIslands(regroup(sources, field), decided, mergedIslands),
+        added,
+      ),
+    [sources, field, decided, added, mergedIslands],
   );
   // The live map frames every dot it has, those a filter leaves out too,
   // so filtering fades dots in place and the map stays put.
@@ -1432,6 +1441,8 @@ export function MapView({
       </ToggleButton>
     </ToggleButtonGroup>
   );
+  const offerReleases =
+    size === "full" && onBaseline && compare && compareReleases.length > 0;
   const lead = spatial && (
     <>
       {/* The Explore card picks its own grouping; the hub's map takes
@@ -1468,7 +1479,7 @@ export function MapView({
           arrow
         >
           <FormControlLabel
-            label={release ? `Before ${release.name}` : "Compare"}
+            label="Compare"
             labelPlacement="start"
             slotProps={{ typography: { variant: "s1" } }}
             sx={{ ml: 0.5, mr: 0, gap: 0.5 }}
@@ -1483,8 +1494,11 @@ export function MapView({
         </Tooltip>
       )}
       {/* The hub's Compare is off the map's toolbar: the map's own offers
-          the releases in its days, as the week its rings draw. */}
-      {size === "full" && onBaseline && compareReleases.length > 0 && (
+          the releases in its days, as the week its rings draw. The design's
+          row has the Compare switch alone (map.js:2281), so what it
+          compares with shows only while it is on, and names the release
+          there, the switch keeping its one word. */}
+      {offerReleases && (
         <CompareWith
           releases={compareReleases}
           value={release?.id ?? null}
@@ -1868,6 +1882,7 @@ export function MapView({
                       key: `move:${selected.id}:${into.id}`,
                       ids: new Set(points.map((p) => p.id)),
                       into,
+                      island: selected.id,
                     },
                   ])
                 }
@@ -1999,6 +2014,11 @@ export function MapView({
           canPlay={!reducedMotion()}
           markers={markers}
           compare={compare}
+          ghostRange={
+            release && release.day > 0
+              ? [Math.max(0, release.day - WEEK), release.day]
+              : null
+          }
           small={size !== "full"}
         />
       ) : releasesOf?.projectId ? (

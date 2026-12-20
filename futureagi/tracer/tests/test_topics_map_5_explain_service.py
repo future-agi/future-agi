@@ -1180,6 +1180,100 @@ def test_a_selection_mostly_in_one_failing_part(world, explain):
     assert result["links"] == []
 
 
+def _booking(selected_summary, selected_outcome):
+    pts = [
+        dot(
+            f"s{k}",
+            "A",
+            0.1 * k,
+            0.0,
+            summary=selected_summary,
+            outcome=selected_outcome,
+        )
+        for k in range(6)
+    ]
+    pts += [
+        dot(f"r{k}", "A", 2.0 + 0.1 * k, 0.0, summary="Book an appointment: booked.")
+        for k in range(10)
+    ]
+    model = model_of(pts, [cluster("A", "Book an appointment", size=160, dots=16)])
+    ctx = _Context(None, "want", model, "this")
+    chosen = {f"s{k}" for k in range(6)}
+    top_pts = [p for p in ctx.points if p["id"] in chosen]
+    mixed, _ = map_explain._mix_of(top_pts)
+    top = {"cluster_id": "A", "name": "Book an appointment"}
+    return map_explain._part_of(
+        ctx, top, top_pts, chosen, ["Book an appointment"], mixed
+    )
+
+
+def test_a_selection_inside_one_group_is_named_by_what_sets_it_apart():
+    """With no failing part, standout value or keyword, the name prefill
+    says the phrase the selection holds more than the rest of its group,
+    else how it ends more often, and '(part)' only when neither does."""
+    phrase = _booking("Book an appointment: moved to next week.", "resolved")
+    assert phrase.startswith("Book an appointment: ")
+    assert phrase != "Book an appointment (part)"
+    assert "book" not in phrase.split(": ", 1)[1]
+    ending = _booking("Book an appointment: booked.", "escalated")
+    assert ending == "Book an appointment: escalated"
+    same = _booking("Book an appointment: booked.", "resolved")
+    assert same == "Book an appointment (part)"
+
+
+def test_an_edge_case_never_repeats_a_typical_sentence_as_just_far_out(
+    observe_project, explain
+):
+    """Summaries from a few templates: an edge case may reuse a typical
+    row's sentence only with a reason that tells it apart, never as just
+    'Far from the centre'."""
+    project = observe_project
+    gifts = topic(project, "Gift cards")
+    G = str(gifts.id)
+    said = [
+        "Gift cards: the agent sorted it out and the user confirmed.",
+        "Gift cards: the user left without what they came for.",
+        "Gift cards: the agent explained the next step but could not finish.",
+    ]
+    pts = [
+        dot(f"g{k}", G, 0.1 * k, 0.0, day=7 + k % 7, summary=said[k % 3], topic_id=G)
+        for k in range(30)
+    ]
+    pts += [
+        dot(
+            f"f{k}",
+            G,
+            6.0 + k,
+            0.0,
+            day=7 + k,
+            summary=said[k % 3],
+            edge=True,
+            topic_id=G,
+        )
+        for k in range(3)
+    ]
+    clusters = [
+        cluster(
+            G,
+            "Gift cards",
+            topic_id=G,
+            centroid=(1.5, 0.0, 0.0),
+            size=330,
+            prev=330,
+            dots=33,
+            outcome_mix=mix(resolved=330),
+        )
+    ]
+    model = model_of(pts, clusters, total=330, story_key=None)
+    result = explain({"model": model, "project": project}, {"cluster_id": G})
+    typical = {row["summary"] for row in result["typical"]}
+    assert len(typical) == 3
+    for row in result["edge_cases"]:
+        assert not (
+            row["summary"] in typical and row["reason"] == "Far from the centre"
+        )
+
+
 def test_a_selection_across_groups(world, explain):
     result = explain(world, {"unit_ids": ["ra0", "b0", "s0"]})
     # Nothing in common to name it by: it says where it lies, never

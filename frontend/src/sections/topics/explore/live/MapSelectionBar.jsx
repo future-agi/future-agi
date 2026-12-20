@@ -16,6 +16,7 @@ import Iconify from "src/components/iconify";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { NamePopover, PickMenu } from "./MapPanelActions";
 import { explainTarget, useMapExplain } from "./mapExplainApi";
+import { valueLabel } from "./mapScale";
 import {
   factText,
   namedValue,
@@ -26,6 +27,15 @@ import {
 
 // How much more common than on the whole map a value must be to show.
 const STANDS_OUT = 0.05;
+// The share of a selection one group must hold for "mostly <group>".
+const MOSTLY = 0.5;
+
+// The chip's value, short: "Prompt v2.4" where the value's own label names
+// its attribute, else "Repo language Go".
+function chipValue(row) {
+  const label = valueLabel(row.key, row.v);
+  return row.v != null && label !== String(row.v) ? label : namedValue(row);
+}
 
 /**
  * The bar over the map while dots are selected: how many units they stand
@@ -64,6 +74,13 @@ export default function MapSelectionBar({
     row.share - overallShare(mapPoints, row.key, row.v) >= STANDS_OUT;
   const top = rows.find(commoner) ?? null;
   const overall = top ? overallShare(mapPoints, top.key, top.v) : 0;
+  // SPEC-v9-map §8: "312 sessions · mostly Refund status · 71% failed",
+  // from the selection's own read: the group holding most of it.
+  const lead = explain?.kind === "selection" ? explain.clusters?.[0] : null;
+  const mostly =
+    lead && lead.share >= MOSTLY && lead.name && lead.name !== "Other"
+      ? lead.name
+      : null;
   const unit = handoffs.unit;
   const failedTip = `Failed = ${String(words.unresolved).toLowerCase()} or ${String(words.escalated).toLowerCase()}`;
   // Add to topic: every topic on the map, largest first.
@@ -126,7 +143,8 @@ export default function MapSelectionBar({
           <Box component="span" sx={{ fontWeight: 600 }}>
             {formatCount(sum.sessions)}
           </Box>{" "}
-          {sum.sessions === 1 ? unit.one : unit.many} · {pct(sum.bad)} failed
+          {sum.sessions === 1 ? unit.one : unit.many}
+          {mostly && ` · mostly ${mostly}`} · {pct(sum.bad)} failed
         </Typography>
       </Tooltip>
       {top && (
@@ -134,8 +152,8 @@ export default function MapSelectionBar({
           <Chip
             size="small"
             variant="outlined"
-            label={`${namedValue(top)} · ${pct(top.share)} vs ${pct(overall)} overall`}
-            sx={{ maxWidth: 220, minWidth: 0, flexShrink: 1 }}
+            label={`${chipValue(top)} · ${pct(top.share)} vs ${pct(overall)} overall`}
+            sx={{ maxWidth: 320, minWidth: 0, flexShrink: 1 }}
           />
         </Tooltip>
       )}

@@ -95,8 +95,12 @@ describe("the group panel's words", () => {
       "Fails 3.2× · 40% vs 13%",
     );
     // A rest that never fails counts as 2%, and ten times or more is whole.
+    // The base then reads "<2%", never "0%" beside a ratio it cannot make.
     expect(failText({ bad_here: 0.5, bad_rest: 0 })).toBe(
-      "Fails 25× · 50% vs 0%",
+      "Fails 25× · 50% vs <2%",
+    );
+    expect(failText({ bad_here: 0.46, bad_rest: 0.012 })).toBe(
+      "Fails 23× · 46% vs <2%",
     );
   });
 

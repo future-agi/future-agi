@@ -32,6 +32,7 @@ import {
   groupCount,
   labelCandidates,
   lobeRings,
+  lowMatchIds,
   morphPoints,
   moveRings,
   tileDiscs,
@@ -360,6 +361,33 @@ describe("labels and marks", () => {
     expect(keys).toEqual(["0", "1", "2", "3", "4", "5", "s"]);
   });
 
+  // map.js:979: the card's answer group counts inside its six names, and
+  // Other is not named there: six names plus the callouts.
+  it("counts the card's answer group inside its six and leaves Other off", () => {
+    const groups = Array.from({ length: 12 }, (_, i) =>
+      group(String(i), 40 * i, 200, { size: 1000 - i }),
+    );
+    groups.push(group("other", 500, 100, { kind: "other", size: 900 }));
+    groups.push(group("s", 100, 100, { kind: "emerging", size: 5 }));
+    const keys = labelCandidates({
+      projected: groups,
+      mode: "card",
+      width: 600,
+      height: 420,
+      exact: true,
+      answerId: "9",
+    }).map((c) => c.key);
+    expect(keys).toEqual(["0", "1", "2", "3", "4", "9", "s"]);
+    // On the full map Other keeps its name.
+    const full = labelCandidates({
+      projected: groups,
+      width: 600,
+      height: 420,
+      exact: true,
+    }).map((c) => c.key);
+    expect(full).toContain("other");
+  });
+
   it("names a feeling's biggest requests once zoomed in", () => {
     const feeling = {
       ...group("f", 300, 200, {
@@ -657,6 +685,58 @@ describe("labels and marks", () => {
     expect(after.map((g) => g.topic.id)).toEqual(["t1", "other"]);
     expect(after[1].points.map((p) => p.id)).toEqual(["d1", "d2"]);
     expect(after[1].points[0].source).toBe(other.topic);
+  });
+
+  // map.js:929: a label dims when its group matches a filter far less than
+  // the map as a whole, so a filter matching a part of every group dims
+  // none (the design's map-with-filter keeps labels at full strength).
+  it("dims a label only when its group matches far less than the map", () => {
+    const dots = (n, look) =>
+      Array.from({ length: n }, (_, i) => ({ id: `${look}${i}`, look }));
+    const group = (id, hit, faded) => ({
+      topic: { id, kind: "topic" },
+      points: dots(hit, "shown"),
+      extra: dots(faded, "faded"),
+      match: hit / (hit + faded),
+    });
+    // Every group matches about 14%, as a Model filter does: none dims.
+    const even = [group("a", 14, 86), group("b", 7, 43), group("c", 3, 17)];
+    expect(lowMatchIds(even).size).toBe(0);
+    // One matches 2% against about 50% overall, one none: those two dim.
+    const uneven = [
+      group("a", 50, 50),
+      group("b", 2, 98),
+      { ...group("c", 0, 10), points: dots(10, "faded"), extra: [], match: 0 },
+    ];
+    expect([...lowMatchIds(uneven)]).toEqual(["b", "c"]);
+    // No filter: nothing dims.
+    expect(lowMatchIds([group("a", 5, 0)]).size).toBe(0);
+  });
+
+  // An ignored island's sessions stay under Other: its label counts them
+  // as its dots do. A merged one's go to the target instead.
+  it("adds an ignored island's sessions to Other's count, not a merged one's", () => {
+    const other = {
+      topic: { id: "other", kind: "other", size: 1120 },
+      points: [{ id: "o1" }],
+    };
+    const island = (id, size) => ({
+      topic: { id, kind: "emerging", name: id, size },
+      points: [{ id: `${id}-d` }],
+    });
+    const ignored = withoutIslands(
+      [island("sug:a", 410), other],
+      new Set(["sug:a"]),
+    );
+    expect(ignored[0].topic.size).toBe(1530);
+    expect(ignored[0].points).toHaveLength(2);
+    const merged = withoutIslands(
+      [island("sug:a", 410), island("sug:b", 258), other],
+      new Set(["sug:a", "sug:b"]),
+      new Set(["sug:b"]),
+    );
+    expect(merged[0].topic.size).toBe(1530);
+    expect(merged[0].points).toHaveLength(3);
   });
 
   it("draws recent dots hollow and keeps cards clear of the label", () => {
