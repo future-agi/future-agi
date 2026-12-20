@@ -1248,6 +1248,17 @@ def inspect_source(
     existing_pkg_entries = {
         ep for ep in package_json_entrypoints if ep in archive_files_in_scope
     }
+    if package_json_entrypoints and len(existing_pkg_entries) < len(
+        package_json_entrypoints
+    ):
+        archive_index = _archive_paths(archive)
+        if archive_index is not None:
+            raw_files, _raw_folders = archive_index
+            existing_pkg_entries.update(
+                ep
+                for ep in package_json_entrypoints
+                if ep in raw_files and _in_folder(ep, folder)
+            )
     supported_found = set(detected_languages & ALK_SUPPORTED_LANGUAGES)
     if (
         has_bun_manifest
