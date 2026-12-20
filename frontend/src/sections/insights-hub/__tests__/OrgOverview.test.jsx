@@ -329,14 +329,15 @@ describe("All projects", () => {
     ).toBeInTheDocument();
   });
 
-  it("opens a project's Topics from its row, and says it switched", () => {
+  it("opens a project's Topics from its row, and says how to get back", () => {
     setup();
     fireEvent.click(
       screen.getByRole("row", { name: "Open Topics for voice-clinic" }),
     );
     expect(where()).toBe("/dashboard/insights/p2/topics");
+    // The design's org toast (org.js:91) names the way back.
     expect(h.snack).toHaveBeenCalledWith(
-      "Switched to voice-clinic. Everything on this page now uses its data.",
+      "Showing voice-clinic. The selector above switches back to All projects.",
       { variant: "info" },
     );
   });

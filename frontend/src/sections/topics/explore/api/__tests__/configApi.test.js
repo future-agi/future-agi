@@ -244,6 +244,33 @@ describe("hooks", () => {
     expect(answer).toEqual({ ok: 1 });
   });
 
+  // Turning Topics off must not make the still-mounted live page re-read
+  // (each read answers 409 once Topics is off): the settings say off at
+  // once, and only they are read back.
+  it("says Topics is off at once after turning it off, re-reading nothing else", async () => {
+    vi.mocked(axios.post).mockResolvedValue({ data: { result: {} } });
+    const client = new QueryClient();
+    client.setQueryData(["topics", "config", "p1"], {
+      project_id: "p1",
+      status: "live",
+      enabled: true,
+    });
+    const Wrapper = ({ children }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+    Wrapper.propTypes = { children: PropTypes.node };
+    const { result } = renderHook(() => useDisableTopics(), {
+      wrapper: Wrapper,
+    });
+    await act(async () => {
+      await result.current.mutateAsync({ project_id: "p1" });
+    });
+    expect(client.getQueryData(["topics", "config", "p1"])).toMatchObject({
+      status: "off",
+      enabled: false,
+    });
+    expect(invalidateTopics).not.toHaveBeenCalled();
+  });
+
   it("refreshes Topics after turning it on", async () => {
     vi.mocked(axios.post).mockResolvedValue({ data: { result: {} } });
     const { result } = renderHook(() => useEnableTopics(), {

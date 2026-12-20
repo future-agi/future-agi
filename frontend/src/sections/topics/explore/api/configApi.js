@@ -244,13 +244,29 @@ export function useEnableTopics() {
   });
 }
 
-/** E06: `{project_id}` turns Topics off; what was sorted is kept. */
+/**
+ * E06: `{project_id}` turns Topics off; what was sorted is kept. The page
+ * learns it is off at once, so the live page leaves before any of its
+ * reads asks again (a project with Topics off answers them 409). Those
+ * reads are only marked stale; the settings are read back to confirm,
+ * without holding the caller (which closes its drawer first).
+ */
 export function useDisableTopics() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body) =>
       result(await axios.post(apiPath("/tracer/topics/setup/disable/"), body)),
-    onSuccess: (_, body) => invalidateTopics(queryClient, body.project_id),
+    onSuccess: (_, body) => {
+      const configKey = topicsKeys.config(body.project_id);
+      queryClient.setQueryData(configKey, (before) =>
+        before ? { ...before, status: "off", enabled: false } : before,
+      );
+      queryClient.invalidateQueries({
+        queryKey: [...topicsKeys.all, body.project_id],
+        refetchType: "none",
+      });
+      queryClient.invalidateQueries({ queryKey: configKey });
+    },
     meta: { errorHandled: true },
   });
 }

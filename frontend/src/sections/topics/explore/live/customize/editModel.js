@@ -187,6 +187,11 @@ export function changeLine(edit, byId = null) {
     const undone = byId?.get(String(p.edit_id ?? ""));
     if (undone && undone.op !== "undo")
       return `Undid: ${lowerFirst(changeLine(undone))}`;
+    // Undone from Review new topics: the suggestion waits there again.
+    if (p.undo_of === "merge")
+      return "Undid a merge from Review new topics; the topic waits there again";
+    if (p.undo_of === "ignore")
+      return "Undid an ignore in Review new topics; the topic waits there again";
     return UNDONE[p.op] ? `Undid ${UNDONE[p.op]}` : "Undid a change";
   }
   switch (edit?.op) {
@@ -213,9 +218,15 @@ export function changeLine(edit, byId = null) {
     case "add":
       return `Added ${quoted(names)}`;
     case "accept":
-      return p.action === "merge"
-        ? `Merged a new topic into “${p.name}” from Review new topics`
-        : `Added “${p.name}” from Review new topics`;
+      // A merge names the suggestion and its target; one recorded before
+      // the names were kept says only what happened.
+      if (p.action === "merge")
+        return p.into_name
+          ? `Merged ${p.name ? `“${p.name}”` : "a new topic"} into “${p.into_name}” from Review new topics`
+          : "Merged a new topic into a topic from Review new topics";
+      return p.name
+        ? `Added “${p.name}” from Review new topics`
+        : "Added a topic from Review new topics";
     case "ignore":
       return "Ignored a new topic in Review new topics";
     case "reorder":

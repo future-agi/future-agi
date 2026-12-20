@@ -891,7 +891,11 @@ class _Change:
             return False
         if target.taxonomy_version != self.current_version():
             return False
-        topics = Topic.objects.filter(project=self.project, lens=self.lens)
+        # Only topics on the list count: a hidden or removed one (the parts
+        # of an undone split) is sorted by nothing the version could stop.
+        topics = Topic.objects.filter(
+            project=self.project, lens=self.lens, status__in=OPEN_TOPICS
+        )
         progress = topics.values_list("sort_progress", flat=True)
         return not any(_sorting_progress(p) for p in progress)
 
@@ -960,7 +964,16 @@ class _Change:
         for topic in topics:
             topic.status = TopicStatus.HIDDEN
             topic.origin_ref = {**_ref(topic), "removed": True}
-            self._save(topic, "status", "origin_ref")
+            fields = ["status", "origin_ref"]
+            # A removed topic sorts nothing more: its sort ends here, so it
+            # never reads as sorting.
+            if _sorting(topic):
+                topic.sort_progress = {
+                    **topic.sort_progress,
+                    "finished_at": self.now.isoformat(),
+                }
+                fields.append("sort_progress")
+            self._save(topic, *fields)
         return [str(t.id) for t in topics]
 
     def _undo_add(self, payload):

@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   review: { data: { items: [] } },
   decide: vi.fn(),
   mini: { data: undefined },
+  topics: null,
   snack: vi.fn(),
 }));
 
@@ -26,15 +27,16 @@ vi.mock("../../../api/reviewApi", () => ({
   useReviewMiniMap: () => h.mini,
 }));
 vi.mock("../../liveApi", () => ({
-  useLiveRead: () => ({
-    data: {
-      topics: [
-        { id: "t1", name: "Track an order", sessions: 4000 },
-        { id: "t2", name: "Billing", sessions: 1200 },
-        { id: "t3", name: "Other", sessions: 300 },
-      ],
+  useLiveRead: () =>
+    h.topics ?? {
+      data: {
+        topics: [
+          { id: "t1", name: "Track an order", sessions: 4000 },
+          { id: "t2", name: "Billing", sessions: 1200 },
+          { id: "t3", name: "Other", sessions: 300 },
+        ],
+      },
     },
-  }),
 }));
 
 import ReviewDrawer from "../ReviewDrawer";
@@ -70,6 +72,7 @@ function setup(props = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.topics = null;
   h.review = { data: { items: [ITEM] } };
   h.mini = {
     data: {
@@ -167,6 +170,50 @@ describe("Review new topics", () => {
     window.HTMLElement.prototype.scrollIntoView = scroll;
     setup({ focusId: "r1" });
     await waitFor(() => expect(scroll).toHaveBeenCalled());
+  });
+
+  // The cards grow as their mini-maps land: the scroll and the mark wait
+  // for the focused card's, so the mark is seen where the card settles.
+  it("waits for the focused card's mini-map before it scrolls and marks", async () => {
+    const scroll = vi.fn();
+    window.HTMLElement.prototype.scrollIntoView = scroll;
+    h.mini = { isLoading: true, data: undefined };
+    const view = render(
+      <ThemeProvider theme={theme}>
+        <ReviewDrawer
+          projectId="p1"
+          units={UNITS}
+          focusId="r1"
+          onClose={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(scroll).not.toHaveBeenCalled();
+    h.mini = { isLoading: false, data: undefined };
+    view.rerender(
+      <ThemeProvider theme={theme}>
+        <ReviewDrawer
+          projectId="p1"
+          units={UNITS}
+          focusId="r1"
+          onClose={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+  });
+
+  it("says it is reading every topic in Merge into, not that none match", () => {
+    h.topics = { isLoading: true, data: undefined };
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Merge into" }));
+    expect(screen.getByText("Suggested")).toBeVisible();
+    fireEvent.change(screen.getByRole("textbox", { name: "Find a topic" }), {
+      target: { value: "refund" },
+    });
+    expect(screen.getByText("Reading all topics…")).toBeVisible();
+    expect(screen.queryByText("No matching topic")).toBeNull();
   });
 
   // The design's add and merge toasts carry "Open topic".

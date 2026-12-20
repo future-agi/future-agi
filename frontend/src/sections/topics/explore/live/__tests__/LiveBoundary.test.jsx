@@ -10,6 +10,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter, useLocation } from "react-router-dom";
+import { enqueueSnackbar } from "notistack";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import LiveBoundary from "../LiveBoundary";
@@ -50,7 +51,10 @@ vi.mock("src/sections/projects/LLMTracing/TraceFilterPanel", () => ({
   default: () => null,
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", () => ({
+  enqueueSnackbar: vi.fn(),
+  closeSnackbar: vi.fn(),
+}));
 
 const theme = createTheme({ palette: palette("light"), typography });
 const ok = (result) => Promise.resolve({ data: { status: true, result } });
@@ -536,6 +540,26 @@ describe("Live Topics workspace", () => {
     expect(
       screen.getByRole("checkbox", { name: "Redact personal data" }),
     ).not.toBeChecked();
+  });
+  // The design's Alerts toast passes section "alerts": Change in Settings
+  // opens Settings at its Alerts section, not at the top.
+  it("opens Settings at Alerts from the ⋯ menu's Alerts toast", async () => {
+    serveLive();
+    setup();
+    await ready();
+    vi.mocked(enqueueSnackbar).mockClear();
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Alerts/ }));
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
+    const [text, options] = vi.mocked(enqueueSnackbar).mock.calls.at(-1);
+    expect(text).toMatch(/^No Topics alerts are on/);
+    render(options.action("k1"));
+    fireEvent.click(screen.getByRole("button", { name: "Change in Settings" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Topics settings" }),
+    ).toBeVisible();
+    const heading = document.getElementById("settings-alerts");
+    await waitFor(() => expect(heading).toHaveFocus());
   });
   it("turns the list into Edit topics from the ⋯ menu, and leaves it on Done", async () => {
     serveLive();

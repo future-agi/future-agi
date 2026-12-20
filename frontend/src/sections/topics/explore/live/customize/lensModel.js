@@ -41,23 +41,28 @@ export const questionKey = (question) =>
  * The starting picks, each with how many groups it makes when the
  * project's own data says so (the suggestions read's `groupings`): the
  * languages users wrote in, or what a preview of the same question found.
+ * A pick the data shows makes a single group is left out: one group
+ * cannot split anything.
  */
 export function groupingPicks(result) {
   const found = result?.groupings ?? [];
-  return GROUPING_PICKS.map((pick) => {
+  return GROUPING_PICKS.flatMap((pick) => {
     const match = found.find(
       (item) =>
         (item?.key && item.key === pick.id) ||
         (item?.question && item.question === questionKey(pick.question)),
     );
     const n = match?.groups;
-    if (!Number.isFinite(n) || n < 1) return pick;
-    const groups = `${n} ${n === 1 ? "group" : "groups"}`;
-    return {
-      ...pick,
-      meta: groups,
-      tip: `Found in what users asked · ${groups}`,
-    };
+    if (n === 1) return [];
+    if (!Number.isFinite(n) || n < 1) return [pick];
+    const groups = `${n} groups`;
+    return [
+      {
+        ...pick,
+        meta: groups,
+        tip: `Found in what users asked · ${groups}`,
+      },
+    ];
   });
 }
 
@@ -75,6 +80,7 @@ export function attributePicks(result) {
       (s) =>
         s.type === "attribute" &&
         s.label &&
+        s.distinct !== 1 &&
         !fixed.has(String(s.label).toLowerCase()),
     )
     .slice(0, 2)
@@ -140,6 +146,18 @@ export function previewGroups(preview) {
     .filter((t) => !other.includes(t))
     .sort((a, b) => (b.sessions ?? 0) - (a.sessions ?? 0));
   return [...named, ...other];
+}
+
+/**
+ * The list "Use my list" starts from: the groups a preview found, biggest
+ * first, without Other (anything matching none goes there anyway), five at
+ * most, as the design seeds it.
+ */
+export function seedLabels(found) {
+  return (found ?? [])
+    .map((group) => String(group?.name ?? "").trim())
+    .filter((name) => name && !/^other$/i.test(name))
+    .slice(0, 5);
 }
 
 /** What a new grouping is called when nobody names it. */

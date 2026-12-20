@@ -184,6 +184,32 @@ describe("topic list history", () => {
     );
     expect(changeLine(moved)).toBe("Moved “Refunds” to position 2");
   });
+  // A merge from Review names the suggestion and its target (never
+  // "undefined"), and its undo says what was undone.
+  it("words Review merges and their undos", () => {
+    const merged = edit("accept", 7, {
+      action: "merge",
+      topic_id: "t",
+      name: "Flu shot booking",
+      into_name: "Book an appointment",
+    });
+    expect(changeLine(merged)).toBe(
+      "Merged “Flu shot booking” into “Book an appointment” from Review new topics",
+    );
+    const older = edit("accept", 7, { action: "merge", topic_id: "t" });
+    expect(changeLine(older)).toBe(
+      "Merged a new topic into a topic from Review new topics",
+    );
+    expect(changeLine(older)).not.toMatch(/undefined/);
+    const undoMerge = edit("undo", 8, { review_id: "r", undo_of: "merge" });
+    expect(changeLine(undoMerge)).toBe(
+      "Undid a merge from Review new topics; the topic waits there again",
+    );
+    const undoIgnore = edit("undo", 9, { review_id: "r", undo_of: "ignore" });
+    expect(changeLine(undoIgnore)).toBe(
+      "Undid an ignore in Review new topics; the topic waits there again",
+    );
+  });
   it("names the change an undo undid", () => {
     const versions = historyVersions(
       {
