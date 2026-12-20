@@ -5647,8 +5647,10 @@ export function checkItRequest(explanation, event) {
  * comparison, or null.
  */
 export async function checkSameDays(body) {
-  const path = body?.explanation_id ? TOPIC_CHECK_PATH : "/tracer/why/compare/";
-  const response = await axios.post(apiPath(path), body);
+  const url = body?.explanation_id
+    ? apiPath("/tracer/why/check/")
+    : apiPath("/tracer/why/compare/");
+  const response = await axios.post(url, body);
   return response?.data?.result ?? null;
 }
 

@@ -38,7 +38,6 @@ import {
   opensSavedWhy,
   opensUnfilteredWhy,
   shownChips,
-  simulateTip,
   smoothPath,
   strongChange,
   wholeDays,

@@ -57,9 +57,9 @@ const lastOther = (items) => [
   ...items.filter(isOther),
 ];
 
-const post = (path, body, signal) =>
+const post = (url, body, signal) =>
   axios
-    .post(apiPath(path), body, { signal })
+    .post(url, body, { signal })
     .then((response) => response?.data?.result ?? null);
 
 function useCross(scope, enabled = true) {
@@ -78,7 +78,8 @@ function useCross(scope, enabled = true) {
       body.end,
       JSON.stringify(body.filters),
     ],
-    queryFn: ({ signal }) => post("/tracer/topics/cross/", body, signal),
+    queryFn: ({ signal }) =>
+      post(apiPath("/tracer/topics/cross/"), body, signal),
     enabled: Boolean(scope.project_id) && enabled,
     retry: topicRetry,
     staleTime: 60 * 1000,
@@ -104,7 +105,8 @@ function useCrossCell(scope, pair) {
       scope.start,
       scope.end,
     ],
-    queryFn: ({ signal }) => post("/tracer/topics/cross/cell/", body, signal),
+    queryFn: ({ signal }) =>
+      post(apiPath("/tracer/topics/cross/cell/"), body, signal),
     enabled: Boolean(body),
     retry: topicRetry,
     staleTime: 60 * 1000,
