@@ -419,6 +419,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.contracts == 'true'
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
+    # Measured on 34 successful runs to 20 Dec: median 6.6, max 7.8 min;
+    # the cap is well above the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: frontend
@@ -500,6 +503,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.contracts == 'true'
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
+    # Measured on 34 successful runs to 20 Dec: median 6.1, max 8.1 min
+    # (15.2 min in the 4 Dec sample); the cap is well above the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 40
     outputs:
       # "true" when the committed Swagger schema is stale; frontend-contracts-regen
       # then regenerates the frontend contracts from the regenerated schema.
