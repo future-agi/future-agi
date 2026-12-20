@@ -36,9 +36,7 @@ class _FakeStorageClient:
             key = getattr(obj, "_name", None) or getattr(obj, "name", None)
             batch.append(key)
             if key in self.fail_keys:
-                errors.append(
-                    SimpleNamespace(name=key, code=self.fail_keys[key])
-                )
+                errors.append(SimpleNamespace(name=key, code=self.fail_keys[key]))
             else:
                 self.keys.discard(key)
         self.removed_batches.append(batch)
@@ -151,9 +149,7 @@ def test_purge_task_paginates_and_requeues_until_drained():
             str(org_a), batch_size=2, max_batches=1
         )
         assert first == {"removed": 2, "errors": 0, "has_more": True}
-        mock_delay.assert_called_once_with(
-            str(org_a), batch_size=2, max_batches=1
-        )
+        mock_delay.assert_called_once_with(str(org_a), batch_size=2, max_batches=1)
 
         second = purge_organization_environment_storage_task(
             str(org_a), batch_size=2, max_batches=5
