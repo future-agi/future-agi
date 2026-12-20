@@ -130,8 +130,13 @@ TOOL_GROUPS: dict[str, dict[str, Any]] = {
     "skills": {
         "name": "Skills",
         "description": "Discover, publish, promote and read versioned agent skills",
-        "access": "write",
-        "consent_disclosure": "Can publish and promote versioned agent skills.",
+        "access": "destructive",
+        "consent_disclosure": (
+            "Can publish and promote versioned agent skills and submit and revise "
+            "release requests. Revisions can remove or replace reviewers and reset "
+            "approval. Submissions can supersede your stale requests for the same "
+            "candidate and label."
+        ),
     },
     "usage": {
         "name": "Usage & Costs",

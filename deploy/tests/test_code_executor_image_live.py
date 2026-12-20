@@ -250,6 +250,86 @@ class ImageInitTests(unittest.TestCase):
         self.assertEqual(answer.get("status"), "success", answer)
         self.assertEqual(answer.get("data"), 3, answer)
 
+    def test_missing_extra_modules_makes_health_503_and_logs_boot_error(self):
+        """CODE_EVAL_EXTRA_MODULES passes through executor-init to gunicorn/server.py
+        and turns /health into 503 with the boot error log line."""
+        image = os.environ["CODE_EXECUTOR_TEST_IMAGE"]
+        name = f"executor-init-test-{os.getpid()}-extra-modules"
+        started = subprocess.run(
+            [
+                "docker",
+                "run",
+                "-d",
+                "--name",
+                name,
+                *self.OPTIONS,
+                "-e",
+                "CODE_EVAL_EXTRA_MODULES=nonexistent_pkg_xyz",
+                image,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.addCleanup(
+            subprocess.run,
+            ["docker", "rm", "-f", name],
+            capture_output=True,
+            timeout=60,
+        )
+        self.assertEqual(started.returncode, 0, started.stderr)
+
+        health_probe = r"""
+import socket, sys
+c = socket.socket(socket.AF_UNIX)
+c.settimeout(5)
+c.connect("/tmp/fa-code-executor.sock")
+c.sendall(b"GET /health HTTP/1.0\r\nHost: localhost\r\n\r\n")
+chunks = []
+while True:
+    d = c.recv(4096)
+    if not d:
+        break
+    chunks.append(d)
+sys.stdout.write(b"".join(chunks).decode())
+"""
+        response = ""
+        last_err = ""
+        for _ in range(30):
+            ran = subprocess.run(
+                ["docker", "exec", name, "python3", "-I", "-c", health_probe],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if ran.returncode == 0:
+                normalized = ran.stdout.replace("\r\n", "\n")
+                if "\n\n" in normalized:
+                    response = normalized
+                    break
+            last_err = f"rc={ran.returncode} stdout={ran.stdout!r} stderr={ran.stderr!r}"
+            if self.inspect(name, "{{.State.Running}}") != "true":
+                break
+            time.sleep(2)
+
+        self.assertTrue(
+            response, f"executor /health never answered ({last_err}): " + self.logs(name)
+        )
+        headers, body = response.split("\n\n", 1)
+        status_line = headers.splitlines()[0]
+        self.assertIn(" 503 ", status_line, response)
+        self.assertEqual(
+            json.loads(body),
+            {
+                "status": "error",
+                "missing_extra_modules": ["nonexistent_pkg_xyz"],
+            },
+        )
+        self.assertFalse(self.healthy(name), "executor_health.py must fail on 503")
+        logs = self.logs(name)
+        self.assertIn("CODE_EVAL_EXTRA_MODULES", logs)
+        self.assertIn("nonexistent_pkg_xyz", logs)
+
 
 @unittest.skipUnless(NSJAIL, "needs nsjail on this host: skipped, not green")
 class RealJailTests(unittest.TestCase):

@@ -2374,7 +2374,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         its time; the socket timeout bounds the step in progress. Runs on the
         attachment executor and writes no shared state.
         """
-        from tfc.settings.settings import UPLOAD_BUCKET_NAME
+        from tfc.utils.private_storage import get_private_object
         from tfc.utils.redaction import http_client_span_url_scope
 
         def check_deadline():
@@ -2386,8 +2386,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             check_deadline()
             # The object key is in the request path; keep it out of spans.
             with http_client_span_url_scope(redact_path=True):
-                response = _get_attachment_storage_client().get_object(
-                    UPLOAD_BUCKET_NAME, falcon_file.storage_key
+                # Private bucket first, then the upload bucket for attachments
+                # stored before the private bucket existed.
+                response = get_private_object(
+                    falcon_file.storage_key, client=_get_attachment_storage_client()
                 )
             chunks = []
             total = 0

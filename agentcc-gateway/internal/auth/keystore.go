@@ -1042,6 +1042,7 @@ type SyncedKey struct {
 	// versions map; 0 from a control plane that predates versions and for a
 	// pushed key.
 	Version int64
+	KeyType string
 	// PrevKeyHash and PrevExpiresAt describe a secret rotation (TH-14033):
 	// PrevExpiresAt marks a key whose hash was replaced in place, and
 	// PrevKeyHash, when set, is the replaced secret that keeps working until
@@ -1096,6 +1097,15 @@ func SyncedKeyFromContract(k *gatewayadmin.SyncedKey) (SyncedKey, error) {
 		}
 		key.ExpiresAt = &t
 	}
+	if k.KeyType != nil {
+		key.KeyType = *k.KeyType
+	}
+	if key.KeyType != "" && key.KeyType != "byok" && key.KeyType != "internal" {
+		return SyncedKey{}, errors.New("unsupported key type")
+	}
+	if key.KeyType == "internal" && (!strings.HasPrefix(key.ID, "harness_authoring_") || key.ExpiresAt == nil || len(key.Models) == 0) {
+		return SyncedKey{}, errors.New("internal imports require an expiring, model-scoped authoring key")
+	}
 	if k.PreviousKeyHash != nil && *k.PreviousKeyHash != "" {
 		if !isSHA256Hex(*k.PreviousKeyHash) {
 			return SyncedKey{}, errors.New("previous_key_hash must be a hex SHA-256")
@@ -1136,6 +1146,10 @@ func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
 }
 
 func newSyncedAPIKey(sk SyncedKey, id string, createdAt, now time.Time) *APIKey {
+	keyType := "byok"
+	if sk.KeyType == "internal" {
+		keyType = "internal"
+	}
 	return &APIKey{
 		ID:                  id,
 		KeyHash:             sk.KeyHash,
@@ -1143,7 +1157,7 @@ func newSyncedAPIKey(sk SyncedKey, id string, createdAt, now time.Time) *APIKey 
 		Name:                sk.Name,
 		Owner:               sk.Owner,
 		Status:              "active",
-		KeyType:             "byok",
+		KeyType:             keyType,
 		Source:              "sync",
 		AllowedModels:       sk.Models,
 		AllowedProviders:    sk.Providers,
