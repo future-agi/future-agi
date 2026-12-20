@@ -498,20 +498,25 @@ describe("DesignReviewStage remove impact warnings", () => {
       }),
     );
 
+    const dialog = await screen.findByRole("dialog");
     expect(
-      await screen.findByText(REVIEW_COPY.removeTitle("cancel_booking")),
+      within(dialog).getByText(REVIEW_COPY.removeTitle("cancel_booking")),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(REVIEW_COPY.removeAffectedRules(1)),
+      within(dialog).getByText(REVIEW_COPY.removeAffectedRules(1)),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(REVIEW_COPY.removeAffectedUseCases(1)),
+      within(dialog).getByText(REVIEW_COPY.removeAffectedUseCases(1)),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Verify identity before calling cancel_booking."),
+      within(dialog).getByText(
+        "Verify identity before calling cancel_booking.",
+      ),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Customer asks to cancel booking after checkout."),
+      within(dialog).getByText(
+        "Customer asks to cancel booking after checkout.",
+      ),
     ).toBeInTheDocument();
   });
 });
