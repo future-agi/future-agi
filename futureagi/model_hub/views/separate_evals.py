@@ -3652,11 +3652,11 @@ class EvalTemplateCreateV2View(APIView):
             config: dict[str, Any]
             if req.eval_type == "code":
                 from model_hub.utils.code_eval_signature import (
-                    derive_code_eval_signature,
+                    derive_function_params_schema,
                 )
 
                 code_language = req.code_language or "python"
-                code_required_keys, code_params_schema = derive_code_eval_signature(
+                code_params_schema = derive_function_params_schema(
                     req.code, code_language
                 )
                 config = {
@@ -3664,7 +3664,10 @@ class EvalTemplateCreateV2View(APIView):
                     "eval_type_id": "CustomCodeEval",
                     "code": req.code,
                     "language": code_language,
-                    "required_keys": code_required_keys,
+                    # Row variables come from the live-parsed signature in the
+                    # picker; shared mapping validators read this list, so a
+                    # code eval keeps declaring none.
+                    "required_keys": [],
                     "custom_eval": True,
                     # Keep cross-type restore from leaking stale FE state.
                     "few_shot_examples": [],
@@ -4710,17 +4713,18 @@ class EvalTemplateUpdateView(APIView):
                     and template.config.get("eval_type_id") == "CustomCodeEval"
                 ):
                     from model_hub.utils.code_eval_signature import (
-                        derive_code_eval_signature,
+                        derive_function_params_schema,
                     )
 
-                    code_required_keys, code_params_schema = derive_code_eval_signature(
+                    code_params_schema = derive_function_params_schema(
                         template.config.get("code"),
                         template.config.get("language") or "python",
+                        template.config.get("function_params_schema"),
                     )
-                    template.config["required_keys"] = code_required_keys
+                    # None: evaluate(...) could not be parsed; keep what is stored.
                     if code_params_schema:
                         template.config["function_params_schema"] = code_params_schema
-                    else:
+                    elif code_params_schema is not None:
                         template.config.pop("function_params_schema", None)
 
                 # LLM-as-a-judge fields

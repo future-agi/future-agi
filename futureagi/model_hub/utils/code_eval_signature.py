@@ -1,17 +1,22 @@
-"""Parse custom code evaluation ``evaluate(...)`` signatures into mapping keys and config params.
+"""Parse custom code evaluation ``evaluate(...)`` signatures into static params.
 
-Standard row-derived mapping variables (``input``, ``output``, ``expected``) become
-``required_keys``; all other named parameters become entries in
-``function_params_schema`` so callers bind them once as static parameters instead of
-mapping them to dataset columns.
+Every named parameter of ``evaluate`` is a row variable that can be mapped to a
+column, except one that is not ``input``/``output``/``expected`` and has a
+literal default of type int, float, bool or str (for example
+``max_words_length=100``). Those become ``function_params_schema`` entries that
+callers set once per binding instead of mapping them to a column.
+
+``required_keys`` is never derived here: shared mapping validators read it, and
+the picker already live-parses mapping rows from the code.
 """
 
 from __future__ import annotations
 
 import ast
 import json
+import math
 import re
-from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 STANDARD_MAPPING_VARS: frozenset[str] = frozenset({"input", "output", "expected"})
@@ -21,6 +26,48 @@ _JS_EVALUATE_RE = re.compile(r"\bfunction\s+evaluate\s*\(\s*\{([\s\S]*?)\}\s*\)"
 _JS_BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
 _JS_LINE_COMMENT_RE = re.compile(r"//[^\n]*")
 _IDENT_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
+
+_NO_DEFAULT = object()
+
+
+@dataclass(frozen=True)
+class EvaluateSignature:
+    """Parsed ``evaluate(...)`` signature.
+
+    ``mapping_vars`` are row variables (mapped to columns). ``config_params``
+    maps a static parameter name to its literal default. ``accepts_extra`` is
+    true when the signature takes ``**kwargs`` (Python) or ``...rest`` (JS).
+    """
+
+    mapping_vars: list[str] = field(default_factory=list)
+    config_params: dict[str, Any] = field(default_factory=dict)
+    accepts_extra: bool = False
+
+    @property
+    def names(self) -> set[str]:
+        return set(self.mapping_vars) | set(self.config_params)
+
+
+def _is_static_default(value: Any) -> bool:
+    if isinstance(value, bool | int | str):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
+
+
+def _classify(
+    name: str,
+    default: Any,
+    mapping_vars: list[str],
+    config_params: dict[str, Any],
+) -> None:
+    if (
+        name not in STANDARD_MAPPING_VARS
+        and default is not _NO_DEFAULT
+        and _is_static_default(default)
+    ):
+        config_params[name] = default
+    else:
+        mapping_vars.append(name)
 
 
 def _split_top_level_commas(raw: str) -> list[str]:
@@ -58,50 +105,43 @@ def _split_top_level_commas(raw: str) -> list[str]:
     return parts
 
 
-def _parse_js_default(raw: str) -> tuple[Any, bool]:
+def _parse_js_default(raw: str) -> Any:
     text = raw.strip()
-    if not text:
-        return None, False
-    if text == "null":
-        return None, True
     if text == "true":
-        return True, True
+        return True
     if text == "false":
-        return False, True
-    if (text.startswith('"') and text.endswith('"')) or (
-        text.startswith("'") and text.endswith("'")
-    ):
+        return False
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
         try:
-            return ast.literal_eval(text), True
+            value = ast.literal_eval(text)
         except (SyntaxError, ValueError):
-            return text[1:-1], True
+            return _NO_DEFAULT
+        return value if isinstance(value, str) else _NO_DEFAULT
     try:
-        val = json.loads(text)
+        value = json.loads(text)
     except (ValueError, TypeError):
-        return None, True
-    if isinstance(val, (int, float, bool, str, list, dict)) or val is None:
-        return val, True
-    return None, True
+        return _NO_DEFAULT
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return value
+    return _NO_DEFAULT
 
 
-def _parse_python_evaluate(
-    code: str,
-) -> tuple[list[str], list[tuple[str, Any, bool]]]:
+def _parse_python_evaluate(code: str) -> EvaluateSignature | None:
     try:
         tree = ast.parse(code)
     except SyntaxError:
-        return [], []
+        return None
 
     fn: ast.FunctionDef | ast.AsyncFunctionDef | None = None
     for node in tree.body:
         if (
-            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
             and node.name == "evaluate"
         ):
             fn = node
             break
     if fn is None:
-        return [], []
+        return None
 
     args = fn.args
     positional = list(args.posonlyargs) + list(args.args)
@@ -116,44 +156,45 @@ def _parse_python_evaluate(
             else None
         )
         ordered.append((arg.arg, default_node))
-
     for arg, default_node in zip(args.kwonlyargs, args.kw_defaults, strict=False):
         ordered.append((arg.arg, default_node))
 
     mapping_vars: list[str] = []
-    config_params: list[tuple[str, Any, bool]] = []
+    config_params: dict[str, Any] = {}
     seen: set[str] = set()
     for name, default_node in ordered:
         if not name or name in RESERVED_CODE_PARAMS or name in seen:
             continue
         seen.add(name)
-        if name in STANDARD_MAPPING_VARS:
-            mapping_vars.append(name)
-            continue
-        if default_node is None:
-            config_params.append((name, None, False))
-        else:
+        default: Any = _NO_DEFAULT
+        if default_node is not None:
             try:
-                default_val = ast.literal_eval(default_node)
-            except (ValueError, TypeError, SyntaxError):
-                default_val = None
-            config_params.append((name, default_val, True))
-    return mapping_vars, config_params
+                default = ast.literal_eval(default_node)
+            except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+                default = _NO_DEFAULT
+        _classify(name, default, mapping_vars, config_params)
+    return EvaluateSignature(
+        mapping_vars=mapping_vars,
+        config_params=config_params,
+        accepts_extra=args.kwarg is not None,
+    )
 
 
-def _parse_javascript_evaluate(
-    code: str,
-) -> tuple[list[str], list[tuple[str, Any, bool]]]:
+def _parse_javascript_evaluate(code: str) -> EvaluateSignature | None:
     match = _JS_EVALUATE_RE.search(code)
     if not match:
-        return [], []
+        return None
     raw = _JS_LINE_COMMENT_RE.sub("", _JS_BLOCK_COMMENT_RE.sub("", match.group(1)))
     mapping_vars: list[str] = []
-    config_params: list[tuple[str, Any, bool]] = []
+    config_params: dict[str, Any] = {}
     seen: set[str] = set()
+    accepts_extra = False
     for part in _split_top_level_commas(raw):
         token = part.strip()
-        if not token or token.startswith("..."):
+        if not token:
+            continue
+        if token.startswith("..."):
+            accepts_extra = True
             continue
         left, has_eq, right = token.partition("=")
         name = left.split(":", 1)[0].strip()
@@ -165,60 +206,79 @@ def _parse_javascript_evaluate(
         ):
             continue
         seen.add(name)
-        if name in STANDARD_MAPPING_VARS:
-            mapping_vars.append(name)
-            continue
-        if has_eq:
-            default_val, has_default = _parse_js_default(right)
-            config_params.append((name, default_val, has_default))
-        else:
-            config_params.append((name, None, False))
-    return mapping_vars, config_params
+        default = _parse_js_default(right) if has_eq else _NO_DEFAULT
+        _classify(name, default, mapping_vars, config_params)
+    return EvaluateSignature(
+        mapping_vars=mapping_vars,
+        config_params=config_params,
+        accepts_extra=accepts_extra,
+    )
 
 
-def parse_evaluate_params(
+def parse_evaluate_signature(
     code: str | None, language: str | None = "python"
-) -> tuple[list[str], list[tuple[str, Any, bool]]]:
-    """Split an ``evaluate(...)`` signature into ``(mapping_vars, config_params)``."""
+) -> EvaluateSignature | None:
+    """Parse ``evaluate(...)``; ``None`` when the code has no parseable one."""
     if not isinstance(code, str) or not code.strip():
-        return [], []
+        return None
     lang = (language or "python").strip().lower()
     if lang == "python":
         return _parse_python_evaluate(code)
     if lang == "javascript":
         return _parse_javascript_evaluate(code)
-    return [], []
+    return None
 
 
 def build_function_params_schema(
-    config_params: Sequence[tuple[str, Any, bool]],
+    config_params: dict[str, Any],
 ) -> dict[str, dict[str, Any]]:
     """Build a ``function_params_schema`` dict compatible with ``normalize_function_params``."""
     schema: dict[str, dict[str, Any]] = {}
-    for name, default_val, has_default in config_params:
-        entry: dict[str, Any] = {}
-        if has_default:
-            entry["default"] = default_val
-            if default_val is None:
-                entry["nullable"] = True
-            elif isinstance(default_val, bool):
-                entry["type"] = "boolean"
-            elif isinstance(default_val, int):
-                entry["type"] = "integer"
-            elif isinstance(default_val, float):
-                entry["type"] = "number"
-            elif isinstance(default_val, str):
-                entry["type"] = "string"
+    for name, default in config_params.items():
+        if isinstance(default, bool):
+            field_type = "boolean"
+        elif isinstance(default, int):
+            field_type = "integer"
+        elif isinstance(default, float):
+            field_type = "number"
         else:
-            entry["default"] = None
-            entry["required"] = True
-        schema[name] = entry
+            field_type = "string"
+        schema[name] = {"type": field_type, "default": default}
     return schema
 
 
-def derive_code_eval_signature(
-    code: str | None, language: str | None = "python"
-) -> tuple[list[str], dict[str, dict[str, Any]]]:
-    """Return ``(required_keys, function_params_schema)`` for a custom code eval."""
-    mapping_vars, config_params = parse_evaluate_params(code, language)
-    return mapping_vars, build_function_params_schema(config_params)
+def derive_function_params_schema(
+    code: str | None,
+    language: str | None = "python",
+    stored_schema: dict[str, Any] | None = None,
+) -> dict[str, dict[str, Any]] | None:
+    """Return the ``function_params_schema`` a custom code eval should store.
+
+    Returns ``None`` when ``evaluate(...)`` cannot be parsed, so callers keep
+    whatever is stored. Otherwise the result holds the derived static params
+    (keeping extra metadata, such as a description, from the stored entry).
+    A stored entry for a name the signature does not declare is kept only when
+    the signature takes ``**kwargs``/``...rest``; otherwise passing it would
+    make ``evaluate`` fail with an unexpected argument. A stored entry for a
+    name that is now a row variable is dropped so it is mapped, not fixed.
+    """
+    signature = parse_evaluate_signature(code, language)
+    if signature is None:
+        return None
+    stored = stored_schema if isinstance(stored_schema, dict) else {}
+    derived = build_function_params_schema(signature.config_params)
+    names = signature.names
+    result: dict[str, dict[str, Any]] = {}
+    for name, entry in stored.items():
+        if name in names:
+            continue
+        if signature.accepts_extra:
+            result[name] = entry
+    for name, entry in derived.items():
+        previous = stored.get(name)
+        merged = dict(previous) if isinstance(previous, dict) else {}
+        merged.pop("required", None)
+        merged.pop("nullable", None)
+        merged.update(entry)
+        result[name] = merged
+    return result

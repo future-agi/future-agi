@@ -71,6 +71,7 @@ export const buildDataInjection = (contextOptions = []) => {
 export {
   STANDARD_MAPPING_VARS,
   extractCodeEvaluateParams,
+  mergeCodeFunctionParamsSchema,
   splitCodeEvaluateParams,
 } from "src/utils/codeEvalParams";
 

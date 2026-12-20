@@ -6,6 +6,7 @@ import {
   buildDataInjection,
   contextOptionsForRowType,
   extractCodeEvaluateParams,
+  mergeCodeFunctionParamsSchema,
   splitCodeEvaluateParams,
   getSourceModeVariables,
   hostContextDefaults,
@@ -389,42 +390,99 @@ describe("host context defaults", () => {
 });
 
 describe("splitCodeEvaluateParams", () => {
-  it("splits Python standard mapping vars from configurable parameters", () => {
+  it("makes only literal-default params static (Python)", () => {
     const code =
-      'def evaluate(output: str, max_words_length: int = 100, ratio: float = 0.5, strict: bool = True, context=None, **kwargs):\n    return True';
+      'def evaluate(output: str, max_words_length: int = 100, ratio: float = 0.5, strict: bool = True, label: str = "ok", context=None, **kwargs):\n    return True';
     expect(splitCodeEvaluateParams(code, "python")).toEqual({
+      parsed: true,
       mappingVars: ["output"],
-      configParams: ["max_words_length", "ratio", "strict"],
+      configParams: ["max_words_length", "ratio", "strict", "label"],
       functionParamsSchema: {
         max_words_length: { type: "integer", default: 100 },
         ratio: { type: "number", default: 0.5 },
         strict: { type: "boolean", default: true },
+        label: { type: "string", default: "ok" },
       },
+      acceptsExtra: true,
     });
   });
 
-  it("marks configurable params without defaults as required", () => {
-    const code = "def evaluate(input, output, max_words_length, note=None):\n    return True";
+  it("keeps custom-named row inputs mappable", () => {
+    const code = "def evaluate(question, answer):\n    return True";
     expect(splitCodeEvaluateParams(code, "python")).toEqual({
-      mappingVars: ["input", "output"],
-      configParams: ["max_words_length", "note"],
-      functionParamsSchema: {
-        max_words_length: { default: null, required: true },
-        note: { default: null, nullable: true },
-      },
+      parsed: true,
+      mappingVars: ["question", "answer"],
+      configParams: [],
+      functionParamsSchema: {},
+      acceptsExtra: false,
+    });
+  });
+
+  it("keeps None, list and standard-var defaults mappable", () => {
+    const code =
+      "def evaluate(input, expected=None, reference=None, tags=['a'], n=-2, flag=true):\n    return True";
+    const split = splitCodeEvaluateParams(code, "python");
+    // `true` is not a Python literal, so `flag` is a row input like the backend.
+    expect(split.mappingVars).toEqual([
+      "input",
+      "expected",
+      "reference",
+      "tags",
+      "flag",
+    ]);
+    expect(split.functionParamsSchema).toEqual({
+      n: { type: "integer", default: -2 },
     });
   });
 
   it("splits JavaScript destructured evaluate params", () => {
     const code =
-      "function evaluate({ output, max_words_length = 100, tag, ...kwargs }) { return { score: 1 }; }";
+      "function evaluate({ output, max_words_length = 100, strict = false, note = null, tag, ...kwargs }) { return { score: 1 }; }";
     expect(splitCodeEvaluateParams(code, "javascript")).toEqual({
-      mappingVars: ["output"],
-      configParams: ["max_words_length", "tag"],
+      parsed: true,
+      mappingVars: ["output", "note", "tag"],
+      configParams: ["max_words_length", "strict"],
       functionParamsSchema: {
         max_words_length: { type: "integer", default: 100 },
-        tag: { default: null, required: true },
+        strict: { type: "boolean", default: false },
       },
+      acceptsExtra: true,
     });
+  });
+
+  it("reports unparsed code", () => {
+    expect(splitCodeEvaluateParams("x = 1", "python").parsed).toBe(false);
+    expect(splitCodeEvaluateParams("", "python").parsed).toBe(false);
+  });
+});
+
+describe("mergeCodeFunctionParamsSchema", () => {
+  const stored = {
+    threshold: { type: "integer", default: 1, description: "Cutoff" },
+    question: { default: null, required: true },
+    removed: { type: "integer", default: 5 },
+  };
+
+  it("matches the backend merge rules", () => {
+    const split = splitCodeEvaluateParams(
+      "def evaluate(question, threshold=3):\n    return 1",
+      "python",
+    );
+    expect(mergeCodeFunctionParamsSchema(split, stored)).toEqual({
+      threshold: { type: "integer", default: 3, description: "Cutoff" },
+    });
+    const withKwargs = splitCodeEvaluateParams(
+      "def evaluate(question, threshold=3, **kwargs):\n    return 1",
+      "python",
+    );
+    expect(mergeCodeFunctionParamsSchema(withKwargs, stored)).toEqual({
+      removed: { type: "integer", default: 5 },
+      threshold: { type: "integer", default: 3, description: "Cutoff" },
+    });
+  });
+
+  it("returns the stored schema when the code can't be parsed", () => {
+    const split = splitCodeEvaluateParams("not code", "python");
+    expect(mergeCodeFunctionParamsSchema(split, stored)).toBe(stored);
   });
 });

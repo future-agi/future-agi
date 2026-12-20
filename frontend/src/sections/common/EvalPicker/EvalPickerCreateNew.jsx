@@ -61,6 +61,7 @@ import AllowNaSwitch from "./AllowNaSwitch";
 import { createNameErrorOf } from "src/sections/evals/components/createNameError";
 import { allowNaApplies } from "./allowNaModel";
 import { buildCompositeChildConfigs } from "src/sections/evals/Helpers/compositeRuntimeConfig";
+import CodeParamField from "./CodeParamField";
 import {
   contextOptionsForRowType,
   splitCodeEvaluateParams,
@@ -297,6 +298,31 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
   const [sourceReady, setSourceReady] = useState(false);
   const [sourceMapping, setSourceMapping] = useState({});
   const [codeParams, setCodeParams] = useState({});
+  // Static params of a code eval: a parameter with an int, float, bool or str
+  // literal default (e.g. `max_words_length=100`). Every other named param
+  // stays a mapping row.
+  const liveCodeSplit = useMemo(
+    () =>
+      evalType === "code" ? splitCodeEvaluateParams(code, codeLanguage) : null,
+    [evalType, code, codeLanguage],
+  );
+  const codeParamEntries = useMemo(
+    () => Object.entries(liveCodeSplit?.functionParamsSchema || {}),
+    [liveCodeSplit],
+  );
+  // Only values for params the code still declares: a value left from a
+  // renamed or removed param would fail the backend's unknown-params check.
+  const sendableCodeParams = useMemo(() => {
+    const declared = new Set(codeParamEntries.map(([key]) => key));
+    return Object.fromEntries(
+      Object.entries(codeParams).filter(
+        ([key, value]) => declared.has(key) && value !== undefined,
+      ),
+    );
+  }, [codeParams, codeParamEntries]);
+  const handleCodeParamChange = useCallback((key, value) => {
+    setCodeParams((prev) => ({ ...prev, [key]: value }));
+  }, []);
   const [isSaving, setIsSaving] = useState(false);
   // Inline field-level validation errors. Cleared on the corresponding
   // field edit so the form feels responsive rather than nagging.
@@ -731,8 +757,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
         name: name.trim(),
         model,
         mapping: sourceMapping,
-        ...(evalType === "code" && Object.keys(codeParams).length > 0
-          ? { params: codeParams }
+        ...(evalType === "code" && Object.keys(sendableCodeParams).length > 0
+          ? { params: sendableCodeParams }
           : {}),
         evalType,
         outputType,
@@ -778,7 +804,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     onSave,
     model,
     sourceMapping,
-    codeParams,
+    sendableCodeParams,
     evalType,
     outputType,
     instructions,
@@ -917,16 +943,6 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     return null;
   };
   const disabledReason = getDisabledReason();
-
-  const liveCodeSplit = useMemo(
-    () =>
-      evalType === "code" ? splitCodeEvaluateParams(code, codeLanguage) : null,
-    [evalType, code, codeLanguage],
-  );
-  const codeParamEntries = useMemo(
-    () => Object.entries(liveCodeSplit?.functionParamsSchema || {}),
-    [liveCodeSplit],
-  );
 
   // Variables from instructions
   const variables = useMemo(() => {
@@ -1534,7 +1550,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     templateId={draftId}
                     variables={isComposite ? compositeUnionKeys : variables}
                     model={evalType === "code" ? "" : model}
-                    codeParams={codeParams}
+                    codeParams={sendableCodeParams}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
                     initialDatasetId={sourceId}
@@ -1553,7 +1569,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     templateId={draftId}
                     model={evalType === "code" ? "" : model}
                     variables={isComposite ? compositeUnionKeys : variables}
-                    codeParams={codeParams}
+                    codeParams={sendableCodeParams}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
                     onReadyChange={handleSourceReadyChange}
@@ -1574,7 +1590,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     templateId={draftId}
                     model={evalType === "code" ? "" : model}
                     variables={isComposite ? compositeUnionKeys : variables}
-                    codeParams={codeParams}
+                    codeParams={sendableCodeParams}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
                     onReadyChange={handleSourceReadyChange}
@@ -1594,7 +1610,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     templateId={draftId}
                     model={evalType === "code" ? "" : model}
                     variables={isComposite ? compositeUnionKeys : variables}
-                    codeParams={codeParams}
+                    codeParams={sendableCodeParams}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
                     onReadyChange={handleSourceReadyChange}
@@ -1614,36 +1630,12 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                         Parameters
                       </Typography>
                       {codeParamEntries.map(([key, schema]) => (
-                        <TextField
+                        <CodeParamField
                           key={key}
-                          fullWidth
-                          size="small"
-                          type={
-                            schema?.type === "integer" ||
-                            schema?.type === "number"
-                              ? "number"
-                              : "text"
-                          }
-                          label={key}
-                          value={codeParams[key] ?? ""}
-                          onChange={(e) => {
-                            const raw = e.target.value;
-                            const isNumeric =
-                              schema?.type === "integer" ||
-                              schema?.type === "number";
-                            let next = raw;
-                            if (isNumeric && raw !== "") {
-                              const n = Number(raw);
-                              if (!Number.isNaN(n)) next = n;
-                            }
-                            setCodeParams((prev) => ({ ...prev, [key]: next }));
-                          }}
-                          placeholder={
-                            schema?.nullable
-                              ? "optional"
-                              : String(schema?.default ?? "")
-                          }
-                          sx={{ mb: 1 }}
+                          name={key}
+                          schema={schema}
+                          value={codeParams[key]}
+                          onChange={handleCodeParamChange}
                         />
                       ))}
                     </Box>
