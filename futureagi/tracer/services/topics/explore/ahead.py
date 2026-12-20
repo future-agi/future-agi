@@ -11,6 +11,8 @@ lens's default measure) over the hour's windows
 (``hurt_snapshot.windows_ahead``): the rows and cards into their own
 copies, each view's answer under the key the Explore view reads
 (``explore.result_key``). A first open in the hour is then served from it.
+Last, each grouping's rows by the Measure menu's slow measures
+(``SLOW_MEASURES``) are read the same way, for a first pick in the hour.
 
 Only an answer that is not kept yet is read. One warm shares the deadline
 its caller gives it: no read starts with less than MIN_LEFT_S left, and the
@@ -44,6 +46,12 @@ FEEL_PICTURE_MEASURE = "frustrated_share"
 # The views the landing sends its measure to; the others read the view's
 # own default.
 MEASURED = ("moved", "hurt")
+# The Measure menu's slow measures, which the menu itself reads ahead as it
+# opens: a first read of the rows by Cost per session in a new hour took
+# 12.6 s on the quiet demo stack, far longer than a pick right after the
+# menu opens waits. The sweep reads the rows by each the grouping offers,
+# after its views.
+SLOW_MEASURES = ("cost_per_session", "latency_p95")
 
 
 def landing_read(view_id: str, *, lens: str, unit: str) -> tuple[str, dict]:
@@ -116,7 +124,59 @@ def warm(project, config, now: datetime, *, deadline: float) -> int:
                     )
                     return kept
                 kept += _read_one(project, view_id, lens, window, default, unit)
+            for measure_id in slow_measures(project, lens, default):
+                if deadline - time.monotonic() < MIN_LEFT_S:
+                    return kept
+                _read_rows(project, lens, window, measure_id)
     return kept
+
+
+def slow_measures(project, lens: str, default: str) -> list[str]:
+    """The slow measures the grouping's Measure menu offers, but the one it
+    opens with (its rows are read first); none when the menu is unread."""
+    from tracer.services.topics import measures
+
+    try:
+        catalog = measures.catalog(project, lens)
+    except Exception:  # noqa: BLE001 - those reads stay on request
+        logger.exception(
+            "topics_explore_ahead_catalog_failed",
+            project_id=str(project.pk),
+            lens=lens,
+        )
+        return []
+    offered = {
+        item.get("id")
+        for group in catalog.get("groups") or []
+        for item in group.get("items") or []
+    }
+    return [m for m in SLOW_MEASURES if m in offered and m != default]
+
+
+def _read_rows(project, lens, window, measure_id) -> None:
+    """The grouping's topic rows by ``measure_id`` for the window, read into
+    their own copy as a Measure pick reads them."""
+    from tracer.services.topics import analytics
+
+    try:
+        analytics.overview(
+            project,
+            lens,
+            window=window,
+            compare=COMPARE,
+            measure_id=measure_id,
+            unit_ids=None,
+            sort=None,
+            with_why=False,
+            filters=[],
+        )
+    except Exception:  # noqa: BLE001 - that read stays on request
+        logger.exception(
+            "topics_explore_ahead_measure_failed",
+            project_id=str(project.pk),
+            lens=lens,
+            measure=measure_id,
+        )
 
 
 def _read_landing(project, lens, window, measure_id) -> None:
