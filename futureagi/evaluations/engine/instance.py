@@ -75,6 +75,9 @@ _RUNTIME_ALLOWED_KEYS = {
         "reverse_output",
         "knowledge_base_id",
         "knowledge_bases",
+        # Judge generation params (temperature / max_tokens); validated and
+        # applied by CustomPromptEvaluator, ignored for built-in judges.
+        "model_params",
     },
 }
 

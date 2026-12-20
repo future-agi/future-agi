@@ -90,6 +90,46 @@ def _spaced_field_position_error(
     )
 
 
+# Judge model generation parameters a binding may set in
+# ``run_config.model_params``. Only keys the judge call actually sends are
+# accepted; keep in sync with frontend/src/sections/evals/utils/judgeModelParams.js.
+JUDGE_MODEL_PARAM_KEYS = ("temperature", "max_tokens")
+_JUDGE_TEMPERATURE_RANGE = (0.0, 2.0)
+_JUDGE_MAX_TOKENS_RANGE = (1, 65536)
+
+
+def judge_model_params(raw) -> dict:
+    """Return the valid judge model params from a stored override.
+
+    Unknown keys, non-numeric values (bools included) and out-of-range values
+    are ignored, so a malformed binding falls back to the judge's defaults
+    instead of failing the run. ``0`` is a real temperature and is kept.
+    """
+    if not isinstance(raw, dict):
+        return {}
+    params: dict = {}
+    temperature = raw.get("temperature")
+    if (
+        isinstance(temperature, (int, float))
+        and not isinstance(temperature, bool)
+        and math.isfinite(temperature)
+        and _JUDGE_TEMPERATURE_RANGE[0]
+        <= temperature
+        <= _JUDGE_TEMPERATURE_RANGE[1]
+    ):
+        params["temperature"] = float(temperature)
+    max_tokens = raw.get("max_tokens")
+    if isinstance(max_tokens, float) and max_tokens.is_integer():
+        max_tokens = int(max_tokens)
+    if (
+        isinstance(max_tokens, int)
+        and not isinstance(max_tokens, bool)
+        and _JUDGE_MAX_TOKENS_RANGE[0] <= max_tokens <= _JUDGE_MAX_TOKENS_RANGE[1]
+    ):
+        params["max_tokens"] = max_tokens
+    return params
+
+
 class CustomPromptEvaluator(LLM):
     """
     This evaluator can be configured with custom examples and instructions.
@@ -143,6 +183,12 @@ class CustomPromptEvaluator(LLM):
         self.knowledge_base_id = kwargs.get("knowledge_base_id", None)
         self.template_format = kwargs.get("template_format", "mustache")
         self._is_turing = ModelConfigs.is_turing(model) if model else False
+        # A binding's judge model params (run_config.model_params). Future
+        # AGI's built-in judges run with their own fixed settings, so the
+        # override applies to provider models only.
+        generation_params = (
+            {} if self._is_turing else judge_model_params(kwargs.get("model_params"))
+        )
 
         super().__init__(
             is_judge=True,
@@ -151,7 +197,11 @@ class CustomPromptEvaluator(LLM):
             api_key=api_key,
             org_id=kwargs.get("organization_id") or kwargs.get("org_id"),
             workspace_id=kwargs.get("workspace_id"),
+            **generation_params,
         )
+        # The user chose this limit, so it is sent on every route (the
+        # provider-key fallback otherwise leaves max_tokens to the provider).
+        self.max_tokens_explicit = "max_tokens" in generation_params
 
     @property
     def name(self):
