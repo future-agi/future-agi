@@ -610,7 +610,8 @@ const EvalPickerConfigFull = ({
     return out;
   }, [sourceMapping, datasetColumns]);
 
-  const storedFunctionParamsSchema = getEvalFunctionParamsSchema(normalizedFullEval);
+  const storedFunctionParamsSchema =
+    getEvalFunctionParamsSchema(normalizedFullEval);
   const configParamsDesc = getEvalConfigParamsDesc(normalizedFullEval);
 
   const handleCodeParamChange = useCallback((key, value) => {

@@ -54,7 +54,9 @@ const CodeParamField = ({ name, schema, value, helperText, onChange }) => {
         onChange(name, next);
       }}
       helperText={helperText || ""}
-      placeholder={schema?.nullable ? "optional" : String(schema?.default ?? "")}
+      placeholder={
+        schema?.nullable ? "optional" : String(schema?.default ?? "")
+      }
       sx={{ mb: 1 }}
     />
   );
