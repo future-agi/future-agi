@@ -122,6 +122,7 @@ $fn$;
 """
 
 CREATE_TRIGGER_SQL = """
+DROP TRIGGER IF EXISTS agentcc_api_key_version_guard ON agentcc_api_key;
 CREATE TRIGGER agentcc_api_key_version_guard
     BEFORE INSERT OR UPDATE ON agentcc_api_key
     FOR EACH ROW EXECUTE FUNCTION agentcc_api_key_version_guard();
