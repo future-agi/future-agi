@@ -12,7 +12,7 @@ class Migration(migrations.Migration):
     # accounts rollback unapply this table along with it.
     dependencies = [
         ("accounts", "0024_sosloginproxy"),
-        ("model_hub", "0148_move_composite_default_mark"),
+        ("model_hub", "0150_merge_test_mapping_and_queued_rows"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

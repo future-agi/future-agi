@@ -43,6 +43,7 @@ from simulate.serializers.test_execution import (
 )
 from simulate.services.hosted_harness import create_hosted_job
 from simulate.tests.test_hosted_harness_channels import _payload
+from simulate.utils.ended_reason import CALL_METADATA_SECRET_KEYS
 from simulate.utils.recording_visibility import (
     ATTACHMENT_KEY_PREFIX,
     call_recordings_kept,
@@ -239,8 +240,9 @@ def test_call_serializer_keeps_the_recording_where_kept(organization, workspace,
     assert data["stereo_recording_url"] == STEREO_URL
     assert data["provider_call_data"] == _provider_call_data()
     assert "user_api_key" not in data["call_metadata"]
+    assert "customer_livekit_api_secret" not in data["call_metadata"]
     assert data["call_metadata"] == {
-        k: v for k, v in _call_metadata().items() if k != "user_api_key"
+        k: v for k, v in _call_metadata().items() if k not in CALL_METADATA_SECRET_KEYS
     }
 
 

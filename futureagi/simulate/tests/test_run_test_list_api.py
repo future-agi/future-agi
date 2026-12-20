@@ -1694,17 +1694,27 @@ class TestRunTestDetailView:
             eval_template=suite_template,
             run_test=run_test_with_v10_scenario,
             mapping={},
+            harness_managed=True,
+        )
+        unmapped_user = SimulateEvalConfig.objects.create(
+            name="unmapped_user",
+            eval_template=word_count_eval_template,
+            run_test=run_test_with_v10_scenario,
+            mapping={},
+            harness_managed=False,
         )
         not_a_dict = SimulateEvalConfig.objects.create(
             name="not_a_dict",
             eval_template=word_count_eval_template,
             run_test=run_test_with_v10_scenario,
             mapping=["text"],
+            harness_managed=False,
         )
 
         url = f"/simulate/run-tests/{run_test_with_v10_scenario.id}/"
 
-        # Not a harness run: every eval is the person's to edit.
+        # Harness-managed columns are locked even before a hosted job is linked;
+        # user-owned evals (mapped, unmapped, or non-dict mapping) stay editable.
         native = auth_client.get(url)
         assert native.status_code == status.HTTP_200_OK, native.content
         assert {
@@ -1712,7 +1722,8 @@ class TestRunTestDetailView:
             for i in native.json()["simulate_eval_configs_detail"]
         } == {
             str(mapped.id): True,
-            str(harness_filled.id): True,
+            str(harness_filled.id): False,
+            str(unmapped_user.id): True,
             str(not_a_dict.id): True,
         }
 
@@ -1724,10 +1735,11 @@ class TestRunTestDetailView:
 
         items = {i["id"]: i for i in body["simulate_eval_configs_detail"]}
         assert items[str(mapped.id)]["editable"] is True
-        # Re-grading a harness-filled row is allowed; editing it is not.
+        # Re-grading a harness-managed suite column is allowed; editing it is not.
         assert items[str(harness_filled.id)]["editable"] is False
         assert items[str(harness_filled.id)]["regradable"] is True
-        assert items[str(not_a_dict.id)]["editable"] is False
+        assert items[str(unmapped_user.id)]["editable"] is True
+        assert items[str(not_a_dict.id)]["editable"] is True
         assert items[str(not_a_dict.id)]["mapping"] == ["text"]
 
         # Same field on the compatibility list.

@@ -1104,6 +1104,9 @@ export type SpanAttributeTopValueApiValue = JsonValueApi;`,
       "DashboardFilterValueOptionApiValue",
       "TraceSessionTableRowApiFirstMessage",
       "TraceSessionTableRowApiLastMessage",
+      "TraceListTableRowApiTags",
+      "TraceListTableRowApiInput",
+      "TraceListTableRowApiOutput",
       "SpanListColumnConfigApiSettings",
       "SpanListColumnConfigApiChoicesMap",
       "SpanListColumnConfigApiAnnotators",
@@ -1178,10 +1181,8 @@ export type ${jsonAlias} = JsonValueApi;`,
 
     for (const rowType of [
       "TracePrototypeListResultApiTableItem",
-      "TraceObserveListResultApiTableItem",
       "SpanPrototypeListResultApiTableItem",
       "SpanObserveListResultApiTableItem",
-      "TraceVoiceCallListResponseApiResultsItem",
       "TraceVoiceCallDetailResultApiTranscriptItem",
       "TraceVoiceCallDetailResultApiMessagesItem",
       "TraceVoiceCallDetailResultApiObservationSpanItem",
@@ -1734,6 +1735,75 @@ export type ${jsonAlias} = JsonValueApi;`,
       "TraceSessionTableRowApi dynamic JSON values",
     );
 
+    for (const [field, valueType] of [
+      ["trace_id", "string"],
+      ["project_id", "string"],
+      ["trace_name", "string"],
+      ["start_time", "string"],
+      ["created_at", "string"],
+      ["latency", "number"],
+      ["status", "string"],
+      ["node_type", "string"],
+      ["model", "string"],
+      ["provider", "string"],
+      ["user_id", "string"],
+      ["cost", "number"],
+      ["total_tokens", "number"],
+      ["prompt_tokens", "number"],
+      ["completion_tokens", "number"],
+      ["tags", "TraceListTableRowApiTags"],
+      ["input", "TraceListTableRowApiInput"],
+      ["output", "TraceListTableRowApiOutput"],
+    ]) {
+      schemas = assertReplaceInNamedBlock(
+        schemas,
+        "export interface TraceListTableRowApi {",
+        `${field}?: ${valueType};`,
+        `${field}?: ${valueType} | null;`,
+        `TraceListTableRowApi.${field} nullable`,
+      );
+    }
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface TraceListTableRowApi {",
+      "[key: string]: unknown;",
+      "[key: string]: JsonValueApi | undefined;",
+      "TraceListTableRowApi dynamic JSON values",
+    );
+
+    for (const [field, valueType] of [
+      ["id", "string"],
+      ["trace_id", "string"],
+      ["project_id", "string"],
+      ["call_id", "string"],
+      ["phone_number", "string"],
+      ["customer_name", "string"],
+      ["status", "string"],
+      ["call_type", "string"],
+      ["ended_reason", "string"],
+      ["call_summary", "string"],
+      ["started_at", "string"],
+      ["created_at", "string"],
+      ["ended_at", "string"],
+      ["duration_seconds", "number"],
+      ["cost_cents", "number"],
+    ]) {
+      schemas = assertReplaceInNamedBlock(
+        schemas,
+        "export interface TraceVoiceCallRowApi {",
+        `  ${field}?: ${valueType};`,
+        `  ${field}?: ${valueType} | null;`,
+        `TraceVoiceCallRowApi.${field} nullable`,
+      );
+    }
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface TraceVoiceCallRowApi {",
+      "[key: string]: unknown;",
+      "[key: string]: JsonValueApi | undefined;",
+      "TraceVoiceCallRowApi dynamic JSON values",
+    );
+
     // A key that never expires syncs to the gateway with expires_at: null.
     schemas = assertReplaceInNamedBlock(
       schemas,
@@ -1845,10 +1915,20 @@ export type ${jsonAlias} = JsonValueApi;`,
       "CallWebsocketRequestApi conditional target UUID",
     );
 
-    // Swagger 2 x-nullable is lost by Orval. Keep the explicit task-details
-    // response aligned with legacy nullable fields and absent sampling policies.
+    // Orval drops x-nullable. Task list rows send null for a missing reason;
+    // task details have legacy nullable fields and absent sampling policies.
     for (const [typeName, fields] of Object.entries({
+      _EvalTaskListRowResponseApi: ["failure_reason"],
+      EvalTaskApi: ["failure_reason"],
+      EvalTaskLogsResultApi: [
+        "start_time",
+        "end_time",
+        "status",
+        "failure_reason",
+        "run_type",
+      ],
       EvalTaskDetailsResultApi: [
+        "failure_reason",
         "name",
         "project_name",
         "status",
@@ -1874,7 +1954,7 @@ export type ${jsonAlias} = JsonValueApi;`,
         schemas = assertReplaceRegexInNamedBlock(
           schemas,
           `export interface ${typeName} {`,
-          new RegExp(`(^\\s*${field}\\??: [^;]+)(;)$`, "m"),
+          new RegExp(`(^\\s*(?:readonly )?${field}\\??: [^;]+)(;)$`, "m"),
           "$1 | null$2",
           `${typeName}.${field} nullable`,
         );
@@ -2854,6 +2934,83 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       "TracerTraceSessionListSessionsResponse dynamic JSON row values",
     );
 
+    for (const field of [
+      "trace_id",
+      "project_id",
+      "trace_name",
+      "start_time",
+      "created_at",
+      "latency",
+      "status",
+      "node_type",
+      "model",
+      "provider",
+      "user_id",
+      "cost",
+      "total_tokens",
+      "prompt_tokens",
+      "completion_tokens",
+    ]) {
+      zod = assertReplaceRegexInNamedBlock(
+        zod,
+        "export const TracerTraceListTracesOfSessionResponse = zod.object({",
+        new RegExp(`("${field}": zod\\.[^\\n]+)\\.optional\\(\\)(,?)`),
+        "$1.nullish()$2",
+        `TracerTraceListTracesOfSessionResponse.${field} nullable`,
+      );
+    }
+    for (const field of ["tags", "input", "output"]) {
+      zod = assertReplaceRegexInNamedBlock(
+        zod,
+        "export const TracerTraceListTracesOfSessionResponse = zod.object({",
+        new RegExp(
+          `("${field}": jsonValueSchema)\\.optional\\(\\)(\\.describe\\('Any valid JSON value\\.'\\))(,?)`,
+        ),
+        "$1.nullish()$2$3",
+        `TracerTraceListTracesOfSessionResponse.${field} nullable`,
+      );
+    }
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const TracerTraceListTracesOfSessionResponse = zod.object({",
+      /("table": zod\.array\(\s*zod\.object\(\{[\s\S]*?"output": jsonValueSchema\.nullish\(\)\.describe\('Any valid JSON value\.'\),?\s*)\}\)(\.describe\()/,
+      "$1}).catchall(jsonValueSchema)$2",
+      "TracerTraceListTracesOfSessionResponse dynamic JSON row values",
+    );
+
+    for (const field of [
+      "id",
+      "trace_id",
+      "project_id",
+      "call_id",
+      "phone_number",
+      "customer_name",
+      "status",
+      "call_type",
+      "ended_reason",
+      "call_summary",
+      "started_at",
+      "created_at",
+      "ended_at",
+      "duration_seconds",
+      "cost_cents",
+    ]) {
+      zod = assertReplaceRegexInNamedBlock(
+        zod,
+        "export const TracerTraceListVoiceCallsResponse = zod.object({",
+        new RegExp(`("${field}": zod\\.[^\\n]+)\\.optional\\(\\)(,?)`),
+        "$1.nullish()$2",
+        `TracerTraceListVoiceCallsResponse.${field} nullable`,
+      );
+    }
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const TracerTraceListVoiceCallsResponse = zod.object({",
+      /("results": zod\.array\(\s*zod\.object\(\{[\s\S]*?"cost_cents": zod\.number\(\)\.nullish\(\),?\s*)\}\)(\s*\),)/,
+      "$1}).catchall(jsonValueSchema)$2",
+      "TracerTraceListVoiceCallsResponse dynamic JSON row values",
+    );
+
     zod = assertReplaceRegexInNamedBlock(
       zod,
       "export const TracerDashboardFilterValuesResponse = zod.object({",
@@ -3013,6 +3170,36 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
         / =[\s\S]*/,
         ` = ${getName};\n\n`,
         postName,
+      );
+    }
+    for (const response of [
+      "TracerEvalTaskListResponse",
+      "TracerEvalTaskReadResponse",
+      "TracerEvalTaskUpdateResponse",
+      "TracerEvalTaskPartialUpdateResponse",
+      "TracerEvalTaskGetEvalDetailsResponse",
+      "TracerEvalTaskGetEvalTaskLogsResponse",
+      "TracerEvalTaskListEvalTasksResponse",
+      "TracerEvalTaskListEvalTasksWithProjectNameResponse",
+    ]) {
+      zod = assertReplaceInNamedBlock(
+        zod,
+        `export const ${response} =`,
+        '"failure_reason": zod.string().min(1).optional()',
+        '"failure_reason": zod.string().min(1).nullish()',
+        `${response}.failure_reason nullable`,
+      );
+    }
+    for (const pattern of [
+      /("(?:start_time|end_time)": zod\.iso\.datetime\(\{[^}]*\}\))/g,
+      /("(?:status|run_type)": zod\.string\(\))/g,
+    ]) {
+      zod = assertReplaceRegexInNamedBlock(
+        zod,
+        "export const TracerEvalTaskGetEvalTaskLogsResponse =",
+        pattern,
+        "$1.nullable()",
+        "nullable task Logs fields",
       );
     }
     const taskDetailsDeclaration =

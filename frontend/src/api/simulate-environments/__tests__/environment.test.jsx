@@ -1020,7 +1020,7 @@ describe("jobRefetchInterval", () => {
         },
       },
     };
-    expect(jobRefetchInterval(pending)).toBe(2000);
+    expect(jobRefetchInterval(pending)).toBe(5000);
     for (const outcome of [
       { run: { run_test_id: "rt-1", test_execution_id: "te-1" } },
       { run_failure: { code: "usage_limit_reached" } },
@@ -1051,9 +1051,9 @@ describe("jobRefetchInterval", () => {
     ).toBe(false);
   });
 
-  it("polls fast while a chat turn is in flight", () => {
+  it("keeps fallback polling at >= 5s while a chat turn is in flight", () => {
     const busy = completed({ conversation_id: "c-busy", state: "responding" });
-    expect(jobRefetchInterval(busy, 0)).toBe(1000);
+    expect(jobRefetchInterval(busy, 0)).toBe(5000);
   });
 
   it("keeps polling a finished environment for a while after a turn ends, then stops", () => {
@@ -1073,17 +1073,17 @@ describe("jobRefetchInterval", () => {
     const parked = { status: { stage: "awaiting_approval" } };
     expect(jobRefetchInterval(parked, 0)).toBe(PARKED_REFETCH_MS);
     expect(jobRefetchInterval({ status: { stage: "authoring" } }, 0)).toBe(
-      2000,
+      5000,
     );
   });
 
-  it("polls fast while sources are reading or accepting, and parks when source read fails", () => {
+  it("keeps fallback polling at >= 5s while sources are reading or accepting, and parks when source read fails", () => {
     expect(
       jobRefetchInterval({ status: { stage: "reading_sources" } }, 0),
-    ).toBe(2000);
+    ).toBe(5000);
     expect(
       jobRefetchInterval({ status: { stage: "applying_sources" } }, 0),
-    ).toBe(2000);
+    ).toBe(5000);
     expect(
       jobRefetchInterval(
         {
@@ -1092,7 +1092,7 @@ describe("jobRefetchInterval", () => {
         },
         0,
       ),
-    ).toBe(2000);
+    ).toBe(5000);
     expect(
       jobRefetchInterval(
         {
@@ -1101,7 +1101,7 @@ describe("jobRefetchInterval", () => {
         },
         0,
       ),
-    ).toBe(2000);
+    ).toBe(5000);
     expect(
       jobRefetchInterval(
         {
@@ -1150,7 +1150,7 @@ describe("jobRefetchInterval", () => {
         },
         0,
       ),
-    ).toBe(2000);
+    ).toBe(5000);
   });
 
   it("stops polling for terminal canceled and failed stages", () => {
