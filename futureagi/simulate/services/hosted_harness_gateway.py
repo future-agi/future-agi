@@ -97,6 +97,7 @@ from simulate.services.code_archives import (
     stored_commit_archive,
 )
 from simulate.services.harness_alk_features import alk_features
+from simulate.services.harness_build_overrides import NATIVE_PYTHONS
 from simulate.services.harness_credential_probes import (
     AGENTCC_BASE_ALIASES,
     AGENTCC_DEFAULT_HOST,
@@ -6495,15 +6496,16 @@ _PYTHON_DOWNLOAD_EGRESS_DOMAINS: tuple[str, ...] = (
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
 )
-_BUNDLED_PYTHON_MINORS: tuple[tuple[int, int], ...] = (
-    (3, 11),
-    (3, 12),
-    (3, 13),
-    (3, 14),
+_BUNDLED_PYTHON_MINORS: tuple[tuple[int, int], ...] = tuple(
+    sorted(
+        (int(major), int(minor))
+        for major, minor in (ver.split(".", 1) for ver in NATIVE_PYTHONS)
+    )
 )
 _PYTHON_SPEC_CLAUSE_RE = re.compile(
     r"^(==|!=|<=|>=|~=|<|>)?\s*(\d+)\.(\d+)(?:\.(\d+|\*))?$"
 )
+_PYTHON_RUNTIME_LANGUAGES: frozenset[str] = frozenset({"python", "python3", "py"})
 _NODE_PACKAGE_EGRESS_DOMAINS: tuple[str, ...] = (
     "registry.npmjs.org",
     "registry.yarnpkg.com",
@@ -6514,7 +6516,12 @@ _NODE_RUNTIME_LANGUAGES: frozenset[str] = frozenset(
 
 
 def _bundled_python_satisfies(spec: str) -> bool:
-    """True when at least one bundled Python minor (3.11-3.14) satisfies ``spec``."""
+    """True when at least one bundled Python minor satisfies ``spec``.
+
+    Comparisons are evaluated at the ``(major, minor)`` level only; patch-level
+    pins (for example ``3.12.4`` or ``~=3.12.1``) match the bundled interpreter
+    for that minor rather than checking the exact bundled patch release.
+    """
     raw = spec.strip()
     if not raw:
         return True
@@ -6534,8 +6541,15 @@ def _bundled_python_satisfies(spec: str) -> bool:
     for candidate in _BUNDLED_PYTHON_MINORS:
         ok = True
         for op, target, patch in parsed:
-            if op in ("==", "~="):
+            if op == "==":
                 ok = candidate == target
+            elif op == "~=":
+                # PEP 440 compatible release: ~=X.Y means >=X.Y, ==X.*;
+                # ~=X.Y.Z means >=X.Y.Z, ==X.Y.* (compared at minor level).
+                if patch and patch != "*":
+                    ok = candidate == target
+                else:
+                    ok = candidate[0] == target[0] and candidate[1] >= target[1]
             elif op == "!=":
                 ok = candidate != target
             elif op == ">=":
@@ -6562,10 +6576,10 @@ def _bundled_python_satisfies(spec: str) -> bool:
 
 
 def _code_agent_requires_python_download(payload: Mapping[str, Any] | None) -> bool:
-    """True when a Python agent declares a version outside bundled 3.11-3.14 minors."""
+    """True when a Python agent declares a version outside bundled Python minors."""
     if not isinstance(payload, Mapping):
         return False
-    if _code_agent_runtime_language(payload) in _NODE_RUNTIME_LANGUAGES:
+    if _code_agent_runtime_language(payload) not in _PYTHON_RUNTIME_LANGUAGES:
         return False
     metadata = payload.get("metadata")
     candidates: list[Any] = []
@@ -6627,7 +6641,7 @@ def _default_package_install_egress_domains(
     normalized = (language or "python").strip().lower()
     if normalized in _NODE_RUNTIME_LANGUAGES:
         hosts.extend(_NODE_PACKAGE_EGRESS_DOMAINS)
-    elif include_python_downloads:
+    elif include_python_downloads and normalized in _PYTHON_RUNTIME_LANGUAGES:
         hosts.extend(_PYTHON_DOWNLOAD_EGRESS_DOMAINS)
     return hosts
 
