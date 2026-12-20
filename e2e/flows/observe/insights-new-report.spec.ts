@@ -158,6 +158,7 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
   const starts: string[] = [];
   const held: Route[] = [];
   let recording = false; // from the New report click: the Insights page counts traces on its own before it
+  let sessionsCounted: ReturnType<typeof page.waitForResponse> | undefined;
   const isCheck = (req: Request) => {
     if (req.method() !== 'POST' || new URL(req.url()).pathname !== SESSION_LIST) return false;
     const body = req.postDataJSON() as { project_id?: string; page_size?: number; filters?: string };
@@ -220,6 +221,10 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
         held.push(route);
       });
       recording = true;
+      // NewReport.jsx unitSettling: Sessions, the default, is counted at once, beside the
+      // check rather than after it, so the count is awaited from the click on.
+      sessionsCounted = page.waitForResponse(res => isCount(res.request())
+        && (res.request().postDataJSON() as { unit: string }).unit === 'sessions', { timeout: UI_READY });
       // The rail's New report starts a fresh form whose unit nobody has chosen.
       await page.getByRole('navigation', { name: 'Reports' }).getByRole('button', { name: NEW_REPORT, exact: true }).click();
       // InsightsView.jsx: ?new=1 with no seed is a form with nothing handed over.
@@ -236,14 +241,12 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
     const reasonText = `${SETUP_REFUSAL}${BLOCKED_ESTIMATE}`;
     const estimateLine = reason.getByTestId('report-blocked-estimate');
 
-    const estimate = await test.step('UI: clicking the shown Sessions unit counts sessions while the check is held', async () => {
-      await ui.poll(() => events).toEqual(['check-held']);
-      await ui(sessions).toHaveAttribute('aria-pressed', 'true');
-      await ui(run).toBeDisabled();
-      const counted = page.waitForResponse(res => isCount(res.request()), { timeout: UI_READY });
-      await sessions.click();
-      const response = await counted;
+    const estimate = await test.step('UI: the fresh form counts its default Sessions unit at once, while the check is held', async () => {
+      if (!sessionsCounted) throw new Error('the sessions count was not awaited from the New report click');
+      const response = await sessionsCounted;
       expect(response.ok()).toBe(true);
+      // Both went out with the form and the check is still held: nothing answered or released.
+      expect([...events].sort()).toEqual(['check-held', 'estimate:sessions']);
       await ui(sessions).toHaveAttribute('aria-pressed', 'true');
       await ui(reason).toHaveText(reasonText);
       await ui(estimateLine).toHaveText(BLOCKED_ESTIMATE);
@@ -253,7 +256,7 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
     });
 
     await test.step('backend check 2: the estimate went out for sessions before the check was released, with the setup refusal', async () => {
-      expect(events).toEqual(['check-held', 'estimate:sessions']);
+      expect([...events].sort()).toEqual(['check-held', 'estimate:sessions']);
       expect(held).toHaveLength(1);
       expect(estimate.request().postDataJSON()).toMatchObject({ project_id: projectId, unit: 'sessions' });
       const body = await estimate.json() as Envelope<CountResult>;
