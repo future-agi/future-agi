@@ -43,6 +43,7 @@ from simulate.services.run_reliability_v3 import (
     run_ended,
     scenario_counts,
     scenario_result,
+    stopped_skip,
     trial_number,
     trial_pass_from,
 )
@@ -1115,6 +1116,10 @@ def scan_call_values(
                         and harness_status in _HARNESS_ERROR
                         and failure_domain != "agent"
                     ),
+                    # Twin: run_reliability_v3.stopped_skip_expression.
+                    "result_stopped_skip": stopped_skip(
+                        outcome, harness_status, execution.status
+                    ),
                     "result_persona_name": UNGROUPED,
                     "result_scenario_name": "",
                     "result_situation": "",
@@ -1515,7 +1520,13 @@ def scan_run_verdicts(
                     ref = str(call_id)
                 by_scenario[exec_uuid][ref].append(outcome)
                 by_scenario_rollup[exec_uuid][ref].append(
-                    rollup_trial_outcome(outcome, environment_error=is_env_error)
+                    rollup_trial_outcome(
+                        outcome,
+                        environment_error=is_env_error,
+                        stopped_skip=stopped_skip(
+                            outcome, harness_status, execution.status
+                        ),
+                    )
                 )
 
     rollups: dict[Any, RunVerdictRollup] = {}

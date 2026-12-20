@@ -40,6 +40,7 @@ from simulate.services.run_reliability_v3 import (
     scenario_ref,
     scenario_rollup,
     scenario_trials,
+    stopped_skip_expression,
     trial_number,
 )
 from simulate.services.run_results_v3 import (
@@ -93,6 +94,7 @@ CALL_VALUE_FIELDS = (
     *dict.fromkeys(GROUP_FIELDS.values()),
     "result_failure_domain",
     "result_environment_error",
+    "result_stopped_skip",
     "result_persona_name",
     "result_scenario_name",
     "result_situation",
@@ -111,10 +113,10 @@ CALL_VALUE_FIELDS = (
 ROWS_SHAPE = "calls:v15"
 GRADING_RULES_VERSION = "v6"
 RUN_SUMMARY_SHAPE = f"run-summary:{GRADING_RULES_VERSION}"
-RUN_VERDICTS_SHAPE = f"run-verdicts:v3:{GRADING_RULES_VERSION}"
+RUN_VERDICTS_SHAPE = f"run-verdicts:v4:{GRADING_RULES_VERSION}"
 TRIALS_SHAPE = f"trials:v2:{GRADING_RULES_VERSION}"
 # scenarios v6: non-hosted-environment errors count as failed in scenario rollups.
-SCENARIOS_SHAPE = f"scenarios:v6:{GRADING_RULES_VERSION}"
+SCENARIOS_SHAPE = f"scenarios:v7:{GRADING_RULES_VERSION}"
 METRIC_FIELDS = {
     "duration": "duration_seconds",
     "latency": "result_latency_ms",
@@ -167,6 +169,7 @@ def _call_values(
             "call_metadata", "hosted_harness_receipt", "failure", "domain"
         ),
         result_environment_error=F("result_environment_error"),
+        result_stopped_skip=stopped_skip_expression(),
         # Twin: the same fields in run_results_v3_scan; change both.
         result_scenario_ref=scenario_ref(),
         result_trial_index=KT("call_metadata__harness_trial_index"),
@@ -1027,6 +1030,7 @@ def scenario_page(
                         rollup_trial_outcome(
                             row["result_outcome"],
                             environment_error=bool(row.get("result_environment_error")),
+                            stopped_skip=bool(row.get("result_stopped_skip")),
                         )
                         for row in sorted(
                             rows, key=lambda r: trial_number(r["result_trial_index"])
