@@ -234,7 +234,9 @@ class TestOldConfiguredAgentPromptEdit:
     ):
         definition = _old_livekit(organization, workspace, "livekit")
         parent = definition.versions.get(version_number=1)
-        assert _runtime_of(parent) is None
+        assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=parent
+        ).exists()
 
         version = manual_version(definition, prompt=parent.description)
 
@@ -258,7 +260,9 @@ class TestOldConfiguredAgentPromptEdit:
         parent = definition.create_version(
             description="Answer the clinic line.", commit_message="v1", status="active"
         )
-        assert _runtime_of(parent) is None
+        assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=parent
+        ).exists()
 
         version = manual_version(definition, prompt=parent.description)
 

@@ -1327,8 +1327,16 @@ class TestConfiguredAgentWithoutSideRow:
 
         version = manual_version(livekit_agent, settings={"agent_name": "old"})
 
-        assert version.id == parent.id
-        assert _versions(livekit_agent) == 1
+        assert version.id != parent.id
+        assert _side_row(version).source_kind == (
+            HarnessAgentVersionRuntime.SourceKind.LIVEKIT
+        )
+        assert _versions(livekit_agent) == 2
+
+        again = manual_version(livekit_agent, settings={"agent_name": "old"})
+
+        assert again.id == version.id
+        assert _versions(livekit_agent) == 2
 
 
 PROBES = "simulate.services.harness_agent_versions._probe_values"
