@@ -48,6 +48,9 @@ def _load_egress_helpers(
         "_EGRESS_DNS_LABEL",
         "_EGRESS_HOSTNAME_PATTERN",
         "_PYTHON_PACKAGE_EGRESS_DOMAINS",
+        "_PYTHON_DOWNLOAD_EGRESS_DOMAINS",
+        "_BUNDLED_PYTHON_MINORS",
+        "_PYTHON_SPEC_CLAUSE_RE",
         "_NODE_PACKAGE_EGRESS_DOMAINS",
         "_NODE_RUNTIME_LANGUAGES",
         "_DNS_LABEL",
@@ -56,7 +59,9 @@ def _load_egress_helpers(
     wanted_funcs = {
         "_normalize_egress_domains",
         "_validate_egress_host",
+        "_bundled_python_satisfies",
         "_code_agent_runtime_language",
+        "_code_agent_requires_python_download",
         "_default_package_install_egress_domains",
         "_validate_package_egress_entries",
         "_extra_package_install_egress_domains",
@@ -539,3 +544,45 @@ def test_compact_egress_domains_exact_20_vs_21_boundary_and_early_break():
     with pytest.raises(_HostedHarnessError) as exc_info:
         ns["_validate_resolved_egress_domains"](at_21, max_domains=20)
     assert exc_info.value.code == "egress_domain_limit_exceeded"
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        (">=3.10", False),
+        ("3.10+", False),
+        (">=3.10,<3.14", False),
+        ("3.11", False),
+        ("3.12.4", False),
+        ("3.10", True),
+        ("3.10.14", True),
+        ("==3.10.*", True),
+        (">=3.10,<3.11", True),
+        ("<3.11", True),
+    ],
+)
+def test_python_download_egress_only_for_non_bundled_python_versions(
+    version: str, expected: bool
+):
+    ns = _load_egress_helpers()
+    payload = {
+        "metadata": {
+            "code_agent": {"runtime": {"language": "python", "version": version}}
+        }
+    }
+    assert ns["_code_agent_requires_python_download"](payload) is expected
+
+    hosts = ns["_package_install_egress_domains"](
+        language="python", include_python_downloads=expected
+    )
+    assert ("release-assets.githubusercontent.com" in hosts) is expected
+
+    authoring = ns["_authoring_egress_domains"](
+        {},
+        "",
+        provider_profile=False,
+        job=SimpleNamespace(payload=payload),
+        include_source_hosts=False,
+    )
+    assert ("release-assets.githubusercontent.com" in authoring) is expected
+    assert ("github.com" in authoring) is expected
