@@ -36,6 +36,32 @@ const shipSx = { fontSize: SHIP_SIZE, transform: "rotate(-90deg)" };
 
 const ORBIT_SIZE = 30;
 
+/** Compact spinner shown on an in-flight activity step group row. */
+export function StepSpinner({ size = 14 }) {
+  return (
+    <Box
+      component="span"
+      aria-hidden="true"
+      data-testid="step-group-spinner"
+      sx={{
+        display: "inline-block",
+        width: size,
+        height: size,
+        flexShrink: 0,
+        borderRadius: "50%",
+        border: "1.5px solid",
+        borderColor: "divider",
+        borderTopColor: "status.info.solid",
+        animation: `${orbit} 0.9s linear infinite`,
+        ...STILL,
+      }}
+    />
+  );
+}
+StepSpinner.propTypes = {
+  size: PropTypes.number,
+};
+
 /** A small dot circling the Stop button on a faint dashed path, while work runs. */
 export function StopOrbit() {
   return (

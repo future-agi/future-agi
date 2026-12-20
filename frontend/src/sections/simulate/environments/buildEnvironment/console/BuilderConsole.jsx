@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useReducer,
   useRef,
   useState,
@@ -38,6 +39,7 @@ import useReaderScroll from "./useReaderScroll";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import { JumpToLatestBar, StopOrbit } from "./BuilderProgress";
 import { Turn } from "./ConsoleTurn";
+import { mergeActivityTurns } from "./stepGroups";
 // Voice input is temporarily disabled (Web Speech is blocked in Brave); re-enable
 // with a server-side transcription path. Kept for that follow-up.
 // import VoiceInput from "./VoiceInput";
@@ -218,6 +220,7 @@ export default function BuilderConsole({
   }, [sourceMenu?.openRef]);
   const theme = useTheme();
   const listRef = useRef(null);
+  const displayTurns = useMemo(() => mergeActivityTurns(turns), [turns]);
   // Where the held messages and steps start.
   const starts = (turns || []).filter((turn) => turn.role === "history");
   // Messages and steps load one at a time, the one that starts lower first, so
@@ -561,7 +564,7 @@ export default function BuilderConsole({
                 </Typography>
               </Stack>
             ) : (
-              (turns || []).map((turn) =>
+              displayTurns.map((turn) =>
                 turn.role === "history" ? (
                   <Fragment key={turn.id}>
                     {turn.withoutSteps && <WithoutSteps aboveBar={showJump} />}

@@ -38,7 +38,11 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.models.user import User
-from accounts.permissions import RefusesSupportSession, RequiresUserSignIn
+from accounts.permissions import (
+    RefusesSupportSession,
+    RequiresIndependentAuth,
+    RequiresUserSignIn,
+)
 from accounts.services.handoff_exchange import (
     KIND_SAML,
     KIND_SSO,
@@ -321,6 +325,29 @@ def _oauth_handoff_redirect(
         params=params,
         new_org=new_org,
     )
+
+
+def _issue_oauth_access_token(user_model, *, auth_origin: str):
+    """Create, encrypt, and cache an OAuth access token atomically so an
+    encryption or cache failure leaves no dangling active AuthToken row."""
+    with transaction.atomic():
+        access_token = AuthToken.objects.create(
+            user=user_model,
+            auth_type=AuthTokenType.ACCESS.value,
+            auth_origin=auth_origin,
+            last_used_at=timezone.now(),
+            is_active=True,
+        )
+        record_last_login(user_model)
+        access_token_encrypted = generate_encrypted_message(
+            {"user_id": str(user_model.id), "id": str(access_token.id)}
+        )
+        cache.set(
+            f"access_token_{str(access_token.id)}",
+            {"token": access_token_encrypted, "user": user_model},
+            timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+        )
+    return access_token_encrypted
 
 
 def _saml_denial_redirect(reason):
@@ -906,9 +933,11 @@ class IDPUploadViews(SamlSSOLicenseRequired, viewsets.ModelViewSet):
     def get_permissions(self):
         permission_classes = list(self.permission_classes)
         if self.request.method not in ("GET", "HEAD", "OPTIONS"):
-            # Changing how the organization signs in needs an admin's own sign-in.
+            # Changing how the organization signs in needs an admin's own sign-in,
+            # made with a password or OAuth rather than a session SAML issued.
             permission_classes.append(RequiresUserSignIn)
             permission_classes.append(RefusesSupportSession)
+            permission_classes.append(RequiresIndependentAuth)
         return [permission() for permission in permission_classes]
 
     def get_queryset(self):
@@ -1494,22 +1523,8 @@ class Auth0CallbackView(APIView):
                         next_path=login_next_url,
                         auth="google",
                     )
-                access_token = AuthToken.objects.create(
-                    user=user_model,
-                    auth_type=AuthTokenType.ACCESS.value,
-                    auth_origin=OAUTH_GOOGLE_ORIGIN,
-                    last_used_at=timezone.now(),
-                    is_active=True,
-                )
-                record_last_login(user_model)
-
-                access_token_encrypted = generate_encrypted_message(
-                    {"user_id": str(user_model.id), "id": str(access_token.id)}
-                )
-                cache.set(
-                    f"access_token_{str(access_token.id)}",
-                    {"token": access_token_encrypted, "user": user_model},
-                    timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+                access_token_encrypted = _issue_oauth_access_token(
+                    user_model, auth_origin=OAUTH_GOOGLE_ORIGIN
                 )
 
                 return _oauth_handoff_redirect(
@@ -1563,10 +1578,20 @@ class GithubCallbackView(APIView):
         login = None
         try:
             new_org = "false"
-            code = request.validated_query_data.get("code")
-            if not code:
-                # No code ends this sign-in, a cancelled one included.
+            query = request.validated_query_data
+            error = query.get("error")
+            code = query.get("code")
+            if error or not code:
+                # Any provider error (even alongside a code) or missing code
+                # ends this sign-in.
                 login = _ended_oauth_login(request, "github")
+                if error:
+                    logger.warning(
+                        "oauth_callback_denied",
+                        provider="github",
+                        reason="authorization_error",
+                    )
+                    raise Exception("OAuth callback returned an error.")
                 logger.error("No code provided in callback.")
                 # return self._gm.error_response("Authorization code not provided.", status=400)
                 raise Exception("Authorization code not provided.")
@@ -1672,22 +1697,8 @@ class GithubCallbackView(APIView):
                     auth="github",
                 )
 
-            access_token = AuthToken.objects.create(
-                user=user_model,
-                auth_type=AuthTokenType.ACCESS.value,
-                auth_origin=OAUTH_GITHUB_ORIGIN,
-                last_used_at=timezone.now(),
-                is_active=True,
-            )
-            record_last_login(user_model)
-
-            access_token_encrypted = generate_encrypted_message(
-                {"user_id": str(user_model.id), "id": str(access_token.id)}
-            )
-            cache.set(
-                f"access_token_{str(access_token.id)}",
-                {"token": access_token_encrypted, "user": user_model},
-                timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+            access_token_encrypted = _issue_oauth_access_token(
+                user_model, auth_origin=OAUTH_GITHUB_ORIGIN
             )
 
             return _oauth_handoff_redirect(
@@ -1931,8 +1942,18 @@ class MicrosoftCallbackView(APIView):
     def get(self, request, *args, **kwargs):
         try:
             new_org = "false"
-            code = request.validated_query_data.get("code")
-            if not code:
+            query = request.validated_query_data
+            error = query.get("error")
+            code = query.get("code")
+            if error or not code:
+                _ended_oauth_login(request, "microsoft")
+                if error:
+                    logger.warning(
+                        "oauth_callback_denied",
+                        provider="microsoft",
+                        reason="authorization_error",
+                    )
+                    raise Exception("OAuth callback returned an error.")
                 logger.error("No code provided in callback.")
                 raise Exception("Authorization code not provided.")
 
@@ -2067,22 +2088,8 @@ class MicrosoftCallbackView(APIView):
                     auth="microsoft",
                 )
 
-            access_token = AuthToken.objects.create(
-                user=user_model,
-                auth_type=AuthTokenType.ACCESS.value,
-                auth_origin=OAUTH_MICROSOFT_ORIGIN,
-                last_used_at=timezone.now(),
-                is_active=True,
-            )
-            record_last_login(user_model)
-
-            access_token_encrypted = generate_encrypted_message(
-                {"user_id": str(user_model.id), "id": str(access_token.id)}
-            )
-            cache.set(
-                f"access_token_{str(access_token.id)}",
-                {"token": access_token_encrypted, "user": user_model},
-                timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+            access_token_encrypted = _issue_oauth_access_token(
+                user_model, auth_origin=OAUTH_MICROSOFT_ORIGIN
             )
 
             return _oauth_handoff_redirect(

@@ -1,6 +1,8 @@
 """Start, stop and close "Fix my agent" runs, and make a candidate the default."""
 
+import io
 import math
+import tempfile
 from collections.abc import Collection, Sequence
 from copy import deepcopy
 from decimal import Decimal
@@ -1547,51 +1549,160 @@ def ships_only_with_a_reason(candidate: AgentFixCandidate) -> bool:
     )
 
 
+def _archive_tree_digest(organization_id: Any, archive_artifact_id: Any) -> str | None:
+    """The content digest of an uploaded archive, from its stored metadata or by
+    reading the archive when metadata has none. Returns None when the upload cannot
+    be read or hashed."""
+    from simulate.services.harness_versioning.archives import get_archive
+    from simulate.services.hosted_harness_gateway import (
+        _source_object_key,
+        stored_upload_fingerprint,
+    )
+    from simulate.services.source_fingerprint import (
+        NoFingerprint,
+        archive_fingerprint,
+        unpack,
+    )
+
+    digest = stored_upload_fingerprint(organization_id, archive_artifact_id)
+    if digest:
+        return digest
+    try:
+        raw = get_archive(_source_object_key(organization_id, str(archive_artifact_id)))
+    except Exception:  # noqa: BLE001 - missing/unreadable upload falls back to id
+        return None
+    compressed_limit = getattr(
+        settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024
+    )
+    if len(raw) > compressed_limit:
+        return None
+    unpack_limit = min(
+        compressed_limit,
+        getattr(settings, "ALK_HOSTED_SOURCE_UNPACK_MAX_BYTES", 64 * 1024 * 1024),
+    )
+    try:
+        with tempfile.SpooledTemporaryFile(max_size=16 << 20) as room:
+            unpack(io.BytesIO(raw), room, unpack_limit)
+            return archive_fingerprint(room)
+    except (NoFingerprint, OSError):
+        return None
+
+
+def _candidate_archive_id(candidate: AgentFixCandidate) -> str | None:
+    try:
+        runtime = candidate.agent_version.harness_runtime
+    except HarnessAgentVersionRuntime.DoesNotExist:
+        return None
+    raw = (runtime.source or {}).get("archive_artifact_id")
+    return str(raw) if raw else None
+
+
 def refuse_outside_the_epoch(
     *,
     organization_id: Any,
     agent_version_id: Any = None,
     archive_artifact_id: Any = None,
+    source_fingerprint: str | None = None,
+    agent_definition_id: Any = None,
+    environment_id: Any = None,
 ) -> None:
     """Refuse to make the default, anywhere but its Epoch's ship route, a version that is
     an Epoch candidate the Epoch would not ship without a reason, or an upload of the
-    same archive. Only the winner ships without one. A candidate only its must-pass check
+    same tree. Only the winner ships without one. A candidate only its must-pass check
     refused ships in its Epoch, on a person's reason; any other refused one never does.
 
     Only the organization's own Epochs are matched: uploads are stored per organization,
-    so the same archive id elsewhere is another upload, and its Epoch is never named."""
+    so the same archive id or tree elsewhere is another upload, and its Epoch is never
+    named. Digest matching scopes to the target agent/environment when provided, exempts
+    rollbacks to earlier versions or an Epoch's base version, and scopes winner
+    exemptions to the same environment."""
     match = Q(pk__in=[])
+    fingerprint = (source_fingerprint or "").strip() or None
+    target_agent_definition_id = agent_definition_id
+    version_created_at = None
     if agent_version_id is not None:
         match |= Q(agent_version_id=agent_version_id)
-        source = (
+        row = (
             HarnessAgentVersionRuntime.no_workspace_objects.filter(
                 agent_version_id=agent_version_id
             )
-            .values_list("source", flat=True)
+            .values_list(
+                "source",
+                "source_fingerprint",
+                "agent_definition_id",
+                "agent_version__created_at",
+            )
             .first()
         )
-        archive_artifact_id = (source or {}).get("archive_artifact_id")
+        if row is not None:
+            (
+                source,
+                runtime_fingerprint,
+                runtime_definition_id,
+                version_created_at,
+            ) = row
+            archive_artifact_id = (source or {}).get("archive_artifact_id")
+            if not fingerprint:
+                fingerprint = (runtime_fingerprint or "").strip() or None
+            if target_agent_definition_id is None:
+                target_agent_definition_id = runtime_definition_id
+        else:
+            archive_artifact_id = None
+    elif archive_artifact_id and not fingerprint:
+        fingerprint = _archive_tree_digest(organization_id, archive_artifact_id)
     if archive_artifact_id:
         match |= Q(
             agent_version__harness_runtime__source__archive_artifact_id=str(
                 archive_artifact_id
             )
         )
+    if fingerprint:
+        fp_match = Q(agent_version__harness_runtime__source_fingerprint=fingerprint)
+        if target_agent_definition_id is not None:
+            fp_match &= Q(agent_version__agent_definition_id=target_agent_definition_id)
+        if environment_id is not None:
+            fp_match &= Q(fix_run__environment_id=environment_id)
+        match |= fp_match
     candidates = list(
         AgentFixCandidate.no_workspace_objects.filter(
             match, fix_run__organization_id=organization_id
         )
         .exclude(fix_run__request__verify_change__number__isnull=False)
-        .select_related("fix_run")
+        .select_related("fix_run", "agent_version__harness_runtime")
+        .order_by("-created_at", "-id")
     )
-    # The same tree an Epoch proved, whichever candidate made the version.
-    if not candidates or any(
-        one.outcome == AgentFixCandidate.Outcome.WINNER for one in candidates
-    ):
+    if not candidates:
+        return
+    # A winner only exempts the same environment's tree, never another agent's.
+    winner_envs = {
+        one.fix_run.environment_id
+        for one in candidates
+        if one.outcome == AgentFixCandidate.Outcome.WINNER
+    }
+    archive_id_str = str(archive_artifact_id) if archive_artifact_id else None
+    blocking: list[AgentFixCandidate] = []
+    for one in candidates:
+        if (
+            one.outcome == AgentFixCandidate.Outcome.WINNER
+            or one.fix_run.environment_id in winner_envs
+        ):
+            continue
+        direct_match = (
+            agent_version_id is not None and one.agent_version_id == agent_version_id
+        ) or (
+            archive_id_str is not None and _candidate_archive_id(one) == archive_id_str
+        )
+        if not direct_match and agent_version_id is not None:
+            if one.fix_run.base_agent_version_id == agent_version_id:
+                continue
+            if version_created_at is not None and one.created_at > version_created_at:
+                continue
+        blocking.append(one)
+    if not blocking:
         return
     candidate = next(
-        (one for one in candidates if one.agent_version_id == agent_version_id),
-        candidates[0],
+        (one for one in blocking if one.agent_version_id == agent_version_id),
+        blocking[0],
     )
     number = AgentFixRun.no_workspace_objects.filter(
         environment_id=candidate.fix_run.environment_id,

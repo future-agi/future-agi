@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import ErrorMessage from "./ErrorMessage";
 import { LoadingButton } from "@mui/lab";
+import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import { ShowComponent } from "src/components/show";
 import { enqueueSnackbar } from "notistack";
@@ -12,12 +13,14 @@ import GridIcon from "src/components/gridIcon/GridIcon";
 import {
   DndContext,
   closestCenter,
+  KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
 import {
   SortableContext,
+  sortableKeyboardCoordinates,
   useSortable,
   rectSortingStrategy,
   arrayMove,
@@ -30,6 +33,7 @@ const SortableImageItem = ({ id, url, index, onDelete }) => {
   const {
     attributes,
     listeners,
+    setActivatorNodeRef,
     setNodeRef,
     transform,
     transition,
@@ -46,34 +50,40 @@ const SortableImageItem = ({ id, url, index, onDelete }) => {
   return (
     <Box
       ref={setNodeRef}
+      className="sortable-image-item"
       style={style}
-      {...attributes}
-      {...listeners}
       sx={{
         position: "relative",
         aspectRatio: "1",
-        cursor: isDragging ? "grabbing" : "grab",
-        touchAction: "none",
         userSelect: "none",
         "&:hover .delete-btn": {
           opacity: 1,
         },
-        "&:hover .drag-handle": {
+        "&:hover .drag-handle, &:focus-within .drag-handle": {
           opacity: 1,
         },
       }}
     >
       <Box
+        ref={setActivatorNodeRef}
         className="drag-handle"
+        {...attributes}
+        {...listeners}
+        aria-label={`Reorder image ${index + 1}`}
+        style={{ touchAction: "none" }}
         sx={{
           position: "absolute",
           top: 4,
           left: 4,
-          opacity: 0,
-          backgroundColor: "rgba(0,0,0,0.6)",
-          borderRadius: "4px",
-          padding: "2px",
-          pointerEvents: "none",
+          opacity: { xs: 1, sm: isDragging ? 1 : 0 },
+          "@media (hover: none)": { opacity: 1 },
+          bgcolor: "background.paper",
+          color: "text.primary",
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: 0.5,
+          p: 0.25,
+          cursor: isDragging ? "grabbing" : "grab",
           transition: "opacity 0.2s",
           zIndex: 2,
           display: "flex",
@@ -81,10 +91,7 @@ const SortableImageItem = ({ id, url, index, onDelete }) => {
           justifyContent: "center",
         }}
       >
-        <SvgColor
-          src="/assets/icons/components/ic_drag.svg"
-          sx={{ width: 14, height: 14, color: "common.white" }}
-        />
+        <Iconify icon="solar:hamburger-menu-linear" width={14} />
       </Box>
       <GridIcon
         src={url}
@@ -156,6 +163,9 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
       activationConstraint: {
         distance: 5,
       },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
     }),
   );
 

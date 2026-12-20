@@ -312294,6 +312294,9 @@
                 "csat_reason",
                 "failure_domain",
                 "failure_code",
+                "background_noise",
+                "background_noise_label",
+                "background_noise_on",
                 "diff"
             ],
             "type": "object",
@@ -312542,6 +312545,23 @@
                     "title": "Failure code",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise": {
+                    "title": "Background noise",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_label": {
+                    "title": "Background noise label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_on": {
+                    "title": "Background noise on",
+                    "type": "boolean",
                     "x-nullable": true
                 },
                 "diff": {
@@ -341662,7 +341682,10 @@
                 "csat_status",
                 "csat_reason",
                 "failure_domain",
-                "failure_code"
+                "failure_code",
+                "background_noise",
+                "background_noise_label",
+                "background_noise_on"
             ],
             "type": "object",
             "properties": {
@@ -342276,6 +342299,23 @@
                     "title": "Failure code",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise": {
+                    "title": "Background noise",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_label": {
+                    "title": "Background noise label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_on": {
+                    "title": "Background noise on",
+                    "type": "boolean",
                     "x-nullable": true
                 }
             }
@@ -346121,7 +346161,10 @@
                 "csat_status",
                 "csat_reason",
                 "failure_domain",
-                "failure_code"
+                "failure_code",
+                "background_noise",
+                "background_noise_label",
+                "background_noise_on"
             ],
             "type": "object",
             "properties": {
@@ -346369,6 +346412,23 @@
                     "title": "Failure code",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise": {
+                    "title": "Background noise",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_label": {
+                    "title": "Background noise label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_on": {
+                    "title": "Background noise on",
+                    "type": "boolean",
                     "x-nullable": true
                 }
             }

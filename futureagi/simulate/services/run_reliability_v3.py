@@ -5,11 +5,12 @@ from __future__ import annotations
 import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict, overload
 
 from django.db.models import (
     BooleanField,
     ExpressionWrapper,
+    F,
     Q,
     QuerySet,
     TextField,
@@ -57,6 +58,25 @@ RUN_ENDED_STATUSES = frozenset({"completed", "failed", "cancelled"})
 
 def run_ended(execution: Any) -> bool:
     return getattr(execution, "status", None) in RUN_ENDED_STATUSES
+
+
+@overload
+def rollup_trial_outcome(outcome: str, *, environment_error: bool = False) -> str: ...
+
+
+@overload
+def rollup_trial_outcome(outcome: None, *, environment_error: bool = False) -> None: ...
+
+
+def rollup_trial_outcome(
+    outcome: str | None, *, environment_error: bool = False
+) -> str | None:
+    """Normalise a trial outcome for scenario rollup: an errored call without a
+    proven hosted-environment cause counts as ``failed`` (matching the Analytics
+    pass rate), while hosted-environment errors stay ``error`` (``not_scored``)."""
+    if outcome == "error" and not environment_error:
+        return "failed"
+    return outcome
 
 
 def scenario_result(
@@ -302,14 +322,23 @@ def scenario_trials(calls: Iterable[tuple[Any, Any, str]]) -> list[Trial]:
     )
 
 
-def scenario_rollup(trials: list[Trial], *, ended: bool = False) -> ScenarioRollup:
-    outcomes = [trial["outcome"] for trial in trials]
+def scenario_rollup(
+    trials: list[Trial],
+    *,
+    ended: bool = False,
+    rollup_outcomes: Sequence[str | None] | None = None,
+) -> ScenarioRollup:
+    outcomes = (
+        list(rollup_outcomes)
+        if rollup_outcomes is not None
+        else [trial["outcome"] for trial in trials]
+    )
     passed = outcomes.count("passed")
     return {
         "result": scenario_result(outcomes, ended=ended),
         "trials_passed": passed,
         "trials_scored": passed + outcomes.count("failed"),
-        "trials_total": len(outcomes),
+        "trials_total": len(trials),
         "trials": trials,
     }
 
@@ -338,9 +367,14 @@ def run_scenario_totals(
 ) -> RunScenarioTotals:
     """A run's scenarios by result from its call value rows (``result_scenario_ref``
     and ``result_outcome``), as its runs list row counts them."""
-    by_scenario: dict[str, list[str]] = defaultdict(list)
+    by_scenario: dict[str, list[str | None]] = defaultdict(list)
     for row in rows:
-        by_scenario[row["result_scenario_ref"]].append(row["result_outcome"])
+        by_scenario[row["result_scenario_ref"]].append(
+            rollup_trial_outcome(
+                row["result_outcome"],
+                environment_error=bool(row.get("result_environment_error")),
+            )
+        )
     return {
         "scenarios_total": len(by_scenario),
         **scenario_counts(
@@ -367,20 +401,35 @@ def call_rollups(
 ) -> dict[str, ScenarioRollup]:
     """Each call's scenario rollup over all of that scenario's trials in
     ``queryset``, keyed by call id: a run's calls, read unfiltered."""
-    calls: dict[str, list[tuple[Any, Any, str]]] = defaultdict(list)
-    for call_id, ref, trial_index, outcome in (
+    calls: dict[str, list[tuple[Any, Any, str, bool]]] = defaultdict(list)
+    for call_id, ref, trial_index, outcome, env_error in (
         queryset.order_by("started_at", "id")
         .annotate(
             rollup_ref=scenario_ref(),
             rollup_trial=KT("call_metadata__harness_trial_index"),
+            rollup_env_error=F("result_environment_error"),
         )
-        .values_list("id", "rollup_ref", "rollup_trial", "result_outcome")
+        .values_list(
+            "id",
+            "rollup_ref",
+            "rollup_trial",
+            "result_outcome",
+            "rollup_env_error",
+        )
         .iterator(chunk_size=2000)
     ):
-        calls[str(ref)].append((call_id, trial_index, outcome))
+        calls[str(ref)].append((call_id, trial_index, outcome, bool(env_error)))
     by_call: dict[str, ScenarioRollup] = {}
-    for trials in calls.values():
-        rollup = scenario_rollup(scenario_trials(trials), ended=ended)
+    for entries in calls.values():
+        ordered = sorted(entries, key=lambda entry: trial_number(entry[1]))
+        rollup = scenario_rollup(
+            scenario_trials((cid, idx, out) for cid, idx, out, _ in ordered),
+            ended=ended,
+            rollup_outcomes=[
+                rollup_trial_outcome(out, environment_error=env_err)
+                for _, _, out, env_err in ordered
+            ],
+        )
         for trial in rollup["trials"]:
             by_call[trial["call_execution_id"]] = rollup
     return by_call
@@ -514,17 +563,10 @@ def build_reliability(
     )
     labels: dict[str, str] = {}
     calls: dict[str, list[tuple[Any, Any, str]]] = defaultdict(list)
+    rollup_outcomes_by_key: dict[str, list[str | None]] = defaultdict(list)
     excluded_not_comparable = 0
     failure_codes: set[str | None] = set()
-    for (
-        call_id,
-        scenario_key,
-        scenario_label,
-        outcome,
-        trial_index,
-        comparable,
-        failure_code,
-    ) in (
+    for row in (
         queryset.order_by("started_at", "id")
         .annotate(
             reliability_ref=scenario_ref(),
@@ -535,6 +577,7 @@ def build_reliability(
             reliability_failure_code=KT(
                 "call_metadata__hosted_harness_receipt__failure__code"
             ),
+            reliability_env_error=F("result_environment_error"),
         )
         .values_list(
             "id",
@@ -544,13 +587,28 @@ def build_reliability(
             "reliability_trial",
             "reliability_comparable",
             "reliability_failure_code",
+            "reliability_env_error",
         )
         .iterator(chunk_size=2000)
     ):
+        (
+            call_id,
+            scenario_key,
+            scenario_label,
+            outcome,
+            trial_index,
+            comparable,
+            failure_code,
+            env_error,
+        ) = row
+        code = str(failure_code).strip() if failure_code else None
         key = str(scenario_key)
         labels[key] = str(scenario_label or key)
         calls[key].append((call_id, trial_index, outcome))
-        failure_codes.add(str(failure_code).strip() if failure_code else None)
+        rollup_outcomes_by_key[key].append(
+            rollup_trial_outcome(outcome, environment_error=bool(env_error))
+        )
+        failure_codes.add(code)
         if comparable:
             counts[key][outcome] += 1
         else:
@@ -572,7 +630,7 @@ def build_reliability(
                 "evaluated": evaluated,
                 "pass_rate": round(passed * 100 / evaluated, 2) if evaluated else None,
                 "verdict": scenario_result(
-                    (trial["outcome"] for trial in scenario_trial_list), ended=ended
+                    rollup_outcomes_by_key[scenario_key], ended=ended
                 ),
                 "trials": scenario_trial_list,
             }
@@ -673,6 +731,20 @@ def scenario_outcomes(
         return {}
     return {
         run_id: rollup["scenario_outcomes"]
+        for run_id, rollup in scan_run_verdicts(executions, specs).items()
+    }
+
+
+def scenario_rollup_outcomes(
+    executions: Sequence[Any], specs: Mapping[Any, LiveEvals] | None = None
+) -> dict[Any, dict[str, list[str]]]:
+    """Each run's rollup-normalised trial outcomes by scenario, from one scan."""
+    from simulate.services.run_results_v3_scan import scan_run_verdicts
+
+    if not executions:
+        return {}
+    return {
+        run_id: rollup["scenario_rollup_outcomes"]
         for run_id, rollup in scan_run_verdicts(executions, specs).items()
     }
 
