@@ -492,6 +492,33 @@ def _require_review(job: AgentFixIssueJob) -> None:
         raise _not_in_review()
 
 
+def _run_request_fingerprint(
+    case_ids: list[str], launch: IssueLaunch
+) -> dict[str, Any]:
+    return {
+        "case_ids": sorted({str(one) for one in case_ids}),
+        "launch": launch.model_dump(mode="json"),
+    }
+
+
+def _idempotent_repeat(
+    locked: AgentFixIssueJob, *, case_ids: list[str], launch: IssueLaunch
+) -> AgentFixIssueJob | None:
+    """Return ``locked`` when an identical retry arrives while the job is already
+    accepted (measuring) or launched; otherwise ``None``."""
+    phase = issue_job_phase(locked)
+    if phase not in (IssueJobPhase.MEASURING, IssueJobPhase.LAUNCHED):
+        return None
+    if locked.baseline_run_id is None:
+        return None
+    stored = (
+        locked.launch.get("_run_request") if isinstance(locked.launch, dict) else None
+    )
+    if stored != _run_request_fingerprint(case_ids, launch):
+        return None
+    return locked
+
+
 def _kept_cases(
     evidence_import: EvidenceImport, wanted: set[str]
 ) -> list[EvidenceImportCase]:
@@ -517,7 +544,22 @@ def run_issue_job(
     """Run Epoch after the review: add the kept drafts to the environment's suite and
     start the current version's run on the kept scenarios. Every refusal leaves the
     suite as it was. One the job cannot get past (its drafts went stale) also ends it."""
-    # Reject a blocked review before reading the repository; recheck under the lock.
+    # Reject a blocked or ended job before reading the repository; an already
+    # accepted or launched job is rechecked under its lock so an identical retry
+    # returns the existing job without re-running side effects.
+    phase = issue_job_phase(job)
+    if phase in (IssueJobPhase.MEASURING, IssueJobPhase.LAUNCHED):
+        with transaction.atomic():
+            locked = (
+                AgentFixIssueJob.no_workspace_objects.select_for_update(of=("self",))
+                .select_related("evidence_import")
+                .get(id=job.id)
+            )
+            if repeated := _idempotent_repeat(
+                locked, case_ids=case_ids, launch=launch
+            ):
+                return repeated
+            raise _not_in_review()
     _require_review(job)
     try:
         tree_check = _check_baseline_tree(job.evidence_import, case_ids, launch)
@@ -680,6 +722,7 @@ def _run(
     tree_check: TreeCheck,
     promotion_reads: RepeatReads,
 ) -> AgentFixIssueJob:
+    request_fingerprint = _run_request_fingerprint(case_ids, launch)
     with transaction.atomic():
         # The job, then the environment, in the order advance_issue_job takes them
         # when it launches: adding to the suite and starting a run take it too.
@@ -688,6 +731,8 @@ def _run(
             .select_related("evidence_import")
             .get(id=job.id)
         )
+        if repeated := _idempotent_repeat(locked, case_ids=case_ids, launch=launch):
+            return repeated
         environment = _launch_environment(locked.environment_id, lock=True)
         _require_review(locked)
         from simulate.services.harness_provider import _refuse_paused_run
@@ -765,7 +810,9 @@ def _run(
             # An explicit blank string clears a Step-1 diagnosis override.
             override = launch.diagnosis_override.strip() or None
         launch = launch.model_copy(update={"diagnosis_override": override})
-        locked.launch = mark_budget_in_usd_credits(launch.model_dump(mode="json"))
+        stored_launch = mark_budget_in_usd_credits(launch.model_dump(mode="json"))
+        stored_launch["_run_request"] = request_fingerprint
+        locked.launch = stored_launch
         locked.baseline_run = run
         locked.save(update_fields=["launch", "baseline_run", "updated_at"])
         schedule_issue_epoch_update(locked)
