@@ -91,13 +91,26 @@ DISCOVER_RETRY = RetryPolicy(
     maximum_attempts=2,
     backoff_coefficient=2.0,
 )
-PAGE_TIMEOUT = timedelta(minutes=5)
+# A page of unit ids is one bounded read, but a busy worker or database can
+# hold it past a few minutes: it has room to finish, and its heartbeat (sent
+# while it runs) tells a lost worker apart from a slow read.
+PAGE_TIMEOUT = timedelta(minutes=15)
 PAGE_RETRY = RetryPolicy(maximum_attempts=3)
 DRAIN_TIMEOUT = timedelta(minutes=15)
 DRAIN_RETRY = RetryPolicy(maximum_attempts=3)
 STEP_TIMEOUT = timedelta(minutes=1)
 STEP_RETRY = RetryPolicy(maximum_attempts=3)
-FAIL_TIMEOUT = timedelta(seconds=30)
+# Recording a failed start is how the setup page learns Topics is off again:
+# a start left "backfilling" with nothing running shows "Finding your first
+# topics" for ever. So it waits out a busy worker or a held config row,
+# trying again for about a quarter of an hour before it gives up.
+FAIL_TIMEOUT = timedelta(minutes=2)
+FAIL_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=5),
+    maximum_interval=timedelta(minutes=1),
+    maximum_attempts=12,
+    backoff_coefficient=2.0,
+)
 # The failures whose detail is a code the setup page explains.
 SHOWN_ERRORS = {"CapabilityDenied", PREVIEW_ERROR}
 PREVIEW_TIMEOUT = timedelta(minutes=60)
@@ -1265,6 +1278,7 @@ async def _sort(input: dict, lens: str | None) -> dict:
                         "cap": cap,
                     },
                     start_to_close_timeout=PAGE_TIMEOUT,
+                    heartbeat_timeout=HEARTBEAT_TIMEOUT,
                     retry_policy=PAGE_RETRY,
                 )
                 ids = list((page or {}).get("unit_ids") or [])
@@ -1297,7 +1311,7 @@ async def _sort(input: dict, lens: str | None) -> dict:
             "topics_enable_fail",
             {**step, "reason": fail_reason(exc)},
             start_to_close_timeout=FAIL_TIMEOUT,
-            retry_policy=STEP_RETRY,
+            retry_policy=FAIL_RETRY,
         )
         raise
 

@@ -502,6 +502,25 @@ def test_a_failed_start_turns_topics_off(observe_project, config):
     assert config.backfill_progress == {}
 
 
+def test_recording_a_failed_start_outlasts_a_busy_worker():
+    """A start whose failure is never recorded stays "backfilling" with
+    nothing running, and the setup page waits for ever: recording it has
+    minutes per try and keeps trying for well over ten minutes. A page of
+    unit ids heartbeats, so a slow read has room and a lost worker is not
+    waited out."""
+    policy = enable.FAIL_RETRY
+    assert enable.FAIL_TIMEOUT >= timedelta(minutes=2)
+    assert policy.maximum_attempts >= 10
+    waits = timedelta(0)
+    interval = policy.initial_interval
+    for _ in range(policy.maximum_attempts - 1):
+        waits += enable.FAIL_TIMEOUT + interval
+        interval = min(interval * policy.backoff_coefficient, policy.maximum_interval)
+    assert waits >= timedelta(minutes=10)
+    assert enable.PAGE_TIMEOUT > enable.HEARTBEAT_TIMEOUT
+    assert enable.PAGE_TIMEOUT >= timedelta(minutes=10)
+
+
 def test_a_failed_start_keeps_why_for_the_setup_page(observe_project, config):
     """AI-assisted reading the managed models refuse (no Enterprise
     license) fails for good, and Topics goes back off saying so; any other

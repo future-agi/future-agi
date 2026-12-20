@@ -895,26 +895,42 @@ def _attr_keys(this_points: list[dict]) -> list[str]:
 def _story_key(this_points: list[dict], keys: list[str]) -> str | None:
     """The attribute with the widest gap in bad outcomes between one of its
     values (at least 30 dots) and the rest."""
-    best, best_gap = None, STORY_MIN_GAP
+    ranked = _gap_keys(this_points, keys)
+    return ranked[0] if ranked else None
+
+
+def _gap_keys(this_points: list[dict], keys: list[str]) -> list[str]:
+    """The attributes with a value clearly worse than the rest (bad outcomes
+    at least STORY_MIN_GAP above the other values', on at least 30 dots),
+    widest gap first: Colour by's suggestions after the failing parts'."""
+    gaps: dict[str, float] = {}
     for key in keys:
-        groups: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-        for point in this_points:
-            value = (point.get("attrs") or {}).get(key)
-            if value is None:
-                continue
-            group = groups[str(value)]
-            group[1] += 1
-            group[0] += point["outcome"] in BAD
-        bad_total = sum(group[0] for group in groups.values())
-        n_total = sum(group[1] for group in groups.values())
-        for bad, n in groups.values():
-            rest = n_total - n
-            if n < STORY_MIN_DOTS or rest <= 0:
-                continue
-            gap = bad / n - (bad_total - bad) / rest
-            if gap > best_gap:
-                best, best_gap = key, gap
-    return best
+        gap = _widest_gap(this_points, key)
+        if gap > STORY_MIN_GAP:
+            gaps[key] = gap
+    return sorted(gaps, key=lambda key: (-gaps[key], key))
+
+
+def _widest_gap(this_points: list[dict], key: str) -> float:
+    """How much more often one value of ``key`` (at least 30 dots) ends
+    badly than the rest of the dots do; 0 when none does."""
+    groups: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for point in this_points:
+        value = (point.get("attrs") or {}).get(key)
+        if value is None:
+            continue
+        group = groups[str(value)]
+        group[1] += 1
+        group[0] += point["outcome"] in BAD
+    bad_total = sum(group[0] for group in groups.values())
+    n_total = sum(group[1] for group in groups.values())
+    best_gap = 0.0
+    for bad, n in groups.values():
+        rest = n_total - n
+        if n < STORY_MIN_DOTS or rest <= 0:
+            continue
+        best_gap = max(best_gap, bad / n - (bad_total - bad) / rest)
+    return best_gap
 
 
 def _neighbours(clusters: list[dict]) -> None:
@@ -1258,9 +1274,11 @@ def represented_units(
     The dots are read on the grouping's build for the hour ``end`` falls in,
     the map they were picked on. A dot stands for the units of its group and
     week whose place on the map is nearer it than any other dot of that
-    group and week, so every unit there is stood for by exactly one dot.
-    A dot of a suggestion's island, a unit not placed on the map, or a
-    grouping with no map drawn stand for their own units only. The groups
+    group and week, and for an even share (by a stable hash) of the units
+    of that group and week the layout did not place (not for Other, whose
+    unplaced units the islands are carved from), so every unit of a topic
+    there is stood for by exactly one dot. A dot of a suggestion's island
+    or of a grouping with no map drawn stands for its own unit only. The groups
     read are the picked dots' own, one week each, so the read is bounded by
     those groups' units."""
     from tracer.models.topics import TopicConfig, TopicMapPoint
@@ -1315,7 +1333,34 @@ def represented_units(
             if dot_id in chosen and unit_id not in seen:
                 seen.add(unit_id)
                 found.append(unit_id)
+        # The layout places a sample of the units (about 1 in 28 of a large
+        # group's week): the rest have no place to be nearest a dot. They
+        # are shared out among the group's dots by a stable hash, so each
+        # dot stands for about as many units as the dot scale says, and a
+        # selection moves what it shows. Other keeps its placed units only:
+        # the suggestions' islands are carved out of its unplaced units, so
+        # a share of those would move sessions its dots never counted.
+        if key == OTHER:
+            continue
+        order = sorted(str(dot["id"]) for dot in dots)
+        here = {str(row[0]) for row in placed} | set(order)
+        for raw in rows.values_list("unit_id", flat=True).iterator():
+            if len(found) >= limit:
+                break
+            unit_id = str(raw)
+            if unit_id in here or unit_id in seen:
+                continue
+            if order[_share(unit_id, len(order))] in chosen:
+                seen.add(unit_id)
+                found.append(unit_id)
     return found[:limit]
+
+
+def _share(unit_id: str, n: int) -> int:
+    """The index, among ``n`` dots, of the dot an unplaced unit is shared
+    out to: the same on every read."""
+    digest = hashlib.sha256(unit_id.encode()).digest()
+    return int.from_bytes(digest[:8], "big") % n
 
 
 def _thin(model: dict, max_points: int) -> dict:
@@ -1570,15 +1615,16 @@ def _build(
 
     fields = POINT_FIELDS + (DID_FIELDS if lens == "did" else ())
     weeks = {"this": (this_start, end), "last": (day0, this_start)}
-    added_ids = {island["id"] for island in islands if not island["open"]}
     sampled: list[tuple[str, str, dict]] = []  # (cluster id, week, row)
+    # A suggestion just added holds the units it was found in (they move in
+    # when it is added): those are its dots first, and only the rest of its
+    # quota is carved out of Other until the sort run fills it.
+    own_dots: Counter = Counter()
     for key in counts:
         if key == OTHER and islands:
             continue
         ids = None if key == OTHER else members[key]
         for week, quotas in (("this", q_this), ("last", q_last)):
-            if week == "this" and key in added_ids:
-                continue
             rows = _sample(
                 base,
                 project,
@@ -1592,8 +1638,13 @@ def _build(
                 mix=counts[key]["mix" if week == "this" else "mix_last"],
             )
             sampled.extend((key, week, row) for row in rows)
+            if week == "this":
+                own_dots[key] = len(rows)
     if islands:
-        island_quota = {island["id"]: q_this.get(island["id"], 0) for island in islands}
+        island_quota = {
+            island["id"]: max(0, q_this.get(island["id"], 0) - own_dots[island["id"]])
+            for island in islands
+        }
         island_quota[OTHER] = q_this.get(OTHER, 0)
         candidates = _sample(
             base,
@@ -1657,6 +1708,9 @@ def _build(
             "outcome": OUTCOME_BUCKET.get(row.get("fact__outcome") or "", "unclear"),
             "feeling": row.get("fact__feeling") or "",
             "day": _day_index(row["started_at"], day0),
+            # Its own date: the day it falls in runs from the read's hour,
+            # so it can hold the end of the date before.
+            "date": _date_of(row["started_at"]),
             "placed": _recent(position, row.get("fact__read_at"), layout),
             # Without skill file-read evidence (nonspan_attributes).
             "attrs": dict(nonspan_attributes(row.get("fact__attrs") or {})),
@@ -1677,7 +1731,8 @@ def _build(
     this_points = [p for p in pts if p["day"] >= WEEK]
     keys = _attr_keys(this_points)
     meta["attr_keys"] = keys
-    meta["story_key"] = _story_key(this_points, keys)
+    gap_keys = _gap_keys(this_points, keys)
+    meta["story_key"] = gap_keys[0] if gap_keys else None
     for point in pts:
         point["attrs"] = {k: v for k, v in point["attrs"].items() if k in keys}
 
@@ -1713,7 +1768,7 @@ def _build(
     if lens == "did":
         _hook_regions(clusters, private)
     meta["releases"] = _releases(project, day0, end)
-    meta["story_keys"], meta["story_values"] = _stories(clusters, meta["story_key"])
+    meta["story_keys"], meta["story_values"] = _stories(clusters, gap_keys)
     meta["story_key"] = meta["story_keys"][0] if meta["story_keys"] else None
 
     meta.update(
@@ -1796,21 +1851,27 @@ def _aware(at):
 
 
 def since_label(at, day0: datetime, days: list[str] | None) -> str | None:
-    """The day a group started, as the map names its days: each of the 14
-    days is the 24 hours from ``day0 + i``, named by the date that holds
-    most of it (``day_names``), so a group's "since" falls on the day of its
-    first dots (and of the Per day bar that first counts it). Outside the 14
-    days, the calendar date."""
+    """The day a group started: the calendar date (UTC) it was first seen
+    on, as its topic page and its Per day bars name it. The map's 14 days
+    run from the hour its read ends on, so the day a dot falls in can hold
+    two dates; "since" never takes the neighbouring one."""
     at = _aware(at)
     if not isinstance(at, datetime):
         return None
-    index = int((at - day0).total_seconds() // 86400)
-    if days and 0 <= index < len(days):
+    return _day(at.astimezone(UTC))
+
+
+def _date_of(at) -> str | None:
+    """A unit's own start date (UTC, ISO), the name its dot's card shows."""
+    if isinstance(at, str):
         try:
-            return _day(datetime.fromisoformat(days[index]))
+            at = datetime.fromisoformat(at.replace("Z", "+00:00"))
         except ValueError:
-            pass
-    return _day(at)
+            return None
+    at = _aware(at)
+    if not isinstance(at, datetime):
+        return None
+    return at.astimezone(UTC).date().isoformat()
 
 
 def _cluster(
@@ -2000,15 +2061,13 @@ def _clusters(
 
 
 def _seen_day(item, day0, days) -> str | None:
-    """The map's day (ISO) a suggestion was first seen on, named as the map
-    names its days, so it agrees with its first dots; without a first-seen
-    time, the day of its first Per day count."""
+    """The date (ISO, UTC) a suggestion was first seen on: its own calendar
+    date, as its Per day counts (one a calendar day) and the topic page name
+    it, whatever hour the map's read ends on; without a first-seen time, the
+    day of its first Per day count."""
     first_seen = _aware(getattr(item, "first_seen", None))
     if isinstance(first_seen, datetime):
-        index = int((first_seen - day0).total_seconds() // 86400)
-        if days and 0 <= index < len(days):
-            return days[index]
-        return first_seen.date().isoformat()
+        return first_seen.astimezone(UTC).date().isoformat()
     daily = _padded_daily(item)
     first = next((i for i, n in enumerate(daily) if n > 0), None)
     return days[first] if first is not None and days else None
@@ -2108,12 +2167,15 @@ def _island_mixes(clusters: list[dict], pts: list[dict], islands: list[dict]):
     other["outcome_mix"] = own
 
 
-def _stories(clusters: list[dict], fallback: str | None) -> tuple[list[str], dict]:
+def _stories(
+    clusters: list[dict], fallback: str | list[str] | None
+) -> tuple[list[str], dict]:
     """The attributes the map's story is told in, first first: the value
     that runs through each failing part ("Prompt v2.4" on Refund status's),
-    the part with the most failing units first, then the attribute whose
-    values fail most differently across the dots. ``(keys, {key: value})``
-    for Colour by's suggestions and the dot card."""
+    the part with the most failing units first, then the attributes whose
+    values fail most differently across the dots (``fallback``, widest gap
+    first), up to three. ``(keys, {key: value})`` for Colour by's
+    suggestions and the dot card."""
     found: list[tuple[float, str, str, object]] = []
     for cluster in clusters:
         handoff = bool(cluster["flags"].get("handoff_expected"))
@@ -2140,8 +2202,11 @@ def _stories(clusters: list[dict], fallback: str | None) -> tuple[list[str], dic
         if key not in values:
             keys.append(key)
             values[key] = value
-    if fallback and fallback not in values:
-        keys.append(fallback)
+    # Then every attribute with a clearly worse value, widest gap first.
+    more = [fallback] if isinstance(fallback, str) else list(fallback or [])
+    for key in more:
+        if key and key not in values and key not in keys:
+            keys.append(key)
     return keys[:STORY_KEYS_MAX], values
 
 

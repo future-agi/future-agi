@@ -696,7 +696,8 @@ describe("the status line", () => {
       },
     });
     await table();
-    expect(status()).toHaveTextContent(/^Sorting 40%$/);
+    // Beside the count, never instead of it.
+    expect(status()).toHaveTextContent(/^Sorting 40% · 1\.9k sessions$/);
     expect(status()).toHaveAccessibleDescription(/^Sorting: /);
     expect(status()).not.toHaveAccessibleDescription(/every one counted/);
   });

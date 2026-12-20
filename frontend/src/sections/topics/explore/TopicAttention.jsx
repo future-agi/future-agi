@@ -474,10 +474,14 @@ function Trend({ topic, measure, units, fix = null }) {
   // caption row names only the chart's span. The row stays as it is while
   // the chart is read point by point: the day's numbers float by the line.
   const quiet = goal != null;
-  // The day before the one read, for its change in points.
+  // The day before the one read, for its change in points; under half a
+  // point it says nothing, as the topic chart does (charts.js:339).
   const before = index > 0 ? points[index - 1] : null;
   const dayChange =
-    unit === "pct" && before && Number.isFinite(before.value)
+    unit === "pct" &&
+    before &&
+    Number.isFinite(before.value) &&
+    Math.abs(active.value - before.value) >= 0.005
       ? pointsChange(active.value - before.value)
       : null;
   // The days the chart spans, first day to last, counting days with no

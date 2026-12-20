@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
@@ -55,5 +55,79 @@ describe("A release on the map's scrubber", () => {
     // The bracket moved to Dec 7 to Dec 13: now inside it.
     scrubber(3, [{ date: "2026-12-10", label: "v2.4" }]);
     expect(sideOf("v2.4")).toBe("up");
+  });
+});
+
+describe("Dragging the week on the map's scrubber", () => {
+  // jsdom has no PointerEvent: a mouse event of the pointer's type carries
+  // the pointer's position.
+  const pointer = (node, type, clientX) =>
+    fireEvent(
+      node,
+      new MouseEvent(type, { bubbles: true, cancelable: true, clientX }),
+    );
+  // A 1400px track: one day is 100px.
+  const track = (start) => {
+    const onWindow = vi.fn();
+    render(
+      <ThemeProvider theme={theme}>
+        <MapScrubber
+          days={DAYS}
+          start={start}
+          length={7}
+          onWindow={onWindow}
+          playing={false}
+          onPlay={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+    const slider = screen.getByRole("slider", { name: "Week shown" });
+    slider.getBoundingClientRect = () => ({
+      left: 0,
+      width: 1400,
+      top: 0,
+      height: 34,
+    });
+    return { slider, onWindow };
+  };
+
+  it("moves the week by the distance dragged from its middle", () => {
+    const { slider, onWindow } = track(3);
+    // Pressed on day 6 (the middle of days 3 to 9), below the bracket, and
+    // dragged two days right: the week starts on day 5, not where the
+    // pointer ends.
+    pointer(slider, "pointerdown", 650);
+    pointer(slider, "pointermove", 850);
+    pointer(slider, "pointerup", 850);
+    fireEvent.click(slider, { clientX: 850 });
+    expect(onWindow).toHaveBeenCalledTimes(1);
+    expect(onWindow).toHaveBeenCalledWith(5, 7);
+  });
+
+  it("moves the last week back by the distance dragged", () => {
+    const { slider, onWindow } = track(7);
+    pointer(slider, "pointerdown", 1050);
+    pointer(slider, "pointermove", 850);
+    pointer(slider, "pointerup", 850);
+    fireEvent.click(slider, { clientX: 850 });
+    expect(onWindow).toHaveBeenCalledTimes(1);
+    expect(onWindow).toHaveBeenCalledWith(5, 7);
+  });
+
+  it("leaves the week where it is on a press without a drag", () => {
+    const { slider, onWindow } = track(3);
+    pointer(slider, "pointerdown", 650);
+    pointer(slider, "pointerup", 650);
+    fireEvent.click(slider, { clientX: 650 });
+    expect(onWindow).not.toHaveBeenCalled();
+  });
+
+  it("ends the week on a day clicked outside it", () => {
+    const { slider, onWindow } = track(3);
+    pointer(slider, "pointerdown", 1250);
+    pointer(slider, "pointerup", 1250);
+    fireEvent.click(slider, { clientX: 1250 });
+    // Day 12 clicked: the week is days 6 to 12.
+    expect(onWindow).toHaveBeenCalledWith(6, 7);
   });
 });

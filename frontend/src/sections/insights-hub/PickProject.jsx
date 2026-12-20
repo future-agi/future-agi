@@ -477,6 +477,7 @@ function PickFrame({ tab, topics }) {
             range={range}
             kinds={kinds}
             filtered={filters.length > 0}
+            counting={filters.length > 0 && Boolean(org.isPlaceholderData)}
             filters={filters}
             chips={chips}
           />

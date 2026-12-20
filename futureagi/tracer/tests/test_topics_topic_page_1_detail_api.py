@@ -305,6 +305,23 @@ def test_a_topic_of_another_lens_is_not_found_before_it_is_read(
     assert response.status_code == 404
 
 
+def test_a_removed_topic_is_not_found_but_a_hidden_one_is(auth_client, observe_project):
+    """A topic a person added and then undid (or hid), or a part of an
+    undone split, is removed: its page is gone, not "Hidden from the Topics
+    list" with Show it. A topic only hidden keeps its page."""
+    live(observe_project)
+    added = topic(
+        observe_project,
+        "Flaky test retry",
+        status=TopicStatus.HIDDEN,
+        origin_ref={"seed": {"unit_ids": ["u1"]}, "removed": True},
+    )
+    hidden = topic(observe_project, "Warranty claim", status=TopicStatus.HIDDEN)
+
+    assert get(auth_client, observe_project, added.id).status_code == 404
+    assert get(auth_client, observe_project, hidden.id).status_code == 200
+
+
 @pytest.mark.parametrize(
     "config_status",
     [

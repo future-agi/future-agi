@@ -238,7 +238,7 @@ export function PointCard({ hover, frame, avoid, describe, meta, color }) {
   const bits = [
     group.topic.name,
     point.outcome === "unclear" ? null : ended,
-    formatDay(point.day),
+    formatDay(point.date ?? point.day),
     describe ? describe(point) : null,
   ];
   const spot = cardSpot(at, [280, 120], frame, avoid);

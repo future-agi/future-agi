@@ -453,6 +453,20 @@ describe("live conversation map", () => {
         expect.objectContaining({ variant: "success" }),
       ),
     );
+    // map.js:953,1231: at once the island is the new topic, still sorting
+    // in: a solid ring and "Sorting", no longer a suggestion to add again.
+    const island = () =>
+      screen.getByRole("button", { name: /^Price match request, 1,180/ });
+    await vi.waitFor(() => expect(island()).toHaveTextContent("Sorting"));
+    const label = island();
+    expect(label).not.toHaveTextContent("Suggested");
+    const ring = document.querySelector('g[data-kind="added"] circle');
+    expect(ring).not.toBeNull();
+    expect(ring.getAttribute("stroke-dasharray")).toBeNull();
+    fireEvent.click(label);
+    expect(
+      screen.queryByRole("complementary", { name: "Suggested group" }),
+    ).toBeNull();
   });
 
   it("offers the three decisions, with Review under More actions", () => {
@@ -601,6 +615,26 @@ describe("live conversation map", () => {
       screen.getByText("Click to see what this group means."),
     ).toBeInTheDocument();
     expect(screen.getByText(/9,000 sessions · \d+% failed/)).toBeVisible();
+  });
+
+  it("keeps the labels in place while one is hovered, so a click lands", () => {
+    view();
+    const names = ["Promo code, 9,000 sessions", "Refunds, 12,480 sessions"];
+    const labels = () =>
+      names.map((name) => screen.getByRole("button", { name }));
+    const spots = () =>
+      labels().map((label) => {
+        const style = window.getComputedStyle(label);
+        return `${style.left} ${style.top}`;
+      });
+    const before = spots();
+    for (const label of labels()) {
+      fireEvent.mouseEnter(label);
+      expect(spots()).toEqual(before);
+      fireEvent.focus(label);
+      expect(spots()).toEqual(before);
+      fireEvent.mouseLeave(label);
+    }
   });
 
   it("shows what the AI did from the map before the panel's read", () => {
@@ -1105,9 +1139,11 @@ describe("a group's panel and a selection", () => {
       ),
     );
     expect(edits.post.mock.calls[0][0].unit_ids).toHaveLength(6);
+    // Each dot stands for 90 sessions: as a split's parts, the toast says
+    // only the dots' own six seeded it.
     await vi.waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith(
-        "Added “Late” to What users want · sorting 30 days",
+        "Added “Late” to What users want · sorting 30 days · seeded with 6 of its about 540 sessions, one for each dot",
         expect.anything(),
       ),
     );

@@ -749,6 +749,21 @@ describe("Worth your attention on live Topics", () => {
     );
   });
 
+  it("says no change against the day before under half a point", () => {
+    // The last day reads 60.3% against 60% the day before.
+    const flat = {
+      ...refund,
+      daily: refund.daily.map((point, i, all) =>
+        i === all.length - 1 ? { ...point, value: 0.603 } : point,
+      ),
+    };
+    renderCards({ ranked: [flat, cancel, address] });
+    fireEvent.keyDown(screen.getByRole("slider"), { key: "End" });
+    const tip = screen.getByTestId("trend-tip");
+    expect(tip).toHaveTextContent("60%");
+    expect(tip).not.toHaveTextContent("vs the day before");
+  });
+
   it("reads the release's own day from its label, naming the release", async () => {
     renderCards();
     fireEvent.pointerMove(screen.getByText("Prompt v2.4"));

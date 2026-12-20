@@ -354,6 +354,9 @@ export default function ConversationPlot({
     return scale?.groupColor?.(shown) ?? seriesColor(theme, shown.index);
   };
   const hovered = hover?.group?.topic.id;
+  // The group the labels are placed for: not the one whose label is under
+  // the pointer (see hoverLabel).
+  const placedFor = hover?.fromLabel ? hover.placedFor : hovered;
   // Merged suggestions, until the sort run moves them: their dots take the
   // target topic's colour inside a dotted ring.
   const moving = useMemo(() => moveRings(projected, moves), [projected, moves]);
@@ -393,7 +396,7 @@ export default function ConversationPlot({
       focusTopic,
       zoom: camera.zoom,
       selected,
-      hovered,
+      hovered: placedFor,
       highlights,
       answerId: meta.answer?.cluster_id,
       exact,
@@ -437,7 +440,7 @@ export default function ConversationPlot({
     width,
     height,
     selected,
-    hovered,
+    placedFor,
     highlights,
     meta.answer,
     camera.zoom,
@@ -601,13 +604,18 @@ export default function ConversationPlot({
       return;
     }
     const { left, top, w, h } = label;
-    setHover({
+    setHover((now) => ({
       group: label.group,
       lobe: label.lobe,
       at: { x: left, y: top + h },
       avoid: [left - 4, top - 4, left + w + 4, top + h + 4],
       visible,
-    });
+      // On a label the labels stay where they are: placed again for the
+      // hovered group, the label under the pointer could move away before
+      // the click lands. The layout keeps the group it was placed for.
+      fromLabel: true,
+      placedFor: now?.fromLabel ? now.placedFor : now?.group?.topic.id,
+    }));
   };
   // A label opens its group (or failing part) and flies there.
   const pickLabel = (label) => {

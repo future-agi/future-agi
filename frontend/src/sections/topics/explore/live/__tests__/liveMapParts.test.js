@@ -115,6 +115,25 @@ describe("live map model", () => {
     expect(model.refreshedAt).toBe("2026-12-15T02:00:00Z");
   });
 
+  it("names a dot by its own date, not the day of the 14 it falls in", () => {
+    // The read ends at 02:00: day 1 (named Dec 15) holds a session that
+    // started at 01:15 on Dec 16.
+    const model = semanticCloud(
+      {
+        ...payload,
+        points: [
+          dot("a", "refunds", { date: "2026-12-16" }),
+          dot("b", "refunds"),
+        ],
+      },
+      2,
+    );
+    const [a, b] = model.groups[0].points;
+    expect(a).toMatchObject({ day: "2026-12-15", date: "2026-12-16" });
+    // An older read without dates keeps the day's name.
+    expect(b.date).toBe("2026-12-15");
+  });
+
   it("colours suggestions violet, Other grey and behaviours by region", () => {
     const { groups } = semanticCloud(payload, 2);
     expect(groupColor(groups[1], "want", theme)).toBe(colors.suggested);
@@ -535,6 +554,32 @@ describe("labels and marks", () => {
     });
     expect(lobeRings(sized(0.4))[0].scattered).toBeUndefined();
     expect(lobeRings(sized(0.51))[0].scattered).toBe(true);
+  });
+
+  it("rings a small, widely spread part dot by dot", () => {
+    // 75 of a group's 1,323 (6%), its ring 0.7 of the group's: one ring
+    // that size would read as the group's own outline.
+    const points = Array.from({ length: 10 }, (_, i) => ({
+      id: String(i),
+      x: 100 + 30 * Math.cos(i),
+      y: 100 + 30 * Math.sin(i),
+      lobeId: "few",
+    }));
+    const group = (size, radius) => ({
+      topic: {
+        id: "t",
+        size: 1323,
+        worldRadius: 3.086,
+        lobes: [{ id: "few", name: "Stopped halfway", size, radius }],
+      },
+      points,
+      radius: 50,
+    });
+    expect(lobeRings(group(75, 2.152))[0].scattered).toBe(true);
+    // The same ring round a third of the group stays one ring.
+    expect(lobeRings(group(450, 2.152))[0].scattered).toBeUndefined();
+    // A small part bunched in a small ring stays one ring.
+    expect(lobeRings(group(75, 1.0))[0].scattered).toBeUndefined();
   });
 
   it("rings a failing part on its dots and counts exact sizes", () => {

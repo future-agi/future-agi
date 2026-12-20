@@ -60,6 +60,8 @@ class TopicMapPointSerializer(serializers.Serializer):
     outcome = serializers.CharField()
     feeling = serializers.CharField(allow_blank=True)
     day = serializers.IntegerField()
+    # The unit's own start date (ISO, UTC); its day of the 14 can hold two.
+    date = serializers.CharField(allow_null=True, required=False)
     placed = serializers.BooleanField()
     attrs = serializers.JSONField()
     summary = serializers.CharField(allow_blank=True)

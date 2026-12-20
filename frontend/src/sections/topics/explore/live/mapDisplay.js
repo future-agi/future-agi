@@ -47,12 +47,21 @@ export function displayGroup(group, spread) {
     .map((p) => Math.hypot(x - p.x, y - p.y))
     .sort((a, b) => a - b);
   const size = distances[Math.floor((distances.length - 1) * 0.75)];
+  // A suggestion's island keeps the ring the layout gave it, on one scale
+  // for every island (its share of the map), so a bigger island always
+  // draws the bigger ring; its dots' spread would size each on its own.
+  const island =
+    group.topic?.kind === "emerging" &&
+    group.topic?.worldRadius > 0 &&
+    Number.isFinite(group.radius);
   return {
     ...group,
     points,
     x,
     y,
-    radius: Math.max(11, Math.min(74, size + 8)),
+    radius: island
+      ? Math.max(11, Math.min(74, group.radius))
+      : Math.max(11, Math.min(74, size + 8)),
     overlapping: buckets.size < points.length,
   };
 }

@@ -10,7 +10,7 @@ import {
   expectedFor,
   useExpectedMarks,
 } from "src/sections/topics/why/releaseMarkers";
-import { strongChange, worsened } from "./liveModel";
+import { settledDays, strongChange, worsened } from "./liveModel";
 
 // Live Topics' Over time view, as the design draws it: one small card per
 // topic in a three-column grid, its measure a day as a line over faint
@@ -76,8 +76,13 @@ function timeHeader({ worse, better, fresh, against, units }) {
 }
 
 // The server's 14 days of a card: its daily volume (the unsliced trend)
-// and its measure a day, whatever the time range.
-const fourteen = (topic) => (topic.trend ?? topic.sparkline ?? []).slice(-14);
+// and its measure a day, whatever the time range. Today (UTC) with nothing
+// in it yet is still filling up: it is not drawn, as on the topic chart.
+const fourteen = (topic) => {
+  const days = (topic.trend ?? topic.sparkline ?? []).slice(-14);
+  const kept = settledDays(days.map((p) => ({ ...p, sessions: p.value })));
+  return days.slice(0, kept.length);
+};
 
 /**
  * One y range for every card, so lines compare across cards: a rate on
@@ -137,7 +142,7 @@ function gridWindow(topics) {
  * v2.4" (the release only on its own day), the measure that day ("Resolution
  * rate 93%", or "no reading"), and the units that day ("1,770 sessions").
  */
-function dayReadout({ day, release, value, sessions, measure, units }) {
+function dayReadout({ day, release, value, before, sessions, measure, units }) {
   const named = release?.expected
     ? `${release.name} (${EXPECTED_WORDS})`
     : release?.name;
@@ -148,7 +153,28 @@ function dayReadout({ day, release, value, sessions, measure, units }) {
   const reading = Number.isFinite(value)
     ? `${label} ${metric(value, measure?.unit)}`
     : `${label}: no reading`;
-  return [head, reading, `${formatCount(sessions || 0)} ${units}`];
+  // A rate's change against the day before, in points; under half a point
+  // it says nothing (charts.js:339).
+  const change =
+    measure?.unit === "pct" &&
+    Number.isFinite(value) &&
+    Number.isFinite(before) &&
+    Math.abs(value - before) >= 0.005
+      ? dayBefore(value - before)
+      : null;
+  return [
+    head,
+    reading,
+    change,
+    `${formatCount(sessions || 0)} ${units}`,
+  ].filter(Boolean);
+}
+
+// "+3 pts vs the day before", "−1 pt vs the day before".
+function dayBefore(delta) {
+  const n = Math.round(delta * 100);
+  const sign = n > 0 ? "+" : "−";
+  return `${sign}${Math.abs(n)} ${Math.abs(n) === 1 ? "pt" : "pts"} vs the day before`;
 }
 
 function MiniChart({ topic, measure, units, tone, range, expected = [] }) {
@@ -184,6 +210,7 @@ function MiniChart({ topic, measure, units, tone, range, expected = [] }) {
           day: days[hover],
           release,
           value: values[hover],
+          before: hover > 0 ? values[hover - 1] : null,
           sessions: bars[hover]?.value,
           measure,
           units,

@@ -586,6 +586,43 @@ describe("overlapping map samples", () => {
     expect(displayGroup(group, false).points).toEqual(samples);
     expect(samples.every((p) => p.x === 300 && p.y === 200)).toBe(true);
   });
+  // QA: the 1,180 island drew the smallest ring (15.6 against 17.4 for 860
+  // and 16.8 for 410): each was sized by its own dots' spread.
+  it("keeps a suggestion's ring on the islands' one scale, not its dots' spread", () => {
+    const dots = (n, spread) =>
+      Array.from({ length: n }, (_, i) => ({
+        id: `${spread}-${i}`,
+        x: 300 + Math.cos(i) * spread,
+        y: 200 + Math.sin(i) * spread,
+      }));
+    const island = (size, worldRadius, radius, spread) =>
+      displayGroup(
+        {
+          topic: { id: String(size), kind: "emerging", size, worldRadius },
+          spatial: true,
+          radius,
+          points: dots(12, spread),
+        },
+        false,
+      ).radius;
+    const big = island(1180, 0.51, 30, 4);
+    const mid = island(860, 0.44, 26, 12);
+    const small = island(410, 0.3, 18, 9);
+    expect(big).toBe(30);
+    expect(big).toBeGreaterThan(mid);
+    expect(mid).toBeGreaterThan(small);
+    // A topic's halo still follows its dots.
+    const topic = displayGroup(
+      {
+        topic: { id: "t", size: 900 },
+        spatial: true,
+        radius: 60,
+        points: dots(12, 4),
+      },
+      false,
+    );
+    expect(topic.radius).toBeLessThan(20);
+  });
   it("keeps callouts in the viewport and apart even for coincident groups", () => {
     const cloud = Array.from({ length: 12 }, (_, i) => ({
       ...displayGroup(group, true),

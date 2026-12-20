@@ -89,6 +89,7 @@ import {
   WEEK,
   nextWindow,
   windowLabel,
+  withAdded,
   withoutIslands,
 } from "./live/mapLayers";
 import { PanelFooter } from "./live/MapPanelActions";
@@ -691,7 +692,10 @@ function ClusterPanel({
                     size="small"
                     onClick={() => onOpenExample(point.source, point.id)}
                   >
-                    View session{point.day ? ` · ${formatDay(point.day)}` : ""}
+                    View session
+                    {point.day
+                      ? ` · ${formatDay(point.date ?? point.day)}`
+                      : ""}
                   </Button>
                 )}
             </Box>
@@ -1037,9 +1041,12 @@ export function MapView({
   // Suggestions merged or ignored here stop being islands at once; the next
   // read leaves them out too.
   const [decided, setDecided] = useState(() => new Set());
+  // Suggestions added as topics here draw as just added (a solid ring and
+  // "Sorting") at once: island id → the new topic's id.
+  const [added, setAdded] = useState(() => new Map());
   const groups = useMemo(
-    () => withoutIslands(regroup(sources, field), decided),
-    [sources, field, decided],
+    () => withAdded(withoutIslands(regroup(sources, field), decided), added),
+    [sources, field, decided, added],
   );
   // The live map frames every dot it has, those a filter leaves out too,
   // so filtering fades dots in place and the map stays put.
@@ -1241,6 +1248,12 @@ export function MapView({
       return next;
     });
     if (on && !userCam.current) fit();
+  };
+  // map.js:1966-1971: a suggestion added as a topic stays where it is, as
+  // the new topic still sorting in (its panel opens the topic, and it can
+  // never be added twice).
+  const addIsland = (id, topicId) => {
+    setAdded((now) => new Map(now).set(id, topicId ?? null));
   };
   // Opening a group from its label, Show me, the list or Tab flies to it;
   // a topic page's map keeps its view.
@@ -1847,6 +1860,7 @@ export function MapView({
                 onClose={clear}
                 onOpenTopic={onOpenTopic}
                 onDecided={decideIsland}
+                onAdded={addIsland}
                 onMerged={(points, into) =>
                   setMoves((now) => [
                     ...now,
