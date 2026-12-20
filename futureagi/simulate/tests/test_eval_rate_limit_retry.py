@@ -37,16 +37,19 @@ def test_delay_has_a_floor_when_the_window_already_reset():
 
 
 @pytest.mark.parametrize(
-    "denial",
+    "make_denial",
     [
-        _denial(None),
-        _denial(retry.MAX_WAIT_SECONDS + 60, window="hour"),
-        _denial(86400, window="day"),
-        EvaluationRateLimited(details={"reset_at": "not-a-time"}),
+        lambda: _denial(None),
+        lambda: _denial(retry.MAX_WAIT_SECONDS + 60, window="hour"),
+        lambda: _denial(86400, window="day"),
+        lambda: EvaluationRateLimited(details={"reset_at": "not-a-time"}),
     ],
     ids=["no-reset", "long-reset", "day-window", "bad-reset"],
 )
-def test_no_retry_when_the_reset_is_unknown_or_far(denial):
+def test_no_retry_when_the_reset_is_unknown_or_far(make_denial):
+    # Built in the test, not at collection: a reset_at stamped at collection
+    # time drifts closer by the time a long parallel run reaches this test.
+    denial = make_denial()
     assert retry.rate_limit_retry_delay(denial) is None
     run_once = MagicMock(side_effect=denial)
     sleep = MagicMock()
