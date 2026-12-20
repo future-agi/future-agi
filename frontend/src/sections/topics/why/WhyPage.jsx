@@ -81,7 +81,7 @@ import {
 } from "./whyAlerts";
 import { unfilteredChipTip } from "./whyEntry";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
-import { rescoreOffer, rescoreToggle, withoutRescore } from "./whyRescore";
+import { rescoreOffer, rescoreToggle, withOriginalScores } from "./whyRescore";
 import { shareText, subjectHint } from "./whyList";
 import { topicScopeText, useLensName } from "./whyTopics";
 import {
@@ -630,13 +630,26 @@ function PageMenu({
         )}
         {rescore && (
           <MenuItem
+            // Once a re-score finished the item toggles it, checked while
+            // the re-scored ruler is drawn.
+            {...(typeof rescore.checked === "boolean" && {
+              role: "menuitemcheckbox",
+              "aria-checked": rescore.checked,
+            })}
             onClick={() => {
               setAnchorEl(null);
               rescore.onPick();
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:checklist-linear" width={16} />
+              <Iconify
+                icon={
+                  rescore.checked
+                    ? "solar:check-circle-linear"
+                    : "solar:checklist-linear"
+                }
+                width={16}
+              />
             </ListItemIcon>
             {rescore.label}
           </MenuItem>
@@ -730,6 +743,8 @@ PageMenu.propTypes = {
   rescore: PropTypes.shape({
     label: PropTypes.string.isRequired,
     onPick: PropTypes.func.isRequired,
+    /** Once a re-score finished: whether its ruler is drawn. */
+    checked: PropTypes.bool,
   }),
 };
 
@@ -1285,14 +1300,17 @@ export default function WhyPage() {
   // no longer asks that answer's question.
   const refused = query.isError && REFUSED_READS.has(errorStatus(query.error));
   // The explanation the original scores are shown on (its finished re-score
-  // toggled off from the ⋯ menu), or null: the page then reads it without
-  // its re-score. Moving to another explanation shows its re-score again.
+  // toggled off from the ⋯ menu), or null: its new version's ruler is then
+  // drawn faint again. Moving to another explanation shows its re-score.
   const [original, setOriginal] = useState(null);
   const shownKey = `${observeId ?? ""}:${explanationId ?? ""}`;
   const loaded = query.data ?? null;
-  const showsOriginal =
-    original === shownKey && rescoreToggle(loaded) !== null;
-  const explanation = showsOriginal ? withoutRescore(loaded) : loaded;
+  const showsOriginal = original === shownKey && rescoreToggle(loaded) !== null;
+  // One object per read and toggle, so nothing keyed on it reruns each render.
+  const explanation = useMemo(
+    () => (showsOriginal ? withOriginalScores(loaded) : loaded),
+    [showsOriginal, loaded],
+  );
   const result = explanation?.result ?? null;
   const sources = useMemo(() => stripSources(result), [result]);
   const worse = changeIsWorse(explanation?.request, changeOf(result)?.delta);
@@ -1597,6 +1615,7 @@ export default function WhyPage() {
   if (toggle) {
     rescoreMenu = {
       label: toggle.label,
+      checked: toggle.checked,
       onPick: () => {
         actionClicked(showsOriginal ? "rescore_shown" : "rescore_original");
         setOriginal(showsOriginal ? null : shown);

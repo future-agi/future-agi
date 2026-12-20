@@ -156,11 +156,14 @@ export function RulersLegend({ model, result }) {
       dashed: true,
     },
     {
-      // The number re-scored by the new version: solid, as the chart draws it.
-      name: `${model.new} (re-scored)`,
+      // The number re-scored by the new version: solid, as the chart draws
+      // it; a faint dashed ruler again while the original scores show.
+      name: model.original ? model.new : `${model.new} (re-scored)`,
       value: lastDay?.new,
-      color: theme.palette.text.tertiary,
-      dashed: false,
+      color: model.original
+        ? theme.palette.text.disabled
+        : theme.palette.text.tertiary,
+      dashed: Boolean(model.original),
     },
     {
       name: "Reported",

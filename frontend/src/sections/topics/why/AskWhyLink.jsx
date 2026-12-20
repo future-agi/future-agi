@@ -7,8 +7,25 @@ import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
-import { askAnswered, askStep, askStepWords, askWhyAnswer } from "./askWhy";
-import { askExplanationRequest, startExplanation } from "./whyApi";
+import {
+  askAnswered,
+  askSinceWords,
+  askStep,
+  askStepWords,
+  askWhyAnswer,
+  isResolutionQuestion,
+  resolutionExplanationOf,
+} from "./askWhy";
+import { useWhyExplanations } from "./whyList";
+import {
+  CONFIDENCE_WORD,
+  askExplanationRequest,
+  changeOf,
+  formatPair,
+  startExplanation,
+  unitOf,
+  useWhyExplanation,
+} from "./whyApi";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 
 // 'Why “No” rose' beside an Ask run's timeline, only when the answer's
@@ -16,6 +33,66 @@ import { useWhyExplainerFlag } from "./whyExplainerFlag";
 // answer's share across the step the timeline found, over the run's days,
 // and the explanation's first crumb leads back to this run. Only with the
 // explainer on, for those who can start one.
+//
+// When no day inside the run stands out, a question about whether the
+// issue was resolved still links to the project's own explanation of its
+// resolution rate, when one found a move: "since last week", as the
+// design's fallback does. That only opens a saved explanation.
+
+// The saved explanation's cause and how sure, from its list row:
+// "Cancel subscription · Likely".
+function causeLine(row) {
+  const cause = String(row?.headline ?? "").split(" · ")[0].trim();
+  const sure = CONFIDENCE_WORD[row?.confidence] ?? "";
+  return [cause, sure].filter(Boolean).join(" · ");
+}
+
+function SinceLastWeekLink({ projectId, answer, row }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const detail = useWhyExplanation(row.id);
+  const result = detail.data?.result;
+  const move = changeOf(result);
+  const words = move
+    ? askSinceWords(
+        answer,
+        move,
+        formatPair(move.before, move.after, unitOf(result)),
+        causeLine(row),
+      )
+    : null;
+  if (!words) return null;
+  return (
+    <Tooltip title={words.tip} arrow describeChild>
+      <Link
+        component="button"
+        type="button"
+        variant="s1"
+        underline="hover"
+        onClick={() =>
+          navigate(paths.dashboard.insightsHub.why(projectId, row.id), {
+            state: {
+              from: "ask",
+              back: `${location.pathname}${location.search}`,
+            },
+          })
+        }
+        data-testid="ask-why-since"
+        sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
+      >
+        <Iconify icon="solar:question-circle-linear" width={14} />
+        {words.label}
+      </Link>
+    </Tooltip>
+  );
+}
+
+SinceLastWeekLink.propTypes = {
+  projectId: PropTypes.string.isRequired,
+  answer: PropTypes.string.isRequired,
+  /** The saved explanation's list row. */
+  row: PropTypes.object.isRequired,
+};
 
 export default function AskWhyLink({
   projectId,
@@ -36,6 +113,15 @@ export default function AskWhyLink({
     : null;
   const from = Date.parse(runWindow?.[0] ?? "");
   const to = Date.parse(runWindow?.[1] ?? "");
+  // Without a step, a resolution question reads the project's saved
+  // explanations for its own resolution rate.
+  const sinceAsked =
+    flag.enabled &&
+    !step &&
+    Boolean(answer && projectId) &&
+    isResolutionQuestion(question);
+  const saved = useWhyExplanations(projectId, { enabled: sinceAsked });
+  const since = sinceAsked ? resolutionExplanationOf(saved.data) : null;
   const ready =
     flag.enabled &&
     canRun &&
@@ -43,7 +129,11 @@ export default function AskWhyLink({
     Boolean(projectId && taskId && question?.configId) &&
     Number.isFinite(from) &&
     Number.isFinite(to);
-  if (!ready) return null;
+  if (!ready) {
+    return since ? (
+      <SinceLastWeekLink projectId={projectId} answer={answer} row={since} />
+    ) : null;
+  }
   const words = askStepWords(answer, step);
   const start = async () => {
     if (busy) return;

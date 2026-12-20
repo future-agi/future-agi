@@ -146,6 +146,70 @@ export function askExplanationOf(explanations, taskId) {
   return found[0] ?? null;
 }
 
+// A question about whether the customer's issue was resolved: the design's
+// resolution question, whose answers move with the project's resolution
+// rate.
+const RESOLUTION_WORDS = /\bresol(?:ve|ved|ves|ving|ution)\b/i;
+
+/** Whether an Ask question asks if the issue was resolved. */
+export function isResolutionQuestion(question) {
+  const text = question?.fullQuestion || question?.question || "";
+  return isText(text) && RESOLUTION_WORDS.test(text);
+}
+
+// The whole project's resolution rate, as Topics measures it over every
+// topic.
+const RESOLUTION_MEASURE = "resolution_rate";
+
+/**
+ * The newest finished explanation of the whole project's resolution rate
+ * that found a move (not normal ups and downs), from the project's saved
+ * list, for a resolution question's 'Why “No” rose' when no day inside the
+ * run stands out (the design's "since last week" link). Null with none.
+ */
+export function resolutionExplanationOf(explanations) {
+  const rows = Array.isArray(explanations) ? explanations : [];
+  const moved = (row) => {
+    const metric = row?.metric;
+    return (
+      row?.status === "completed" &&
+      isText(row.family) &&
+      row.family !== "noise" &&
+      metric?.type === "topic_measure" &&
+      String(metric.id ?? "").toLowerCase() === RESOLUTION_MEASURE &&
+      !isText(metric.topic_id) &&
+      !isText(metric.run_id)
+    );
+  };
+  const time = (row) => Date.parse(row.snapshot_at ?? row.created_at) || 0;
+  const found = rows.filter(moved).sort((a, b) => time(b) - time(a));
+  return found[0] ?? null;
+}
+
+/**
+ * The words of a resolution question's link to the project's own
+ * explanation, as the design writes them: `{ label, tip }`, 'Why “No”
+ * rose' and 'Why did “No” go up since last week? Resolution rate went from
+ * 75.2% last week to 70.1% this week. Cancel subscription · Likely'. "No"
+ * rises as the rate falls; any other answer moves with it. `move` is the
+ * explanation's `{ before, after, delta }` and `levels` the two written;
+ * `line` its cause and how sure. Null without a move.
+ */
+export function askSinceWords(answer, move, levels, line = "") {
+  if (!isText(answer) || !move || !move.delta) return null;
+  const no = answer.trim().toLowerCase() === "no";
+  const up = no ? move.delta < 0 : move.delta > 0;
+  const [before, after] = levels;
+  const tip = [
+    `Why did “${answer}” go ${up ? "up" : "down"} since last week?`,
+    `Resolution rate went from ${before} last week to ${after} this week.`,
+    isText(line) ? line.trim() : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return { label: `Why “${answer}” ${up ? "rose" : "fell"}`, tip };
+}
+
 /**
  * The link's words and tooltip: `{ label, tip }`, 'Why “No” rose' and 'Why
  * did “No” go up on Nov 28?'.

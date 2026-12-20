@@ -46,32 +46,32 @@ export function rescoreOffer(explanation) {
 
 /**
  * The ⋯ menu's re-score once one has finished: a toggle between the
- * re-scored page and the original scores, as the design's "Re-score with
- * v4" toggles ("Showing the original scores again."). `{ label, toast }`
- * for the item while `showsOriginal` is as given, or null while no finished
- * re-score is saved on the explanation.
+ * re-scored ruler and the original scores, as the design's "Re-score with
+ * v4" toggles, under the same label ("Showing the original scores
+ * again."). `{ label, checked, toast }` for the item while `showsOriginal`
+ * is as given (`checked` while the re-score is drawn; `toast` says what a
+ * pick then shows), or null while no finished re-score is saved.
  */
 export function rescoreToggle(explanation, showsOriginal = false) {
   const offer = rescoreOffer(explanation);
   const model = rescoreModel(explanation);
   if (!offer || model?.status !== RESCORE_STATUS.COMPLETED) return null;
-  return showsOriginal
-    ? {
-        label: `Show ${model.new} (re-scored)`,
-        toast: `Showing the ${model.noun} re-scored with ${model.new} again.`,
-      }
-    : {
-        label: "Show original scores",
-        toast: "Showing the original scores again.",
-      };
+  return {
+    label: offer.label,
+    checked: !showsOriginal,
+    toast: showsOriginal
+      ? `Re-scored with ${model.new}: its ruler is drawn as the solid line.`
+      : "Showing the original scores again.",
+  };
 }
 
 /**
- * The explanation as it reads with its original scores: without its
- * re-score, so no re-scored ruler, check or flips are drawn.
+ * The explanation with its original scores shown: its re-score stays (its
+ * check, findings and confidence still hold), but the new version's ruler
+ * is drawn faint and dashed again, not as the re-scored line.
  */
-export function withoutRescore(explanation) {
-  return explanation ? { ...explanation, rescore: null } : explanation;
+export function withOriginalScores(explanation) {
+  return explanation ? { ...explanation, originalScores: true } : explanation;
 }
 
 /**
@@ -240,6 +240,9 @@ export function rescoreModel(explanation) {
   return {
     id: rescore.id,
     status: rescore.status,
+    // The original scores shown: the new version's ruler is not drawn as
+    // the re-scored line.
+    original: explanation?.originalScores === true,
     error: isText(rescore.error) ? rescore.error : "",
     old: oldLabel,
     new: newLabel,

@@ -932,7 +932,12 @@ export function withCounterfactual(series, model) {
 // A re-score's two rulers: the same sessions scored by the version before
 // and the version after the eval's change.
 // eslint-disable-next-line react-refresh/only-export-components
-export const RULER_ROLES = Object.freeze({ OLD: "rulerOld", NEW: "rulerNew" });
+export const RULER_ROLES = Object.freeze({
+  OLD: "rulerOld",
+  NEW: "rulerNew",
+  // The new version's ruler while the original scores are shown.
+  NEW_ORIGINAL: "rulerNewOriginal",
+});
 
 const utcDay = (t) => Math.floor(t / DAY_MS) * DAY_MS;
 
@@ -968,24 +973,35 @@ export function withRulers(series, model, rescored) {
       type: "line",
       data: line("old"),
     },
-    {
-      // The new version's ruler is the number re-scored, so it is drawn
-      // solid and named so, as the design redraws it.
-      name: `${rescored.new} (re-scored)`,
-      role: RULER_ROLES.NEW,
-      type: "line",
-      data: line("new"),
-    },
+    // The new version's ruler is the number re-scored, so it is drawn solid
+    // and named so, as the design redraws it; with the original scores shown
+    // (the menu's re-score toggled off) it is a faint dashed ruler again.
+    rescored.original
+      ? {
+          name: rescored.new,
+          role: RULER_ROLES.NEW_ORIGINAL,
+          type: "line",
+          data: line("new"),
+        }
+      : {
+          name: `${rescored.new} (re-scored)`,
+          role: RULER_ROLES.NEW,
+          type: "line",
+          data: line("new"),
+        },
   ];
 }
 
-const isRuler = (role) => role === RULER_ROLES.OLD || role === RULER_ROLES.NEW;
+const isRuler = (role) => Object.values(RULER_ROLES).includes(role);
 // Lines drawn thinner than the change's own, and lines always dashed: the
-// old version's ruler, never the re-scored one.
+// old version's ruler, and the new one's while the original scores show,
+// never the re-scored one.
 const thinLine = (role) =>
   role === "overall" || role === "counterfactual" || isRuler(role);
 const dashedLine = (role) =>
-  role === "counterfactual" || role === RULER_ROLES.OLD;
+  role === "counterfactual" ||
+  role === RULER_ROLES.OLD ||
+  role === RULER_ROLES.NEW_ORIGINAL;
 
 // The lines that draw what the chart reported, before and after the change.
 const REPORTED_ROLES = ["overall", "movement"];

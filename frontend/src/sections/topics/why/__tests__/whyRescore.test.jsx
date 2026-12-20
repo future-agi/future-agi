@@ -47,7 +47,7 @@ import {
   rescoreOffer,
   rescoreToggle,
   rescoredResult,
-  withoutRescore,
+  withOriginalScores,
 } from "../whyRescore";
 
 const theme = createTheme({ palette: palette("light") });
@@ -165,25 +165,27 @@ describe("The re-score's offer and request", () => {
     expect(
       rescoreToggle(measured({ rescore: { ...RESCORE, status: "running" } })),
     ).toBeNull();
-    // Finished: the page shows the re-score, and the item goes back to the
-    // original scores with the design's toast, then forth again.
+    // Finished: the item keeps the design's label and toggles the re-scored
+    // ruler, checked while it is drawn, with the design's toast going back.
     const done = measured({ rescore: RESCORE });
     expect(rescoreToggle(done)).toEqual({
-      label: "Show original scores",
+      label: "Re-score with v4",
+      checked: true,
       toast: "Showing the original scores again.",
     });
     expect(rescoreToggle(done, true)).toEqual({
-      label: "Show Tone v4 (re-scored)",
-      toast: "Showing the traces re-scored with Tone v4 again.",
+      label: "Re-score with v4",
+      checked: false,
+      toast: "Re-scored with Tone v4: its ruler is drawn as the solid line.",
     });
-    // The original scores are the explanation without its re-score: no
-    // re-scored ruler or check is read from it.
-    const original = withoutRescore(done);
-    expect(original.rescore).toBeNull();
-    expect(original.result).toBe(done.result);
-    expect(rescoreModel(original)).toBeNull();
-    expect(rescoredResult(original)).toBe(done.result);
-    expect(withoutRescore(null)).toBeNull();
+    // The original scores keep the re-score's findings (its check and
+    // confidence still hold); only its ruler is no longer the re-scored line.
+    const original = withOriginalScores(done);
+    expect(original.rescore).toBe(RESCORE);
+    expect(rescoreModel(original).original).toBe(true);
+    expect(rescoreModel(done).original).toBe(false);
+    expect(rescoredResult(original)).toEqual(rescoredResult(done));
+    expect(withOriginalScores(null)).toBeNull();
   });
 
   it("reads the estimate from the 409 that starts nothing", async () => {
@@ -447,6 +449,21 @@ describe("What the re-score found", () => {
     expect(byDay[1].data.map((point) => point.y)).toEqual([79, 79, 79, 79]);
     // Without two days of rulers the lines stay as they were.
     expect(withRulers(base, { path }, { ...model, rulers: [] })).toBe(base);
+    // With the original scores shown, the new version's ruler is a faint
+    // dashed ruler again, not named re-scored.
+    const original = rescoreModel(
+      withOriginalScores({ ...measured(), rescore: RESCORE }),
+    );
+    expect(
+      withRulers(base, { path, offset: 0 }, original).map((line) => [
+        line.name,
+        line.role,
+      ]),
+    ).toEqual([
+      ["Overall", "overall"],
+      ["Tone v3", RULER_ROLES.OLD],
+      ["Tone v4", RULER_ROLES.NEW_ORIGINAL],
+    ]);
   });
 
   it("names the rulers under the chart, with the caption", () => {
@@ -464,6 +481,21 @@ describe("What the re-score found", () => {
     );
     expect(screen.getByTestId("why-rulers-caption")).toHaveTextContent(
       RULERS_CAPTION,
+    );
+  });
+
+  it("names the new version's ruler plainly while the original scores show", () => {
+    const explanation = withOriginalScores({ ...measured(), rescore: RESCORE });
+    render(
+      withTheme(
+        <RulersLegend
+          model={rescoreModel(explanation)}
+          result={explanation.result}
+        />,
+      ),
+    );
+    expect(screen.getByTestId("why-rulers-legend")).toHaveTextContent(
+      "Tone v3 91%Tone v4 79%Reported 79%",
     );
   });
 });

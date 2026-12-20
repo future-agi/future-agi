@@ -5,7 +5,13 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 
-const state = vi.hoisted(() => ({ flag: true, canRun: true }));
+const state = vi.hoisted(() => ({
+  flag: true,
+  canRun: true,
+  // The project's saved explanations, and each one's detail by id.
+  saved: [],
+  details: {},
+}));
 
 vi.mock("../whyExplainerFlag", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -18,10 +24,25 @@ vi.mock("src/sections/projects/runPermission", async (importOriginal) => ({
 vi.mock("../whyApi", async (importOriginal) => ({
   ...(await importOriginal()),
   startExplanation: vi.fn(),
+  useWhyExplanation: (id) => ({ data: state.details[id] }),
+}));
+vi.mock("../whyList", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useWhyExplanations: (projectId, { enabled = true } = {}) => ({
+    data: enabled ? state.saved : undefined,
+  }),
 }));
 
 import AskWhyLink from "../AskWhyLink";
-import { askAnswered, askStep, askStepWords, askWhyAnswer } from "../askWhy";
+import {
+  askAnswered,
+  askSinceWords,
+  askStep,
+  askStepWords,
+  askWhyAnswer,
+  isResolutionQuestion,
+  resolutionExplanationOf,
+} from "../askWhy";
 import { startExplanation } from "../whyApi";
 
 const theme = createTheme({ palette: palette("light") });
@@ -107,7 +128,10 @@ describe("the timeline's Why link", () => {
       <div data-testid="landed">{`${pathname} ${JSON.stringify(opened)}`}</div>
     );
   }
-  const renderLink = (summary = { timeline: timeline() }) =>
+  const renderLink = (
+    summary = { timeline: timeline() },
+    question = { configId: CONFIG, labels: ["Yes", "No"] },
+  ) =>
     render(
       <ThemeProvider theme={theme}>
         <MemoryRouter initialEntries={["/dashboard/insights/p1/ask/r1"]}>
@@ -118,7 +142,7 @@ describe("the timeline's Why link", () => {
                 <AskWhyLink
                   projectId="p1"
                   taskId="t1"
-                  question={{ configId: CONFIG, labels: ["Yes", "No"] }}
+                  question={question}
                   summary={summary}
                   runWindow={["2026-11-24T00:00:00Z", "2026-11-30T00:00:00Z"]}
                 />
@@ -172,5 +196,149 @@ describe("the timeline's Why link", () => {
     renderLink();
     expect(screen.queryByTestId("ask-why-link")).toBeNull();
     state.canRun = true;
+  });
+
+  // The project's whole resolution rate fell 75.2% → 70.1% from Dec 14,
+  // mostly a new kind of request, as its saved explanation says.
+  const RESOLUTION_ROW = {
+    id: "mix1",
+    status: "completed",
+    family: "users",
+    confidence: "likely",
+    headline: "Cancel subscription · 2.98 of 5.11 points",
+    metric: {
+      type: "topic_measure",
+      id: "resolution_rate",
+      lens: "want",
+      name: "All topics",
+    },
+    snapshot_at: "2026-12-19T17:55:17Z",
+  };
+  const RESOLUTION_DETAIL = {
+    id: "mix1",
+    result: {
+      series: { unit: "%", points: [] },
+      change: {
+        is_noise: false,
+        segments: [{ mean: 75.17 }],
+        onset: { delta: -5.11 },
+      },
+    },
+  };
+  const RESOLVE = {
+    configId: CONFIG,
+    labels: ["Yes", "No"],
+    question: "Did the assistant resolve the customer's issue?",
+    fullQuestion: "Did the assistant resolve the customer's issue?",
+  };
+
+  it("links a resolution question with no step in the run to the project's own explanation, since last week", async () => {
+    state.flag = true;
+    state.canRun = true;
+    state.saved = [RESOLUTION_ROW];
+    state.details = { mix1: RESOLUTION_DETAIL };
+    const started = vi.mocked(startExplanation).mock.calls.length;
+    try {
+      // No day inside the run stands out (a 2-point drift).
+      renderLink({ timeline: timeline(0.12) }, RESOLVE);
+      expect(screen.queryByTestId("ask-why-link")).toBeNull();
+      const link = screen.getByTestId("ask-why-since");
+      // The rate fell, so "No" rose.
+      expect(link).toHaveTextContent("Why “No” rose");
+      fireEvent.click(link);
+      // It opens the saved explanation; it starts none.
+      expect(await screen.findByTestId("landed")).toHaveTextContent(
+        '/dashboard/insights/p1/reports/why/mix1 {"from":"ask","back":"/dashboard/insights/p1/ask/r1"}',
+      );
+      expect(vi.mocked(startExplanation).mock.calls).toHaveLength(started);
+    } finally {
+      state.saved = [];
+      state.details = {};
+    }
+  });
+
+  it("gives other questions, or a project with no such explanation, no fallback link", () => {
+    state.flag = true;
+    state.saved = [RESOLUTION_ROW];
+    state.details = { mix1: RESOLUTION_DETAIL };
+    try {
+      // Not a resolution question.
+      renderLink({ timeline: timeline(0.12) });
+      expect(screen.queryByTestId("ask-why-since")).toBeNull();
+      // Normal ups and downs, or a topic's own rate, are not the project's
+      // move.
+      state.saved = [
+        { ...RESOLUTION_ROW, family: "noise" },
+        {
+          ...RESOLUTION_ROW,
+          id: "t1",
+          metric: { ...RESOLUTION_ROW.metric, topic_id: "topic-1" },
+        },
+      ];
+      renderLink({ timeline: timeline(0.12) }, RESOLVE);
+      expect(screen.queryByTestId("ask-why-since")).toBeNull();
+      // Nor with the explainer off.
+      state.saved = [RESOLUTION_ROW];
+      state.flag = false;
+      renderLink({ timeline: timeline(0.12) }, RESOLVE);
+      expect(screen.queryByTestId("ask-why-since")).toBeNull();
+    } finally {
+      state.flag = true;
+      state.saved = [];
+      state.details = {};
+    }
+  });
+});
+
+describe("the resolution question's fallback words", () => {
+  it("reads which questions ask about resolving the issue", () => {
+    expect(
+      isResolutionQuestion({
+        fullQuestion: "Did the assistant resolve the customer's issue?",
+      }),
+    ).toBe(true);
+    expect(isResolutionQuestion({ question: "Was it resolved?" })).toBe(true);
+    expect(isResolutionQuestion({ question: "Was the tone polite?" })).toBe(
+      false,
+    );
+    expect(isResolutionQuestion(null)).toBe(false);
+  });
+
+  it("takes the newest finished move of the project's resolution rate", () => {
+    const row = (id, at, extra = {}) => ({
+      id,
+      status: "completed",
+      family: "users",
+      metric: { type: "topic_measure", id: "resolution_rate", lens: "want" },
+      snapshot_at: at,
+      ...extra,
+    });
+    expect(
+      resolutionExplanationOf([
+        row("old", "2026-12-10T00:00:00Z"),
+        row("new", "2026-12-19T00:00:00Z"),
+        row("running", "2026-12-20T00:00:00Z", { status: "running" }),
+      ])?.id,
+    ).toBe("new");
+    expect(resolutionExplanationOf(undefined)).toBeNull();
+  });
+
+  it("words the move as the design does, No rising as the rate falls", () => {
+    const fell = { before: 75.17, after: 70.06, delta: -5.11 };
+    expect(
+      askSinceWords(
+        "No",
+        fell,
+        ["75.2%", "70.1%"],
+        "Cancel subscription · Likely",
+      ),
+    ).toEqual({
+      label: "Why “No” rose",
+      tip: "Why did “No” go up since last week? Resolution rate went from 75.2% last week to 70.1% this week. Cancel subscription · Likely",
+    });
+    expect(askSinceWords("Yes", fell, ["75.2%", "70.1%"]).label).toBe(
+      "Why “Yes” fell",
+    );
+    expect(askSinceWords("No", { ...fell, delta: 0 }, ["", ""])).toBeNull();
   });
 });
