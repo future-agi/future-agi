@@ -242,7 +242,9 @@ Welcome.propTypes = { onNew: PropTypes.func.isRequired };
 
 export default function AskPage() {
   const { observeId } = useParams();
-  const { inHub, unitWord } = useInsightsHub();
+  // The hub's word for the project's unit ("session", "run", "call"), not
+  // the unitWord helper, which words a count of a unit.
+  const { inHub, unitWord: hubUnitWord } = useInsightsHub();
   const { enqueueSnackbar } = useSnackbar();
   const railKey = inHub ? `hub-${RAIL_KEY}` : RAIL_KEY;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -258,7 +260,7 @@ export default function AskPage() {
   // With no unit named, the project's own: an agent's runs and a voice
   // project's calls are its traces, anything else asks about sessions.
   const ownUnit =
-    voice || (inHub && HUB_TRACE_PROJECTS.has(unitWord))
+    voice || (inHub && HUB_TRACE_PROJECTS.has(hubUnitWord))
       ? "traces"
       : "sessions";
   const unit = UNITS[unitParam]
