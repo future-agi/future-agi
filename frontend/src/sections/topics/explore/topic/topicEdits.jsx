@@ -58,7 +58,13 @@ export async function undoTopicChange({
  * `optimistic` ({apply, revert}) draws the change before the server has it:
  * `apply` runs at once and `revert` when the change fails or on Undo (and
  * `apply` again if the undo is refused); the refreshed reads confirm it.
+ *
+ * `lasting` keeps the message (and its Undo) up for LASTING_MS: a split or
+ * merge shows its result elsewhere only once the topics re-sort, so its
+ * Undo must outlast that.
  */
+export const LASTING_MS = 20000;
+
 export async function runTopicEdit({
   client,
   projectId,
@@ -70,6 +76,7 @@ export async function runTopicEdit({
   onUndone,
   openTopic,
   optimistic,
+  lasting = false,
 }) {
   let result;
   optimistic?.apply();
@@ -100,6 +107,7 @@ export async function runTopicEdit({
   const open = openTopic && made ? () => openTopic(made) : null;
   enqueueSnackbar(typeof message === "function" ? message(result) : message, {
     variant: "success",
+    ...(lasting ? { autoHideDuration: LASTING_MS } : {}),
     ...(editId || open
       ? {
           action: (key) => (

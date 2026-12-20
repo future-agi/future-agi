@@ -1151,11 +1151,13 @@ function ScopedTopic({
           message: `Merged "${topic.name}" into "${extra.target?.name ?? ""}". Its ${units} count there now.`,
           onDone: () => navigate(path(body.into)),
           onUndone: () => navigate(path(topicId)),
+          lasting: true,
         });
       case "split":
         return edit(body, {
           message: `Split into ${body.parts.length} topics. They sort the last 30 days.`,
           onDone: () => navigate(back),
+          lasting: true,
         });
       case "hide":
         return edit(body, {
