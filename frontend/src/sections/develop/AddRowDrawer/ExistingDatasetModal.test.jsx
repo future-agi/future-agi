@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { getExistingDatasetConfigValues } from "./existingDatasetMapping";
+import {
+  getExistingDatasetConfigValues,
+  mergeTargetDatasetColumns,
+} from "./existingDatasetMapping";
 import { getAddRowsFromExistingPayload } from "./existingDatasetPayload";
 import { getCreatedDatasetCopyId } from "./existingDatasetResponse";
 import { existingDatasetValidationSchema } from "./validation";
@@ -124,5 +127,42 @@ describe("getExistingDatasetConfigValues", () => {
         "Source only": "",
       },
     });
+  });
+
+  it("remaps to updated target column names after a column rename", () => {
+    expect(
+      getExistingDatasetConfigValues(
+        [{ id: "source-1", name: "Renamed Column" }],
+        {
+          isAddingToExistingDataset: true,
+          targetColumns: [{ id: "target-1", name: "Renamed Column" }],
+        },
+      ),
+    ).toEqual({
+      mapping: {
+        "Renamed Column": "target-1",
+      },
+    });
+  });
+});
+
+describe("mergeTargetDatasetColumns", () => {
+  it("prefers freshly fetched renamed columns over stale locally created entries", () => {
+    const merged = mergeTargetDatasetColumns(
+      [
+        { id: "col-1", name: "Renamed Column" },
+        { id: "col-2", name: "Existing Column" },
+      ],
+      [
+        { id: "col-1", name: "Old Column Name" },
+        { id: "col-3", name: "Newly Created Column" },
+      ],
+    );
+
+    expect(merged).toEqual([
+      { id: "col-1", name: "Renamed Column" },
+      { id: "col-2", name: "Existing Column" },
+      { id: "col-3", name: "Newly Created Column" },
+    ]);
   });
 });

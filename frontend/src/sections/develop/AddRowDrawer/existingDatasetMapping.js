@@ -21,3 +21,21 @@ export function getExistingDatasetConfigValues(
 
   return { mapping: { ...mapping } };
 }
+
+export function mergeTargetDatasetColumns(
+  fetchedColumns = [],
+  createdColumns = [],
+) {
+  const byId = new Map();
+  for (const column of fetchedColumns || []) {
+    if (column?.id) {
+      byId.set(column.id, column);
+    }
+  }
+  for (const column of createdColumns || []) {
+    if (column?.id && !byId.has(column.id)) {
+      byId.set(column.id, column);
+    }
+  }
+  return Array.from(byId.values());
+}

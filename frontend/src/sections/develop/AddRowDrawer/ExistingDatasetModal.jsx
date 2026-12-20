@@ -44,7 +44,10 @@ import { ConfirmDialog } from "src/components/custom-dialog";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
-import { getExistingDatasetConfigValues } from "./existingDatasetMapping";
+import {
+  getExistingDatasetConfigValues,
+  mergeTargetDatasetColumns,
+} from "./existingDatasetMapping";
 import { getAddRowsFromExistingPayload } from "./existingDatasetPayload";
 import { getCreatedDatasetCopyId } from "./existingDatasetResponse";
 import { isSurfaceShown } from "src/launch/launchSwitch";
@@ -258,16 +261,45 @@ const ExistingDatasetModal = ({
     Array.isArray(datasetList) && sourceOptions.length === 0;
   const noSourceReasonId = useId();
 
-  const { data: currentDatasetColumns } = useGetDatasetColumns(dataset, {
-    enabled: !!dataset,
+  const {
+    data: currentDatasetColumns,
+    refetch: refetchCurrentDatasetColumns,
+  } = useGetDatasetColumns(dataset, {
+    enabled: Boolean(open && dataset),
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 
-  const { data: selectedDatasetColumn, isLoading: isSelectedDatasetColumn } =
-    useGetDatasetColumns(
-      selectedValue,
-      { enabled: !!selectedValue && !!dataType },
-      { include_prompt: dataType === "ImportDataPromptConfiguration" },
-    );
+  const {
+    data: selectedDatasetColumn,
+    isLoading: isSelectedDatasetColumn,
+    refetch: refetchSelectedDatasetColumns,
+  } = useGetDatasetColumns(
+    selectedValue,
+    {
+      enabled: Boolean(open && selectedValue && dataType),
+      staleTime: 0,
+      refetchOnMount: "always",
+    },
+    { include_prompt: dataType === "ImportDataPromptConfiguration" },
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    if (dataset) {
+      refetchCurrentDatasetColumns();
+    }
+    if (selectedValue && dataType) {
+      refetchSelectedDatasetColumns();
+    }
+  }, [
+    open,
+    dataset,
+    selectedValue,
+    dataType,
+    refetchCurrentDatasetColumns,
+    refetchSelectedDatasetColumns,
+  ]);
 
   useEffect(() => {
     setSelectedDatasetColumns([]);
@@ -343,6 +375,8 @@ const ExistingDatasetModal = ({
     onClose();
     reset();
     setCheckboxHandle({});
+    setNewColumnsData([]);
+    setSelectedDatasetColumns([]);
   };
 
   const closeDrawer = (skipConfirm = false) => {
@@ -373,6 +407,7 @@ const ExistingDatasetModal = ({
         },
       });
       setNewColumnsData((pre) => [...pre, createdColumn]);
+      refetchCurrentDatasetColumns();
       enqueueSnackbar("Successfully Created New Column", {
         variant: "success",
       });
@@ -772,32 +807,18 @@ const ExistingDatasetModal = ({
                           Object.keys(configData.mapping).length > 0 &&
                           selectedDatasetColumns?.length > 0 &&
                           selectedDatasetColumns.map((field) => {
-                            let allColumns = [];
-
                             const arr =
                               (dataset
                                 ? currentDatasetColumns
                                 : selectedDatasetColumns) || [];
 
-                            allColumns = arr.map((item) => ({
+                            let allColumns = mergeTargetDatasetColumns(
+                              arr,
+                              dataset ? newColumnData : [],
+                            ).map((item) => ({
                               headerName: item.name,
                               field: item.id,
                             }));
-
-                            if (newColumnData) {
-                              newColumnData.forEach((item) => {
-                                allColumns.push({
-                                  headerName: item.name,
-                                  field: item.id,
-                                });
-                              });
-                            }
-
-                            allColumns = Array.from(
-                              new Map(
-                                allColumns.map((item) => [item.field, item]),
-                              ).values(),
-                            );
                             // v2.1 g8: adding rows, any field can be skipped.
                             if (dataset && allColumns.length)
                               allColumns = [
