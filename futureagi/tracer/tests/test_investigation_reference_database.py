@@ -57,8 +57,10 @@ def test_investigation_plain_reference_seeds_and_verifies_on_current_models(
     verify_jobs = programs["VERIFY_JOBS"]
 
     # The backfill source check is for pre-0117 sources only: these models
-    # already carry 0117's issue fields, so it refuses before any write.
-    with pytest.raises(AssertionError, match="field inventory drift Group"):
+    # are newer, so it refuses before any write. It accepts 0117's issue
+    # fields on Group and Member (dev's post-0117 allowance), so the first
+    # refusal may come from Finding's v1.68.0 fields instead of Group.
+    with pytest.raises(AssertionError, match="field inventory drift (Group|Finding)"):
         _run(programs, "PREPARE", arguments)
 
     prepared = _run(programs, "PLAIN_PREPARE", arguments)
