@@ -243,6 +243,18 @@ export default function ChatListPanel() {
       useFalconStore.getState().setShowCustomize(false);
       if (isOnFalconPage)
         navigate(`/dashboard/falcon-ai/${id}`, { replace: true });
+      // Ask for the stream status alongside the history, and apply it on its
+      // own: a slow or failed history lookup must not hide a running reply.
+      checkStreamStatus(id)
+        .then((s) => {
+          if (!isCurrent()) return;
+          // Only a reply that is still being generated locks the composer;
+          // "done", "error", "cancelled" and "none" mean the chat is idle.
+          setStreaming(s.result?.stream_status === "running", null);
+        })
+        .catch(() => {
+          /* non-critical: the chat stays idle */
+        });
       try {
         const data = await getConversation(id);
         if (!isCurrent()) return;
@@ -255,15 +267,6 @@ export default function ChatListPanel() {
           created_at: m.created_at,
         }));
         setMessages(msgs);
-        try {
-          const s = await checkStreamStatus(id);
-          if (!isCurrent()) return;
-          // Only a reply that is still being generated locks the composer;
-          // "done", "error", "cancelled" and "none" mean the chat is idle.
-          setStreaming(s.result?.stream_status === "running", null);
-        } catch {
-          /* non-critical */
-        }
       } catch {
         /* failed */
       }

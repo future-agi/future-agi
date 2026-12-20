@@ -63,6 +63,11 @@ const FIXED_TABS = [
   },
   { key: "users", label: "Users", icon: "solar:user-linear", shortcut: "3" },
   { key: "query", label: "Query", icon: "solar:database-linear" },
+  {
+    key: "score-analytics",
+    label: "Score Analytics",
+    icon: "solar:chart-2-linear",
+  },
   // Letter shortcut so the digit shortcuts of saved views don't shift.
   // Insights is Enterprise: without it the tab is marked and opens its gate.
   {
@@ -208,7 +213,9 @@ const ObserveTabBar = ({
   const { user } = useAuthContext();
   const { canEdit } = useObserveProjectPermissions();
   const showCreateView =
-    canEdit && canSaveView && !["insights", "query"].includes(activeTab);
+    canEdit &&
+    canSaveView &&
+    !["insights", "query", "score-analytics"].includes(activeTab);
   // Only show trace-list views (traces/spans/voice) — exclude "imagine" tabs (those belong to trace detail)
   const customViews = (savedViewsData?.custom_views ?? []).filter(
     (v) => v.tab_type !== "imagine",
