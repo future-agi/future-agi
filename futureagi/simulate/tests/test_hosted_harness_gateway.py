@@ -12462,7 +12462,7 @@ def test_harness_observability_url_does_not_reroute_exporting_traceai_agent(
     assert world.export_log() == []
     assert world.mark["FI_SIMULATION_EXPORT"] == "our_keys"
     assert world.mark["FI_TRACES_URL"] == _COLLECTOR
-    assert "FI_BASE_URL" not in world.mark
+    assert world.mark["FI_BASE_URL"] == _COLLECTOR
     assert world.secrets == {
         "OPENAI_API_KEY": "sk-customer-openai",
         **_INGEST_PAIR,
