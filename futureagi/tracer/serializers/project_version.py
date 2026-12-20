@@ -97,7 +97,16 @@ class ProjectVersionSerializer(serializers.ModelSerializer):
         annotations_field = cast(
             serializers.PrimaryKeyRelatedField, self.fields["annotations"]
         )
-        organization = getattr(request, "organization", None)
+        if hasattr(request, "organization"):
+            organization = request.organization
+        else:
+            user = getattr(request, "user", None)
+            if user is not None and getattr(user, "is_authenticated", False):
+                from accounts.utils import get_user_organization
+
+                organization = get_user_organization(user)
+            else:
+                organization = None
         if not organization or withholds_workspace_rows(request):
             project_field.queryset = Project.objects.none()
             annotations_field.queryset = Annotations.objects.none()

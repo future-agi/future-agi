@@ -8,6 +8,8 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.serializers.project_version import ProjectVersionSerializer
@@ -112,7 +114,7 @@ def test_mutating_actions_without_workspace_require_org_wide_authority(
 ):
     OrganizationMembership.no_workspace_objects.filter(
         organization=organization, user=user
-    ).update(role="Member")
+    ).update(role=OrganizationRoles.MEMBER, level=Level.MEMBER)
     user.refresh_from_db()
 
     request = _make_request(

@@ -97,7 +97,14 @@ def _parse_zero_based_pagination(
 
 
 def _get_request_organization(request):
-    return getattr(request, "organization", None)
+    if hasattr(request, "organization"):
+        return request.organization
+    user = getattr(request, "user", None)
+    if user is None or not getattr(user, "is_authenticated", False):
+        return None
+    from accounts.utils import get_user_organization
+
+    return get_user_organization(user)
 
 
 def _project_workspace_scope_q(request, project_prefix="project__"):
@@ -264,7 +271,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
         super().check_permissions(request)
         if self.action not in self._MUTATING_ACTIONS:
             return
-        org = getattr(request, "organization", None)
+        org = _get_request_organization(request)
         if org is None:
             self.permission_denied(
                 request, message="An active organization is required."
