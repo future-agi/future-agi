@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, overload
 from django.db.models import (
     BooleanField,
     ExpressionWrapper,
+    F,
     Q,
     QuerySet,
     TextField,
@@ -406,6 +407,7 @@ def call_rollups(
         .annotate(
             rollup_ref=scenario_ref(),
             rollup_trial=KT("call_metadata__harness_trial_index"),
+            result_environment_error=F("result_environment_error"),
         )
         .values_list(
             "id",
@@ -584,6 +586,7 @@ def build_reliability(
             reliability_failure_code=KT(
                 "call_metadata__hosted_harness_receipt__failure__code"
             ),
+            result_environment_error=F("result_environment_error"),
         )
         .values_list(
             "id",
