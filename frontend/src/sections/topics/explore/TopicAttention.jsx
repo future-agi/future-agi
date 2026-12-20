@@ -1370,8 +1370,10 @@ function Side({
           muted={Boolean(live)}
         />
       );
-  // A live card shows a change only as big as a table row would show.
-  const change = !live || strongChange(topic.measure, measure.unit);
+  // A live card shows a change only as big as a table row would show, and
+  // none when the filters leave it no before.
+  const change =
+    !topic.noBefore && (!live || strongChange(topic.measure, measure.unit));
   // What Simulate found for this topic's fix, once a run has a result.
   const tried = live ? topic.simulation ?? null : null;
   // The card's one action: Simulate fix where the server says a fix can be
@@ -1726,8 +1728,12 @@ export default function TopicAttention({
   // against a count goal, not the measure.
   const perDay = live && lead.countValue ? lead.countValue : null;
   const volume = !perDay && lead.measure.value == null;
-  // A live card shows a change only as big as a table row would show.
-  const change = !perDay && (!live || strongChange(lead.measure, measure.unit));
+  // A live card shows a change only as big as a table row would show, and
+  // none when the filters leave it no before (overview.js dChip).
+  const change =
+    !perDay &&
+    !lead.noBefore &&
+    (!live || strongChange(lead.measure, measure.unit));
   const declining =
     change &&
     Number.isFinite(lead.measure.delta) &&

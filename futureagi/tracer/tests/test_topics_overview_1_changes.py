@@ -795,6 +795,67 @@ def test_filtered_to_a_prompt_release_by_the_version_it_names(
     assert first["title"] == "Refund status"
 
 
+# A release late in the week before leaves the filter units there too, all
+# after the release (123 on the demo): they were read as the before, the
+# drop vanished and the card with it.
+def test_a_filter_on_the_release_reads_no_before_from_units_after_it(
+    observe_project, monkeypatch
+):
+    live(observe_project)
+    attributed(monkeypatch, name="Prompt v2.4", version="v2.4")
+    refunds = topic(observe_project, "Refund status")
+    now_facts = many(
+        observe_project, refunds, 100, 61, attrs={"prompt_version": "v2.4"}
+    )
+    many(
+        observe_project,
+        refunds,
+        100,
+        92,
+        started_at=LAST_WEEK,
+        attrs={"prompt_version": "v2.3"},
+    )
+    after = many(
+        observe_project,
+        refunds,
+        40,
+        24,
+        started_at=LAST_WEEK,
+        attrs={"prompt_version": "v2.4"},
+    )
+    kept = {f.unit_id for f in now_facts}
+    kept_after = {f.unit_id for f in after}
+    fake_scope(
+        monkeypatch, lambda window: kept if window[1] > WINDOW[0] else kept_after
+    )
+    first = cards(observe_project, unit_ids=kept, filters=PROMPT_FILTER)["cards"][0]
+    assert (
+        first["filtered_note"] == "Filtered to Prompt v2.4 only, so there is no before"
+    )
+    assert first["value"]["before"] is None
+    assert first["title"] == "Refund status"
+
+
+def test_a_version_filter_holds_one_value_to_name_a_release():
+    assert changes._pinned_versions(PROMPT_FILTER) == {"v2.4"}
+    assert changes._pinned_versions(FILTER) == {"v2.4"}
+    two = [
+        {
+            "column_id": "prompt_version",
+            "filter_config": {
+                "filter_type": "text",
+                "filter_op": "in",
+                "filter_value": ["v2.3", "v2.4"],
+            },
+        }
+    ]
+    assert changes._pinned_versions(two) == set()
+    assert changes._release_kept({"name": "Prompt v2.4", "version": "v2.4"}, {"v2.4"})
+    assert changes._release_kept({"name": "v2.4", "version": ""}, {"v2.4"})
+    assert not changes._release_kept({"name": "v2.5", "version": ""}, {"v2.4"})
+    assert not changes._release_kept(None, {"v2.4"})
+
+
 def test_no_cards_without_topics(observe_project):
     live(observe_project)
     assert cards(observe_project) == {"hero_id": None, "cards": []}

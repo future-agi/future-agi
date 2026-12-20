@@ -113,7 +113,10 @@ def _unit_ids(gm, request, project, unit: str, filters: list, window):
             "These filters took too long to read. Narrow them and try again.",
             code="filters_unavailable",
         )
-    return (None if found is None else set(found)), None
+    # A set as it came (scope.AllUnits stays one).
+    if found is None or isinstance(found, set):
+        return found, None
+    return set(found), None
 
 
 def _data_unavailable(gm):

@@ -637,6 +637,8 @@ describe("the status line", () => {
   });
 
   it("shortens a count past 100k to whole thousands", async () => {
+    const week = overviewOf([REFUNDS], { sessions: 184230 });
+    serve({ overview: () => ok(week) });
     setup({ config: { coverage: { sessions_sorted: 184230 } } });
     await table();
     expect(status()).toHaveTextContent(/^184k sessions$/);
@@ -645,9 +647,43 @@ describe("the status line", () => {
   // Counts under 10,000 were exact ("6,233 runs"); the design compacts
   // from 1,000 up.
   it("compacts a count from a thousand up, as the design does", async () => {
+    const week = overviewOf([REFUNDS], { sessions: 6233 });
+    serve({ overview: () => ok(week) });
     setup({ config: { coverage: { sessions_sorted: 6233 } } });
     await table();
     expect(status()).toHaveTextContent(/^6\.2k sessions$/);
+  });
+
+  // The line read the coverage's own week count ("183k") while the table
+  // counted the read's 182,025 sessions.
+  it("counts the same sessions as the table it heads", async () => {
+    const week = overviewOf([REFUNDS], { sessions: 182025 });
+    serve({ overview: () => ok(week) });
+    setup({ config: { coverage: { sessions_sorted: 183116 } } });
+    await table();
+    expect(status()).toHaveTextContent(/^182k sessions$/);
+  });
+
+  // A filtered read can take a while; the line kept the unfiltered week.
+  it("says the matches are being counted while the filtered read is on its way", async () => {
+    const liveCohorts = createLiveCohorts("one", "ws");
+    const cohort = liveCohorts.save([
+      {
+        field: "duration",
+        fieldType: "number",
+        apiColType: "SYSTEM_METRIC",
+        operator: "greater_than",
+        value: "60",
+      },
+    ]);
+    serve({ overview: never });
+    setup({
+      entry: `/?cohort=${cohort}`,
+      liveCohorts,
+      config: { coverage: { sessions_sorted: 184230 } },
+    });
+    await waitFor(() => expect(readsOf("overview")).toBe(1));
+    expect(status()).toHaveTextContent(/^Filtered · Counting…$/);
   });
 
   it("says Sorting while a grouping is sorted again, never every one counted", async () => {

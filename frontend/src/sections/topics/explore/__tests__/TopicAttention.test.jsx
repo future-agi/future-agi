@@ -491,6 +491,24 @@ describe("Worth your attention on live Topics", () => {
     expect(screen.getByText(note)).toBeVisible();
   });
 
+  // The coding card kept a green "↑ 7" beside 32% under "no before".
+  it("draws no change beside a card with no before", () => {
+    const note = "Filtered to Agent 1.9 only, so there is no before";
+    renderCards({
+      ranked: [
+        {
+          ...refund,
+          headline: "Upgrade a dependency",
+          measure: { value: 0.32, previous: 0.25, delta: 0.07 },
+          filteredNote: note,
+          noBefore: true,
+        },
+      ],
+    });
+    expect(screen.getByText(note)).toBeVisible();
+    expect(screen.queryByText(/^[↑↓]/)).toBeNull();
+  });
+
   it("shows a peak's share of that ask against everyone's", () => {
     const peak = {
       ...address,

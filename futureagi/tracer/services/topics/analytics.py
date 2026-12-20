@@ -1075,7 +1075,29 @@ def _prev_unit_ids(project, config, filters, prev_window):
             "topics_overview_prev_scope_unreadable", project_id=str(project.id)
         )
         return set()
-    return None if found is None else set(found)
+    # A set as it came (scope.AllUnits stays one).
+    return None if found is None else found if isinstance(found, set) else set(found)
+
+
+def prefetch_scopes(project, config, window, compare: str, filters) -> None:
+    """Reads the units the hub filters keep in the compare window and over
+    the daily chart's DAILY_DAYS at once (``prefetch``), so a filtered read
+    waits for the slower of them, not for both: the reads that follow
+    (``_prev_unit_ids``) find them in the scope's cache."""
+    end = window[1]
+    spans = [(end - timedelta(days=DAILY_DAYS), end)]
+    try:
+        compared = compare_window(project, window, compare)
+    except CompareError:
+        compared = {"start": None}
+    if compared.get("start") is not None:
+        spans.append((compared["start"], compared["end"]))
+    prefetch(
+        [
+            lambda span=span: _prev_unit_ids(project, config, filters, span)
+            for span in spans
+        ]
+    )
 
 
 def why_refs(project, lens: str, rows: list[dict], window, measure_id: str) -> dict:
@@ -1768,6 +1790,8 @@ def _overview_body(
             ),
         )
 
+    if unit_ids is not None and filters:
+        prefetch_scopes(project, config, window, compare, filters)
     if stamp is not None and unit_ids is None:
         # A first read of the scope: its independent reads at once.
         compared = compare_window(project, window, compare)

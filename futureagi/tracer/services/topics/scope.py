@@ -23,7 +23,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import uuid
+import zlib
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 
@@ -37,13 +39,19 @@ Window = tuple[datetime, datetime]
 
 UNITS = ("sessions", "traces")
 DATE_COLUMNS = ("created_at", "start_time")
-# Matches of this many units or fewer are kept for a few minutes: one page
-# asks the same question of several Topics endpoints at once.
+# Matches are kept for a few minutes: one page asks the same question of
+# several Topics endpoints at once. Up to CACHE_MAX_IDS ids are kept as a
+# list; more are kept compressed, while that stays under CACHE_MAX_BYTES.
 CACHE_MAX_IDS = 20000
+CACHE_MAX_BYTES = 16 * 1024 * 1024
 CACHE_SECONDS = 300
+# Every matching unit is read, so a filtered count is exact. A filter
+# keeping more than this many is refused (TOO_MANY), never sampled.
+MAX_MATCHED = 1_000_000
 NIL_UUID = "00000000-0000-0000-0000-000000000000"
 FILTERS_UNREADABLE = "filters_unreadable"
 TOO_SLOW = "These filters took too long to read. Narrow them and try again."
+TOO_MANY = "These filters keep too many units to count. Narrow them or the dates."
 BAD_UNIT = "Topics reads sessions or traces."
 CANT_READ = "These filters can't be read on the server."
 
@@ -76,52 +84,42 @@ ORG_VALUES_PER_FIELD = 100
 # The server's cap on the one statement E22 runs.
 ORG_READ_CAP_MS = 8000
 
-# One statement for every project: each span at its latest version, then
-# each field's values per project, counted in traces (top 50 per field).
+# One statement for every project: each field's values per project, counted
+# in traces (top 50 per field). It reads the span rows as stored, without
+# first folding each span to its latest version: the count is of distinct
+# traces, so a span's repeated versions count once, and the fold (a GROUP BY
+# over every span of every project in the week) took ~8 s on 180,000
+# sessions a week, past ORG_READ_CAP_MS, where this takes ~2 s with the same
+# rows. The cost: until ClickHouse merges them, a span whose value changed
+# between versions lists both values, and a deleted span's earlier row
+# still lists its values (the demo week has neither: 1,786,855 rows, as
+# many spans). The panel lists values to pick; the counts are a guide.
 _ORG_VALUES_SQL = """
-WITH latest_spans AS (
-    SELECT
-        project_id,
-        trace_id,
-        id,
-        argMax(is_deleted, _version) AS latest_is_deleted,
-        argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id,
-        argMax(tuple(name), _version).1 AS v_name,
-        argMax(tuple(status), _version).1 AS v_status,
-        argMax(tuple(model), _version).1 AS v_model,
-        argMax(tuple(observation_type), _version).1 AS v_node_type,
-        argMax(tuple(service_name), _version).1 AS v_service_name,
-        argMax(tuple(provider), _version).1 AS v_provider,
-        argMax(tuple(prompt_version_id), _version).1 AS v_pv,
-        argMax(tuple(prompt_label_id), _version).1 AS v_pl
-    FROM spans
-    PREWHERE project_id IN %(project_ids)s
-      AND start_time >= %(window_start)s
-      AND start_time < %(window_end)s
-    GROUP BY project_id, trace_id, id, start_time
-)
 SELECT
     toString(project_id) AS project_id,
     kv.1 AS field,
     kv.2 AS v,
     uniqExact(trace_id) AS n
-FROM latest_spans
+FROM spans
 ARRAY JOIN [
-    ('name', if(latest_parent_span_id IS NULL OR latest_parent_span_id = '',
-        toString(v_name), '')),
-    ('status', toString(v_status)),
-    ('model', toString(v_model)),
-    ('node_type', toString(v_node_type)),
-    ('service_name', toString(v_service_name)),
-    ('provider', toString(v_provider)),
+    ('name', if(parent_span_id IS NULL OR parent_span_id = '',
+        toString(name), '')),
+    ('status', toString(status)),
+    ('model', toString(model)),
+    ('node_type', toString(observation_type)),
+    ('service_name', toString(service_name)),
+    ('provider', toString(provider)),
     ('prompt_name', toString(dictGetOrDefault('prompt_dict', 'prompt_name',
-        ifNull(v_pv, toUUID(%(nil)s)), ''))),
+        ifNull(prompt_version_id, toUUID(%(nil)s)), ''))),
     ('prompt_version', toString(dictGetOrDefault('prompt_dict', 'template_version',
-        ifNull(v_pv, toUUID(%(nil)s)), ''))),
+        ifNull(prompt_version_id, toUUID(%(nil)s)), ''))),
     ('prompt_label', toString(dictGetOrDefault('prompt_label_dict', 'name',
-        ifNull(v_pl, toUUID(%(nil)s)), '')))
+        ifNull(prompt_label_id, toUUID(%(nil)s)), '')))
 ] AS kv
-WHERE latest_is_deleted = 0
+PREWHERE project_id IN %(project_ids)s
+  AND start_time >= %(window_start)s
+  AND start_time < %(window_end)s
+WHERE is_deleted = 0
   AND kv.2 NOT IN ('', %(nil)s)
 GROUP BY project_id, field, v
 ORDER BY n DESC
@@ -132,6 +130,20 @@ LIMIT 50 BY project_id, field
 class ScopeUnavailable(ValueError):
     """Filters the server can't resolve. The view answers 400
     (``unavailable_response``) with this message."""
+
+
+class AllUnits(set):
+    """The ids of every unit in ``window``: what filters that keep them all
+    (Status is one of OK, ERROR) match. A set like any other, so a caller
+    may read it as one; a read over that window may skip narrowing to it
+    (``store.facts``), as it narrows nothing there."""
+
+    def __init__(self, ids=(), window: Window | None = None):
+        super().__init__(ids)
+        self.window = window
+
+    def __reduce__(self):
+        return (AllUnits, (sorted(self), self.window))
 
 
 # ─── Units a set of filters keeps ────────────────────────────────────────────
@@ -157,9 +169,51 @@ def _ceil_minute(value: datetime) -> datetime:
 def _cache_key(project_id, unit, narrowing, start, end, limit) -> str:
     items = sorted(json.dumps(item, sort_keys=True, default=str) for item in narrowing)
     raw = json.dumps(
-        [str(project_id), unit, items, start.isoformat(), end.isoformat(), int(limit)]
+        [
+            str(project_id),
+            unit,
+            items,
+            start.isoformat(),
+            end.isoformat(),
+            int(limit or 0),
+        ]
     )
     return "topics:scope:" + hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+
+def _packed(ids: set[str]):
+    """The ids as the cache keeps them: a sorted list up to CACHE_MAX_IDS,
+    else ``{"z": zlib of the newline-joined ids}`` (with ``"all"``, the
+    window, for AllUnits); None when even that is over CACHE_MAX_BYTES."""
+    ordered = sorted(ids)
+    if len(ordered) <= CACHE_MAX_IDS and not isinstance(ids, AllUnits):
+        return ordered
+    blob = zlib.compress("\n".join(ordered).encode("utf-8"), 1)
+    if len(blob) > CACHE_MAX_BYTES:
+        return None
+    packed: dict = {"z": blob}
+    if isinstance(ids, AllUnits) and ids.window is not None:
+        packed["all"] = [ids.window[0].isoformat(), ids.window[1].isoformat()]
+    return packed
+
+
+def _unpacked(hit) -> set[str] | None:
+    """The ids a cache entry holds (``_packed``), or None when it holds
+    none it can read."""
+    if isinstance(hit, list | tuple):
+        return set(hit)
+    if isinstance(hit, dict) and isinstance(hit.get("z"), bytes):
+        try:
+            text = zlib.decompress(hit["z"]).decode("utf-8")
+            ids = set(text.split("\n")) if text else set()
+            held = hit.get("all")
+            if held:
+                window = tuple(datetime.fromisoformat(value) for value in held)
+                return AllUnits(ids, window)
+        except (zlib.error, UnicodeDecodeError, TypeError, ValueError):
+            return None
+        return ids
+    return None
 
 
 def _canonical(unit: str, row_id: str) -> str:
@@ -184,22 +238,109 @@ def _window_item(start: datetime, end: datetime) -> dict:
     }
 
 
+_SESSION_COUNT_HEAD = re.compile(
+    r"\A\s*SELECT\s+count\(\s*DISTINCT\s+trace_session_id\s*\)\s+AS\s+total\b",
+    re.IGNORECASE,
+)
+
+
+def _session_ids_sql(builder) -> tuple[str, dict] | None:
+    """The statement listing every session the Sessions grid counts, ids
+    only: its own count statement (``build_count_query``) with the count
+    replaced by the distinct session ids. That reads the sessions' root
+    spans and the id remap alone, a few times faster than the list's id
+    statement, which also rolls up each session's usage. None when the
+    filters need the sessions' totals (duration, cost, tokens: the count
+    then reads the full roll-up) or the count isn't the shape expected; the
+    caller reads the list's id statement then."""
+    try:
+        if builder.has_having_filters():
+            return None
+        # The grid builds its page first; that binds the window its count
+        # statement reads.
+        builder.build()
+        sql, params = builder.build_count_query()
+    except Exception:  # noqa: BLE001 - the list's id statement reads it then
+        return None
+    head = _SESSION_COUNT_HEAD.match(sql or "")
+    if head is None:
+        return None
+    return (
+        "SELECT DISTINCT toString(trace_session_id) AS rid" + sql[head.end() :],
+        dict(params),
+    )
+
+
+def _every_match(rows_service, project_id: str, unit: str, pinned: list[dict]):
+    """Every unit ``pinned`` keeps, as (row id, 0), up to MAX_MATCHED + 1.
+    Sessions are read with the grid's count statement (``_session_ids_sql``)
+    where it applies; anything else through ``pick_rows``, as is a filter
+    the count statement can't read (a Prompt version filter names a column
+    its roots don't carry: ClickHouse refuses it)."""
+    from tracer.services.clickhouse.read_budget import is_read_budget_error
+
+    row_type = rows_service.ROW_TYPE[unit]
+    if row_type == "sessions":
+        builder, _ = rows_service._builder(str(project_id), row_type, pinned)
+        lean = _session_ids_sql(builder)
+        if lean is not None:
+            sql, params = lean
+            params["scope_cap"] = MAX_MATCHED + 1
+            try:
+                # Wrapped, as the count ends in its SETTINGS clause.
+                rows = rows_service._ch(
+                    f"SELECT rid FROM ({sql}) LIMIT %(scope_cap)s", params
+                )
+            except TimeoutError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - pick_rows reads it then
+                if is_read_budget_error(exc):
+                    raise
+                logger.warning("topics_scope_lean_read_refused", exc_info=True)
+            else:
+                return [(str(row["rid"]), 0) for row in rows if row.get("rid")]
+    return rows_service.pick_rows(
+        str(project_id), unit, pinned, n=MAX_MATCHED + 1, after=None
+    )
+
+
+def _keeps_every_session(rows_service, project_id: str, window, matched: int) -> bool:
+    """Whether ``matched`` sessions are all the window's: the grid's count
+    of the window's sessions, with no filter, is no more. A check that
+    can't be read answers False (the ids are then read as any others)."""
+    try:
+        pinned, _, _ = rows_service._frozen_filters([_window_item(*window)], "sessions")
+        builder, _ = rows_service._builder(str(project_id), "sessions", pinned)
+        lean = _session_ids_sql(builder)
+        if lean is None:
+            return False
+        sql, params = lean
+        rows = rows_service._ch(f"SELECT count() AS n FROM ({sql})", params)
+    except Exception:  # noqa: BLE001 - only a shortcut is lost
+        logger.warning("topics_scope_every_unit_unreadable", exc_info=True)
+        return False
+    total = int((rows[0].get("n") if rows else 0) or 0)
+    return 0 < total <= matched
+
+
 def matching_unit_ids(
     project_id: str,
     unit: str,
     filters: list[dict],
     window: Window,
-    limit: int = 50000,
+    limit: int | None = None,
 ) -> set[str] | None:
     """The ids of the units ``filters`` keep in ``window``, or None when no
     filter narrows (a date range among them doesn't: the window decides
     time). Read with the Observe list builders, so a session matches when
-    any trace or call in it matches. More than ``limit`` matches give the
-    builders' fixed hash sample of ``limit`` ids.
+    any trace or call in it matches. Every match is read, so the counts
+    drawn from them are exact; a caller that only draws a sample (the map's
+    dots) passes ``limit`` and gets the builders' fixed hash sample of that
+    many ids.
 
     The window is widened to whole minutes, so a page's requests share one
-    read. Raises ScopeUnavailable when the filters can't be read or take too
-    long."""
+    read. Raises ScopeUnavailable when the filters can't be read, take too
+    long, or keep more than MAX_MATCHED units."""
     narrowing = [
         item
         for item in (filters or [])
@@ -217,8 +358,9 @@ def matching_unit_ids(
     except Exception:  # noqa: BLE001
         logger.warning("topics_scope_cache_unreadable", exc_info=True)
         hit = None
-    if hit is not None:
-        return set(hit)
+    cached = _unpacked(hit) if hit is not None else None
+    if cached is not None:
+        return cached
 
     from tracer.services import instant_eval_rows as rows_service
     from tracer.services.clickhouse.read_budget import is_read_budget_error
@@ -226,9 +368,13 @@ def matching_unit_ids(
     wire = [*narrowing, _window_item(start, end)]
     try:
         pinned, _, _ = rows_service._frozen_filters(wire, rows_service.ROW_TYPE[unit])
-        picked = rows_service.pick_rows(
-            str(project_id), unit, pinned, n=int(limit), after=None
-        )
+        if limit:
+            picked = rows_service.pick_rows(
+                str(project_id), unit, pinned, n=int(limit), after=None
+            )
+        else:
+            # One more than the most a read keeps tells "too many" from all.
+            picked = _every_match(rows_service, project_id, unit, pinned)
     except rows_service.PopulationUnavailable as exc:
         raise ScopeUnavailable(str(exc)) from exc
     except TimeoutError as exc:
@@ -240,10 +386,22 @@ def matching_unit_ids(
             raise ScopeUnavailable(TOO_SLOW) from exc
         raise
 
+    if not limit and len(picked) > MAX_MATCHED:
+        raise ScopeUnavailable(TOO_MANY)
     ids = {_canonical(unit, row_id) for row_id, _ in picked if row_id}
-    if len(ids) <= CACHE_MAX_IDS:
+    if (
+        not limit
+        and unit == "sessions"
+        and len(ids) > CACHE_MAX_IDS
+        and _keeps_every_session(rows_service, project_id, (start, end), len(ids))
+    ):
+        # The filters keep every session of the window: reads over it need
+        # not narrow to 180,000 ids to give the same exact numbers.
+        ids = AllUnits(ids, (start, end))
+    packed = _packed(ids)
+    if packed is not None:
         try:
-            cache.set(key, sorted(ids), CACHE_SECONDS)
+            cache.set(key, packed, CACHE_SECONDS)
         except Exception:  # noqa: BLE001
             logger.warning("topics_scope_cache_unwritable", exc_info=True)
     return ids

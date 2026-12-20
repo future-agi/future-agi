@@ -180,6 +180,49 @@ def test_facts_filter_by_unit_and_window(observe_project):
     ]
 
 
+# Hub filters now keep every matching unit (up to hundreds of thousands): a
+# long list travels as one array, not one placeholder an id.
+def test_a_long_unit_list_narrows_as_one_array(observe_project, monkeypatch):
+    monkeypatch.setattr(store, "ID_ARRAY_MIN", 2)
+    ids = [str(uuid.uuid4()) for _ in range(4)]
+    for unit_id in ids[:3]:
+        fact(observe_project, unit_id)
+    wanted = set(ids[1:])
+    qs = store.facts(observe_project, unit_ids=wanted)
+    assert "= ANY(" in str(qs.query)
+    assert {f.unit_id for f in qs} == set(ids[1:3])
+    # Narrowed assignments read the same inside their joins.
+    assert store.assignments(observe_project, "want", unit_ids=wanted).count() == 0
+    # A short list binds each id.
+    assert "= ANY(" not in str(store.facts(observe_project, unit_ids={ids[0]}).query)
+    # An id holding a newline (the joined text's separator) still narrows.
+    fact(observe_project, "odd\nid")
+    odd = store.facts(observe_project, unit_ids={"odd\nid", ids[0], ids[3]})
+    assert {f.unit_id for f in odd} == {"odd\nid", ids[0]}
+
+
+def test_every_unit_of_a_window_reads_that_window_without_narrowing(observe_project):
+    from tracer.services.topics.scope import AllUnits
+
+    ids = [str(uuid.uuid4()) for _ in range(3)]
+    for unit_id in ids:
+        fact(observe_project, unit_id)
+    # Only one id held: a read that narrowed to it would find one fact.
+    every = AllUnits({ids[0]}, WINDOW)
+    assert store.facts(observe_project, window=WINDOW, unit_ids=every).count() == 3
+    # A window it does not cover is narrowed as any other set.
+    wider = (WINDOW[0] - timedelta(days=1), WINDOW[1])
+    assert store.facts(observe_project, window=wider, unit_ids=every).count() == 1
+    assert store.facts(observe_project, unit_ids=every).count() == 1
+
+
+def test_a_canonical_unit_id_is_kept_as_it_is():
+    canonical = "0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e"
+    assert store.canonical_unit_id(canonical) == canonical
+    assert store.canonical_unit_id(canonical.upper()) == canonical
+    assert store.canonical_unit_id("0b5c3a1e7d2f4c8a9e613f2a1b0c9d8e") == canonical
+
+
 def test_assignments_follow_merged_topics_and_subtopics(observe_project):
     target = topic(observe_project, "Refunds")
     middle = topic(

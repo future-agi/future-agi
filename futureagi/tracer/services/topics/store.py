@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 import structlog
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import Max, Q
+from django.db.models import F, Lookup, Max, Q
 from django.utils import timezone
 
 from tracer.models.topics import (
@@ -63,6 +63,12 @@ _FACT_KEYS_FIXED = frozenset(
 # new reading, so it does not count as one more read.
 _MERGE_ONLY_KEYS = frozenset({"lens_readings", "embeddings", "embed_model"})
 _OUTCOME_ALIASES = {"partial": FactOutcome.PARTIALLY_RESOLVED}
+# Above this many units, a read narrowed to them sends their ids as one
+# value (``unit_id = ANY(...)``, ``_AnyOf``), not one placeholder an id: hub
+# filters keep every matching unit, up to hundreds of thousands, and an id
+# list that long is slow to send and to plan.
+ID_ARRAY_MIN = 1000
+_CANONICAL_CHARS = frozenset("0123456789abcdef-")
 
 
 def _pid(project) -> str:
@@ -73,6 +79,15 @@ def _pid(project) -> str:
 def canonical_unit_id(unit_id) -> str:
     """A unit id as stored: a uuid as its dashed lower-case form, anything
     else as given, without surrounding spaces."""
+    if (
+        type(unit_id) is str
+        and len(unit_id) == 36
+        and unit_id[8] == unit_id[13] == unit_id[18] == unit_id[23] == "-"
+        and _CANONICAL_CHARS.issuperset(unit_id)
+    ):
+        # Already canonical (what uuid.UUID would write back), without the
+        # parse: a filter's 180,000 ids are checked on every read.
+        return unit_id
     text = str(unit_id if unit_id is not None else "").strip()
     try:
         return str(uuid.UUID(text))
@@ -87,6 +102,48 @@ def _canonical_ids(unit_ids) -> list[str]:
         if canonical:
             seen.setdefault(canonical, None)
     return list(seen)
+
+
+def _narrows(unit_ids, window: Window | None) -> bool:
+    """Whether a read over ``window`` must narrow to ``unit_ids``: not when
+    they are every unit of a window holding it (``scope.AllUnits``)."""
+    held = getattr(unit_ids, "window", None)
+    if not held or window is None:
+        return True
+    return not (held[0] <= window[0] and window[1] <= held[1])
+
+
+def of_units(qs, unit_ids):
+    """``qs`` narrowed to the given units (by ``unit_id``). Up to
+    ID_ARRAY_MIN ids are bound one each; more travel as one array
+    (``unit_id = ANY(...)``), which Postgres checks with a hash while it
+    reads the window's rows, so a filter keeping 180,000 sessions narrows
+    in one pass. No ids keep nothing."""
+    ids = _canonical_ids(unit_ids)
+    if len(ids) <= ID_ARRAY_MIN:
+        return qs.filter(unit_id__in=ids)
+    return qs.filter(_AnyOf(F("unit_id"), ids))
+
+
+class _AnyOf(Lookup):
+    """``<column> = ANY(...)`` over the ids, used as a filter (``of_units``):
+    one newline-joined text split on the server (``string_to_array``), which
+    read 110,000 ids a third faster than the same ids bound as an array; an
+    id holding a newline sends the array. The column is compiled as Django
+    aliases it, so the narrowed queryset reads the same inside a subquery."""
+
+    lookup_name = "topics_any_of"
+    prepare_rhs = False
+
+    def as_sql(self, compiler, connection):
+        lhs, lhs_params = self.process_lhs(compiler, connection)
+        ids = list(self.rhs)
+        if any("\n" in unit_id for unit_id in ids):
+            return f"{lhs} = ANY(%s::varchar[])", (*lhs_params, ids)
+        return (
+            f"{lhs} = ANY(string_to_array(%s, %s))",
+            (*lhs_params, "\n".join(ids), "\n"),
+        )
 
 
 def _fact_field_names() -> frozenset[str]:
@@ -493,8 +550,8 @@ def facts(
         qs = qs.filter(unit=unit)
     if window is not None:
         qs = qs.filter(started_at__gte=window[0], started_at__lt=window[1])
-    if unit_ids is not None:
-        qs = qs.filter(unit_id__in=_canonical_ids(unit_ids))
+    if unit_ids is not None and _narrows(unit_ids, window):
+        qs = of_units(qs, unit_ids)
     return qs
 
 
@@ -548,8 +605,8 @@ def assignments(
     )
     if window is not None:
         qs = qs.filter(started_at__gte=window[0], started_at__lt=window[1])
-    if unit_ids is not None:
-        qs = qs.filter(unit_id__in=_canonical_ids(unit_ids))
+    if unit_ids is not None and _narrows(unit_ids, window):
+        qs = of_units(qs, unit_ids)
     if topic_ids is not None:
         ids = _expand_merged(project, lens, topic_ids)
         qs = qs.filter(Q(topic_id__in=ids) | Q(sub_topic_id__in=ids))
