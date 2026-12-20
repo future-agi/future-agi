@@ -33,7 +33,8 @@ POST /execute
     "code": "def evaluate(...):\n    ...",
     "input_data": {"key": "value"},
     "language": "python",   # or "javascript"
-    "timeout": 30
+    "timeout": 30,
+    "raw_result": false     # optional, Python only: return main()'s own value
 }
 
 Returns:
@@ -207,6 +208,10 @@ MAX_STATUS_BYTES = 1024
 # agentic_eval/core_evals/fi_utils/sandbox.py).
 FAULT_CATEGORY_HEADER = "X-Code-Executor-Fault-Category"
 FAULT_LANGUAGE_HEADER = "X-Code-Executor-Language"
+# Set by this supervisor (never by child output) when a Python run returned
+# the user function's own value instead of the eval score envelope.
+RESULT_MODE_HEADER = "X-Code-Executor-Result-Mode"
+RESULT_MODE_RAW = "raw"
 FAULT_CATEGORY_NONE = "none"
 FAULT_CATEGORY_SCRIPT = "script"
 FAULT_CATEGORY_WRAPPER = "wrapper"
@@ -634,7 +639,9 @@ def _jail_mounts(script_path: str, jail_script: str) -> list:
     ]
 
 
-def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> ExecutorResult:
+def _execute_python_nsjail(
+    code: str, input_data: dict, timeout: int, *, raw_result: bool = False
+) -> ExecutorResult:
     """Execute Python code inside nsjail sandbox."""
     refusal = _prepare_network()
     if refusal is not None:
@@ -646,7 +653,9 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> Executo
     status_w_open = True
 
     try:
-        script = _build_python_script(code, input_data, status_fd=status_w)
+        script = _build_python_script(
+            code, input_data, status_fd=status_w, raw_result=raw_result
+        )
         script_path = _write_run_script(script, ".py")
         cmd = _nsjail_command(
             [
@@ -946,12 +955,14 @@ def _run_contained(
 
 
 def _execute_python_fallback(
-    code: str, input_data: dict, timeout: int
+    code: str, input_data: dict, timeout: int, *, raw_result: bool = False
 ) -> ExecutorResult:
     """Fallback: execute Python code in a contained subprocess without nsjail."""
     return _run_contained(
         [PYTHON_PATH, "-I"],
-        lambda fd: _build_python_script(code, input_data, status_fd=fd),
+        lambda fd: _build_python_script(
+            code, input_data, status_fd=fd, raw_result=raw_result
+        ),
         ".py",
         timeout,
         FALLBACK_PYTHON_AS_MB,
@@ -1051,9 +1062,17 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> ExecutorRe
 
 
 def _build_python_script(
-    code: str, input_data: dict, status_fd: int | None = None
+    code: str,
+    input_data: dict,
+    status_fd: int | None = None,
+    *,
+    raw_result: bool = False,
 ) -> str:
-    """Build self-contained Python eval script."""
+    """Build self-contained Python eval script.
+
+    With raw_result, a successful run returns the user function's own value
+    (for dataset Python-code columns) instead of the eval score envelope.
+    """
     input_json = json.dumps(input_data, default=str)
     return f"""
 import inspect
@@ -1151,7 +1170,11 @@ def main():
         return
 
     try:
-        if isinstance(result, dict):
+        if {bool(raw_result)!r}:
+            envelope = json.dumps({{"status": "success", "data": result}}, default=str)
+            report_status("success")
+            print(envelope)
+        elif isinstance(result, dict):
             normalized = dict(result)
             if "score" in normalized:
                 normalized["result"] = normalized.pop("score")
@@ -1363,6 +1386,8 @@ class ExecuteResource:
         except (TypeError, ValueError):
             timeout = DEFAULT_TIMEOUT
         timeout = max(1, min(timeout, MAX_TIMEOUT))
+        # Raw results are a Python-only mode; anything but a literal true is off.
+        raw_result = data.get("raw_result") is True and language == "python"
 
         if not isinstance(code, str) or not code.strip():
             _set_response_header(resp, FAULT_CATEGORY_HEADER, FAULT_CATEGORY_WRAPPER)
@@ -1391,9 +1416,17 @@ class ExecuteResource:
         if language == "javascript":
             result = _execute_javascript(code, input_data, timeout)
         elif NSJAIL_AVAILABLE:
-            result = _execute_python_nsjail(code, input_data, timeout)
+            result = (
+                _execute_python_nsjail(code, input_data, timeout, raw_result=True)
+                if raw_result
+                else _execute_python_nsjail(code, input_data, timeout)
+            )
         else:
-            result = _execute_python_fallback(code, input_data, timeout)
+            result = (
+                _execute_python_fallback(code, input_data, timeout, raw_result=True)
+                if raw_result
+                else _execute_python_fallback(code, input_data, timeout)
+            )
 
         if isinstance(result, ExecutorResult):
             fault_category = result.fault_category
@@ -1413,6 +1446,9 @@ class ExecuteResource:
         if fault_category:
             _set_response_header(resp, FAULT_CATEGORY_HEADER, fault_category)
         _set_response_header(resp, FAULT_LANGUAGE_HEADER, language)
+        if raw_result and payload.get("status") == "success":
+            # The supervisor, not child output, confirms the raw-result mode.
+            _set_response_header(resp, RESULT_MODE_HEADER, RESULT_MODE_RAW)
 
         elapsed = time.time() - start
         payload["execution_time"] = round(elapsed, 3)
