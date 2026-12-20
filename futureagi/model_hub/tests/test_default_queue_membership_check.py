@@ -15,12 +15,16 @@ from model_hub.models.annotation_queues import (
     FULL_ACCESS_QUEUE_ROLES,
     AnnotationQueue,
     AnnotationQueueAnnotator,
+    is_current_queue_scope_member,
 )
 from model_hub.models.choices import AnnotationQueueStatusChoices, AnnotatorRole
 from model_hub.tests.annotation_queue_auth import create_workspace_member
 from model_hub.utils.annotation_queue_helpers import (
     _ensure_default_queue_annotator,
     _ensure_default_queue_member_can_manage,
+)
+from model_hub.views.annotation_queues import (
+    _ensure_default_queue_member_can_manage as view_ensure_default_queue_manager,
 )
 
 pytestmark = pytest.mark.django_db
@@ -245,3 +249,85 @@ def test_backfill_annotation_queue_roles_skips_non_member_creators(
     )
     assert active_row.role == AnnotatorRole.MANAGER.value
     assert active_row.normalized_roles == FULL_ACCESS_QUEUE_ROLES
+
+
+def test_backfill_existing_memberships_skips_upgrade_for_non_member_creators(
+    organization, workspace
+):
+    former_org_member = create_workspace_member(
+        organization, workspace, email_prefix="backfill-existing-former-org"
+    )
+    removed_ws_member = create_workspace_member(
+        organization, workspace, email_prefix="backfill-existing-removed-ws"
+    )
+    active_member = create_workspace_member(
+        organization, workspace, email_prefix="backfill-existing-active"
+    )
+
+    former_org_queue = _create_default_queue(
+        organization, workspace, created_by=former_org_member
+    )
+    removed_ws_queue = _create_default_queue(
+        organization, workspace, created_by=removed_ws_member
+    )
+    active_queue = _create_default_queue(
+        organization, workspace, created_by=active_member
+    )
+
+    former_org_row = AnnotationQueueAnnotator.objects.get(
+        queue=former_org_queue, user=former_org_member
+    )
+    removed_ws_row = AnnotationQueueAnnotator.objects.get(
+        queue=removed_ws_queue, user=removed_ws_member
+    )
+    active_row = AnnotationQueueAnnotator.objects.get(
+        queue=active_queue, user=active_member
+    )
+
+    for row in (former_org_row, removed_ws_row, active_row):
+        row.role = AnnotatorRole.ANNOTATOR.value
+        row.roles = [AnnotatorRole.ANNOTATOR.value]
+        row.save(update_fields=["role", "roles", "updated_at"])
+
+    OrganizationMembership.no_workspace_objects.filter(
+        user=former_org_member, organization=organization
+    ).update(is_active=False)
+    WorkspaceMembership.no_workspace_objects.filter(
+        user=removed_ws_member, workspace=workspace
+    ).update(is_active=False)
+
+    out = StringIO()
+    call_command("backfill_annotation_queue_roles", stdout=out)
+
+    former_org_row.refresh_from_db()
+    removed_ws_row.refresh_from_db()
+    active_row.refresh_from_db()
+
+    assert former_org_row.role == AnnotatorRole.ANNOTATOR.value
+    assert former_org_row.roles == [AnnotatorRole.ANNOTATOR.value]
+    assert removed_ws_row.role == AnnotatorRole.ANNOTATOR.value
+    assert removed_ws_row.roles == [AnnotatorRole.ANNOTATOR.value]
+    assert active_row.role == AnnotatorRole.MANAGER.value
+    assert active_row.normalized_roles == FULL_ACCESS_QUEUE_ROLES
+
+
+def test_inactive_user_not_granted_default_queue_roles(organization, workspace, user):
+    inactive_member = create_workspace_member(
+        organization, workspace, email_prefix="inactive-user"
+    )
+    queue = _create_default_queue(organization, workspace, created_by=user)
+
+    inactive_member.is_active = False
+    inactive_member.save(update_fields=["is_active"])
+    inactive_member = User.objects.get(pk=inactive_member.pk)
+
+    assert inactive_member.can_access_organization(organization) is True
+    assert inactive_member.can_access_workspace(workspace) is True
+    assert is_current_queue_scope_member(queue, inactive_member) is False
+    assert view_ensure_default_queue_manager is _ensure_default_queue_member_can_manage
+    assert _ensure_default_queue_member_can_manage(queue, inactive_member) is None
+    assert view_ensure_default_queue_manager(queue, inactive_member) is None
+    assert _ensure_default_queue_annotator(queue, inactive_member) is None
+    assert not AnnotationQueueAnnotator.all_objects.filter(
+        queue=queue, user=inactive_member
+    ).exists()

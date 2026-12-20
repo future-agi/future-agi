@@ -71,7 +71,12 @@ class Command(BaseCommand):
     def _backfill_existing_memberships(self, *, dry_run):
         updated = 0
         memberships = (
-            AnnotationQueueAnnotator.all_objects.select_related("queue")
+            AnnotationQueueAnnotator.all_objects.select_related(
+                "queue",
+                "queue__organization",
+                "queue__workspace",
+                "user",
+            )
             .filter(queue__isnull=False, user__isnull=False)
             .iterator()
         )
@@ -87,7 +92,14 @@ class Command(BaseCommand):
                 and membership.user_id
                 and membership.queue.created_by_id == membership.user_id
             ):
-                roles = merge_roles(roles, CREATOR_FULL_ACCESS_ROLES)
+                if is_current_queue_scope_member(membership.queue, membership.user):
+                    roles = merge_roles(roles, CREATOR_FULL_ACCESS_ROLES)
+                else:
+                    logger.debug(
+                        "annotation_queue_creator_backfill_upgrade_skipped_non_member",
+                        queue_id=str(membership.queue_id),
+                        user_id=str(membership.user_id),
+                    )
 
             primary_role = primary_annotator_role(roles)
             if membership.role == primary_role and stored_roles == roles:
