@@ -63,8 +63,8 @@ class Repo:
         )
         return result.stdout.strip()
 
-    def commit(self, tag=None):
-        self.git("commit", "-q", "--allow-empty", "-m", "c")
+    def commit(self, tag=None, message="c"):
+        self.git("commit", "-q", "--allow-empty", "-m", message)
         if tag:
             self.git("tag", tag)
         return self.git("rev-parse", "HEAD")
@@ -185,7 +185,9 @@ class UpdateSafetyBaseTest(unittest.TestCase):
 
             # 4. Unrelated orphan commit at origin/dev -> falls back safely.
             repo.git("checkout", "--orphan", "other-history", "-q")
-            orphan = repo.commit()
+            # Same tree, author and (here) time as the first commit: only the
+            # message tells them apart, so it must differ.
+            orphan = repo.commit(message="unrelated history")
             self.assertNotEqual(orphan, base_sha, "the orphan must be a different commit")
             repo.git("checkout", "work", "-q")
             repo.origin_ref("dev", orphan)
