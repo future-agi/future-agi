@@ -2565,8 +2565,8 @@ def _catalogue_key(model: str) -> str | None:
 
 
 def _provider_prefixed_key(model: str) -> str | None:
-    """The bare Claude key of a "provider/model" name, if it is that provider's."""
-    if "claude-" not in model:
+    """The bare catalogue key of a "provider/model" name, if it is that provider's."""
+    if "/" not in model:
         return None
     provider, _, bare = claude_price_key(model).partition("/")
     entry = model_cost.get(bare) if provider and bare else None

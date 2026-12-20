@@ -160,3 +160,27 @@ def test_openrouter_provider_hint_prefers_router_entry_after_normalization() -> 
 
     assert with_hint is routed
     assert without_hint is direct
+
+def test_provider_prefixed_non_claude_uses_live_model_cost_over_archive() -> None:
+    live_entry = {
+        "o1-mini": {
+            "input_cost_per_token": 0.0000011,
+            "output_cost_per_token": 0.0000044,
+            "litellm_provider": "openai",
+        }
+    }
+    with (
+        patch.object(otel, "model_cost", live_entry),
+        patch(f"{OTEL_MOD}.scheduled_rates", return_value=None),
+        patch(f"{OTEL_MOD}.cost_per_token", return_value=(0.0011, 0.00044)) as cpt,
+    ):
+        cost = otel.calculate_cost_from_tokens(
+            prompt_tokens=1000,
+            completion_tokens=100,
+            model="openai/o1-mini",
+        )
+
+    cpt.assert_called_once_with(
+        model="o1-mini", prompt_tokens=1000, completion_tokens=100
+    )
+    assert cost == pytest.approx(0.00154)
