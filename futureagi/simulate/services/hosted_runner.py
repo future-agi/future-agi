@@ -662,29 +662,27 @@ def _chat_target_credentials(agent_definition, agent_version=None):
     from types import SimpleNamespace
 
     resolved_version = _resolve_agent_version(agent_definition, agent_version)
-    provider = (
-        str(_agent_field(agent_definition, resolved_version, "provider", "") or "")
-        .strip()
-        .lower()
-    )
-    agent_type = (
-        str(_agent_field(agent_definition, resolved_version, "agent_type", "") or "")
-        .strip()
-        .lower()
-    )
+    snapshot = getattr(resolved_version, "configuration_snapshot", None)
+    snap_dict = snapshot if isinstance(snapshot, dict) else {}
+
+    def _chat_field(name: str) -> str:
+        val = snap_dict.get(name)
+        if val is None or str(val).strip() == "":
+            val = getattr(agent_definition, name, "")
+        return str(val or "").strip()
+
+    provider = _chat_field("provider").lower()
+    agent_type = _chat_field("agent_type").lower()
     if provider != "others" or agent_type != "text":
         return None
-    endpoint_url = str(
-        _agent_field(agent_definition, resolved_version, "websocket_url", "") or ""
-    ).strip()
+    endpoint_url = _chat_field("websocket_url")
     if not endpoint_url.startswith(("http://", "https://")):
         return None
 
     from simulate.services.voice_binding import MARKER
 
     cred_row = None
-    snapshot = getattr(resolved_version, "configuration_snapshot", None) or {}
-    has_voice_stamp = bool(isinstance(snapshot, dict) and snapshot.get(MARKER))
+    has_voice_stamp = bool(snap_dict.get(MARKER))
     for candidate in (
         getattr(resolved_version, "credentials", None),
         getattr(agent_definition, "credentials_legacy", None),
