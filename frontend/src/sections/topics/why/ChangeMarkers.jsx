@@ -409,7 +409,10 @@ export function projectChanges(result, events) {
     .filter((event) => timeOf(event?.at) !== null && isText(event?.id))
     .map((event) => {
       const id = savedId(event);
-      const at = shippedAt(event, saved.find((item) => item?.id === id));
+      const at = shippedAt(
+        event,
+        saved.find((item) => item?.id === id),
+      );
       const when = formatWhen(new Date(at).toISOString());
       return {
         id,
