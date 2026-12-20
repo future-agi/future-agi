@@ -29,6 +29,7 @@ import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { answerText } from "../../instantEvalAnswers";
 import {
   answerCounts,
+  compactCount,
   formatCount,
   formatShare,
   isYesNo,
@@ -106,12 +107,6 @@ const timeOf = (iso) =>
     hour: "numeric",
     minute: "2-digit",
   });
-
-const COMPACT = new Intl.NumberFormat("en-US", {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
-const compact = (n) => (n >= 1000 ? COMPACT.format(n) : String(n));
 
 // "21 sessions · 14 No · 7 Yes", for a column of squares cut short.
 function columnSummary(column, unit) {
@@ -1093,7 +1088,7 @@ function DensityPlot({
   const errors = columns.reduce((sum, column) => sum + column.errors, 0);
   const noun = rowsNoun(unit, sample, 2);
   const ticks = share ? [0.5, 1] : countTicks(yTop);
-  const tickText = (tick) => (share ? `${tick * 100}%` : compact(tick));
+  const tickText = (tick) => (share ? `${tick * 100}%` : compactCount(tick));
   const colorFor = (key) => colorOf(question, key);
 
   return (
@@ -1148,7 +1143,7 @@ function DensityPlot({
               fontSize={theme.typography.s3.fontSize}
               fontFamily={theme.typography.fontFamily}
             >
-              {compact(maxN)}
+              {compactCount(maxN)}
             </text>
           )}
           {ticks.map((tick) => (

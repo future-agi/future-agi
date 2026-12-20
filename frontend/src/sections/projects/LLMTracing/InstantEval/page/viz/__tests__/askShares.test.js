@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { formatShares, shortCount, wholePercents } from "../askAnswers";
+import {
+  compactCount,
+  formatShares,
+  shortCount,
+  wholePercents,
+} from "../askAnswers";
 import { legendAnswers } from "../vizParts";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -13,6 +18,25 @@ describe("shortCount", () => {
     expect(shortCount(12480)).toBe("12.5k");
     expect(shortCount(999)).toBe("999");
     expect(shortCount(undefined)).toBe("–");
+  });
+
+  it("writes large counts as the design does: no decimal from 100k, M for millions", () => {
+    expect(shortCount(184230)).toBe("184k");
+    expect(shortCount(99940)).toBe("99.9k");
+    expect(shortCount(1234567)).toBe("1.2M");
+    expect(shortCount(12345678)).toBe("12M");
+    expect(shortCount(999999)).toBe("1M");
+    expect(shortCount(2000)).toBe("2k");
+  });
+});
+
+describe("compactCount", () => {
+  it("rounds small counts whole and keeps the design's units", () => {
+    expect(compactCount(940)).toBe("940");
+    expect(compactCount(999.6)).toBe("1k");
+    expect(compactCount(12400)).toBe("12.4k");
+    expect(compactCount(1200000)).toBe("1.2M");
+    expect(compactCount(null)).toBe("–");
   });
 });
 

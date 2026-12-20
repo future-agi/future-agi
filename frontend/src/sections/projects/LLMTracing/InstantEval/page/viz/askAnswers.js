@@ -148,15 +148,27 @@ const NUMBER = new Intl.NumberFormat("en-US");
 export const formatCount = (value) =>
   Number.isFinite(value) ? NUMBER.format(value) : "–";
 
+// A count written short, as the design writes it: "940", "12.4k", "184k",
+// "1.2M", "12M". One decimal below 100k and below 10M, none from there,
+// and a count that rounds up to the next unit reads in it (999,999 is
+// "1M", not "1000k").
+export function compactCount(value) {
+  if (!Number.isFinite(value)) return "–";
+  const abs = Math.abs(value);
+  const sign = value < 0 ? "-" : "";
+  const scaled = (size, wide) =>
+    Number((abs / size).toFixed(abs >= wide ? 0 : 1));
+  if (Math.round(abs) < 1e3) return `${sign}${Math.round(abs)}`;
+  const thousands = scaled(1e3, 1e5);
+  if (abs < 1e6 && thousands < 1e3) return `${sign}${thousands}k`;
+  return `${sign}${scaled(1e6, 1e7)}M`;
+}
+
 // "2.4k" past a thousand, for a count in a narrow column (a group's "k of
 // n" was cut to "2,417 of 2,4…"); its tip keeps the whole number.
-const SHORT = new Intl.NumberFormat("en-US", {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
 export const shortCount = (value) =>
   Number.isFinite(value) && value >= 1000
-    ? SHORT.format(value).toLowerCase()
+    ? compactCount(value)
     : formatCount(value);
 
 export function formatShare(value) {

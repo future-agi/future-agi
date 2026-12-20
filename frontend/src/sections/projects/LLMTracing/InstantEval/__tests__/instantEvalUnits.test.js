@@ -20,7 +20,13 @@ describe("askScopeWords", () => {
     expect(askScopeWords(2100, "session")).toBe("every one of these 2,100");
     expect(askScopeWords(5000, "session")).toBe("every one of these 5,000");
     expect(askScopeWords(184230, "session")).toBe(
-      "a random 1,000 of these 184.2k or every one",
+      "a random 1,000 of these 184k or every one",
+    );
+    expect(askScopeWords(1234567, "trace")).toBe(
+      "a random 1,000 of these 1.2M or every one",
+    );
+    expect(askScopeWords(12345678, "trace")).toBe(
+      "a random 1,000 of these 12M or every one",
     );
     expect(askScopeWords(undefined, "trace")).toBe(
       "a sample or every trace in view",
