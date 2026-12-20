@@ -116,7 +116,7 @@ export default function StepConcurrencyControl() {
         sx={{
           bgcolor: "background.paper",
           border: "1px solid",
-          borderColor: "whiteScale.500",
+          borderColor: "border.default",
           borderRadius: 1,
           px: 1.5,
           py: 0.5,
