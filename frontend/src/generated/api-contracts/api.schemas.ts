@@ -42918,6 +42918,7 @@ export interface FoundAgentApi {
   readonly required_env_choices?: readonly string[][];
   estimates?: FoundAgentEstimatesApi;
   readonly instrumentation?: FoundAgentApiInstrumentation;
+  /** @minLength 1 */
   readonly code_project?: string;
   readonly connected_agent_id?: string;
 }
