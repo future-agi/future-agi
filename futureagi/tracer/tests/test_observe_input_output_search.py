@@ -283,11 +283,22 @@ def test_span_seed_never_reads_content_and_replay_is_scoped_to_seeded_rows():
 
 
 @pytest.mark.unit
-def test_trace_search_uses_coordinate_pruned_replay():
+def test_trace_seed_is_bounded_and_match_query_carries_the_search():
     builder = TraceListQueryBuilderV2(
         project_id=PROJECT, filters=[window(), search_filter("needle")]
     )
-    assert builder._uses_attribute_coordinate_replay()
+    seed_sql, seed_params = builder.build_filter_seed_page(
+        slice_start=START,
+        slice_end=START + timedelta(hours=1),
+        limit=26,
+    )
+    # As with the input/output filters, the root-ordered seed may compare
+    # content, but only inside one time slice and under a LIMIT, with the
+    # text bound as a parameter.
+    assert "filter_slice_start" in seed_sql and "filter_slice_end" in seed_sql
+    assert "LIMIT" in seed_sql
+    assert "needle" not in seed_sql
+
     sql, params = builder.build_filter_match_query(["trace"])
     assert "countIf(" in sql and " OR " in sql
     assert "positionUTF8(" in sql

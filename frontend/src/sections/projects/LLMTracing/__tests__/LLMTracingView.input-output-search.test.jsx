@@ -327,12 +327,16 @@ const mountView = async () => {
     </QueryClientProvider>,
   );
   await waitFor(() => expect(harness.toolbarProps.length).toBeGreaterThan(0));
+  // A first render a lazy child suspends is discarded: wait for an effect,
+  // which only a committed render runs, before acting on the toolbar.
+  await waitFor(() =>
+    expect(harness.observeHeader.registerGetViewConfig).toHaveBeenCalled(),
+  );
 };
 
 const toolbar = () => harness.toolbarProps.at(-1);
 
-// Act only once the view has committed and its trace list is ready, then
-// change the search exactly once.
+// Act once the trace list is ready, then change the search exactly once.
 const search = async (value, graph = "primary") => {
   await waitFor(() => expect(harness.traceGrids[graph]?.enabled).toBe(true));
   act(() => toolbar().onInputOutputSearchChange(value));
@@ -446,7 +450,9 @@ describe("LLMTracingView input/output search", () => {
     };
     await mountView();
     await waitFor(() => expect(toolbar().inputOutputSearch).toBe("From View"));
-    expect(searchLeaves(harness.traceGrids.primary.extraFilters)).toHaveLength(1);
+    expect(searchLeaves(harness.traceGrids.primary.extraFilters)).toHaveLength(
+      1,
+    );
   });
 
   it("edits the comparison graph's filters while its pane is selected", async () => {

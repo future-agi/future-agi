@@ -182,27 +182,6 @@ def test_trace_search_accepts_child_match_once_and_rejects_stale_deleted_and_for
     assert rows[0][0] == "io-trace"
 
 
-def test_trace_search_through_coordinate_pruned_replay(content_population):
-    builder = TraceListQueryBuilderV2(
-        project_id=PROJECT, filters=[window(), search_filter(NEEDLE)]
-    )
-    assert builder._uses_attribute_coordinate_replay()
-    rows = result_rows(
-        content_population,
-        builder.build_filter_match_query(
-            [
-                "io-trace",
-                "io-stale-trace",
-                "io-deleted-trace",
-                "io-split-trace",
-                "io-outside-trace",
-                "io-foreign-trace",
-            ]
-        ),
-    )
-    assert [row[0] for row in rows] == ["io-trace"]
-
-
 def test_unwrapped_json_string_matches_escape_sensitive_text(content_population):
     builder = SpanListQueryBuilderV2(
         project_id=PROJECT,
