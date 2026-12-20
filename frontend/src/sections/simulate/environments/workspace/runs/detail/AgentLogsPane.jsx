@@ -36,7 +36,6 @@ export default function AgentLogsPane({
       .find((line) => line?.world)?.world ||
     null;
   const headerParts = [
-    trialLog?.sandbox?.id ? `Run sandbox ${trialLog.sandbox.id}` : null,
     world ? `world ${world}` : null,
     note || null,
   ].filter(Boolean);

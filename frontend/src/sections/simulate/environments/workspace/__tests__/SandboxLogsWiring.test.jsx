@@ -329,7 +329,7 @@ describe("RunLogsTab wiring", () => {
 });
 
 describe("AgentLogsPane & turn markers wiring", () => {
-  it("renders sandbox + world + host note and infraFailed excerpt", () => {
+  it("renders world + host note and infraFailed excerpt without raw sandbox ID", () => {
     const log = sampleLog({
       kind: "trial",
       host: { kind: "platform", label: "Vapi" },
@@ -337,10 +337,9 @@ describe("AgentLogsPane & turn markers wiring", () => {
     });
     render(<AgentLogsPane trialLog={log} infraFailed />);
     expect(
-      screen.getByText(
-        "Run sandbox sbx-42 · world w1 · Its own logs stay in Vapi.",
-      ),
+      screen.getByText("world w1 · Its own logs stay in Vapi."),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/sbx-42/)).not.toBeInTheDocument();
     expect(screen.getByTestId("log-excerpt")).toBeInTheDocument();
   });
 
