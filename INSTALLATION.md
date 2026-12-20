@@ -1685,10 +1685,12 @@ If you upgraded first and see the message above, run the script now (it stops
 the app), then start the stack again with `docker compose up -d`.
 
 It refuses, after it stops the app but before it writes anything, a bucket
-with versioning (add
-`--latest-only` to copy the current version of each object), encrypted
-objects, and object names a directory tree cannot hold, such as `a` and `a/b`
-in one bucket; it lists them by bucket. A bucket's access policy is copied when
+with versioning (add `--latest-only` to copy the current version of each
+object), encrypted objects, and object names a directory tree cannot hold,
+such as `a` and `a/b` in one bucket; it lists them by bucket. Releases that
+create the Omega Hub bucket (`omega-hub`) create it with versioning, so on
+those installs run it with `--latest-only`: older versions of Hub bundles are
+not copied, and stay in `/data/objects.minio-legacy` until `--remove-legacy`. A bucket's access policy is copied when
 the new store accepts it. One it refuses is left out, and the bucket has no
 policy until the app's next upload to it: on the bundled store the app then
 writes the bucket's whole policy, as it does for any bucket there that has
