@@ -59,7 +59,11 @@ def test_node_serializers_accept_valid_positions(serializer_cls, position) -> No
     ("position", "expected_fragment"),
     [
         ([1, 2], "must be an object"),
+        ([], "must be an object"),
         ("100,200", "must be an object"),
+        ("", "must be an object"),
+        (0, "must be an object"),
+        (False, "must be an object"),
         ({"x": 1}, "missing required key: y"),
         ({"y": 1}, "missing required key: x"),
         ({"z": 5}, "missing required keys: x, y"),
@@ -71,7 +75,11 @@ def test_node_serializers_accept_valid_positions(serializer_cls, position) -> No
     ],
     ids=[
         "list",
+        "empty-list",
         "string",
+        "empty-string",
+        "zero",
+        "false",
         "missing-y",
         "missing-x",
         "missing-both",
