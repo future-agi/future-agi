@@ -262,6 +262,10 @@ export default function AskPage() {
   const { data: projectDetail, isLoading: projectLoading } =
     useGetProjectDetails(observeId, inHub);
   const voice = inHub && projectDetail?.source === PROJECT_SOURCE.SIMULATOR;
+  // Until the project is read (and, for a voice project, the hub's word for
+  // its unit), a voice project would be worded as traces with another
+  // project's examples: the composer waits for them.
+  const holdComposer = inHub && (projectLoading || (voice && !hubUnitKnown));
   const unitChoices = voice ? VOICE_UNIT_CHOICES : UNIT_CHOICES;
   // With no unit named, the project's own: an agent's runs and a voice
   // project's calls are its traces, anything else asks about sessions.
@@ -928,10 +932,7 @@ export default function AskPage() {
               {startError}
             </Alert>
           )}
-          {/* Until the project and its unit word are read, a voice project
-              would be worded as traces with another project's examples:
-              the composer waits for them. */}
-          {composer && inHub && (projectLoading || !hubUnitKnown) ? (
+          {composer && holdComposer ? (
             <Box
               data-testid="ask-composer-wait"
               role="status"
