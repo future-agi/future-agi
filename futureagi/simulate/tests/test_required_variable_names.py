@@ -1003,7 +1003,10 @@ def test_preflight_pass_replaces_inherited_parent_choices(agent):
     HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
         required_variable_names=["OLD_VAR"],
         required_variable_choices=[["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
-        agent_payload={**(runtime.agent_payload or {}), REQUIRED_NAMES_FROM_PARENT: True},
+        agent_payload={
+            **(runtime.agent_payload or {}),
+            REQUIRED_NAMES_FROM_PARENT: True,
+        },
     )
     runtime.refresh_from_db()
 
