@@ -158,6 +158,9 @@
     "marketplaceResumeNotice": "Đăng ký Google Cloud Marketplace của bạn vẫn đang mở. Để hoàn tất, hãy tiếp tục lại bằng Google hoặc GitHub, hoặc đăng ký bằng tên và email của bạn.",
     "marketplaceOtherAccountNotice": "Đăng ký Google Cloud Marketplace của bạn vẫn đang mở. Để hoàn tất, hãy tiếp tục bằng tài khoản Google hoặc GitHub khác, hoặc đăng ký bằng địa chỉ email khác.",
     "marketplaceUnverifiedNotice": "Đăng ký Google Cloud Marketplace của bạn vẫn đang mở. Để hoàn tất, hãy xác minh địa chỉ với nhà cung cấp rồi tiếp tục bằng Google hoặc GitHub, hoặc đăng ký bằng tên và email của bạn.",
-    "marketplaceSignInNotice": "Đăng nhập vào tài khoản hiện có sẽ không hoàn tất đăng ký Google Cloud Marketplace của bạn."
+    "marketplaceSignInNotice": "Đăng nhập vào tài khoản hiện có sẽ không hoàn tất đăng ký Google Cloud Marketplace của bạn.",
+    "accountDeactivatedAdmin": "Tài khoản của bạn đã bị vô hiệu hóa. Vui lòng liên hệ quản trị viên của bạn.",
+    "passwordResetSuccess": "Đã đặt mật khẩu mới thành công",
+    "passwordInviteSetSuccess": "Đã đặt mật khẩu thành công. Vui lòng đăng nhập."
   }
 }

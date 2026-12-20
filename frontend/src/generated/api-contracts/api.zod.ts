@@ -81002,6 +81002,73 @@ export const ModelHubSkillsVersionsFilesByHashListResponse = zod.object({
   }),
 });
 
+/**
+ * Make the labels on one version exactly the supplied list, atomically.
+ */
+
+export const ModelHubSkillsVersionsLabelsUpdateParams = zod.object({
+  skill_id: zod.guid(),
+  number: zod.number().min(1),
+});
+
+export const modelHubSkillsVersionsLabelsUpdateBodyLabelsItemRegExp =
+  new RegExp("^[a-z0-9][a-z0-9-]{0,39}$");
+export const modelHubSkillsVersionsLabelsUpdateBodyLabelsMax = 20;
+
+export const modelHubSkillsVersionsLabelsUpdateBodyExpectedReleaseRevisionMin = 0;
+
+export const modelHubSkillsVersionsLabelsUpdateBodyExpectedDigestRegExp =
+  new RegExp("^sha256:[0-9a-f]{64}$");
+export const modelHubSkillsVersionsLabelsUpdateBodyNoteDefault = ``;
+export const modelHubSkillsVersionsLabelsUpdateBodyNoteMax = 500;
+
+export const ModelHubSkillsVersionsLabelsUpdateBody = zod.object({
+  labels: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .regex(modelHubSkillsVersionsLabelsUpdateBodyLabelsItemRegExp),
+    )
+    .max(modelHubSkillsVersionsLabelsUpdateBodyLabelsMax)
+    .describe("The complete list of labels this version should have."),
+  expected_release_revision: zod
+    .number()
+    .min(modelHubSkillsVersionsLabelsUpdateBodyExpectedReleaseRevisionMin),
+  expected_digest: zod
+    .string()
+    .min(1)
+    .regex(modelHubSkillsVersionsLabelsUpdateBodyExpectedDigestRegExp)
+    .optional(),
+  note: zod
+    .string()
+    .max(modelHubSkillsVersionsLabelsUpdateBodyNoteMax)
+    .default(modelHubSkillsVersionsLabelsUpdateBodyNoteDefault),
+});
+
+export const ModelHubSkillsVersionsLabelsUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    version: zod.object({
+      id: zod.guid(),
+      number: zod.number(),
+      digest: zod.string().min(1),
+    }),
+    labels: zod.array(zod.string().min(1)),
+    added: zod.array(zod.string().min(1)),
+    moved: zod.array(
+      zod.object({
+        label: zod.string().min(1),
+        from_version: zod.number(),
+      }),
+    ),
+    removed: zod.array(zod.string().min(1)),
+    unchanged: zod.array(zod.string().min(1)),
+    release_revision: zod.number(),
+    changed: zod.boolean(),
+  }),
+});
+
 export const ModelHubSkillsVersionsRestoreCreateParams = zod.object({
   skill_id: zod.guid(),
   number: zod.number().min(1),
@@ -109591,7 +109658,7 @@ export const SimulateApiHarnessEnvironmentsDesignReviewResponse = zod.object({
   edits: zod.array(
     zod.object({
       edit_id: zod.string().min(1),
-      op: zod.enum(["remove", "edit"]),
+      op: zod.enum(["remove", "edit", "add"]),
       kind: zod.enum(["table", "tool", "rule", "use_case"]),
       id: zod.string().min(1),
       text: zod.string().min(1).optional(),
@@ -109796,7 +109863,7 @@ export const SimulateApiHarnessEnvironmentsDesignReviewApproveResponse =
     edits: zod.array(
       zod.object({
         edit_id: zod.string().min(1),
-        op: zod.enum(["remove", "edit"]),
+        op: zod.enum(["remove", "edit", "add"]),
         kind: zod.enum(["table", "tool", "rule", "use_case"]),
         id: zod.string().min(1),
         text: zod.string().min(1).optional(),
@@ -109952,7 +110019,7 @@ export const SimulateApiHarnessEnvironmentsDesignReviewDiscardResponse =
     edits: zod.array(
       zod.object({
         edit_id: zod.string().min(1),
-        op: zod.enum(["remove", "edit"]),
+        op: zod.enum(["remove", "edit", "add"]),
         kind: zod.enum(["table", "tool", "rule", "use_case"]),
         id: zod.string().min(1),
         text: zod.string().min(1).optional(),
@@ -109986,12 +110053,12 @@ export const simulateApiHarnessEnvironmentsDesignReviewEditBodyIdMax = 255;
 export const simulateApiHarnessEnvironmentsDesignReviewEditBodyTextMax = 2000;
 
 export const SimulateApiHarnessEnvironmentsDesignReviewEditBody = zod.object({
-  op: zod.enum(["remove", "edit"]),
+  op: zod.enum(["remove", "edit", "add"]),
   kind: zod.enum(["table", "tool", "rule", "use_case"]),
   id: zod
     .string()
-    .min(1)
-    .max(simulateApiHarnessEnvironmentsDesignReviewEditBodyIdMax),
+    .max(simulateApiHarnessEnvironmentsDesignReviewEditBodyIdMax)
+    .optional(),
   text: zod
     .string()
     .min(1)
@@ -110121,7 +110188,7 @@ export const SimulateApiHarnessEnvironmentsDesignReviewEditResponse =
     edits: zod.array(
       zod.object({
         edit_id: zod.string().min(1),
-        op: zod.enum(["remove", "edit"]),
+        op: zod.enum(["remove", "edit", "add"]),
         kind: zod.enum(["table", "tool", "rule", "use_case"]),
         id: zod.string().min(1),
         text: zod.string().min(1).optional(),
@@ -110273,7 +110340,7 @@ export const SimulateApiHarnessEnvironmentsDesignReviewUndoResponse =
     edits: zod.array(
       zod.object({
         edit_id: zod.string().min(1),
-        op: zod.enum(["remove", "edit"]),
+        op: zod.enum(["remove", "edit", "add"]),
         kind: zod.enum(["table", "tool", "rule", "use_case"]),
         id: zod.string().min(1),
         text: zod.string().min(1).optional(),
@@ -184796,9 +184863,6 @@ export const tracerProjectGetUsersAggregateGraphDataBodyFiltersItemGroupMax = 21
 export const tracerProjectGetUsersAggregateGraphDataBodyFiltersDefault = [];
 export const tracerProjectGetUsersAggregateGraphDataBodyPropertyDefault = `average`;
 
-export const tracerProjectGetUsersAggregateGraphDataBodyReqDataConfigDefault =
-  {};
-
 export const TracerProjectGetUsersAggregateGraphDataBody = zod.object({
   project_id: zod.guid(),
   interval: zod
@@ -184894,7 +184958,10 @@ export const TracerProjectGetUsersAggregateGraphDataBody = zod.object({
         .describe("Stable Property Registry identity."),
       source: zod.enum(["traces", "sessions"]).optional(),
     })
-    .default(tracerProjectGetUsersAggregateGraphDataBodyReqDataConfigDefault),
+    .optional()
+    .describe(
+      "Omit to use the active_users system metric. If provided, include id and type.",
+    ),
 });
 
 export const tracerProjectGetUsersAggregateGraphDataResponseStatusDefault =

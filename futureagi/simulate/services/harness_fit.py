@@ -31,6 +31,7 @@ from simulate.models import (
     HarnessSuiteRelease,
     HostedHarnessJob,
 )
+from simulate.services.connected_agent_config import is_http_url
 from simulate.services.harness_environment import _TERMINAL_FAILED
 from simulate.services.harness_releases import (
     _chain,
@@ -39,6 +40,7 @@ from simulate.services.harness_releases import (
     _visible,
     adaptation_of,
     archive_files,
+    chat_endpoint_config,
     connects,
     is_public_benchmark_suite,
     open_adaptation_recovery,
@@ -313,20 +315,16 @@ def _missing_fields(required: set[str], available: list[str]) -> list[str]:
     )
 
 
+def _reached_chat_endpoint(agent_version) -> dict[str, Any] | None:
+    config = chat_endpoint_config(agent_version)
+    return config if config is not None and is_http_url(config["url"]) else None
+
+
 def is_chat_endpoint_agent(agent_version) -> bool:
-    """A self-hosted HTTP chat endpoint (an "others" text agent with an http(s) URL). It has no
-    tools of its own, so the world's tools stay unpaired and the agent is reached by its URL."""
-    definition = getattr(agent_version, "agent_definition", None)
-    if definition is None:
-        return False
-    connector = str(getattr(definition, "provider", "") or "").strip().lower()
-    agent_type = str(getattr(definition, "agent_type", "") or "").strip().lower()
-    endpoint_url = str(getattr(definition, "websocket_url", "") or "").strip()
-    return (
-        connector == "others"
-        and agent_type == "text"
-        and endpoint_url.startswith(("http://", "https://"))
-    )
+    """A self-hosted HTTP chat endpoint: a version that pins an HTTP chat connector, or an
+    "others" text agent that pins none, reached at an http(s) URL. It has no tools of its own,
+    so the world's tools stay unpaired and the agent is reached by its URL."""
+    return _reached_chat_endpoint(agent_version) is not None
 
 
 def agent_of(agent_version, *, allow_empty_tools: bool = False) -> dict[str, Any]:
@@ -340,20 +338,12 @@ def agent_of(agent_version, *, allow_empty_tools: bool = False) -> dict[str, Any
         return harness_code_agents.agent_of(
             agent_version, allow_empty_tools=allow_empty_tools
         )
-    if is_chat_endpoint_agent(agent_version):
-        definition = agent_version.agent_definition
-        endpoint_url = str(getattr(definition, "websocket_url", "") or "").strip()
-        instructions = str(getattr(definition, "description", "") or "").strip()
-        model_name = str(getattr(definition, "model", "") or "").strip()
-        chat_config: dict[str, Any] = {"url": endpoint_url}
-        if model_name:
-            chat_config["model"] = model_name
-        if instructions:
-            chat_config["target_system_prompt"] = instructions
+    chat_config = _reached_chat_endpoint(agent_version)
+    if chat_config is not None:
         return {
             "tools": [],
             "platform_actions": [],
-            "instructions": instructions,
+            "instructions": chat_config.get("target_system_prompt", ""),
             "digest": http_chat_digest(chat_config),
         }
     definition = agent_version.agent_definition
