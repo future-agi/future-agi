@@ -949,3 +949,57 @@ def test_cleanup_removes_upload_even_when_saving_file_url_failed(
     assert storage.return_value.remove_object.call_args.args[1] == (
         f"annotation-exports/{job.queue_id}/{job.id}.json"
     )
+
+
+@pytest.mark.django_db(transaction=True)
+@override_settings(ANNOTATION_EXPORT_SYNC_MAX=1)
+def test_null_workspace_queue_can_schedule_poll_and_download(
+    auth_client, organization, workspace, user
+):
+    """A queue with workspace=None schedules, polls, and downloads via the
+    caller's default workspace instead of 404ing on workspace_id=None."""
+    workspace.is_default = True
+    workspace.save(update_fields=["is_default"])
+    seed = _build_dataset_queue(
+        organization=organization, workspace=workspace, user=user, n_rows=2
+    )
+    queue = seed["queue"]
+    queue.__class__.all_objects.filter(pk=queue.pk).update(workspace=None)
+    queue.refresh_from_db()
+    assert queue.workspace_id is None
+
+    with mock.patch(
+        "tfc.temporal.drop_in.runner.start_activity_sync",
+        return_value="export-null-ws-workflow",
+    ):
+        schedule_resp = auth_client.get(
+            EXPORT_URL.format(queue_id=queue.id) + "?export_format=json"
+        )
+    assert schedule_resp.status_code == status.HTTP_202_ACCEPTED
+    job_id = schedule_resp.json()["job_id"]
+
+    job = AnnotationExportJob.objects.get(pk=job_id)
+    assert job.workspace_id == workspace.pk
+
+    poll_resp = auth_client.get(JOB_URL.format(queue_id=queue.id, job_id=job_id))
+    assert poll_resp.status_code == status.HTTP_200_OK
+    assert _unwrap(poll_resp.data)["job_id"] == job_id
+
+    job.status = AnnotationExportJobStatus.SUCCEEDED.value
+    job.storage_key = f"annotation-exports/{queue.id}/{job.id}.json"
+    job.finished_at = timezone.now()
+    job.save(update_fields=["status", "storage_key", "finished_at"])
+
+    ready_resp = auth_client.get(JOB_URL.format(queue_id=queue.id, job_id=job_id))
+    assert ready_resp.status_code == status.HTTP_200_OK
+    file_url = _unwrap(ready_resp.data)["file_url"]
+    assert file_url
+
+    stored_file = mock.Mock()
+    stored_file.read.side_effect = io.BytesIO(b'[{"ok":true}]').read
+    with mock.patch("tfc.utils.storage_client.get_storage_client") as factory:
+        factory.return_value.get_object.return_value = stored_file
+        dl_resp = auth_client.get(file_url)
+        assert dl_resp.status_code == status.HTTP_200_OK
+        assert b"".join(dl_resp.streaming_content) == b'[{"ok":true}]'
+        dl_resp.close()

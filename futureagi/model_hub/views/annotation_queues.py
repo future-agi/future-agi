@@ -4458,7 +4458,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 pk=job_id,
                 queue=queue,
                 organization_id=queue.organization_id,
-                workspace_id=queue.workspace_id,
+                workspace_id=_queue_export_workspace(request, queue).pk,
                 deleted=False,
             )
         except (AnnotationExportJob.DoesNotExist, ValidationError, ValueError):
@@ -4531,7 +4531,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 pk=job_id,
                 queue=queue,
                 organization_id=queue.organization_id,
-                workspace_id=queue.workspace_id,
+                workspace_id=_queue_export_workspace(request, queue).pk,
                 deleted=False,
             )
         except (AnnotationExportJob.DoesNotExist, ValidationError, ValueError):
