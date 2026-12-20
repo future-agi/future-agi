@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -16,7 +17,8 @@ from django.utils import timezone
 
 from accounts.models.organization import Organization
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
-from ee.usage.services import ledger_reads, managed_credits, reconcile
+from ee.usage.models.usage import OrganizationSubscription, SubscriptionTier
+from ee.usage.services import ledger_reads, managed_credits, money_freeze, reconcile
 from simulate.services import harness_usage, rl_ledger, rl_sessions
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[3] / "scripts"
@@ -25,8 +27,17 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import rl_billing_staging_lane as staging_lane  # noqa: E402
 
+_UNSET = object()
 
-def _make_funded_org(grant_micros: int = 25_000_000) -> Organization:
+
+def _make_funded_org(
+    grant_micros: int = 25_000_000,
+    *,
+    billing_path: str = "ledger",
+    cutover_at: Any = _UNSET,
+    billing_method: str | None = None,
+    plan: str = "pro",
+) -> Organization:
     org = Organization(name=f"rl-ledger-{uuid4().hex[:8]}")
     org._skip_signup_credit = True
     org.save()
@@ -37,6 +48,36 @@ def _make_funded_org(grant_micros: int = 25_000_000) -> Organization:
         actor=None,
         note="RL ledger test seed",
     )
+    effective_cutover = (
+        timezone.now() - timedelta(days=365) if cutover_at is _UNSET else cutover_at
+    )
+    ManagedCreditAccount.objects.filter(organization=org).update(
+        billing_path=billing_path,
+        cutover_at=effective_cutover,
+    )
+    if billing_method is not None:
+        sub = OrganizationSubscription.objects.filter(
+            organization=org, deleted=False
+        ).first()
+        if sub is not None:
+            sub.plan = plan
+            sub.billing_method = billing_method
+            sub.save(update_fields=["plan", "billing_method"])
+        else:
+            tier = SubscriptionTier.objects.first()
+            if tier is None:
+                tier = SubscriptionTier.objects.create(
+                    name="enterprise",
+                    display_name="Enterprise",
+                    monthly_price=0,
+                    annual_price=0,
+                )
+            OrganizationSubscription.objects.create(
+                organization=org,
+                subscription_tier=tier,
+                plan=plan,
+                billing_method=billing_method,
+            )
     return org
 
 
@@ -294,3 +335,153 @@ def test_rl_ledger_settlement_respects_oss_test_eval_and_missing_account_guards(
         ).count()
         == 0
     )
+
+
+@pytest.mark.django_db
+def test_rl_ledger_settlement_noops_for_legacy_and_pre_cutover_orgs(monkeypatch):
+    monkeypatch.setattr(rl_sessions, "is_oss", lambda: False)
+    monkeypatch.setattr(rl_ledger, "is_oss", lambda: False)
+    monkeypatch.setattr(harness_usage, "dimension_unit_usd", _mock_dimension_unit_usd)
+
+    # 1. Legacy org (billing_path="legacy", cutover_at=None) must NOT be debited.
+    legacy_org = _make_funded_org(5_000_000, billing_path="legacy", cutover_at=None)
+    boot_ts = timezone.now() - timedelta(seconds=3600)
+    del_ts = boot_ts + timedelta(seconds=3600)
+    legacy_session = _make_session(legacy_org, boot_ts=boot_ts, vcpu=1, ram_gib=2)
+
+    with patch("ee.usage.services.emitter.emit"):
+        rl_sessions._emit_rl_sandbox_runtime_events(legacy_session, deleted_at=del_ts)
+        rl_sessions._emit_usage_event(
+            session=legacy_session,
+            record={"action": "text_call", "amount": 50_000, "funding": "platform"},
+        )
+
+    assert (
+        ManagedCreditEntry.objects.filter(
+            organization=legacy_org, kind=ManagedCreditEntry.Kind.USAGE_DEBIT
+        ).count()
+        == 0
+    )
+    assert managed_credits.ledger_balance(legacy_org).balance_micros == 5_000_000
+
+    # 2. Ledger-path org with occurred_at < cutover_at must also no-op.
+    future_cutover = del_ts + timedelta(hours=1)
+    pre_cutover_org = _make_funded_org(
+        5_000_000, billing_path="ledger", cutover_at=future_cutover
+    )
+    pre_session = _make_session(pre_cutover_org, boot_ts=boot_ts, vcpu=1, ram_gib=2)
+    assert (
+        rl_ledger.record_rl_sandbox_ledger_debits(
+            pre_session, vcpu_seconds=3600.0, ram_gib_seconds=3600.0, occurred_at=del_ts
+        )
+        == []
+    )
+    assert (
+        rl_ledger.record_rl_episode_ledger_debit(
+            pre_session,
+            record={"action": "text_call", "amount": 50_000},
+            occurred_at=del_ts,
+        )
+        == []
+    )
+    assert (
+        ManagedCreditEntry.objects.filter(
+            organization=pre_cutover_org, kind=ManagedCreditEntry.Kind.USAGE_DEBIT
+        ).count()
+        == 0
+    )
+    assert managed_credits.ledger_balance(pre_cutover_org).balance_micros == 5_000_000
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("billing_method", "expected_funding"),
+    [
+        ("invoice_30", "invoice"),
+        ("gcp_marketplace", "marketplace"),
+        ("aws_marketplace", "marketplace"),
+    ],
+)
+def test_rl_ledger_settlement_maps_invoice_and_marketplace_channels_without_wallet_debt(
+    monkeypatch, billing_method, expected_funding
+):
+    monkeypatch.setattr(rl_sessions, "is_oss", lambda: False)
+    monkeypatch.setattr(rl_ledger, "is_oss", lambda: False)
+    monkeypatch.setattr(harness_usage, "dimension_unit_usd", _mock_dimension_unit_usd)
+
+    org = _make_funded_org(
+        1_000,
+        billing_path="ledger",
+        billing_method=billing_method,
+        plan="enterprise",
+    )
+    boot_ts = timezone.now() - timedelta(seconds=3600)
+    del_ts = boot_ts + timedelta(seconds=3600)
+    session = _make_session(org, boot_ts=boot_ts, vcpu=1, ram_gib=1)
+
+    with patch("ee.usage.services.emitter.emit"):
+        rl_sessions._emit_rl_sandbox_runtime_events(session, deleted_at=del_ts)
+        rl_sessions._emit_usage_event(
+            session=session,
+            record={"action": "text_call", "amount": 50_000, "funding": "platform"},
+        )
+
+    entries = list(
+        ManagedCreditEntry.objects.filter(
+            organization=org, kind=ManagedCreditEntry.Kind.USAGE_DEBIT
+        ).order_by("dimension")
+    )
+    assert len(entries) == 3
+    assert all(e.funding == expected_funding for e in entries)
+
+    bal = managed_credits.ledger_balance(org)
+    assert bal.balance_micros == 1_000
+    assert bal.debt_micros == 0
+    assert money_freeze.freeze_reason(org) == ""
+    assert reconcile.check_i2(org=org).ok
+    assert reconcile.check_i5(org=org).ok
+
+
+@pytest.mark.django_db
+def test_rl_ledger_settlement_replay_across_month_boundary_uses_occurred_at(
+    monkeypatch,
+):
+    monkeypatch.setattr(rl_sessions, "is_oss", lambda: False)
+    monkeypatch.setattr(rl_ledger, "is_oss", lambda: False)
+    monkeypatch.setattr(harness_usage, "dimension_unit_usd", _mock_dimension_unit_usd)
+
+    jan_boot = datetime(2026, 1, 31, 23, 55, 0, tzinfo=UTC)
+    jan_end = datetime(2026, 1, 31, 23, 59, 0, tzinfo=UTC)
+    feb_replay_now = datetime(2026, 2, 1, 0, 5, 0, tzinfo=UTC)
+
+    org = _make_funded_org(
+        10_000_000,
+        billing_path="ledger",
+        cutover_at=datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC),
+    )
+    session = _make_session(org, boot_ts=jan_boot, vcpu=2, ram_gib=4)
+    session.sandbox_deleted_at = jan_end
+    session.ended_at = jan_end
+    episode_record = {"action": "text_call", "amount": 25_000, "funding": "platform"}
+
+    with patch("ee.usage.services.emitter.emit"):
+        monkeypatch.setattr(timezone, "now", lambda: jan_end)
+        rl_sessions._emit_rl_sandbox_runtime_events(session)
+        rl_sessions._emit_usage_event(session=session, record=episode_record)
+        balance_jan = managed_credits.ledger_balance(org).balance_micros
+
+        # Replay after UTC month rollover: must stay in period 2026-01 with 0 duplicates.
+        monkeypatch.setattr(timezone, "now", lambda: feb_replay_now)
+        rl_sessions._emit_rl_sandbox_runtime_events(session)
+        rl_sessions._emit_usage_event(session=session, record=episode_record)
+
+    entries = list(
+        ManagedCreditEntry.objects.filter(
+            organization=org, kind=ManagedCreditEntry.Kind.USAGE_DEBIT
+        ).order_by("dimension")
+    )
+    assert len(entries) == 3
+    assert all(e.period == "2026-01" for e in entries)
+    assert managed_credits.ledger_balance(org).balance_micros == balance_jan
+    assert reconcile.check_i2(org=org).ok
+    assert reconcile.check_i5(org=org).ok

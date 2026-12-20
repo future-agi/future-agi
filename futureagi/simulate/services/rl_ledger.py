@@ -29,6 +29,11 @@ _SANDBOX_RATE_DIMENSIONS: tuple[tuple[str, str, str], ...] = (
     ("sandbox_vcpu_seconds", "sandbox_vcpu_hours", "vcpu_seconds"),
     ("sandbox_ram_gib_seconds", "sandbox_ram_gib_hours", "gib_seconds"),
 )
+_CHANNEL_TO_FUNDING: dict[str, str] = {
+    "stripe_invoiced": "invoice",
+    "gcp_marketplace": "marketplace",
+    "aws_marketplace": "marketplace",
+}
 
 
 def _deterministic_seq(session_id: Any, dimension: str) -> int:
@@ -44,8 +49,48 @@ def _usd_to_micros(usd: Decimal) -> int:
     return max(1, raw)
 
 
+def _ensure_utc(instant: datetime) -> datetime:
+    if timezone.is_naive(instant):
+        return timezone.make_aware(instant, UTC)
+    return instant.astimezone(UTC)
+
+
 def _period_of(instant: datetime) -> str:
-    return instant.astimezone(UTC).strftime("%Y-%m")
+    return _ensure_utc(instant).strftime("%Y-%m")
+
+
+def _resolve_occurred_at(
+    session: Any,
+    occurred_at: datetime | None,
+    *,
+    prefer_sandbox: bool = False,
+) -> datetime:
+    if occurred_at is not None:
+        return _ensure_utc(occurred_at)
+    attrs = (
+        (
+            "sandbox_deleted_at",
+            "ended_at",
+            "finished_at",
+            "metering_settled_at",
+            "boot_started_at",
+            "created_at",
+        )
+        if prefer_sandbox
+        else (
+            "metering_settled_at",
+            "ended_at",
+            "finished_at",
+            "sandbox_deleted_at",
+            "boot_started_at",
+            "created_at",
+        )
+    )
+    for attr in attrs:
+        candidate = getattr(session, attr, None)
+        if isinstance(candidate, datetime):
+            return _ensure_utc(candidate)
+    return _ensure_utc(timezone.now())
 
 
 def _catalog_version(occurred_at: datetime) -> str:
@@ -60,8 +105,14 @@ def _catalog_version(occurred_at: datetime) -> str:
     return "billing_config"
 
 
-def _resolve_account_and_funding(org_id: Any):
-    """Return ``(org, funding_source)`` if the org has a ManagedCreditAccount, else None."""
+def _resolve_account_and_funding(org_id: Any, *, occurred_at: datetime):
+    """Return ``(org, funding_source)`` for ledger-cutover orgs at ``occurred_at``, else None.
+
+    Mirrors ``ee.usage.services.rating._outcome`` so legacy/pre-cutover orgs
+    are never double-billed on both the legacy invoice and managed-credit
+    wallet, and derives ``funding_source`` from ``billing_channel`` so invoiced
+    and marketplace orgs record unfunded rows instead of creating wallet debt.
+    """
     from ee.usage.models.managed_credits import ManagedCreditAccount
     from ee.usage.services import managed_credits
 
@@ -76,13 +127,18 @@ def _resolve_account_and_funding(org_id: Any):
     if account is None:
         return None
     profile = managed_credits.billing_profile_for_account(account, org_id=org_id)
-    funding_mode = str(profile.get("funding") or "").strip().lower()
-    if funding_mode == "invoice":
-        funding_source = "invoice"
-    elif funding_mode == "marketplace":
-        funding_source = "marketplace"
-    else:
-        funding_source = managed_credits.WALLET_FUNDING
+    billing_path = str(profile.get("billing_path") or "").strip().lower()
+    cutover_at = profile.get("cutover_at")
+    if (
+        billing_path != "ledger"
+        or cutover_at is None
+        or _ensure_utc(occurred_at) < _ensure_utc(cutover_at)
+    ):
+        return None
+    billing_channel = str(profile.get("billing_channel") or "").strip().lower()
+    funding_source = _CHANNEL_TO_FUNDING.get(
+        billing_channel, managed_credits.WALLET_FUNDING
+    )
     return account.organization, funding_source
 
 
@@ -146,14 +202,14 @@ def record_rl_sandbox_ledger_debits(
     if not org_id or not session_id:
         return []
 
-    resolved = _resolve_account_and_funding(org_id)
+    ts = _resolve_occurred_at(session, occurred_at, prefer_sandbox=True)
+    resolved = _resolve_account_and_funding(org_id, occurred_at=ts)
     if resolved is None:
         return []
     org, funding_source = resolved
 
     from simulate.services import harness_usage
 
-    ts = occurred_at or timezone.now()
     workspace_id = _workspace_id_of(session)
     quantities = {
         "sandbox_vcpu_seconds": Decimal(str(vcpu_seconds)),
@@ -286,7 +342,8 @@ def record_rl_episode_ledger_debit(
     if not org_id or not session_id:
         return []
 
-    resolved = _resolve_account_and_funding(org_id)
+    ts = _resolve_occurred_at(session, occurred_at, prefer_sandbox=False)
+    resolved = _resolve_account_and_funding(org_id, occurred_at=ts)
     if resolved is None:
         return []
     org, funding_source = resolved
@@ -304,7 +361,6 @@ def record_rl_episode_ledger_debit(
         return []
 
     dimension, unit, quantity, amount_micros = rated
-    ts = occurred_at or timezone.now()
     workspace_id = _workspace_id_of(session)
     try:
         return _debit_one(

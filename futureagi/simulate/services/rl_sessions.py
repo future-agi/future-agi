@@ -4595,7 +4595,14 @@ def _emit_usage_event(*, session: RlSession, record: dict) -> None:
     from ee.usage.services.emitter import emit
     from simulate.services import rl_ledger
 
-    occurred_at = timezone.now()
+    occurred_at = (
+        getattr(session, "metering_settled_at", None)
+        or getattr(session, "ended_at", None)
+        or getattr(session, "finished_at", None)
+        or getattr(session, "sandbox_deleted_at", None)
+        or getattr(session, "created_at", None)
+        or timezone.now()
+    )
     emit(
         UsageEvent(
             event_id=str(_usage_event_id(session)),
@@ -4948,7 +4955,9 @@ def _emit_rl_sandbox_runtime_events(session: RlSession, *, deleted_at=None) -> i
     start_ts = getattr(session, "boot_started_at", None) or getattr(
         session, "created_at", None
     )
-    end_ts = deleted_at or timezone.now()
+    end_ts = (
+        deleted_at or getattr(session, "sandbox_deleted_at", None) or timezone.now()
+    )
     if start_ts is None or end_ts is None:
         return 0
     elapsed_s = max(
