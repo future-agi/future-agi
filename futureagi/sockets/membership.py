@@ -276,6 +276,7 @@ class MembershipSocketGuard:
                 )
         except Exception as exc:  # noqa: BLE001 - skip delivery until a check succeeds
             self._last_validated_at = None
+            self._revalidation_pending = True
             logger.warning(
                 "socket_membership_check_failed", error_type=type(exc).__name__
             )
