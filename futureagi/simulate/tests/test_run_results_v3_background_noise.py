@@ -17,16 +17,21 @@ pytestmark = pytest.mark.unit
 def _fake_call(*, call_type: str = CallExecution.SimulationCallType.VOICE):
     return SimpleNamespace(
         id=uuid.uuid4(),
+        row_id=None,
         simulation_call_type=call_type,
         status=CallExecution.CallStatus.COMPLETED,
         call_metadata={"harness_scenario_key": "s1"},
-        scenario=None,
+        scenario=SimpleNamespace(name="Car caller", metadata={}),
         scenario_id=None,
+        eval_outputs={},
+        overall_score=None,
         conversation_metrics_data={},
         avg_agent_latency_ms=None,
         avg_stop_time_after_interruption_ms=None,
         ai_interruption_count=None,
+        created_at=None,
         started_at=None,
+        ended_at=None,
         completed_at=None,
         duration_seconds=12.0,
         customer_cost_cents=None,
@@ -83,10 +88,11 @@ def test_background_noise_fields_null_for_chat_or_missing_scenario() -> None:
 def test_build_call_rows_includes_background_noise_fields() -> None:
     voice_call = _fake_call(call_type=CallExecution.SimulationCallType.VOICE)
     chat_call = _fake_call(call_type=CallExecution.SimulationCallType.TEXT)
-    execution = SimpleNamespace(run_test_id=uuid.uuid4())
+    execution = SimpleNamespace(run_test_id=uuid.uuid4(), status="completed")
     scenarios = {
         str(voice_call.id): SimpleNamespace(
             background_noise="vehicle",
+            dataset_row_id=None,
             name="Car caller",
             instruction="Call from car",
             tests="Resolve",
@@ -96,6 +102,7 @@ def test_build_call_rows_includes_background_noise_fields() -> None:
         ),
         str(chat_call.id): SimpleNamespace(
             background_noise="quiet line",
+            dataset_row_id=None,
             name="Chat user",
             instruction="Chat",
             tests="Resolve",
@@ -115,7 +122,7 @@ def test_build_call_rows_includes_background_noise_fields() -> None:
             return_value="livekit",
         ),
         patch(
-            "simulate.services.run_results_v3.compute_call_scoring",
+            "simulate.services.run_results_v3.derive_call_scoring",
             return_value=SimpleNamespace(
                 status="scored", csat_status="scored", csat_reason=None
             ),

@@ -1647,9 +1647,9 @@ def build_call_execution_detail(
             "csat_reason": normalized["csat_reason"],
             "failure_domain": normalized["failure_domain"],
             "failure_code": normalized["failure_code"],
-            "background_noise": normalized["background_noise"],
-            "background_noise_label": normalized["background_noise_label"],
-            "background_noise_on": normalized["background_noise_on"],
+            "background_noise": normalized.get("background_noise"),
+            "background_noise_label": normalized.get("background_noise_label"),
+            "background_noise_on": normalized.get("background_noise_on"),
             "visual_evidence": build_visual_evidence(call),
         }
     )
