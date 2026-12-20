@@ -676,10 +676,7 @@ def _chat_target_credentials(agent_definition, agent_version=None):
 
     def _chat_field(name: str, *, allow_definition_fallback: bool = True) -> str:
         val = snap_dict.get(name)
-        if (
-            allow_definition_fallback
-            and (val is None or str(val).strip() == "")
-        ):
+        if allow_definition_fallback and (val is None or str(val).strip() == ""):
             val = getattr(agent_definition, name, "")
         return str(val or "").strip()
 
