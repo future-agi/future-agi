@@ -424,8 +424,10 @@ export function scopeHeadline({
   const count = `${formatCount(total)}${isLowerBound ? "+" : ""} ${unitWord(unit, total)}`;
   const rest = scopeRest(scopeText, source);
   const label = rest ? ` · ${rest}` : "";
+  // What a topic's label adds ("newest of 12,480") follows its name, so a
+  // report on part of a topic says so.
   const detail = topic
-    ? ` in topic ${topic}`
+    ? ` in topic ${topic}${label}`
     : source
       ? ` from ${source}${label}`
       : label;

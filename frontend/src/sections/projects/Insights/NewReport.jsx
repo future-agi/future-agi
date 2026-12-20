@@ -365,9 +365,12 @@ export default function NewReport({
   };
   const defaultUnit = hasSessions.data === false ? "traces" : "sessions";
   // Until then, and until the effect below has moved the unit, the unit may
-  // still change: counting sessions first would cost an estimate that is
-  // thrown away. A unit the user chose is final, so a probe still in flight
-  // holds nothing up.
+  // still change. Sessions, the default, is counted beside the check rather
+  // than after it: the check reads the whole sessions list and can take
+  // longer than the count, and most projects have sessions. A project
+  // without them throws that one count away and counts traces. Another
+  // unit (Users, for Personas) still waits for the check. A unit the user
+  // chose is final, so a check still in flight holds nothing up.
   // A unit the project can't read, which the effect below moves to traces.
   const unreadable =
     hasSessions.data === false &&
@@ -375,7 +378,8 @@ export default function NewReport({
   const unitSettling =
     !fixed &&
     !touched.unit &&
-    ((probing && hasSessions.isLoading) || unreadable);
+    ((probing && hasSessions.isLoading && draft.unit !== "sessions") ||
+      unreadable);
   useEffect(() => {
     if (touched.unit || fixed || hasSessions.data !== false) return;
     setDraft((current) =>

@@ -68,6 +68,12 @@ RATES = {
         lambda u: (u.get("facets") or {}).get("outcome") == "escalated",
     ),
 }
+# Each rate in a headline's few words: "Refund status unresolved".
+RATE_NOUNS = {
+    "unresolved": "unresolved",
+    "failure": "agent failures",
+    "escalated": "escalated",
+}
 UNIT_WORDS = {"traces": "traces", "sessions": "sessions", "users": "users"}
 # The stage's outcome: the model said the differences, the numbers did, or
 # there was nothing to compare.
@@ -289,26 +295,23 @@ def _count(side: dict) -> str:
 
 def draft(differences: list[dict], groups: dict, unit: str) -> list[dict]:
     """A statement per difference, written from its numbers alone. Its
-    headline leads with the first group's number, as a report's finding
-    does ("<n> of <N> (<p>%) · <what>"), then the second group's."""
+    headline is short and leads with the first group's number, as a
+    report's finding does ("<n> of <N> (<p>%) · <what>"), then the second
+    group's count; the detail says it in full."""
     noun = UNIT_WORDS.get(unit, "units")
     a, b = groups["a"]["label"], groups["b"]["label"]
     statements = []
     for d in differences:
+        other = f"{d['b']['k']} of {d['b']['n']}"
         if d["kind"] == "share":
-            headline = (
-                f"{_count(d['a'])} · {a} {noun} in {d['category']}, "
-                f"vs {_count(d['b'])} in {b}"
-            )
+            headline = f"{_count(d['a'])} · in {d['category']}: {a} vs {other}"
             detail = (
                 f"{d['a']['k']} of {d['a']['n']} {a} {noun} are in "
                 f"{d['category']}, against {d['b']['k']} of {d['b']['n']} in {b}."
             )
         else:
-            headline = (
-                f"{_count(d['a'])} · {d['category']}: {a} {noun} "
-                f"{d['words']}, vs {_count(d['b'])} in {b}"
-            )
+            what = RATE_NOUNS.get(d.get("rate"), d["words"])
+            headline = f"{_count(d['a'])} · {d['category']} {what}: {a} vs {other}"
             detail = (
                 f"In {d['category']}, {d['a']['k']} of {d['a']['n']} {a} {noun} "
                 f"{d['words']}, against {d['b']['k']} of {d['b']['n']} in {b}."

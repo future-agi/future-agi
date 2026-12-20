@@ -9,6 +9,7 @@ Track order holds the rest, all resolved."""
 
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -170,8 +171,8 @@ def test_the_drafts_say_each_difference_with_its_own_numbers_and_pass_the_checks
     assert first == {
         "difference_id": "unresolved:refund",
         # Number first, as a report's finding reads.
-        "headline": "10 of 12 (83%) · Refund status: Prompt v2.4 sessions end "
-        "unresolved, vs 1 of 6 (17%) in earlier versions",
+        "headline": "10 of 12 (83%) · Refund status unresolved: "
+        "Prompt v2.4 vs 1 of 6",
         "detail": "In Refund status, 10 of 12 Prompt v2.4 sessions end unresolved, "
         "against 1 of 6 in earlier versions.",
         "refs_a": ["s0", "s1"],
@@ -183,6 +184,31 @@ def test_the_drafts_say_each_difference_with_its_own_numbers_and_pass_the_checks
         )
         == drafts
     )
+    # Every draft headline leads with the first group's number.
+    for item in drafts:
+        assert re.match(r"^\d+ of \d+ \(\d+%\) · \S", item["headline"]), item
+
+
+def test_a_share_draft_is_number_first_and_short():
+    share = {
+        "id": "share:refund",
+        "kind": "share",
+        "category_id": "refund",
+        "category": "Refund status",
+        "a": {"k": 12, "n": 20, "value": 0.6},
+        "b": {"k": 6, "n": 20, "value": 0.3},
+        "delta": 0.3,
+        "evidence": {"a": ["s0"], "b": ["s21"]},
+    }
+    groups = {
+        "a": {"label": "Prompt v2.4", "n": 20},
+        "b": {"label": "earlier versions", "n": 20},
+    }
+    [statement] = contrast.draft([share], groups, "sessions")
+    assert statement["headline"] == (
+        "12 of 20 (60%) · in Refund status: Prompt v2.4 vs 6 of 20"
+    )
+    assert len(statement["headline"].split()) <= 16
 
 
 def test_the_models_statements_are_kept_only_with_the_differences_numbers_and_both_groups(

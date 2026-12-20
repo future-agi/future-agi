@@ -415,6 +415,16 @@ describe("scopeHeadline", () => {
         scopeText: "Refunds",
       }),
     ).toEqual({ count: "12 sessions", detail: " in topic Refunds" });
+    // Part of a topic says which part, after the topic's name.
+    expect(
+      scopeHeadline({
+        unit: "sessions",
+        total: 1000,
+        topic: "Refunds",
+        source: "Topics: Refunds",
+        scopeText: "Refunds · newest of 12,480",
+      }).detail,
+    ).toBe(" in topic Refunds · newest of 12,480");
     expect(
       scopeHeadline({
         unit: "sessions",
