@@ -1,0 +1,776 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dy.dev/reference",
+    "sha256": "fde4cfb66278dd83067f0616fbf40a0d02ffd1d36ce9f942377437a8d5780326"
+  },
+  "tools": [
+    {
+      "name": "list_dy_feeds",
+      "title": "List Dynamic Yield dy feeds",
+      "description": "Retrieve a paginated list of dy feeds from Dynamic Yield.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/feeds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dy feeds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dy_feed",
+      "title": "Get Dynamic Yield dy feed",
+      "description": "Fetch full details for one Dynamic Yield dy feed by feed_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/feeds/{feed_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feed_id": {
+            "type": "string",
+            "description": "Dynamic Yield dy feed identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "feed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dy_feed",
+      "title": "Create Dynamic Yield dy feed",
+      "description": "Create a new dy feed record in Dynamic Yield.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/feeds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Product catalog feed title"
+          },
+          "source_url": {
+            "type": "string",
+            "description": "Catalog CSV/JSON URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "name",
+          "source_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dy_feed",
+      "title": "Update Dynamic Yield dy feed",
+      "description": "Update fields on an existing Dynamic Yield dy feed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/feeds/{feed_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feed_id": {
+            "type": "string",
+            "description": "Dynamic Yield dy feed identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product catalog feed title"
+          },
+          "source_url": {
+            "type": "string",
+            "description": "Catalog CSV/JSON URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "feed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dy_campaigns",
+      "title": "List Dynamic Yield dy campaigns",
+      "description": "Retrieve a paginated list of dy campaigns from Dynamic Yield.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dy campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dy_campaign",
+      "title": "Get Dynamic Yield dy campaign",
+      "description": "Fetch full details for one Dynamic Yield dy campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Dynamic Yield dy campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dy_campaign",
+      "title": "Create Dynamic Yield dy campaign",
+      "description": "Create a new dy campaign record in Dynamic Yield.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Storefront personalization campaign"
+          },
+          "selector_name": {
+            "type": "string",
+            "description": "Slot selector key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "name",
+          "selector_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dy_campaign",
+      "title": "Update Dynamic Yield dy campaign",
+      "description": "Update fields on an existing Dynamic Yield dy campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Dynamic Yield dy campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Storefront personalization campaign"
+          },
+          "selector_name": {
+            "type": "string",
+            "description": "Slot selector key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dy_campaign",
+      "title": "Delete Dynamic Yield dy campaign",
+      "description": "Permanently delete a dy campaign from Dynamic Yield.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Dynamic Yield dy campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dy_audiences",
+      "title": "List Dynamic Yield dy audiences",
+      "description": "Retrieve a paginated list of dy audiences from Dynamic Yield.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dy audiences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dy_audience",
+      "title": "Get Dynamic Yield dy audience",
+      "description": "Fetch full details for one Dynamic Yield dy audience by audience_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/audiences/{audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audience_id": {
+            "type": "string",
+            "description": "Dynamic Yield dy audience identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dy_audience",
+      "title": "Create Dynamic Yield dy audience",
+      "description": "Create a new dy audience record in Dynamic Yield.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Shopper affinity segment"
+          },
+          "conditions": {
+            "type": "array",
+            "description": "Affinity filter rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "name",
+          "conditions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dy_audience",
+      "title": "Delete Dynamic Yield dy audience",
+      "description": "Permanently delete a dy audience from Dynamic Yield.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/audiences/{audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audience_id": {
+            "type": "string",
+            "description": "Dynamic Yield dy audience identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_feed_items",
+      "title": "List Dynamic Yield feed items",
+      "description": "Retrieve a paginated list of feed items from Dynamic Yield.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/feeds/{feed_id}/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feed_id": {
+            "type": "string",
+            "description": "Dynamic Yield feed id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum feed items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "feed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_feed_item",
+      "title": "Get Dynamic Yield feed item",
+      "description": "Fetch full details for one Dynamic Yield feed item by sku.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/feeds/{feed_id}/items/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feed_id": {
+            "type": "string",
+            "description": "Dynamic Yield feed id parameter"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Dynamic Yield feed item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "feed_id",
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_feed_item",
+      "title": "Create Dynamic Yield feed item",
+      "description": "Create a new feed item record in Dynamic Yield.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/feeds/{feed_id}/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feed_id": {
+            "type": "string",
+            "description": "Dynamic Yield feed id parameter"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Product SKU"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "in_stock": {
+            "type": "boolean",
+            "description": "In-stock availability"
+          },
+          "price": {
+            "type": "number",
+            "description": "Retail price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "feed_id",
+          "sku",
+          "name",
+          "in_stock",
+          "price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_feed_item",
+      "title": "Update Dynamic Yield feed item",
+      "description": "Update fields on an existing Dynamic Yield feed item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/feeds/{feed_id}/items/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feed_id": {
+            "type": "string",
+            "description": "Dynamic Yield feed id parameter"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Product SKU"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "in_stock": {
+            "type": "boolean",
+            "description": "In-stock availability"
+          },
+          "price": {
+            "type": "number",
+            "description": "Retail price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "feed_id",
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_feed_item",
+      "title": "Delete Dynamic Yield feed item",
+      "description": "Permanently delete a feed item from Dynamic Yield.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/feeds/{feed_id}/items/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feed_id": {
+            "type": "string",
+            "description": "Dynamic Yield feed id parameter"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Dynamic Yield feed item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "feed_id",
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "choose_dy_variations",
+      "title": "Choose Dynamic Yield personalized slot",
+      "description": "Request real-time personalized merchandising banners or product recs for a shopper.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/serve/user/choose"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "object",
+            "description": "Shopper dyid object"
+          },
+          "session": {
+            "type": "object",
+            "description": "Session ID object"
+          },
+          "selector": {
+            "type": "object",
+            "description": "Slot names list"
+          },
+          "context": {
+            "type": "object",
+            "description": "Page type and product SKU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "user",
+          "session",
+          "selector",
+          "context"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "report_dy_engagement",
+      "title": "Report Dynamic Yield shopper click",
+      "description": "Send click, add-to-cart, or purchase engagement telemetry to optimize ranking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/collect/user/engagement"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "object",
+            "description": "Shopper ID object"
+          },
+          "engagements": {
+            "type": "array",
+            "description": "Slot click/conversion events",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dy-api.com",
+        "required": [
+          "user",
+          "engagements"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

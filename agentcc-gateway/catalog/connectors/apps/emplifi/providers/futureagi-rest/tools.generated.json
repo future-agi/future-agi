@@ -1,0 +1,704 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.emplifi.io/docs",
+    "sha256": "0cd60404ee10b474fa8a951828b344a2d716ef8a10f9f95b969174818de1bdae"
+  },
+  "tools": [
+    {
+      "name": "list_social_profiles",
+      "title": "List Emplifi social profiles",
+      "description": "Retrieve a paginated list of social profiles from Emplifi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum social profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_social_profile",
+      "title": "Get Emplifi social profile",
+      "description": "Fetch full details for one Emplifi social profile by profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3/profiles/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Emplifi social profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_social_profile",
+      "title": "Create Emplifi social profile",
+      "description": "Create a new social profile record in Emplifi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network": {
+            "type": "string",
+            "description": "facebook, instagram, or youtube"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Native network page ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io",
+        "required": [
+          "network",
+          "external_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_social_profile",
+      "title": "Update Emplifi social profile",
+      "description": "Update fields on an existing Emplifi social profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/3/profiles/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Emplifi social profile identifier"
+          },
+          "network": {
+            "type": "string",
+            "description": "facebook, instagram, or youtube"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Native network page ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_content_labels",
+      "title": "List Emplifi content labels",
+      "description": "Retrieve a paginated list of content labels from Emplifi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3/labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum content labels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_content_label",
+      "title": "Get Emplifi content label",
+      "description": "Fetch full details for one Emplifi content label by label_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3/labels/{label_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_id": {
+            "type": "string",
+            "description": "Emplifi content label identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io",
+        "required": [
+          "label_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_content_label",
+      "title": "Create Emplifi content label",
+      "description": "Create a new content label record in Emplifi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3/labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Social content taxonomy label"
+          },
+          "group": {
+            "type": "string",
+            "description": "Label category"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_content_label",
+      "title": "Update Emplifi content label",
+      "description": "Update fields on an existing Emplifi content label.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/3/labels/{label_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_id": {
+            "type": "string",
+            "description": "Emplifi content label identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Social content taxonomy label"
+          },
+          "group": {
+            "type": "string",
+            "description": "Label category"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io",
+        "required": [
+          "label_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_content_label",
+      "title": "Delete Emplifi content label",
+      "description": "Permanently delete a content label from Emplifi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/3/labels/{label_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_id": {
+            "type": "string",
+            "description": "Emplifi content label identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io",
+        "required": [
+          "label_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_emplifi_posts",
+      "title": "List Emplifi emplifi posts",
+      "description": "Retrieve a paginated list of emplifi posts from Emplifi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum emplifi posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_emplifi_post",
+      "title": "Get Emplifi emplifi post",
+      "description": "Fetch full details for one Emplifi emplifi post by post_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Emplifi emplifi post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_emplifi_post",
+      "title": "Create Emplifi emplifi post",
+      "description": "Create a new emplifi post record in Emplifi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Social profile ID"
+          },
+          "content": {
+            "type": "string",
+            "description": "Post caption"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io",
+        "required": [
+          "profile_id",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_emplifi_post",
+      "title": "Delete Emplifi emplifi post",
+      "description": "Permanently delete a emplifi post from Emplifi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/3/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Emplifi emplifi post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_listening_queries",
+      "title": "List Emplifi listening queries",
+      "description": "Retrieve a paginated list of listening queries from Emplifi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3/listening/queries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum listening queries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_listening_query",
+      "title": "Get Emplifi listening query",
+      "description": "Fetch full details for one Emplifi listening query by query_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3/listening/queries/{query_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query_id": {
+            "type": "string",
+            "description": "Emplifi listening query identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io",
+        "required": [
+          "query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_listening_query",
+      "title": "Create Emplifi listening query",
+      "description": "Create a new listening query record in Emplifi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3/listening/queries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Brand listening query name"
+          },
+          "boolean_rule": {
+            "type": "string",
+            "description": "Boolean mention rule"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io",
+        "required": [
+          "name",
+          "boolean_rule"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_listening_query",
+      "title": "Update Emplifi listening query",
+      "description": "Update fields on an existing Emplifi listening query.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/3/listening/queries/{query_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query_id": {
+            "type": "string",
+            "description": "Emplifi listening query identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Brand listening query name"
+          },
+          "boolean_rule": {
+            "type": "string",
+            "description": "Boolean mention rule"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io",
+        "required": [
+          "query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_emplifi_aggregated_metrics",
+      "title": "Query Emplifi social benchmarks",
+      "description": "Run aggregated cross-channel social metric queries over owned and competitor pages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/3/aggregated-metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date_start": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "date_end": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "profiles": {
+            "type": "array",
+            "description": "Profile specs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "metrics": {
+            "type": "array",
+            "description": "Metric keys",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io",
+        "required": [
+          "date_start",
+          "date_end",
+          "profiles",
+          "metrics"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "label_emplifi_post",
+      "title": "Apply Emplifi content label",
+      "description": "Tag a published social post with campaign or pillar taxonomy labels.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3/posts/{post_id}/labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Post ID"
+          },
+          "label_ids": {
+            "type": "array",
+            "description": "Label IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emplifi.io",
+        "required": [
+          "post_id",
+          "label_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -55,14 +55,41 @@ const LabelSelectContent = ({
         template_version_id: versionId,
         label_ids: labelIds,
       }),
-    onSuccess: () => {
+    onSuccess: (response) => {
       queryClient.invalidateQueries({
         queryKey: ["prompt-versions", promptId],
       });
       queryClient.invalidateQueries({
         queryKey: ["prompt-latest-version", promptId],
       });
-      enqueueSnackbar("Labels updated successfully!", { variant: "success" });
+      const payload = response?.data?.result ?? response?.data ?? {};
+      const movedMap =
+        payload &&
+        typeof payload.moved_from_versions === "object" &&
+        payload.moved_from_versions !== null &&
+        !Array.isArray(payload.moved_from_versions)
+          ? payload.moved_from_versions
+          : {};
+      const movedSummaries = Object.entries(movedMap)
+        .map(([labelName, fromVersions]) => {
+          const versions = Array.isArray(fromVersions)
+            ? fromVersions.filter(Boolean)
+            : [];
+          return versions.length > 0
+            ? `"${labelName}" from ${versions.join(", ")}`
+            : null;
+        })
+        .filter(Boolean);
+      const targetVersion =
+        typeof version === "string" ? version : version?.template_version;
+      if (movedSummaries.length > 0) {
+        const destination = targetVersion ? ` to ${targetVersion}` : "";
+        enqueueSnackbar(`Moved ${movedSummaries.join("; ")}${destination}`, {
+          variant: "info",
+        });
+      } else {
+        enqueueSnackbar("Labels updated successfully!", { variant: "success" });
+      }
       setSelectedLabelsList([]);
       onClose?.();
       onSuccess?.();
@@ -181,19 +208,10 @@ const LabelSelectContent = ({
               onDelete={
                 hasDeployPermission ? () => handleSelect(label) : undefined
               }
-              deleteIcon={
-                <Iconify
-                  icon="mdi:close"
-                  sx={{
-                    width: 14,
-                    height: 14,
-                  }}
-                />
-              }
+              deleteIcon={<Iconify width={14} icon="solar:close-linear" />}
               sx={{
                 backgroundColor: colorMap?.backgroundColor,
                 color: colorMap?.color,
-                borderRadius: "100px",
                 "&:hover": {
                   backgroundColor: colorMap?.hoverBackgroundColor,
                 },
@@ -201,7 +219,6 @@ const LabelSelectContent = ({
                   color: colorMap?.color,
                 },
                 typography: "s2_1",
-                fontWeight: "fontWeightMedium",
               }}
             />
           );
@@ -243,12 +260,7 @@ const LabelSelectContent = ({
           color="inherit"
           disabled={showCreateForm || !hasDeployPermission}
           onClick={() => setShowCreateForm(true)}
-          startIcon={
-            <SvgColor
-              src="/assets/icons/ic_add.svg"
-              sx={{ width: 16, height: 16 }}
-            />
-          }
+          startIcon={<SvgColor width={16} src="/assets/icons/ic_add.svg" />}
         >
           <Typography typography="s3" fontWeight={500}>
             Add custom tag

@@ -211,7 +211,7 @@ def test_numeric_seed_limits_root_population_not_child_history(days):
         assert forbidden not in population
     # Time belongs only to the necessary raw-root subquery, not to the
     # all-history numeric witness query wrapped around that subquery.
-    seed, _ = sql.split("SELECT trace_id, id AS root_span_id, start_time", 1)
+    seed, _ = sql.split("SELECT trace_id, start_time", 1)
     assert seed.count("start_time >=") == 1
     assert seed.count("start_time <") == 1
     assert "attrs_number" in seed
@@ -345,7 +345,7 @@ def test_the_numeric_leaf_is_the_only_one_that_still_seeds_beside_a_native_colum
     sql, _ = subject.build_filter_candidate_seed_page(
         slice_start=END - timedelta(days=2), slice_end=END, limit=50
     )
-    cte = sql.split("SELECT trace_id, id AS root_span_id", 1)[0]
+    cte = sql.split("SELECT trace_id, start_time", 1)[0]
     assert "attrs_number" in cte
     assert "filter_witness_start_us" not in sql
 

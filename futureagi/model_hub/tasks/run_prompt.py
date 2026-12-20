@@ -37,7 +37,7 @@ STUCK_RUNNING_THRESHOLD_HOURS = 1
 
 LEASE_RENEW_INTERVAL_SECONDS = 60
 LEASE_TTL_SECONDS = 300  # ~ Temporal heartbeat_timeout (5 min)
-# Renewed every 60s; must be < ACTIVITY_HEARTBEAT_TIMEOUT so a dead worker's lock is gone before its retry.
+# Renewed every 60s; must be < JOB_HEARTBEAT_TIMEOUT so a dead worker's lock is gone before its retry.
 LOCK_TTL_SECONDS = 4 * LEASE_RENEW_INTERVAL_SECONDS  # 240s
 # A lease is "live" exactly as long as its lock can still be held, so both views of a dead worker agree.
 LEASE_FRESH_SECONDS = LOCK_TTL_SECONDS

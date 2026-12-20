@@ -1,0 +1,788 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://moosendapp.docs.apiary.io/",
+    "sha256": "c9be17b5f0d0247bcb990a4f3b1bf9fd29f71fb9d81d075d900da161094121c4"
+  },
+  "tools": [
+    {
+      "name": "list_moo_lists",
+      "title": "List Moosend moo lists",
+      "description": "Retrieve a paginated list of moo lists from Moosend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum moo lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_moo_list",
+      "title": "Get Moosend moo list",
+      "description": "Fetch full details for one Moosend moo list by mailing_list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/lists/{mailing_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailing_list_id": {
+            "type": "string",
+            "description": "Moosend moo list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "mailing_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_moo_list",
+      "title": "Create Moosend moo list",
+      "description": "Create a new moo list record in Moosend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Mailing list name"
+          },
+          "confirmation_page": {
+            "type": "string",
+            "description": "Opt-in confirmation URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_moo_list",
+      "title": "Update Moosend moo list",
+      "description": "Update fields on an existing Moosend moo list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/lists/{mailing_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailing_list_id": {
+            "type": "string",
+            "description": "Moosend moo list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Mailing list name"
+          },
+          "confirmation_page": {
+            "type": "string",
+            "description": "Opt-in confirmation URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "mailing_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_moo_list",
+      "title": "Delete Moosend moo list",
+      "description": "Permanently delete a moo list from Moosend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/lists/{mailing_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailing_list_id": {
+            "type": "string",
+            "description": "Moosend moo list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "mailing_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_moo_subscribers",
+      "title": "List Moosend moo subscribers",
+      "description": "Retrieve a paginated list of moo subscribers from Moosend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/subscribers/{mailing_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailing_list_id": {
+            "type": "string",
+            "description": "Moosend mailing list id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum moo subscribers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "mailing_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_moo_subscriber",
+      "title": "Get Moosend moo subscriber",
+      "description": "Fetch full details for one Moosend moo subscriber by email.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/subscribers/{mailing_list_id}/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailing_list_id": {
+            "type": "string",
+            "description": "Moosend mailing list id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Moosend moo subscriber identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "mailing_list_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_moo_subscriber",
+      "title": "Create Moosend moo subscriber",
+      "description": "Create a new moo subscriber record in Moosend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/subscribers/{mailing_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailing_list_id": {
+            "type": "string",
+            "description": "Moosend mailing list id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subscriber name"
+          },
+          "custom_fields": {
+            "type": "array",
+            "description": "Custom key=val pairs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "mailing_list_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_moo_subscriber",
+      "title": "Update Moosend moo subscriber",
+      "description": "Update fields on an existing Moosend moo subscriber.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/subscribers/{mailing_list_id}/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailing_list_id": {
+            "type": "string",
+            "description": "Moosend mailing list id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subscriber name"
+          },
+          "custom_fields": {
+            "type": "array",
+            "description": "Custom key=val pairs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "mailing_list_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_moo_subscriber",
+      "title": "Delete Moosend moo subscriber",
+      "description": "Permanently delete a moo subscriber from Moosend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/subscribers/{mailing_list_id}/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailing_list_id": {
+            "type": "string",
+            "description": "Moosend mailing list id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Moosend moo subscriber identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "mailing_list_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_moo_campaigns",
+      "title": "List Moosend moo campaigns",
+      "description": "Retrieve a paginated list of moo campaigns from Moosend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum moo campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_moo_campaign",
+      "title": "Get Moosend moo campaign",
+      "description": "Fetch full details for one Moosend moo campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Moosend moo campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_moo_campaign",
+      "title": "Create Moosend moo campaign",
+      "description": "Create a new moo campaign record in Moosend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Campaign title"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject"
+          },
+          "sender_email": {
+            "type": "string",
+            "description": "Sender address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "name",
+          "subject",
+          "sender_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_moo_campaign",
+      "title": "Update Moosend moo campaign",
+      "description": "Update fields on an existing Moosend moo campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Moosend moo campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign title"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject"
+          },
+          "sender_email": {
+            "type": "string",
+            "description": "Sender address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_moo_segments",
+      "title": "List Moosend moo segments",
+      "description": "Retrieve a paginated list of moo segments from Moosend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/lists/{mailing_list_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailing_list_id": {
+            "type": "string",
+            "description": "Moosend mailing list id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum moo segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "mailing_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_moo_segment",
+      "title": "Get Moosend moo segment",
+      "description": "Fetch full details for one Moosend moo segment by segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/lists/{mailing_list_id}/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailing_list_id": {
+            "type": "string",
+            "description": "Moosend mailing list id parameter"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "Moosend moo segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "mailing_list_id",
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_moo_segment",
+      "title": "Create Moosend moo segment",
+      "description": "Create a new moo segment record in Moosend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/lists/{mailing_list_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailing_list_id": {
+            "type": "string",
+            "description": "Moosend mailing list id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Audience segment title"
+          },
+          "match_type": {
+            "type": "string",
+            "description": "All or Any"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "mailing_list_id",
+          "name",
+          "match_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_moo_segment",
+      "title": "Update Moosend moo segment",
+      "description": "Update fields on an existing Moosend moo segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/lists/{mailing_list_id}/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailing_list_id": {
+            "type": "string",
+            "description": "Moosend mailing list id parameter"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "Moosend moo segment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Audience segment title"
+          },
+          "match_type": {
+            "type": "string",
+            "description": "All or Any"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "mailing_list_id",
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "schedule_moosend_campaign",
+      "title": "Schedule Moosend email campaign",
+      "description": "Schedule a finalized Moosend campaign for immediate or future send.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/campaigns/{campaign_id}/schedule.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "date_time": {
+            "type": "string",
+            "description": "ISO schedule datetime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "campaign_id",
+          "date_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_moosend_campaign_stats",
+      "title": "Get Moosend campaign statistics",
+      "description": "Fetch opens, link clicks, bounces, and unsubscribes for a Moosend campaign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/campaigns/{campaign_id}/stats.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.moosend.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

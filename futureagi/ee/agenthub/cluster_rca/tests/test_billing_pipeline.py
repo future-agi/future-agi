@@ -1,8 +1,9 @@
 """Tests for the cluster-RCA billing pipeline.
 
-Verifies the full cost flow: gateway header → agent accumulation →
-ClusterAnalysisResult.cost_usd → falcon_bridge return dict →
-consumers._emit_chat_usage_from_cost → emit(UsageEvent).
+The cost flow: gateway header → agent accumulation →
+ClusterAnalysisResult.cost_usd → the bridge's worker thread, which bills each
+run once → emit(UsageEvent) (see test_falcon_bridge). The consumer's own
+cost-based path, consumers._emit_chat_usage_from_cost, is tested here.
 """
 
 from unittest.mock import MagicMock, patch
@@ -21,7 +22,8 @@ class TestClusterAnalysisResultCost:
 
 
 class TestFalconBridgeCostPassthrough:
-    """Verify the bridge extracts cost_usd from the result and passes it."""
+    """The bridge's message formatting; the run's cost is billed from its
+    worker thread (see test_falcon_bridge)."""
 
     def test_bridge_return_dict_includes_cost_usd(self):
         from ee.agenthub.cluster_rca.falcon_bridge import _format_synthesis_message

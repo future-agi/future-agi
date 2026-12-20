@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { normalizeMessagesForLoad } from "../common";
+
+// ../common reads the stored access token for its socket helper; keep the
+// REST client and its dependencies out of this pure test.
+vi.mock("src/utils/axios", () => ({ default: {}, endpoints: {} }));
+vi.mock("src/utils/recaptchaService", () => ({ getRecaptchaToken: vi.fn() }));
 import { normalizeContentBlocks } from "src/components/PromptCards/common";
 import {
   extractVariables,

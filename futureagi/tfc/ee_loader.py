@@ -22,6 +22,8 @@ def usage_event_consumer_available() -> bool:
 
 # The CLOUD_DEPLOYMENT values of Future AGI Cloud's regions.
 CLOUD_DEPLOYMENTS = ("US", "EU", "DEV")
+# Production Cloud regions where SDK defaults already point to Future AGI Cloud.
+PROD_CLOUD_DEPLOYMENTS = ("US", "EU")
 
 
 def is_cloud_env(deployment: str | None = None) -> bool:
@@ -37,13 +39,40 @@ def is_cloud_env(deployment: str | None = None) -> bool:
     return deployment.strip().upper() in CLOUD_DEPLOYMENTS
 
 
+def is_prod_cloud_env(deployment: str | None = None) -> bool:
+    """Whether CLOUD_DEPLOYMENT names a production Future AGI Cloud region."""
+    if deployment is None:
+        deployment = os.environ.get("CLOUD_DEPLOYMENT", "")
+    return deployment.strip().upper() in PROD_CLOUD_DEPLOYMENTS
+
+
+def api_schema_public(environ=None) -> bool:
+    """``API_SCHEMA_PUBLIC``: serve the API schema without signing in. On by
+    default for self-hosted installs, off on Future AGI Cloud."""
+    environ = os.environ if environ is None else environ
+    default = "false" if is_cloud_env(environ.get("CLOUD_DEPLOYMENT", "")) else "true"
+    return environ.get("API_SCHEMA_PUBLIC", default).strip().lower() in (
+        "true",
+        "1",
+        "yes",
+    )
+
+
+def topics_explore_setting(environ=None) -> bool:
+    """``TOPICS_EXPLORE``: the Topics explore reads on a self-hosted install.
+    Off unless set to on, true or 1."""
+    environ = os.environ if environ is None else environ
+    return environ.get("TOPICS_EXPLORE", "off").strip().lower() in ("on", "true", "1")
+
+
 def _is_oss_mode() -> bool:
     """Env-var-based OSS detection for use during Django settings load.
 
     Mirrors ee.usage.deployment.DeploymentMode precedence but doesn't go
     through django.conf.settings (which isn't fully populated while
     settings.py is still executing). Runtime code should use
-    DeploymentMode.is_oss() instead — this is for the app-registration gate.
+    DeploymentMode.is_oss() when that module is available. This also lets
+    package-loading fallbacks distinguish OSS from an incomplete EE install.
     """
     if is_cloud_env():
         return False

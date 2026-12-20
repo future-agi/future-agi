@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -46,6 +47,7 @@ PERCENT_OR_EMPTY = {
 # path pattern -> schema fragment merged over the one derived from the default.
 RULES: list[tuple[str, dict]] = [
     ("*.mode", {"enum": ["external", "bundled"]}),
+    ("codeExecutor.confinement", {"enum": ["profiles", "relaxed"]}),
     ("objectStorage.backend", {"enum": ["s3", "gcs", "minio"]}),
     ("config.envType", {"enum": ["production", "local"]}),
     ("config.cdcMode", {"enum": ["outbox", "off"]}),
@@ -59,6 +61,23 @@ RULES: list[tuple[str, dict]] = [
     ("*pullPolicy", {"enum": ["", "Always", "IfNotPresent", "Never"]}),
     ("*.tag", {"type": ["string", "number"]}),
     ("*.digest", {"pattern": "^(sha256:[a-f0-9]{64})?$"}),
+    (
+        "image.digests",
+        {
+            "additionalProperties": False,
+            "properties": {
+                k: {"type": "string", "pattern": "^(sha256:[a-f0-9]{64})?$"}
+                for k in (
+                    "backend",
+                    "frontend",
+                    "fiCollector",
+                    "agentccGateway",
+                    "serving",
+                    "codeExecutor",
+                )
+            },
+        },
+    ),
     ("*replicas", REPLICAS),
     ("*.minReplicas", {"type": "integer", "minimum": 1}),
     ("*.maxReplicas", {"type": "integer", "minimum": 1}),
@@ -68,6 +87,20 @@ RULES: list[tuple[str, dict]] = [
     ("*port", PORT),
     ("*Port", PORT),
     ("*.service.port", PORT),
+    ("agentccGateway.tls.minVersion", {"enum": ["1.2", "1.3"]}),
+    (
+        "agentccGateway.poolStore.persistence.accessMode",
+        {"enum": ["ReadWriteOnce", "ReadWriteMany"]},
+    ),
+    ("frontend.tls.reloadInterval", {"type": "integer", "minimum": 1, "maximum": 60}),
+    # A Go duration (time.ParseDuration); validate.yaml checks the range.
+    (
+        "agentccGateway.tls.reloadInterval",
+        {
+            "type": "string",
+            "pattern": "^([+]?(([0-9]+([.][0-9]*)?|[.][0-9]+)(ns|us|µs|μs|ms|s|m|h))+)?$",
+        },
+    ),
     ("bootstrap.ttlSecondsAfterFinished", {"type": ["integer", "string"]}),
     ("*Seconds", {"type": "integer", "minimum": 1}),
     ("*.extraEnv", SCALAR_MAP),
@@ -78,6 +111,59 @@ RULES: list[tuple[str, dict]] = [
     ("*.nodeSelector", STRING_MAP),
     ("nodeSelector", STRING_MAP),
     ("worker.allQueues.excludedQueues", {"items": {"type": "string"}}),
+    (
+        "agentccGateway.redis.enabled",
+        {
+            "anyOf": [
+                {"type": "boolean"},
+                {"type": "string", "enum": ["auto", "true", "false"]},
+            ]
+        },
+    ),
+    ("agentccGateway.redis.db", {"type": "integer", "minimum": 0}),
+    # YAML 1.1 reads a bare off / on as a boolean: accept both forms.
+    (
+        "fiCollector.trajectory.dedupMode",
+        {
+            "anyOf": [
+                {"type": "boolean"},
+                {"type": "string", "enum": ["off", "canary", "on"]},
+            ]
+        },
+    ),
+    # Unset (empty) is not the same as false: false is the billing kill switch.
+    (
+        "fiCollector.trajectory.billDedupedBytes",
+        {
+            "anyOf": [
+                {"type": "boolean"},
+                {"type": "string", "enum": ["", "true", "false"]},
+            ]
+        },
+    ),
+    # A Go duration (time.ParseDuration); the collector checks 1h..48h.
+    (
+        "fiCollector.trajectory.maxReuseAge",
+        {"type": "string", "pattern": "^([0-9]+([.][0-9]*)?(ns|us|µs|μs|ms|s|m|h))*$"},
+    ),
+    (
+        "fiCollector.trajectory.canaryProjects",
+        {"type": "string", "pattern": "^[0-9A-Fa-f, -]*$"},
+    ),
+    # Empty (unset) is the release default, readers off; auto is the probe.
+    (
+        "backend.trajectoryStore.readMode",
+        {
+            "anyOf": [
+                {"type": "boolean"},
+                {"type": "string", "enum": ["", "auto", "true", "false"]},
+            ]
+        },
+    ),
+    (
+        "backend.trajectoryStore.canaryReportProjects",
+        {"type": "string", "pattern": "^[0-9A-Fa-f, -]*$"},
+    ),
     (
         "worker.queues",
         {
@@ -106,8 +192,95 @@ RULES: list[tuple[str, dict]] = [
                         },
                     },
                     "extraEnv": SCALAR_MAP,
+                    "autoscaling": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "enabled": {"type": "boolean"},
+                            "minReplicas": {"type": "integer", "minimum": 1},
+                            "maxReplicas": {"type": "integer", "minimum": 1},
+                            "targetCPUUtilizationPercentage": PERCENT_OR_EMPTY,
+                            "targetMemoryUtilizationPercentage": PERCENT_OR_EMPTY,
+                            "behavior": {"type": "object"},
+                        },
+                    },
+                    "gracefulShutdownSeconds": {"type": "integer", "minimum": 1},
+                    "preStopSleepSeconds": {"type": "integer", "minimum": 0},
+                    "metricsPort": {"type": "integer", "minimum": 0, "maximum": 65535},
+                    "pdb": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "enabled": {"type": "boolean"},
+                            "maxUnavailable": {"type": ["integer", "string"]},
+                        },
+                    },
+                    "nodeSelector": STRING_MAP,
+                    "tolerations": {"type": "array"},
+                    "affinity": {"type": "object"},
+                    "topologySpreadConstraints": {"type": "array"},
+                    "priorityClassName": {"type": "string"},
+                    "podAnnotations": STRING_MAP,
+                    "podLabels": STRING_MAP,
                 },
             }
+        },
+    ),
+    ("topologySpread.preset", {"enum": ["soft", "hard", "none"]}),
+    # Gateway API durations (HTTPRoute timeouts), or empty.
+    ("gatewayApi.timeouts.*", {"pattern": "^(([0-9]{1,5}(h|m|s|ms)){1,4})?$"}),
+    ("gatewayApi.llmGateway.timeout", {"pattern": "^(([0-9]{1,5}(h|m|s|ms)){1,4})?$"}),
+    ("gatewayApi.parentRefs", {"items": {"type": "object", "required": ["name"]}}),
+    ("*.preStopSleepSeconds", {"minimum": 0}),
+    ("*.metricsPort", {"type": "integer", "minimum": 0, "maximum": 65535}),
+    # Enterprise and hardened operations; validate.yaml enforces the same.
+    ("edition", {"enum": ["oss", "ee"]}),
+    (
+        "global.compatibility.openshift.adaptSecurityContext",
+        {"enum": ["auto", "force", "disabled"]},
+    ),
+    (
+        "license.heartbeat",
+        {
+            "anyOf": [
+                {"type": "null"},
+                {"type": "boolean"},
+                {"type": "string", "enum": ["", "true", "false"]},
+            ]
+        },
+    ),
+    ("global.proxy.httpProxy", {"pattern": "^((http|https|socks5h?)://[^/]+/?)?$"}),
+    ("global.proxy.httpsProxy", {"pattern": "^((http|https|socks5h?)://[^/]+/?)?$"}),
+    (
+        "externalSecrets.secrets",
+        {
+            "propertyNames": {
+                "enum": [
+                    "app",
+                    "llm",
+                    "license",
+                    "email",
+                    "google",
+                    "github",
+                    "microsoft",
+                    "admin",
+                    "postgres",
+                    "clickhouse",
+                    "redis",
+                    "objectStorage",
+                ]
+            },
+            "additionalProperties": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "data": {"type": "object"},
+                    "dataFrom": {"type": "array"},
+                    "secretStoreRef": {"type": "object"},
+                    "refreshInterval": {"type": "string"},
+                    "target": {"type": "object"},
+                },
+            },
         },
     ),
     (
@@ -284,7 +457,7 @@ def main() -> int:
             stale.append("README.md values table")
         if stale:
             print(
-                f"stale: {', '.join(stale)}. Run: python3 {Path(__file__).relative_to(CHART.parent.parent.parent)}",
+                f"stale: {', '.join(stale)}. Run: python3 {os.path.relpath(Path(__file__).resolve())}",
                 file=sys.stderr,
             )
             return 1

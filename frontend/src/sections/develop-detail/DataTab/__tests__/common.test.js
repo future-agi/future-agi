@@ -1,5 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
-import { enhanceCol, getColumnConfig, normalizeEvalResult } from "../common";
+import {
+  cleanChoiceLabel,
+  DynamicColumnOriginTypes,
+  DynamicColumnOriginTypeToOperationType,
+  enhanceCol,
+  getColumnConfig,
+  normalizeEvalResult,
+} from "../common";
 
 describe("enhanceCol", () => {
   it("preserves null data_type from snake_case input", () => {
@@ -100,5 +107,39 @@ describe("normalizeEvalResult", () => {
 
     expect(result).toMatchObject({ kind: "choices" });
     expect(result.items).toEqual(["Useless", "Non-Toxic"]);
+  });
+
+  it("labels scored single-choice items instead of [object Object]", () => {
+    const result = normalizeEvalResult(
+      [
+        { score: 1, choice: "Pass" },
+        { score: 0, choice: "Fail" },
+      ],
+      "choices",
+    );
+
+    expect(result).toMatchObject({ kind: "choices" });
+    expect(result.items).toEqual(["Pass", "Fail"]);
+  });
+});
+
+describe("cleanChoiceLabel", () => {
+  it("returns the choice of a scored-choice bucket key", () => {
+    expect(cleanChoiceLabel({ score: 0.5, choice: "Neutral" })).toBe("Neutral");
+  });
+
+  it("keeps plain string labels unchanged", () => {
+    expect(cleanChoiceLabel("Toxic")).toBe("Toxic");
+  });
+});
+
+describe("DynamicColumnOriginTypes", () => {
+  it("lists every origin type that maps to a rerun operation", () => {
+    expect(DynamicColumnOriginTypes).toEqual(
+      Object.keys(DynamicColumnOriginTypeToOperationType),
+    );
+    expect(DynamicColumnOriginTypeToOperationType.python_code).toBe(
+      "execute_code",
+    );
   });
 });

@@ -3,6 +3,7 @@ package gemini
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -10,11 +11,13 @@ import (
 
 // streamState tracks state across Gemini stream events.
 type streamState struct {
-	model       string
-	chunkID     string
-	created     int64
-	toolCallIdx int  // tracks incrementing index for tool calls across chunks
-	sawToolCall bool // any tool call emitted so far in this stream
+	model             string
+	chunkID           string
+	created           int64
+	toolCallIdx       int    // tracks incrementing index for tool calls across chunks
+	sawToolCall       bool   // any tool call emitted so far in this stream
+	sawPart           bool   // any usable candidate part emitted so far in this stream
+	pendingThoughtSig string // signature seen on a preceding non-call part
 }
 
 func newStreamState(model string) *streamState {
@@ -24,6 +27,24 @@ func newStreamState(model string) *streamState {
 		chunkID: fmt.Sprintf("gen-%d", now.UnixNano()),
 		created: now.Unix(),
 	}
+}
+
+// isStreamErrorEvent reports whether an event's data is an upstream error
+// object sent in place of a chunk. Decoding finds a top-level error field in
+// data joined from several lines or led by whitespace. The prefix check keeps
+// an error payload that is not valid JSON from being skipped as a bad chunk.
+func isStreamErrorEvent(data string) bool {
+	if strings.HasPrefix(strings.TrimSpace(data), `{"error"`) {
+		return true
+	}
+	var resp struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(data), &resp); err != nil {
+		return false
+	}
+	errField := strings.TrimSpace(string(resp.Error))
+	return errField != "" && errField != "null"
 }
 
 // parseStreamData parses a Gemini SSE data payload and returns a StreamChunk.
@@ -40,6 +61,12 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 		Created: s.created,
 	}
 
+	if resp.UsageMetadata != nil {
+		chunk.Usage = resp.UsageMetadata.toUsage(resp.terminal())
+	}
+
+	attachMedia(&chunk.Usage, &resp, true)
+
 	if len(resp.Candidates) > 0 {
 		candidate := resp.Candidates[0]
 		delta := models.Delta{}
@@ -52,6 +79,12 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 		hasText := false
 		hasReasoning := false
 		for _, part := range candidate.Content.Parts {
+			if part.hasData() {
+				s.sawPart = true
+			}
+			if part.FunctionCall == nil && strings.TrimSpace(part.ThoughtSignature) != "" {
+				s.pendingThoughtSig = part.ThoughtSignature
+			}
 			if part.Text != "" {
 				// Thought summaries (includeThoughts) ride as reasoning_content
 				// deltas, mirroring the non-streaming path — keep them out of
@@ -75,16 +108,21 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 				// Smuggle the thoughtSignature through the id like the
 				// non-streaming path (translateResponse) — without it,
 				// thinking-enabled Gemini 3+ rejects the next turn with
-				// "Function call is missing a thought_signature".
-				toolCallID := fmt.Sprintf("call_%d", s.toolCallIdx)
-				if part.ThoughtSignature != "" {
-					toolCallID = toolCallID + toolCallIDDelim + part.ThoughtSignature
+				// "Function call is missing a thought_signature". The id is
+				// random for the same reason as there; Index stays the
+				// per-stream position clients key chunks by. A part holds one
+				// whole call, so each call gets exactly one id.
+				sig := part.ThoughtSignature
+				if strings.TrimSpace(sig) == "" {
+					sig = s.pendingThoughtSig
 				}
+				s.pendingThoughtSig = ""
+				toolCallID := packToolCallID(models.NewToolCallID(), sig)
 				delta.ToolCalls = append(delta.ToolCalls, models.ToolCallDelta{
 					Index: s.toolCallIdx,
 					ID:    toolCallID,
 					Type:  "function",
-					Function: &models.FunctionCall{
+					Function: &models.FunctionCallDelta{
 						Name:      part.FunctionCall.Name,
 						Arguments: string(part.FunctionCall.Args),
 					},
@@ -118,19 +156,22 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 			// a tool-calling turn closes as "stop" and the caller discards the
 			// call (breaking multi-turn agents).
 			hasToolCall := s.sawToolCall || len(delta.ToolCalls) > 0
-			reason := mapGeminiFinishReasonWithToolCalls(candidate.FinishReason, hasToolCall)
+			rawReason := candidate.FinishReason
+			reason := mapGeminiFinishReasonWithToolCalls(rawReason, hasToolCall)
 			sc.FinishReason = &reason
+			sc.NativeFinishReason = &rawReason
+			emptyCandidate := !s.sawPart && hasZeroOutputTokens(chunk.Usage)
+			logCandidateFinish(s.model, rawReason, reason, emptyCandidate, true)
 		}
 
 		chunk.Choices = []models.StreamChoice{sc}
-	}
-
-	if resp.UsageMetadata != nil {
-		chunk.Usage = &models.Usage{
-			PromptTokens:     resp.UsageMetadata.PromptTokenCount,
-			CompletionTokens: resp.UsageMetadata.CandidatesTokenCount + resp.UsageMetadata.ThoughtsTokenCount,
-			TotalTokens:      resp.UsageMetadata.TotalTokenCount,
-		}
+	} else if resp.promptBlocked() {
+		rawReason := resp.PromptFeedback.BlockReason
+		logPromptBlocked(s.model, rawReason, true)
+		// The blocked prompt's only frame finishes the stream, so its usage
+		// is metered and the stream closes as a finished, empty answer.
+		reason := promptBlockedFinish
+		chunk.Choices = []models.StreamChoice{{Index: 0, FinishReason: &reason, NativeFinishReason: &rawReason}}
 	}
 
 	return chunk, nil

@@ -14,9 +14,9 @@ ARG BACKEND_IMAGE=futureagi/future-agi:dev
 FROM ${BACKEND_IMAGE}
 
 ARG ALK_WHEEL=agent_learning_kit-0.1.0-py3-none-any.whl
-# Keep the native LiveKit stack aligned with the ALK release lock (see the prod
-# Dockerfile for why 1.6.x is avoided in linux/amd64 under Rosetta).
-ARG LIVEKIT_AGENTS_VERSION=1.5.17
+# Keep the native LiveKit stack aligned with the ALK release lock and the prod
+# simulation-runner image.
+ARG LIVEKIT_AGENTS_VERSION=1.8.3
 
 COPY ${ALK_WHEEL} /tmp/alk/${ALK_WHEEL}
 RUN python -m venv /opt/alk-venv \
@@ -31,6 +31,9 @@ RUN python -m venv /opt/alk-venv \
         "livekit-plugins-silero==${LIVEKIT_AGENTS_VERSION}" \
     && /opt/alk-venv/bin/python -c "import fi.simulate.hosted.child_entrypoint" \
     && rm -rf /tmp/alk
+
+RUN --mount=type=bind,source=futureagi/simulate/alk_redirect_check.py,target=/opt/alk_redirect_check.py \
+    /opt/alk-venv/bin/python -I /opt/alk_redirect_check.py
 
 # Hosted gateway activities execute in the application interpreter, while ALK calls execute in
 # /opt/alk-venv. Fail the image build if the provider dependency ever disappears from the base.

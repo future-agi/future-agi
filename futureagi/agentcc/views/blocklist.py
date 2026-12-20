@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from agentcc.models.blocklist import AgentccBlocklist
+from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.blocklist import AgentccBlocklistSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -11,7 +12,9 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 
-class AgentccBlocklistViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentccBlocklistViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     """CRUD for named word blocklists. Org-scoped."""
 
     permission_classes = [IsAuthenticated]

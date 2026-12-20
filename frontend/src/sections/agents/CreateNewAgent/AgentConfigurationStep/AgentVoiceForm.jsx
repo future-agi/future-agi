@@ -23,6 +23,7 @@ import {
   VOICE_TRANSPORT_COPY,
   isLiveKitProvider,
   supportsConcurrency,
+  concurrencyFieldProps,
   validateLiveKitCredentials,
 } from "../../constants";
 import { ShowComponent } from "src/components/show";
@@ -36,9 +37,11 @@ import Image from "src/components/image";
 import { useFormContext, useWatch } from "react-hook-form";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { spin } from "../../../../animations/animations";
 import { pinCodeOptions } from "src/components/agent-definitions/helper";
 import { useAuthContext } from "src/auth/hooks";
+import { useCapabilities } from "src/hooks/useCapabilities";
 
 export default function AgentVoiceForm() {
   const { orgLimit } = useAuthContext();
@@ -207,11 +210,15 @@ export default function AgentVoiceForm() {
     meta: {
       errorHandled: true,
     },
-    onError: () => {
-      setError("assistantId", {
-        type: "manual",
-        message: `Syncing with ${selectedProvider} failed, Recheck the ID `,
-      });
+    onError: (error) => {
+      // Show the backend's reason (timeout, rejected key, unknown ID) only
+      // when it is one the backend wrote for users; anything else (500
+      // envelopes, proxy bodies) falls back to the generic message.
+      const reason = getSafeActionErrorMessage(
+        error,
+        `Syncing with ${selectedProvider} failed, Recheck the ID `,
+      );
+      setError("assistantId", { type: "manual", message: reason });
     },
   });
 
@@ -229,17 +236,30 @@ export default function AgentVoiceForm() {
     [mutate],
   );
 
-  const canEnableObservability = Boolean(apiKey && assistantId);
+  const {
+    data: capabilities,
+    isLoading: isLoadingCapabilities,
+    isError: isCapabilitiesError,
+  } = useCapabilities();
+  const voiceProviderImportEnabled =
+    !isLoadingCapabilities &&
+    !isCapabilitiesError &&
+    capabilities?.voice_provider_import_enabled === true;
+  const voiceProviderImportUnavailable =
+    !isLoadingCapabilities && !voiceProviderImportEnabled;
+
+  const canEnableObservability =
+    voiceProviderImportEnabled && Boolean(apiKey && assistantId);
   const keysRequired = inbound === false;
   // "others" provider brings its own endpoint, so outbound has no
   // meaning (nothing to call). Lock the toggle to inbound.
   const outboundLocked = selectedProvider === "others";
 
   useEffect(() => {
-    if (observabilityEnabled && (!apiKey || !assistantId)) {
+    if (observabilityEnabled && !canEnableObservability) {
       setValue("observabilityEnabled", false);
     }
-  }, [apiKey, assistantId, observabilityEnabled, setValue]);
+  }, [canEnableObservability, observabilityEnabled, setValue]);
 
   // Cleanup debounce timeout on unmount
   useEffect(() => {
@@ -278,7 +298,7 @@ export default function AgentVoiceForm() {
               flexDirection: "row",
               alignItems: "center",
               gap: 1,
-              color: "blue.600",
+              color: "status.info.fg",
             }}
           >
             <SvgColor
@@ -301,12 +321,12 @@ export default function AgentVoiceForm() {
               flexDirection: "row",
               alignItems: "center",
               gap: 0.5,
-              color: "green.600",
+              color: "status.success.fg",
             }}
           >
             <SvgColor
               src="/assets/icons/ic_success_fill.svg"
-              sx={{ width: 16, height: 16, color: "green.600" }}
+              sx={{ width: 16, height: 16, color: "status.success.fg" }}
             />
             <Typography typography={"s3"} fontWeight={"fontWeightMedium"}>
               {`Synced with ${selectedProvider}`}
@@ -403,6 +423,7 @@ export default function AgentVoiceForm() {
           <FormTextFieldV2
             control={control}
             fieldName="apiKey"
+            fieldType="password"
             label="Provider API Key"
             placeholder="Enter your provider’s API key to authenticate the agent"
             required={observabilityEnabled || keysRequired}
@@ -462,45 +483,58 @@ export default function AgentVoiceForm() {
                 fontWeight={"fontWeightMedium"}
                 color={"text.primary"}
               >
-                Enable observability (Requires API key)
+                {voiceProviderImportUnavailable
+                  ? "Enable observability (Unavailable on this deployment)"
+                  : "Enable observability (Requires API key)"}
               </Typography>
-              <Box display="flex" alignItems="center" gap="4px">
+              {voiceProviderImportUnavailable ? (
                 <Typography
                   typography="s2_1"
                   fontWeight={"fontWeightRegular"}
-                  color={"text.primary"}
+                  color={"text.secondary"}
                 >
-                  Turn on observability to track calls, monitor logs, and debug
-                  agent behaviour
+                  {isCapabilitiesError
+                    ? "Unable to verify whether provider-import observability is enabled on this deployment."
+                    : "Provider-import observability is unavailable on this deployment. Enable COLLECTOR_SERVICE_GRANTS_ENABLED=true in the backend environment to pull calls into Observe, or instrument your voice app directly with traceAI."}
                 </Typography>
-                <Link
-                  href="https://docs.futureagi.com/docs/observe"
-                  color="blue.500"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  fontWeight="fontWeightMedium"
-                  fontSize="13px"
-                  sx={{ textDecoration: "underline" }}
-                >
-                  Learn more
-                </Link>
-              </Box>
+              ) : (
+                <Box display="flex" alignItems="center" gap="4px">
+                  <Typography
+                    typography="s2_1"
+                    fontWeight={"fontWeightRegular"}
+                    color={"text.primary"}
+                  >
+                    Turn on observability to track calls, monitor logs, and
+                    debug agent behaviour
+                  </Typography>
+                  <Link
+                    href="https://docs.futureagi.com/docs/observe"
+                    color="status.info.fg"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    fontWeight="fontWeightMedium"
+                    fontSize="12px"
+                    sx={{ textDecoration: "underline" }}
+                  >
+                    Learn more
+                  </Link>
+                </Box>
+              )}
             </Box>
 
             <Box p={0.5}>
               <CustomTooltip
-                title="Add an API key and Assistant ID to enable observability"
+                title={
+                  voiceProviderImportUnavailable
+                    ? isCapabilitiesError
+                      ? "Unable to verify whether provider-import observability is enabled on this deployment"
+                      : "Provider-import observability is unavailable on this deployment"
+                    : "Add an API key and Assistant ID to enable observability"
+                }
                 show={!canEnableObservability}
                 size="small"
                 arrow
                 type="black"
-                slotProps={{
-                  tooltip: {
-                    sx: {
-                      maxWidth: "200px !important",
-                    },
-                  },
-                }}
               >
                 <Box>
                   <SwitchField
@@ -510,7 +544,9 @@ export default function AgentVoiceForm() {
                     labelPlacement="end"
                     disabled={!canEnableObservability}
                     onChange={() => {
-                      trigger(["apiKey", "assistantId"]);
+                      if (voiceProviderImportEnabled) {
+                        trigger(["apiKey", "assistantId"]);
+                      }
                     }}
                   />
                 </Box>
@@ -533,6 +569,7 @@ export default function AgentVoiceForm() {
           <FormTextFieldV2
             control={control}
             fieldName="livekitApiKey"
+            type="password"
             placeholder="APIxxxxxxxxxxxxxxxx"
             label="LiveKit API Key"
             required
@@ -572,16 +609,10 @@ export default function AgentVoiceForm() {
                 !livekitApiSecret
               }
               sx={{
-                textTransform: "none",
-                fontWeight: "fontWeightMedium",
-                fontSize: 13,
                 borderColor: "action.selected",
                 color: "text.primary",
-                height: 40,
                 minWidth: 160,
                 mt: 0.25,
-                px: 2.5,
-                borderRadius: 0.5,
                 flexShrink: 0,
               }}
             >
@@ -601,12 +632,12 @@ export default function AgentVoiceForm() {
             <Box display="flex" alignItems="center" gap={0.5}>
               <SvgColor
                 src="/assets/icons/ic_success_fill.svg"
-                sx={{ width: 16, height: 16, color: "green.600" }}
+                sx={{ width: 16, height: 16, color: "status.success.fg" }}
               />
               <Typography
                 typography="s2"
                 fontWeight="fontWeightMedium"
-                color="green.600"
+                color="status.success.fg"
               >
                 Connection successful
               </Typography>
@@ -616,12 +647,12 @@ export default function AgentVoiceForm() {
             <Box display="flex" alignItems="center" gap={0.5}>
               <SvgColor
                 src="/assets/icons/ic_failed.svg"
-                sx={{ width: 16, height: 16, color: "red.600" }}
+                sx={{ width: 16, height: 16, color: "status.danger.fg" }}
               />
               <Typography
                 typography="s2"
                 fontWeight="fontWeightMedium"
-                color="red.600"
+                color="status.danger.fg"
               >
                 {livekitValidationError}
               </Typography>
@@ -647,8 +678,7 @@ export default function AgentVoiceForm() {
             type="number"
             size="small"
             fullWidth
-            inputProps={{ min: 1, max: orgLimit }}
-            helperText={`Max simultaneous test calls. If you have multiple agent workers, set this to the total capacity across all workers (default: 5, max: ${orgLimit})`}
+            {...concurrencyFieldProps(orgLimit)}
           />
         </ShowComponent>
         <ShowComponent
@@ -747,16 +777,10 @@ export default function AgentVoiceForm() {
                   }
                 }}
               >
-                <ToggleButton
-                  value={VOICE_TRANSPORT.WEBRTC}
-                  sx={{ px: 2, py: 0.5, fontSize: "0.75rem" }}
-                >
+                <ToggleButton value={VOICE_TRANSPORT.WEBRTC}>
                   {VOICE_TRANSPORT_COPY[VOICE_TRANSPORT.WEBRTC].label}
                 </ToggleButton>
-                <ToggleButton
-                  value={VOICE_TRANSPORT.TELEPHONY}
-                  sx={{ px: 2, py: 0.5, fontSize: "0.75rem" }}
-                >
+                <ToggleButton value={VOICE_TRANSPORT.TELEPHONY}>
                   {VOICE_TRANSPORT_COPY[VOICE_TRANSPORT.TELEPHONY].label}
                 </ToggleButton>
               </ToggleButtonGroup>
@@ -886,13 +910,6 @@ export default function AgentVoiceForm() {
                 arrow
                 size="small"
                 type="black"
-                slotProps={{
-                  tooltip: {
-                    sx: {
-                      maxWidth: "200px !important",
-                    },
-                  },
-                }}
               >
                 <Box>
                   <SwitchField
@@ -950,9 +967,6 @@ export default function AgentVoiceForm() {
                 arrow
                 size="small"
                 type="black"
-                slotProps={{
-                  tooltip: { sx: { maxWidth: "200px !important" } },
-                }}
               >
                 <Box>
                   <SwitchField

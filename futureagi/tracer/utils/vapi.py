@@ -27,7 +27,9 @@ from tracer.utils.otel import (
     WorkflowAttributes,
 )
 
-metrics_calculator = ConversationMetricsCalculator() if ConversationMetricsCalculator else None
+metrics_calculator = (
+    ConversationMetricsCalculator() if ConversationMetricsCalculator else None
+)
 
 # The four Vapi recording OTel attribute keys that _extract_recording_urls writes.
 _VAPI_RECORDING_KEYS: list[str] = [
@@ -52,6 +54,7 @@ def _rehost_recording_urls_sync(
     *,
     api_key: str | None = None,
     project_id: str | None = None,
+    organization_id: str | None = None,
 ) -> tuple[int, dict[str, int]]:
     """Best-effort inline rehost of Vapi recording URLs to FA S3.
 
@@ -86,7 +89,7 @@ def _rehost_recording_urls_sync(
 
         # Derive url_type from the key tail (e.g. "mono.combined" -> "mono_combined")
         if key.startswith(prefix):
-            tail = key[len(prefix):]
+            tail = key[len(prefix) :]
         else:
             tail = key
         url_type = _VAPI_URL_TYPE_BY_KEY.get(tail)
@@ -113,9 +116,13 @@ def _rehost_recording_urls_sync(
     # Mirror S3 URLs onto flat consumer-facing aliases (in-place on eval_attributes)
     mono_s3 = s3_url_by_url_type.get("mono_combined")
     stereo_s3 = s3_url_by_url_type.get("stereo")
-    if mono_s3 and not VapiRecordingService.is_fagi_s3_url(eval_attributes.get("recording_url")):
+    if mono_s3 and not VapiRecordingService.is_fagi_s3_url(
+        eval_attributes.get("recording_url")
+    ):
         eval_attributes["recording_url"] = mono_s3
-    if stereo_s3 and not VapiRecordingService.is_fagi_s3_url(eval_attributes.get("stereo_recording_url")):
+    if stereo_s3 and not VapiRecordingService.is_fagi_s3_url(
+        eval_attributes.get("stereo_recording_url")
+    ):
         eval_attributes["stereo_recording_url"] = stereo_s3
 
     # Mirror to CallExecution / CallExecutionSnapshot (best-effort, import-guarded).
@@ -125,6 +132,7 @@ def _rehost_recording_urls_sync(
                 attrs=eval_attributes,
                 call_id=call_id,
                 s3_url_by_url_type=s3_url_by_url_type,
+                organization_id=organization_id,
             )
         except Exception:
             logger.exception(
@@ -135,7 +143,11 @@ def _rehost_recording_urls_sync(
 
 
 def normalize_vapi_data(
-    log: dict, *, api_key: str | None = None, project_id: str | None = None
+    log: dict,
+    *,
+    api_key: str | None = None,
+    project_id: str | None = None,
+    organization_id: str | None = None,
 ) -> dict:
     """Normalize a Vapi log entry; api_key routes call-logs through the auth endpoint."""
     if not isinstance(log, dict):
@@ -152,7 +164,11 @@ def normalize_vapi_data(
     # on failure leave the original URL (non-fatal).
     try:
         total_bytes, bytes_by_url_type = _rehost_recording_urls_sync(
-            log, eval_attributes, api_key=api_key, project_id=project_id
+            log,
+            eval_attributes,
+            api_key=api_key,
+            project_id=project_id,
+            organization_id=organization_id,
         )
     except Exception:
         logger.exception("normalize_vapi_data: inline rehost failed (non-fatal)")

@@ -96,7 +96,7 @@ async function main() {
     await configResponse;
 
     await waitForVisibleText(page, "MCP Server", { exact: true });
-    await waitForVisibleText(page, "Connect Your IDE", { exact: true });
+    await waitForVisibleText(page, "Connect your IDE", { exact: true });
     await waitForVisibleText(page, "Authentication happens automatically via OAuth");
     await waitForInputValue(page, config.mcp_url);
     await waitForVisibleText(page, "Cursor", { exact: true });

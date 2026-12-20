@@ -1,0 +1,805 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://ads-api.reddit.com/docs/v3/",
+    "sha256": "33f424ad01b5350bec8368d6275e155e3253e41763fffdf4c235a8d13135b131"
+  },
+  "tools": [
+    {
+      "name": "list_reddit_campaigns",
+      "title": "List Reddit Ads reddit campaigns",
+      "description": "Retrieve a paginated list of reddit campaigns from Reddit Ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/ad_accounts/{account_id}/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reddit campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reddit_campaign",
+      "title": "Get Reddit Ads reddit campaign",
+      "description": "Fetch full details for one Reddit Ads reddit campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/ad_accounts/{account_id}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Reddit Ads reddit campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_reddit_campaign",
+      "title": "Create Reddit Ads reddit campaign",
+      "description": "Create a new reddit campaign record in Reddit Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/ad_accounts/{account_id}/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reddit ad campaign title"
+          },
+          "objective": {
+            "type": "string",
+            "description": "CONVERSIONS, TRAFFIC, or IMPRESSIONS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id",
+          "name",
+          "objective"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_reddit_campaign",
+      "title": "Update Reddit Ads reddit campaign",
+      "description": "Update fields on an existing Reddit Ads reddit campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/ad_accounts/{account_id}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Reddit Ads reddit campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reddit ad campaign title"
+          },
+          "objective": {
+            "type": "string",
+            "description": "CONVERSIONS, TRAFFIC, or IMPRESSIONS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_reddit_campaign",
+      "title": "Delete Reddit Ads reddit campaign",
+      "description": "Permanently delete a reddit campaign from Reddit Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/ad_accounts/{account_id}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Reddit Ads reddit campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_reddit_ad_groups",
+      "title": "List Reddit Ads reddit ad groups",
+      "description": "Retrieve a paginated list of reddit ad groups from Reddit Ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/ad_accounts/{account_id}/ad_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reddit ad groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reddit_ad_group",
+      "title": "Get Reddit Ads reddit ad group",
+      "description": "Fetch full details for one Reddit Ads reddit ad group by ad_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/ad_accounts/{account_id}/ad_groups/{ad_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "ad_group_id": {
+            "type": "string",
+            "description": "Reddit Ads reddit ad group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id",
+          "ad_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_reddit_ad_group",
+      "title": "Create Reddit Ads reddit ad group",
+      "description": "Create a new reddit ad group record in Reddit Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/ad_accounts/{account_id}/ad_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ad group title"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "subreddits": {
+            "type": "array",
+            "description": "Targeted subreddit names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id",
+          "name",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_reddit_ad_group",
+      "title": "Update Reddit Ads reddit ad group",
+      "description": "Update fields on an existing Reddit Ads reddit ad group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/ad_accounts/{account_id}/ad_groups/{ad_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "ad_group_id": {
+            "type": "string",
+            "description": "Reddit Ads reddit ad group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ad group title"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "subreddits": {
+            "type": "array",
+            "description": "Targeted subreddit names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id",
+          "ad_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_reddit_ads",
+      "title": "List Reddit Ads reddit ads",
+      "description": "Retrieve a paginated list of reddit ads from Reddit Ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/ad_accounts/{account_id}/ads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reddit ads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reddit_ad",
+      "title": "Get Reddit Ads reddit ad",
+      "description": "Fetch full details for one Reddit Ads reddit ad by ad_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/ad_accounts/{account_id}/ads/{ad_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "ad_id": {
+            "type": "string",
+            "description": "Reddit Ads reddit ad identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id",
+          "ad_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_reddit_ad",
+      "title": "Create Reddit Ads reddit ad",
+      "description": "Create a new reddit ad record in Reddit Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/ad_accounts/{account_id}/ads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Promoted post title"
+          },
+          "ad_group_id": {
+            "type": "string",
+            "description": "Ad group ID"
+          },
+          "post_id": {
+            "type": "string",
+            "description": "Reddit post ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id",
+          "name",
+          "ad_group_id",
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_reddit_ad",
+      "title": "Delete Reddit Ads reddit ad",
+      "description": "Permanently delete a reddit ad from Reddit Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/ad_accounts/{account_id}/ads/{ad_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "ad_id": {
+            "type": "string",
+            "description": "Reddit Ads reddit ad identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id",
+          "ad_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_audiences",
+      "title": "List Reddit Ads custom audiences",
+      "description": "Retrieve a paginated list of custom audiences from Reddit Ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/ad_accounts/{account_id}/custom_audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom audiences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_audience",
+      "title": "Get Reddit Ads custom audience",
+      "description": "Fetch full details for one Reddit Ads custom audience by audience_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/ad_accounts/{account_id}/custom_audiences/{audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "audience_id": {
+            "type": "string",
+            "description": "Reddit Ads custom audience identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id",
+          "audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_audience",
+      "title": "Create Reddit Ads custom audience",
+      "description": "Create a new custom audience record in Reddit Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/ad_accounts/{account_id}/custom_audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer match audience title"
+          },
+          "type": {
+            "type": "string",
+            "description": "CUSTOMER_LIST or PIXEL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_custom_audience",
+      "title": "Delete Reddit Ads custom audience",
+      "description": "Permanently delete a custom audience from Reddit Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/ad_accounts/{account_id}/custom_audiences/{audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "audience_id": {
+            "type": "string",
+            "description": "Reddit Ads custom audience identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id",
+          "audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_reddit_ads_report",
+      "title": "Query Reddit Ads performance report",
+      "description": "Retrieve impressions, clicks, spend, and conversion counts by breakdown.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/ad_accounts/{account_id}/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "starts_at": {
+            "type": "string",
+            "description": "ISO start timestamp"
+          },
+          "ends_at": {
+            "type": "string",
+            "description": "ISO end timestamp"
+          },
+          "breakdowns": {
+            "type": "array",
+            "description": "CAMPAIGN_ID or SUBREDDIT",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id",
+          "starts_at",
+          "ends_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_reddit_capi_event",
+      "title": "Send Reddit Conversions API event",
+      "description": "Stream server-side purchase or lead events for Reddit campaign attribution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/ad_accounts/{account_id}/conversion_events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Reddit Ads account id parameter"
+          },
+          "events": {
+            "type": "array",
+            "description": "Conversion event payloads",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ads-api.reddit.com",
+        "required": [
+          "account_id",
+          "events"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

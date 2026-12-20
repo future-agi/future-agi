@@ -186,7 +186,7 @@ never resolved.
 - At contract time no such rule existed anywhere; the consumer now carries
   the blocker-#24 guard (`agent_name_not_world_unique`: parallelism > 1 plus
   a `LIVEKIT_AGENT_NAME` lacking EITHER `{{WORLD_INDEX}}` OR `{{JOB_ID}}`
-  fails preflight — `c3-call-affinity.md` v0.4 §2.1) —
+  fails preflight) —
   pending merge and §2e table amendment. At W>1 with a static agent name, every world's
   agent registers under the SAME LiveKit identity and dispatch lands on an
   arbitrary world's agent — silent cross-world evidence contamination, no
@@ -208,15 +208,15 @@ never resolved.
   `{{JOB_ID}}` cross-contaminates dispatches ACROSS concurrent jobs even
   when it is world-unique. At requested W>1 the now-landing
   `agent_name_not_world_unique` guard REJECTS any `LIVEKIT_AGENT_NAME`
-  template lacking EITHER placeholder (`c3-call-affinity.md` v0.4 §2.1 —
-  the guard was widened from WORLD_INDEX-only to require both).
+  template lacking EITHER placeholder (the guard was widened from
+  WORLD_INDEX-only to require both).
 - Worker-knob env identity (pointer, not re-legislated here): a conformant
   LiveKit-worker process MUST also read the harness-set worker knobs —
   `FI_LOAD_THRESHOLD`, `FI_NUM_IDLE_PROCESSES`, and `FI_WORKER_HEALTH_PORT` —
   into its `WorkerOptions` (livekit-agents 1.7.1 exposes no env/CLI override,
   so the agent code must do the reading). The mandate, values, and the
-  per-process scope are owned by `c1-world-port-model.md` v1.3 §3/§4 (and
-  `c3-call-affinity.md` v0.4 §5); see them for the normative rule.
+  per-process scope are owned by `c1-world-port-model.md` v1.3 §3/§4;
+  see them for the normative rule.
 
 ### 2.8 Secrets — what the guards actually catch (LIVE-PROVEN, corrected)
 - The agent process declares `secret_purposes: ["target_provider"]` when it
@@ -271,16 +271,20 @@ calls = typed `evidence_missing`, scenario errored. There is no silent pass.
   does (open contract question, Azain).
 - `tool_trace`: the guest reads the world postgres table `_alk_tool_trace`
   (`name text, arguments jsonb, result jsonb, ok boolean, error text,
-  at double precision` — `at` is EPOCH SECONDS, not a timestamp). The
-  producer MUST therefore make the environment write it: create the table in
-  the schema migration AND instrument the tools API. The working pattern is a
-  bundle-carried ASGI shim (`shim/alk_shim.py` in the reference bundle):
-  build step copies it into the build tree (note: the reference bundle's
-  `cp /work/bundle/...` hardcodes the delivery path §1 says is pinned by no
-  frozen document — a producer cloning the pattern inherits that coupling,
-  loudly, as a `build_failed` if the path moves), run command boots
-  `uvicorn alk_shim:app`; it wraps the repo's app, records every non-health
-  call, and is fail-open (a recording failure never fails the tool call).
+  at double precision`; `at` is EPOCH SECONDS, not a timestamp). To keep
+  concurrent calls from cross-contaminating one another, `_alk_tool_trace`
+  and every emitted JSONL line in the `tool_trace` artifact SHOULD also carry
+  `call_execution_id text` (the call UUID from
+  `execution_manifest[].call_execution_id` or `begin_scenarios`). The producer MUST therefore make the environment write
+  it: create the table in the schema migration AND instrument the tools API.
+  The working pattern is a bundle-carried ASGI shim (`shim/alk_shim.py` in the
+  reference bundle): build step copies it into the build tree (note: the
+  reference bundle's `cp /work/bundle/...` hardcodes the delivery path §1 says
+  is pinned by no frozen document: a producer cloning the pattern inherits
+  that coupling, loudly, as a `build_failed` if the path moves), run command
+  boots `uvicorn alk_shim:app`; it wraps the repo's app, records every
+  non-health call (propagating the active call's `call_execution_id` from the request header/metadata onto each row), and is
+  fail-open (a recording failure never fails the tool call).
 
 ### 2.12 What the tool-trace reader tolerates — and silently mangles
 The column LIST in §2.11 is not enough; the reader degrades silently on type
@@ -288,7 +292,13 @@ drift (`call_runner.py:407-470`):
 - Before every dial the guest DELETEs all rows from `_alk_tool_trace`
   (`call_runner.py:407-410`, best-effort). The table must be writable by the
   world DB role the guest connects with, and setup-phase writes are NOT
-  evidence — they are wiped before the call starts.
+  evidence; they are wiped before the call starts. When multiple calls run
+  concurrently against the same world database or tool server, wiping or
+  reading the whole `_alk_tool_trace` table without filtering mixes calls
+  with overlapping timing; the runner MUST scope reads to the active call's
+  `call_execution_id` and stamp it on every uploaded JSONL line. Ingestion
+  discards rows stamped for a different call and keeps legacy untagged rows
+  from the call's trace.
 - Per-row degradation on read, all silent: a non-string or empty `name` drops
   the row; non-dict `arguments` become `{}`; a non-numeric `at` becomes
   `0.0` — so authoring `at` as `timestamptz` "works" as a table but silently

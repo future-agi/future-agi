@@ -1,0 +1,684 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://inference-docs.cerebras.ai",
+    "sha256": "f827d8722eb0cdb2916d872fbbe94a1702e3acbca635e937159dca69d8ffbe4e"
+  },
+  "tools": [
+    {
+      "name": "list_cs_models",
+      "title": "List Cerebras Inference cs models",
+      "description": "Retrieve a paginated list of cs models from Cerebras Inference.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cs models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cs_model",
+      "title": "Get Cerebras Inference cs model",
+      "description": "Fetch full details for one Cerebras Inference cs model by cs_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models/{cs_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_model_id": {
+            "type": "string",
+            "description": "Cerebras Inference cs model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai",
+        "required": [
+          "cs_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cs_models",
+      "title": "Search Cerebras Inference cs models",
+      "description": "Search and filter Cerebras Inference cs models by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for cs models"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cs_batch_jobs",
+      "title": "List Cerebras Inference cs batch jobs",
+      "description": "Retrieve a paginated list of cs batch jobs from Cerebras Inference.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cs batch jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cs_batch_job",
+      "title": "Get Cerebras Inference cs batch job",
+      "description": "Fetch full details for one Cerebras Inference cs batch job by cs_batch_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batches/{cs_batch_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_batch_job_id": {
+            "type": "string",
+            "description": "Cerebras Inference cs batch job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai",
+        "required": [
+          "cs_batch_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cs_batch_job",
+      "title": "Create Cerebras Inference cs batch job",
+      "description": "Create a new cs batch job record in Cerebras Inference.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input_file_id": {
+            "type": "string",
+            "description": "Uploaded JSONL file ID"
+          },
+          "endpoint": {
+            "type": "string",
+            "description": "Target inference endpoint"
+          },
+          "completion_window": {
+            "type": "string",
+            "description": "24h window"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai",
+        "required": [
+          "input_file_id",
+          "endpoint",
+          "completion_window"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cs_batch_job",
+      "title": "Update Cerebras Inference cs batch job",
+      "description": "Update fields on an existing Cerebras Inference cs batch job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/batches/{cs_batch_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_batch_job_id": {
+            "type": "string",
+            "description": "Cerebras Inference cs batch job identifier"
+          },
+          "input_file_id": {
+            "type": "string",
+            "description": "Uploaded JSONL file ID"
+          },
+          "endpoint": {
+            "type": "string",
+            "description": "Target inference endpoint"
+          },
+          "completion_window": {
+            "type": "string",
+            "description": "24h window"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai",
+        "required": [
+          "cs_batch_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cs_batch_job",
+      "title": "Delete Cerebras Inference cs batch job",
+      "description": "Permanently delete a cs batch job from Cerebras Inference.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/batches/{cs_batch_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_batch_job_id": {
+            "type": "string",
+            "description": "Cerebras Inference cs batch job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai",
+        "required": [
+          "cs_batch_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cs_files",
+      "title": "List Cerebras Inference cs files",
+      "description": "Retrieve a paginated list of cs files from Cerebras Inference.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cs files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cs_file",
+      "title": "Get Cerebras Inference cs file",
+      "description": "Fetch full details for one Cerebras Inference cs file by cs_file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/{cs_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_file_id": {
+            "type": "string",
+            "description": "Cerebras Inference cs file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai",
+        "required": [
+          "cs_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cs_file",
+      "title": "Create Cerebras Inference cs file",
+      "description": "Create a new cs file record in Cerebras Inference.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string",
+            "description": "File name"
+          },
+          "purpose": {
+            "type": "string",
+            "description": "batch or evals"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai",
+        "required": [
+          "filename",
+          "purpose"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cs_file",
+      "title": "Delete Cerebras Inference cs file",
+      "description": "Permanently delete a cs file from Cerebras Inference.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/files/{cs_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_file_id": {
+            "type": "string",
+            "description": "Cerebras Inference cs file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai",
+        "required": [
+          "cs_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cs_api_keys",
+      "title": "List Cerebras Inference cs api keys",
+      "description": "Retrieve a paginated list of cs api keys from Cerebras Inference.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organization/api-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cs api keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cs_api_key",
+      "title": "Get Cerebras Inference cs api key",
+      "description": "Fetch full details for one Cerebras Inference cs api key by cs_api_key_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organization/api-keys/{cs_api_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_api_key_id": {
+            "type": "string",
+            "description": "Cerebras Inference cs api key identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai",
+        "required": [
+          "cs_api_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cs_api_key",
+      "title": "Create Cerebras Inference cs api key",
+      "description": "Create a new cs api key record in Cerebras Inference.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/organization/api-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "API key label"
+          },
+          "rate_limit_rpm": {
+            "type": "integer",
+            "description": "Requests per minute cap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cs_api_key",
+      "title": "Delete Cerebras Inference cs api key",
+      "description": "Permanently delete a cs api key from Cerebras Inference.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/organization/api-keys/{cs_api_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cs_api_key_id": {
+            "type": "string",
+            "description": "Cerebras Inference cs api key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai",
+        "required": [
+          "cs_api_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_cerebras_chat",
+      "title": "Run Cerebras chat completion",
+      "description": "Execute sub-second wafer-scale chat completion with structured output.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/chat/completions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Cerebras model ID"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Chat messages",
+            "items": {
+              "type": "string"
+            }
+          },
+          "temperature": {
+            "type": "number",
+            "description": "Sampling temperature"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai",
+        "required": [
+          "model",
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_cerebras_completion",
+      "title": "Run Cerebras text completion",
+      "description": "Generate fast prompt text completion on Cerebras CS-3 hardware.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/completions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Input prompt text"
+          },
+          "max_tokens": {
+            "type": "integer",
+            "description": "Token limit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai",
+        "required": [
+          "model",
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cerebras_usage",
+      "title": "Get Cerebras token usage",
+      "description": "Fetch token throughput and rate-limit metrics for the workspace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/usage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "ISO start date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cerebras.ai",
+        "required": [
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

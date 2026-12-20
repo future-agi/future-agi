@@ -1,12 +1,6 @@
 import { LoadingButton } from "@mui/lab";
-import {
-  Box,
-  Button,
-  Divider,
-  Drawer,
-  IconButton,
-  Typography,
-} from "@mui/material";
+import { Box, Button, Divider, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import React from "react";
 import { FormProvider, useForm } from "react-hook-form";
@@ -90,7 +84,11 @@ const EditPersonaForm = ({
               }}
               multiple={false}
             />
-            <PersonaBehavioralSetting type={simulationType} multiple={false} />
+            <PersonaBehavioralSetting
+              type={simulationType}
+              multiple={false}
+              personalityRequired={false}
+            />
 
             <ShowComponent condition={simulationType === AGENT_TYPES.VOICE}>
               <PersonaConversationSetting multiple={false} />
@@ -141,10 +139,16 @@ const EditPersona = ({
   params,
 }) => {
   const simulationType =
-    params?.colDef?.col?.metadata?.simulationType ?? AGENT_TYPES.VOICE;
+    (params?.colDef?.context?.col ?? params?.colDef?.col)?.metadata
+      ?.simulationType ?? AGENT_TYPES.VOICE;
   return (
-    <Drawer anchor="right" open={open} onClose={onClose}>
-      <Box sx={{ width: "700px", height: "100vh", position: "relative" }}>
+    <SideDrawer
+      size="md"
+      open={open}
+      onClose={onClose}
+      PaperProps={{ sx: { width: 700, height: "100vh", position: "fixed" } }}
+    >
+      <Box sx={{ width: "100%", height: "100vh", position: "relative" }}>
         <IconButton
           onClick={onClose}
           sx={{
@@ -154,7 +158,7 @@ const EditPersona = ({
             color: "text.primary",
           }}
         >
-          <Iconify icon="akar-icons:cross" />
+          <Iconify icon="solar:close-linear" />
         </IconButton>
         {simulationType && (
           <EditPersonaForm
@@ -166,7 +170,7 @@ const EditPersona = ({
           />
         )}
       </Box>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

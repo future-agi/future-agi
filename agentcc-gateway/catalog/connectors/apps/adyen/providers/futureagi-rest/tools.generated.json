@@ -1,0 +1,288 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://raw.githubusercontent.com/Adyen/adyen-openapi/63f87f80250b7c5c0f006fbb123fb49c9e84a93b/json/CapitalService-v1.json",
+    "sha256": "03969223d168d12c64c77dae327ea08a0c914a3104a77caf3ccb968ee61af0d7"
+  },
+  "tools": [
+    {
+      "name": "list_dynamic_offers",
+      "title": "List dynamic offers",
+      "description": "List the dynamic Capital offers available to an account holder, optionally for one financing type. Example accountHolderId: AH00000000000000000000001.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/capital/v1/dynamicOffers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accountHolderId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The account holder's unique identifier."
+          },
+          "financingType": {
+            "type": "string",
+            "enum": [
+              "hardwareFinancing",
+              "businessFinancing"
+            ],
+            "description": "The type of financing that the offer is for. If the value is not specified, returns all available types.\n\nPossible values: **businessFinancing**"
+          }
+        },
+        "required": [
+          "accountHolderId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://balanceplatform-api-live.adyen.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "get_grant_account",
+      "title": "Read a grant account",
+      "description": "Read the grant account information for a grant account id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/capital/v1/grantAccounts/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The grant account's unique identifier."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://balanceplatform-api-live.adyen.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "list_grant_offers",
+      "title": "List grant offers",
+      "description": "List the static Capital grant offers available to an account holder.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/capital/v1/grantOffers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accountHolderId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The account holder's unique identifier."
+          }
+        },
+        "required": [
+          "accountHolderId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://balanceplatform-api-live.adyen.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "get_grant_offer",
+      "title": "Read a grant offer",
+      "description": "Read the details of one static grant offer by id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/capital/v1/grantOffers/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The static offer's unique identifier."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://balanceplatform-api-live.adyen.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "list_grants",
+      "title": "List grants",
+      "description": "List the grants received by an account holder (the counterparty account holder).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/capital/v1/grants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "counterpartyAccountHolderId": {
+            "type": "string",
+            "description": "The account holder that received the grants."
+          }
+        },
+        "required": [
+          "counterpartyAccountHolderId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://balanceplatform-api-live.adyen.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "get_grant",
+      "title": "Read a grant",
+      "description": "Read the details of one grant, with its status and amounts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/capital/v1/grants/{grantId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grantId": {
+            "type": "string",
+            "description": "The grant's unique identifier."
+          }
+        },
+        "required": [
+          "grantId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://balanceplatform-api-live.adyen.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "list_grant_disbursements",
+      "title": "List grant disbursements",
+      "description": "List the disbursements of one grant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/capital/v1/grants/{grantId}/disbursements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grantId": {
+            "type": "string",
+            "description": "The grant's unique identifier."
+          }
+        },
+        "required": [
+          "grantId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://balanceplatform-api-live.adyen.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    },
+    {
+      "name": "get_grant_disbursement",
+      "title": "Read a grant disbursement",
+      "description": "Read one disbursement of a grant, with its status and repayment details.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/capital/v1/grants/{grantId}/disbursements/{disbursementId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grantId": {
+            "type": "string",
+            "description": "The grant's unique identifier."
+          },
+          "disbursementId": {
+            "type": "string",
+            "description": "The disbursement's unique identifier."
+          }
+        },
+        "required": [
+          "grantId",
+          "disbursementId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://balanceplatform-api-live.adyen.com"
+      },
+      "response": {
+        "maxBytes": 50000
+      }
+    }
+  ]
+}

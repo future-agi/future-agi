@@ -171,6 +171,7 @@ class Harness:
                         "Int32": "int4",
                         "Bool": "bool",
                         "Decimal(5,2)": "numeric",
+                        "DateTime64(6)": "timestamptz",
                     }[dtype]
                     rows.append(
                         (

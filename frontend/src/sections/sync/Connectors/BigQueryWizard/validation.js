@@ -3,14 +3,12 @@ import z from "zod";
 export const TablePermissionValidationSchema = z.object({
   tableId: z
     .string({
-      invalid_type_error: "Table Id is required",
-      required_error: "Table Id is required",
+      error: "Table Id is required",
     })
     .min(1, "Table Id is required"),
   credentialsJson: z
     .string({
-      invalid_type_error: "Please upload a valid credential JSON file",
-      required_error: "Please upload a valid credential JSON file",
+      error: "Please upload a valid credential JSON file",
     })
     .min(1, "Please upload a valid credential JSON file"),
 });
@@ -18,24 +16,20 @@ export const TablePermissionValidationSchema = z.object({
 export const ModelInfoValidationSchema = z.object({
   modelName: z
     .string({
-      invalid_type_error: "Model Name is required",
-      required_error: "Model Name is required",
+      error: "Model Name is required",
     })
     .min(1, "Model Name is required"),
   modelType: z.number({
-    invalid_type_error: "Model Type is required",
-    required_error: "Model Type is required",
+    error: "Model Type is required",
   }),
   environment: z
     .string({
-      invalid_type_error: "Environment is required",
-      required_error: "Environment is required",
+      error: "Environment is required",
     })
     .min(1, "Environment is required"),
   version: z
     .string({
-      invalid_type_error: "Version is required",
-      required_error: "Version is required",
+      error: "Version is required",
     })
     .min(1, "Version is required"),
 });
@@ -44,14 +38,12 @@ export const MappingValidationSchema = z
   .object({
     conversationId: z
       .string({
-        invalid_type_error: "Conversation ID column name is required",
-        required_error: "Conversation ID column name is required",
+        error: "Conversation ID column name is required",
       })
       .min(1, "Conversation ID column name is required"),
     timestamp: z
       .string({
-        invalid_type_error: "Timestamp column name is required",
-        required_error: "Timestamp column name is required",
+        error: "Timestamp column name is required",
       })
       .min(1, "Timestamp column name is required"),
     prompt: z.array(

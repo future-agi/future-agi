@@ -1,0 +1,694 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.genesys.cloud/",
+    "sha256": "9de45fcc496ac838b9174b6b54555ca22abd1bf8f1b12f3e32d6e8b2b5c63ab5"
+  },
+  "tools": [
+    {
+      "name": "list_acd_queues",
+      "title": "List Genesys Cloud CX acd queues",
+      "description": "Retrieve a paginated list of acd queues from Genesys Cloud CX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/routing/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acd queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acd_queue",
+      "title": "Get Genesys Cloud CX acd queue",
+      "description": "Fetch full details for one Genesys Cloud CX acd queue by queue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/routing/queues/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Genesys Cloud CX acd queue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_acd_queue",
+      "title": "Create Genesys Cloud CX acd queue",
+      "description": "Create a new acd queue record in Genesys Cloud CX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/routing/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "ACD routing queue name"
+          },
+          "acw_timeout_ms": {
+            "type": "integer",
+            "description": "After-call work timeout ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_acd_queue",
+      "title": "Update Genesys Cloud CX acd queue",
+      "description": "Update fields on an existing Genesys Cloud CX acd queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/routing/queues/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Genesys Cloud CX acd queue identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "ACD routing queue name"
+          },
+          "acw_timeout_ms": {
+            "type": "integer",
+            "description": "After-call work timeout ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_acd_queue",
+      "title": "Delete Genesys Cloud CX acd queue",
+      "description": "Permanently delete a acd queue from Genesys Cloud CX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/routing/queues/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Genesys Cloud CX acd queue identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cx_interactions",
+      "title": "List Genesys Cloud CX cx interactions",
+      "description": "Retrieve a paginated list of cx interactions from Genesys Cloud CX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cx interactions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cx_interaction",
+      "title": "Get Genesys Cloud CX cx interaction",
+      "description": "Fetch full details for one Genesys Cloud CX cx interaction by conversation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Genesys Cloud CX cx interaction identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cx_interaction",
+      "title": "Create Genesys Cloud CX cx interaction",
+      "description": "Create a new cx interaction record in Genesys Cloud CX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Target ACD queue ID"
+          },
+          "media_type": {
+            "type": "string",
+            "description": "voice, callback, or chat"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com",
+        "required": [
+          "queue_id",
+          "media_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cx_interaction",
+      "title": "Update Genesys Cloud CX cx interaction",
+      "description": "Update fields on an existing Genesys Cloud CX cx interaction.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Genesys Cloud CX cx interaction identifier"
+          },
+          "queue_id": {
+            "type": "string",
+            "description": "Target ACD queue ID"
+          },
+          "media_type": {
+            "type": "string",
+            "description": "voice, callback, or chat"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_routing_wrapups",
+      "title": "List Genesys Cloud CX routing wrapups",
+      "description": "Retrieve a paginated list of routing wrapups from Genesys Cloud CX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/routing/wrapupcodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum routing wrapups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_routing_wrapup",
+      "title": "Get Genesys Cloud CX routing wrapup",
+      "description": "Fetch full details for one Genesys Cloud CX routing wrapup by code_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/routing/wrapupcodes/{code_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code_id": {
+            "type": "string",
+            "description": "Genesys Cloud CX routing wrapup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com",
+        "required": [
+          "code_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_routing_wrapup",
+      "title": "Create Genesys Cloud CX routing wrapup",
+      "description": "Create a new routing wrapup record in Genesys Cloud CX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/routing/wrapupcodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Call wrap-up disposition code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_routing_wrapup",
+      "title": "Delete Genesys Cloud CX routing wrapup",
+      "description": "Permanently delete a routing wrapup from Genesys Cloud CX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/routing/wrapupcodes/{code_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code_id": {
+            "type": "string",
+            "description": "Genesys Cloud CX routing wrapup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com",
+        "required": [
+          "code_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_external_contacts",
+      "title": "List Genesys Cloud CX external contacts",
+      "description": "Retrieve a paginated list of external contacts from Genesys Cloud CX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/externalcontacts/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum external contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_external_contact",
+      "title": "Get Genesys Cloud CX external contact",
+      "description": "Fetch full details for one Genesys Cloud CX external contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/externalcontacts/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Genesys Cloud CX external contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_external_contact",
+      "title": "Create Genesys Cloud CX external contact",
+      "description": "Create a new external contact record in Genesys Cloud CX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/externalcontacts/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "Customer first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Customer last name"
+          },
+          "work_phone": {
+            "type": "string",
+            "description": "Phone E.164"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com",
+        "required": [
+          "first_name",
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_external_contact",
+      "title": "Update Genesys Cloud CX external contact",
+      "description": "Update fields on an existing Genesys Cloud CX external contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/externalcontacts/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Genesys Cloud CX external contact identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Customer first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Customer last name"
+          },
+          "work_phone": {
+            "type": "string",
+            "description": "Phone E.164"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_genesys_queue_obs",
+      "title": "Query Genesys queue observations",
+      "description": "Fetch real-time waiting calls, available agents, and service levels for queues.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/analytics/queues/observations/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "object",
+            "description": "Queue ID filter predicate"
+          },
+          "metrics": {
+            "type": "array",
+            "description": "Real-time metric names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com",
+        "required": [
+          "filter",
+          "metrics"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "schedule_genesys_callback",
+      "title": "Schedule Genesys voice callback",
+      "description": "Queue an automated outbound customer callback in a Genesys ACD queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/conversations/callbacks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Queue ID"
+          },
+          "callback_numbers": {
+            "type": "array",
+            "description": "Customer phone numbers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mypurecloud.com",
+        "required": [
+          "queue_id",
+          "callback_numbers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

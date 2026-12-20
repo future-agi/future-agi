@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: lusha
+version: 1.0.0
+name: Lusha
+description: "Look up B2B contacts and companies and find prospects in Lusha."
+vendor:
+  name: Lusha
+  domains: [lusha.com]
+eeCategory: data
+group: other
+categories: [sales, data-enrichment]
+tags: [contacts, prospecting]
+docsUrl: https://docs.lusha.com/mcp/setup
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.lusha.com/mcp/setup
+    fetchedAt: 2026-11-20

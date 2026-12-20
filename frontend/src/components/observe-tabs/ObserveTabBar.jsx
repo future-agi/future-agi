@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, ButtonBase, Divider } from "@mui/material";
+import { Box, ButtonBase, Divider, Typography } from "@mui/material";
 import {
   DndContext,
   closestCenter,
@@ -24,8 +24,13 @@ import {
 } from "src/api/project/saved-views";
 import { useTabStoreShallow } from "src/sections/projects/LLMTracing/tabStore";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 
-import { useSearchParams } from "react-router-dom";
+import {
+  Link as RouterLink,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import FixedTab from "./FixedTab";
 import CustomViewTab from "./CustomViewTab";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
@@ -36,17 +41,37 @@ import {
 import { enqueueSnackbar } from "notistack";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import { useAuthContext } from "src/auth/hooks";
+import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
+import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
+import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
+import {
+  HUB_TABS,
+  defaultHubTab,
+  hubPath,
+  hubTabsFor,
+} from "src/sections/insights-hub/insightsHubLinks";
+import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 
 // Fixed default tabs — matches backend DEFAULT_TABS
 const FIXED_TABS = [
-  { key: "traces", label: "Trace", icon: "mdi:link-variant", shortcut: "1" },
+  { key: "traces", label: "Trace", icon: "solar:link-linear", shortcut: "1" },
   {
     key: "sessions",
     label: "Sessions",
-    icon: "mdi:account-group-outline",
+    icon: "solar:users-group-rounded-linear",
     shortcut: "2",
   },
-  { key: "users", label: "Users", icon: "mdi:account-outline", shortcut: "3" },
+  { key: "users", label: "Users", icon: "solar:user-linear", shortcut: "3" },
+  { key: "query", label: "Query", icon: "solar:database-linear" },
+  // Letter shortcut so the digit shortcuts of saved views don't shift.
+  // Insights is Enterprise: without it the tab is marked and opens its gate.
+  {
+    key: "insights",
+    label: "Insights",
+    icon: "solar:magic-stick-3-linear",
+    shortcut: "A",
+    feature: CAPABILITY.INSIGHTS,
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -89,22 +114,101 @@ SortableViewTab.propTypes = {
 // ---------------------------------------------------------------------------
 // ObserveTabBar
 // ---------------------------------------------------------------------------
+// Keys typed into a field, an editable element or an open menu's type-ahead
+// (MUI menus and listboxes) are not shortcuts.
+const TYPE_AHEAD_ROLES = new Set([
+  "menu",
+  "menuitem",
+  "listbox",
+  "option",
+  "combobox",
+  "textbox",
+]);
+export function typingInto(element) {
+  if (!element || typeof element !== "object") return false;
+  const tag = element.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (element.isContentEditable) return true;
+  const role = element.getAttribute?.("role");
+  if (role && TYPE_AHEAD_ROLES.has(role)) return true;
+  return Boolean(
+    element.closest?.(
+      '[role="menu"], [role="listbox"], [contenteditable="true"], [contenteditable=""]',
+    ),
+  );
+}
+
+// A dialog, menu or popover that holds focus (e.g. Save view) owns the keys
+// pressed in it: leaving the page would drop what is open there.
+const OVERLAY_SELECTOR = [
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[role="menu"]',
+  '[role="listbox"]',
+  '[aria-modal="true"]',
+  ".MuiPopover-root",
+  ".MuiModal-root",
+].join(", ");
+function insideOverlay(element) {
+  if (!element || typeof element !== "object") return false;
+  return Boolean(element.closest?.(OVERLAY_SELECTOR));
+}
+
+const HUB_TAB_LABELS = {
+  [HUB_TABS.TOPICS]: "Topics",
+  [HUB_TABS.ASK]: "Ask",
+  [HUB_TABS.REPORTS]: "Reports",
+};
+// "Topics, Ask and Reports"
+const listHubTabs = (tabs) => {
+  const labels = tabs.map((tab) => HUB_TAB_LABELS[tab]);
+  return labels.length > 1
+    ? `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`
+    : labels[0];
+};
+
 const ObserveTabBar = ({
   projectId,
   activeTab,
   onTabChange,
   renderRight,
   projectSource,
+  projectName,
+  canSaveView = true,
 }) => {
+  const navigate = useNavigate();
   // Hide Sessions/Users tabs for voice (simulator) projects
   const visibleFixedTabs = useMemo(() => {
     if (projectSource === "simulator") {
-      return FIXED_TABS.filter((t) => t.key === "traces");
+      return FIXED_TABS.filter((t) => t.key === "traces" || t.key === "query");
     }
     return FIXED_TABS;
   }, [projectSource]);
   const { data: savedViewsData } = useGetSavedViews(projectId);
+  const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
+  const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
+  // With the insightsHub flag on, "Insights hub ↗" opens this project in the
+  // hub, on the tab the hub opens for it (Topics, else Reports, for voice
+  // projects too). It is marked when that tab's feature is denied.
+  const insightsHubEnabled = useInsightsHubEnabled();
+  const topicsTabEnabled = useTopicsTabEnabled();
+  const hubLinkTab = defaultHubTab(projectSource, topicsTabEnabled);
+  const hubLinkLocked =
+    hubLinkTab === HUB_TABS.ASK ? instantEvalDenied : insightsDenied;
+  // With Topics on too, its tooltip names the project and the hub's tabs
+  // (Topics, Ask and Reports, voice projects included), and T opens Topics.
+  const hubTabs = hubTabsFor(projectSource, topicsTabEnabled);
+  const topicsShortcut =
+    insightsHubEnabled && hubTabs.includes(HUB_TABS.TOPICS);
+  const hubLinkHint = topicsTabEnabled
+    ? `Opens Insights for ${projectName || "this project"}: ${listHubTabs(
+        hubTabs,
+      )}${topicsShortcut ? " · Press T" : ""}`
+    : "Open in Insights hub";
   const { user } = useAuthContext();
+  const { canEdit } = useObserveProjectPermissions();
+  const showCreateView =
+    canEdit && canSaveView && !["insights", "query"].includes(activeTab);
   // Only show trace-list views (traces/spans/voice) — exclude "imagine" tabs (those belong to trace detail)
   const customViews = (savedViewsData?.custom_views ?? []).filter(
     (v) => v.tab_type !== "imagine",
@@ -174,9 +278,12 @@ const ObserveTabBar = ({
             setIsSavingView(false);
           },
           onError: (err) => {
-            enqueueSnackbar(getRequestErrorMessage(err, "Failed to create view"), {
-              variant: "error",
-            });
+            enqueueSnackbar(
+              getRequestErrorMessage(err, "Failed to create view"),
+              {
+                variant: "error",
+              },
+            );
             setIsSavingView(false);
           },
         },
@@ -233,15 +340,35 @@ const ObserveTabBar = ({
   // -----------------------------------------------------------------------
   useEffect(() => {
     const handleKeyDown = (e) => {
-      const tag = document.activeElement?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (typingInto(e.target) || typingInto(document.activeElement)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
+      if (e.key === "a" || e.key === "A") {
+        // Already on Insights: keep its URL (the report, run or new report
+        // open there).
+        if (
+          activeTab !== "insights" &&
+          visibleFixedTabs.some((t) => t.key === "insights")
+        )
+          onTabChange("insights");
+        return;
+      }
+      if (e.key === "t" || e.key === "T") {
+        // A held key's repeats and an IME composition are not a fresh press.
+        if (e.repeat || e.isComposing || e.keyCode === 229) return;
+        if (insideOverlay(e.target) || insideOverlay(document.activeElement))
+          return;
+        if (topicsShortcut) navigate(hubPath(projectId, HUB_TABS.TOPICS));
+        return;
+      }
       const num = parseInt(e.key, 10);
       if (isNaN(num) || num < 1 || num > 9) return;
 
       if (num <= 3) {
-        onTabChange(visibleFixedTabs[num - 1]?.key);
+        const fixedTab = visibleFixedTabs.find(
+          (tab) => tab.shortcut === String(num),
+        );
+        if (fixedTab) onTabChange(fixedTab.key);
       } else {
         const idx = num - 4;
         if (idx < allCustomTabs.length) {
@@ -252,7 +379,15 @@ const ObserveTabBar = ({
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onTabChange, allCustomTabs]);
+  }, [
+    onTabChange,
+    allCustomTabs,
+    visibleFixedTabs,
+    activeTab,
+    topicsShortcut,
+    navigate,
+    projectId,
+  ]);
 
   // -----------------------------------------------------------------------
   // Tab action handlers
@@ -281,9 +416,12 @@ const ObserveTabBar = ({
         { id: viewId, name: newName },
         {
           onError: (err) =>
-            enqueueSnackbar(getRequestErrorMessage(err, "Failed to rename view"), {
-              variant: "error",
-            }),
+            enqueueSnackbar(
+              getRequestErrorMessage(err, "Failed to rename view"),
+              {
+                variant: "error",
+              },
+            ),
         },
       );
       // Always exit edit mode — a lingering rename state would re-submit on blur.
@@ -298,22 +436,26 @@ const ObserveTabBar = ({
 
   return (
     <Box
+      data-observe-tab-bar
       sx={{
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
+        flexWrap: "wrap",
         minHeight: 36,
-        gap: 1,
+        columnGap: 1,
+        rowGap: 0.75,
       }}
     >
       {/* ── Left: Tabs ── */}
       <Box
+        data-observe-tabs-group
         sx={{
           display: "flex",
           alignItems: "center",
           gap: "4px",
-          flex: 1,
-          minWidth: 0,
+          flex: "1 1 auto",
+          maxWidth: "100%",
         }}
       >
         {/* Fixed tabs — always pinned */}
@@ -324,6 +466,9 @@ const ObserveTabBar = ({
             alignItems: "center",
             gap: "4px",
             flexShrink: 0,
+            maxWidth: "100%",
+            overflowX: "auto",
+            overflowY: "hidden",
           }}
         >
           {visibleFixedTabs.map((tab) => (
@@ -334,9 +479,81 @@ const ObserveTabBar = ({
               icon={tab.icon}
               shortcut={tab.shortcut}
               isActive={activeTab === tab.key}
-              onClick={onTabChange}
+              locked={tab.feature === CAPABILITY.INSIGHTS && insightsDenied}
+              onClick={(key) =>
+                // Re-clicking Insights would reset its URL (mode, scope).
+                !(key === "insights" && activeTab === "insights") &&
+                onTabChange(key)
+              }
             />
           ))}
+          {/* A link, not a tab: it leaves Observe for the Insights hub. It
+              is bordered like the tabs, with the hub's own icon and name and
+              a ↗, so it is not read as a second Insights tab. Like a tab, it
+              carries the Enterprise mark when it opens onto an upgrade gate. */}
+          {insightsHubEnabled && (
+            <CustomTooltip
+              show
+              title={
+                hubLinkLocked
+                  ? `Enterprise feature · ${hubLinkHint}`
+                  : hubLinkHint
+              }
+              placement="bottom"
+              arrow
+              size="small"
+              type="black"
+            >
+              <ButtonBase
+                component={RouterLink}
+                to={hubPath(projectId, hubLinkTab)}
+                aria-label={
+                  hubLinkLocked
+                    ? "Open in Insights hub, Enterprise feature"
+                    : "Open in Insights hub"
+                }
+                data-insights-hub-link
+                sx={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 0.75,
+                  height: 26,
+                  px: "5px",
+                  // The tabs' chip (FixedTab): border, radius and surface.
+                  border: "1px solid",
+                  borderColor: "divider",
+                  borderRadius: "4px",
+                  bgcolor: "background.paper",
+                  color: "text.primary",
+                  flexShrink: 0,
+                  transition: "background-color 100ms",
+                  "&:hover": { bgcolor: "background.neutral" },
+                }}
+              >
+                {/* The Insights hub's icon in the sidebar. */}
+                <Iconify icon="solar:chart-2-linear" width={16} />
+                <Typography
+                  component="span"
+                  variant="s1"
+                  sx={{
+                    fontWeight: 500,
+                    // The same typeface as the tabs beside it (FixedTab).
+                    fontFamily: "'IBM Plex Sans', sans-serif",
+                    color: "inherit",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  Insights hub
+                </Typography>
+                <Iconify
+                  icon="solar:arrow-right-up-linear"
+                  width={14}
+                  sx={{ color: "text.secondary" }}
+                />
+                {hubLinkLocked && <EnterpriseMark compact />}
+              </ButtonBase>
+            </CustomTooltip>
+          )}
         </Box>
 
         {/* Divider between fixed and custom tabs */}
@@ -398,49 +615,68 @@ const ObserveTabBar = ({
           </DndContext>
         </Box>
 
-        {/* Create view button — pinned after scrollable area */}
-        <CustomTooltip
-          show
-          title="Create new view"
-          placement="bottom"
-          arrow
-          size="small"
-          type="black"
-        >
-          <ButtonBase
-            data-create-view-btn
-            onClick={(e) => setSaveViewAnchor(e.currentTarget)}
-            sx={{
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              height: 26,
-              width: 26,
-              border: "1px solid",
-              borderColor: "divider",
-              borderRadius: "4px",
-              bgcolor: "background.paper",
-              flexShrink: 0,
-              "&:hover": { bgcolor: "background.neutral" },
-            }}
+        {/* Create view button — pinned after scrollable area. Insights, Query and
+            pages without a list (canSaveView false) have no list config to
+            save as a view. */}
+        {showCreateView && (
+          <CustomTooltip
+            show
+            title="Create new view"
+            placement="bottom"
+            arrow
+            size="small"
+            type="black"
           >
-            <Iconify
-              icon="mdi:plus"
-              width={16}
-              sx={{ color: "text.primary" }}
-            />
-          </ButtonBase>
-        </CustomTooltip>
+            <ButtonBase
+              data-create-view-btn
+              onClick={(e) => setSaveViewAnchor(e.currentTarget)}
+              sx={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                height: 26,
+                width: 26,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: "4px",
+                bgcolor: "background.paper",
+                flexShrink: 0,
+                "&:hover": { bgcolor: "background.neutral" },
+              }}
+            >
+              <Iconify
+                icon="solar:add-linear"
+                width={16}
+                sx={{ color: "text.primary" }}
+              />
+            </ButtonBase>
+          </CustomTooltip>
+        )}
       </Box>
 
       {/* ── Right: Toolbar portal target + renderRight fallback ── */}
       <Box
-        sx={{ display: "flex", alignItems: "center", gap: 1, flexShrink: 0 }}
+        data-observe-toolbar-group
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 1,
+          flexShrink: 0,
+          ml: "auto",
+          maxWidth: "100%",
+        }}
       >
         {/* Portal target — ObserveToolbar renders into this */}
         <Box
           id="observe-toolbar-slot"
-          sx={{ display: "flex", alignItems: "center", gap: 1 }}
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 1,
+            maxWidth: "100%",
+          }}
         />
         {renderRight}
       </Box>
@@ -448,7 +684,7 @@ const ObserveTabBar = ({
       {/* Save View Popover — inline, anchored to "+" button */}
       <SaveViewPopover
         anchorEl={saveViewAnchor}
-        open={Boolean(saveViewAnchor)}
+        open={showCreateView && Boolean(saveViewAnchor)}
         onClose={() => setSaveViewAnchor(null)}
         onSave={handleSaveViewConfirm}
         isLoading={isSavingView}
@@ -464,6 +700,8 @@ ObserveTabBar.propTypes = {
   onTabChange: PropTypes.func.isRequired,
   renderRight: PropTypes.node,
   projectSource: PropTypes.string,
+  projectName: PropTypes.string,
+  canSaveView: PropTypes.bool,
 };
 
 export default React.memo(ObserveTabBar);

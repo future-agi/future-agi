@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "ghost-cms"
+version: "1.0.0"
+name: "Ghost CMS"
+description: "Manage Ghost publication blog posts, newsletters, members, and tags via the Ghost Admin REST API."
+vendor:
+  name: "Ghost CMS"
+  domains:
+    - "ghost.org"
+    - "ghost.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cms"
+  - "marketing"
+tags:
+  - "cms"
+  - "marketing"
+docsUrl: "https://ghost.org/docs/admin-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://ghost.org/docs/admin-api/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://ghost.org/docs/admin-api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,7 +1,6 @@
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   Typography,
   useTheme,
@@ -18,6 +17,7 @@ import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 
 import WeightSliderSection from "./WeightSliderSection";
 import WeightSlider from "./WeightSlider";
+import SideDrawer from "src/components/side-drawer";
 
 const getDefaultValues = (columns) => {
   const values = {};
@@ -90,7 +90,7 @@ const ChooseProjectExperimentWinnerDrawerChild = ({
         </Typography>
         <IconButton size="small" onClick={onClose}>
           <Iconify
-            icon="mdi:close"
+            icon="solar:close-linear"
             color="text.primary"
             width="12"
             height="12"
@@ -111,7 +111,7 @@ const ChooseProjectExperimentWinnerDrawerChild = ({
       <Typography
         sx={{
           fontWeight: 400,
-          fontSize: "14px",
+          fontSize: "12px",
           color: "text.disabled",
           padding: theme.spacing(0, 2, 0),
         }}
@@ -180,7 +180,7 @@ const ChooseProjectExperimentWinnerDrawerChild = ({
           size="small"
           fullWidth
           onClick={onClose}
-          sx={{ color: "text.disabled", fontSize: "12px", fontWight: 500 }}
+          sx={{ color: "text.disabled", fontWight: 500 }}
         >
           Cancel
         </Button>
@@ -191,7 +191,6 @@ const ChooseProjectExperimentWinnerDrawerChild = ({
           fullWidth
           loading={isPending}
           onClick={handleSubmit(chooseWinner)}
-          sx={{ fontSize: "12px", fontWeight: 600 }}
         >
           Choose Winner
         </LoadingButton>
@@ -212,18 +211,18 @@ const ChooseProjectExperimentWinnerDrawer = ({
   columns,
   refreshGrid,
 }) => {
+
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
       // onClose={onClose}
       PaperProps={{
         sx: {
+          width: 550,
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          borderRadius: "10px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -237,7 +236,7 @@ const ChooseProjectExperimentWinnerDrawer = ({
         columns={columns}
         refreshGrid={refreshGrid}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

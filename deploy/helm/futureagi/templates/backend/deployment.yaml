@@ -1,9 +1,13 @@
 {{- $b := .Values.backend -}}
 {{- $ctx := dict "root" . "component" "backend" -}}
-{{- $image := include "futureagi.image" (dict "root" . "image" $b.image) -}}
+{{- $image := include "futureagi.image" (dict "root" . "image" $b.image "digestKey" "backend") -}}
 {{- $pullPolicy := include "futureagi.imagePullPolicy" (dict "root" . "image" $b.image) -}}
-{{- $env := include "futureagi.env.python" (dict "root" . "component" (dict "SERVICE_TYPE" "backend") "overrides" $b.extraEnv) -}}
-{{- $containerSecurity := include "futureagi.containerSecurityContext" (dict "overrides" $b.containerSecurityContext) -}}
+{{- $omegaEnvFromPins := include "futureagi.omega.envFromPins" . | fromYaml | default dict -}}
+{{- $omegaIssuerEnv := include "futureagi.omega.issuer.env" . | fromYaml | default dict -}}
+{{- $omegaHostEventsEnv := include "futureagi.omega.hostEvents.env" . | fromYaml | default dict -}}
+{{- $componentEnv := mergeOverwrite (dict) $omegaEnvFromPins (dict "SERVICE_TYPE" "backend" "STARTUP_SCHEMA_GUARD_ENABLED" "true") $omegaIssuerEnv $omegaHostEventsEnv -}}
+{{- $env := include "futureagi.env.python" (dict "root" . "component" $componentEnv "overrides" $b.extraEnv) -}}
+{{- $containerSecurity := include "futureagi.containerSecurityContext" (dict "root" $ "overrides" $b.containerSecurityContext) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -11,6 +15,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  {{- include "futureagi.block" (dict "text" (include "futureagi.workloadAnnotations" $) "indent" 2) }}
 spec:
   {{- if not $b.autoscaling.enabled }}
   replicas: {{ $b.replicas }}
@@ -28,6 +33,9 @@ spec:
     metadata:
       labels:
         {{- include "futureagi.componentLabels" $ctx | nindent 8 }}
+        {{- if $omegaHostEventsEnv }}
+        {{- include "futureagi.omega.hostEvents.senderLabel" . | nindent 8 }}
+        {{- end }}
         {{- with $b.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -38,11 +46,13 @@ spec:
         {{- end }}
     spec:
       serviceAccountName: {{ include "futureagi.serviceAccountName" . }}
-      automountServiceAccountToken: false
+      automountServiceAccountToken: {{ include "futureagi.automountServiceAccountToken" . }}
       {{- include "futureagi.block" (dict "text" (include "futureagi.imagePullSecrets" .) "indent" 6) }}
+      # The preStop sleep, then in-flight requests.
+      terminationGracePeriodSeconds: {{ $b.terminationGracePeriodSeconds | default 30 }}
       securityContext:
-        {{- include "futureagi.podSecurityContext" (dict "uid" 1000 "overrides" $b.podSecurityContext) | nindent 8 }}
-      {{- include "futureagi.block" (dict "text" (include "futureagi.scheduling" (dict "root" . "values" $b "spread" true)) "indent" 6) }}
+        {{- include "futureagi.podSecurityContext" (dict "root" $ "uid" 1000 "overrides" $b.podSecurityContext) | nindent 8 }}
+      {{- include "futureagi.block" (dict "text" (include "futureagi.scheduling" (dict "root" . "values" $b "spread" true "component" "backend" "multi" (include "futureagi.multiReplica" $b))) "indent" 6) }}
       {{- if $b.collectStatic }}
       initContainers:
         # Static files of /admin and /docs (WhiteNoise serves them from STATIC_ROOT).
@@ -53,6 +63,8 @@ spec:
           env:
             {{- $env | trim | nindent 12 }}
           {{- with .Values.config.extraEnvFrom }}
+            - name: AGENTCC_ADMIN_TOKEN_PREVIOUS
+              value: ""
           envFrom:
             {{- toYaml . | nindent 12 }}
           {{- end }}
@@ -95,12 +107,11 @@ spec:
             - name: http
               containerPort: 8000
               protocol: TCP
+          {{- include "futureagi.block" (dict "text" (include "futureagi.preStop" (dict "root" . "seconds" $b.preStopSleepSeconds)) "indent" 10) }}
           env:
             {{- $env | trim | nindent 12 }}
-          {{- with .Values.config.extraEnvFrom }}
-          envFrom:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
+            {{- include "futureagi.env.previousAdminToken" . | nindent 12 }}
+          {{- include "futureagi.env.adminEnvFrom" (dict "root" . "sources" .Values.config.extraEnvFrom) | nindent 10 }}
           # /health/ answers without touching a datastore. Host is set because a
           # restricted ALLOWED_HOSTS always includes localhost.
           startupProbe:
@@ -139,11 +150,21 @@ spec:
             {{- $containerSecurity | nindent 12 }}
           volumeMounts:
             {{- include "futureagi.python.volumeMounts" . | trim | nindent 12 }}
+            {{- /* The session exchange's signing key and the revocation channel (omega/_omega.tpl). */}}
+            {{- with include "futureagi.omega.backend.volumeMounts" . | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with $b.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+        {{- with include "futureagi.omega.backend.tlsSidecar" . | trim }}
+        {{- . | nindent 8 }}
+        {{- end }}
       volumes:
         {{- include "futureagi.python.volumes" . | trim | nindent 8 }}
+        {{- with include "futureagi.omega.backend.volumes" . | trim }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- with $b.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

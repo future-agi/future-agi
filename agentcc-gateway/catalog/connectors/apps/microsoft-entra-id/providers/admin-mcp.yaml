@@ -1,0 +1,99 @@
+# Microsoft MCP Server for IT Admins (formerly Microsoft MCP Server for
+# Enterprise). The /enterprise endpoint is deprecated by Microsoft and is not
+# recorded. The server accepts delegated tokens only, supports no DCR, and
+# needs an app registration per MCP client in the customer's own single-tenant
+# Entra tenant (public client, redirect URI under "Mobile and desktop
+# applications", admin consent for MCP.Server.Access). CIMD is announced by
+# Microsoft as "coming shortly" and is not relied on. The protected-resource
+# metadata URL was not served unauthenticated when checked, so the Entra
+# endpoints below come from Microsoft's Entra documentation.
+# Tools are served by the upstream server (read tools plus write tools that
+# ask the user to confirm); none are declared, so none are pre-approved.
+# Entra requires the tenant in the authorize and token URLs: no default,
+# since a single-tenant app cannot sign in through "organizations".
+# Not emitted to Omega: the sign-in needs a per-tenant URL variable.
+schema: "connector-manifest/v1#provider"
+app: microsoft-entra-id
+id: admin-mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.svc.cloud.microsoft/admin
+hosted: true
+trusted: false
+accountModes: [user]
+auth:
+  kind: oauth2
+  help: "A tenant admin must register an Entra app for this client with the redirect URI, add the permissions and grant admin consent first. Access stays within the signing-in user's Entra roles."
+  oauth2:
+    authorizeUrl: "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"
+    tokenUrl: "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
+    scopes:
+      - offline_access
+      - https://mcp.svc.cloud.microsoft/admin/MCP.Server.Access
+      - https://mcp.svc.cloud.microsoft/admin/User.Read
+      - https://mcp.svc.cloud.microsoft/admin/EntitlementMgmt-SubjectAccess.ReadWrite
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    urlVariables:
+      tenant:
+        description: "Directory (tenant) ID of the Entra tenant that holds the client app registration."
+        pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        scope: org
+    refresh: { supported: true, rotates: true }
+    registration: [preregistered]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: free
+  notes: "No separate license; data access needs the licenses for the data read."
+  source: https://learn.microsoft.com/en-us/graph/mcp-server/overview
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://github.com/microsoft/EnterpriseMCP
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://github.com/microsoft/EnterpriseMCP
+    fetchedAt: 2026-11-19
+  - fact: auth.help
+    url: https://github.com/microsoft/EnterpriseMCP
+    fetchedAt: 2026-11-19
+  - fact: accountModes
+    url: https://github.com/microsoft/EnterpriseMCP
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://github.com/microsoft/EnterpriseMCP
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.urlVariables.tenant
+    url: https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.refresh
+    url: https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://github.com/microsoft/EnterpriseMCP
+    fetchedAt: 2026-11-19
+  - fact: tools.source
+    url: https://github.com/microsoft/EnterpriseMCP
+    fetchedAt: 2026-11-19
+  - fact: pricing.model
+    url: https://learn.microsoft.com/en-us/graph/mcp-server/overview
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude, oss: exclude }

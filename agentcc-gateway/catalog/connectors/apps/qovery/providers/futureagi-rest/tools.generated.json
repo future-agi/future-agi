@@ -1,0 +1,787 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-doc.qovery.com/",
+    "sha256": "a154f449090b36049ebbab164d3a5e3e96694b5d41953dbe1efeac3c33ba612f"
+  },
+  "tools": [
+    {
+      "name": "list_qovery_envs",
+      "title": "List Qovery qovery envs",
+      "description": "Retrieve a paginated list of qovery envs from Qovery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/project/{project_id}/environment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Qovery project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qovery envs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qovery_env",
+      "title": "Get Qovery qovery env",
+      "description": "Fetch full details for one Qovery qovery env by environment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/project/{project_id}/environment/{environment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Qovery project UUID"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Qovery qovery env identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "project_id",
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qovery_env",
+      "title": "Create Qovery qovery env",
+      "description": "Create a new qovery env record in Qovery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/project/{project_id}/environment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Qovery project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Target cluster UUID"
+          },
+          "mode": {
+            "type": "string",
+            "description": "DEVELOPMENT, STAGING, or PRODUCTION"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "project_id",
+          "name",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_qovery_env",
+      "title": "Update Qovery qovery env",
+      "description": "Update fields on an existing Qovery qovery env.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/project/{project_id}/environment/{environment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Qovery project UUID"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Qovery qovery env identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Target cluster UUID"
+          },
+          "mode": {
+            "type": "string",
+            "description": "DEVELOPMENT, STAGING, or PRODUCTION"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "project_id",
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_qovery_env",
+      "title": "Delete Qovery qovery env",
+      "description": "Permanently delete a qovery env from Qovery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/project/{project_id}/environment/{environment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Qovery project UUID"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Qovery qovery env identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "project_id",
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qovery_apps",
+      "title": "List Qovery qovery apps",
+      "description": "Retrieve a paginated list of qovery apps from Qovery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/environment/{environment_id}/application"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qovery apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qovery_app",
+      "title": "Get Qovery qovery app",
+      "description": "Fetch full details for one Qovery qovery app by application_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/environment/{environment_id}/application/{application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment UUID"
+          },
+          "application_id": {
+            "type": "string",
+            "description": "Qovery qovery app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "environment_id",
+          "application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qovery_app",
+      "title": "Create Qovery qovery app",
+      "description": "Create a new qovery app record in Qovery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/environment/{environment_id}/application"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "git_repository": {
+            "type": "object",
+            "description": "Git source config"
+          },
+          "cpu": {
+            "type": "integer",
+            "description": "Millicores"
+          },
+          "memory": {
+            "type": "integer",
+            "description": "Memory MiB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "environment_id",
+          "name",
+          "git_repository",
+          "cpu",
+          "memory"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_qovery_app",
+      "title": "Update Qovery qovery app",
+      "description": "Update fields on an existing Qovery qovery app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/environment/{environment_id}/application/{application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment UUID"
+          },
+          "application_id": {
+            "type": "string",
+            "description": "Qovery qovery app identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "git_repository": {
+            "type": "object",
+            "description": "Git source config"
+          },
+          "cpu": {
+            "type": "integer",
+            "description": "Millicores"
+          },
+          "memory": {
+            "type": "integer",
+            "description": "Memory MiB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "environment_id",
+          "application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_qovery_app",
+      "title": "Delete Qovery qovery app",
+      "description": "Permanently delete a qovery app from Qovery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/environment/{environment_id}/application/{application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment UUID"
+          },
+          "application_id": {
+            "type": "string",
+            "description": "Qovery qovery app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "environment_id",
+          "application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qovery_helm_charts",
+      "title": "List Qovery qovery helm charts",
+      "description": "Retrieve a paginated list of qovery helm charts from Qovery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/environment/{environment_id}/helm"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qovery helm charts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qovery_helm_chart",
+      "title": "Get Qovery qovery helm chart",
+      "description": "Fetch full details for one Qovery qovery helm chart by helm_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/environment/{environment_id}/helm/{helm_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment UUID"
+          },
+          "helm_id": {
+            "type": "string",
+            "description": "Qovery qovery helm chart identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "environment_id",
+          "helm_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qovery_helm_chart",
+      "title": "Create Qovery qovery helm chart",
+      "description": "Create a new qovery helm chart record in Qovery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/environment/{environment_id}/helm"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Helm release name"
+          },
+          "source": {
+            "type": "object",
+            "description": "Chart repo or git source"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "environment_id",
+          "name",
+          "source"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_qovery_helm_chart",
+      "title": "Delete Qovery qovery helm chart",
+      "description": "Permanently delete a qovery helm chart from Qovery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/environment/{environment_id}/helm/{helm_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment UUID"
+          },
+          "helm_id": {
+            "type": "string",
+            "description": "Qovery qovery helm chart identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "environment_id",
+          "helm_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qovery_clusters",
+      "title": "List Qovery qovery clusters",
+      "description": "Retrieve a paginated list of qovery clusters from Qovery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/organization/{org_id}/cluster"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Qovery organization UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qovery clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qovery_cluster",
+      "title": "Get Qovery qovery cluster",
+      "description": "Fetch full details for one Qovery qovery cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/organization/{org_id}/cluster/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Qovery organization UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Qovery qovery cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "org_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_qovery_cluster",
+      "title": "Delete Qovery qovery cluster",
+      "description": "Permanently delete a qovery cluster from Qovery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/organization/{org_id}/cluster/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Qovery organization UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Qovery qovery cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "org_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "clone_qovery_env",
+      "title": "Clone Qovery preview environment",
+      "description": "Spin up a full ephemeral preview clone of a Qovery environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/environment/{environment_id}/clone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Source environment UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cloned environment name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "environment_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_qovery_env",
+      "title": "Deploy Qovery environment",
+      "description": "Trigger a coordinated deployment of all services in a Qovery environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/environment/{environment_id}/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.qovery.com",
+        "required": [
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

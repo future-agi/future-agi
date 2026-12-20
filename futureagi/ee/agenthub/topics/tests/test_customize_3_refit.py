@@ -1,0 +1,287 @@
+"""The nightly refit of one lens (C5): ``refit()``, ``absorb_merged`` and
+``mark_handoffs``.
+
+Facts and assignments are real rows written through the store; the
+embedding model is stubbed, so nothing leaves the process."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import numpy as np
+import pytest
+from django.utils import timezone
+
+from ee.agenthub.topics import refit as refit_module
+from model_hub.models.ai_model import AIModel
+from tracer.models.project import Project
+from tracer.models.topics import (
+    Topic,
+    TopicCentroid,
+    TopicConfig,
+    TopicConfigStatus,
+    TopicEdit,
+    TopicReviewItem,
+    TopicReviewState,
+    TopicTaxonomySource,
+    TopicTaxonomyVersion,
+)
+from tracer.services.topics import store
+
+pytestmark = pytest.mark.django_db
+
+LENS = "want"
+E1 = [1.0, 0.0, 0.0]
+E2 = [0.0, 1.0, 0.0]
+E3 = [0.0, 0.0, 1.0]
+
+
+@pytest.fixture
+def project(organization, workspace):
+    made = Project.objects.create(
+        name="Support bot",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    TopicConfig.objects.create(
+        project=made, enabled=True, status=TopicConfigStatus.LIVE
+    )
+    return made
+
+
+@pytest.fixture
+def embedder(monkeypatch):
+    """The current model is hash-v1; texts embed to E2 unless they say
+    "first", which embeds to E1."""
+    state = {"model": "hash-v1", "texts": []}
+
+    def embed_texts(texts):
+        state["texts"].extend(texts)
+        vectors = np.array([E1 if "first" in t else E2 for t in texts], dtype=float)
+        return vectors, state["model"]
+
+    monkeypatch.setattr(refit_module.embed, "embed_texts", embed_texts)
+    return state
+
+
+_counter = {"n": 0}
+
+
+def unit(
+    project,
+    vector,
+    topic=None,
+    *,
+    assigned_by="centroid",
+    model="hash-v1",
+    outcome="resolved",
+    days_ago=1,
+    text="first thing",
+    version=1,
+):
+    _counter["n"] += 1
+    at = timezone.now() - timedelta(days=days_ago)
+    fact = store.upsert_fact(
+        project,
+        "sessions",
+        f"u-{_counter['n']}",
+        started_at=at,
+        last_seen_at=at,
+        summary=text,
+        lens_readings={LENS: {"answer": text, "label": text.title()}},
+        outcome=outcome,
+        embeddings={LENS: vector},
+        embed_model=model,
+        reading_mode="model",
+        read_at=at,
+    )
+    store.assign(
+        project,
+        LENS,
+        fact,
+        str(topic.id) if topic else None,
+        distance=0.1,
+        assigned_by=assigned_by,
+        taxonomy_version=version,
+    )
+    return fact
+
+
+def setup_version(project, topics_vectors, model="hash-v1"):
+    TopicTaxonomyVersion.objects.create(
+        project=project,
+        lens=LENS,
+        version=1,
+        source=TopicTaxonomySource.SETUP,
+        frozen_at=timezone.now(),
+        centroid_count=len(topics_vectors),
+    )
+    for topic, vector in topics_vectors:
+        TopicCentroid.objects.create(
+            project=project,
+            lens=LENS,
+            taxonomy_version=1,
+            topic=topic,
+            vector=vector,
+            member_count=5,
+            embed_model=model,
+            frozen_at=timezone.now(),
+        )
+
+
+def centroid_of(project, topic, version):
+    row = TopicCentroid.objects.get(
+        project=project, lens=LENS, taxonomy_version=version, topic=topic
+    )
+    return np.asarray(row.vector, dtype=float)
+
+
+def test_little_drift_writes_no_version(project, embedder):
+    refunds = Topic.objects.create(project=project, lens=LENS, name="Refund status")
+    setup_version(project, [(refunds, E1)])
+    for _ in range(6):
+        unit(project, E1, refunds)
+
+    result = refit_module.refit(str(project.id), LENS)
+
+    assert result == {"version": 1, "drifted": False, "topics": 1}
+    assert not TopicTaxonomyVersion.objects.filter(project=project, version=2).exists()
+
+
+def test_drift_writes_a_refit_version_keeping_ids_and_locked_vectors(project, embedder):
+    moved = Topic.objects.create(project=project, lens=LENS, name="Refund status")
+    locked = Topic.objects.create(
+        project=project, lens=LENS, name="Gift cards", human_locked=True
+    )
+    setup_version(project, [(moved, E1), (locked, E3)])
+    for _ in range(6):
+        unit(project, E2, moved)
+        unit(project, E2, locked)
+
+    result = refit_module.refit(str(project.id), LENS)
+
+    assert result == {"version": 2, "drifted": True, "topics": 2}
+    version = TopicTaxonomyVersion.objects.get(project=project, lens=LENS, version=2)
+    assert version.source == TopicTaxonomySource.REFIT
+    assert version.centroid_count == 2
+    assert np.allclose(centroid_of(project, moved, 2), E2)
+    # A person's topic keeps its vector.
+    assert np.allclose(centroid_of(project, locked, 2), E3)
+    assert set(Topic.objects.filter(project=project).values_list("id", flat=True)) == {
+        moved.id,
+        locked.id,
+    }
+
+
+def test_only_centroid_sorted_members_of_the_model_are_averaged(project, embedder):
+    topic = Topic.objects.create(project=project, lens=LENS, name="Refund status")
+    setup_version(project, [(topic, E1)])
+    for _ in range(5):
+        unit(project, E2, topic)
+        unit(project, E3, topic, assigned_by="human")
+        unit(project, E3, topic, model="serving:other")
+
+    refit_module.refit(str(project.id), LENS)
+
+    assert np.allclose(centroid_of(project, topic, 2), E2)
+
+
+def test_fewer_than_five_members_keep_the_old_vector(project, embedder):
+    topic = Topic.objects.create(project=project, lens=LENS, name="Refund status")
+    setup_version(project, [(topic, E1)])
+    for _ in range(4):
+        unit(project, E2, topic)
+    assert refit_module.refit(str(project.id), LENS)["drifted"] is False
+
+
+def test_a_new_embedding_model_rebuilds_every_centroid(project, embedder):
+    topic = Topic.objects.create(project=project, lens=LENS, name="Refund status")
+    setup_version(project, [(topic, E1)], model="serving:old")
+    for _ in range(3):
+        unit(project, E1, topic, model="serving:old", text="second thing")
+
+    result = refit_module.refit(str(project.id), LENS)
+
+    assert result["drifted"] is True
+    row = TopicCentroid.objects.get(project=project, taxonomy_version=2, topic=topic)
+    assert row.embed_model == "hash-v1"
+    # Re-embedded from the members' "label. answer" texts.
+    assert np.allclose(row.vector, E2)
+    assert "Second Thing. second thing" in embedder["texts"]
+    assert TopicConfig.objects.get(project=project).embed_model == "hash-v1"
+
+
+def _merged(project, target, centroid, *, version, days_ago=0):
+    item = TopicReviewItem.objects.create(
+        project=project,
+        lens=LENS,
+        proposed_name="Price match",
+        sessions=30,
+        centroid=centroid,
+        embed_model="hash-v1",
+        state=TopicReviewState.MERGED,
+        decided_at=timezone.now() - timedelta(days=days_ago),
+    )
+    TopicEdit.objects.create(
+        project=project,
+        lens=LENS,
+        op="accept",
+        payload={
+            "review_id": str(item.id),
+            "action": "merge",
+            "topic_id": str(target.id),
+        },
+        taxonomy_version=version,
+    )
+    return item
+
+
+def _row(project, fact):
+    return store.assignments(project, LENS, include_other=True).get(fact=fact)
+
+
+def test_absorb_merged_moves_close_unsorted_units_into_the_target(project):
+    target = Topic.objects.create(project=project, lens=LENS, name="Discounts")
+    stale_target = Topic.objects.create(project=project, lens=LENS, name="Old")
+    _merged(project, target, E1, version=3)
+    _merged(project, stale_target, E3, version=4, days_ago=100)
+    close = unit(project, [0.95, 0.05, 0.0])
+    person = unit(project, [0.95, 0.05, 0.0], assigned_by="human")
+    far = unit(project, E2)
+    near_stale = unit(project, E3)
+
+    moved = refit_module.absorb_merged(project, LENS, timezone.now(), "hash-v1")
+
+    assert moved == 1
+    row = _row(project, close)
+    assert str(row.topic_id) == str(target.id)
+    assert row.assigned_by == "refit"
+    assert row.taxonomy_version == 3
+    assert _row(project, person).topic_id is None
+    assert _row(project, far).topic_id is None
+    # An item merged more than 90 days ago moves nothing.
+    assert _row(project, near_stale).topic_id is None
+
+
+def test_mark_handoffs_needs_the_words_and_mostly_escalated(project):
+    human = Topic.objects.create(project=project, lens=LENS, name="Talk to a human")
+    billing = Topic.objects.create(project=project, lens=LENS, name="Billing questions")
+    kept = Topic.objects.create(
+        project=project, lens=LENS, name="Call back request", expected_handoff=True
+    )
+    for i in range(40):
+        outcome = "escalated" if i < 26 else "resolved"
+        unit(project, E1, human, outcome=outcome)
+        unit(project, E2, billing, outcome=outcome)
+    for _ in range(40):
+        unit(project, E3, kept, outcome="resolved")
+
+    marked = refit_module.mark_handoffs(project, LENS, timezone.now())
+
+    assert marked == 1
+    assert Topic.objects.get(id=human.id).expected_handoff is True
+    assert Topic.objects.get(id=billing.id).expected_handoff is False
+    # Never taken back.
+    assert Topic.objects.get(id=kept.id).expected_handoff is True
