@@ -64,6 +64,11 @@ def test_billing_redis_url_accepts_dedicated_url() -> None:
 
 
 @pytest.mark.unit
+@override_settings(
+    AGENTCC_BILLING_REDIS_URL="redis://billing-redis:6379/1",
+    AGENTCC_BILLING_REDIS_REQUIRED=False,
+    REDIS_URL="redis://localhost:6379/0",
+)
 def test_drain_refuses_evicting_redis_maxmemory_policy() -> None:
     fake_client = MagicMock()
     fake_client.config_get.return_value = {"maxmemory-policy": "allkeys-lru"}
@@ -79,6 +84,62 @@ def test_drain_refuses_evicting_redis_maxmemory_policy() -> None:
     assert len(evict_logs) == 1
     assert evict_logs[0]["log_level"] == "error"
     assert evict_logs[0]["maxmemory_policy"] == "allkeys-lru"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "overrides, enforced",
+    [
+        # The default single-host install: no billing URL, shared Redis fallback.
+        ({"AGENTCC_BILLING_REDIS_URL": ""}, False),
+        ({"AGENTCC_BILLING_REDIS_URL": "redis://billing-redis:6379/1"}, True),
+        (
+            {
+                "AGENTCC_BILLING_REDIS_URL": "redis://LOCALHOST:6379",
+                "AGENTCC_BILLING_REDIS_ALLOW_SHARED": True,
+            },
+            False,
+        ),
+        (
+            {"AGENTCC_BILLING_REDIS_URL": "", "AGENTCC_BILLING_REDIS_REQUIRED": True},
+            True,
+        ),
+    ],
+)
+def test_noeviction_is_enforced_only_for_a_dedicated_or_required_billing_redis(
+    overrides, enforced
+) -> None:
+    base = {
+        "REDIS_URL": "redis://localhost:6379/0",
+        "AGENTCC_BILLING_REDIS_REQUIRED": False,
+        "AGENTCC_BILLING_REDIS_ALLOW_SHARED": False,
+    }
+    with override_settings(**{**base, **overrides}), capture_logs() as logs:
+        assert ms.enforce_billing_redis_noeviction() is enforced
+    assert logs == []
+
+
+@pytest.mark.unit
+@override_settings(
+    AGENTCC_BILLING_REDIS_URL="",
+    AGENTCC_BILLING_REDIS_REQUIRED=False,
+    REDIS_URL="redis://localhost:6379/0",
+)
+def test_shared_fallback_evicting_redis_alarms_without_raising() -> None:
+    fake_client = MagicMock()
+    fake_client.config_get.return_value = {"maxmemory-policy": "allkeys-lru"}
+    fake_client.set.side_effect = [True, None]  # alarm due, then already raised
+
+    run = ms._Run(fake_client, deadline=float("inf"))
+    with capture_logs() as logs:
+        run.check_redis_policy()
+        run.check_redis_policy()
+
+    alarms = [r for r in logs if r["event"] == "managed_settlement_redis_evictable"]
+    assert len(alarms) == 1
+    assert alarms[0]["log_level"] == "error"
+    assert alarms[0]["billing_redis"] == "shared"
+    assert alarms[0]["maxmemory_policy"] == "allkeys-lru"
 
 
 @pytest.mark.unit

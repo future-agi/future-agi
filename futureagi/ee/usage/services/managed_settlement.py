@@ -42,7 +42,11 @@ passed (``retry_backoff_ms`` of its delivery count: 30 s, doubling, at most 15
 minutes). At the start of each run every org's outbox lag and dead-letter
 stream are checked (``managed_settlement_lag_exceeded``,
 ``managed_settlement_dead_letter``: one alarm per org per run), and an evicting
-Redis is warned about (``managed_settlement_redis_evictable``). After
+Redis raises ``managed_settlement_redis_evictable``. A dedicated billing Redis
+(``AGENTCC_BILLING_REDIS_URL``, or ``AGENTCC_BILLING_REDIS_REQUIRED``) that
+evicts stops the run (``BillingRedisEvictableError``); the shared ``REDIS_URL``
+fallback of a single-host install, whose Redis also holds caches, is alarmed
+about (at most once per ``ALARM_TTL_S``) and still drained. After
 each org's pass its stream is trimmed to about 7 days, never past an entry that
 is pending or not yet delivered. Last, every org the gateway found without an
 account hash (``mc:needs_push``) is re-pushed, after this run's spend is in the
@@ -311,6 +315,28 @@ def billing_redis_url() -> str:
     return url
 
 
+def enforce_billing_redis_noeviction() -> bool:
+    """True when the billing Redis must be ``noeviction`` or the drain refuses.
+
+    Enforced for a dedicated billing Redis (``AGENTCC_BILLING_REDIS_URL`` set to a
+    target other than ``REDIS_URL``) and whenever ``AGENTCC_BILLING_REDIS_REQUIRED``
+    is on. The shared ``REDIS_URL`` fallback is not enforced: on a single-host
+    install that Redis also holds caches and evicts by design, and refusing there
+    would stop settlement altogether. Pure: no logging, never raises."""
+    if bool(getattr(settings, "AGENTCC_BILLING_REDIS_REQUIRED", False)):
+        return True
+    url = (getattr(settings, "AGENTCC_BILLING_REDIS_URL", "") or "").strip()
+    if not url:
+        return False
+    shared = (getattr(settings, "REDIS_URL", "") or "").strip()
+    if not shared:
+        return True
+    try:
+        return _normalized_redis_target(url) != _normalized_redis_target(shared)
+    except ValueError:
+        return True  # an unparsable URL is not the shared one
+
+
 def drain_managed_settlements(
     client: redis.Redis | None = None, *, deadline_s: float = RUN_DEADLINE_S
 ) -> dict[str, int]:
@@ -347,9 +373,20 @@ def drain_managed_settlements(
 class _Run:
     """One drain run over one Redis connection."""
 
-    def __init__(self, client: redis.Redis, *, deadline: float):
+    def __init__(
+        self,
+        client: redis.Redis,
+        *,
+        deadline: float,
+        enforce_noeviction: bool | None = None,
+    ):
         self.client = client
         self.deadline = deadline
+        self.enforce_noeviction = (
+            enforce_billing_redis_noeviction()
+            if enforce_noeviction is None
+            else enforce_noeviction
+        )
         self.counts = DrainCounts()
         self.markup_bps = expected_markup_bps()
         self._orgs: list[str] | None = None
@@ -360,7 +397,12 @@ class _Run:
     # --- alarms -----------------------------------------------------------
 
     def check_redis_policy(self) -> None:
-        """An evicting Redis can drop outbox entries: warn once per run."""
+        """An evicting Redis can drop outbox entries.
+
+        A dedicated billing Redis that evicts is refused (error event, then
+        ``BillingRedisEvictableError``). The shared fallback raises the same
+        error event at most once per ``ALARM_TTL_S`` and the run goes on, so a
+        single-host install keeps settling."""
         try:
             policy = self.client.config_get("maxmemory-policy").get(
                 "maxmemory-policy", "unknown"
@@ -373,10 +415,22 @@ class _Run:
                     error_class=type(exc).__name__,
                 )
             return
-        if policy != "noeviction":
-            logger.error("managed_settlement_redis_evictable", maxmemory_policy=policy)
+        if policy == "noeviction":
+            return
+        if self.enforce_noeviction:
+            logger.error(
+                "managed_settlement_redis_evictable",
+                maxmemory_policy=policy,
+                billing_redis="dedicated",
+            )
             raise BillingRedisEvictableError(
                 f"billing Redis maxmemory-policy must be 'noeviction', got {policy!r}"
+            )
+        if self._alarm_due(f"{OUTBOX_ORGS}:alarm:redis_evictable"):
+            logger.error(
+                "managed_settlement_redis_evictable",
+                maxmemory_policy=policy,
+                billing_redis="shared",
             )
 
     def check_alarms(self) -> None:
