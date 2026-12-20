@@ -1,5 +1,6 @@
 eval_id: 148
 name: is_xml
+display_name: "Is XML"
 description: Validates if text is well-formed XML. Checks that the text can be parsed as a valid XML document.
 eval_tags:
 - Output Format

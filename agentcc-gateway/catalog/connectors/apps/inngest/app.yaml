@@ -1,0 +1,32 @@
+# Vendor evidence, fetched 2026-11-16: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+# "Deployed apps, functions, events, runs, traces, environments, Insights, sessions, webhooks, and experiments"
+# "MCP clients receive the live tool list and each tool's input schema when they connect."
+# IDs, taxonomy, version, default provider, and lifecycle are catalog metadata.
+schema: "connector-manifest/v1#app"
+id: inngest
+version: 1.0.0
+name: Inngest
+description: "Inspect and manage deployed apps, functions, events, runs, and environments."
+vendor:
+  name: Inngest
+  domains: [inngest.com]
+eeCategory: developer
+group: other
+categories: [developer, automation]
+tags: [workflows, events]
+docsUrl: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: name
+    url: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+    fetchedAt: 2026-11-16
+  - fact: description
+    url: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+    fetchedAt: 2026-11-16
+  - fact: vendor.name
+    url: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+    fetchedAt: 2026-11-16
+  - fact: vendor.domains
+    url: https://www.inngest.com/docs-markdown/ai-dev-tools/mcp
+    fetchedAt: 2026-11-16

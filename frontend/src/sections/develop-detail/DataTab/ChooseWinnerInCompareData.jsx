@@ -1,12 +1,12 @@
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   Stack,
   Typography,
   useTheme,
 } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import React from "react";
 import Iconify from "src/components/iconify";
@@ -17,7 +17,6 @@ import { LoadingButton } from "@mui/lab";
 import WeightSlider from "src/sections/project/ChooseWinner/WeightSlider";
 import WeightSliderSection from "src/sections/project/ChooseWinner/WeightSliderSection";
 import { enqueueSnackbar } from "notistack";
-
 const ChooseProjectExperimentWinnerDrawerChild = ({
   onClose,
   evalsData,
@@ -86,14 +85,14 @@ const ChooseProjectExperimentWinnerDrawerChild = ({
           Winner Settings
         </Typography>
         <IconButton size="small" onClick={onClose}>
-          <Iconify icon="mdi:close" />
+          <Iconify icon="solar:close-linear" />
         </IconButton>
       </Box>
       <Typography
         variant="caption"
         sx={{ marginTop: 0, padding: theme.spacing(0, 2.5, 0) }}
         color="text.secondary"
-        fontSize="14px"
+        fontSize="12px"
         fontWeight={400}
       >
         Choose the overall importance value of the given variable below to
@@ -107,7 +106,7 @@ const ChooseProjectExperimentWinnerDrawerChild = ({
       >
         <Typography
           sx={{
-            fontSize: "14px",
+            fontSize: "12px",
             fontWeight: 500,
             color: "text.primary",
             padding: theme.spacing(2, 2.5, 0),
@@ -191,8 +190,8 @@ const ChooseWinnerInCompareData = ({
   setDataAfterChooseWinner,
 }) => {
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
       // onClose={onClose}
       PaperProps={{
@@ -200,8 +199,6 @@ const ChooseWinnerInCompareData = ({
           height: "100vh",
           position: "fixed",
           zIndex: 99,
-          borderRadius: "10px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -222,7 +219,7 @@ const ChooseWinnerInCompareData = ({
         setDataAfterChooseWinner={setDataAfterChooseWinner}
         setIsChooseWinnerSelected={setIsChooseWinnerSelected}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

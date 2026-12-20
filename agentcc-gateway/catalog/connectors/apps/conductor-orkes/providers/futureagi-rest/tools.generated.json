@@ -1,0 +1,629 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://orkes.io/content",
+    "sha256": "dc562975db17fb889884913e14734df8aa24acece7b7d408cb5d1e3635d8276b"
+  },
+  "tools": [
+    {
+      "name": "list_conductor_defs",
+      "title": "List Orkes Conductor conductor defs",
+      "description": "Retrieve a paginated list of conductor defs from Orkes Conductor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/metadata/workflow"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum conductor defs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_conductor_def",
+      "title": "Get Orkes Conductor conductor def",
+      "description": "Fetch full details for one Orkes Conductor conductor def by conductor_def_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/metadata/workflow/{conductor_def_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conductor_def_id": {
+            "type": "string",
+            "description": "Orkes Conductor conductor def identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com",
+        "required": [
+          "conductor_def_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_conductor_def",
+      "title": "Create Orkes Conductor conductor def",
+      "description": "Create a new conductor def record in Orkes Conductor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/metadata/workflow"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workflow definition name"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Definition version"
+          },
+          "tasks": {
+            "type": "array",
+            "description": "Ordered task specs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com",
+        "required": [
+          "name",
+          "version",
+          "tasks"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_conductor_def",
+      "title": "Update Orkes Conductor conductor def",
+      "description": "Update fields on an existing Orkes Conductor conductor def.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/metadata/workflow/{conductor_def_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conductor_def_id": {
+            "type": "string",
+            "description": "Orkes Conductor conductor def identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workflow definition name"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Definition version"
+          },
+          "tasks": {
+            "type": "array",
+            "description": "Ordered task specs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com",
+        "required": [
+          "conductor_def_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_conductor_def",
+      "title": "Delete Orkes Conductor conductor def",
+      "description": "Permanently delete a conductor def from Orkes Conductor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/metadata/workflow/{conductor_def_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conductor_def_id": {
+            "type": "string",
+            "description": "Orkes Conductor conductor def identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com",
+        "required": [
+          "conductor_def_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_conductor_workflows",
+      "title": "List Orkes Conductor conductor workflows",
+      "description": "Retrieve a paginated list of conductor workflows from Orkes Conductor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/workflow"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum conductor workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_conductor_workflow",
+      "title": "Get Orkes Conductor conductor workflow",
+      "description": "Fetch full details for one Orkes Conductor conductor workflow by conductor_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/workflow/{conductor_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conductor_workflow_id": {
+            "type": "string",
+            "description": "Orkes Conductor conductor workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com",
+        "required": [
+          "conductor_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_conductor_workflow",
+      "title": "Create Orkes Conductor conductor workflow",
+      "description": "Create a new conductor workflow record in Orkes Conductor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/workflow"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workflow name"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Version"
+          },
+          "input": {
+            "type": "object",
+            "description": "Workflow input JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com",
+        "required": [
+          "name",
+          "input"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_conductor_schedules",
+      "title": "List Orkes Conductor conductor schedules",
+      "description": "Retrieve a paginated list of conductor schedules from Orkes Conductor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/scheduler/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum conductor schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_conductor_schedule",
+      "title": "Get Orkes Conductor conductor schedule",
+      "description": "Fetch full details for one Orkes Conductor conductor schedule by conductor_schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/scheduler/schedules/{conductor_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conductor_schedule_id": {
+            "type": "string",
+            "description": "Orkes Conductor conductor schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com",
+        "required": [
+          "conductor_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_conductor_schedule",
+      "title": "Create Orkes Conductor conductor schedule",
+      "description": "Create a new conductor schedule record in Orkes Conductor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/scheduler/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Schedule name"
+          },
+          "cron_expression": {
+            "type": "string",
+            "description": "Cron expression"
+          },
+          "start_workflow_request": {
+            "type": "object",
+            "description": "Target workflow request"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com",
+        "required": [
+          "name",
+          "cron_expression",
+          "start_workflow_request"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_conductor_schedule",
+      "title": "Update Orkes Conductor conductor schedule",
+      "description": "Update fields on an existing Orkes Conductor conductor schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/scheduler/schedules/{conductor_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conductor_schedule_id": {
+            "type": "string",
+            "description": "Orkes Conductor conductor schedule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Schedule name"
+          },
+          "cron_expression": {
+            "type": "string",
+            "description": "Cron expression"
+          },
+          "start_workflow_request": {
+            "type": "object",
+            "description": "Target workflow request"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com",
+        "required": [
+          "conductor_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_conductor_taskdefs",
+      "title": "List Orkes Conductor conductor taskdefs",
+      "description": "Retrieve a paginated list of conductor taskdefs from Orkes Conductor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/metadata/taskdefs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum conductor taskdefs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_conductor_taskdef",
+      "title": "Get Orkes Conductor conductor taskdef",
+      "description": "Fetch full details for one Orkes Conductor conductor taskdef by conductor_taskdef_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/metadata/taskdefs/{conductor_taskdef_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conductor_taskdef_id": {
+            "type": "string",
+            "description": "Orkes Conductor conductor taskdef identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com",
+        "required": [
+          "conductor_taskdef_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_conductor_taskdef",
+      "title": "Create Orkes Conductor conductor taskdef",
+      "description": "Create a new conductor taskdef record in Orkes Conductor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/metadata/taskdefs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Worker task name"
+          },
+          "retry_count": {
+            "type": "integer",
+            "description": "Retry attempts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_conductor_workflow",
+      "title": "Pause Orkes workflow",
+      "description": "Suspend execution of a running Conductor workflow instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/workflow/{workflow_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow execution ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "retry_conductor_workflow",
+      "title": "Retry failed Orkes workflow",
+      "description": "Resume a failed Conductor workflow from its last failed task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/workflow/{workflow_id}/retry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow execution ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.orkescloud.com",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

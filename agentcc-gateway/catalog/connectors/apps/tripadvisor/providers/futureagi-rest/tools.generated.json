@@ -1,0 +1,580 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://tripadvisor-content-api.readme.io/",
+    "sha256": "7c5a1621828e662cab24da5c76741b768eccc92b40b368aba69dc9713cfd6eb8"
+  },
+  "tools": [
+    {
+      "name": "list_ta_locations",
+      "title": "List Tripadvisor Content ta locations",
+      "description": "Retrieve a paginated list of ta locations from Tripadvisor Content.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/location/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ta locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.content.tripadvisor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ta_location",
+      "title": "Get Tripadvisor Content ta location",
+      "description": "Fetch full details for one Tripadvisor Content ta location by location_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/location/search/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Tripadvisor Content ta location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.content.tripadvisor.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ta_locations",
+      "title": "Search Tripadvisor Content ta locations",
+      "description": "Search and filter Tripadvisor Content ta locations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/location/search/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ta locations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.content.tripadvisor.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ta_reviews",
+      "title": "List Tripadvisor Content ta reviews",
+      "description": "Retrieve a paginated list of ta reviews from Tripadvisor Content.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/location/{location_id}/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Tripadvisor numeric location ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ta reviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.content.tripadvisor.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ta_review",
+      "title": "Get Tripadvisor Content ta review",
+      "description": "Fetch full details for one Tripadvisor Content ta review by review_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/location/{location_id}/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Tripadvisor numeric location ID"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Tripadvisor Content ta review identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.content.tripadvisor.com",
+        "required": [
+          "location_id",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ta_reviews",
+      "title": "Search Tripadvisor Content ta reviews",
+      "description": "Search and filter Tripadvisor Content ta reviews by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/location/{location_id}/reviews/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Tripadvisor numeric location ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ta reviews"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.content.tripadvisor.com",
+        "required": [
+          "location_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ta_photos",
+      "title": "List Tripadvisor Content ta photos",
+      "description": "Retrieve a paginated list of ta photos from Tripadvisor Content.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/location/{location_id}/photos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Tripadvisor location ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ta photos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.content.tripadvisor.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ta_photo",
+      "title": "Get Tripadvisor Content ta photo",
+      "description": "Fetch full details for one Tripadvisor Content ta photo by photo_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/location/{location_id}/photos/{photo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Tripadvisor location ID"
+          },
+          "photo_id": {
+            "type": "string",
+            "description": "Tripadvisor Content ta photo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.content.tripadvisor.com",
+        "required": [
+          "location_id",
+          "photo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nearby_venues",
+      "title": "List Tripadvisor Content nearby venues",
+      "description": "Retrieve a paginated list of nearby venues from Tripadvisor Content.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/location/nearby_search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nearby venues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.content.tripadvisor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nearby_venue",
+      "title": "Get Tripadvisor Content nearby venue",
+      "description": "Fetch full details for one Tripadvisor Content nearby venue by venue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/location/nearby_search/{venue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "venue_id": {
+            "type": "string",
+            "description": "Tripadvisor Content nearby venue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.content.tripadvisor.com",
+        "required": [
+          "venue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_nearby_venues",
+      "title": "Search Tripadvisor Content nearby venues",
+      "description": "Search and filter Tripadvisor Content nearby venues by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/location/nearby_search/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for nearby venues"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.content.tripadvisor.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ta_details",
+      "title": "Fetch Tripadvisor venue details",
+      "description": "Retrieve awards, price tier, cuisine tags, and subratings for a venue.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/location/{location_id}/details"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Tripadvisor location ID"
+          },
+          "language": {
+            "type": "string",
+            "description": "Locale code e.g. en"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.content.tripadvisor.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ta_by_phone",
+      "title": "Match Tripadvisor venue by phone",
+      "description": "Locate a restaurant or hotel record using its E.164 business phone number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/location/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "searchQuery": {
+            "type": "string",
+            "description": "Business name"
+          },
+          "phone": {
+            "type": "string",
+            "description": "Business phone number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.content.tripadvisor.com",
+        "required": [
+          "searchQuery",
+          "phone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ta_ranking",
+      "title": "Inspect Tripadvisor city ranking",
+      "description": "Check current destination popularity rank and Travelers' Choice badge status.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/location/{location_id}/details"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Tripadvisor location ID"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.content.tripadvisor.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_geos_nearby",
+      "title": "Find top attractions near GPS",
+      "description": "List highest-rated sightseeing attractions within walking distance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/location/nearby_search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "latLong": {
+            "type": "string",
+            "description": "lat,lng coordinates"
+          },
+          "category": {
+            "type": "string",
+            "description": "attractions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.content.tripadvisor.com",
+        "required": [
+          "latLong",
+          "category"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_restaurant_hours",
+      "title": "Get Tripadvisor dining hours",
+      "description": "Retrieve weekly opening hours and price level for a restaurant listing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/location/{location_id}/details"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Tripadvisor restaurant ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.content.tripadvisor.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

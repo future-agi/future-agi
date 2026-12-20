@@ -1,3 +1,4 @@
+import hmac
 import os
 
 from rest_framework.exceptions import AuthenticationFailed
@@ -14,7 +15,7 @@ class APIKeyPermission(BasePermission):
         if not expected_api_key:
             raise AuthenticationFailed("API key not configured on server")
 
-        if api_key_header != expected_api_key:
+        if not hmac.compare_digest(api_key_header, expected_api_key):
             raise AuthenticationFailed("Invalid API key")
 
         return True

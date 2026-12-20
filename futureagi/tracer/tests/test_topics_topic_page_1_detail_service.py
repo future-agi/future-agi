@@ -1,0 +1,1088 @@
+"""A live topic's page as a service: tracer.services.topics.topic_detail.
+
+Facts and assignments are written straight to the store's tables, and the
+other chunks' modules (analytics, measures, stats, split, release
+attribution, changes) are switched off through ``topic_detail._optional``
+unless a test hands one in, so every number here comes from the page's own
+reading:
+
+- metrics: a pct delta is in points, a count or usd delta is relative;
+  Ended badly only on falls-short topics, the measure cell left out when it
+  is Ended badly; Users or Callers; escalated moves by its rate in points;
+  a move is significant only on 30 or more units;
+- sub-topics are worse at 10 points on 30 or more units; a topic of the
+  other lens is "high" at twice its usual share and 10% or more;
+- the page names its compare window and its series' 14 days; a rate's goal
+  is the change cards' (back before a drop, else up to the project's
+  average, which the page also sends), with no compare read against the
+  period before as the cards do, which the filters are resolved over too;
+  no goal on the falls-short lens, whose cards count;
+- signals are {} when every fact was read without a model;
+- incidence cards divide by every unit in scope with the value, never the
+  topic's own, never call out Other, bucket numbers and fold long tails;
+- auto-picked cards skip model and provider;
+- the alert says whether it is on, muted, or off with its hidden topic;
+- story_of, and the page still opening without the optional modules.
+"""
+
+from __future__ import annotations
+
+import sys
+import types
+import uuid
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+from django.utils import timezone
+
+from tracer.models.monitor import UserAlertMonitor
+from tracer.models.topics import (
+    Topic,
+    TopicAssignment,
+    TopicConfig,
+    TopicConfigStatus,
+    TopicSessionFact,
+    TopicStatus,
+)
+from tracer.services.topics import alerts, topic_detail
+
+pytestmark = pytest.mark.django_db
+
+OPTIONAL = (
+    "analytics",
+    "measures",
+    "stats",
+    "split",
+    "release_attribution",
+    "changes",
+)
+# The real lazy import, before any test swaps it.
+REAL_OPTIONAL = topic_detail._optional
+
+
+@pytest.fixture(autouse=True)
+def local_only(monkeypatch):
+    """No optional module: the page reads everything itself."""
+    monkeypatch.setattr(topic_detail, "_optional", lambda name: None)
+
+
+@pytest.fixture
+def config(observe_project):
+    return TopicConfig.objects.create(
+        project=observe_project, enabled=True, status=TopicConfigStatus.LIVE
+    )
+
+
+def make_topic(project, name, lens="want", **fields) -> Topic:
+    return Topic.objects.create(project=project, lens=lens, name=name, **fields)
+
+
+def window(days=7):
+    end = timezone.now()
+    return end - timedelta(days=days), end
+
+
+def add_facts(
+    project,
+    topic,
+    n,
+    *,
+    days_ago=1.0,
+    outcome="resolved",
+    user_id="",
+    attrs=None,
+    signals=None,
+    metrics=None,
+    reading_mode="model",
+    failure_present=False,
+    sub_topic=None,
+    lens=None,
+    unit="sessions",
+):
+    """``n`` readings ``days_ago`` days back, each sorted into ``topic``
+    (None: read, but in no topic) on ``lens`` (the topic's by default)."""
+    at = timezone.now() - timedelta(days=days_ago)
+    facts = [
+        TopicSessionFact(
+            project=project,
+            unit=unit,
+            unit_id=str(uuid.uuid4()),
+            user_id=user_id if not callable(user_id) else user_id(i),
+            started_at=at,
+            last_seen_at=at,
+            summary="Asked where a refund is",
+            lens_readings={},
+            outcome=outcome if not callable(outcome) else outcome(i),
+            sentiment=None,
+            feeling="",
+            failure_present=failure_present,
+            failure_mode="",
+            signals=dict(signals or {}),
+            no_tool=False,
+            silent_failure=False,
+            language="",
+            quotes=[],
+            broke_turn=None,
+            metrics=dict(metrics or {}),
+            attrs=(attrs(i) if callable(attrs) else dict(attrs or {})),
+            evals={},
+            embeddings={},
+            embed_model="hash-v1",
+            reading_mode=reading_mode,
+            reads=1,
+            read_at=at,
+        )
+        for i in range(n)
+    ]
+    TopicSessionFact.objects.bulk_create(facts)
+    if topic is not None or lens is not None:
+        assign(project, facts, topic, lens=lens, sub_topic=sub_topic)
+    return facts
+
+
+def assign(project, facts, topic, *, lens=None, sub_topic=None):
+    TopicAssignment.objects.bulk_create(
+        [
+            TopicAssignment(
+                project=project,
+                lens=lens or topic.lens,
+                fact=fact,
+                unit_id=fact.unit_id,
+                started_at=fact.started_at,
+                topic=topic,
+                sub_topic=sub_topic,
+                distance=0.1,
+                assigned_by="centroid",
+                taxonomy_version=1,
+            )
+            for fact in facts
+        ]
+    )
+
+
+def read(project, topic, *, compare="prev7", measure_id=None, unit_ids=None):
+    return topic_detail.detail(
+        project,
+        topic,
+        window=window(),
+        compare=compare,
+        measure_id=measure_id or topic_detail.default_measure(topic.lens),
+        unit_ids=unit_ids,
+    )
+
+
+def metric(result, metric_id):
+    return next(m for m in result["metrics"] if m["id"] == metric_id)
+
+
+# ─── Metrics ─────────────────────────────────────────────────────────────────
+def test_pct_deltas_are_points_and_counts_and_money_are_relative(
+    observe_project, config
+):
+    refunds = make_topic(observe_project, "Refund status")
+    # This week: 40 units, half resolved, $0.20 each.
+    add_facts(
+        observe_project,
+        refunds,
+        40,
+        outcome=lambda i: "resolved" if i < 20 else "unresolved",
+        metrics={"cost_usd": 0.2},
+    )
+    # Last week: 40 units, 32 resolved, $0.10 each.
+    add_facts(
+        observe_project,
+        refunds,
+        40,
+        days_ago=9,
+        outcome=lambda i: "resolved" if i < 32 else "unresolved",
+        metrics={"cost_usd": 0.1},
+    )
+
+    result = read(observe_project, refunds)
+
+    measure = metric(result, "measure")
+    assert measure["unit"] == "pct"
+    assert measure["value"] == pytest.approx(0.5)
+    assert measure["previous"] == pytest.approx(0.8)
+    assert measure["delta"] == pytest.approx(-0.3)
+    assert measure["significant"] is True
+    assert measure["why_metric"] == "resolution_rate"
+    sessions = metric(result, "sessions")
+    assert sessions["value"] == 40
+    assert sessions["delta"] == pytest.approx(0.0)
+    cost = metric(result, "cost_per_session")
+    assert cost["unit"] == "usd"
+    assert cost["delta"] == pytest.approx(1.0)
+    assert cost["label"] == "Cost per session"
+
+
+def test_no_compare_sends_no_previous_or_delta(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 5)
+    add_facts(observe_project, refunds, 5, days_ago=9)
+
+    result = read(observe_project, refunds, compare="none")
+
+    for cell in result["metrics"]:
+        assert cell["previous"] is None
+        assert cell["delta"] is None
+        assert cell["significant"] is False
+
+
+@pytest.mark.parametrize(
+    ("lens", "measure_id", "ids"),
+    [
+        (
+            "want",
+            "resolution_rate",
+            ["sessions", "measure", "users", "escalated", "cost_per_session"],
+        ),
+        (
+            "short",
+            "ended_badly",
+            ["sessions", "ended_badly", "users", "escalated", "cost_per_session"],
+        ),
+        (
+            "short",
+            "resolution_rate",
+            [
+                "sessions",
+                "ended_badly",
+                "measure",
+                "users",
+                "escalated",
+                "cost_per_session",
+            ],
+        ),
+    ],
+)
+def test_ended_badly_only_on_falls_short_and_never_twice(
+    observe_project, config, lens, measure_id, ids
+):
+    topic = make_topic(observe_project, "Said done but tool failed", lens=lens)
+    add_facts(observe_project, topic, 3)
+
+    result = read(observe_project, topic, measure_id=measure_id)
+
+    assert [m["id"] for m in result["metrics"]] == ids
+
+
+def test_escalated_moves_by_its_rate_in_points(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(
+        observe_project,
+        refunds,
+        40,
+        outcome=lambda i: "escalated" if i < 10 else "resolved",
+    )
+    add_facts(
+        observe_project,
+        refunds,
+        40,
+        days_ago=9,
+        outcome=lambda i: "escalated" if i < 2 else "resolved",
+    )
+
+    escalated = metric(read(observe_project, refunds), "escalated")
+
+    assert escalated["value"] == 10
+    assert escalated["unit"] == "count"
+    assert escalated["delta_unit"] == "pct"
+    assert escalated["delta"] == pytest.approx(0.25 - 0.05)
+    assert escalated["hint"] == "25% of this topic"
+    assert escalated["why_metric"] == "escalation_rate"
+
+
+def test_users_are_callers_on_a_voice_project(observe_project, config):
+    observe_project.source = "simulator"
+    observe_project.save(update_fields=["source"])
+    calls = make_topic(observe_project, "Booking")
+    add_facts(observe_project, calls, 4, user_id=lambda i: f"caller-{i % 2}")
+
+    result = read(observe_project, calls)
+
+    users = metric(result, "users")
+    assert users["label"] == "Callers"
+    assert users["value"] == 2
+    assert result["unit_label"] == {"one": "call", "many": "calls"}
+    assert metric(result, "sessions")["label"] == "Calls"
+
+
+def test_small_samples_never_move(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 10, outcome="unresolved")
+    add_facts(observe_project, refunds, 10, days_ago=9, outcome="resolved")
+
+    measure = metric(read(observe_project, refunds), "measure")
+
+    assert measure["delta"] == pytest.approx(-1.0)
+    assert measure["significant"] is False
+
+
+def test_money_moves_at_eight_percent_on_thirty_units(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 30, metrics={"cost_usd": 0.107})
+    add_facts(observe_project, refunds, 30, days_ago=9, metrics={"cost_usd": 0.1})
+
+    cost = metric(read(observe_project, refunds), "cost_per_session")
+
+    # 7% is not a move.
+    assert cost["delta"] == pytest.approx(0.07, abs=1e-3)
+    assert cost["significant"] is False
+
+
+# ─── Compare window, goal and words ──────────────────────────────────────────
+def with_changes(name):
+    """Only the change cards' goal rule; every other module stays out."""
+    return REAL_OPTIONAL(name) if name == "changes" else None
+
+
+def seed_drop(project, topic):
+    """This week the topic resolves 20 of 40 beside 60 other units (50
+    resolved), so the project reads 70%; the week before, 32 of 40."""
+    add_facts(
+        project, topic, 40, outcome=lambda i: "resolved" if i < 20 else "unresolved"
+    )
+    add_facts(
+        project,
+        topic,
+        40,
+        days_ago=9,
+        outcome=lambda i: "resolved" if i < 32 else "unresolved",
+    )
+    add_facts(
+        project, None, 60, outcome=lambda i: "resolved" if i < 50 else "unresolved"
+    )
+
+
+def test_the_goal_is_back_to_the_level_before_a_drop(
+    observe_project, config, monkeypatch
+):
+    monkeypatch.setattr(topic_detail, "_optional", with_changes)
+    refunds = make_topic(observe_project, "Refund status")
+    seed_drop(observe_project, refunds)
+
+    result = read(observe_project, refunds)
+
+    assert result["measure_average"] == pytest.approx(0.7)
+    assert result["goal"] == pytest.approx(0.8)
+
+
+def test_with_no_compare_the_goal_reads_the_period_before(
+    observe_project, config, monkeypatch
+):
+    monkeypatch.setattr(topic_detail, "_optional", with_changes)
+    refunds = make_topic(observe_project, "Refund status")
+    seed_drop(observe_project, refunds)
+
+    result = read(observe_project, refunds, compare="none")
+
+    # The cards read the week before even with no compare, and so does the
+    # goal: back to 80%, not up to the project's 70%.
+    assert metric(result, "measure")["previous"] is None
+    assert result["goal"] == pytest.approx(0.8)
+
+
+@pytest.mark.parametrize("days", [1, 7, 14, 30, 90])
+@pytest.mark.parametrize("with_analytics", [False, True])
+def test_with_no_compare_the_filters_reach_the_period_the_goal_reads(
+    observe_project, monkeypatch, days, with_analytics
+):
+    if with_analytics:
+        monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    span = window(days)
+    none = topic_detail.compare_window(observe_project, span, "none")
+    goal = topic_detail.compare_window(
+        observe_project, span, topic_detail.goal_compare(span)
+    )
+
+    earliest, latest = topic_detail.read_window(span, none)
+
+    assert none["mode"] == "none"
+    assert latest == span[1]
+    assert earliest <= goal["start"]
+    assert earliest <= span[1] - timedelta(days=14)
+
+
+def test_with_no_compare_and_filters_on_the_goal_reads_the_month_before(
+    observe_project, config, monkeypatch
+):
+    monkeypatch.setattr(topic_detail, "_optional", with_changes)
+    refunds = make_topic(observe_project, "Refund status")
+    # This month the topic resolves 20 of 40 beside 60 other units (50
+    # resolved), so the scope reads 70%; the 30 days before, 32 of 40.
+    recent = add_facts(
+        observe_project,
+        refunds,
+        40,
+        outcome=lambda i: "resolved" if i < 20 else "unresolved",
+    )
+    before = add_facts(
+        observe_project,
+        refunds,
+        40,
+        days_ago=40,
+        outcome=lambda i: "resolved" if i < 32 else "unresolved",
+    )
+    others = add_facts(
+        observe_project,
+        None,
+        60,
+        outcome=lambda i: "resolved" if i < 50 else "unresolved",
+    )
+    span = window(30)
+    # The filters match every unit, read over the span the view reads them.
+    earliest, latest = topic_detail.read_window(
+        span, topic_detail.compare_window(observe_project, span, "none")
+    )
+    unit_ids = {
+        fact.unit_id
+        for fact in recent + before + others
+        if earliest <= fact.started_at <= latest
+    }
+
+    result = topic_detail.detail(
+        observe_project,
+        refunds,
+        window=span,
+        compare="none",
+        measure_id="resolution_rate",
+        unit_ids=unit_ids,
+    )
+
+    # Back to the month before's 80%, not up to the scope's 70%.
+    assert result["measure_average"] == pytest.approx(0.7)
+    assert result["goal"] == pytest.approx(0.8)
+
+
+@pytest.mark.parametrize(
+    ("measure_id", "average"), [("ended_badly", 0.3), ("resolution_rate", 0.7)]
+)
+def test_no_rate_goal_on_the_falls_short_lens(
+    observe_project, config, monkeypatch, measure_id, average
+):
+    monkeypatch.setattr(topic_detail, "_optional", with_changes)
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    seed_drop(observe_project, failed)
+
+    result = read(observe_project, failed, measure_id=measure_id)
+
+    # Its change cards set a goal on the units a day, not on the measure.
+    assert result["goal"] is None
+    assert result["measure_average"] == pytest.approx(average)
+
+
+def test_without_a_drop_the_goal_is_the_project_average(
+    observe_project, config, monkeypatch
+):
+    monkeypatch.setattr(topic_detail, "_optional", with_changes)
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(
+        observe_project,
+        refunds,
+        40,
+        outcome=lambda i: "resolved" if i < 20 else "unresolved",
+    )
+    add_facts(
+        observe_project,
+        None,
+        60,
+        outcome=lambda i: "resolved" if i < 50 else "unresolved",
+    )
+
+    result = read(observe_project, refunds)
+
+    assert result["goal"] == pytest.approx(0.7)
+
+
+def test_a_measure_that_is_not_a_rate_has_an_average_and_no_goal(
+    observe_project, config, monkeypatch
+):
+    monkeypatch.setattr(topic_detail, "_optional", with_changes)
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 10, metrics={"cost_usd": 0.3})
+    add_facts(observe_project, None, 10, metrics={"cost_usd": 0.1})
+
+    result = read(observe_project, refunds, measure_id="cost_per_session")
+
+    assert result["goal"] is None
+    assert result["measure_average"] == pytest.approx(0.2)
+
+
+def test_no_goal_without_the_changes_module(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    seed_drop(observe_project, refunds)
+
+    result = read(observe_project, refunds)
+
+    assert result["goal"] is None
+    assert result["measure_average"] == pytest.approx(0.7)
+
+
+def test_the_page_names_its_compare_window_and_series_span(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 3)
+
+    result = read(observe_project, refunds)
+    off = read(observe_project, refunds, compare="none")
+
+    assert result["compare"]["mode"] == "prev7"
+    assert result["compare"]["label"] == "Previous 7 days"
+    assert result["compare"]["start"] < result["compare"]["end"]
+    assert result["compare"]["marker"] is None
+    assert off["compare"]["mode"] == "none"
+    assert off["compare"]["start"] is None
+    # The series spans the same 14 days whatever the window.
+    assert result["series_days"] == 14
+    # No measures module: the page keeps its own outcome words.
+    assert result["outcome_labels"] is None
+
+
+def test_outcome_labels_come_in_the_project_words(observe_project, config, monkeypatch):
+    asked = []
+    words = {
+        "resolved": "Completed",
+        "partial": "Partly",
+        "escalated": "Returned",
+        "unresolved": "Failed",
+        "unclear": "Unclear",
+    }
+
+    def outcome_words(project, unit):
+        asked.append(unit)
+        return words
+
+    measures = types.SimpleNamespace(outcome_words=outcome_words)
+    monkeypatch.setattr(
+        topic_detail, "_optional", lambda name: measures if name == "measures" else None
+    )
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 3)
+
+    result = read(observe_project, refunds)
+
+    assert result["outcome_labels"] == words
+    assert asked == ["sessions"]
+
+
+# ─── Sub-topics and the other lens ───────────────────────────────────────────
+def test_a_sub_topic_is_worse_at_ten_points_on_thirty_units(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    late = make_topic(observe_project, "Late refund", parent=refunds)
+    done = make_topic(observe_project, "Refund done", parent=refunds)
+    small = make_topic(observe_project, "Partial refund", parent=refunds)
+    add_facts(
+        observe_project,
+        refunds,
+        30,
+        sub_topic=late,
+        outcome=lambda i: "resolved" if i < 15 else "unresolved",
+    )
+    add_facts(observe_project, refunds, 30, sub_topic=done)
+    add_facts(observe_project, refunds, 10, sub_topic=small, outcome="unresolved")
+
+    subs = {s["name"]: s for s in read(observe_project, refunds)["subtopics"]}
+
+    assert subs["Late refund"]["worse"] is True
+    assert subs["Late refund"]["sessions"] == 30
+    assert subs["Refund done"]["worse"] is False
+    # Far worse, but on fewer than 30 units.
+    assert subs["Partial refund"]["worse"] is False
+    assert subs["Partial refund"]["outcomes"]["unresolved"] == 10
+    # Biggest first.
+    assert [s["name"] for s in read(observe_project, refunds)["subtopics"]][-1] == (
+        "Partial refund"
+    )
+
+
+def test_cross_lens_is_high_at_twice_its_usual_share(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    tool_failed = make_topic(observe_project, "Tool failed", lens="short")
+    slow = make_topic(observe_project, "Slow reply", lens="short")
+    mine = add_facts(observe_project, refunds, 20)
+    # Half of this topic hit Tool failed; one hit Slow reply.
+    assign(observe_project, mine[:10], tool_failed)
+    assign(observe_project, mine[10:11], slow)
+    # The rest of the project: 80 units, 2 Tool failed, 50 Slow reply.
+    rest = add_facts(observe_project, None, 80)
+    assign(observe_project, rest[:2], tool_failed)
+    assign(observe_project, rest[2:52], slow)
+
+    cross = {c["name"]: c for c in read(observe_project, refunds)["cross_lens"]}
+
+    assert cross["Tool failed"]["lens"] == "short"
+    assert cross["Tool failed"]["sessions"] == 10
+    assert cross["Tool failed"]["share"] == pytest.approx(0.5)
+    assert cross["Tool failed"]["usual_share"] == pytest.approx(0.12)
+    assert cross["Tool failed"]["high"] is True
+    assert cross["Slow reply"]["high"] is False
+
+
+def test_signals_are_empty_when_every_fact_was_read_without_a_model(
+    observe_project, config
+):
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 5, reading_mode="basic", signals={"reasked": 1})
+
+    assert read(observe_project, refunds)["signals"] == {}
+
+
+def test_signals_rate_against_the_project(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 10, signals={"reasked": 1})
+    add_facts(observe_project, None, 30, signals={"reasked": 0})
+
+    signals = read(observe_project, refunds)["signals"]
+
+    assert signals["reasked"]["rate"] == pytest.approx(1.0)
+    assert signals["reasked"]["project_rate"] == pytest.approx(0.25)
+    assert set(signals) == {"reasked", "corrected", "left_mid", "asked_human"}
+
+
+def test_a_silent_failure_needs_no_errors_and_users_showing_it(observe_project, config):
+    quiet = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, quiet, 30, signals={"reasked": 1})
+    add_facts(observe_project, None, 70, signals={"reasked": 0})
+    erroring = make_topic(observe_project, "Billing")
+    add_facts(
+        observe_project,
+        erroring,
+        30,
+        signals={"reasked": 1},
+        metrics={"error_count": 1},
+    )
+
+    silent = read(observe_project, quiet)
+    loud = read(observe_project, erroring)
+
+    assert silent["topic"]["silent_failure"] is True
+    assert silent["story"] == "silent"
+    assert loud["topic"]["silent_failure"] is False
+
+
+# ─── Incidence ───────────────────────────────────────────────────────────────
+PROMPT = {
+    "key": "prompt_version",
+    "type": "system",
+    "value_type": "string",
+    "label": "Prompt version",
+}
+
+
+def incidence(project, topic, prop=PROMPT):
+    return topic_detail.concentration_card(
+        project,
+        topic,
+        prop=prop,
+        kind="incidence",
+        window=window(),
+        measure_id="ended_badly",
+        unit_ids=None,
+        filters=[],
+    )
+
+
+def seed_versions(project, topic, *, hit_new=30):
+    """v2.4: 250 units, ``hit_new`` in the topic; v2.3: 250, 10 in it."""
+    add_facts(project, topic, hit_new, attrs={"prompt_version": "v2.4"})
+    add_facts(project, None, 250 - hit_new, attrs={"prompt_version": "v2.4"})
+    add_facts(project, topic, 10, attrs={"prompt_version": "v2.3"})
+    add_facts(project, None, 240, attrs={"prompt_version": "v2.3"})
+
+
+def test_incidence_flags_a_value_that_hits_this_twice_as_often(observe_project, config):
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    seed_versions(observe_project, failed)
+
+    card = incidence(observe_project, failed)
+
+    values = {v["label"]: v for v in card["values"]}
+    assert card["kind"] == "incidence"
+    assert values["v2.4"]["value"] == pytest.approx(0.12)
+    assert values["v2.4"]["rest"] == pytest.approx(0.04)
+    assert values["v2.4"]["worse"] is True
+    assert values["v2.3"]["worse"] is False
+    assert card["worst"]["label"] == "v2.4"
+    assert card["answer"] == "v2.4 12% vs 4%"
+    # DENOMINATOR GUARD: every unit in scope with the value, never the
+    # topic's own units (which would make every share 100%).
+    assert not all(v["value"] == pytest.approx(1.0) for v in card["values"])
+    assert all(v["all"] >= v["sessions"] for v in card["values"])
+    assert values["v2.4"]["all"] == 250
+
+
+def test_incidence_needs_thirty_units(observe_project, config):
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    seed_versions(observe_project, failed, hit_new=29)
+
+    card = incidence(observe_project, failed)
+
+    assert all(not v["worse"] for v in card["values"])
+    assert card["worst"] is None
+    assert card["answer"] == "No clear gap"
+
+
+def test_other_is_never_called_out(observe_project, config):
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    # Ten named values, 3 units each, all in the topic.
+    for n in range(10):
+        add_facts(observe_project, failed, 3, attrs={"prompt_version": f"w{n}"})
+    # 38 values with one unit each, all in the topic: they fold into Other
+    # (48 values in all, under the 50 that fold the whole card).
+    add_facts(observe_project, failed, 38, attrs=lambda i: {"prompt_version": f"f{i}"})
+    # Units with no version, outside the topic.
+    add_facts(observe_project, None, 200)
+
+    card = incidence(observe_project, failed)
+
+    other = next(v for v in card["values"] if v["is_other"])
+    assert other["label"] == "Other"
+    assert other["sessions"] == 38
+    assert other["value"] >= 2 * other["rest"]
+    assert other["worse"] is False
+    unset = next(v for v in card["values"] if v["is_unset"])
+    assert unset["label"] == "Not set"
+    assert unset["worse"] is False
+    assert (
+        len([v for v in card["values"] if not v["is_other"] and not v["is_unset"]])
+        == 10
+    )
+
+
+def test_numbers_split_into_quartile_buckets(observe_project, config):
+    slow = make_topic(observe_project, "Slow reply", lens="short")
+    add_facts(observe_project, slow, 40, attrs=lambda i: {"wait_s": i + 1})
+    add_facts(observe_project, None, 60, attrs=lambda i: {"wait_s": i + 41})
+
+    card = incidence(
+        observe_project,
+        slow,
+        prop={
+            "key": "wait_s",
+            "type": "attribute",
+            "value_type": "number",
+            "label": "wait_s",
+        },
+    )
+
+    buckets = card["values"]
+    assert len(buckets) >= 3
+    assert all(b["cut"] is not None for b in buckets)
+    assert buckets[0]["cut"]["lo"] is None
+    assert buckets[0]["label"].startswith("< ")
+    assert buckets[-1]["cut"]["hi"] is None
+    assert buckets[-1]["label"].startswith("≥ ")
+    assert sum(b["all"] for b in buckets) == 100
+
+
+def test_more_than_fifty_values_fold(observe_project, config):
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    add_facts(observe_project, failed, 1, attrs={"prompt_version": "x0"})
+    add_facts(observe_project, None, 60, attrs=lambda i: {"prompt_version": f"y{i}"})
+
+    card = incidence(observe_project, failed)
+
+    assert card["folded"] is True
+    assert card["values"] == []
+
+
+# ─── Auto-picked cards ───────────────────────────────────────────────────────
+def fake_split(topic_id):
+    calls = SimpleNamespace(split=[], suggest=[])
+
+    def suggest(project, **kwargs):
+        calls.suggest.append(kwargs)
+        return [
+            {
+                "key": "model",
+                "label": "Model",
+                "type": "system",
+                "value_type": "string",
+            },
+            {
+                "key": "provider",
+                "label": "Provider",
+                "type": "system",
+                "value_type": "string",
+            },
+            {
+                "key": "prompt_version",
+                "label": "Prompt version",
+                "type": "system",
+                "value_type": "string",
+            },
+        ]
+
+    def split(project, **kwargs):
+        calls.split.append(kwargs)
+        return {
+            "property": {
+                "key": kwargs["prop"]["key"],
+                "label": kwargs["prop"]["label"],
+                "type": "system",
+                "value_type": "string",
+                "kind": "enum",
+            },
+            "note": None,
+            "values": [
+                {
+                    "v": "v2.4",
+                    "label": "v2.4",
+                    "sessions": 40,
+                    "is_other": False,
+                    "is_unset": False,
+                    "cut": None,
+                },
+                {
+                    "v": "v2.3",
+                    "label": "v2.3",
+                    "sessions": 60,
+                    "is_other": False,
+                    "is_unset": False,
+                    "cut": None,
+                },
+                {
+                    "v": "__other__",
+                    "label": "Other",
+                    "sessions": 30,
+                    "is_other": True,
+                    "is_unset": False,
+                    "cut": None,
+                },
+            ],
+            "rows": [
+                {
+                    "topic_id": topic_id,
+                    "cells": [
+                        {"v": "v2.4", "sessions": 40, "value": 0.61, "worse": True},
+                        {"v": "v2.3", "sessions": 60, "value": 0.88, "worse": False},
+                        # Marked worse by the split, but Other is never called
+                        # out; it still counts in the rest (sessions-weighted).
+                        {
+                            "v": "__other__",
+                            "sessions": 30,
+                            "value": 0.88,
+                            "worse": True,
+                        },
+                    ],
+                }
+            ],
+            "blocked": None,
+        }
+
+    module = types.SimpleNamespace(suggest=suggest, split=split)
+    return module, calls
+
+
+def test_auto_picks_skip_model_and_provider(observe_project, config, monkeypatch):
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 5)
+    module, calls = fake_split(str(refunds.id))
+    monkeypatch.setattr(
+        topic_detail, "_optional", lambda name: module if name == "split" else None
+    )
+
+    cards = read(observe_project, refunds)["concentration"]
+
+    assert [c["property"]["key"] for c in cards] == ["prompt_version"]
+    assert [c["prop"]["key"] for c in calls.split] == ["prompt_version"]
+    card = cards[0]
+    assert card["kind"] == "measure"
+    assert card["answer"] == "v2.4 61% vs 88%"
+    assert card["worst"]["label"] == "v2.4"
+    # Other is drawn, never called out.
+    other = next(v for v in card["values"] if v["is_other"])
+    assert other["worse"] is False
+    # The page's filters are already in unit_ids: the split gets none.
+    assert calls.split[0]["filters"] == []
+    assert calls.split[0]["topic_ids"] == [str(refunds.id)]
+
+
+# ─── Story ───────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize(
+    ("detail", "story"),
+    [
+        ({"topic": {"silent_failure": True}, "lens": {"id": "want"}}, "silent"),
+        ({"topic": {"chips": ["silent_failure"]}, "lens": {"id": "want"}}, "silent"),
+        (
+            {
+                "topic": {"chips": []},
+                "lens": {"id": "want"},
+                "metrics": [{"id": "sessions", "delta": 0.05}],
+                "concentration": [{"values": [{"worse": True}]}],
+            },
+            "concentrated",
+        ),
+        (
+            {
+                "topic": {"chips": ["grew"]},
+                "lens": {"id": "short"},
+                "metrics": [{"id": "sessions", "delta": 0.05}],
+                "concentration": [{"values": [{"worse": True}]}],
+            },
+            "falls_short",
+        ),
+        (
+            {
+                "topic": {"chips": []},
+                "lens": {"id": "want"},
+                "metrics": [{"id": "sessions", "delta": 0.4}],
+                "concentration": [{"values": [{"worse": True}]}],
+            },
+            "default",
+        ),
+        ({"topic": {}, "lens": {"id": "want"}}, "default"),
+    ],
+)
+def test_story_of(detail, story):
+    assert topic_detail.story_of(detail) == story
+
+
+# ─── Merged, missing modules, unit words ─────────────────────────────────────
+def test_a_merged_topic_names_its_target_and_nothing_else(observe_project, config):
+    target = make_topic(observe_project, "Refund status")
+    merged = make_topic(
+        observe_project,
+        "Where is my refund",
+        status=TopicStatus.MERGED,
+        merged_into=target,
+    )
+    add_facts(observe_project, target, 5)
+
+    result = read(observe_project, merged)
+
+    assert result["topic"]["merged_into"] == {
+        "id": str(target.id),
+        "name": "Refund status",
+    }
+    assert result["topic"]["sessions"] == 0
+    for key in (
+        "metrics",
+        "series",
+        "markers",
+        "subtopics",
+        "cross_lens",
+        "concentration",
+    ):
+        assert result[key] == []
+    assert result["signals"] == {}
+    assert result["alert"] is None
+    assert result["goal"] is None
+    assert result["measure_average"] is None
+    assert result["story"] == "default"
+
+
+def test_the_alert_says_whether_it_is_on_muted_or_off(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 3)
+    monitor = alerts.save_alert(
+        observe_project,
+        organization=observe_project.organization,
+        workspace=observe_project.workspace,
+        user=None,
+        topic=refunds,
+        lens="want",
+        kind="measure_below",
+        measure="resolution_rate",
+        threshold=0.85,
+        emails=["owner@example.com"],
+    )
+
+    alert = read(observe_project, refunds)["alert"]
+    assert alert["id"] == str(monitor.id)
+    assert alert["kind"] == "measure_below"
+    assert alert["measure"] == "resolution_rate"
+    assert alert["threshold"] == pytest.approx(0.85)
+    assert alert["status"] == "on"
+
+    UserAlertMonitor.no_workspace_objects.filter(id=monitor.id).update(is_mute=True)
+    assert read(observe_project, refunds)["alert"]["status"] == "muted"
+
+    # A hidden topic's alert is off whatever its mute says.
+    refunds.status = TopicStatus.HIDDEN
+    refunds.save(update_fields=["status"])
+    assert read(observe_project, refunds)["alert"]["status"] == "disabled"
+
+
+def test_the_page_opens_without_the_optional_modules(
+    observe_project, config, monkeypatch
+):
+    # The real _optional, with each optional module missing.
+    monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    for name in OPTIONAL:
+        monkeypatch.setitem(sys.modules, f"tracer.services.topics.{name}", None)
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 6, attrs={"prompt_version": "v2.4"})
+
+    result = read(observe_project, refunds)
+
+    assert result["concentration"] == []
+    assert result["markers"] == []
+    assert result["series"] == []
+    assert result["topic"]["id"] == str(refunds.id)
+    assert result["topic"]["sessions"] == 6
+    assert result["topic"]["why"] is None
+    assert result["topic"]["chips"] == []
+    assert [m["id"] for m in result["metrics"]][0] == "sessions"
+    # No changes module: an average to read against, but no goal.
+    assert result["goal"] is None
+    assert result["measure_average"] == pytest.approx(1.0)
+
+
+def test_a_failing_module_empties_only_its_section(
+    observe_project, config, monkeypatch
+):
+    def broken(project, *args, **kwargs):
+        raise RuntimeError("down")
+
+    analytics = types.SimpleNamespace(
+        topic_rows=broken, daily=broken, compare_window=broken
+    )
+    monkeypatch.setattr(
+        topic_detail,
+        "_optional",
+        lambda name: analytics if name == "analytics" else None,
+    )
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 4)
+
+    result = read(observe_project, refunds)
+
+    assert result["series"] == []
+    assert result["topic"]["sessions"] == 4
+    assert metric(result, "sessions")["value"] == 4
+
+
+@pytest.mark.parametrize(
+    ("source", "unit", "words"),
+    [
+        ("simulator", "traces", {"one": "call", "many": "calls"}),
+        ("observe", "traces", {"one": "run", "many": "runs"}),
+        ("observe", "sessions", {"one": "session", "many": "sessions"}),
+    ],
+)
+def test_unit_label(source, unit, words):
+    assert topic_detail.unit_label(SimpleNamespace(source=source), unit) == words
+
+
+@pytest.mark.parametrize("key", ["fi", "fi.skill", "fi.skill.files_read.path"])
+def test_a_skill_file_read_attribute_is_no_measure(observe_project, key):
+    assert topic_detail.known_measure(observe_project, "want", f"attr:{key}") is False
+    assert topic_detail.known_measure(observe_project, "want", "attr:plan") is True
+
+
+def test_units_newest_first_and_truncated(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    old = add_facts(observe_project, refunds, 1, days_ago=3)
+    new = add_facts(observe_project, refunds, 1, days_ago=1)
+    add_facts(observe_project, refunds, 1, days_ago=2)
+
+    found = topic_detail.topic_units(
+        observe_project, refunds, window=window(), unit_ids=None, limit=2
+    )
+
+    assert found["unit"] == "sessions"
+    assert found["truncated"] is True
+    assert found["unit_ids"][0] == new[0].unit_id
+    assert old[0].unit_id not in found["unit_ids"]

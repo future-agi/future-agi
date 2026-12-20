@@ -1,7 +1,6 @@
 /* eslint-disable react/prop-types */
 import React, { useState } from "react";
 import {
-  Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
@@ -14,6 +13,7 @@ import {
   Checkbox,
   Autocomplete,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 
 const INITIAL = {
@@ -52,7 +52,13 @@ const CreateExperimentDialog = ({ open, onClose, onSubmit, isLoading }) => {
     form.shadow_provider.trim();
 
   return (
-    <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth>
+    <ClosableDialog
+      open={open}
+      onClose={handleClose}
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 720 } }}
+      fullWidth
+    >
       <DialogTitle>Create Shadow Experiment</DialogTitle>
       <DialogContent>
         <Stack spacing={2.5} mt={1}>
@@ -92,7 +98,7 @@ const CreateExperimentDialog = ({ open, onClose, onSubmit, isLoading }) => {
                 size="small"
                 required
                 helperText="The model currently serving real traffic"
-                placeholder="e.g. gpt-4o"
+                placeholder="e.g. gpt-5-mini"
               />
             )}
           />
@@ -162,13 +168,14 @@ const CreateExperimentDialog = ({ open, onClose, onSubmit, isLoading }) => {
         <Button onClick={handleClose}>Cancel</Button>
         <Button
           variant="contained"
+          color="primary"
           onClick={handleSubmit}
           disabled={!valid || isLoading}
         >
           {startPaused ? "Create (Paused)" : "Create & Start"}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

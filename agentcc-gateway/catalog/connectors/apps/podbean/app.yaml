@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "podbean"
+version: "1.0.0"
+name: "Podbean"
+description: "Podcast hosting and private enterprise audio publishing platform with episode and listener APIs."
+vendor:
+  name: "Podbean"
+  domains:
+    - "podbean.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "podcast-hosting"
+  - "enterprise-podcasts"
+  - "publishing"
+tags:
+  - "podcasts"
+  - "private-audio"
+  - "episodes"
+  - "livestream"
+docsUrl: "https://developers.podbean.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.podbean.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

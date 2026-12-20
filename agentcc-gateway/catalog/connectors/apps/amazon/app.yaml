@@ -1,0 +1,23 @@
+schema: "connector-manifest/v1#app"
+id: amazon
+version: 1.0.0
+name: Amazon Selling Partner
+description: "Inventory, sales analytics, listings and FBA inbound in Seller Central."
+vendor:
+  name: Amazon
+  domains: [amazon.com]
+  githubOrgs: [amzn]
+eeCategory: data
+group: other
+categories: [ecommerce, analytics]
+tags: [seller-central, sp-api, listings, inventory]
+docsUrl: https://github.com/amzn/selling-partner-agentic-toolkit
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://github.com/amzn/selling-partner-agentic-toolkit
+    fetchedAt: 2026-11-19
+  - fact: vendor.githubOrgs
+    url: https://github.com/amzn/selling-partner-agentic-toolkit
+    fetchedAt: 2026-11-19

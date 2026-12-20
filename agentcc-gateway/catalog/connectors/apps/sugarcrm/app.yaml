@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "sugarcrm"
+version: "1.0.1"
+name: "SugarCRM"
+description: "Enterprise CRM platform for account management, revenue line items, and target lists."
+vendor:
+  name: "SugarCRM"
+  domains:
+    - "sugarcrm.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "enterprise-sales"
+  - "quotes"
+tags:
+  - "crm"
+  - "enterprise"
+  - "revenue"
+  - "quotes"
+docsUrl: "https://support.sugarcrm.com/documentation/sugar_developer/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.sugarcrm.com/documentation/sugar_developer/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

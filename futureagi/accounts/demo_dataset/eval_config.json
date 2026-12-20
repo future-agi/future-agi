@@ -23,7 +23,8 @@
             "eval_template_name": "Groundedness",
             "eval_required_keys": [
                 "output",
-                "input"
+                "input",
+                "context"
             ],
             "eval_template_tags": [
                 "FUTURE_EVALS",

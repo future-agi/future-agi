@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { Box, Chip, Skeleton, Typography } from "@mui/material";
+import { Box, Skeleton, Typography } from "@mui/material";
 import { interpolateColorBasedOnScore } from "src/utils/utils";
 import _ from "lodash";
 import CustomTooltip from "src/components/tooltip";
@@ -38,15 +38,9 @@ export const EvaluateArrayCellRenderer = ({ value }) => {
           overflow: "hidden",
         }}
       >
-        {value?.map((item) => (
-          <Chip
-            key={item}
-            label={item}
-            size="small"
-            variant="outlined"
-            color="primary"
-          />
-        ))}
+        <Typography variant="s2" sx={{ color: "text.primary" }}>
+          {value?.join(" · ")}
+        </Typography>
       </Box>
     </Box>
   );
@@ -246,13 +240,17 @@ const showSearched = (value, cellData) => {
 export const CustomCellRender = (props) => {
   const dataType = props?.column?.colDef?.data_type;
   const originType = props?.column?.colDef?.origin_type;
-  const outputType = props?.column?.colDef?.col?.output_type;
+  const outputType = (
+    props?.column?.colDef?.context?.col ?? props?.column?.colDef?.col
+  )?.output_type;
   const value = props?.value;
   const cellData = props?.data?.[props?.column?.colId] || {};
   const status = cellData?.status?.toLowerCase();
   const valueReason = value?.reason?.toString();
   const rowData = props?.data;
-  const headerName = props?.column?.colDef?.col?.name || "";
+  const headerName =
+    (props?.column?.colDef?.context?.col ?? props?.column?.colDef?.col)?.name ||
+    "";
   const cellType = rowData?.input_data_types?.[headerName];
 
   const { setImageUrl } = useSingleImageViewContext();
@@ -283,7 +281,7 @@ export const CustomCellRender = (props) => {
     if (cellType === "image") {
       return <ImageRenderer value={value} setImageUrl={setImageUrl} />;
     } else if (cellType === "audio") {
-      const cacheKey = `wavesurfer-${rowData?.logId}-${props?.column?.colDef?.col?.id}-${value}`;
+      const cacheKey = `wavesurfer-${rowData?.logId}-${(props?.column?.colDef?.context?.col ?? props?.column?.colDef?.col)?.id}-${value}`;
       return (
         <Box
           className="audio-control-btn"
@@ -326,7 +324,7 @@ export const CustomCellRender = (props) => {
       >
         <Box
           sx={{
-            color: "error.main",
+            color: "status.danger.fg",
             opacity: 1,
             flex: 1,
             display: "flex",
@@ -537,14 +535,14 @@ export const CustomDevelopDetailColumn = (props) => {
 
   const renderIcon = () => {
     if (colDef?.headerName === "image_url") {
-      return <Iconify icon="material-symbols:image-outline" />;
+      return <Iconify icon="solar:gallery-linear" />;
     } else if (col.origin_type === "run_prompt") {
       return <Iconify icon="token:rune" sx={{ color: "info.main" }} />;
     } else if (col.origin_type === "evaluation") {
       return (
         <Iconify
-          icon="material-symbols:check-circle-outline"
-          sx={{ color: "#22B3B7" }}
+          icon="solar:check-circle-linear"
+          sx={{ color: "status.success.fg" }}
         />
       );
     } else if (
@@ -553,38 +551,38 @@ export const CustomDevelopDetailColumn = (props) => {
     ) {
       return (
         <Iconify
-          icon="icon-park-outline:smart-optimization"
+          icon="solar:magic-stick-3-linear"
           sx={{ color: "primary.main" }}
         />
       );
     } else if (col.origin_type === "annotation_label") {
-      return <Iconify icon="jam:write" />;
+      return <Iconify icon="solar:pen-linear" />;
     } else if (col.data_type === "text") {
       return (
         <SvgColor
           src="/assets/icons/navbar/ic_new_text.svg"
-          sx={{ width: "20px", height: "20px" }}
+          sx={{ width: "16px", height: "16px" }}
         />
       );
     } else if (col.data_type === "array") {
-      return <Iconify icon="material-symbols:data-array" />;
+      return <Iconify icon="solar:brackets-linear" />;
     } else if (col.data_type === "integer") {
-      return <Iconify icon="material-symbols:tag" />;
+      return <Iconify icon="solar:hashtag-linear" />;
     } else if (col.data_type === "float") {
       return <Iconify icon="tabler:decimal" />;
     } else if (col.data_type === "boolean") {
       return <Iconify icon="material-symbols:toggle-on-outline" />;
     } else if (col.data_type === "datetime") {
-      return <Iconify icon="tabler:calendar" />;
+      return <Iconify icon="solar:calendar-linear" />;
     } else if (col.data_type === "json") {
-      return <Iconify icon="material-symbols:data-object" />;
+      return <Iconify icon="solar:braces-linear" />;
     } else if (col.data_type === "image") {
-      return <Iconify icon="material-symbols:image-outline" />;
+      return <Iconify icon="solar:gallery-linear" />;
     } else {
       return (
         <SvgColor
           src="/assets/icons/navbar/ic_new_text.svg"
-          sx={{ width: "20px", height: "20px" }}
+          sx={{ width: "16px", height: "16px" }}
         />
       );
     }
@@ -621,7 +619,7 @@ export const CustomDevelopDetailColumn = (props) => {
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         {renderIcon()}
-        <Typography fontWeight={700} fontSize="13px" color={"text.secondary"}>
+        <Typography fontWeight={500} fontSize="11px" color={"text.secondary"}>
           {displayName}
         </Typography>
         <CustomHeaderAgGridSort

@@ -2,6 +2,11 @@ package clickhouse25exporter
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +52,549 @@ func buildOTLPSpan() ptrace.Traces {
 	// Goes to attrs_bool
 	a.PutBool("user.is_premium", true)
 	return traces
+}
+
+func TestConvertFileReadEvidence(t *testing.T) {
+	const prefix = "fi.skill.files_read."
+	for _, size := range []int{32, 33} {
+		traces := buildOTLPSpan()
+		rs := traces.ResourceSpans().At(0)
+		span := rs.ScopeSpans().At(0).Spans().At(0)
+		attrs := span.Attributes()
+		attrs.PutStr(prefix+"sha256", "private-value")
+		attrs.PutEmptyMap("fi.skill.files_read").PutStr("path", "private-value")
+		rs.Resource().Attributes().PutStr(prefix+"path", "private-value")
+		span.Events().AppendEmpty().Attributes().PutStr(prefix+"ordinal", "private-value")
+		attrs.PutInt(prefix+"unmanaged_count", 2)
+		attrs.PutStr(prefix+"dropped_count", "private-value")
+		items := attrs.PutEmptySlice(prefix + "ordinal")
+		for i := 0; i < size; i++ {
+			items.AppendEmpty().SetInt(int64(i))
+		}
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := json.Marshal(rows[0])
+		if err != nil || strings.Contains(string(wire), "private-value") {
+			t.Fatal("rejected file evidence reached storage")
+		}
+		ordinals, present := rows[0]["attributes_extra"].(map[string]any)[prefix+"ordinal"]
+		if present != (size == 32) || rows[0]["attrs_number"].(map[string]float64)[prefix+"unmanaged_count"] != 2 {
+			t.Fatal("incorrect stored ordinal/count evidence")
+		}
+		if present && !reflect.DeepEqual(ordinals, items.AsRaw()) {
+			t.Fatal("stored ordinals differ from the accepted batch")
+		}
+	}
+}
+
+// Resource attributes keep no file evidence nested in a container (fi or
+// fi.skill, a map or JSON text, matched with NUL characters removed); the rest
+// of the container is stored. Event attributes reach storage only through the
+// registry's event keys (normalization), so they are checked directly below.
+func TestConvertFileReadEvidenceNestedInContainers(t *testing.T) {
+	traces := buildOTLPSpan()
+	rs := traces.ResourceSpans().At(0)
+	resource := rs.Resource().Attributes()
+	skill := resource.PutEmptyMap("fi").PutEmptyMap("skill")
+	skill.PutEmptyMap("files_read").PutStr("path", "private-value")
+	skill.PutStr("load", "resource-kept")
+	resource.PutStr("fi.sk\x00ill", `{"files_read": {"path": "private-value"}, "other": "text-kept"}`)
+	rows, err := Convert(traces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(rows[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(wire), "private-value") {
+		t.Fatalf("file evidence nested in a container reached storage: %s", wire)
+	}
+	for _, kept := range []string{"resource-kept", "text-kept"} {
+		if !strings.Contains(string(wire), kept) {
+			t.Errorf("%s was not stored", kept)
+		}
+	}
+}
+
+func appendConverterNestedEvidence(items pcommon.Slice, count int) {
+	for i := 0; i < count; i++ {
+		item := items.AppendEmpty().SetEmptyMap()
+		item.PutEmptyMap("files_read").PutStr("path", "private-value")
+		item.PutStr("kept", "kept")
+	}
+}
+
+func appendConverterScaleSpan(spans ptrace.SpanSlice, index int) {
+	span := spans.AppendEmpty()
+	var traceID pcommon.TraceID
+	id := index + 1
+	traceID[14] = byte(id >> 8)
+	traceID[15] = byte(id)
+	var spanID pcommon.SpanID
+	spanID[6] = byte(id >> 8)
+	spanID[7] = byte(id)
+	span.SetTraceID(traceID)
+	span.SetSpanID(spanID)
+	span.SetName("scale")
+	span.SetStartTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000000, 0)))
+	span.SetEndTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000001, 0)))
+
+	attrs := span.Attributes()
+	ordinals := attrs.PutEmptySlice("fi.skill.files_read.ordinal")
+	for i := 0; i < 32; i++ {
+		ordinals.AppendEmpty().SetInt(int64(i))
+	}
+	attrs.PutInt("fi.skill.files_read.unmanaged_count", 2_147_483_647)
+	attrs.PutInt("fi.skill.files_read.dropped_count", 2_147_483_647)
+
+	eval := attrs.PutEmptyMap("eval_attributes")
+	appendConverterNestedEvidence(eval.PutEmptyMap("fi").PutEmptySlice("skill"), 32)
+	appendConverterNestedEvidence(eval.PutEmptySlice("fi.skill"), 32)
+	evalOrdinals := eval.PutEmptySlice("fi.skill.files_read.ordinal")
+	for i := 0; i < 32; i++ {
+		evalOrdinals.AppendEmpty().SetInt(int64(i))
+	}
+	eval.PutInt("fi.skill.files_read.unmanaged_count", 2_147_483_647)
+	eval.PutInt("fi.skill.files_read.dropped_count", 2_147_483_647)
+}
+
+func appendConverterBoundarySpan(
+	spans ptrace.SpanSlice,
+	index, entries int,
+	ordinal, unmanaged, dropped int64,
+	holders int,
+) {
+	span := spans.AppendEmpty()
+	var traceID pcommon.TraceID
+	id := index + 1
+	traceID[14] = byte(id >> 8)
+	traceID[15] = byte(id)
+	var spanID pcommon.SpanID
+	spanID[6] = byte(id >> 8)
+	spanID[7] = byte(id)
+	span.SetTraceID(traceID)
+	span.SetSpanID(spanID)
+	span.SetName("scale-boundary")
+	span.SetStartTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000000, 0)))
+	span.SetEndTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000001, 0)))
+
+	attrs := span.Attributes()
+	ordinals := attrs.PutEmptySlice("fi.skill.files_read.ordinal")
+	for i := 0; i < entries; i++ {
+		value := int64(i)
+		if i == 0 {
+			value = ordinal
+		}
+		ordinals.AppendEmpty().SetInt(value)
+	}
+	attrs.PutInt("fi.skill.files_read.unmanaged_count", unmanaged)
+	attrs.PutInt("fi.skill.files_read.dropped_count", dropped)
+
+	eval := attrs.PutEmptyMap("eval_attributes")
+	appendConverterNestedEvidence(eval.PutEmptyMap("fi").PutEmptySlice("skill"), holders)
+	appendConverterNestedEvidence(eval.PutEmptySlice("fi.skill"), holders)
+	evalOrdinals := eval.PutEmptySlice("fi.skill.files_read.ordinal")
+	for i := 0; i < entries; i++ {
+		value := int64(i)
+		if i == 0 {
+			value = ordinal
+		}
+		evalOrdinals.AppendEmpty().SetInt(value)
+	}
+	eval.PutInt("fi.skill.files_read.unmanaged_count", unmanaged)
+	eval.PutInt("fi.skill.files_read.dropped_count", dropped)
+}
+
+func TestConvertFileReadEvidenceAtBoundaryScale(t *testing.T) {
+	const maxCount = int64(2_147_483_647)
+	cases := []struct {
+		name          string
+		entries       int
+		ordinal       int64
+		unmanaged     int64
+		dropped       int64
+		holders       int
+		wantOrdinals  bool
+		wantUnmanaged bool
+		wantDropped   bool
+	}{
+		{"all limits", 32, 999999, maxCount, maxCount, 32, true, true, true},
+		{"one past entries", 33, 31, maxCount, maxCount, 33, false, true, true},
+		{"one past ordinal", 1, 1000000, maxCount, maxCount, 32, false, true, true},
+		{"one past unmanaged", 1, 31, maxCount + 1, maxCount, 32, true, false, true},
+		{"one past dropped", 1, 31, maxCount, maxCount + 1, 32, true, true, false},
+	}
+
+	for index, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			traces := ptrace.NewTraces()
+			rs := traces.ResourceSpans().AppendEmpty()
+			rs.Resource().Attributes().PutStr("fi.project_id", "11111111-1111-4111-8111-111111111111")
+			rs.Resource().Attributes().PutStr("fi.org_id", "22222222-2222-4222-8222-222222222222")
+			spans := rs.ScopeSpans().AppendEmpty().Spans()
+			appendConverterBoundarySpan(
+				spans, index, tc.entries, tc.ordinal, tc.unmanaged, tc.dropped, tc.holders,
+			)
+
+			rows, err := Convert(traces)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row := rows[0]
+			wire, err := json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(wire), "private-value") {
+				t.Fatalf("row retained reported file text: %s", wire)
+			}
+
+			extra := row["attributes_extra"].(map[string]any)
+			ordinals, present := extra["fi.skill.files_read.ordinal"]
+			if present != tc.wantOrdinals {
+				t.Fatalf("top-level ordinal presence=%v, want %v: %#v", present, tc.wantOrdinals, extra)
+			}
+			if present {
+				values := ordinals.([]any)
+				if len(values) != tc.entries {
+					t.Fatalf("top-level ordinal count=%d, want %d", len(values), tc.entries)
+				}
+				if got := values[0].(int64); got != tc.ordinal {
+					t.Fatalf("top-level first ordinal=%d, want %d", got, tc.ordinal)
+				}
+			}
+			numbers := row["attrs_number"].(map[string]float64)
+			if _, present := numbers["fi.skill.files_read.unmanaged_count"]; present != tc.wantUnmanaged {
+				t.Fatalf("top-level unmanaged presence=%v, want %v", present, tc.wantUnmanaged)
+			}
+			if _, present := numbers["fi.skill.files_read.dropped_count"]; present != tc.wantDropped {
+				t.Fatalf("top-level dropped presence=%v, want %v", present, tc.wantDropped)
+			}
+
+			eval, ok := extra["eval_attributes"].(map[string]any)
+			if !ok {
+				t.Fatalf("eval_attributes was not retained as a map: %#v", extra)
+			}
+			evalOrdinals, present := eval["fi.skill.files_read.ordinal"]
+			if present != tc.wantOrdinals {
+				t.Fatalf("nested ordinal presence=%v, want %v: %#v", present, tc.wantOrdinals, eval)
+			}
+			if present {
+				values := evalOrdinals.([]any)
+				if len(values) != tc.entries {
+					t.Fatalf("nested ordinal count=%d, want %d", len(values), tc.entries)
+				}
+				if got := values[0].(int64); got != tc.ordinal {
+					t.Fatalf("nested first ordinal=%d, want %d", got, tc.ordinal)
+				}
+			}
+			if _, present := eval["fi.skill.files_read.unmanaged_count"]; present != tc.wantUnmanaged {
+				t.Fatalf("nested unmanaged presence=%v, want %v", present, tc.wantUnmanaged)
+			}
+			if _, present := eval["fi.skill.files_read.dropped_count"]; present != tc.wantDropped {
+				t.Fatalf("nested dropped presence=%v, want %v", present, tc.wantDropped)
+			}
+			if _, ok := eval["fi"]; ok {
+				t.Fatalf("nested fi list with evidence was retained: %#v", eval)
+			}
+			if _, ok := eval["fi.skill"]; ok {
+				t.Fatalf("direct fi.skill list with evidence was retained: %#v", eval)
+			}
+		})
+	}
+}
+
+func TestConvertFileReadEvidenceAtBatchScale(t *testing.T) {
+	const batchSize = 512
+
+	traces := ptrace.NewTraces()
+	rs := traces.ResourceSpans().AppendEmpty()
+	rs.Resource().Attributes().PutStr("fi.project_id", "11111111-1111-4111-8111-111111111111")
+	rs.Resource().Attributes().PutStr("fi.org_id", "22222222-2222-4222-8222-222222222222")
+	ss := rs.ScopeSpans().AppendEmpty().Spans()
+	for i := 0; i < batchSize; i++ {
+		appendConverterScaleSpan(ss, i)
+	}
+
+	rows, err := Convert(traces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != batchSize {
+		t.Fatalf("rows=%d want %d", len(rows), batchSize)
+	}
+	for i, row := range rows {
+		wire, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(wire), "private-value") {
+			t.Fatalf("row %d retained reported file text", i)
+		}
+		numbers := row["attrs_number"].(map[string]float64)
+		for _, key := range []string{
+			"fi.skill.files_read.unmanaged_count",
+			"fi.skill.files_read.dropped_count",
+		} {
+			if got := numbers[key]; got != 2_147_483_647 {
+				t.Errorf("row %d %s=%v want 2147483647", i, key, got)
+			}
+		}
+		ordinals, ok := row["attributes_extra"].(map[string]any)["fi.skill.files_read.ordinal"].([]any)
+		if !ok || len(ordinals) != 32 {
+			t.Errorf("row %d top-level ordinals=%#v want 32 entries", i, row["attributes_extra"])
+		}
+		eval, ok := row["attributes_extra"].(map[string]any)["eval_attributes"].(map[string]any)
+		if !ok {
+			t.Fatalf("row %d eval_attributes was not retained as a map", i)
+		}
+		evalOrdinals, ok := eval["fi.skill.files_read.ordinal"].([]any)
+		if !ok || len(evalOrdinals) != 32 {
+			t.Errorf("row %d nested ordinals=%#v want 32 entries", i, eval)
+		}
+		for _, key := range []string{
+			"fi.skill.files_read.unmanaged_count",
+			"fi.skill.files_read.dropped_count",
+		} {
+			if got := eval[key]; got != int64(2_147_483_647) {
+				t.Errorf("row %d nested %s=%#v want 2147483647", i, key, got)
+			}
+		}
+	}
+}
+
+// Event attributes keep no file evidence nested in a container either, as a
+// map or as JSON text; the rest of the container is stored.
+func TestSpanEventsJSONChecksContainers(t *testing.T) {
+	events := ptrace.NewSpanEventSlice()
+	attrs := events.AppendEmpty().Attributes()
+	held := attrs.PutEmptyMap("fi.skill")
+	held.PutEmptyMap("files_read").PutStr("path", "private-value")
+	held.PutStr("load", "map-kept")
+	attrs.PutStr("fi", `{"skill": {"files_read": {"path": "private-value"}}, "other": "text-kept"}`)
+	got := spanEventsJSON(events)
+	if strings.Contains(got, "private-value") {
+		t.Fatalf("file evidence nested in an event container was stored: %s", got)
+	}
+	for _, kept := range []string{"map-kept", "text-kept"} {
+		if !strings.Contains(got, kept) {
+			t.Errorf("%s was not stored: %s", kept, got)
+		}
+	}
+}
+
+// A key whose own name is in the namespace is evidence under any outer key,
+// in span, resource and event attributes: fi.skill holding
+// fi.skill.files_read.path, the same one level deeper, in a list item, in
+// eval_attributes and in container text. Keys outside the namespace stay.
+func TestConvertFileReadEvidenceNamedUnderAnOuterKey(t *testing.T) {
+	traces := buildOTLPSpan()
+	rs := traces.ResourceSpans().At(0)
+	resource := rs.Resource().Attributes()
+	resource.PutEmptyMap("fi.skill").PutStr("fi.skill.files_read.path", "private-value")
+	resourceMeta := resource.PutEmptyMap("custom.meta")
+	resourceMeta.PutStr("fi.skill.files_read.path", "private-value")
+	resourceMeta.PutStr("note", "resource-kept")
+	resource.PutStr("fi", `{"fi.skill.files_read.path": "private-value", "other": "text-kept"}`)
+
+	attrs := rs.ScopeSpans().At(0).Spans().At(0).Attributes()
+	held := attrs.PutEmptyMap("fi.skill")
+	held.PutStr("fi.skill.files_read.path", "private-value")
+	held.PutStr("load", "skill-kept")
+	deeper := attrs.PutEmptyMap("fi").PutEmptyMap("skill").PutEmptyMap("fi.skill")
+	deeper.PutEmptyMap("fi.skill.files_read").PutStr("path", "private-value")
+	deeper.PutStr("load", "deep-kept")
+	item := attrs.PutEmptySlice("custom.items").AppendEmpty().SetEmptyMap()
+	item.PutStr("fi.skill.files_read.path", "private-value")
+	item.PutStr("name", "item-kept")
+	eval := attrs.PutEmptyMap("eval_attributes")
+	eval.PutEmptyMap("fi.skill").PutStr("fi.skill.files_read.path", "private-value")
+	eval.PutStr("kept", "eval-kept")
+	control := attrs.PutEmptyMap("custom.control")
+	control.PutEmptyMap("files_read").PutStr("path", "control-kept")
+	control.PutStr("other.files_read.path", "control-kept")
+
+	rows, err := Convert(traces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(rows[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(wire), "private-value") {
+		t.Fatalf("file evidence named under an outer key reached storage: %s", wire)
+	}
+	for _, kept := range []string{"resource-kept", "text-kept", "skill-kept", "deep-kept", "item-kept", "eval-kept"} {
+		if !strings.Contains(string(wire), kept) {
+			t.Errorf("%s was not stored", kept)
+		}
+	}
+
+	resourceAttrs := rows[0]["resource_attrs"].(map[string]any)
+	if value, ok := resourceAttrs["fi.skill"]; ok {
+		t.Errorf("a resource container holding only evidence was stored: %#v", value)
+	}
+	extra := rows[0]["attributes_extra"].(map[string]any)
+	wantExtra := map[string]any{
+		"fi.skill":     map[string]any{"load": "skill-kept"},
+		"fi":           map[string]any{"skill": map[string]any{"fi.skill": map[string]any{"load": "deep-kept"}}},
+		"custom.items": []any{map[string]any{"name": "item-kept"}},
+		"custom.control": map[string]any{
+			"files_read":            map[string]any{"path": "control-kept"},
+			"other.files_read.path": "control-kept",
+		},
+	}
+	for key, want := range wantExtra {
+		if got := extra[key]; !reflect.DeepEqual(got, want) {
+			t.Errorf("attributes_extra[%q] = %#v, want %#v", key, got, want)
+		}
+	}
+	if got, ok := extra["eval_attributes"].(map[string]any); !ok || !reflect.DeepEqual(got, map[string]any{"kept": "eval-kept"}) {
+		t.Errorf("eval_attributes = %#v, want only the kept value", extra["eval_attributes"])
+	}
+}
+
+func TestSpanEventsJSONChecksKeysNamedUnderAnOuterKey(t *testing.T) {
+	events := ptrace.NewSpanEventSlice()
+	attrs := events.AppendEmpty().Attributes()
+	held := attrs.PutEmptyMap("fi.skill")
+	held.PutStr("fi.skill.files_read.path", "private-value")
+	held.PutStr("load", "map-kept")
+	item := attrs.PutEmptySlice("custom.items").AppendEmpty().SetEmptyMap()
+	item.PutStr("fi.skill.files_read.path", "private-value")
+	item.PutStr("name", "item-kept")
+	control := attrs.PutEmptyMap("custom.control")
+	control.PutEmptyMap("files_read").PutStr("path", "control-kept")
+
+	got := spanEventsJSON(events)
+	if strings.Contains(got, "private-value") {
+		t.Fatalf("file evidence named under an outer key was stored: %s", got)
+	}
+	var decoded []map[string]any
+	if err := json.Unmarshal([]byte(got), &decoded); err != nil || len(decoded) != 1 {
+		t.Fatalf("span_events = %s (%v)", got, err)
+	}
+	stored, _ := decoded[0]["attributes"].(map[string]any)
+	want := map[string]any{
+		"fi.skill":       map[string]any{"load": "map-kept"},
+		"custom.items":   []any{map[string]any{"name": "item-kept"}},
+		"custom.control": map[string]any{"files_read": map[string]any{"path": "control-kept"}},
+	}
+	if !reflect.DeepEqual(stored, want) {
+		t.Fatalf("event attributes = %#v, want %#v", stored, want)
+	}
+}
+
+// JSON text under an ordinary key that names the namespace is checked in
+// resource and span attributes: cleaned when it reads as an object or a list,
+// dropped when it only looks like JSON, and kept as sent when it is prose. A
+// key holding the namespace after a prefix is dropped; a near miss is kept.
+func TestConvertChecksJSONTextUnderOrdinaryKeys(t *testing.T) {
+	const evidence = `{"fi.skill.files_read.path": "private-value", "load": "text-kept"}`
+	const cut = `{"fi.skill.files_read.path": "private-value`
+	const prose = "files_read = []"
+	traces := buildOTLPSpan()
+	rs := traces.ResourceSpans().At(0)
+	resource := rs.Resource().Attributes()
+	resource.PutStr("x", `{"fi.skill.files_read.path":"private-value"}`)
+	resource.PutStr("custom.note", evidence)
+	resource.PutStr("custom.cut", cut)
+	resource.PutStr("custom.prose", prose)
+	resource.PutStr("x.fi.skill.files_read.path", "private-value")
+	resource.PutStr("x.fi.skill.files_reader", "resource-kept")
+
+	attrs := rs.ScopeSpans().At(0).Spans().At(0).Attributes()
+	attrs.PutStr("x", `{"fi.skill.files_read.path":"private-value"}`)
+	attrs.PutStr("custom.note", evidence)
+	attrs.PutStr("custom.cut", cut)
+	attrs.PutStr("custom.prose", prose)
+	attrs.PutStr("x.fi.skill.files_read", "private-value")
+
+	rows, err := Convert(traces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(rows[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(wire), "private-value") {
+		t.Fatalf("file evidence in JSON text under an ordinary key reached storage: %s", wire)
+	}
+
+	resourceAttrs := rows[0]["resource_attrs"].(map[string]any)
+	if got := resourceAttrs["custom.note"]; got != `{"load":"text-kept"}` {
+		t.Errorf("resource custom.note = %#v, want the cleaned text", got)
+	}
+	if got := resourceAttrs["custom.prose"]; got != prose {
+		t.Errorf("resource custom.prose = %#v, want it as sent", got)
+	}
+	if got := resourceAttrs["x.fi.skill.files_reader"]; got != "resource-kept" {
+		t.Errorf("resource x.fi.skill.files_reader = %#v, want it as sent", got)
+	}
+	for _, key := range []string{"x", "custom.cut", "x.fi.skill.files_read.path"} {
+		if value, ok := resourceAttrs[key]; ok {
+			t.Errorf("resource %s was stored: %#v", key, value)
+		}
+	}
+
+	extra := rows[0]["attributes_extra"].(map[string]any)
+	attrsString := rows[0]["attrs_string"].(map[string]string)
+	if got := extra["custom.note"]; got != `{"load":"text-kept"}` {
+		t.Errorf("attributes_extra[custom.note] = %#v, want the cleaned text", got)
+	}
+	if got := attrsString["custom.prose"]; got != prose {
+		t.Errorf("attrs_string[custom.prose] = %q, want it as sent", got)
+	}
+	for _, key := range []string{"x", "custom.cut", "x.fi.skill.files_read"} {
+		if value, ok := extra[key]; ok {
+			t.Errorf("attributes_extra[%s] was stored: %#v", key, value)
+		}
+		if value, ok := attrsString[key]; ok {
+			t.Errorf("attrs_string[%s] was stored: %q", key, value)
+		}
+	}
+}
+
+// Event attributes are checked the same way, list items included: a cleaned
+// item stays in its place as text, and an item that only looks like JSON
+// becomes null.
+func TestSpanEventsJSONChecksJSONTextUnderOrdinaryKeys(t *testing.T) {
+	events := ptrace.NewSpanEventSlice()
+	attrs := events.AppendEmpty().Attributes()
+	attrs.PutStr("x", `{"fi.skill.files_read.path":"private-value"}`)
+	attrs.PutStr("custom.note", `{"fi.skill.files_read.path": "private-value", "load": "event-kept"}`)
+	attrs.PutStr("custom.cut", `{"fi.skill.files_read.path": "private-value`)
+	attrs.PutStr("custom.prose", "files_read = []")
+	items := attrs.PutEmptySlice("custom.items")
+	items.AppendEmpty().SetStr(`{"fi.skill.files_read.path": "private-value", "name": "item-kept"}`)
+	items.AppendEmpty().SetStr(`["cut", {"fi.skill.files_read.path": "private-value"`)
+	items.AppendEmpty().SetStr("plain")
+	attrs.PutStr("x.fi.skill.files_read", "private-value")
+	attrs.PutStr("x.fi.skill.files_reader", "event-kept")
+
+	got := spanEventsJSON(events)
+	if strings.Contains(got, "private-value") {
+		t.Fatalf("file evidence in event JSON text was stored: %s", got)
+	}
+	var decoded []map[string]any
+	if err := json.Unmarshal([]byte(got), &decoded); err != nil || len(decoded) != 1 {
+		t.Fatalf("span_events = %s (%v)", got, err)
+	}
+	stored, _ := decoded[0]["attributes"].(map[string]any)
+	want := map[string]any{
+		"custom.note":             `{"load":"event-kept"}`,
+		"custom.prose":            "files_read = []",
+		"custom.items":            []any{`{"name":"item-kept"}`, nil, "plain"},
+		"x.fi.skill.files_reader": "event-kept",
+	}
+	if !reflect.DeepEqual(stored, want) {
+		t.Fatalf("event attributes = %#v, want %#v", stored, want)
+	}
 }
 
 func TestConvertMinimalGenAISpan(t *testing.T) {
@@ -122,6 +670,129 @@ func TestConvertMinimalGenAISpan(t *testing.T) {
 	// _version is non-zero (used by ReplacingMergeTree).
 	if r["_version"].(uint64) == 0 {
 		t.Errorf("_version must be non-zero (used for dedup)")
+	}
+}
+
+// Pin the runtime skill schema without introducing a new observation type.
+// chwriter serializes these maps directly as JSONEachRow; dotted list keys
+// must stay flat even after that JSON round trip (migration 013 stores text).
+func TestConvertSkillAttributes(t *testing.T) {
+	const version = "11111111-1111-4111-8111-111111111111"
+	const second = "22222222-2222-4222-8222-222222222222"
+	// The zero-value source is the original shape (no via/evidence keys); the
+	// host rows lock the contract values added in SKILL-LOAD-EMITTER §1.4.
+	sources := []struct{ via, evidence string }{
+		{},
+		{via: "host.claude-code", evidence: "agent_read"},
+		{via: "host.codex", evidence: "agent_read"},
+	}
+	for _, source := range sources {
+		for _, cached := range []bool{false, true} {
+			traces := buildOTLPSpan()
+			sp := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
+			sp.SetName("skill.load")
+			sp.SetKind(ptrace.SpanKindInternal)
+			a := sp.Attributes()
+			a.Clear()
+			a.PutStr("fi.skill.version_id", version)
+			a.PutInt("fi.skill.version", 3)
+			a.PutInt("fi.skill.requested_version", 3)
+			a.PutBool("fi.skill.load.cached", cached)
+			a.PutBool("fi.skill.load.root_file", !cached)
+			wantStrings := map[string]string{"fi.skill.version_id": version}
+			if source.via != "" {
+				a.PutStr("fi.skill.load.via", source.via)
+				a.PutStr("fi.skill.load.evidence", source.evidence)
+				wantStrings["fi.skill.load.via"] = source.via
+				wantStrings["fi.skill.load.evidence"] = source.evidence
+			}
+			versions := a.PutEmptySlice("fi.skills.version_ids")
+			versions.AppendEmpty().SetStr(version)
+			versions.AppendEmpty().SetStr(second)
+			rows, err := Convert(traces)
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("convert skill load (via=%q): rows=%d err=%v", source.via, len(rows), err)
+			}
+			r := rows[0]
+			if r["name"] != "skill.load" || r["observation_type"] != "unknown" {
+				t.Fatalf("skill.load must keep the existing observation type: %#v", r)
+			}
+			if got := r["attrs_string"].(map[string]string); !reflect.DeepEqual(got, wantStrings) {
+				t.Fatalf("skill strings (via=%q): %#v", source.via, got)
+			}
+			if got := r["attrs_number"].(map[string]float64); !reflect.DeepEqual(got, map[string]float64{"fi.skill.version": 3, "fi.skill.requested_version": 3}) {
+				t.Fatalf("skill numbers (via=%q): %#v", source.via, got)
+			}
+			var cachedByte uint8
+			if cached {
+				cachedByte = 1
+			}
+			if got := r["attrs_bool"].(map[string]uint8); !reflect.DeepEqual(got, map[string]uint8{"fi.skill.load.cached": cachedByte, "fi.skill.load.root_file": 1 - cachedByte}) {
+				t.Fatalf("skill booleans (via=%q): %#v", source.via, got)
+			}
+			encoded, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wire map[string]any
+			if err := json.Unmarshal(encoded, &wire); err != nil {
+				t.Fatal(err)
+			}
+			extra := wire["attributes_extra"].(map[string]any)
+			if !reflect.DeepEqual(extra["fi.skills.version_ids"], []any{version, second}) {
+				t.Fatalf("flat dotted array did not survive JSONEachRow encoding: %#v", extra)
+			}
+			if _, nested := extra["fi"]; nested {
+				t.Fatal("skill attribute names must not become nested JSON paths")
+			}
+			for _, key := range []string{"fi.skill.load.via", "fi.skill.load.evidence"} {
+				if _, inExtra := extra[key]; inExtra {
+					t.Fatalf("%s must stay a typed string, not overflow: %#v", key, extra)
+				}
+			}
+		}
+	}
+}
+
+func TestConvertFailedSkillAttributes(t *testing.T) {
+	// The host.codex/local_modification row locks the SKILL-LOAD-EMITTER §1.4
+	// failure values: a digest mismatch on disk is a failed load with no identity.
+	cases := []struct{ via, errorType string }{
+		{via: "sdk.read_file", errorType: "integrity"},
+		{via: "host.codex", errorType: "local_modification"},
+	}
+	for _, tc := range cases {
+		traces := buildOTLPSpan()
+		sp := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
+		sp.SetName("skill.load")
+		sp.Status().SetCode(ptrace.StatusCodeError)
+		a := sp.Attributes()
+		a.Clear()
+		want := map[string]string{
+			"fi.skill.name":            "policy",
+			"fi.skill.requested_label": "production",
+			"fi.skill.load.via":        tc.via,
+			"error.type":               tc.errorType,
+			"gen_ai.agent.name":        "reviewer",
+			"fi.context.id":            "11111111-1111-4111-8111-111111111111",
+			"fi.context.version_id":    "22222222-2222-4222-8222-222222222222",
+		}
+		for key, value := range want {
+			a.PutStr(key, value)
+		}
+		rows, err := Convert(traces)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("convert failed load (error.type=%q): rows=%d err=%v", tc.errorType, len(rows), err)
+		}
+		if rows[0]["status"] != "ERROR" || !reflect.DeepEqual(rows[0]["attrs_string"], want) {
+			t.Fatalf("failure must preserve scope without manufacturing verified identity: %#v", rows[0])
+		}
+		extra := rows[0]["attributes_extra"].(map[string]any)
+		for _, key := range []string{"fi.skill.id", "fi.skill.version_id", "fi.skill.digest"} {
+			if _, fabricated := extra[key]; fabricated {
+				t.Fatalf("failed load (error.type=%q) must not carry %s: %#v", tc.errorType, key, extra)
+			}
+		}
 	}
 }
 
@@ -490,14 +1161,14 @@ func TestStampEndUser_KnownType_Passthrough(t *testing.T) {
 	}
 }
 
-func TestStampSession_PresentEmptyName_Stamps(t *testing.T) {
-	// Python gate is `session_name is not None` on a bare .get — present-empty
-	// session.id ("") still stamps (with name "").
+func TestStampSession_PresentEmptyName_Null(t *testing.T) {
+	// A present but empty session.id ("") means no session on every writer:
+	// no trace_session_id is stamped. See session_gate_test.go for the other
+	// no-session values.
 	traces := buildObserveSpanWith("", false, "", false, "", true) // session.id = ""
 	rows, _ := Convert(traces)
-	want := detid.TraceSessionID(stampProject, "").String()
-	if rows[0]["trace_session_id"] != want {
-		t.Errorf("present-empty session.id must stamp with name \"\": got %#v want %s", rows[0]["trace_session_id"], want)
+	if rows[0]["trace_session_id"] != nil {
+		t.Errorf("present-empty session.id must yield nil trace_session_id, got %#v", rows[0]["trace_session_id"])
 	}
 }
 
@@ -801,18 +1472,24 @@ func TestResolveObservationType(t *testing.T) {
 }
 
 type stubPricer struct {
-	cost      float64
-	ok        bool
-	calls     int
-	lastOrg   string
-	lastModel string
+	cost            float64
+	ok              bool
+	calls           int
+	openRouterCalls int
+	lastOrg         string
+	lastModel       string
 }
 
-func (s *stubPricer) TokenCost(ctx context.Context, orgID, model string, p, c int32) (float64, bool) {
+func (s *stubPricer) TokenCost(ctx context.Context, orgID, model string, p, c int32, projectID string) (float64, bool) {
 	s.calls++
 	s.lastOrg = orgID
 	s.lastModel = model
 	return s.cost, s.ok
+}
+
+func (s *stubPricer) OpenRouterTokenCost(ctx context.Context, orgID, model string, p, c int32, projectID string) (float64, bool) {
+	s.openRouterCalls++
+	return s.TokenCost(ctx, orgID, model, p, c, projectID)
 }
 
 // makeLLMSpanOrgID is the org UUID stamped by makeLLMSpan's resource attrs —
@@ -923,5 +1600,834 @@ func TestSpanCost_NilPricerAndUnpriceable(t *testing.T) {
 	}
 	if got := rows[0]["cost"].(float64); got != 0 {
 		t.Fatalf("nil pricer must leave cost 0, got %v", got)
+	}
+}
+
+// simulationMarkKey is spelled out here rather than read from the converter,
+// so a typo in the converter's constant fails these tests.
+const simulationMarkKey = "fi.simulation.origin"
+
+// addChildAndSecondTrace appends to the fixture's one scope a child of its root
+// span and the root of a second trace, both carrying user.id and session.id, so
+// a skip that only covers root spans or the first trace is caught.
+func addChildAndSecondTrace(traces ptrace.Traces, user, sess string) {
+	spans := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
+	rootTrace, rootSpan := spans.At(0).TraceID(), spans.At(0).SpanID()
+	child := spans.AppendEmpty()
+	child.SetTraceID(rootTrace)
+	child.SetSpanID(pcommon.SpanID([8]byte{0x71, 1}))
+	child.SetParentSpanID(rootSpan)
+	second := spans.AppendEmpty()
+	second.SetTraceID(pcommon.TraceID([16]byte{0x72, 2}))
+	second.SetSpanID(pcommon.SpanID([8]byte{0x72, 2}))
+	for _, sp := range []ptrace.Span{child, second} {
+		sp.SetName("agent.turn")
+		sp.SetStartTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000000, 0)))
+		sp.SetEndTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000001, 0)))
+		sp.Attributes().PutStr("user.id", user)
+		sp.Attributes().PutStr("session.id", sess)
+	}
+}
+
+func TestMarkedResourceWritesNoIdentityRows(t *testing.T) {
+	const user, sess = "sim-user@example.test", "sim-session-1"
+	wantEU := detid.EndUserID(stampProject, stampOrg, user, "").String()
+	wantSess := detid.TraceSessionID(stampProject, sess).String()
+
+	// The unmarked twin stamps both ids on every span and adds both rows, so
+	// the fixture would stamp if the mark were ignored.
+	twin := buildObserveSpanWith(user, true, "", false, sess, true)
+	addChildAndSecondTrace(twin, user, sess)
+	twinRows, twinIDs, err := ConvertWithIdentities(context.Background(), twin, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(twinRows) != 3 {
+		t.Fatalf("unmarked twin: rows=%d want 3", len(twinRows))
+	}
+	for i, r := range twinRows {
+		if r["end_user_id"] != wantEU || r["trace_session_id"] != wantSess {
+			t.Fatalf("unmarked twin row %d: end_user_id=%#v trace_session_id=%#v, want %s and %s",
+				i, r["end_user_id"], r["trace_session_id"], wantEU, wantSess)
+		}
+	}
+	if len(twinIDs.EndUsers()) != 1 || len(twinIDs.Sessions()) != 1 || len(twinIDs.Traces()) != 2 {
+		t.Fatalf("unmarked twin: end_users=%d sessions=%d traces=%d, want 1, 1 and 2",
+			len(twinIDs.EndUsers()), len(twinIDs.Sessions()), len(twinIDs.Traces()))
+	}
+
+	cases := []struct {
+		name string
+		mark func(pcommon.Map)
+		want any // the mark's value as resource_attrs keeps it
+	}{
+		{"string value", func(m pcommon.Map) { m.PutStr(simulationMarkKey, "simulation") }, "simulation"},
+		{"empty string", func(m pcommon.Map) { m.PutStr(simulationMarkKey, "") }, ""},
+		{"int value", func(m pcommon.Map) { m.PutInt(simulationMarkKey, 7) }, int64(7)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			traces := buildObserveSpanWith(user, true, "", false, sess, true)
+			addChildAndSecondTrace(traces, user, sess)
+			tc.mark(traces.ResourceSpans().At(0).Resource().Attributes())
+
+			rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 3 {
+				t.Fatalf("rows=%d want 3", len(rows))
+			}
+			for i, r := range rows {
+				for _, col := range []string{"end_user_id", "trace_session_id"} {
+					if v, ok := r[col]; !ok || v != nil {
+						t.Errorf("row %d: %s = %#v (present %v), want untyped nil", i, col, v, ok)
+					}
+				}
+				attrs := r["attrs_string"].(map[string]string)
+				if attrs["user.id"] != user || attrs["session.id"] != sess {
+					t.Errorf("row %d: attrs_string must keep the span's identity attributes: user.id=%q session.id=%q",
+						i, attrs["user.id"], attrs["session.id"])
+				}
+				res := r["resource_attrs"].(map[string]any)
+				if got, ok := res[simulationMarkKey]; !ok || got != tc.want {
+					t.Errorf("row %d: resource_attrs[%q] = %#v (present %v), want %#v", i, simulationMarkKey, got, ok, tc.want)
+				}
+			}
+			if n := len(ids.EndUsers()); n != 0 {
+				t.Errorf("end_users=%d want 0", n)
+			}
+			if n := len(ids.Sessions()); n != 0 {
+				t.Errorf("sessions=%d want 0", n)
+			}
+			trs := ids.Traces()
+			if len(trs) != 2 {
+				t.Fatalf("traces=%d want 2 (each root span still writes its trace)", len(trs))
+			}
+			for _, tr := range trs {
+				if tr.SessionID != "" {
+					t.Errorf("trace %s SessionID = %q, want empty", tr.ID, tr.SessionID)
+				}
+			}
+		})
+	}
+}
+
+func TestMarkedResourceOnlyIdentityDiffers(t *testing.T) {
+	const user, sess = "sim-user@example.test", "sim-session-2"
+	unmarked := buildObserveSpanWith(user, true, "email", true, sess, true)
+	marked := buildObserveSpanWith(user, true, "email", true, sess, true)
+	marked.ResourceSpans().At(0).Resource().Attributes().PutStr(simulationMarkKey, "simulation")
+
+	uRows, _, err := ConvertWithIdentities(context.Background(), unmarked, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mRows, _, err := ConvertWithIdentities(context.Background(), marked, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(uRows) != 1 || len(mRows) != 1 {
+		t.Fatalf("rows: unmarked=%d marked=%d, want 1 and 1", len(uRows), len(mRows))
+	}
+	u, m := uRows[0], mRows[0]
+
+	// Same key set: equal counts here, and every unmarked key found below.
+	if len(u) != len(m) {
+		t.Errorf("key count: unmarked=%d marked=%d", len(u), len(m))
+	}
+
+	// Every other column is identical.
+	differ := map[string]bool{"end_user_id": true, "trace_session_id": true, "resource_attrs": true, "_version": true}
+	for k, uv := range u {
+		mv, ok := m[k]
+		if !ok {
+			t.Errorf("marked row lacks key %q", k)
+			continue
+		}
+		if differ[k] {
+			continue
+		}
+		if !reflect.DeepEqual(uv, mv) {
+			t.Errorf("%s: marked %#v, unmarked %#v", k, mv, uv)
+		}
+	}
+
+	// The identity columns are the one difference: set on the unmarked row, nil on the marked one.
+	for _, col := range []string{"end_user_id", "trace_session_id"} {
+		if u[col] == nil {
+			t.Errorf("unmarked %s is nil, want a stamped id", col)
+		}
+		if m[col] != nil {
+			t.Errorf("marked %s = %#v, want nil", col, m[col])
+		}
+	}
+
+	// resource_attrs: the unmarked map plus exactly the mark.
+	uRes := u["resource_attrs"].(map[string]any)
+	mRes := m["resource_attrs"].(map[string]any)
+	if _, ok := uRes[simulationMarkKey]; ok {
+		t.Fatalf("unmarked twin must not carry the mark: %#v", uRes)
+	}
+	wantRes := make(map[string]any, len(uRes)+1)
+	for k, v := range uRes {
+		wantRes[k] = v
+	}
+	wantRes[simulationMarkKey] = "simulation"
+	if !reflect.DeepEqual(mRes, wantRes) {
+		t.Errorf("marked resource_attrs = %#v, want %#v", mRes, wantRes)
+	}
+
+	for name, r := range map[string]map[string]any{"unmarked": u, "marked": m} {
+		if v, _ := r["_version"].(uint64); v == 0 {
+			t.Errorf("%s _version must be nonzero, got %#v", name, r["_version"])
+		}
+	}
+}
+
+// appendIdentityResource appends an observe resource holding one root span
+// with user.id and session.id, marked or not, and returns the span's row id.
+func appendIdentityResource(traces ptrace.Traces, idx byte, user, sess string, marked bool) string {
+	rs := traces.ResourceSpans().AppendEmpty()
+	ra := rs.Resource().Attributes()
+	ra.PutStr("service.name", "sim-agent")
+	ra.PutStr("fi.project_id", stampProject)
+	ra.PutStr("fi.org_id", stampOrg)
+	ra.PutStr("project_type", "observe")
+	if marked {
+		ra.PutStr(simulationMarkKey, "simulation")
+	}
+	sp := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	var tid [16]byte
+	var sid [8]byte
+	tid[0], tid[15], sid[0], sid[7] = idx, idx, idx, idx
+	sp.SetTraceID(tid)
+	sp.SetSpanID(sid)
+	sp.SetName("agent.turn")
+	sp.SetStartTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000000, 0)))
+	sp.SetEndTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000001, 0)))
+	sp.Attributes().PutStr("user.id", user)
+	sp.Attributes().PutStr("session.id", sess)
+	return pcommon.SpanID(sid).String()
+}
+
+func TestMarkedAndUnmarkedResourcesInOneBatch(t *testing.T) {
+	const (
+		markedUser, markedSess = "sim-user-m@example.test", "sim-session-m"
+		plainUser, plainSess   = "plain-user-u@example.test", "plain-session-u"
+	)
+	wantEU := detid.EndUserID(stampProject, stampOrg, plainUser, "").String()
+	wantSess := detid.TraceSessionID(stampProject, plainSess).String()
+
+	for _, markedFirst := range []bool{true, false} {
+		name := "unmarked first"
+		if markedFirst {
+			name = "marked first"
+		}
+		t.Run(name, func(t *testing.T) {
+			traces := ptrace.NewTraces()
+			var markedSpan, plainSpan string
+			if markedFirst {
+				markedSpan = appendIdentityResource(traces, 0x31, markedUser, markedSess, true)
+				plainSpan = appendIdentityResource(traces, 0x32, plainUser, plainSess, false)
+			} else {
+				plainSpan = appendIdentityResource(traces, 0x32, plainUser, plainSess, false)
+				markedSpan = appendIdentityResource(traces, 0x31, markedUser, markedSess, true)
+			}
+
+			rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 2 {
+				t.Fatalf("rows=%d want 2", len(rows))
+			}
+			byID := make(map[string]map[string]any, len(rows))
+			for _, r := range rows {
+				id, _ := r["id"].(string)
+				byID[id] = r
+			}
+			m, u := byID[markedSpan], byID[plainSpan]
+			if m == nil || u == nil {
+				t.Fatalf("rows by span id: marked %s found %v, unmarked %s found %v",
+					markedSpan, m != nil, plainSpan, u != nil)
+			}
+
+			// Per row: only the unmarked resource's span is stamped.
+			for _, col := range []string{"end_user_id", "trace_session_id"} {
+				if v := m[col]; v != nil {
+					t.Errorf("marked span %s = %#v, want nil", col, v)
+				}
+			}
+			if u["end_user_id"] != wantEU {
+				t.Errorf("unmarked span end_user_id = %#v, want %s", u["end_user_id"], wantEU)
+			}
+			if u["trace_session_id"] != wantSess {
+				t.Errorf("unmarked span trace_session_id = %#v, want %s", u["trace_session_id"], wantSess)
+			}
+
+			// Per batch: exactly the unmarked resource's identities.
+			if eus := ids.EndUsers(); len(eus) != 1 || eus[0].EndUserID != wantEU || eus[0].UserID != plainUser {
+				t.Errorf("end_users = %+v, want exactly the unmarked user %s", eus, wantEU)
+			}
+			if ss := ids.Sessions(); len(ss) != 1 || ss[0].TraceSessionID != wantSess || ss[0].ExternalSessionID != plainSess {
+				t.Errorf("sessions = %+v, want exactly the unmarked session %s", ss, wantSess)
+			}
+
+			// Both roots write their trace; only the unmarked one has a session.
+			mTrace, _ := m["trace_id"].(string)
+			uTrace, _ := u["trace_id"].(string)
+			trs := ids.Traces()
+			if len(trs) != 2 {
+				t.Fatalf("traces=%d want 2", len(trs))
+			}
+			for _, tr := range trs {
+				switch tr.ID {
+				case mTrace:
+					if tr.SessionID != "" {
+						t.Errorf("marked trace SessionID = %q, want empty", tr.SessionID)
+					}
+				case uTrace:
+					if tr.SessionID != wantSess {
+						t.Errorf("unmarked trace SessionID = %q, want %s", tr.SessionID, wantSess)
+					}
+				default:
+					t.Errorf("unexpected trace %q", tr.ID)
+				}
+			}
+		})
+	}
+}
+
+func TestSpanAttributeIsNotTheResourceMark(t *testing.T) {
+	const user, sess = "attr-user@example.test", "attr-session-1"
+	traces := buildObserveSpanWith(user, true, "", false, sess, true)
+	traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(simulationMarkKey, "simulation")
+
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows=%d want 1", len(rows))
+	}
+	wantEU := detid.EndUserID(stampProject, stampOrg, user, "").String()
+	wantSess := detid.TraceSessionID(stampProject, sess).String()
+	if rows[0]["end_user_id"] != wantEU {
+		t.Errorf("end_user_id = %#v, want %s", rows[0]["end_user_id"], wantEU)
+	}
+	if rows[0]["trace_session_id"] != wantSess {
+		t.Errorf("trace_session_id = %#v, want %s", rows[0]["trace_session_id"], wantSess)
+	}
+	if eus := ids.EndUsers(); len(eus) != 1 || eus[0].EndUserID != wantEU {
+		t.Errorf("end_users = %+v, want exactly one with id %s", eus, wantEU)
+	}
+	if ss := ids.Sessions(); len(ss) != 1 || ss[0].TraceSessionID != wantSess {
+		t.Errorf("sessions = %+v, want exactly one with id %s", ss, wantSess)
+	}
+}
+
+// buildLiveKitQuickStart is the LiveKit README Quick Start shape: tracing is set
+// up inside the entrypoint, so the untyped `agent_session` is the parentless
+// root and an `llm_request` is its child.
+func buildLiveKitQuickStart(withJobID bool) ptrace.Traces {
+	traces := buildLiveKitJob("agent_session", withJobID)
+	child := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(1)
+	child.SetName("llm_request")
+	return traces
+}
+
+// buildLiveKitJob is a LiveKit worker trace: the untyped `job_entrypoint` root
+// and its `agent_session` child, as the traceAI LiveKit exporter sends them.
+func buildLiveKitJob(rootName string, withJobID bool) ptrace.Traces {
+	traces := ptrace.NewTraces()
+	rs := traces.ResourceSpans().AppendEmpty()
+	rs.Resource().Attributes().PutStr("service.name", "voice-agent")
+	rs.Resource().Attributes().PutStr("fi.project_id", "11111111-1111-4111-8111-111111111111")
+	rs.Resource().Attributes().PutStr("fi.org_id", "22222222-2222-4222-8222-222222222222")
+	spans := rs.ScopeSpans().AppendEmpty().Spans()
+	tid := [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	root := spans.AppendEmpty()
+	root.SetTraceID(tid)
+	root.SetSpanID([8]byte{1, 1, 1, 1, 1, 1, 1, 1})
+	root.SetName(rootName)
+	root.SetStartTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000000, 0)))
+	root.SetEndTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000060, 0)))
+	root.Attributes().PutStr("gen_ai.span.kind", "UNKNOWN")
+	if withJobID {
+		root.Attributes().PutStr("lk.job_id", "AJ_synthetic")
+	}
+	child := spans.AppendEmpty()
+	child.SetTraceID(tid)
+	child.SetSpanID([8]byte{2, 2, 2, 2, 2, 2, 2, 2})
+	child.SetParentSpanID([8]byte{1, 1, 1, 1, 1, 1, 1, 1})
+	child.SetName("agent_session")
+	child.SetStartTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000001, 0)))
+	child.SetEndTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000059, 0)))
+	child.Attributes().PutStr("gen_ai.span.kind", "UNKNOWN")
+	child.Attributes().PutStr("lk.job_id", "AJ_synthetic")
+	return traces
+}
+
+// TestLiveKitJobRootIsAVoiceCallOnlyWithAttachments pins the Voice root mapping
+// for LiveKit calls: only an untyped true root named job_entrypoint or
+// agent_session with lk.job_id, and only with attachments enabled (default
+// off = unchanged). An agent_session under job_entrypoint keeps its type.
+func TestLiveKitJobRootIsAVoiceCallOnlyWithAttachments(t *testing.T) {
+	previous := attachmentsEnabled
+	t.Cleanup(func() { attachmentsEnabled = previous })
+	types := func(traces ptrace.Traces) []string {
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]string, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, row["observation_type"].(string))
+		}
+		return out
+	}
+	cases := []struct {
+		name    string
+		enabled bool
+		root    string
+		jobID   bool
+		want    []string
+	}{
+		{"enabled job root", true, "job_entrypoint", true, []string{"conversation", "unknown"}},
+		{"disabled is a no-op", false, "job_entrypoint", true, []string{"unknown", "unknown"}},
+		{"other root name", true, "job_shutdown", true, []string{"unknown", "unknown"}},
+		{"no lk.job_id", true, "job_entrypoint", false, []string{"unknown", "unknown"}},
+	}
+	for _, c := range cases {
+		attachmentsEnabled = c.enabled
+		if got := types(buildLiveKitJob(c.root, c.jobID)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: observation types %v want %v", c.name, got, c.want)
+		}
+	}
+	// README Quick Start: no job_entrypoint, the parentless agent_session is
+	// the call root; its children and a disabled flag are unchanged.
+	quickStart := []struct {
+		name    string
+		enabled bool
+		jobID   bool
+		want    []string
+	}{
+		{"quick start root", true, true, []string{"conversation", "unknown"}},
+		{"quick start disabled", false, true, []string{"unknown", "unknown"}},
+		{"quick start no lk.job_id", true, false, []string{"unknown", "unknown"}},
+	}
+	for _, c := range quickStart {
+		attachmentsEnabled = c.enabled
+		if got := types(buildLiveKitQuickStart(c.jobID)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: observation types %v want %v", c.name, got, c.want)
+		}
+	}
+	// A typed root keeps its type: the mapping only fills an untyped root.
+	attachmentsEnabled = true
+	typed := buildLiveKitJob("job_entrypoint", true)
+	typed.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr("gen_ai.span.kind", "AGENT")
+	if got := types(typed); got[0] != "agent" {
+		t.Errorf("typed root: observation type %q want agent", got[0])
+	}
+}
+
+func testSignSimHeader(runID, secret string) string {
+	id := runID
+	if id == "" {
+		id = simulationOriginValue
+	}
+	payload := signedHeaderPrefix + id
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(payload))
+	return payload + "." + hex.EncodeToString(mac.Sum(nil))[:signedHeaderHexLen]
+}
+
+func TestForwardedSimulationHeaderFailsClosedByDefault(t *testing.T) {
+	t.Setenv(simulationHeaderSecretEnv, "")
+	t.Setenv(simulationHeaderAllowUnsignedEnv, "")
+	const user, sess = "public-endpoint-user", "public-endpoint-sess"
+
+	traces := buildObserveSpanWith(user, true, "", false, sess, true)
+	attrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
+	attrs.PutStr(headerAttrSimulation, "true")
+	attrs.PutStr(headerAttrSimulationRunID, "spoofed-run")
+
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotAttrs := rows[0]["attrs_string"].(map[string]string)
+	if _, marked := gotAttrs[resAttrSimulationOrigin]; marked {
+		t.Fatalf("unsigned header must fail closed by default, got %q", gotAttrs[resAttrSimulationOrigin])
+	}
+	if len(ids.EndUsers()) != 1 || len(ids.Sessions()) != 1 {
+		t.Fatalf("rejected unsigned header must not suppress identity rows: eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+	}
+}
+
+func TestForwardedSimulationHeaderPromotesMarkAndSkipsIdentity(t *testing.T) {
+	t.Setenv(simulationHeaderSecretEnv, "")
+	t.Setenv(simulationHeaderAllowUnsignedEnv, "true")
+	const user, sess = "sim-endpoint-user", "sim-endpoint-sess"
+
+	cases := []struct {
+		name      string
+		setAttrs  func(pcommon.Map)
+		wantRunID string
+	}{
+		{
+			name: "scalar string header",
+			setAttrs: func(m pcommon.Map) {
+				m.PutStr(headerAttrSimulation, "true")
+				m.PutStr(headerAttrSimulationRunID, "run-scalar-1")
+			},
+			wantRunID: "run-scalar-1",
+		},
+		{
+			name: "otel semconv slice header",
+			setAttrs: func(m pcommon.Map) {
+				sl := m.PutEmptySlice(headerAttrSimulation)
+				sl.AppendEmpty().SetStr("true")
+				rsl := m.PutEmptySlice(headerAttrSimulationRunID)
+				rsl.AppendEmpty().SetStr("run-slice-2")
+			},
+			wantRunID: "run-slice-2",
+		},
+		{
+			name: "hyphenated otel semconv header",
+			setAttrs: func(m pcommon.Map) {
+				sl := m.PutEmptySlice(headerAttrSimulationHyphen)
+				sl.AppendEmpty().SetStr("true")
+				rsl := m.PutEmptySlice(headerAttrSimulationRunIDHyphen)
+				rsl.AppendEmpty().SetStr("run-hyphen-3")
+			},
+			wantRunID: "run-hyphen-3",
+		},
+		{
+			name: "bool header",
+			setAttrs: func(m pcommon.Map) {
+				m.PutBool(headerAttrSimulation, true)
+			},
+			wantRunID: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			traces := buildObserveSpanWith(user, true, "", false, sess, true)
+			tc.setAttrs(traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes())
+
+			rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 1 {
+				t.Fatalf("rows=%d want 1", len(rows))
+			}
+			attrs := rows[0]["attrs_string"].(map[string]string)
+			if attrs[resAttrSimulationOrigin] != simulationOriginValue {
+				t.Errorf("attrs_string[%q] = %q, want %q", resAttrSimulationOrigin, attrs[resAttrSimulationOrigin], simulationOriginValue)
+			}
+			if attrs[spanAttrSimulationRunID] != tc.wantRunID {
+				t.Errorf("attrs_string[%q] = %q, want %q", spanAttrSimulationRunID, attrs[spanAttrSimulationRunID], tc.wantRunID)
+			}
+			if rows[0]["end_user_id"] != nil || rows[0]["trace_session_id"] != nil {
+				t.Errorf("expected nil identity columns, got eu=%#v sess=%#v", rows[0]["end_user_id"], rows[0]["trace_session_id"])
+			}
+			if len(ids.EndUsers()) != 0 || len(ids.Sessions()) != 0 {
+				t.Errorf("expected zero identity rows, got eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+			}
+		})
+	}
+}
+
+func TestForwardedSimulationHeaderHMACRejectsSpoofing(t *testing.T) {
+	const secret = "test-sim-signing-secret"
+	const user, sess = "real-prod-user", "real-prod-sess"
+	t.Setenv(simulationHeaderSecretEnv, secret)
+	t.Setenv(simulationHeaderAllowUnsignedEnv, "")
+
+	// Spoofed unsigned header must be ignored when secret is configured.
+	spoofed := buildObserveSpanWith(user, true, "", false, sess, true)
+	spoofed.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(headerAttrSimulation, "true")
+	rows, ids, err := ConvertWithIdentities(context.Background(), spoofed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs := rows[0]["attrs_string"].(map[string]string)
+	if _, marked := attrs[resAttrSimulationOrigin]; marked {
+		t.Fatalf("spoofed header must not promote %q", resAttrSimulationOrigin)
+	}
+	if len(ids.EndUsers()) != 1 || len(ids.Sessions()) != 1 {
+		t.Fatalf("spoofed header must not skip identity rows: eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+	}
+
+	// Valid HMAC-signed slice header must be accepted and populate run_id from signed token.
+	signed := buildObserveSpanWith(user, true, "", false, sess, true)
+	sl := signed.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutEmptySlice(headerAttrSimulation)
+	sl.AppendEmpty().SetStr(testSignSimHeader("run-hmac-42", secret))
+	rows, ids, err = ConvertWithIdentities(context.Background(), signed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs = rows[0]["attrs_string"].(map[string]string)
+	if attrs[resAttrSimulationOrigin] != simulationOriginValue {
+		t.Fatalf("signed header failed to promote %q", resAttrSimulationOrigin)
+	}
+	if attrs[spanAttrSimulationRunID] != "run-hmac-42" {
+		t.Fatalf("attrs_string[%q] = %q, want run-hmac-42", spanAttrSimulationRunID, attrs[spanAttrSimulationRunID])
+	}
+	if len(ids.EndUsers()) != 0 || len(ids.Sessions()) != 0 {
+		t.Fatalf("signed header must suppress identity rows: eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+	}
+
+	// Signed token without run_id must NOT fall back to unsigned X-FI-Simulation-Run-Id.
+	signedNoRun := buildObserveSpanWith(user, true, "", false, sess, true)
+	noRunAttrs := signedNoRun.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
+	noRunAttrs.PutStr(headerAttrSimulation, testSignSimHeader("", secret))
+	noRunAttrs.PutStr(headerAttrSimulationRunID, "forged-run-id")
+	rows, _, err = ConvertWithIdentities(context.Background(), signedNoRun, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs = rows[0]["attrs_string"].(map[string]string)
+	if attrs[resAttrSimulationOrigin] != simulationOriginValue {
+		t.Fatalf("signed origin-only header failed to promote %q", resAttrSimulationOrigin)
+	}
+	if got := attrs[spanAttrSimulationRunID]; got != "" {
+		t.Fatalf("signed mode must ignore unsigned run-id header, got %q", got)
+	}
+}
+
+func TestForwardedSimulationHeaderPropagatesAcrossTraceSpansInBatch(t *testing.T) {
+	const secret = "test-batch-sim-secret"
+	t.Setenv(simulationHeaderSecretEnv, secret)
+	t.Setenv(simulationHeaderAllowUnsignedEnv, "")
+
+	traces := ptrace.NewTraces()
+	rs := traces.ResourceSpans().AppendEmpty()
+	rs.Resource().Attributes().PutStr("fi.project_id", stampProject)
+	rs.Resource().Attributes().PutStr("fi.org_id", stampOrg)
+	rs.Resource().Attributes().PutStr("project_type", "observe")
+	ss := rs.ScopeSpans().AppendEmpty().Spans()
+
+	simTraceID := pcommon.TraceID([16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16})
+	prodTraceID := pcommon.TraceID([16]byte{16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1})
+
+	// Simulated HTTP SERVER root span carries signed hyphenated header, no user/session.
+	httpRoot := ss.AppendEmpty()
+	httpRoot.SetTraceID(simTraceID)
+	httpRoot.SetSpanID(pcommon.SpanID([8]byte{1, 0, 0, 0, 0, 0, 0, 1}))
+	httpRoot.SetName("POST /chat")
+	httpRoot.Attributes().PutStr(headerAttrSimulationHyphen, testSignSimHeader("run-multi-1", secret))
+
+	// Child LLM span inside route handler carries user.id + session.id, NO HTTP header.
+	llmChild := ss.AppendEmpty()
+	llmChild.SetTraceID(simTraceID)
+	llmChild.SetParentSpanID(pcommon.SpanID([8]byte{1, 0, 0, 0, 0, 0, 0, 1}))
+	llmChild.SetSpanID(pcommon.SpanID([8]byte{1, 0, 0, 0, 0, 0, 0, 2}))
+	llmChild.SetName("llm.chat")
+	llmChild.Attributes().PutStr(attrUserID, "sim-child-user")
+	llmChild.Attributes().PutStr(attrSessionID, "sim-child-sess")
+
+	// Unrelated production trace in the same batch must keep its identity.
+	prodSpan := ss.AppendEmpty()
+	prodSpan.SetTraceID(prodTraceID)
+	prodSpan.SetSpanID(pcommon.SpanID([8]byte{2, 0, 0, 0, 0, 0, 0, 1}))
+	prodSpan.SetName("POST /prod")
+	prodSpan.Attributes().PutStr(attrUserID, "prod-user")
+	prodSpan.Attributes().PutStr(attrSessionID, "prod-sess")
+
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("rows=%d want 3", len(rows))
+	}
+	// Both root and child of sim trace must carry promoted marks and nil identity.
+	for _, idx := range []int{0, 1} {
+		attrs := rows[idx]["attrs_string"].(map[string]string)
+		if attrs[resAttrSimulationOrigin] != simulationOriginValue {
+			t.Errorf("row %d missing promoted %q", idx, resAttrSimulationOrigin)
+		}
+		if attrs[spanAttrSimulationRunID] != "run-multi-1" {
+			t.Errorf("row %d run_id = %q, want run-multi-1", idx, attrs[spanAttrSimulationRunID])
+		}
+		if rows[idx]["end_user_id"] != nil || rows[idx]["trace_session_id"] != nil {
+			t.Errorf("row %d leaked identity columns: eu=%#v sess=%#v", idx, rows[idx]["end_user_id"], rows[idx]["trace_session_id"])
+		}
+	}
+	// Production trace must remain unmarked and retain its identity.
+	prodAttrs := rows[2]["attrs_string"].(map[string]string)
+	if _, marked := prodAttrs[resAttrSimulationOrigin]; marked {
+		t.Fatalf("production span unexpectedly marked simulated")
+	}
+	if len(ids.EndUsers()) != 1 || len(ids.Sessions()) != 1 {
+		t.Fatalf("expected exactly 1 production user & session, got eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+	}
+	wantProdEU := detid.EndUserID(stampProject, stampOrg, "prod-user", "").String()
+	if ids.EndUsers()[0].EndUserID != wantProdEU {
+		t.Fatalf("unexpected end user id: got %s want %s", ids.EndUsers()[0].EndUserID, wantProdEU)
+	}
+}
+
+func TestSimulatorCallExecutionIDSkipsIdentity(t *testing.T) {
+	const user, sess = "voice-sim-user", "voice-sim-sess"
+	traces := buildObserveSpanWith(user, true, "", false, sess, true)
+	traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(spanAttrSimulationCallID, "call-exec-123")
+
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows[0]["end_user_id"] != nil || rows[0]["trace_session_id"] != nil {
+		t.Fatalf("expected nil identity columns, got eu=%#v sess=%#v", rows[0]["end_user_id"], rows[0]["trace_session_id"])
+	}
+	if len(ids.EndUsers()) != 0 || len(ids.Sessions()) != 0 {
+		t.Fatalf("expected zero identity rows, got eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+	}
+}
+
+func TestConvertTagTagsToTagsColumn(t *testing.T) {
+	t.Run("absent defaults to empty JSON array", func(t *testing.T) {
+		rows, err := Convert(buildOTLPSpan())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rows[0]["tags"]; got != "[]" {
+			t.Fatalf("tags = %#v, want %q", got, "[]")
+		}
+	})
+
+	t.Run("json encoded string array", func(t *testing.T) {
+		traces := buildOTLPSpan()
+		traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(
+			"tag.tags", `["prod","canary","team:core"]`,
+		)
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `["prod","canary","team:core"]`
+		if got := rows[0]["tags"]; got != want {
+			t.Fatalf("tags = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("native OTLP slice array", func(t *testing.T) {
+		traces := buildOTLPSpan()
+		slice := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutEmptySlice("tag.tags")
+		slice.AppendEmpty().SetStr("alpha")
+		slice.AppendEmpty().SetStr("beta")
+		slice.AppendEmpty().SetInt(7)
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `["alpha","beta","7"]`
+		if got := rows[0]["tags"]; got != want {
+			t.Fatalf("tags = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("json array with mixed scalar values and nulls", func(t *testing.T) {
+		traces := buildOTLPSpan()
+		traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(
+			"tag.tags", `["env", 42, true, null, ""]`,
+		)
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `["env","42","true"]`
+		if got := rows[0]["tags"]; got != want {
+			t.Fatalf("tags = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("empty and malformed encodings stay empty array", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			set  func(pcommon.Map)
+			want string
+		}{
+			{
+				name: "empty json array",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", "[]") },
+				want: "[]",
+			},
+			{
+				name: "empty slice",
+				set:  func(m pcommon.Map) { m.PutEmptySlice("tag.tags") },
+				want: "[]",
+			},
+			{
+				name: "plain single tag string",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", "smoke-tag") },
+				want: `["smoke-tag"]`,
+			},
+			{
+				name: "malformed json array",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", `["unterminated`) },
+				want: "[]",
+			},
+			{
+				name: "json object ignored",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", `{"k":"v"}`) },
+				want: "[]",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				traces := buildOTLPSpan()
+				tc.set(traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes())
+				rows, err := Convert(traces)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := rows[0]["tags"]; got != tc.want {
+					t.Fatalf("tags = %#v, want %q", got, tc.want)
+				}
+			})
+		}
+	})
+}
+
+func TestConvertTagTagsPropagatesToCuratedTrace(t *testing.T) {
+	projectID := "11111111-1111-4111-8111-111111111111"
+	traces := buildOTLPSpan()
+	rs := traces.ResourceSpans().At(0)
+	rs.Resource().Attributes().PutStr("fi.project_id", projectID)
+	ss := rs.ScopeSpans().At(0)
+	root := ss.Spans().At(0)
+	root.Attributes().PutStr("tag.tags", `["prod","canary"]`)
+
+	// Add a child span with an additional tag and a duplicate tag.
+	child := ss.Spans().AppendEmpty()
+	child.SetTraceID(root.TraceID())
+	child.SetSpanID([8]byte{0, 0, 0, 0, 0, 0, 0, 2})
+	child.SetParentSpanID(root.SpanID())
+	child.SetName("child-span")
+	child.SetStartTimestamp(root.StartTimestamp())
+	child.SetEndTimestamp(root.EndTimestamp())
+	child.Attributes().PutStr("tag.tags", `["canary","team:core"]`)
+
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rows[0]["tags"]; got != `["prod","canary"]` {
+		t.Fatalf("root spans.tags = %#v, want %q", got, `["prod","canary"]`)
+	}
+	if got := rows[1]["tags"]; got != `["canary","team:core"]` {
+		t.Fatalf("child spans.tags = %#v, want %q", got, `["canary","team:core"]`)
+	}
+	if len(ids.Traces()) != 1 {
+		t.Fatalf("expected 1 curated trace, got %d", len(ids.Traces()))
+	}
+	const wantTraceTags = `["prod","canary","team:core"]`
+	if got := ids.Traces()[0].Tags; got != wantTraceTags {
+		t.Fatalf("curated trace tags = %#v, want %q", got, wantTraceTags)
 	}
 }

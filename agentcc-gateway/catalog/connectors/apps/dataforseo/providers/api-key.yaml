@@ -1,0 +1,46 @@
+# DataForSEO's hosted MCP server (streamable HTTP) with HTTP Basic credentials sent as a Base64 token. Pages cited (saved under /tmp/b19pages/dataforseo/):
+#   https://dataforseo.com/model-context-protocol
+#     sha256 e83f916b31610831262f3723da4c81e86bffc19b10eb3dd0cc7c4b393cdc0c8b  (2026-11-21)
+# The key is sent as a header at a fixed vendor address.
+schema: "connector-manifest/v1#provider"
+app: dataforseo
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.dataforseo.com/v3/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Basic "
+      secret: true
+      label: Base64 API token
+      help: "In the DataForSEO API Access dashboard, copy the pre-encoded token, or Base64-encode your API login and password joined by a colon. Supply the encoded value without the Basic prefix. Calls are billed per request to your account."
+      helpUrl: https://dataforseo.com/model-context-protocol
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://dataforseo.com/model-context-protocol
+    fetchedAt: 2026-11-21
+  - fact: transport.variant
+    url: https://dataforseo.com/model-context-protocol
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://dataforseo.com/model-context-protocol
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://dataforseo.com/model-context-protocol
+    fetchedAt: 2026-11-21

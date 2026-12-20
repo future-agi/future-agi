@@ -1,0 +1,753 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.dronedeploy.com/",
+    "sha256": "1e1b49b531ed138382ed5a244a81256f886ea661dadfe0b56815f000dbf7fd24"
+  },
+  "tools": [
+    {
+      "name": "list_flight_plans",
+      "title": "List DroneDeploy flight plans",
+      "description": "Retrieve a paginated list of flight plans from DroneDeploy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flight plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flight_plan",
+      "title": "Get DroneDeploy flight plan",
+      "description": "Fetch full details for one DroneDeploy flight plan by plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "DroneDeploy flight plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flight_plan",
+      "title": "Create DroneDeploy flight plan",
+      "description": "Create a new flight plan record in DroneDeploy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Site aerial survey flight plan"
+          },
+          "geometry": {
+            "type": "array",
+            "description": "Polygon lat/lng mission boundary",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "name",
+          "geometry"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_flight_plan",
+      "title": "Update DroneDeploy flight plan",
+      "description": "Update fields on an existing DroneDeploy flight plan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "DroneDeploy flight plan identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Site aerial survey flight plan"
+          },
+          "geometry": {
+            "type": "array",
+            "description": "Polygon lat/lng mission boundary",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_flight_plan",
+      "title": "Delete DroneDeploy flight plan",
+      "description": "Permanently delete a flight plan from DroneDeploy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "DroneDeploy flight plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_map_exports",
+      "title": "List DroneDeploy map exports",
+      "description": "Retrieve a paginated list of map exports from DroneDeploy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum map exports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_map_export",
+      "title": "Get DroneDeploy map export",
+      "description": "Fetch full details for one DroneDeploy map export by export_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/exports/{export_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "export_id": {
+            "type": "string",
+            "description": "DroneDeploy map export identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "export_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_map_export",
+      "title": "Create DroneDeploy map export",
+      "description": "Create a new map export record in DroneDeploy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Processed map plan ID"
+          },
+          "layer": {
+            "type": "string",
+            "description": "Orthomosaic, Elevation, or PointCloud"
+          },
+          "file_format": {
+            "type": "string",
+            "description": "geotiff, las, or obj"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "plan_id",
+          "layer",
+          "file_format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_map_export",
+      "title": "Delete DroneDeploy map export",
+      "description": "Permanently delete a map export from DroneDeploy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/exports/{export_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "export_id": {
+            "type": "string",
+            "description": "DroneDeploy map export identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "export_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_site_annotations",
+      "title": "List DroneDeploy site annotations",
+      "description": "Retrieve a paginated list of site annotations from DroneDeploy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/plans/{plan_id}/annotations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "DroneDeploy plan ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum site annotations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_site_annotation",
+      "title": "Get DroneDeploy site annotation",
+      "description": "Fetch full details for one DroneDeploy site annotation by annotation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/plans/{plan_id}/annotations/{annotation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "DroneDeploy plan ID"
+          },
+          "annotation_id": {
+            "type": "string",
+            "description": "DroneDeploy site annotation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "plan_id",
+          "annotation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_site_annotation",
+      "title": "Create DroneDeploy site annotation",
+      "description": "Create a new site annotation record in DroneDeploy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/plans/{plan_id}/annotations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "DroneDeploy plan ID"
+          },
+          "annotation_type": {
+            "type": "string",
+            "description": "VOLUME, AREA, or LOCATION"
+          },
+          "geometry": {
+            "type": "array",
+            "description": "Annotated vertex list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "plan_id",
+          "annotation_type",
+          "geometry"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_site_annotation",
+      "title": "Update DroneDeploy site annotation",
+      "description": "Update fields on an existing DroneDeploy site annotation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/plans/{plan_id}/annotations/{annotation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "DroneDeploy plan ID"
+          },
+          "annotation_id": {
+            "type": "string",
+            "description": "DroneDeploy site annotation identifier"
+          },
+          "annotation_type": {
+            "type": "string",
+            "description": "VOLUME, AREA, or LOCATION"
+          },
+          "geometry": {
+            "type": "array",
+            "description": "Annotated vertex list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "plan_id",
+          "annotation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_site_annotation",
+      "title": "Delete DroneDeploy site annotation",
+      "description": "Permanently delete a site annotation from DroneDeploy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/plans/{plan_id}/annotations/{annotation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "DroneDeploy plan ID"
+          },
+          "annotation_id": {
+            "type": "string",
+            "description": "DroneDeploy site annotation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "plan_id",
+          "annotation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_site_folders",
+      "title": "List DroneDeploy site folders",
+      "description": "Retrieve a paginated list of site folders from DroneDeploy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum site folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_site_folder",
+      "title": "Get DroneDeploy site folder",
+      "description": "Fetch full details for one DroneDeploy site folder by folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/folders/{folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "DroneDeploy site folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_site_folder",
+      "title": "Create DroneDeploy site folder",
+      "description": "Create a new site folder record in DroneDeploy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Job site project folder name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_site_folder",
+      "title": "Update DroneDeploy site folder",
+      "description": "Update fields on an existing DroneDeploy site folder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/folders/{folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "DroneDeploy site folder identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Job site project folder name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "compute_stockpile_vol",
+      "title": "Compute aerial stockpile volume",
+      "description": "Calculate cut-and-fill cubic yardage for a drawn quarry or construction polygon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/plans/{plan_id}/annotations/{annotation_id}/volume"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Plan ID"
+          },
+          "annotation_id": {
+            "type": "string",
+            "description": "Volume polygon ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "plan_id",
+          "annotation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_ortho_stitch",
+      "title": "Start DroneDeploy map stitching",
+      "description": "Kick off cloud photogrammetry processing after raw UAV image upload.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/plans/{plan_id}/process"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Plan ID"
+          },
+          "terrain_mode": {
+            "type": "string",
+            "description": "structures or terrain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.dronedeploy.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gdal-gis-mcp"
+version: "1.0.0"
+name: "GDAL Spatial Local MCP"
+description: "Reproject GeoTIFF rasters, clip shapefiles, and convert GeoParquet files locally via GDAL MCP."
+vendor:
+  name: "OSGeo GDAL"
+  domains:
+    - "gdal.org"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "geospatial"
+  - "gis"
+  - "mcp-local"
+tags:
+  - "gdal"
+  - "ogr"
+  - "geotiff"
+  - "stdio"
+docsUrl: "https://gdal.org/en/stable/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://gdal.org/en/stable/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,670 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.payoneer.com/docs/mass-payouts-and-services.html",
+    "sha256": "befab913dc2e9e3ba6e3be98ad365b390aaa571f4e24526b88bf3f9c81366e15"
+  },
+  "tools": [
+    {
+      "name": "list_payoneer_payees",
+      "title": "List Payoneer payoneer payees",
+      "description": "Retrieve a paginated list of payoneer payees from Payoneer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/payees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/INACTIVE/SUSPENDED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum payoneer payees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_payoneer_payee",
+      "title": "Get Payoneer payoneer payee",
+      "description": "Fetch full details for one Payoneer payoneer payee by payoneer_payee_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/payees/{payoneer_payee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/INACTIVE/SUSPENDED"
+          },
+          "payoneer_payee_id": {
+            "type": "string",
+            "description": "Payoneer payoneer payee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com",
+        "required": [
+          "payoneer_payee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_payoneer_payee",
+      "title": "Create Payoneer payoneer payee",
+      "description": "Create a new payoneer payee record in Payoneer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/payees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/INACTIVE/SUSPENDED"
+          },
+          "payee_id": {
+            "type": "string",
+            "description": "External payee identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Payee email address"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com",
+        "required": [
+          "payee_id",
+          "email",
+          "country"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_payoneer_payee",
+      "title": "Update Payoneer payoneer payee",
+      "description": "Update fields on an existing Payoneer payoneer payee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/payees/{payoneer_payee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/INACTIVE/SUSPENDED"
+          },
+          "payoneer_payee_id": {
+            "type": "string",
+            "description": "Payoneer payoneer payee identifier"
+          },
+          "payee_id": {
+            "type": "string",
+            "description": "External payee identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Payee email address"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com",
+        "required": [
+          "payoneer_payee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_payoneer_payouts",
+      "title": "List Payoneer payoneer payouts",
+      "description": "Retrieve a paginated list of payoneer payouts from Payoneer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Transferred/Pending/Cancelled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum payoneer payouts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_payoneer_payout",
+      "title": "Get Payoneer payoneer payout",
+      "description": "Fetch full details for one Payoneer payoneer payout by payoneer_payout_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/payouts/{payoneer_payout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Transferred/Pending/Cancelled"
+          },
+          "payoneer_payout_id": {
+            "type": "string",
+            "description": "Payoneer payoneer payout identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com",
+        "required": [
+          "payoneer_payout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_payoneer_payout",
+      "title": "Create Payoneer payoneer payout",
+      "description": "Create a new payoneer payout record in Payoneer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Transferred/Pending/Cancelled"
+          },
+          "payee_id": {
+            "type": "string",
+            "description": "Payoneer payee ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Payout amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com",
+        "required": [
+          "payee_id",
+          "amount",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_payoneer_payout",
+      "title": "Update Payoneer payoneer payout",
+      "description": "Update fields on an existing Payoneer payoneer payout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/payouts/{payoneer_payout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Transferred/Pending/Cancelled"
+          },
+          "payoneer_payout_id": {
+            "type": "string",
+            "description": "Payoneer payoneer payout identifier"
+          },
+          "payee_id": {
+            "type": "string",
+            "description": "Payoneer payee ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Payout amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com",
+        "required": [
+          "payoneer_payout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_payoneer_balances",
+      "title": "List Payoneer payoneer balances",
+      "description": "Retrieve a paginated list of payoneer balances from Payoneer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/balances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "program_id": {
+            "type": "string",
+            "description": "Partner program ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum payoneer balances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_payoneer_balance",
+      "title": "Get Payoneer payoneer balance",
+      "description": "Fetch full details for one Payoneer payoneer balance by payoneer_balance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/balances/{payoneer_balance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "program_id": {
+            "type": "string",
+            "description": "Partner program ID"
+          },
+          "payoneer_balance_id": {
+            "type": "string",
+            "description": "Payoneer payoneer balance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com",
+        "required": [
+          "payoneer_balance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_payoneer_balances",
+      "title": "Search Payoneer payoneer balances",
+      "description": "Search and filter Payoneer payoneer balances by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/balances/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "program_id": {
+            "type": "string",
+            "description": "Partner program ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for payoneer balances"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_payoneer_fx_quotes",
+      "title": "List Payoneer payoneer fx quotes",
+      "description": "Retrieve a paginated list of payoneer fx quotes from Payoneer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/fx/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_currency": {
+            "type": "string",
+            "description": "Destination currency"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum payoneer fx quotes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_payoneer_fx_quote",
+      "title": "Get Payoneer payoneer fx quote",
+      "description": "Fetch full details for one Payoneer payoneer fx quote by payoneer_fx_quote_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/fx/quotes/{payoneer_fx_quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_currency": {
+            "type": "string",
+            "description": "Destination currency"
+          },
+          "payoneer_fx_quote_id": {
+            "type": "string",
+            "description": "Payoneer payoneer fx quote identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com",
+        "required": [
+          "payoneer_fx_quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_payoneer_fx_quotes",
+      "title": "Search Payoneer payoneer fx quotes",
+      "description": "Search and filter Payoneer payoneer fx quotes by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/fx/quotes/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_currency": {
+            "type": "string",
+            "description": "Destination currency"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for payoneer fx quotes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_payoneer_payout",
+      "title": "Cancel Payoneer Payout",
+      "description": "Cancel a pending Payoneer mass disbursement prior to clearing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/v4/payouts/{client_ref_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_ref_id": {
+            "type": "string",
+            "description": "Client payout reference ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com",
+        "required": [
+          "client_ref_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_payoneer_reglink",
+      "title": "Generate Payoneer Payee Onboarding Link",
+      "description": "Create a hosted KYC and bank-onboarding URL for a new payee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/payees/registration-link"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payee_id": {
+            "type": "string",
+            "description": "External payee ID"
+          },
+          "redirect_url": {
+            "type": "string",
+            "description": "Post-onboarding callback URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com",
+        "required": [
+          "payee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_payoneer_payee_status",
+      "title": "Check Payoneer Payee Status",
+      "description": "Verify KYC approval and payout readiness for a payee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/payees/{payee_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payee_id": {
+            "type": "string",
+            "description": "Payee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payoneer.com",
+        "required": [
+          "payee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

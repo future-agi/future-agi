@@ -1,0 +1,66 @@
+# Similarweb's hosted MCP server. Its protected-resource metadata names an
+# authorization server that advertises a registration endpoint, so clients
+# register dynamically, and one scope, read. The server also accepts an api-
+# key header, but the vendor page read for this record does not state the
+# header's shape, so only OAuth is recorded. EE cannot register a client, so
+# it gets none.
+schema: "connector-manifest/v1#provider"
+app: similarweb
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.similarweb.com
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://mcp-auth.similarweb.com/authorize
+    tokenUrl: https://mcp-auth.similarweb.com/token
+    scopes: [read]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.similarweb.com/api-v5/similarweb-mcp/mcp-setup
+    fetchedAt: 2026-11-20
+  - fact: transport.url
+    url: https://mcp.similarweb.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://docs.similarweb.com/api-v5/similarweb-mcp/mcp-setup
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://mcp-auth.similarweb.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp-auth.similarweb.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp-auth.similarweb.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.pkce
+    url: https://mcp-auth.similarweb.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.clientAuth
+    url: https://mcp-auth.similarweb.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.registration
+    url: https://mcp-auth.similarweb.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.scopes
+    url: https://mcp.similarweb.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-20
+x-omega: { ee: exclude }

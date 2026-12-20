@@ -1,0 +1,97 @@
+import React from "react";
+import { render, screen } from "@testing-library/react";
+import { HelmetProvider } from "react-helmet-async";
+import { MemoryRouter, Outlet } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  deploymentMode: {
+    isOSS: false,
+    isCloud: false,
+    isSuccess: false,
+    isLoading: true,
+  },
+  initGoogleAnalytics: vi.fn(),
+}));
+
+vi.mock("src/utils/googleAnalytics", () => ({
+  initGoogleAnalytics: (...args) => mocks.initGoogleAnalytics(...args),
+}));
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ user: null, authenticated: false, loading: false }),
+}));
+vi.mock("src/auth/guard", async (importOriginal) => {
+  const actual = await importOriginal();
+  const pass = ({ children }) => children ?? <Outlet />;
+  return Object.fromEntries(Object.keys(actual).map((name) => [name, pass]));
+});
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({ currentWorkspaceRole: null }),
+}));
+vi.mock("src/hooks/useDeploymentMode", () => ({
+  useDeploymentMode: () => mocks.deploymentMode,
+  usePostLoginPath: () => "/dashboard/develop",
+}));
+vi.mock("src/sections/omega/shell/useOmegaConsole", () => ({
+  useOmegaConsole: () => ({ enabled: false, pending: false }),
+}));
+vi.mock("src/pages/auth/jwt/login", () => ({
+  default: () => <div data-testid="login-page-rendered">Login form ready</div>,
+}));
+vi.mock("src/pages/auth/jwt/register", () => ({
+  default: () => (
+    <div data-testid="register-page-rendered">Register form ready</div>
+  ),
+}));
+vi.mock("src/components/loading-screen", () => ({
+  SplashScreen: () => <div data-testid="splash-screen">Loading...</div>,
+  LoadingScreen: () => <div data-testid="loading-screen">Loading...</div>,
+}));
+
+import Router from "../index";
+import { preloadAuthRouteForPath } from "../auth";
+
+const renderAt = (url) =>
+  render(
+    <HelmetProvider>
+      <MemoryRouter initialEntries={[url]}>
+        <Router />
+      </MemoryRouter>
+    </HelmetProvider>,
+  );
+
+describe("Router auth fast path", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.deploymentMode = {
+      isOSS: false,
+      isCloud: false,
+      isSuccess: false,
+      isLoading: true,
+    };
+  });
+
+  it("renders /auth/jwt/login immediately without blocking on deployment-info while still deferring GA", async () => {
+    renderAt("/auth/jwt/login");
+
+    expect(await screen.findByTestId("login-page-rendered")).toBeTruthy();
+    expect(screen.queryByTestId("splash-screen")).toBeNull();
+    expect(mocks.initGoogleAnalytics).not.toHaveBeenCalled();
+  });
+
+  it("still holds dashboard routes behind SplashScreen while deployment-info is loading", () => {
+    renderAt("/dashboard/settings/pricing?upgrade=success");
+
+    expect(screen.getByTestId("splash-screen")).toBeTruthy();
+    expect(mocks.initGoogleAnalytics).not.toHaveBeenCalled();
+  });
+
+  it("preloads only matching auth route chunks on demand", async () => {
+    expect(preloadAuthRouteForPath("/dashboard/develop")).toBeNull();
+    const loginPreload = preloadAuthRouteForPath("/auth/jwt/login");
+    const registerPreload = preloadAuthRouteForPath("/auth/jwt/register");
+    expect(loginPreload).toBeInstanceOf(Promise);
+    expect(registerPreload).toBeInstanceOf(Promise);
+    await Promise.all([loginPreload, registerPreload]);
+  });
+});

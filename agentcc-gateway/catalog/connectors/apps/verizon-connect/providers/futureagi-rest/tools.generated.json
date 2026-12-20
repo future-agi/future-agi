@@ -1,0 +1,675 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.verizonconnect.com/",
+    "sha256": "f0f6eca58fb809939c77540354e0ef56f703739dcb80004673ee3e16fcae8b83"
+  },
+  "tools": [
+    {
+      "name": "list_reveal_vehicles",
+      "title": "List Verizon Connect reveal vehicles",
+      "description": "Retrieve a paginated list of reveal vehicles from Verizon Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rad/v1/vehicles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reveal vehicles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reveal_vehicle",
+      "title": "Get Verizon Connect reveal vehicle",
+      "description": "Fetch full details for one Verizon Connect reveal vehicle by vehicle_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rad/v1/vehicles/{vehicle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Verizon Connect reveal vehicle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_reveal_vehicle",
+      "title": "Create Verizon Connect reveal vehicle",
+      "description": "Create a new reveal vehicle record in Verizon Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rad/v1/vehicles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_number": {
+            "type": "string",
+            "description": "Fleet vehicle unit number"
+          },
+          "license_plate": {
+            "type": "string",
+            "description": "Registration plate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com",
+        "required": [
+          "vehicle_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_reveal_vehicle",
+      "title": "Update Verizon Connect reveal vehicle",
+      "description": "Update fields on an existing Verizon Connect reveal vehicle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rad/v1/vehicles/{vehicle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Verizon Connect reveal vehicle identifier"
+          },
+          "vehicle_number": {
+            "type": "string",
+            "description": "Fleet vehicle unit number"
+          },
+          "license_plate": {
+            "type": "string",
+            "description": "Registration plate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_reveal_geofences",
+      "title": "List Verizon Connect reveal geofences",
+      "description": "Retrieve a paginated list of reveal geofences from Verizon Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rad/v1/geofences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reveal geofences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reveal_geofence",
+      "title": "Get Verizon Connect reveal geofence",
+      "description": "Fetch full details for one Verizon Connect reveal geofence by place_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rad/v1/geofences/{place_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "place_id": {
+            "type": "string",
+            "description": "Verizon Connect reveal geofence identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com",
+        "required": [
+          "place_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_reveal_geofence",
+      "title": "Create Verizon Connect reveal geofence",
+      "description": "Create a new reveal geofence record in Verizon Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rad/v1/geofences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Job site geofence title"
+          },
+          "radius_meters": {
+            "type": "integer",
+            "description": "Circular fence radius in meters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com",
+        "required": [
+          "name",
+          "radius_meters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_reveal_geofence",
+      "title": "Update Verizon Connect reveal geofence",
+      "description": "Update fields on an existing Verizon Connect reveal geofence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rad/v1/geofences/{place_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "place_id": {
+            "type": "string",
+            "description": "Verizon Connect reveal geofence identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Job site geofence title"
+          },
+          "radius_meters": {
+            "type": "integer",
+            "description": "Circular fence radius in meters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com",
+        "required": [
+          "place_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_reveal_geofence",
+      "title": "Delete Verizon Connect reveal geofence",
+      "description": "Permanently delete a reveal geofence from Verizon Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rad/v1/geofences/{place_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "place_id": {
+            "type": "string",
+            "description": "Verizon Connect reveal geofence identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com",
+        "required": [
+          "place_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_field_jobs",
+      "title": "List Verizon Connect field jobs",
+      "description": "Retrieve a paginated list of field jobs from Verizon Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rad/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum field jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_field_job",
+      "title": "Get Verizon Connect field job",
+      "description": "Fetch full details for one Verizon Connect field job by job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rad/v1/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Verizon Connect field job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_field_job",
+      "title": "Create Verizon Connect field job",
+      "description": "Create a new field job record in Verizon Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rad/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_number": {
+            "type": "string",
+            "description": "Field work order ID"
+          },
+          "scheduled_start": {
+            "type": "string",
+            "description": "ISO arrival target"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com",
+        "required": [
+          "job_number",
+          "scheduled_start"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_field_job",
+      "title": "Update Verizon Connect field job",
+      "description": "Update fields on an existing Verizon Connect field job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rad/v1/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Verizon Connect field job identifier"
+          },
+          "job_number": {
+            "type": "string",
+            "description": "Field work order ID"
+          },
+          "scheduled_start": {
+            "type": "string",
+            "description": "ISO arrival target"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_field_job",
+      "title": "Delete Verizon Connect field job",
+      "description": "Permanently delete a field job from Verizon Connect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rad/v1/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Verizon Connect field job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vehicle_alerts",
+      "title": "List Verizon Connect vehicle alerts",
+      "description": "Retrieve a paginated list of vehicle alerts from Verizon Connect.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rad/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vehicle alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vehicle_alert",
+      "title": "Get Verizon Connect vehicle alert",
+      "description": "Fetch full details for one Verizon Connect vehicle alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rad/v1/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Verizon Connect vehicle alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_vehicle_alerts",
+      "title": "Search Verizon Connect vehicle alerts",
+      "description": "Search and filter Verizon Connect vehicle alerts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rad/v1/alerts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for vehicle alerts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reveal_gps_pings",
+      "title": "Fetch Verizon Connect live GPS",
+      "description": "Retrieve most recent GPS coordinates, ignition status, and street address.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rad/v1/vehicles/{vehicle_number}/location"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_number": {
+            "type": "string",
+            "description": "Fleet vehicle number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com",
+        "required": [
+          "vehicle_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "assign_driver_vehicle",
+      "title": "Assign driver to Reveal vehicle",
+      "description": "Bind a field technician driver ID to an assigned service vehicle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rad/v1/drivers/assignments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "driver_number": {
+            "type": "string",
+            "description": "Driver ID"
+          },
+          "vehicle_number": {
+            "type": "string",
+            "description": "Vehicle ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fim.api.us.fleetmatics.com",
+        "required": [
+          "driver_number",
+          "vehicle_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

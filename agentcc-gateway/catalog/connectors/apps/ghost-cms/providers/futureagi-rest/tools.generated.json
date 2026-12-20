@@ -1,0 +1,138 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://ghost.org/docs/admin-api/",
+    "sha256": "7a8963762d985be8e69177db5a0eb0fd9ee5b0a065111c30ea54a8e2d9edde67"
+  },
+  "tools": [
+    {
+      "name": "list_posts",
+      "title": "List Ghost CMS posts",
+      "description": "List published and draft posts in Ghost CMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ghost/api/admin/posts/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "filter": {
+            "type": "string",
+            "description": "NQL filter expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-publication.ghost.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_post",
+      "title": "Create Ghost CMS post",
+      "description": "Create a new blog post or newsletter draft in Ghost CMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ghost/api/admin/posts/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "posts": {
+            "type": "array",
+            "description": "Array of {title, html, status} post objects",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "posts"
+        ],
+        "x-origin": "https://your-publication.ghost.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_members",
+      "title": "List Ghost members",
+      "description": "List newsletter subscribers and paid members in Ghost.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ghost/api/admin/members/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-publication.ghost.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tags",
+      "title": "List Ghost tags",
+      "description": "List content tags configured in Ghost CMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ghost/api/admin/tags/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://your-publication.ghost.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
