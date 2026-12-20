@@ -767,6 +767,13 @@ class APIKeyBulkResponseSerializer(serializers.Serializer):
         allow_null=True,
         help_text="Primary-key cursor for the next page when limit is provided and more live keys remain.",
     )
+    versions = serializers.DictField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        help_text="The sync_version of each key in result, by its id. The version "
+        "rises with every change to what the gateway loads of the key; the gateway "
+        "keeps a key it holds at a higher version rather than load an older row.",
+    )
 
 
 class OrgConfigBulkItemSerializer(serializers.Serializer):

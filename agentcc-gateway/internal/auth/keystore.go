@@ -253,6 +253,16 @@ type KeyStore struct {
 	// through that pull's complete, empty response.
 	newKeyGrace time.Duration
 
+	// versions keeps, by key ID, the control plane's version of each synced
+	// key the store holds: the highest version a versioned update applied
+	// or a key list row loaded. The control plane raises a key's version
+	// with every change to what the gateway is sent of it, so an update at
+	// or below the version held, or a list row below it, is older than what
+	// the store has and changes nothing (see UpdateVersioned and
+	// syncFromListLocked). A key no versioned change has reached has none.
+	// Guarded by mu.
+	versions map[string]int64
+
 	// monoNow reads the store's monotonic clock. Tests replace it.
 	monoNow func() time.Duration
 	// legacyConfigIDs holds the key_N id each managed config key had before
@@ -291,6 +301,7 @@ func NewKeyStore(cfg config.AuthConfig, controlPlane ...bool) *KeyStore {
 		blockedHashes: make(map[string]bool),
 		configRefused: make(map[string]int),
 		newKeyGrace:   keySyncNewKeyGrace(cfg.KeySyncNewKeyGraceSeconds),
+		versions:      make(map[string]int64),
 		monoNow:       func() time.Duration { return time.Since(start) },
 	}
 
@@ -902,6 +913,40 @@ func (ks *KeyStore) Update(id string, name, owner *string, models, providers []s
 	if !ok {
 		return nil, ErrKeyNotFound
 	}
+	return ks.updateLocked(key, name, owner, models, providers, metadata, enforcement...)
+}
+
+// UpdateVersioned is Update at version, the control plane's version of the
+// key; 0, from a control plane that predates versions, is Update. A versioned
+// update of a synced key applies only when version is above the version the
+// store holds for it (see KeyStore.versions): at or below it, the store
+// already has this change or a newer one, and the key is returned as it is.
+// An applied one records version. A config.yaml key is updated as Update
+// does, and keeps no version.
+func (ks *KeyStore) UpdateVersioned(id string, version int64, name, owner *string, models, providers []string, metadata map[string]string, enforcement ...string) (*APIKey, error) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+
+	key, ok := ks.byID[id]
+	if !ok {
+		return nil, ErrKeyNotFound
+	}
+	versioned := version > 0 && key.Source != "config"
+	if versioned && version <= ks.versions[id] {
+		return key, nil
+	}
+	next, err := ks.updateLocked(key, name, owner, models, providers, metadata, enforcement...)
+	if err != nil {
+		return nil, err
+	}
+	if versioned {
+		ks.versions[id] = version
+	}
+	return next, nil
+}
+
+// updateLocked applies an update to key; see Update. The caller holds ks.mu.
+func (ks *KeyStore) updateLocked(key *APIKey, name, owner *string, models, providers []string, metadata map[string]string, enforcement ...string) (*APIKey, error) {
 	if changed := reservedChanges(key, metadata); len(changed) > 0 {
 		return nil, &ReservedMetadataError{Keys: changed}
 	}
@@ -977,6 +1022,10 @@ type SyncedKey struct {
 	Metadata            map[string]string
 	CreatedAt           *time.Time
 	ExpiresAt           *time.Time
+	// Version is the control plane's version of the key, from the key list's
+	// versions map; 0 from a control plane that predates versions and for a
+	// pushed key.
+	Version int64
 }
 
 // SyncedKeyFromContract checks and converts a key as the control plane sends
@@ -1365,6 +1414,9 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 	// and their original CreatedAt so re-syncs never reset creation time.
 	// Revoke ends a key's grace window, so a kept key is never a revoked one.
 	revoked := make(map[string]bool)
+	// The synced keys removed below, by ID: a row older than the version the
+	// store holds for its key puts the key back instead of loading.
+	removedByID := make(map[string]*APIKey)
 	prevCreatedAt := make(map[string]time.Time)
 	// The expiry the admin API set on a key it created: the reloaded key keeps
 	// it whatever the list says (see APIKey.createdExpiresAt).
@@ -1396,6 +1448,7 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 		if key.Status == "revoked" {
 			revoked[hash] = true
 		}
+		removedByID[key.ID] = key
 		delete(ks.byHash, hash)
 		delete(ks.byID, key.ID)
 	}
@@ -1423,6 +1476,17 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 		if idTaken(ks.byID, id, sk) {
 			continue
 		}
+		// A row older than the version the store holds for its key was read
+		// before a change the store already has: the key the store held stays
+		// as it was.
+		if held := removedByID[id]; held != nil && sk.Version > 0 && sk.Version < ks.versions[id] {
+			if _, taken := ks.byHash[held.KeyHash]; !taken {
+				ks.byHash[held.KeyHash] = held
+				ks.byID[id] = held
+				loaded++
+			}
+			continue
+		}
 
 		// If a preserved newly added key is now present in the control-plane
 		// snapshot under a different ID, remove the stale local ID entry.
@@ -1433,6 +1497,11 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 		}
 
 		key := syncedKeyToAPIKey(sk, id)
+		if sk.Version > 0 {
+			ks.versions[id] = sk.Version
+		} else {
+			delete(ks.versions, id)
+		}
 		if (sk.CreatedAt == nil || sk.CreatedAt.IsZero()) && !prevCreatedAt[sk.KeyHash].IsZero() {
 			key.CreatedAt = prevCreatedAt[sk.KeyHash]
 		}
@@ -1449,6 +1518,13 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 		ks.byHash[sk.KeyHash] = key
 		ks.byID[id] = key
 		loaded++
+	}
+
+	// A key the store no longer holds keeps no version.
+	for id := range ks.versions {
+		if ks.byID[id] == nil {
+			delete(ks.versions, id)
+		}
 	}
 
 	return loaded, true

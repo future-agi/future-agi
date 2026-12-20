@@ -75,6 +75,18 @@ class AgentccAPIKey(BaseModel):
     expires_at = models.DateTimeField(null=True, blank=True)
     is_platform_key = models.BooleanField(default=False, db_default=False)
     encrypted_raw_key = models.BinaryField(null=True, blank=True)
+    # The key's version as the gateway loads it. A database trigger owns it
+    # (migration 0055): a change to any column the gateway loads, or to
+    # whether it serves the key at all, raises it in the same statement,
+    # above every version any row with this gateway_key_id has had, and
+    # nothing lowers it. Writers never set it, except to raise it on purpose
+    # with F("sync_version") + 1.
+    sync_version = models.BigIntegerField(default=1, db_default=1)
+    # The highest sync_version the gateway confirmed for this row. A row whose
+    # sync_version is above it is still to be sent (see
+    # auth_bridge.sweep_gateway_key_notices). The trigger never lets a change
+    # mark itself confirmed; only a write of the confirmation alone raises it.
+    gateway_notified_version = models.BigIntegerField(default=0, db_default=0)
 
     class Meta:
         db_table = "agentcc_api_key"

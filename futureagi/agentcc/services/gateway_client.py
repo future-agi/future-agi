@@ -206,8 +206,15 @@ class GatewayClient:
     def get_key(self, key_id):
         return self._request("GET", f"/-/keys/{key_id}")
 
-    def revoke_key(self, key_id):
-        return self._request("DELETE", f"/-/keys/{key_id}")
+    def revoke_key(self, key_id, sync_version=None, timeout=None):
+        """Disable a key. ``sync_version`` is the key's version as disabled
+        (see _key_notice_options); ``timeout`` is in seconds, DEFAULT_TIMEOUT
+        when not given."""
+        return self._request(
+            "DELETE",
+            f"/-/keys/{key_id}",
+            **_key_notice_options(sync_version, timeout),
+        )
 
     def import_committed_key(self, payload):
         """Import one committed key hash and return True when the gateway accepted it."""
@@ -229,7 +236,11 @@ class GatewayClient:
         body = ImportKeysRequest(keys=keys).model_dump(exclude_none=True)
         return self._request("POST", "/-/keys/sync", json_body=body)
 
-    def update_key(self, key_id, **kwargs):
+    def update_key(self, key_id, sync_version=None, timeout=None, **kwargs):
+        """Send the update-contract fields given in ``kwargs``.
+        ``sync_version`` is the key's version as updated (see
+        _key_notice_options); ``timeout`` is in seconds, DEFAULT_TIMEOUT when
+        not given."""
         body = {}
         for field in (
             "name",
@@ -246,7 +257,12 @@ class GatewayClient:
                     else kwargs[field]
                 )
         body = UpdateKeyRequest.model_validate(body).model_dump(exclude_none=True)
-        return self._request("PUT", f"/-/keys/{key_id}", json_body=body)
+        return self._request(
+            "PUT",
+            f"/-/keys/{key_id}",
+            json_body=body,
+            **_key_notice_options(sync_version, timeout),
+        )
 
     # --- Config Management ---
 
@@ -654,6 +670,23 @@ def get_gateway_client():
         admin_token=AGENTCC_ADMIN_TOKEN,
         admin_base_url=admin_url,
     )
+
+
+def _key_notice_options(sync_version, timeout):
+    """The extra request options of a key notice: the key's version as the
+    ``sync_version`` query parameter, and a timeout. Empty when neither is
+    given, so an unversioned notice is sent exactly as before.
+
+    The version travels as a query parameter, not in the body: a gateway that
+    predates versions refuses a body field it does not know, but ignores a
+    parameter and applies the notice as before.
+    """
+    options = {}
+    if sync_version is not None:
+        options["params"] = {"sync_version": str(int(sync_version))}
+    if timeout is not None:
+        options["timeout"] = timeout
+    return options
 
 
 def _stringify_metadata(metadata):

@@ -38,6 +38,11 @@ class APIKeyBulkView(APIView):
     ``result``) the marker is left out; an error response never carries it.
     The payload and completeness marker use the same primary-database rows.
 
+    ``versions`` maps the gateway ID of each key in ``result`` to its
+    ``sync_version``, which the database raises with every change to what the
+    gateway loads. A gateway that reads it keeps a key it holds at a higher
+    version rather than load an older row; one that predates it ignores it.
+
     Authenticated by admin token (not user JWT).
     """
 
@@ -97,7 +102,7 @@ class APIKeyBulkView(APIView):
                 qs = _live_keys().order_by("id")
                 if after_id is not None:
                     qs = qs.filter(id__gt=after_id)
-                values_qs = qs.values(*BULK_KEY_VALUE_FIELDS)
+                values_qs = qs.values(*BULK_KEY_VALUE_FIELDS, "sync_version")
                 if limit is not None:
                     rows = list(values_qs[: limit + 1])
                     has_more = len(rows) > limit
@@ -117,8 +122,16 @@ class APIKeyBulkView(APIView):
                     for row in loadable_rows
                 ]
                 complete = all(row["key_hash"] for row in page_rows)
+                # Each served key's version, by gateway ID: the gateway loads a
+                # key's row only at or above the version it holds for the key.
+                versions = {
+                    row["gateway_key_id"]: row["sync_version"]
+                    for row in page_rows
+                    if row["key_hash"]
+                }
 
             response = self._gm.success_response(result)
+            response.data["versions"] = versions
             if has_more:
                 response.data["next_after_id"] = str(page_rows[-1]["id"])
             # Set only once every loadable key in this slice is in result: a key
