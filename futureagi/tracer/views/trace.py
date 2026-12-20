@@ -105,6 +105,7 @@ from tracer.serializers.trace import (
     TraceExportQuerySerializer,
     TraceGraphDataRequestSerializer,
     TraceIndexQuerySerializer,
+    TraceListTableRowSerializer,
     TraceNavigationResponseSerializer,
     TraceObserveIndexQuerySerializer,
     TraceObserveListResponseSerializer,
@@ -115,6 +116,7 @@ from tracer.serializers.trace import (
     TraceVoiceCallDetailResponseSerializer,
     TraceVoiceCallListQuerySerializer,
     TraceVoiceCallListResponseSerializer,
+    TraceVoiceCallRowSerializer,
     UserCodeExampleResponseSerializer,
     UsersQuerySerializer,
     UsersResponseSerializer,
@@ -292,6 +294,12 @@ ERROR_RESPONSES = {
     400: ApiErrorResponseSerializer,
     500: ApiErrorResponseSerializer,
 }
+
+# Typed core columns owned by the list row serializers. Custom span-attribute
+# projections must never overwrite these keys with raw attribute values of
+# arbitrary JSON types, or generated response parsers reject the whole page.
+_TRACE_ROW_CORE_KEYS = frozenset(TraceListTableRowSerializer._declared_fields)
+_VOICE_CALL_ROW_CORE_KEYS = frozenset(TraceVoiceCallRowSerializer._declared_fields)
 
 # Trajectory-store read errors a list or export view leaves to the global
 # handler (accounts.authentication.custom_exception_handler): a 503, with
@@ -7193,11 +7201,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
             # Requested custom columns use the deterministic latest live value
             # across every span in the trace. This intentionally supersedes an
-            # older root-span value for the same requested key.
+            # older root-span value for the same requested key, while never
+            # clobbering typed core columns of TraceListTableRowSerializer.
             trace_attrs = aggregated_attrs.get(
                 (str(row.get("project_id") or project_id or ""), trace_id), {}
             )
             for key, values in trace_attrs.items():
+                if key in _TRACE_ROW_CORE_KEYS:
+                    continue
                 vals = sorted(values, key=_trace_attribute_value_token)
                 entry[key] = vals[0] if len(vals) == 1 else vals
 
@@ -8274,7 +8285,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 else []
             )
 
-            # Include span attributes for custom columns (skip heavy/nested values).
+            # Include span attributes for custom columns (skip heavy/nested values
+            # and typed core columns of TraceVoiceCallRowSerializer).
             # provider_transcript / fi.conversation.transcript / metrics_data are
             # detail-only transcript payloads — never in a list row.
             for key, value in span_attrs.items():
@@ -8289,6 +8301,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                         "metrics_data",
                     )
                     or key in entry
+                    or key in _VOICE_CALL_ROW_CORE_KEYS
                 ):
                     continue
                 if isinstance(value, (str, int, float, bool)):
