@@ -12,6 +12,7 @@ sandboxes get a run token for the platform's model endpoint instead
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -34,9 +35,12 @@ _DEFAULT_SANDBOX_KEY_MAX_RPM = 120
 _DEFAULT_SANDBOX_KEY_MAX_TPM = 200_000
 _DEFAULT_SANDBOX_KEY_MAX_CONCURRENT_REQUESTS = 16
 _CACHE_KEY_PREFIX = "simulate:sandbox_ephemeral_key:"
-_KEY_REGISTRY_CACHE_KEY = "simulate:sandbox_ephemeral_key:registry"
+_KEY_REGISTRY_CACHE_KEY = "simulate:sandbox_ephemeral_key_registry:v1"
 _KEY_REGISTRY_TTL_SECONDS = _MAX_SANDBOX_KEY_TTL_SECONDS + 86400
 _DEFAULT_SWEEP_MAX_KEYS = 200
+_DEFAULT_SWEEP_MAX_DURATION_SECONDS = 90.0
+_SWEEP_DROP_GRACE_SECONDS = 86400
+_SWEEP_MAX_FAILED_ATTEMPTS = 20
 _CHAT_REF_ALIAS_PREFIX = "chat-ref-"
 
 try:
@@ -155,7 +159,42 @@ def _parse_expires_at(raw: Any) -> datetime | None:
         return None
 
 
-def _load_key_registry() -> dict[str, dict[str, Any]]:
+def _resolve_registry_redis_client() -> Any | None:
+    try:
+        from django_redis import get_redis_connection
+    except ImportError:
+        return None
+    try:
+        return get_redis_connection("default")
+    except Exception:  # noqa: BLE001 - safe fallback when default cache is not Redis
+        return None
+
+
+def _decode_redis_text(raw: Any) -> str | None:
+    if isinstance(raw, bytes):
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    if isinstance(raw, str):
+        return raw
+    return None
+
+
+def _decode_registry_entry(raw: Any) -> dict[str, Any] | None:
+    if isinstance(raw, dict):
+        return dict(raw)
+    text = _decode_redis_text(raw)
+    if not text:
+        return None
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return None
+    return dict(parsed) if isinstance(parsed, dict) else None
+
+
+def _load_key_registry_from_cache() -> dict[str, dict[str, Any]]:
     try:
         raw = cache.get(_KEY_REGISTRY_CACHE_KEY)
     except _CACHE_ERRORS:
@@ -170,7 +209,7 @@ def _load_key_registry() -> dict[str, dict[str, Any]]:
     }
 
 
-def _save_key_registry(registry: dict[str, dict[str, Any]]) -> None:
+def _save_key_registry_to_cache(registry: dict[str, dict[str, Any]]) -> None:
     try:
         if not registry:
             cache.delete(_KEY_REGISTRY_CACHE_KEY)
@@ -184,6 +223,41 @@ def _save_key_registry(registry: dict[str, dict[str, Any]]) -> None:
         logger.debug("sandbox_ephemeral_key_registry_write_failed")
 
 
+def _update_registry_entry(
+    key_id: str,
+    updater: Callable[[dict[str, Any] | None], dict[str, Any] | None],
+) -> dict[str, Any] | None:
+    client = _resolve_registry_redis_client()
+    if client is not None:
+        try:
+            existing = _decode_registry_entry(
+                client.hget(_KEY_REGISTRY_CACHE_KEY, key_id)
+            )
+            updated = updater(existing)
+            if updated is None:
+                client.hdel(_KEY_REGISTRY_CACHE_KEY, key_id)
+                return None
+            client.hset(_KEY_REGISTRY_CACHE_KEY, key_id, json.dumps(updated))
+            client.expire(_KEY_REGISTRY_CACHE_KEY, _KEY_REGISTRY_TTL_SECONDS)
+            return updated
+        except _CACHE_ERRORS:
+            logger.debug("sandbox_ephemeral_key_registry_write_failed")
+            return None
+
+    with _ACTIVE_KEYS_LOCK:
+        registry = _load_key_registry_from_cache()
+        existing = registry.get(key_id)
+        updated = updater(dict(existing) if existing is not None else None)
+        if updated is None:
+            if key_id in registry:
+                del registry[key_id]
+                _save_key_registry_to_cache(registry)
+            return None
+        registry[key_id] = updated
+        _save_key_registry_to_cache(registry)
+        return updated
+
+
 def _record_key_in_registry(
     run_id: str,
     key_id: str,
@@ -191,49 +265,113 @@ def _record_key_in_registry(
     *,
     revoke_requested: bool = False,
 ) -> None:
-    with _ACTIVE_KEYS_LOCK:
-        registry = _load_key_registry()
-        existing = registry.get(key_id) or {}
-        registry[key_id] = {
+    expires_iso = _normalize_utc(expires_at).isoformat()
+
+    def _apply(existing: dict[str, Any] | None) -> dict[str, Any]:
+        prev = existing or {}
+        return {
             "run_id": run_id,
-            "expires_at": _normalize_utc(expires_at).isoformat(),
-            "revoke_requested": bool(
-                revoke_requested or existing.get("revoke_requested")
-            ),
+            "expires_at": expires_iso,
+            "revoke_requested": bool(revoke_requested or prev.get("revoke_requested")),
+            "attempts": int(prev.get("attempts") or 0),
+            "last_attempt_at": prev.get("last_attempt_at"),
         }
-        _save_key_registry(registry)
+
+    _update_registry_entry(key_id, _apply)
 
 
 def _mark_key_revoke_pending(
     run_id: str, key_id: str, *, now: datetime | None = None
 ) -> None:
-    with _ACTIVE_KEYS_LOCK:
-        registry = _load_key_registry()
-        existing = registry.get(key_id)
+    fallback_iso = _normalize_utc(now or timezone.now()).isoformat()
+
+    def _apply(existing: dict[str, Any] | None) -> dict[str, Any]:
         if existing is not None:
             existing["run_id"] = existing.get("run_id") or run_id
             existing["revoke_requested"] = True
-        else:
-            registry[key_id] = {
-                "run_id": run_id,
-                "expires_at": _normalize_utc(now or timezone.now()).isoformat(),
-                "revoke_requested": True,
-            }
-        _save_key_registry(registry)
+            existing.setdefault("attempts", 0)
+            existing.setdefault("last_attempt_at", None)
+            return existing
+        return {
+            "run_id": run_id,
+            "expires_at": fallback_iso,
+            "revoke_requested": True,
+            "attempts": 0,
+            "last_attempt_at": None,
+        }
+
+    _update_registry_entry(key_id, _apply)
+
+
+def _record_key_sweep_failure(
+    run_id: str, key_id: str, *, now: datetime
+) -> dict[str, Any] | None:
+    now_iso = _normalize_utc(now).isoformat()
+
+    def _apply(existing: dict[str, Any] | None) -> dict[str, Any]:
+        entry = dict(existing) if existing is not None else {}
+        entry["run_id"] = entry.get("run_id") or run_id
+        entry.setdefault("expires_at", now_iso)
+        entry["revoke_requested"] = True
+        entry["attempts"] = int(entry.get("attempts") or 0) + 1
+        entry["last_attempt_at"] = now_iso
+        return entry
+
+    return _update_registry_entry(key_id, _apply)
 
 
 def _remove_key_from_registry(key_id: str) -> None:
+    client = _resolve_registry_redis_client()
+    if client is not None:
+        try:
+            client.hdel(_KEY_REGISTRY_CACHE_KEY, key_id)
+        except _CACHE_ERRORS:
+            logger.debug("sandbox_ephemeral_key_registry_write_failed")
+        return
+
     with _ACTIVE_KEYS_LOCK:
-        registry = _load_key_registry()
+        registry = _load_key_registry_from_cache()
         if key_id in registry:
             del registry[key_id]
-            _save_key_registry(registry)
+            _save_key_registry_to_cache(registry)
+
+
+def _clear_key_registry() -> None:
+    client = _resolve_registry_redis_client()
+    if client is not None:
+        try:
+            client.delete(_KEY_REGISTRY_CACHE_KEY)
+        except _CACHE_ERRORS:
+            logger.debug("sandbox_ephemeral_key_registry_write_failed")
+    try:
+        cache.delete(_KEY_REGISTRY_CACHE_KEY)
+    except _CACHE_ERRORS:
+        logger.debug("sandbox_ephemeral_key_registry_write_failed")
 
 
 def list_tracked_sandbox_keys() -> dict[str, dict[str, Any]]:
     """Return a copy of all minted sandbox gateway keys tracked for expiry/revoke."""
+    client = _resolve_registry_redis_client()
+    if client is not None:
+        try:
+            raw_map = client.hgetall(_KEY_REGISTRY_CACHE_KEY)
+        except _CACHE_ERRORS:
+            logger.debug("sandbox_ephemeral_key_registry_read_failed")
+            return {}
+        if not isinstance(raw_map, dict):
+            return {}
+        result: dict[str, dict[str, Any]] = {}
+        for raw_key, raw_val in raw_map.items():
+            key_text = _decode_redis_text(raw_key)
+            if not key_text or not key_text.strip():
+                continue
+            entry = _decode_registry_entry(raw_val)
+            if entry is not None:
+                result[key_text] = entry
+        return result
+
     with _ACTIVE_KEYS_LOCK:
-        return _load_key_registry()
+        return _load_key_registry_from_cache()
 
 
 def _remember_key_id(
@@ -744,15 +882,29 @@ def revoke_ephemeral_sandbox_key(run_id: str, *, key_id: str | None = None) -> b
     return True
 
 
+def _sweep_sort_key(
+    item: tuple[str, dict[str, Any], datetime | None],
+) -> tuple[bool, str, str, str]:
+    key_id, entry, expires_at = item
+    last_attempt = entry.get("last_attempt_at")
+    last_attempt_str = last_attempt if isinstance(last_attempt, str) else ""
+    expires_str = expires_at.isoformat() if expires_at is not None else ""
+    return (bool(last_attempt_str), last_attempt_str, expires_str, key_id)
+
+
 def sweep_sandbox_ephemeral_keys(
     *,
     now: datetime | None = None,
     max_keys: int = _DEFAULT_SWEEP_MAX_KEYS,
+    max_duration_seconds: float = _DEFAULT_SWEEP_MAX_DURATION_SECONDS,
+    monotonic: Callable[[], float] | None = None,
 ) -> dict[str, int]:
     """Retire recorded sandbox gateway keys past their expiry and retry any
     unconfirmed revokes until the gateway confirms them (2xx, 404, or tombstoned).
 
-    Bounded by ``max_keys`` revocation attempts per invocation.
+    Bounded by ``max_keys`` attempts and ``max_duration_seconds`` wall time,
+    rotating due keys by ``last_attempt_at`` so failing entries cannot starve
+    newer keys and dropping long-expired entries after repeated failures.
     """
     registry = list_tracked_sandbox_keys()
     stats = {
@@ -760,29 +912,59 @@ def sweep_sandbox_ephemeral_keys(
         "due": 0,
         "revoked": 0,
         "failed": 0,
+        "dropped": 0,
         "kept_active": 0,
     }
     if not registry or max_keys <= 0:
         return stats
 
     reference_now = _normalize_utc(now or timezone.now())
-    attempts = 0
+    due_items: list[tuple[str, dict[str, Any], datetime | None]] = []
     for key_id, entry in registry.items():
-        run_id = str(entry.get("run_id") or "")
         revoke_requested = bool(entry.get("revoke_requested"))
         expires_at = _parse_expires_at(entry.get("expires_at"))
         is_expired = expires_at is None or expires_at <= reference_now
         if not revoke_requested and not is_expired:
             stats["kept_active"] += 1
             continue
-        stats["due"] += 1
-        if attempts >= max_keys:
-            continue
-        attempts += 1
+        due_items.append((key_id, entry, expires_at))
+
+    stats["due"] = len(due_items)
+    if not due_items:
+        return stats
+
+    due_items.sort(key=_sweep_sort_key)
+    clock = monotonic or time.monotonic
+    started_at = clock()
+
+    for key_id, entry, expires_at in due_items[:max_keys]:
+        if max_duration_seconds > 0 and (clock() - started_at) >= max_duration_seconds:
+            break
+        run_id = str(entry.get("run_id") or "")
         if revoke_ephemeral_sandbox_key(run_id, key_id=key_id):
             stats["revoked"] += 1
-        else:
-            stats["failed"] += 1
+            continue
+        stats["failed"] += 1
+        updated = _record_key_sweep_failure(run_id, key_id, now=reference_now)
+        attempt_count = int((updated or {}).get("attempts") or 1)
+        expired_for = (
+            (reference_now - expires_at).total_seconds()
+            if expires_at is not None
+            else float(_SWEEP_DROP_GRACE_SECONDS)
+        )
+        if (
+            attempt_count >= _SWEEP_MAX_FAILED_ATTEMPTS
+            and expired_for >= _SWEEP_DROP_GRACE_SECONDS
+        ):
+            logger.error(
+                "sandbox_ephemeral_key_sweep_dropped_expired_failure",
+                run_id=run_id,
+                key_id=key_id,
+                attempts=attempt_count,
+                expires_at=expires_at.isoformat() if expires_at is not None else None,
+            )
+            _remove_key_from_registry(key_id)
+            stats["dropped"] += 1
     return stats
 
 

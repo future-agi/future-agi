@@ -67,6 +67,6 @@ def sweep_expired_sandbox_gateway_keys() -> dict[str, int]:
     from simulate.services.sandbox_ephemeral_key import sweep_sandbox_ephemeral_keys
 
     stats = sweep_sandbox_ephemeral_keys()
-    if stats["revoked"] or stats["failed"]:
+    if stats["revoked"] or stats["failed"] or stats.get("dropped"):
         logger.info("hosted_harness_sandbox_key_sweep_completed", **stats)
     return stats
