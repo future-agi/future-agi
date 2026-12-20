@@ -189565,7 +189565,13 @@ export const TracerSharedReadResponse = zod.object({
     "error_feed_issue",
     "session",
   ]),
-  resource_id: zod.string().min(1),
+  resource_id: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Identifier of the resolved resource; omitted for dashboard links.",
+    ),
   access_type: zod.enum(["public", "restricted"]),
   data: zod.object({
     trace: zod
