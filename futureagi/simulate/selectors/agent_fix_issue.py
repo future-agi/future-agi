@@ -267,7 +267,7 @@ def _pool(issue: TraceErrorGroup) -> list[tuple[str, PickReason]]:
 
 def _clickhouse_read_errors() -> tuple[type[Exception], ...]:
     errors: list[type[Exception]] = [TimeoutError]
-    from tracer.services.clickhouse.client import CHError, CLICKHOUSE_AVAILABLE
+    from tracer.services.clickhouse.client import CLICKHOUSE_AVAILABLE, CHError
 
     if CLICKHOUSE_AVAILABLE:
         errors.append(CHError)
