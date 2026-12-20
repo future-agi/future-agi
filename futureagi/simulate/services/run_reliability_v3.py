@@ -599,24 +599,17 @@ def build_reliability(
             trial_index,
             comparable,
             failure_code,
-            *rest,
+            env_error,
         ) = row
-        # Legacy 7-tuple callers omit result_environment_error; treat errors
-        # in those rows as environment errors so they stay unscored.
-        env_error = bool(rest[0]) if rest else True
         code = str(failure_code).strip() if failure_code else None
         key = str(scenario_key)
         labels[key] = str(scenario_label or key)
         calls[key].append((call_id, trial_index, outcome))
-        rollup_outcomes_by_key[key].append(
-            rollup_trial_outcome(
-                outcome,
-                environment_error=env_error or code in _FIXED_FAILURE_REASONS,
-            )
-        )
+        effective = rollup_trial_outcome(outcome, environment_error=bool(env_error))
+        rollup_outcomes_by_key[key].append(effective)
         failure_codes.add(code)
         if comparable:
-            counts[key][outcome] += 1
+            counts[key][effective] += 1
         else:
             excluded_not_comparable += 1
 

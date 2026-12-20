@@ -36,6 +36,7 @@ from simulate.services.run_call_match import (
 )
 from simulate.services.run_reliability_v3 import (
     cause_trial,
+    rollup_trial_outcome,
     run_ended,
     run_scenario_totals,
     scenario_counts,
@@ -553,6 +554,13 @@ def _trial_outcomes(
     ]
 
 
+def _rollup_outcome(row: Mapping[str, Any]) -> str | None:
+    return rollup_trial_outcome(
+        row["result_outcome"],
+        environment_error=bool(row.get("result_environment_error")),
+    )
+
+
 def _scenario_result(
     call_ids: list[str],
     facts: dict[str, Any],
@@ -569,7 +577,7 @@ def _scenario_result(
         ),
         key=_trial_order,
     )
-    outcomes = [(call["id"], values[call["id"]]["result_outcome"]) for call in ordered]
+    outcomes = [(call["id"], _rollup_outcome(values[call["id"]])) for call in ordered]
     passed = sum(outcome == "passed" for _, outcome in outcomes)
     return {
         "result": (
@@ -891,7 +899,7 @@ def build_compare_page(
         # The run's scenarios by result over all their trials, as its runs list row.
         run_scenarios = scenario_counts(
             scenario_result(
-                (values[execution.id][call_id]["result_outcome"] for call_id in ids),
+                (_rollup_outcome(values[execution.id][call_id]) for call_id in ids),
                 ended=ended[execution.id],
             )
             for entry in scenario_rows.values()

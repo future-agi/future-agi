@@ -82,6 +82,7 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
     from collections import Counter
 
     from simulate.services.run_reliability_v3 import (
+        rollup_trial_outcome,
         run_ended,
         scenario_counts,
         scenario_result,
@@ -107,10 +108,12 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
     not_comparable = 0
     env_errors = 0
     by_scenario: dict[str, list[str]] = {}
+    by_scenario_rollup: dict[str, list[str]] = {}
     for row in call_rows:
         outcome = row["result_outcome"]
+        is_env_error = bool(row["result_environment_error"])
         all_outcomes[outcome] += 1
-        if row["result_environment_error"]:
+        if is_env_error:
             env_errors += 1
         meta = row["call_metadata"] if isinstance(row["call_metadata"], dict) else {}
         trial_state = meta.get(TRIAL_STATE_KEY)
@@ -120,7 +123,11 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
             not_comparable += 1
         else:
             comparable[outcome] += 1
-        by_scenario.setdefault(str(row["result_scenario_ref"]), []).append(outcome)
+        ref = str(row["result_scenario_ref"])
+        by_scenario.setdefault(ref, []).append(outcome)
+        by_scenario_rollup.setdefault(ref, []).append(
+            rollup_trial_outcome(outcome, environment_error=is_env_error)
+        )
 
     passed = all_outcomes["passed"]
     graded_failed = all_outcomes["failed"] + max(all_outcomes["error"] - env_errors, 0)
@@ -130,7 +137,7 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
         "scenario_outcomes": by_scenario,
         "scenario_counts": scenario_counts(
             scenario_result(outcomes, ended=run_ended(execution))
-            for outcomes in by_scenario.values()
+            for outcomes in by_scenario_rollup.values()
         ),
         "graded_passed": passed,
         "graded_measured": measured,
@@ -260,6 +267,13 @@ def test_scan_run_verdicts_matches_sql_read_model_in_one_bounded_query(
                 TRIAL_STATE_KEY: {"start": {"state": "differs"}},
                 "harness_scenario_key": f"sc-{idx}-nc",
             },
+        )
+        # 6) Non-hosted errored call (counted as failed in scenario rollups)
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.FAILED,
+            call_metadata={"harness_scenario_key": f"sc-{idx}-non-hosted-err"},
         )
 
     specs = live_eval_specs_by_run_test({e.run_test_id for e in executions})
