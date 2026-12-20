@@ -429,10 +429,7 @@ def decide(
     onset = change.get("onset") or {}
     if level_a is None or level_b is None:
         empty = name_a if level_a is None else name_b
-        text = (
-            f"{empty} has no {units} in this window, so there is nothing to "
-            "compare."
-        )
+        text = f"{empty} has no {units} in this window, so there is nothing to compare."
         return {
             **base,
             "family": None,
