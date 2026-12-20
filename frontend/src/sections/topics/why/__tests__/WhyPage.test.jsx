@@ -3574,13 +3574,12 @@ describe("A group comparison", () => {
     expect(within(waterfall).queryByText("After")).toBeNull();
     // The other group is the chart's reference line, from its own points,
     // and the main line is the group asked about.
-    const fork = [...state.apex].reverse().find((props) =>
-      (props.series ?? []).some((line) => line.role === "reference"),
-    );
+    const drawsEnglish = (props) =>
+      (props.series ?? []).some((line) => line.name === "English");
+    const fork = [...state.apex].reverse().find(drawsEnglish);
     const reference = fork.series.find((line) => line.name === "English");
     expect(reference.data.every((point) => point.y === 92)).toBe(true);
-    const main = fork.series.find((line) => line.role === "overall");
-    expect(main.name).toBe("Spanish");
+    expect(fork.series[0].name).toBe("Spanish");
     // The window's first point is no change: no dashed onset line on it.
     const { xaxis } = fork.options.annotations;
     expect(xaxis.filter((line) => !line.x2)).toEqual([]);

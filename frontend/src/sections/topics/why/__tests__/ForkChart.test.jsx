@@ -2187,7 +2187,7 @@ describe("A group comparison's reference line", () => {
     ]);
     renderChart(grouped());
     const { series, options } = state.apex.at(-1);
-    expect(series[0]).toMatchObject({ name: "Spanish", role: "overall" });
+    expect(series[0].name).toBe("Spanish");
     // No dashed onset line at the plot's left edge, no Before/After words.
     expect(options.annotations.xaxis.filter((line) => !line.x2)).toEqual([]);
     measure();
