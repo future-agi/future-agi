@@ -6,6 +6,7 @@ from django.db.models import Q
 from rest_framework import serializers
 
 from model_hub.models.develop_annotations import Annotations
+from tfc.utils.base_viewset import withholds_workspace_rows
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
@@ -92,10 +93,13 @@ class ProjectVersionSerializer(serializers.ModelSerializer):
         if not request:
             return
 
-        organization = getattr(request, "organization", None) or getattr(
-            request.user, "organization", None
+        annotations_field = cast(
+            serializers.PrimaryKeyRelatedField, self.fields["annotations"]
         )
-        if not organization:
+        organization = getattr(request, "organization", None)
+        if not organization or withholds_workspace_rows(request):
+            self.fields["project"].queryset = Project.objects.none()
+            annotations_field.queryset = Annotations.objects.none()
             return
 
         project_scope = Q(organization=organization)
@@ -118,9 +122,6 @@ class ProjectVersionSerializer(serializers.ModelSerializer):
         )
         # A run may only point at an annotation of the request organization and
         # workspace; annotations use the same field names as projects.
-        annotations_field = cast(
-            serializers.PrimaryKeyRelatedField, self.fields["annotations"]
-        )
         annotations_field.queryset = Annotations.no_workspace_objects.filter(
             project_scope
         )
