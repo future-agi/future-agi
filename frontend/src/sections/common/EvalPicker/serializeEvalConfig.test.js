@@ -157,6 +157,19 @@ describe("serializeEvalConfig judge model params", () => {
     });
     expect(payload).not.toHaveProperty("model_params");
   });
+
+  it("never copies stale model_params into a decision model's overrides", () => {
+    const evalConfig = {
+      templateId: "template-1",
+      name: "judge",
+      model: "decision/openrouter/x",
+      mapping: {},
+      config: { model_params: { temperature: 0 } },
+    };
+    expect(getDecisionRunConfigOverrides(evalConfig)).not.toHaveProperty(
+      "model_params",
+    );
+  });
 });
 
 describe("getDecisionRunConfigOverrides", () => {
