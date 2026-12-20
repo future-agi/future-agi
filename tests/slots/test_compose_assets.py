@@ -431,3 +431,32 @@ def test_catalog_connects_template_names_to_provider_and_route_contracts() -> No
         item.startswith("Traefik only reads generated file-provider routes")
         for item in catalog["invariants"]
     )
+
+
+def test_executor_matches_code_executor_confinement_contract() -> None:
+    executor = load("compose/executor.yaml")["services"]["executor"]
+
+    assert executor.get("privileged") not in (True, "true")
+    assert executor["cap_drop"] == ["ALL"]
+    assert executor["cap_add"] == ["NET_ADMIN"]
+    assert executor["user"] == "65534:65534"
+    assert executor["read_only"] is True
+    assert executor["extra_hosts"] == [
+        "host.docker.internal:127.0.0.1",
+        "gateway.docker.internal:127.0.0.1",
+    ]
+    assert executor["security_opt"] == [
+        "seccomp:${CODE_EXECUTOR_SECCOMP_PROFILE:-../../deploy/seccomp/fa-code-executor.json}",
+        "apparmor:${CODE_EXECUTOR_APPARMOR_PROFILE:-fa-code-executor}",
+    ]
+    assert executor["tmpfs"] == [
+        "/tmp:rw,nosuid,nodev,mode=1777",
+        "/sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700",
+    ]
+    assert executor["healthcheck"]["test"] == [
+        "CMD",
+        "python",
+        "-I",
+        "-S",
+        "/sandbox/executor_health.py",
+    ]
