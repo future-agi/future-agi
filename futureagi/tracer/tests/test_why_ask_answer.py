@@ -552,6 +552,39 @@ def test_an_answers_share_over_too_few_rows_says_so(
     assert explanation.result["confidence"] is None
 
 
+def test_a_change_with_too_few_rows_on_one_side_reads_as_too_few():
+    """A sparse question's "rise" from 0% read off the window's first five
+    answered rows is no change: each side of it needs SHARE_MIN_SIDE answered
+    rows, as the Ask page's own split does, or the answer says there are too
+    few readings."""
+
+    def points(hours_before, hours_after):
+        before = [
+            {"t": (T0 + timedelta(hours=h)).isoformat(), "value": 0.0, "n": 1}
+            for h in range(hours_before)
+        ]
+        after = [
+            {"t": (ONSET + timedelta(hours=h)).isoformat(), "value": 15.6, "n": 3}
+            for h in range(hours_after)
+        ]
+        return before + after
+
+    change = {"onset": {"t": ONSET.isoformat(), "delta": 15.6}}
+    assert explanations._thin_side(points(5, 60), change) == (5, "before")
+    assert explanations._thin_side(points(40, 5), change) == (15, "after")
+    assert explanations._thin_side(points(40, 20), change) is None
+    assert explanations._thin_side(points(5, 60), {"onset": None}) is None
+
+    found = explanations._too_few_answers(
+        {"verdict": {"kind": "timing"}, "checks": [{"state": "fits"}]}, 5, "before"
+    )
+    assert found["verdict"]["headline"] == explanations.TOO_FEW_HEADLINE
+    assert found["verdict"]["sentence"].startswith(
+        "Only 5 answered rows fall before the change"
+    )
+    assert found["confidence"] is None
+
+
 def test_a_share_split_holds_only_by_the_ask_pages_rule():
     """At least 8 points, counted on whole rows, 3 standard errors and 30
     answered rows a side."""

@@ -1278,7 +1278,37 @@ def decide(explanation_id: str) -> None:
         answered = sum(int(point.get("n") or 0) for point in points)
         if answered < ASK_MIN_ROWS:
             found.update(_too_few_answers(found, answered))
+        else:
+            thin = _thin_side(points, result.get("change") or {})
+            if thin is not None:
+                found.update(_too_few_answers(found, *thin))
     _keep(explanation, EXPLAIN, **found)
+
+
+def _thin_side(points: list[dict], change: dict) -> tuple[int, str] | None:
+    """``(rows, side)`` when the change found in an Ask answer's share has
+    fewer than SHARE_MIN_SIDE answered rows before it or after it, else
+    None: a 5-row start of the window reads 0% and makes a "rise" out of
+    an answer that never moved."""
+    onset = (change.get("onset") or {}).get("t")
+    if not onset:
+        return None
+    at = _at(onset) if isinstance(onset, str) else lanes.utc(onset)
+    before = after = 0
+    for point in points:
+        t = point.get("t")
+        if not t:
+            continue
+        when = _at(t) if isinstance(t, str) else lanes.utc(t)
+        if when < at:
+            before += int(point.get("n") or 0)
+        else:
+            after += int(point.get("n") or 0)
+    if before < change_points.SHARE_MIN_SIDE:
+        return before, "before"
+    if after < change_points.SHARE_MIN_SIDE:
+        return after, "after"
+    return None
 
 
 NO_DATA_HEADLINE = "No data in this window"
@@ -1289,16 +1319,24 @@ TOO_FEW_HEADLINE = "Too few readings yet"
 ASK_MIN_ROWS = 2 * change_points.SHARE_MIN_SIDE
 
 
-def _too_few_answers(found: dict, answered: int) -> dict:
-    """With too few answered rows in the window, an Ask answer's share has
-    no change or normal range to read (a handful of rows reads 0% or 100%
-    an hour): the answer says so, not that it stayed inside its range."""
+def _too_few_answers(found: dict, answered: int, side: str | None = None) -> dict:
+    """With too few answered rows in the window, or on one ``side`` of the
+    change it found, an Ask answer's share has no change or normal range to
+    read (a handful of rows reads 0% or 100% an hour): the answer says so,
+    not that it stayed inside its range or moved."""
     rows = "row" if answered == 1 else "rows"
-    sentence = (
-        f"Only {answered:,} answered {rows} fall in this window, too few to "
-        "read a change in this answer's share. Ask over the days the "
-        "question's run read."
-    )
+    if side:
+        sentence = (
+            f"Only {answered:,} answered {rows} fall {side} the change this "
+            "window shows, too few to read a change in this answer's share. "
+            "Ask over more of the days the question's run read."
+        )
+    else:
+        sentence = (
+            f"Only {answered:,} answered {rows} fall in this window, too few to "
+            "read a change in this answer's share. Ask over the days the "
+            "question's run read."
+        )
     checks = [dict(check) for check in found.get("checks") or []]
     if checks:
         checks[0].update(state=explain.NOT_APPLICABLE, text=sentence)

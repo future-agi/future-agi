@@ -1533,10 +1533,7 @@ describe("whereModel", () => {
     );
     expect(where.title).toBe("Where it rose");
     expect(where.answer).toMatch(/· \+\$0\.011 overall$/);
-    expect(where.rows.map((r) => r.changeText)).toEqual([
-      "+$0.012",
-      "+$0.011",
-    ]);
+    expect(where.rows.map((r) => r.changeText)).toEqual(["+$0.012", "+$0.011"]);
   });
 
   it("says an even split is even, and marks no row", () => {

@@ -615,9 +615,7 @@ def test_a_version_shipped_by_the_release_is_compared_around_it(bucket):
         },
     }
     for pick in (explanations.topic_candidates, explanations.candidates):
-        assert [event["id"] for event in pick([shipped], at, bucket)] == [
-            version["id"]
-        ]
+        assert [event["id"] for event in pick([shipped], at, bucket)] == [version["id"]]
     assert explanations.topic_candidates([version], at, bucket) == []
 
 
