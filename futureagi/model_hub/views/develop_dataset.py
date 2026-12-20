@@ -9325,7 +9325,8 @@ def _delete_user_eval_metric(
             from tfc.utils.distributed_state import evaluation_tracker
 
             evaluation_tracker.request_cancel(eval_metric.id, reason="eval_deleted")
-        except Exception as exc:
+        # Best-effort external tracker cancel; DB delete already committed.
+        except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "Failed to request runner cancellation for eval %s: %s",
                 eval_metric.id,
