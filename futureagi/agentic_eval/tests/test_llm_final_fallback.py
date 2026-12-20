@@ -30,6 +30,9 @@ def _stub_llm() -> LLM:
     instance._requires_managed_transport = MagicMock(return_value=False)
     instance._raise_if_non_retryable_client_error = MagicMock()
     instance._should_try_alternate_format = MagicMock(return_value=False)
+    instance._prepare_completion_payload = MagicMock(
+        side_effect=lambda *_a, **_kw: dict(_SAMPLE_PAYLOAD)
+    )
     return instance
 
 
@@ -101,7 +104,7 @@ def test_get_completion_content_async_runs_fallback_outside_except_context() -> 
         asyncio.run(
             instance._get_completion_content_async(
                 _SAMPLE_MESSAGES,
-                dict(_SAMPLE_PAYLOAD),
+                model="gpt-4o-mini",
             )
         )
 
@@ -131,7 +134,7 @@ def test_get_completion_content_sync_runs_fallback_outside_except_context() -> N
         ),
         pytest.raises(ValueError, match="FAILED_TO_PROCESS_EVALUATION") as excinfo,
     ):
-        instance._get_completion_content(_SAMPLE_MESSAGES, dict(_SAMPLE_PAYLOAD))
+        instance._get_completion_content(_SAMPLE_MESSAGES, model="gpt-4o-mini")
 
     assert observed_exc_info == [(None, None, None)]
     assert excinfo.value.__cause__ is final_err
