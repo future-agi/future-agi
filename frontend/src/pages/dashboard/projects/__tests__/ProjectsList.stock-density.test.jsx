@@ -28,7 +28,19 @@ vi.mock("src/sections/project/ExperimentListView", async () => {
   return { default: ExperimentListViewProbe };
 });
 
+vi.mock("src/sections/project/ProjectWrapperView", async () => {
+  const { useTheme } = await import("@mui/material/styles");
+  function ProjectWrapperViewProbe() {
+    const theme = useTheme();
+    return (
+      <span data-testid="project-wrapper" data-spacing={theme.spacing(1)} />
+    );
+  }
+  return { default: ProjectWrapperViewProbe };
+});
+
 import ObserveList from "../ObserveList";
+import ProjectWrapper from "../ProjectWrapper";
 import ProjectList from "../ProjectList";
 
 const appTheme = createTheme({
@@ -48,5 +60,10 @@ describe("projects list density", () => {
   it("renders the Experiment projects list at the 8px spacing step", () => {
     render(<ProjectList />, { theme: appTheme });
     expect(screen.getByTestId("experiment-list").dataset.spacing).toBe("8px");
+  });
+
+  it("renders the projects page wrapper at the 8px spacing step", () => {
+    render(<ProjectWrapper />, { theme: appTheme });
+    expect(screen.getByTestId("project-wrapper").dataset.spacing).toBe("8px");
   });
 });

@@ -73,7 +73,9 @@ export default function SelectionBar({
               disabled={a.disabled}
               onClick={a.onClick}
               startIcon={
-                a.icon ? <Iconify icon={a.icon} width={stockDensity ? 16 : 14} /> : undefined
+                a.icon ? (
+                  <Iconify icon={a.icon} width={stockDensity ? 16 : 14} />
+                ) : undefined
               }
               sx={{
                 color: "text.secondary",

@@ -309,6 +309,12 @@ const TestDetailDrawerScenarioTableSkeletonBase = () => {
 };
 
 export const HeaderSkeleton = withStockDensity(HeaderSkeletonBase);
-export const PerformanceMetricsSkeleton = withStockDensity(PerformanceMetricsSkeletonBase);
-export const CompareConversationSkeleton = withStockDensity(CompareConversationSkeletonBase);
-export const TestDetailDrawerScenarioTableSkeleton = withStockDensity(TestDetailDrawerScenarioTableSkeletonBase);
+export const PerformanceMetricsSkeleton = withStockDensity(
+  PerformanceMetricsSkeletonBase,
+);
+export const CompareConversationSkeleton = withStockDensity(
+  CompareConversationSkeletonBase,
+);
+export const TestDetailDrawerScenarioTableSkeleton = withStockDensity(
+  TestDetailDrawerScenarioTableSkeletonBase,
+);

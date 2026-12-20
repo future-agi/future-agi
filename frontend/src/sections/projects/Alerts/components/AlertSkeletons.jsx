@@ -126,5 +126,9 @@ const AlertConfigFormSkeletonBase = () => {
 
 export const AlertTableSkeleton = withStockDensity(AlertTableSkeletonBase);
 export const EmptyAlertsSkeleton = withStockDensity(EmptyAlertsSkeletonBase);
-export const SelectAlertTypeSkeleton = withStockDensity(SelectAlertTypeSkeletonBase);
-export const AlertConfigFormSkeleton = withStockDensity(AlertConfigFormSkeletonBase);
+export const SelectAlertTypeSkeleton = withStockDensity(
+  SelectAlertTypeSkeletonBase,
+);
+export const AlertConfigFormSkeleton = withStockDensity(
+  AlertConfigFormSkeletonBase,
+);

@@ -86,16 +86,15 @@ StockDensity.propTypes = {
 
 // Wraps a component so it always renders at stock density.
 export function withStockDensity(Component) {
-  const StockDensityWrapped = forwardRef(function StockDensityWrapped(
-    props,
-    ref,
-  ) {
-    return (
-      <StockDensity>
-        <Component {...props} ref={ref} />
-      </StockDensity>
-    );
-  });
+  const StockDensityWrapped = forwardRef(
+    function StockDensityWrapped(props, ref) {
+      return (
+        <StockDensity>
+          <Component {...props} ref={ref} />
+        </StockDensity>
+      );
+    },
+  );
   StockDensityWrapped.displayName = `withStockDensity(${
     Component.displayName || Component.name || "Component"
   })`;

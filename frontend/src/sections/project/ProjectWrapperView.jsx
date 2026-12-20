@@ -16,7 +16,6 @@ import Iconify from "src/components/iconify";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { observeProjectsPageQuery } from "src/api/project/observe-project-list";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
-import { StockDensity } from "src/theme/stock-density";
 
 import ExperimentListView from "./ExperimentListView";
 import ObserveListView from "./ObserveListView";
@@ -236,7 +235,6 @@ const ProjectWrapperView = () => {
   }
 
   return (
-    <StockDensity>
     <ProjectExperimentContextProvider>
       <ProjectObserveContextProvider>
         <Helmet>
@@ -451,7 +449,6 @@ const ProjectWrapperView = () => {
         </Box>
       </ProjectObserveContextProvider>
     </ProjectExperimentContextProvider>
-    </StockDensity>
   );
 };
 

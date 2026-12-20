@@ -58,7 +58,11 @@ function Steps({ steps }) {
           </Box>
           <Box sx={{ minWidth: 0 }}>
             <Typography
-              sx={{ fontSize: stockSize(12, 11), lineHeight: stockSize("20px", "18px"), fontWeight: 500 }}
+              sx={{
+                fontSize: stockSize(12, 11),
+                lineHeight: stockSize("20px", "18px"),
+                fontWeight: 500,
+              }}
             >
               {step.title}
             </Typography>
@@ -108,7 +112,12 @@ function Quickstart({ quickstart }) {
         sx={{ px: 1.5, py: 1, borderBottom: 1, borderColor: "divider" }}
       >
         <Typography
-          sx={{ fontSize: stockSize(12, 11), lineHeight: stockSize("20px", "18px"), fontWeight: 500, mr: "auto" }}
+          sx={{
+            fontSize: stockSize(12, 11),
+            lineHeight: stockSize("20px", "18px"),
+            fontWeight: 500,
+            mr: "auto",
+          }}
         >
           {title}
         </Typography>
@@ -191,7 +200,11 @@ function Quickstart({ quickstart }) {
             }}
           />
           <Typography
-            sx={{ fontSize: stockSize(12, 11), lineHeight: stockSize("16px", "14px"), color: "text.secondary" }}
+            sx={{
+              fontSize: stockSize(12, 11),
+              lineHeight: stockSize("16px", "14px"),
+              color: "text.secondary",
+            }}
           >
             {waiting}
           </Typography>
@@ -270,7 +283,11 @@ export default function EmptyState({
           </Typography>
           {description && (
             <Typography
-              sx={{ fontSize: stockSize(12, 11), lineHeight: stockSize("18px", "16px"), color: "text.tertiary" }}
+              sx={{
+                fontSize: stockSize(12, 11),
+                lineHeight: stockSize("18px", "16px"),
+                color: "text.tertiary",
+              }}
             >
               {description}
             </Typography>
@@ -307,14 +324,21 @@ export default function EmptyState({
                 }}
               >
                 {docsLabel}
-                <Iconify icon="solar:arrow-right-up-linear" width={stockDensity ? 14 : 13} />
+                <Iconify
+                  icon="solar:arrow-right-up-linear"
+                  width={stockDensity ? 14 : 13}
+                />
               </Link>
             )}
           </Stack>
         )}
         {actionDisabledReason && (
           <Typography
-            sx={{ fontSize: stockSize(12, 11), lineHeight: stockSize("18px", "16px"), color: "text.secondary" }}
+            sx={{
+              fontSize: stockSize(12, 11),
+              lineHeight: stockSize("18px", "16px"),
+              color: "text.secondary",
+            }}
           >
             {actionDisabledReason}
           </Typography>
