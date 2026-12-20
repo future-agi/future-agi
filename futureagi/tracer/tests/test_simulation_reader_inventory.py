@@ -1965,6 +1965,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "DashboardQueryBuilderV2._eval_root_rows": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._exact_filter_replay_source": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._spans_source": _DASHBOARD_V2_SOURCE,
+        "DashboardQueryBuilderV2._wrap_spans_source_with_saved_tags": filed(
+            PROJECT_SET,
+            why=(
+                "saved_tags overlay for dashboard tag queries, scoped to the "
+                "dashboard's project ids"
+            ),
+        ),
         "DashboardQueryBuilderV2.build_raw_metric_group_query": filed(
             NOT_A_USER_READ,
             why="dead code: no file names it",

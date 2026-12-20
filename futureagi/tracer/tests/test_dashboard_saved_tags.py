@@ -41,7 +41,7 @@ def _dashboard_config(
 
 
 def _tag_breakdown() -> dict:
-    return {"metric_type": "system_metric", "metric_name": "tag"}
+    return {"type": "system_metric", "name": "tag"}
 
 
 def _tag_filter(value: str = "prod") -> dict:
@@ -70,7 +70,7 @@ def test_dashboard_tag_breakdown_skips_saved_tags_when_flag_off():
 
 def test_dashboard_non_tag_query_skips_saved_tags_even_when_flag_on():
     config = _dashboard_config(
-        breakdowns=[{"metric_type": "system_metric", "metric_name": "model"}]
+        breakdowns=[{"type": "system_metric", "name": "model"}]
     )
     with patch(
         "tracer.services.clickhouse.v2.query_builders.dashboard.saved_tags_joinable",

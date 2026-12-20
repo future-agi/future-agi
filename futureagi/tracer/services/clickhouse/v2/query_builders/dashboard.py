@@ -748,7 +748,7 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         for bd in self.breakdowns:
             if not isinstance(bd, dict):
                 continue
-            bd_type = bd.get("metric_type") or bd.get("type", "")
+            bd_type = bd.get("metric_type") or bd.get("type") or "system_metric"
             bd_name = (
                 bd.get("metric_name") or bd.get("name") or bd.get("id", "")
             ).lower()
