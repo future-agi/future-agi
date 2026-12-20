@@ -62,7 +62,8 @@ LENS_PREVIEW_BOUND = "lens_preview"
 LENS_ID_CHARS = 56
 UNREAD = "The sessions couldn't be read right now. Try again shortly."
 NOT_STARTED = "The grouping couldn't be started. Try again shortly."
-NO_VALUES = "No values of this attribute were read in the last 30 days."
+# What the grouping's preview said too (setup_preview's NO_VALUES_CODE).
+NO_VALUES = setup_preview.FAILURES[setup_preview.NO_VALUES_CODE]
 # Examples read with the model, on a project that can't reach one.
 EXAMPLES_NEED_MODEL = (
     "Examples need a model, and this deployment can't reach one. "

@@ -264,6 +264,7 @@ describe("New grouping", () => {
           { lens: "preview", name: "go", sessions: 140 },
           { lens: "preview", name: "rust", sessions: 90 },
           { lens: "preview", name: "java", sessions: 50 },
+          { lens: "preview", name: "Other", sessions: 30 },
         ],
       },
     };
@@ -278,7 +279,10 @@ describe("New grouping", () => {
       labels: [],
       attribute: "repo.language",
     });
+    // It counts the values, as its pick does ("· 4 values"); the units
+    // holding none still show, as Other.
     expect(await screen.findByText("Repo language · 4 groups")).toBeVisible();
+    expect(screen.getByText("Other")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Create grouping" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(h.create).toHaveBeenCalledWith({
@@ -437,6 +441,41 @@ describe("New grouping", () => {
     fireEvent.mouseOver(create.parentElement);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "This grouping sorts with a model, and none can be reached",
+    );
+  });
+
+  // No unit read holds the attribute: the grouping would have no group
+  // but Other, and Create would be refused, so the preview says why, with
+  // no retry, and Create stays off.
+  it("says an attribute has no values, with no retry, and keeps Create off", async () => {
+    h.pricing = {
+      data: {
+        suggested: [
+          { key: "plan", label: "Plan", type: "attribute", distinct: 3 },
+        ],
+      },
+    };
+    h.preview = {
+      data: {
+        status: "failed",
+        error_code: "no_values",
+        error: "No values of this attribute were read in the last 30 days.",
+        topics: [],
+      },
+    };
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: /Plan/ }));
+    expect(
+      await screen.findByText(
+        "No values of this attribute were read in the last 30 days.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/Try again/)).toBeNull();
+    const create = screen.getByRole("button", { name: "Create grouping" });
+    expect(create).toBeDisabled();
+    fireEvent.mouseOver(create.parentElement);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "No values of this attribute to make groups from",
     );
   });
 });

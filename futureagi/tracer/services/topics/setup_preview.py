@@ -65,6 +65,9 @@ OUTCOME_BUCKETS = {
 # license, a gateway that rejects the key): no retry can help, so the
 # preview fails at once and says what to change.
 NO_MODEL_CODE = "no_model"
+# A grouping split by an attribute none of the units read holds: it would
+# make no group but Other, so it can't be created; trying again won't help.
+NO_VALUES_CODE = "no_values"
 # Why a preview failed, as the setup page shows it. The worker records one of
 # these codes, never an error's own text.
 FAILURES: dict[str | None, str] = {
@@ -77,6 +80,7 @@ FAILURES: dict[str | None, str] = {
         "The preview needs a model, and this deployment can't reach one. Add "
         "a license in Settings → License, or point Insights at your own models."
     ),
+    NO_VALUES_CODE: "No values of this attribute were read in the last 30 days.",
     FAILED_CODE: "The preview couldn't finish. Try again.",
 }
 

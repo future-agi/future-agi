@@ -137,6 +137,34 @@ def test_an_attribute_grouping_previews_one_group_per_value_with_no_model(
     assert sorted(entry["topics"][0]["session_ids"]) == ["u0", "u2", "u5"]
 
 
+@pytest.mark.parametrize("stored", [[], [{"other": "x"}, {KEY: ""}]])
+def test_an_attribute_preview_with_no_values_fails_saying_so(
+    auth_client, observe_project, stored
+):
+    """With no unit read, or none holding the attribute, the preview would
+    show only Other and Create would refuse it: it fails at once instead,
+    saying why, with the code that offers no retry."""
+    now = timezone.now()
+    for index, attrs in enumerate(stored):
+        store.upsert_fact(
+            observe_project,
+            "sessions",
+            f"n{index}",
+            started_at=now - timedelta(minutes=index + 1),
+            outcome="resolved",
+            attrs=attrs,
+        )
+    live(observe_project)
+
+    preview_id = preview_attribute(auth_client, observe_project)
+
+    shown = auth_client.get(f"{PREVIEW_URL}{preview_id}/").json()["result"]
+    assert shown["status"] == "failed"
+    assert shown["error_code"] == setup_preview.NO_VALUES_CODE
+    assert shown["error"] == lens_views.NO_VALUES
+    assert shown["topics"] == []
+
+
 def test_an_attribute_that_cant_split_is_refused(auth_client, observe_project):
     for body in (
         groups_body(observe_project, attribute="session_id"),

@@ -308,9 +308,20 @@ export default function NewGroupingDrawer({
   const noModel =
     preview.data?.status === "failed" &&
     preview.data?.error_code === "no_model";
-  const failedText = noModel
-    ? preview.data.error
-    : "The preview could not finish. Try again.";
+  // No unit read holds the attribute: its grouping would have no group but
+  // Other, so the preview says so with no retry, and Create stays off.
+  const noValues =
+    preview.data?.status === "failed" &&
+    preview.data?.error_code === "no_values";
+  const failedText =
+    (noModel || noValues) && preview.data.error
+      ? preview.data.error
+      : "The preview could not finish. Try again.";
+  // An attribute split counts its values, as its pick does ("· 4 values"):
+  // Other, the units with none, shows as a bar but is not a value.
+  const counted = attribute
+    ? found.filter((g) => !/^other$/i.test(g.name?.trim() ?? "")).length
+    : found.length;
   // You see a preview before anything is created: a grouping that could
   // not be previewed would only fail once created.
   const previewed =
@@ -321,6 +332,8 @@ export default function NewGroupingDrawer({
   let createTip = "Pick a grouping first";
   if (noModel)
     createTip = "This grouping sorts with a model, and none can be reached";
+  else if (noValues)
+    createTip = "No values of this attribute to make groups from";
   else if (ready && !previewed)
     createTip =
       "Preview the grouping first: it is created once you have seen its groups";
@@ -370,7 +383,7 @@ export default function NewGroupingDrawer({
             sx={{ px: 1.5, pt: 1.25, pb: 1 }}
           >
             <Typography variant="s1" sx={{ fontWeight: 500 }}>
-              {`${title} · ${found.length} ${found.length === 1 ? "group" : "groups"}`}
+              {`${title} · ${counted} ${counted === 1 ? "group" : "groups"}`}
             </Typography>
             <Box sx={{ flex: 1 }} />
             <Typography variant="s3" color="text.secondary">

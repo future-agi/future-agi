@@ -460,7 +460,9 @@ class TopicLensGroupsPreviewView(TopicsLicenseRequired, APIView):
         """A grouping split by an attribute's values, on the newest units
         Topics read in the last 30 days: one group per value, Other for the
         rest. Read from the stored facts with no model, so it is done at
-        once, on Basic and model reading alike."""
+        once, on Basic and model reading alike. When no unit read holds a
+        value, it fails at once ("no_values"): with no group but Other, the
+        grouping could not be created (Create answers NO_VALUES)."""
         from tracer.services.topics import lens_attribute
 
         unit = setup_preview.unit_for(project)
@@ -480,7 +482,13 @@ class TopicLensGroupsPreviewView(TopicsLicenseRequired, APIView):
                 kind=setup_preview.LENS,
                 question=data["question"],
             )
-            setup_preview.finish(preview_id, found, sessions_per_month=None)
+            valued = any(
+                topic["name"] != lens_attribute.OTHER for topic in found["topics"]
+            )
+            if valued:
+                setup_preview.finish(preview_id, found, sessions_per_month=None)
+            else:
+                setup_preview.fail(preview_id, setup_preview.NO_VALUES_CODE)
         except Exception:
             logger.exception(
                 "topics_lens_attribute_preview_failed", project_id=str(project.id)

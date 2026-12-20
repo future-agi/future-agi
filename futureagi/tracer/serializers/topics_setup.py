@@ -177,7 +177,8 @@ class TopicSetupPreviewV2Serializer(TopicSetupPreviewSerializer):
     first_finding = TopicFirstFindingSerializer(allow_null=True)
     estimate = TopicEstimateV2Serializer()
     # On a failed preview only, why as a code: "no_model" when the models
-    # refuse this install, so trying again won't help.
+    # refuse this install, "no_values" when no unit read holds the
+    # attribute a grouping splits by: trying again won't help either.
     error_code = serializers.CharField(required=False, allow_blank=True)
 
 
