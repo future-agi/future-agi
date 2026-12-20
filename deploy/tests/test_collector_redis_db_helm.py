@@ -15,6 +15,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CHART_DIR = REPO_ROOT / "deploy" / "helm" / "futureagi"
 
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
+# chart refuses to render without one ("API key pepper" in the chart README).
+RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+
+
 def _helm_render(*extra_args: str, base_values: str = "bundled.yaml") -> list[dict]:
     if shutil.which("helm") is None:
         pytest.skip("helm binary not installed")
@@ -25,6 +30,7 @@ def _helm_render(*extra_args: str, base_values: str = "bundled.yaml") -> list[di
         str(CHART_DIR),
         "-f",
         str(CHART_DIR / "examples" / base_values),
+        *RENDER_ONLY_PEPPER,
         *extra_args,
     ]
     res = subprocess.run(cmd, check=True, capture_output=True, text=True)

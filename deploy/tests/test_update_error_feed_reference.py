@@ -351,6 +351,16 @@ class ErrorFeedReferenceTests(unittest.TestCase):
                 'occurred_at', 'occurrence_time_source'):
             self.assertIn(field, s.ERROR_FEED_REFERENCE_PREPARE)
 
+    def test_prepare_allows_v1_68_eval_logger_retry_fields_with_defaults(self):
+        # v1.68.0 sources add these EvalLogger columns; CHUNK leaves them to their defaults.
+        self.assertIn("Log: 'next_attempt_at upstream_wait'", s.ERROR_FEED_REFERENCE_PREPARE)
+        self.assertIn('optional field needs a default', s.ERROR_FEED_REFERENCE_PREPARE)
+
+    def test_chunk_marks_post_0117_groups_manual_so_the_escalation_sweep_skips_them(self):
+        self.assertIn("dict(status_origin='manual') if 'status_origin' in", s.ERROR_FEED_REFERENCE_CHUNK)
+        self.assertIn('**group_origin,', s.ERROR_FEED_REFERENCE_CHUNK)
+        self.assertIn("'error_feed_reference: status origin drift'", s.ERROR_FEED_REFERENCE_PREPARE)
+
 
 if __name__ == '__main__':
     unittest.main()

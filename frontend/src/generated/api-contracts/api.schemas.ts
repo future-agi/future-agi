@@ -2806,6 +2806,10 @@ export interface NodeTemplateDetailApi {
   readonly config_schema?: NodeTemplateDetailApiConfigSchema;
 }
 
+export type AccountPoolsListResponseApiOauthProvidersItem = {
+  [key: string]: string;
+};
+
 export interface AccountPoolItemApi {
   id?: string;
   provider?: string;
@@ -2832,6 +2836,9 @@ export interface AccountPoolItemApi {
 
 export interface AccountPoolsListResponseApi {
   accounts?: AccountPoolItemApi[];
+  oauth_providers?: AccountPoolsListResponseApiOauthProvidersItem[];
+  codex_subscription_enabled?: boolean;
+  codex_oauth_configured?: boolean;
   rehydrated?: boolean;
   source?: string;
 }
@@ -3034,6 +3041,7 @@ export interface AccountPoolOAuthExchangeRequestApi {
   code?: string;
   state?: string;
   provider?: string;
+  oauth_provider?: string;
   label?: string;
   scope?: string;
   redirect_uri?: string;
@@ -3041,6 +3049,7 @@ export interface AccountPoolOAuthExchangeRequestApi {
 
 export interface AccountPoolOAuthStartRequestApi {
   provider?: string;
+  oauth_provider?: string;
   label?: string;
   scope?: string;
   redirect_uri?: string;
@@ -3062,7 +3071,6 @@ export interface AccountPoolPolicyResponseApi {
   require_admin_approval?: boolean;
   fallback_to_byok?: boolean;
   fallback_to_credits?: boolean;
-  allow_shared_codex_subscriptions?: boolean;
   source?: string;
 }
 
@@ -3073,7 +3081,6 @@ export interface AccountPoolPolicyRequestApi {
   require_admin_approval?: boolean;
   fallback_to_byok?: boolean;
   fallback_to_credits?: boolean;
-  allow_shared_codex_subscriptions?: boolean;
 }
 
 export interface AccountPoolTestRequestApi {
@@ -20528,6 +20535,33 @@ export interface UserEvalMutationRequestApi {
   composite_weight_overrides?: UserEvalMutationRequestApiCompositeWeightOverrides;
 }
 
+export interface BulkDeleteUserEvalsRequestApi {
+  /**
+   * @minItems 1
+   * @maxItems 200
+   */
+  eval_ids: string[];
+  delete_column?: boolean;
+  experiment_id?: string;
+}
+
+export interface BulkDeleteUserEvalsFailedItemApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  error: string;
+}
+
+export interface BulkDeleteUserEvalsResultApi {
+  deleted_ids: string[];
+  failed: BulkDeleteUserEvalsFailedItemApi[];
+}
+
+export interface BulkDeleteUserEvalsResponseApi {
+  status: boolean;
+  result: BulkDeleteUserEvalsResultApi;
+}
+
 export interface DatasetColumnRunItemApi {
   column_id: string;
   /** @minLength 1 */
@@ -28599,6 +28633,14 @@ export interface PromptTemplatePatchApi {
   prompt_folder?: string;
   placeholders?: PromptTemplatePatchApiPlaceholders;
   readonly created_by?: string;
+}
+
+export interface BulkDeletePromptEvalConfigsRequestApi {
+  /**
+   * @minItems 1
+   * @maxItems 200
+   */
+  eval_ids: string[];
 }
 
 export interface PromptRunStatusResultApi {
@@ -43048,6 +43090,8 @@ export interface FoundAgentApi {
   readonly required_env_choices?: readonly string[][];
   estimates?: FoundAgentEstimatesApi;
   readonly instrumentation?: FoundAgentApiInstrumentation;
+  /** @minLength 1 */
+  readonly code_project?: string;
   readonly connected_agent_id?: string;
 }
 
