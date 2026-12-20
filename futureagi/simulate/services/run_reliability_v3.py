@@ -64,9 +64,7 @@ def rollup_trial_outcome(outcome: str, *, environment_error: bool = False) -> st
 
 
 @overload
-def rollup_trial_outcome(
-    outcome: None, *, environment_error: bool = False
-) -> None: ...
+def rollup_trial_outcome(outcome: None, *, environment_error: bool = False) -> None: ...
 
 
 def rollup_trial_outcome(
