@@ -432,6 +432,8 @@ _TRACE_UNIT_SETTINGS = {
 _REMAP_ID_BATCH = 2500
 # Span ids bound into one saved-tags lookup (same statement-size bound).
 _SAVED_TAGS_ID_BATCH = 2500
+_LIST_BY_IDS_HEAVY_BATCH_SIZE = 200
+_LIST_BY_IDS_LIGHT_BATCH_SIZE = 1000
 
 # FINAL merges every part covering the queried key range, so its cost tracks the
 # project's span volume, not the number of ids asked for. On dev: a 500-id heavy
@@ -3030,9 +3032,27 @@ class CHSpanReader:
                 f"WHERE {' AND '.join(where)} ORDER BY id"
             )
             settings = _FINAL_SKIP_INDEX_SETTINGS
-        rows = self._client.query(sql, parameters=params, settings=settings).result_rows
+        unique_ids = list(dict.fromkeys(span_ids))
+        batch_size = (
+            _LIST_BY_IDS_HEAVY_BATCH_SIZE
+            if include_heavy
+            else _LIST_BY_IDS_LIGHT_BATCH_SIZE
+        )
+        rows = []
+        for start in range(0, len(unique_ids), batch_size):
+            batch_params = {
+                **params,
+                "ids": tuple(unique_ids[start : start + batch_size]),
+            }
+            rows.extend(
+                self._client.query(
+                    sql, parameters=batch_params, settings=settings
+                ).result_rows
+            )
         if effective_columns is not None and columns is not None:
             dicts = [_row_to_dict(effective_columns, r) for r in rows]
+            if len(unique_ids) > batch_size and "id" in effective_columns:
+                dicts.sort(key=lambda d: str(d.get("id") or ""))
             if needs_hydration and dicts:
                 self._hydrate_dict_rows(
                     dicts,
@@ -3050,8 +3070,11 @@ class CHSpanReader:
                 }
                 for d in dicts
             ]
+        spans = [_row_to_chspan(r) for r in rows]
+        if len(unique_ids) > batch_size:
+            spans.sort(key=lambda s: s.id)
         return self._hydrate_chspans(
-            [_row_to_chspan(r) for r in rows],
+            spans,
             scope=_ReadScope.of(project_id=project_id, project_ids=pids, org_id=org_id),
         )
 

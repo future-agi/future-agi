@@ -554,9 +554,17 @@ def _project_id_from_selected_ids(
             spans = reader.list_by_ids(
                 [str(span_id) for span_id in span_ids],
                 org_id=str(organization.id),
+                include_heavy=False,
+                dedup_via_limit_by=True,
+                columns=["project_id"],
             )
         return _first_allowed_project_id(
-            [span.project_id for span in spans], organization, workspace
+            [
+                span["project_id"] if isinstance(span, dict) else span.project_id
+                for span in spans
+            ],
+            organization,
+            workspace,
         )
 
     if session_ids:
@@ -645,6 +653,7 @@ def _span_ids_for_span_ids(request, span_ids, project_id=None):
             span_id_list,
             project_id=str(project_id) if project_id else None,
             org_id=None if project_id else str(org.id),
+            dedup_via_limit_by=True,
         )
 
     if not project_id:
