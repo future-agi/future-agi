@@ -8,6 +8,10 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+from rest_framework.parsers import JSONParser
+from rest_framework.request import Request
+from rest_framework.test import APIRequestFactory
+
 from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_SPAN,
     MAX_TAG_NAME,
@@ -133,10 +137,13 @@ def test_trace_update_tags_clamps_post_redaction_names_and_allows_resubmission()
     trace_id = str(uuid4())
     raw_name = ("y" * (MAX_TAG_NAME - 6)) + "a@b.co"
     assert len(raw_name) == MAX_TAG_NAME
-    request = SimpleNamespace(
-        validated_data={"tags": [raw_name, {"name": raw_name}]},
-        user=SimpleNamespace(id=uuid4()),
+    wsgi_req = APIRequestFactory().patch(
+        f"/tracer/trace/{trace_id}/update-tags/",
+        {"tags": [raw_name, {"name": raw_name}]},
+        format="json",
     )
+    request = Request(wsgi_req, parsers=[JSONParser()])
+    request._user = SimpleNamespace(id=uuid4())
 
     def fake_scrub(rows: list[dict[str, object]]) -> None:
         expanded = raw_name.replace("a@b.co", "[REDACTED_EMAIL_ADDRESS]")
@@ -168,7 +175,9 @@ def test_collector_span_project_reads_projects_from_primary_default_db() -> None
     project = SimpleNamespace(id=uuid4())
     # Lagging replica returns no projects unless .using("default") is requested.
     lagging_mgr = _ReplicaAwareProjectQS([project], db="replica")
-    fake_project_model = SimpleNamespace(no_workspace_objects=lagging_mgr)
+    fake_project_model = SimpleNamespace(
+        no_workspace_objects=lagging_mgr, objects=lagging_mgr
+    )
 
     def fake_scope(span_id: str, project_ids: list[object]) -> str | None:
         ids = list(project_ids)
