@@ -87446,6 +87446,7 @@ export const SimulateAgentsScanReadResponse = zod.object({
           .default(
             simulateAgentsScanReadResponseAgentsItemInstrumentationDefault,
           ),
+        code_project: zod.string().min(1).optional(),
         connected_agent_id: zod.guid().optional(),
       }),
     )
