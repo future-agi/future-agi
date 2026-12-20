@@ -27,7 +27,7 @@ def run_script(
         capture_output=True,
         text=True,
         cwd=cwd,
-        preexec_fn=None if umask is None else (lambda: os.umask(umask)),
+        umask=-1 if umask is None else umask,
     )
 
 

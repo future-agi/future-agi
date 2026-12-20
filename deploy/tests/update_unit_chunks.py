@@ -85,9 +85,11 @@ _FINISHED = re.compile(
     r"\.\.\. (?:ok|FAIL|ERROR|skipped\b.*|expected failure|unexpected success)$"
 )
 # A test that prints between its header and its result leaves the result alone on
-# a line ("ok", "skipped 'why'"), without the "... " in front.
+# a line ("ok", "skipped 'why'"), without the "... " in front. unittest prints a
+# skip as skipped {reason!r}, so the reason is quoted: a printed line that only
+# starts with "skipped" is not a result.
 _BARE_RESULT = re.compile(
-    r"(?:ok|FAIL|ERROR|skipped\b.*|expected failure|unexpected success)$"
+    r"(?:ok|FAIL|ERROR|skipped (?:'.*'|\".*\")|expected failure|unexpected success)$"
 )
 _CHUNK_LINE = re.compile(r"Chunk \d+/\d+: \d+ modules")
 # unittest's last line; a log without it was cut short.
@@ -118,11 +120,16 @@ def measure(logs: list[str]) -> dict[str, float]:
             if previous is None and _CHUNK_LINE.match(text):
                 previous = stamp
                 continue
-            ran = ran or bool(_RAN.match(text))
+            # "Ran N tests in" ends a job; a test header or result after it
+            # belongs to a job that has not ended yet, so it clears the flag.
+            if _RAN.match(text):
+                ran = True
             header = _HEADER.search(text)
             if header:
                 module = header.group(1)
+                ran = False
             if module and (_FINISHED.search(text) or _BARE_RESULT.match(text)):
+                ran = False
                 if previous is not None:
                     if stamp < previous:
                         raise ValueError(
@@ -150,7 +157,9 @@ def measure(logs: list[str]) -> dict[str, float]:
 
 
 def _new_file_mode() -> int:
-    umask = os.umask(0)  # the only way to read it; put it straight back
+    # The only way to read the umask is to set it. Set it closed (private), not
+    # open, so a signal in between cannot leave new files world-writable.
+    umask = os.umask(0o077)
     os.umask(umask)
     return 0o666 & ~umask
 
@@ -163,7 +172,11 @@ def write_replacing(path: Path, text: str) -> None:
             stream.write(text)
         # mkstemp makes the file private (0600). Keep the old file's mode; a new
         # file gets what any new file would, under the caller's umask.
-        os.chmod(name, path.stat().st_mode & 0o777 if path.exists() else _new_file_mode())
+        try:
+            mode = path.stat().st_mode & 0o777
+        except FileNotFoundError:
+            mode = _new_file_mode()
+        os.chmod(name, mode)
         os.replace(name, path)
     except BaseException:
         if os.path.exists(name):
@@ -182,13 +195,15 @@ def main(argv: list[str]) -> int:
         args = iter(argv[1:])
         for arg in args:
             if arg == "--output":
-                path = next(args, "--")  # "--" stands for no path at all
-                if output is not None or path.startswith("--"):
+                path = next(args, "")  # no path at all is the empty path
+                # A path may not be empty or start with "-": that is a flag (or
+                # stdin's "-") in the wrong place, and would be written as a file.
+                if output is not None or not path or path.startswith("-"):
                     why = "given twice" if output is not None else "needs a path"
                     print(f"--output {why}\n{usage}", file=sys.stderr)
                     return 2
                 output = Path(path)
-            elif arg.startswith("--"):
+            elif arg.startswith("-"):
                 print(f"unknown option {arg}\n{usage}", file=sys.stderr)
                 return 2
             else:
