@@ -1690,6 +1690,23 @@ class EvalTaskCreateRefused(Exception):
         self.task = task
 
 
+def _unresolved_mapping_refusal(validated_data):
+    """Why a new task's evaluators would read nothing on its spans, if they
+    would. See ``tracer.services.eval_tasks.mapping_preflight``."""
+    from tracer.services.eval_tasks.mapping_preflight import (
+        unresolved_mapping_refusal,
+    )
+
+    return unresolved_mapping_refusal(
+        project=validated_data.get("project"),
+        evals=validated_data.get("evals") or [],
+        filters=validated_data.get("filters"),
+        run_type=validated_data.get("run_type"),
+        row_type=validated_data.get("row_type"),
+        sampling_policy=validated_data.get("sampling_policy"),
+    )
+
+
 def create_eval_task(view, data):
     """Validate, save and start an eval task as the app's create does.
 
@@ -1768,6 +1785,9 @@ def create_eval_task(view, data):
             raise EvalTaskCreateRefused(
                 "Eval configs not found for project: " + ", ".join(invalid_eval_ids)
             )
+        refusal = _unresolved_mapping_refusal(serializer.validated_data)
+        if refusal:
+            raise EvalTaskCreateRefused(refusal)
         eval_task = serializer.save()
 
         if is_dataset_source:
@@ -2378,6 +2398,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         "Eval configs not found for project: "
                         + ", ".join(invalid_eval_ids)
                     )
+                refusal = _unresolved_mapping_refusal(serializer.validated_data)
+                if refusal:
+                    return self._gm.bad_request(refusal)
 
                 def can_see_project(locked_id):
                     # Read again on the primary, under the project lock. A
