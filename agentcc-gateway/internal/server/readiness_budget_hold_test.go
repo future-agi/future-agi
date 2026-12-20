@@ -7,6 +7,7 @@ package server
 // POST /-/admin/budgets/reseed runs the seed at once, under the admin token.
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -58,8 +59,8 @@ func TestReadyzNamesTheBudgetSeedHoldAndStaysReady(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatalf("/readyz body %q: %v", w.Body.String(), err)
 	}
-	if body["status"] != "ready" || body["budgets"] != "budgets held: spend seed failing: summary timeout" {
-		t.Fatalf("/readyz body %v, want status ready and budgets \"budgets held: spend seed failing: summary timeout\"", body)
+	if body["status"] != "ready" || body["budgets_held"] != true || body["budgets"] != "budgets held: spend seed failing: summary timeout" {
+		t.Fatalf("/readyz body %v, want status ready, budgets_held true and budgets \"budgets held: spend seed failing: summary timeout\"", body)
 	}
 	for _, path := range []string{"/livez", "/healthz"} {
 		if lw := holdServe(srv, http.MethodGet, path, ""); lw.Code != http.StatusOK || strings.Contains(lw.Body.String(), "budgets") {
@@ -86,8 +87,8 @@ func TestReadyzNamesTheBudgetSeedHoldAndStaysReady(t *testing.T) {
 	if rw.Code != http.StatusOK || json.Unmarshal(rw.Body.Bytes(), &body) != nil {
 		t.Fatalf("/readyz once the seed succeeded = %d %q", rw.Code, rw.Body.String())
 	}
-	if _, hasBudgets := body["budgets"]; body["status"] != "ready" || hasBudgets {
-		t.Errorf("/readyz once the seed succeeded %v, want status ready without budgets", body)
+	if _, hasBudgets := body["budgets"]; body["status"] != "ready" || hasBudgets || body["budgets_held"] != false {
+		t.Errorf("/readyz once the seed succeeded %v, want status ready, budgets_held false and no budgets", body)
 	}
 	hw = holdServe(srv, http.MethodGet, "/-/health", budgetHoldAdminToken)
 	health = nil
@@ -122,5 +123,66 @@ func TestAdminReseedRunsTheSpendSeedUnderTheAdminToken(t *testing.T) {
 	w = holdServe(srv, http.MethodPost, "/-/admin/budgets/reseed", budgetHoldAdminToken)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"not_held"`) {
 		t.Fatalf("re-seed with nothing held = %d %s, want 200 not_held", w.Code, w.Body.String())
+	}
+}
+
+// A gateway that does not seed budget spend reports no hold field at all.
+func TestReadyzOmitsTheBudgetHoldWithoutASpendSeed(t *testing.T) {
+	srv := budgetHoldServer(t)
+	w := holdServe(srv, http.MethodGet, "/readyz", "")
+	var body map[string]any
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil {
+		t.Fatalf("/readyz = %d %q", w.Code, w.Body.String())
+	}
+	for _, field := range []string{"budgets_held", "budgets"} {
+		if _, ok := body[field]; ok {
+			t.Errorf("/readyz on a gateway with no spend seed %v, want no %q", body, field)
+		}
+	}
+}
+
+// The hold is named on every ready answer, including the one a gateway
+// gives behind a pre-733 control plane: an upgrade or a rollback is when the
+// control plane and the spend seed are most likely to lag, so the hold must
+// not drop out of /readyz there. It still answers 200.
+func TestReadyzNamesTheBudgetSeedHoldBehindAPre733ControlPlane(t *testing.T) {
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(pre733ReadyzAnswers()["pre733"])
+	}))
+	defer app.Close()
+	cfg := config.DefaultConfig()
+	cfg.ControlPlane = config.ControlPlaneConfig{URL: "http://app.invalid", SyncOnStartup: true}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks := auth.NewKeyStore(cfg.Auth, cfg.ControlPlane.SyncsKeys())
+	srv := New(cfg, "", registry, pipeline.NewEngine(), ks, nil, nil, nil, testModelDBPtr(), nil, nil)
+	readyEpoch733(srv)
+	srv.ready.Store(true)
+	if err := auth.SyncKeysFromControlPlane(context.Background(), app.URL, "", ks); err != nil {
+		t.Fatalf("key sync: %v", err)
+	}
+	held := true
+	srv.SetBudgetSeedHold(func() (bool, string) { return held, "control plane unreachable" })
+
+	w := holdServe(srv, http.MethodGet, "/readyz", "")
+	var body map[string]any
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil {
+		t.Fatalf("/readyz behind a pre-733 control plane while held = %d %q, want 200", w.Code, w.Body.String())
+	}
+	if body["status"] != "ready" || body["control_plane"] != "pre-733" || body["budgets_held"] != true ||
+		body["budgets"] != "budgets held: spend seed failing: control plane unreachable" {
+		t.Fatalf("/readyz behind a pre-733 control plane while held %v, want ready, pre-733 and the hold named", body)
+	}
+
+	held = false
+	body = nil
+	w = holdServe(srv, http.MethodGet, "/readyz", "")
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil {
+		t.Fatalf("/readyz behind a pre-733 control plane once seeded = %d %q", w.Code, w.Body.String())
+	}
+	if _, hasBudgets := body["budgets"]; hasBudgets || body["budgets_held"] != false || body["control_plane"] != "pre-733" {
+		t.Errorf("/readyz behind a pre-733 control plane once seeded %v, want budgets_held false and no budgets", body)
 	}
 }
