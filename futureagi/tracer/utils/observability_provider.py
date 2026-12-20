@@ -4,6 +4,7 @@ import json
 import random
 import re
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -2258,13 +2259,26 @@ def process_and_store_logs(
             api_key = ObservabilityService.resolve_vapi_configuration(provider).api_key
         if not api_key.strip():
             raise ValueError("Vapi API key is not configured")
+    elif api_key is None and provider.provider in (
+        ProviderChoices.ELEVEN_LABS,
+        ProviderChoices.TWILIO,
+    ):
+        provider_label = (
+            "ElevenLabs"
+            if provider.provider == ProviderChoices.ELEVEN_LABS
+            else "Twilio"
+        )
+        agent = ObservabilityService._get_agent_definition(provider)
+        api_key = ObservabilityService._validate_agent_api_key(
+            agent, provider, provider_label
+        )
 
     raw_org_id = getattr(project, "organization_id", None)
     if not raw_org_id:
         raw_org_id = getattr(provider, "organization_id", None)
     mirror_organization_id = str(raw_org_id) if raw_org_id else None
 
-    normalization_functions = {
+    normalization_functions: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
         ProviderChoices.VAPI: lambda log: normalize_vapi_data(
             log,
             api_key=api_key,
@@ -2274,11 +2288,15 @@ def process_and_store_logs(
         ProviderChoices.RETELL: lambda log: normalize_retell_data(
             log, project_id=str(project.id)
         ),
-        ProviderChoices.ELEVEN_LABS: normalize_eleven_labs_data,
+        ProviderChoices.ELEVEN_LABS: lambda log: normalize_eleven_labs_data(
+            log, project_id=str(project.id), api_key=api_key
+        ),
         ProviderChoices.BLAND: lambda log: normalize_bland_data(
             log, project_id=str(project.id)
         ),
-        ProviderChoices.TWILIO: normalize_twilio_data,
+        ProviderChoices.TWILIO: lambda log: normalize_twilio_data(
+            log, project_id=str(project.id), api_key=api_key
+        ),
     }
 
     if provider.provider not in normalization_functions:

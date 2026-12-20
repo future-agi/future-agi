@@ -7,6 +7,22 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### Model Hub provider and BYOK keys are encrypted at rest by default
+
+New and edited Model Hub provider keys, BYOK JSON credentials, dataset secrets
+and custom model credentials are now written as `enc::` Fernet ciphertext
+under `INTEGRATION_ENCRYPTION_KEY` without setting any flag. Earlier, a default
+install kept writing the reversible `base64(SECRET_KEY[:16] + key)` encoding
+unless `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` was set. The post-rollout
+step of `reconcile_oss_upgrade_data` now converts the legacy rows on every
+install, row by row and idempotently; a row it cannot convert keeps its value
+and is counted in `failed_rows`. Legacy rows stay readable. Without a
+persistent, valid key, credentials keep the legacy encoding and a warning names
+the missing setting. `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` is now an
+opt-out for a rolling upgrade from a release that cannot read `enc::`; before
+rolling back to such a release, set it and run
+`python manage.py encrypt_provider_credentials --reverse`.
+
 ### A budget block answers 429 insufficient_quota, not rate_limit_error
 
 A request refused because a budget is exhausted still answers HTTP 429, but

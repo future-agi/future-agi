@@ -139,6 +139,7 @@ export default function ScenarioTable({
   batch = null,
   total,
   isValidating,
+  isBenchmark = false,
   showHeader = true,
   headerOnly = false,
   stickyTop,
@@ -584,10 +585,12 @@ export default function ScenarioTable({
                             )}
                           />
                           <UnsavedMark row={row} />
-                          <LifecycleMark
-                            lifecycle={row.lifecycle}
-                            validating={Boolean(isValidating?.(row))}
-                          />
+                          {!isBenchmark && (
+                            <LifecycleMark
+                              lifecycle={row.lifecycle}
+                              validating={Boolean(isValidating?.(row))}
+                            />
+                          )}
                         </Stack>
                         {hasTags && (
                           <Stack
@@ -846,6 +849,7 @@ ScenarioTable.propTypes = {
   onArchiveRow: PropTypes.func,
   mustPassDisabled: PropTypes.bool,
   isValidating: PropTypes.func,
+  isBenchmark: PropTypes.bool,
   showHeader: PropTypes.bool,
   headerOnly: PropTypes.bool,
   stickyTop: PropTypes.number,

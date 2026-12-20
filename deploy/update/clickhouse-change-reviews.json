@@ -698,8 +698,8 @@
     },
     {
       "path": "deploy/standalone/bin/bootstrap.py",
-      "before_sha256": "9c37e204e75cd6643993878bb8cfc84ca4e71149910f21627a5bf524df7c670f",
-      "after_sha256": "1192cdc40c9a19733eb25e93efb81166e75c61c25f27a223085b10bac7d8e2e5",
+      "before_sha256": "1192cdc40c9a19733eb25e93efb81166e75c61c25f27a223085b10bac7d8e2e5",
+      "after_sha256": "481e62504efc349fa6349c0694029edf71a3ba2e5019d26484613977d58e6daa",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -727,9 +727,9 @@
           "clickhouse:derived_metric_snapshot_buckets",
           "clickhouse:schema_versions"
         ],
-        "mitigation": "Release-span row, v1.68.0 blob to dev head, for the dev -> main release, whose pull request compares with main and reads no review history. Reviewed the whole v1.68.0-to-head diff: no ClickHouse statement or step change; the only statement keyword is the DROP DATABASE text in an operator log hint, unchanged (moved, line 559 -> 604). Changes: the boot banner's Traces row names FI_TRACES_URL; startup_detail()/phase_message() show a redacted, 300-character first line of an ImproperlyConfigured refusal while retrying; telemetry_summary() wording and the event retry interval; migrate_and_seed() removes the boot fingerprint before migrate, returns no fingerprint when an advisory step fails (next boot reruns migrate and seeds) and runs ensure_known_migrations() on the skip path (a Postgres django_migrations read). No ClickHouse schema or data change; rollback is code-only.",
+        "mitigation": "No statement changes; the single DROP DATABASE text in the operator log hint is untouched. Only telemetry_summary() changes: the boot-summary telemetry line reads config.telemetry_shares_admin_emails() to say whether the registration carries owner, admin and staff emails. No ClickHouse schema, step or data change. Rollback: revert the file.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/13496#discussion_r4992540386",
+        "review": "https://github.com/future-agi/future-agi/pull/13593#discussion_r4993864891",
         "large_volume_rehearsal": true
       }
     },
@@ -1335,6 +1335,27 @@
         "mitigation": "Release-span row, a file new since v1.68.0, for the dev -> main release, whose pull request compares with main and reads no review history. The head file, unchanged since its last review, does what that review says: Destructive and irreversible; manual operator tool only. manage.py ch_trace_retention defaults to dry-run unless --apply; no update step, migration, schedule or entrypoint runs it, and TRACE_RETENTION_DAYS defaults to 0 so --apply plans nothing on self-hosted. Per-org policy mode runs only when cloud retention is installed: window is the longest of the uncached retention_traces_days entitlement, resolved plan included_days via _resolve_plan_config_for_org_id(..., strict=True) (contract plan_key, Cloud V2 plan, legacy plan), and active contract (only lengthens), plus TRACE_RETENTION_GRACE_DAYS (default 90) from data age. Kept: orgs with no subscription, unknown plan, missing plan config, 0/-1 entitlement or failed lookup; unknown/NULL projects. --org removes only that org's projects and skips fixed windows. Statements: ALTER TABLE <t> DROP PARTITION ID when all projects expired (metadata-only; re-reads project set first; max_partition_size_to_drop=0 on this query only), else ALTER TABLE <t> DELETE IN PARTITION ID ... WHERE bound project ids and UTC cutoffs, rewriting only that partition. Table/column names come only from TABLES; partition ids are regex-checked. Before each action: re-read each removed org's window uncached (skip on change/error); refuse on any pending mutation (all replicas with TRACE_RETENTION_CH_CLUSTER; replicated without cluster refused); require 3x free disk for deletes; --max-gb (default 50 GiB) covers drops and deletes; one action at a time, stopping on failure (6 h timeout leaves it running and blocks next run). spans_v2_dead_letter keeps 30 days with no grace. Uses get_v2_config (CH25_*). Large volume: rehearsed on real v2 DDL (see review); statements and guards unchanged since. Rollback: none; back up ClickHouse before --apply.",
         "reviewer": "nik13",
         "review": "https://github.com/future-agi/future-agi/pull/13496#discussion_r4992540771",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/v2/backfill.py",
+      "before_sha256": "d64487067622f4d16ede7c3a7445e282e41ac1621f95193dc1579d0e32cbab14",
+      "after_sha256": "cb2d86a78cd87af330e39593bf95fb62c1f956057adf0b66234211b2fcd03ba2",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change",
+          "clickhouse_rewrite"
+        ],
+        "tables": [
+          "clickhouse:spans",
+          "clickhouse:spans_v2_dead_letter",
+          "clickhouse:backfill_checkpoints"
+        ],
+        "mitigation": "No statement changes: the same two OPTIMIZE TABLE hits (the --optimize-every help text and OPTIMIZE TABLE spans FINAL DEDUPLICATE, off unless --optimize-every is set; ch25_cutover sets 500) only move down; no table or column name changes. Only change: dead-letter raw_pg_row JSON is cleaned of skill file-read evidence like adapt(), and the direct script run imports through the tracer package. Operator-only (manage.py ch25_backfill, ch25_cutover, ch25_doctor); no update step, migration, schedule or entrypoint runs it. The OPTIMIZE merges duplicate ReplacingMergeTree versions (part rewrite, no inverse, same query results). Large volume: 3.0M source rows, dev and head blobs twice each: same spans, dead-letter counts, per-window parity and span hashes; similar time and memory. No schema change or stored state; rollback: revert the file.",
+        "reviewer": "nik13",
+        "review": "https://github.com/future-agi/future-agi/pull/13048#discussion_r4993130165",
         "large_volume_rehearsal": true
       }
     }
