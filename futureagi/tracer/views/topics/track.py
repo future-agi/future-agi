@@ -341,14 +341,18 @@ def _same_name_topic(project, lens: str, name: str) -> Topic | None:
 
 
 def _sessions_week(project, lens: str, topic_id) -> int | None:
-    """Units sorted into the topic over the last 7 days, or None unknown."""
+    """Units sorted into the topic over the topic page's default window (the
+    7 days to the next whole hour), so the count is the one its page shows;
+    None unknown."""
     if topic_store is None:
         return None
     now = timezone.now()
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    end = hour + timedelta(hours=1) if now > hour else hour
     count: int = topic_store.assignments(
         project,
         lens,
-        window=(now - SORTING_WINDOW, now),
+        window=(end - SORTING_WINDOW, end),
         topic_ids=[str(topic_id)],
         include_other=False,
     ).count()
