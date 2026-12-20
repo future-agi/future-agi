@@ -1788,10 +1788,18 @@ first-account step:
 `Opt in once to supported automatic updates? [y/N]`. `-y` alone never opts in.
 Answering `y` there is your consent: setup then prints the disclosure below and
 goes ahead without asking again. To read the disclosure before you agree, answer
-`N` and run `./bin/update setup --mode apply`. Updates need a signed update
-manifest on the GitHub release: while no recent release has one, setup prints a
-warning and the scheduled runs report it and update nothing, so upgrade
-manually as [Upgrading](#upgrading) describes. For an unattended opt-in,
+`N` and run `./bin/update setup --mode apply`.
+
+> **`--auto-update` needs a release with a signed update manifest.** Setup
+> verifies the release you are running against its signed
+> `future-agi-update-manifest.json` on the GitHub release. On a release that
+> does not publish one, setup stops with `Setup incomplete: release_incomplete`
+> and a `Failing check:` line saying the manifest is missing, and
+> `./bin/install --auto-update ...` finishes the install but exits `3`. Upgrade
+> manually as [Upgrading](#upgrading) describes until you run a release that
+> has one (`./bin/update check` says so when none does).
+
+For an unattended opt-in,
 `./bin/update setup --mode apply --yes` acknowledges the same text:
 
 > Automatic updates stop Future AGI, take a cold backup, and start the new
@@ -1839,10 +1847,14 @@ running cron daemon for the installer's default scheduler. On an existing
 installation, setup can instead use an already-usable systemd manager. `apply`
 and `download` also need a Linux host with a local Docker daemon whose storage
 the updater can measure: Docker Desktop and other VM-backed or remote contexts
-are refused. Setup installs nothing and
+are refused. The checkout, its `.env` and Compose files, their parent
+directories and your home directory must be owned by you (or root) and must not
+be group- or world-writable: a clone made with umask `0002` is, so run
+`chmod -R go-w` on the checkout first. Setup installs nothing and
 changes no global Docker or host setting. When something is missing it prints
-`Setup incomplete` with the reason and exits `3`; `./bin/install` still finishes
-and exits `3`. Distributed, production, Helm and native Windows installs are not
+`Setup incomplete` with the reason, then, where it can, a `Failing check:` line
+naming the prerequisite, and exits `3`; `./bin/install` still finishes and
+exits `3`. Distributed, production, Helm and native Windows installs are not
 supported. Choose `--window`, `--timezone`, `--check-interval`,
 `--backup-destination`, `--docker-context` or `--scheduler systemd` at setup:
 they cannot be changed afterwards. `--mode notify` and `--mode download` check (and
