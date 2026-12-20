@@ -1147,8 +1147,8 @@
     },
     {
       "path": "futureagi/agentic_eval/core/embeddings/embedding_manager.py",
-      "before_sha256": "e549ccb4296d81c6f20d2f59de3daa13a8e1a66f15538fe18530e1d57897b0f0",
-      "after_sha256": "c79cdfcb194b090e6524bdacb1fe53fc667373558600a06b1eee4aa89d668a52",
+      "before_sha256": "c79cdfcb194b090e6524bdacb1fe53fc667373558600a06b1eee4aa89d668a52",
+      "after_sha256": "058e412f90f65fa4cde99548cae28f74e5bf8c169f7d5139079ce01d1da3681e",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -1157,9 +1157,9 @@
         "tables": [
           "clickhouse:syn"
         ],
-        "mitigation": "Release-span row, v1.68.0 blob to dev head, for the dev -> main release, whose pull request compares with main and reads no review history. Reviewed the whole v1.68.0-to-head diff. One statement is added: delete_kb_chunks() issues ALTER TABLE <syn table> DELETE WHERE eval_id = %(kb_id)s AND the organization_id metadata matches, both values bound, only when a user deletes a whole knowledge base; asynchronous (no mutations_sync), the same mutation kind the existing per-file delete_chunks() already issues; a missing table is logged and skipped. The three existing statements (soft-delete UPDATE, per-file DELETE WHERE, ALTER DELETE) are byte-identical, only shifted. close() now closes only its ClickHouse client, not every Django connection; imports reordered. No schema change, no upgrade-time statement, no backfill.",
+        "mitigation": "Parameter binding only: delete_chunks() binds kb_id, file_id and organization_id in its ALTER TABLE <syn table> DELETE WHERE as clickhouse-driver parameters instead of pasting them into quoted SQL literals, the same binding delete_kb_chunks() and the soft-delete UPDATE already use. Same table, predicate, statement count and positions (lines 1437, 1474, 1512); no schema change, no upgrade-time or migration step, no backfill. Still an asynchronous mutation, run only when a user removes a file from a knowledge base; for UUID ids it removes the same rows as before, and ids with quotes or SQL fragments now match as data instead of widening the delete. Rollback: revert the commit; no stored state changes.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/13496#discussion_r4992540632",
+        "review": "https://github.com/future-agi/future-agi/pull/3966#discussion_r4994039604",
         "large_volume_rehearsal": true
       }
     },
