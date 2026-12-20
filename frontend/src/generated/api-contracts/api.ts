@@ -127128,10 +127128,9 @@ export const getSimulateApiHarnessJobsHealthUrl = () => {
 };
 
 /**
- * Validates the v1.6 request contract and delegates execution to the public backend selected by
-``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently
-selects its managed sandbox runtime.
- * @summary Provider-neutral control plane for hosted ALK harness jobs.
+ * ``private_github_available`` is false exactly where job creation refuses a
+private GitHub source, so the source panel can say so before a submit.
+ * @summary The provider's health, and whether a private GitHub source is offered.
  */
 export const simulateApiHarnessJobsHealth = async (
   options?: RequestInit,

@@ -99002,6 +99002,7 @@ export type SimulateApiCallExecutionsListParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };
@@ -100359,6 +100360,7 @@ export type SimulateApiTestExecutionsListParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };
@@ -100482,6 +100484,7 @@ export type SimulateScenariosListParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };
@@ -100499,6 +100502,7 @@ export type SimulateScenariosGetColumnsListParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };
@@ -100523,6 +100527,7 @@ export type SimulateTestExecutionsReadParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };

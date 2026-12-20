@@ -96772,6 +96772,8 @@ export const simulateApiCallExecutionsListQuerySearchDefault = ``;
 export const simulateApiCallExecutionsListQueryStatusDefault = ``;
 export const simulateApiCallExecutionsListQueryPageDefault = 1;
 
+export const simulateApiCallExecutionsListQueryLimitMax = 5000;
+
 export const SimulateApiCallExecutionsListQueryParams = zod.object({
   search: zod.string().default(simulateApiCallExecutionsListQuerySearchDefault),
   status: zod.string().default(simulateApiCallExecutionsListQueryStatusDefault),
@@ -96780,7 +96782,11 @@ export const SimulateApiCallExecutionsListQueryParams = zod.object({
     .number()
     .min(1)
     .default(simulateApiCallExecutionsListQueryPageDefault),
-  limit: zod.number().min(1).optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(simulateApiCallExecutionsListQueryLimitMax)
+    .optional(),
 });
 
 export const simulateApiCallExecutionsListResponsePhoneNumberMax = 20;
@@ -138500,12 +138506,17 @@ Query Parameters:
  */
 export const simulateApiTestExecutionsListQuerySearchDefault = ``;
 export const simulateApiTestExecutionsListQueryStatusDefault = ``;
+export const simulateApiTestExecutionsListQueryLimitMax = 5000;
 
 export const SimulateApiTestExecutionsListQueryParams = zod.object({
   search: zod.string().default(simulateApiTestExecutionsListQuerySearchDefault),
   status: zod.string().default(simulateApiTestExecutionsListQueryStatusDefault),
   page: zod.number().min(1).optional(),
-  limit: zod.number().min(1).optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(simulateApiTestExecutionsListQueryLimitMax)
+    .optional(),
 });
 
 export const simulateApiTestExecutionsListResponseTotalScenariosMin =
@@ -143446,12 +143457,14 @@ export const SimulateRunTestsStatusListResponse = zod.object({
 export const simulateScenariosListQuerySearchDefault = ``;
 export const simulateScenariosListQueryPageDefault = 1;
 
+export const simulateScenariosListQueryLimitMax = 5000;
+
 export const SimulateScenariosListQueryParams = zod.object({
   search: zod.string().default(simulateScenariosListQuerySearchDefault),
   agent_definition_id: zod.guid().optional(),
   agent_type: zod.string().min(1).optional(),
   page: zod.number().min(1).default(simulateScenariosListQueryPageDefault),
-  limit: zod.number().min(1).optional(),
+  limit: zod.number().min(1).max(simulateScenariosListQueryLimitMax).optional(),
 });
 
 export const simulateScenariosListResponseResultsItemNameMax = 255;
@@ -143576,7 +143589,7 @@ export const simulateScenariosCreateCreateBodyVoiceProviderMax = 100;
 export const simulateScenariosCreateCreateBodyVoiceNameDefault = `marissa`;
 export const simulateScenariosCreateCreateBodyVoiceNameMax = 100;
 
-export const simulateScenariosCreateCreateBodyModelDefault = `gpt-4`;
+export const simulateScenariosCreateCreateBodyModelDefault = `gpt-4o`;
 export const simulateScenariosCreateCreateBodyModelMax = 100;
 
 export const simulateScenariosCreateCreateBodyLlmTemperatureDefault = 0.7;
@@ -143698,6 +143711,8 @@ export const SimulateScenariosCreateCreateBody = zod.object({
 export const simulateScenariosGetColumnsListQuerySearchDefault = ``;
 export const simulateScenariosGetColumnsListQueryPageDefault = 1;
 
+export const simulateScenariosGetColumnsListQueryLimitMax = 5000;
+
 export const SimulateScenariosGetColumnsListQueryParams = zod.object({
   search: zod
     .string()
@@ -143708,7 +143723,11 @@ export const SimulateScenariosGetColumnsListQueryParams = zod.object({
     .number()
     .min(1)
     .default(simulateScenariosGetColumnsListQueryPageDefault),
-  limit: zod.number().min(1).optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(simulateScenariosGetColumnsListQueryLimitMax)
+    .optional(),
 });
 
 export const simulateScenariosGetColumnsListResponseResultsItemNameMax = 255;
@@ -144644,6 +144663,7 @@ export const simulateTestExecutionsReadQueryGroupKeysDefault = `[]`;
 export const simulateTestExecutionsReadQueryPageDefault = 1;
 
 export const simulateTestExecutionsReadQueryLimitDefault = 30;
+export const simulateTestExecutionsReadQueryLimitMax = 5000;
 
 export const SimulateTestExecutionsReadQueryParams = zod.object({
   search: zod.string().default(simulateTestExecutionsReadQuerySearchDefault),
@@ -144663,6 +144683,7 @@ export const SimulateTestExecutionsReadQueryParams = zod.object({
   limit: zod
     .number()
     .min(1)
+    .max(simulateTestExecutionsReadQueryLimitMax)
     .default(simulateTestExecutionsReadQueryLimitDefault),
 });
 
