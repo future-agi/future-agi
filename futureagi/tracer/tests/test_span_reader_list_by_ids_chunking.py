@@ -50,7 +50,7 @@ def test_list_by_ids_chunks_heavy_reads_and_deduplicates_ids():
         project_id="proj-1",
         include_heavy=True,
         dedup_via_limit_by=True,
-        columns=["id", "input"],
+        columns=["id", "attributes_extra"],
     )
 
     assert len(calls) == 2
