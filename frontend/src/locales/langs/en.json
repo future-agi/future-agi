@@ -158,6 +158,9 @@
     "marketplaceResumeNotice": "Your Google Cloud Marketplace sign-up is still open. To finish it, continue with Google or GitHub again, or sign up with your name and email.",
     "marketplaceOtherAccountNotice": "Your Google Cloud Marketplace sign-up is still open. To finish it, continue with a different Google or GitHub account, or sign up with a different email address.",
     "marketplaceUnverifiedNotice": "Your Google Cloud Marketplace sign-up is still open. To finish it, verify the address with your provider and then continue with Google or GitHub again, or sign up with your name and email.",
-    "marketplaceSignInNotice": "Signing in to an existing account won't finish your Google Cloud Marketplace sign-up."
+    "marketplaceSignInNotice": "Signing in to an existing account won't finish your Google Cloud Marketplace sign-up.",
+    "accountDeactivatedAdmin": "Your account has been deactivated. Please contact your administrator.",
+    "passwordResetSuccess": "New password set successfully",
+    "passwordInviteSetSuccess": "Password set successfully. Please log in."
   }
 }

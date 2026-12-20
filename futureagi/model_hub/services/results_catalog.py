@@ -24,7 +24,12 @@ from model_hub.services.evaluator_comparison_identity import (
     comparison_signature,
 )
 from model_hub.services.experiment_run_read import result_summaries
-from model_hub.services.experiment_run_writes import RunWriteError, _digest, _planned
+from model_hub.services.experiment_run_writes import (
+    RunWriteError,
+    _digest,
+    _planned,
+    dataset_version_comparison_key,
+)
 from model_hub.services.persisted_run_comparison import _bindings
 from model_hub.services.results_root_causes import pinned_metric_direction
 from model_hub.utils.workspace_scope import scoped_dataset_queryset
@@ -684,7 +689,7 @@ def project_run(
         # counts or mutable execution settings. Never expose plan identities.
         comparison_group = _digest(
             {
-                "dataset_version_id": str(run.dataset_version_id),
+                "dataset_version": dataset_version_comparison_key(run),
                 "plan": [list(identity) for identity in sorted(plan)],
                 "bindings": comparison_signature(run),
             }
