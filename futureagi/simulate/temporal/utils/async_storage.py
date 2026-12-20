@@ -518,9 +518,9 @@ def _is_provider_https_host(url: str, expected_host: str) -> bool:
 
 
 def _provider_auth_headers(
-    provider: Optional[str],
+    provider: str | None,
     audio_url: str,
-    api_key: Optional[str],
+    api_key: str | None,
 ) -> dict[str, str] | None:
     """Build host-scoped auth headers for providers whose media URLs require them."""
     if not provider or not api_key or not api_key.strip():
@@ -547,8 +547,8 @@ def _provider_auth_headers(
 def _fetch_audio_sync(
     audio_url: str,
     *,
-    provider: Optional[str],
-    api_key: Optional[str],
+    provider: str | None,
+    api_key: str | None,
     refuse_address: Callable[[str, int], bool] | None,
 ) -> bytes:
     """Download recording bytes via ``safe_fetch``, scoping auth to provider hosts."""
@@ -563,7 +563,7 @@ def _fetch_audio_sync(
             refuse_address=refuse_address,
         )
         response.raise_for_status()
-        return response.content
+        return bytes(response.content)
 
     expected_host = _PROVIDER_AUTH_HOSTS[(provider or "").lower()]
     current_url = audio_url
@@ -578,7 +578,7 @@ def _fetch_audio_sync(
                 refuse_address=refuse_address,
             )
             response.raise_for_status()
-            return response.content
+            return bytes(response.content)
 
         response = safe_fetch(
             current_url,
@@ -598,7 +598,7 @@ def _fetch_audio_sync(
             current_url = urljoin(current_url, location)
             continue
         response.raise_for_status()
-        return response.content
+        return bytes(response.content)
 
     raise ValueError("Too many redirects.")
 
