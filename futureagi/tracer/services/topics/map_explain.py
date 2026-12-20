@@ -108,12 +108,18 @@ WANT_LEAD = 2.0
 WANT_MINOR = 0.12
 STORY_SHARE = 0.9
 RARE_OUTCOME = 0.2
+# The edge-case reason when nothing more telling holds.
+FAR_REASON = "Far from the centre"
 
 WHOLE_SHARE = 0.9
 DEFINITION_CHARS = 80
 LINKS_TOP = 3
 SPLIT_TOP = 3
 MOSTLY = 0.5
+# A selection's name may say a phrase it holds ("…: next week"), or how it
+# ends ("…: escalated"), when that is at least this much more of it than of
+# the rest of its group.
+PART_OUTCOME_LEAD = 0.2
 CHANGE_FLAT = 0.005
 MONTHS = (
     "Jan",
@@ -1003,7 +1009,7 @@ def _examples(
         )
         if _share_of(mix, outcome) < RARE_OUTCOME:
             return 5, f"{OUTCOME_LABEL[outcome]}, unlike most here"
-        return 6, "Far from the centre"
+        return 6, FAR_REASON
 
     chosen = {id(p) for p in typical}
     candidates = []
@@ -1029,6 +1035,7 @@ def _examples(
     # An edge case reads as another conversation: never one a typical row
     # (or an earlier edge case) already says word for word.
     told = {str(p.get("summary") or "")[:SUMMARY_KEY_CHARS] for p in typical}
+    typical_said = set(told)
     for index, (_, _, _, _, point, closer, why) in enumerate(candidates):
         if len(edge) >= EDGE_N:
             break
@@ -1046,6 +1053,13 @@ def _examples(
             if len(edge) >= EDGE_N:
                 break
             if index in taken or _seen_as(point, why) in shown:
+                continue
+            # A sentence a typical row already reads comes back only with a
+            # reason that tells it apart (in the failing part, nearer another
+            # group, another outcome), never as just "far from the centre";
+            # unless every typical row reads that one sentence.
+            said = str(point.get("summary") or "")[:SUMMARY_KEY_CHARS]
+            if said in typical_said and why == FAR_REASON and len(typical_said) > 1:
                 continue
             if new_reason and any(row["reason"] == why for row in edge):
                 continue
@@ -1651,6 +1665,44 @@ def _explain_lobe(ctx: _Context, lobe_id: str) -> dict:
     )
 
 
+def _part_of(
+    ctx: _Context,
+    top: dict,
+    top_pts: list[dict],
+    chosen: set[str],
+    named: list[str],
+    dot_mix: dict,
+) -> str:
+    """The name a selection mostly inside one group gets when no failing
+    part, standout value or keyword names it: the phrase its summaries hold
+    more than the rest of that group's ("Book an appointment: next week"),
+    else the outcome it ends with more than the group does ("Book an
+    appointment: escalated"); '(part)' only when neither does."""
+    rest = [
+        p
+        for p in ctx.by_cluster.get(top["cluster_id"], [])
+        if str(p["id"]) not in chosen
+    ]
+    if rest:
+        term = top_term(top_pts, rest, named, terms=ctx.terms)
+
+        def held(points: list[dict]) -> float:
+            return sum(term in ctx.terms(p) for p in points) / max(1, len(points))
+
+        if term and held(top_pts) - held(rest) >= PART_OUTCOME_LEAD:
+            return f"{top['name']}: {term}"
+        group_mix, _ = _mix_of(rest)
+        # An ending that names a part: partly, escalated or unresolved, in
+        # the project's own words ("transferred" on calls).
+        endings = ("partial", "escalated", "unresolved")
+        gain = {k: _share_of(dot_mix, k) - _share_of(group_mix, k) for k in endings}
+        lead = max(endings, key=lambda k: (gain[k], k))
+        words = {**OUTCOME_LABEL, **(ctx.meta.get("outcome_labels") or {})}
+        if gain[lead] >= PART_OUTCOME_LEAD and words.get(lead):
+            return f"{top['name']}: {str(words[lead]).lower()}"
+    return f"{top['name']} (part)"
+
+
 def _explain_selection(ctx: _Context, unit_ids: list[str]) -> dict:
     chosen = {str(u) for u in unit_ids}
     in_pts = [p for p in ctx.points if str(p["id"]) in chosen]
@@ -1719,7 +1771,7 @@ def _explain_selection(ctx: _Context, unit_ids: list[str]) -> dict:
         elif words:
             suggested = f"{top['name']}: {words[0]['term']}"
         else:
-            suggested = f"{top['name']} (part)"
+            suggested = _part_of(ctx, top, top_pts, chosen, named, dot_mix)
         definition = f"Mostly {top['name']} · {pct(bad)} failed"
         scope = f"mostly {top['name']}"
     elif top_share >= MOSTLY:

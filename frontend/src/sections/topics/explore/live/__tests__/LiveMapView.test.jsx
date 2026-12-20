@@ -18,6 +18,7 @@ import { MapView } from "../../ConversationMap";
 import { semanticCloud } from "../../conversationLayout";
 import TopicMap from "../../topic/TopicMap";
 import MapTranscript from "../MapTranscript";
+import { MapLabel } from "../MapMarks";
 
 const decide = vi.hoisted(() => vi.fn());
 vi.mock("../../api/reviewApi", () => ({
@@ -979,6 +980,27 @@ describe("a group's panel and a selection", () => {
     explained.data = refunds;
   });
 
+  // SPEC-v9-map §8: "312 sessions · mostly Refund status · 71% failed",
+  // with the standout chip in its short words ("Prompt v2.4", not
+  // "Prompt version v2.4").
+  it("says which group a selection mostly sits in, and names the value short", () => {
+    const { panel } = openRefunds();
+    explained.data = {
+      ...refunds,
+      kind: "selection",
+      stands_out: [{ ...refunds.stands_out[0], v_label: "v2.4" }],
+      clusters: [{ cluster_id: "Refunds", name: "Refunds", share: 0.9 }],
+    };
+    fireEvent.click(within(panel).getByRole("button", { name: "Select it" }));
+    const bar = screen.getByRole("toolbar", { name: "Selection" });
+    expect(within(bar).getByRole("status")).toHaveTextContent(
+      /sessions · mostly Refunds · \d+% failed$/,
+    );
+    expect(bar).toHaveTextContent("Prompt v2.4 ·");
+    expect(bar).not.toHaveTextContent("Prompt version v2.4");
+    explained.data = refunds;
+  });
+
   it("offers Open topic, Why different? and the ⋯ actions", () => {
     const onWhy = vi.fn();
     const onNavigate = vi.fn();
@@ -1387,8 +1409,16 @@ describe("the map's days", () => {
       shown: released.groups.map((g) => g.topic),
       baseline: "release:r1",
     });
-    fireEvent.click(screen.getByLabelText("Before Prompt v2.4"));
+    // The switch keeps its one word (map.js:2281); its tip names the week.
+    fireEvent.click(screen.getByLabelText("Compare"));
     expect(screen.getByText("Before")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Before Prompt v2.4")).toBeNull();
+    // The ghost bracket spans the days the rings draw: the seven before
+    // the release (days 2-8), never past its mark.
+    expect(document.querySelector("[data-ghost]")).toHaveAttribute(
+      "data-ghost",
+      "2-9",
+    );
   });
 
   // The hub's Compare is off the map's toolbar: the map's own offers the
@@ -1405,6 +1435,12 @@ describe("the map's days", () => {
       shown: released.groups.map((g) => g.topic),
       onBaseline,
     });
+    // The design's row has the Compare switch alone: what it compares with
+    // shows once it is on.
+    expect(
+      screen.queryByRole("button", { name: "Compare with: Last week" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByLabelText("Compare"));
     fireEvent.click(
       screen.getByRole("button", { name: "Compare with: Last week" }),
     );
@@ -1456,6 +1492,81 @@ describe("the map's days", () => {
         .map((item) => item.firstChild.textContent),
     ).toEqual(["This week", "Last week", "Last 14 days"]);
   });
+
+  // QA: with Last 14 days the header kept the week's 12,480 while the
+  // neighbours counted 14 days. It counts the topic's dots in the days
+  // shown, as they do.
+  it("counts a topic page's topic for the days its pill shows", () => {
+    view({ size: "topic", topicId: "Refunds" });
+    expect(screen.getByText(/^12,480 sessions · 1 dot ≈ 90$/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Dec 8 – Dec 14" }));
+    const menu = screen.getByRole("menu", { name: "Days shown" });
+    fireEvent.click(within(menu).getByText("Last 14 days"));
+    // Its twelve dots of 90 sessions each, in the 14 days.
+    expect(screen.getByText(/^1,080 sessions · 1 dot ≈ 90$/)).toBeVisible();
+  });
+
+  // map.js:2291: the header counts every dot of the topic in the days
+  // shown, those the hub's filters fade too, not only the matching ones.
+  it("counts a topic page's faded dots too under a filter", () => {
+    const filtered = semanticCloud(
+      {
+        ...payload,
+        points: payload.points.map((p, i) =>
+          i % 2 ? { ...p, matches: false } : p,
+        ),
+      },
+      7,
+    );
+    view({
+      size: "topic",
+      topicId: "Refunds",
+      model: filtered,
+      shown: filtered.groups.map((g) => g.topic),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Dec 8 – Dec 14" }));
+    const menu = screen.getByRole("menu", { name: "Days shown" });
+    fireEvent.click(within(menu).getByText("Last 14 days"));
+    expect(screen.getByText(/^1,080 sessions · 1 dot ≈ 90$/)).toBeVisible();
+  });
+});
+
+describe("a map label", () => {
+  // QA voice: "Medical records request, 1 calls". A count of one takes
+  // the project's singular word.
+  it("counts one in the singular unit and more in the plural", () => {
+    const label = (count) => ({
+      key: `m${count}`,
+      kind: "group",
+      name: `Medical records request ${count}`,
+      count,
+      group: { topic: { id: `m${count}`, flags: {} } },
+      left: 0,
+      top: 0,
+    });
+    render(
+      <ThemeProvider theme={theme}>
+        {[1, 2].map((count) => (
+          <MapLabel
+            key={count}
+            label={label(count)}
+            unit="calls"
+            unitOne="call"
+            onClick={vi.fn()}
+            onHover={vi.fn()}
+          />
+        ))}
+      </ThemeProvider>,
+    );
+    expect(
+      screen.getByRole("button", { name: "Medical records request 1, 1 call" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "Medical records request 2, 2 calls",
+      }),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("a dot read over the map", () => {
@@ -1484,6 +1595,7 @@ describe("a dot read over the map", () => {
         topic: { id: "Refunds", name: "Refunds", lens: "want" },
         turns: [{ index: 0, role: "user", text: "Where is my refund?" }],
         links: { session_url: "/dashboard/session/1" },
+        started_at: "2026-12-20T00:28:00Z",
       },
     };
     const onOpenTopic = vi.fn();
@@ -1492,7 +1604,11 @@ describe("a dot read over the map", () => {
     expect(drawer).toHaveTextContent(point.label);
     expect(drawer).toHaveTextContent("Topic");
     expect(drawer).toHaveTextContent("Failed");
-    expect(drawer).toHaveTextContent("Prompt version: Prompt v2.4");
+    // The value already names its attribute: never "Prompt version:
+    // Prompt v2.4". The day is the session's own start.
+    expect(drawer).toHaveTextContent("Prompt v2.4");
+    expect(drawer).not.toHaveTextContent("Prompt version:");
+    expect(drawer).toHaveTextContent("Dec 20");
     expect(drawer).toHaveTextContent("Where is my refund?");
     expect(
       screen.getByRole("link", { name: "Open in Observe" }),

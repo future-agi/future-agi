@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { seriesColor } from "src/theme/data-colors";
@@ -24,14 +24,19 @@ import {
   pointValue,
   storyValue,
 } from "../mapScale";
-import { placeLabels } from "../mapLabels";
+import { leadersCross, placeLabels } from "../mapLabels";
+import { capNewHalos } from "../mapDisplay";
+import { drawerMoves, reviewDecisions } from "../reviewDecisions";
 import {
+  DOUBLE_CLICK_MS,
   cardSpot,
+  clickGate,
   dotLayers,
   floorFade,
   groupCount,
   labelCandidates,
   lobeRings,
+  lowMatchIds,
   morphPoints,
   moveRings,
   tileDiscs,
@@ -343,6 +348,105 @@ describe("labels and marks", () => {
     expect(moved.left + moved.w).toBeLessThanOrEqual(596);
   });
 
+  // QA: Shipping costs' label sat over six of Other's dots. With no clean
+  // spot beside its halo, a label moves a little out on a short leader
+  // before it covers another group's dots.
+  it("moves a label out on a short leader before covering other dots", () => {
+    const crowd = [];
+    for (let r = 22; r <= 44; r += 4) {
+      for (let a = 0; a < 360; a += 10) {
+        const t = (a * Math.PI) / 180;
+        crowd.push({
+          x: 300 + r * Math.cos(t),
+          y: 200 + r * Math.sin(t),
+          owner: "other",
+        });
+      }
+    }
+    const candidate = {
+      key: "ship",
+      owner: "ship",
+      x: 300,
+      y: 200,
+      r: 20,
+      w: 60,
+      h: 18,
+      priority: 60,
+    };
+    const [label] = placeLabels([candidate], [], 600, 400, new Map(), crowd);
+    const under = crowd.filter(
+      (d) =>
+        d.x > label.left &&
+        d.x < label.left + 60 &&
+        d.y > label.top &&
+        d.y < label.top + 18,
+    );
+    expect(under.length).toBeLessThanOrEqual(2);
+    expect(label.lead).toHaveLength(4);
+  });
+
+  // QA: an Ignore in the Review drawer reached the map only on its next
+  // read. Each island takes the latest decision on its suggestion, made
+  // anywhere, at once.
+  it("draws the latest decision on each island, from the drawer too", () => {
+    const island = (id, review) => ({
+      topic: { id, kind: "emerging", emerging: { review_id: review } },
+    });
+    const groups = [
+      island("sug:a", "ra"),
+      island("sug:b", "rb"),
+      island("sug:c", "rc"),
+      island("sug:d", "rd"),
+      { topic: { id: "t1", kind: "topic" } },
+    ];
+    const made = [
+      { projectId: "p1", itemId: "ra", action: "ignore" },
+      { projectId: "p1", itemId: "rb", action: "merge" },
+      { projectId: "p1", itemId: "rc", action: "accept", topicId: "t9" },
+      { projectId: "p1", itemId: "rd", action: "ignore" },
+      { projectId: "p1", itemId: "rd", action: "reopen" },
+      { projectId: "p2", itemId: "ra", action: "accept" },
+    ];
+    const out = reviewDecisions(made, groups, "p1");
+    expect([...out.decided]).toEqual(["sug:a", "sug:b"]);
+    expect([...out.merged]).toEqual(["sug:b"]);
+    expect([...out.added]).toEqual([["sug:c", "t9"]]);
+    expect([...out.reopened]).toEqual(["sug:d"]);
+  });
+
+  // SPEC-v9-map: after a merge the island's dots take the target's colour
+  // and read "Moving into <topic>", from the Review drawer as from the map.
+  it("draws a drawer's merge as moving into its topic", () => {
+    const emerging = { review_id: "rb" };
+    const refunds = { id: "t1", topic_id: "uuid-1", name: "Refunds" };
+    const groups = [
+      {
+        topic: { id: "sug:b", kind: "emerging", emerging },
+        points: [{ id: "d1" }, { id: "d2" }],
+      },
+      { topic: { ...refunds, kind: "topic" }, points: [{ id: "d3" }] },
+    ];
+    const made = [
+      { projectId: "p1", itemId: "rb", action: "merge", into: "uuid-1" },
+    ];
+    const { mergedInto } = reviewDecisions(made, groups, "p1");
+    expect([...mergedInto]).toEqual([["sug:b", "uuid-1"]]);
+    const [move] = drawerMoves(groups, mergedInto);
+    expect(move.into).toEqual({ id: "uuid-1", name: "Refunds" });
+    expect([...move.ids]).toEqual(["d1", "d2"]);
+    expect(move.island).toBe("sug:b");
+    // The map's own move for that island wins; no target, no move.
+    expect(drawerMoves(groups, mergedInto, [{ island: "sug:b" }])).toEqual([]);
+    expect(drawerMoves(groups, new Map([["sug:b", "gone"]]))).toEqual([]);
+  });
+
+  // QA: Loyalty's callout leader crossed Cancel subscription's.
+  it("never lets two leader lines cross", () => {
+    expect(leadersCross([0, 0, 10, 10], [0, 10, 10, 0])).toBe(true);
+    expect(leadersCross([0, 0, 10, 0], [0, 5, 10, 5])).toBe(false);
+    expect(leadersCross([0, 0, 4, 4], [6, 6, 10, 0])).toBe(false);
+  });
+
   it("keeps the Explore card to its six biggest groups and its callouts", () => {
     const groups = Array.from({ length: 12 }, (_, i) =>
       group(String(i), 40 * i, 200, { size: 1000 - i }),
@@ -358,6 +462,54 @@ describe("labels and marks", () => {
       highlights: new Set(["9"]),
     }).map((c) => c.key);
     expect(keys).toEqual(["0", "1", "2", "3", "4", "5", "s"]);
+  });
+
+  // map.js:979: the card's answer group counts inside its six names; Other
+  // is ranked with the rest (mapdata.js:833), so it is named there only
+  // when it is among the six biggest.
+  it("names Other on the card only when it is among the six biggest", () => {
+    const groups = Array.from({ length: 8 }, (_, i) =>
+      group(String(i), 40 * i, 200, { size: 1000 - i }),
+    );
+    // Other is the sixth biggest: between groups 4 (996) and 5 (995).
+    groups.push(group("other", 500, 100, { kind: "other", size: 995.5 }));
+    const card = (extra = {}) =>
+      labelCandidates({
+        projected: groups,
+        mode: "card",
+        width: 600,
+        height: 420,
+        exact: true,
+        ...extra,
+      }).map((c) => c.key);
+    expect(card()).toEqual(["0", "1", "2", "3", "4", "other"]);
+    // An answer group outside the six takes Other's place.
+    expect(card({ answerId: "7" })).toEqual(["0", "1", "2", "3", "4", "7"]);
+  });
+
+  it("counts the card's answer group inside its six names", () => {
+    const groups = Array.from({ length: 12 }, (_, i) =>
+      group(String(i), 40 * i, 200, { size: 1000 - i }),
+    );
+    groups.push(group("other", 500, 100, { kind: "other", size: 900 }));
+    groups.push(group("s", 100, 100, { kind: "emerging", size: 5 }));
+    const keys = labelCandidates({
+      projected: groups,
+      mode: "card",
+      width: 600,
+      height: 420,
+      exact: true,
+      answerId: "9",
+    }).map((c) => c.key);
+    expect(keys).toEqual(["0", "1", "2", "3", "4", "9", "s"]);
+    // On the full map Other keeps its name.
+    const full = labelCandidates({
+      projected: groups,
+      width: 600,
+      height: 420,
+      exact: true,
+    }).map((c) => c.key);
+    expect(full).toContain("other");
   });
 
   it("names a feeling's biggest requests once zoomed in", () => {
@@ -657,6 +809,109 @@ describe("labels and marks", () => {
     expect(after.map((g) => g.topic.id)).toEqual(["t1", "other"]);
     expect(after[1].points.map((p) => p.id)).toEqual(["d1", "d2"]);
     expect(after[1].points[0].source).toBe(other.topic);
+  });
+
+  // A topic sorted in since the nightly layout keeps its dots where they
+  // were drawn: its halo follows its size on the other groups' scale, not
+  // its scattered dots (QA: Price match request's r45 halo over 12 dots).
+  it("sizes a new topic's halo from its size, not its dots' spread", () => {
+    const g = (id, size, radius, flags = {}) => ({
+      topic: { id, kind: "topic", size, flags },
+      radius,
+    });
+    const late = { new: true, since_layout: true };
+    const groups = [
+      g("a", 10000, 30),
+      g("b", 2500, 15),
+      g("c", 400, 6),
+      g("new", 400, 45, late),
+      g("tight", 400, 5, late),
+      // First seen this week but drawn by the layout: its own halo.
+      g("drawn", 400, 45, { new: true }),
+    ];
+    const [, , , spread, tight, drawn] = capNewHalos(groups);
+    // The others draw 0.3 px per √session: 400 sessions get 6 px, so at
+    // most 1.25 × 6, and never under the 11 px floor.
+    expect(spread.radius).toBe(11);
+    expect(tight).toBe(groups[4]);
+    expect(drawn).toBe(groups[5]);
+    expect(capNewHalos(groups)[0]).toBe(groups[0]);
+  });
+
+  // A double-click on a group's dots flies in to it: the first click is
+  // held, so it never opens the dot's drawer or pans the map first.
+  it("holds a click until no second one comes", () => {
+    vi.useFakeTimers();
+    try {
+      const gate = clickGate(DOUBLE_CLICK_MS);
+      const run = vi.fn();
+      gate.click(run);
+      vi.advanceTimersByTime(DOUBLE_CLICK_MS - 1);
+      expect(run).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(run).toHaveBeenCalledTimes(1);
+      // Two clicks then a double-click: neither click runs.
+      const first = vi.fn();
+      gate.click(first);
+      gate.click(first);
+      gate.double();
+      vi.advanceTimersByTime(DOUBLE_CLICK_MS * 2);
+      expect(first).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // map.js:929: a label dims when its group matches a filter far less than
+  // the map as a whole, so a filter matching a part of every group dims
+  // none (the design's map-with-filter keeps labels at full strength).
+  it("dims a label only when its group matches far less than the map", () => {
+    const dots = (n, look) =>
+      Array.from({ length: n }, (_, i) => ({ id: `${look}${i}`, look }));
+    const group = (id, hit, faded) => ({
+      topic: { id, kind: "topic" },
+      points: dots(hit, "shown"),
+      extra: dots(faded, "faded"),
+      match: hit / (hit + faded),
+    });
+    // Every group matches about 14%, as a Model filter does: none dims.
+    const even = [group("a", 14, 86), group("b", 7, 43), group("c", 3, 17)];
+    expect(lowMatchIds(even).size).toBe(0);
+    // One matches 2% against about 50% overall, one none: those two dim.
+    const uneven = [
+      group("a", 50, 50),
+      group("b", 2, 98),
+      { ...group("c", 0, 10), points: dots(10, "faded"), extra: [], match: 0 },
+    ];
+    expect([...lowMatchIds(uneven)]).toEqual(["b", "c"]);
+    // No filter: nothing dims.
+    expect(lowMatchIds([group("a", 5, 0)]).size).toBe(0);
+  });
+
+  // An ignored island's sessions stay under Other: its label counts them
+  // as its dots do. A merged one's go to the target instead.
+  it("adds an ignored island's sessions to Other's count, not a merged one's", () => {
+    const other = {
+      topic: { id: "other", kind: "other", size: 1120 },
+      points: [{ id: "o1" }],
+    };
+    const island = (id, size) => ({
+      topic: { id, kind: "emerging", name: id, size },
+      points: [{ id: `${id}-d` }],
+    });
+    const ignored = withoutIslands(
+      [island("sug:a", 410), other],
+      new Set(["sug:a"]),
+    );
+    expect(ignored[0].topic.size).toBe(1530);
+    expect(ignored[0].points).toHaveLength(2);
+    const merged = withoutIslands(
+      [island("sug:a", 410), island("sug:b", 258), other],
+      new Set(["sug:a", "sug:b"]),
+      new Set(["sug:b"]),
+    );
+    expect(merged[0].topic.size).toBe(1530);
+    expect(merged[0].points).toHaveLength(3);
   });
 
   it("draws recent dots hollow and keeps cards clear of the label", () => {

@@ -20,6 +20,9 @@ const HEIGHT = 18;
 const NEAR_GAPS = [10, 26, 46, 70];
 const FAR_GAPS = [100, 140, 190];
 const LOOSE_GAPS = [26, 46, 70, 100, 140, 190];
+// A label with no clean spot beside its halo tries these first, before
+// one over another group's dots (QA: Shipping costs over Other's).
+const SHORT_GAPS = [10, 26];
 // Other groups' dots under a spot: the grid's cell, and how many dots of
 // other groups (Other's too) a clean spot may cover.
 const CELL = 12;
@@ -83,6 +86,17 @@ function segmentHits(line, rect) {
     if (x > rect[0] && x < rect[2] && y > rect[1] && y < rect[3]) return true;
   }
   return false;
+}
+
+// Whether two leader lines ([x1, y1, x2, y2]) cross.
+export function leadersCross(a, b) {
+  // Which side of line `l` the point (x, y) is on: -1, 0 or 1.
+  const side = (l, x, y) =>
+    Math.sign((l[2] - l[0]) * (y - l[1]) - (l[3] - l[1]) * (x - l[0]));
+  return (
+    side(a, b[0], b[1]) * side(a, b[2], b[3]) < 0 &&
+    side(b, a[0], a[1]) * side(b, a[2], a[3]) < 0
+  );
 }
 
 /** A label's width from its text, at the map's label sizes. */
@@ -184,7 +198,10 @@ export function placeLabels(
           ty,
         ];
         if (placed.some((p) => segmentHits(line, p))) continue;
-        return { rect: spot, lead: loose || gap > 10 ? line : null };
+        const lead = loose || gap > 10 ? line : null;
+        // A leader never crosses another (QA: Loyalty's over Cancel's).
+        if (lead && leads.some((other) => leadersCross(other, lead))) continue;
+        return { rect: spot, lead };
       }
     }
     return null;
@@ -217,13 +234,18 @@ export function placeLabels(
     ) {
       rect = spots[kept];
     } else {
-      // Off other groups' dots first, else beside its group as before.
+      // Off other groups' dots first, then a little further out on a short
+      // leader, else beside its group over their dots as before.
       let index = spots.findIndex((spot) => !blocked(spot, c));
-      if (index < 0)
+      const short = index < 0 ? aside(c, w, h, R, SHORT_GAPS) : null;
+      if (short) {
+        rect = short.rect;
+        lead = short.lead;
+      } else if (index < 0)
         index = spots.findIndex(
           (spot) => !blocked(spot, c, false, false, false),
         );
-      if (index >= 0) {
+      if (!rect && index >= 0) {
         rect = spots[index];
         // A remembered side that can't be used for now stays remembered.
         if (memo && c.remember && kept == null) memo.set(c.key, index);

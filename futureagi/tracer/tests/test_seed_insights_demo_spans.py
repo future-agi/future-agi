@@ -1448,3 +1448,16 @@ def test_only_the_seeded_projects_are_read(
     assert read and read <= seeded
     assert str(other.pk) not in read
     assert {project for project, _ in clickhouse.tombstoned} <= seeded
+
+
+def test_a_user_names_the_order_the_tool_then_looks_up():
+    """A demo viewer reads the user's order number and the tool call's side
+    by side: in each support topic whose lookup takes an order, every order
+    the user names is the one looked up."""
+    for spec in seed.SUPPORT.want:
+        lookup = demo_spans.LOOKUPS.get(spec.key)
+        order = (lookup[1] if lookup else {}).get("order_id")
+        if not order:
+            continue
+        named = {o for ask in spec.asks for o in re.findall(r"RO-\d+", ask)}
+        assert named <= {order}, (spec.key, named, order)

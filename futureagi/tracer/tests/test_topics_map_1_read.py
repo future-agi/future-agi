@@ -167,14 +167,72 @@ def test_the_want_answer_names_the_worst_topic():
 
 
 def test_the_short_answer_prefers_a_failing_part_and_growth():
+    # Its share says what it is a share of (mapdata.js answerOf): the
+    # request the shortfall mostly came from, not a bare "20%".
+    refund = {"lens": "want", "cluster_id": "x", "name": "Refund status", "share": 0.4}
     clusters = [
         _c("big", 300, share=0.6),
-        _c("lobed", 100, share=0.2, prev_size=50, lobes=[{"id": "lobed:fail"}]),
+        _c(
+            "lobed",
+            100,
+            share=0.2,
+            prev_size=50,
+            lobes=[{"id": "lobed:fail"}],
+            links=[refund],
+        ),
     ]
     result = answer("short", clusters, UNITS)
-    assert result["text"] == "Lobed · 20% · 2.0x last week"
-    assert result["bad"] == "20%"
+    assert result["text"] == "Lobed · 40% Refund status · 2.0x last week"
+    assert result["bad"] == "40% Refund status"
     assert result["cluster_id"] == "lobed"
+
+
+def test_the_short_answer_names_the_value_nearly_all_of_it_carries():
+    whole = {
+        "id": "lobed:fail",
+        "whole": True,
+        "whole_share": 0.95,
+        "top_attrs": [{"key": "language", "v": "Spanish", "v_label": "Spanish"}],
+    }
+    clusters = [_c("misheard", 100, share=0.2, lobes=[whole])]
+    result = answer("short", clusters, UNITS)
+    assert result["text"] == "Misheard · 95% Spanish"
+    assert result["bad"] == "95% Spanish"
+
+
+def test_the_short_answer_leads_with_the_groups_stand_out_value():
+    """mapdata.js answerOf: the group's over-represented value leads the
+    share, even with no part on 90% of it, before the request it came from."""
+    refund = {"lens": "want", "cluster_id": "x", "name": "Refund status", "share": 0.4}
+    clusters = [
+        _c("big", 300, share=0.6),
+        _c("lobed", 100, share=0.2, lobes=[{"id": "lobed:fail"}], links=[refund]),
+    ]
+    lead = {"key": "prompt_version", "v_label": "Prompt v2.4", "share": 0.71}
+    standouts = {"lobed": lead}
+    result = answer("short", clusters, UNITS, standouts)
+    assert result["text"] == "Lobed · 71% Prompt v2.4"
+
+
+def test_a_stand_out_value_is_one_clearly_more_common_in_the_group():
+    def dot(cid, version, i):
+        return {
+            "id": f"{cid}{i}",
+            "cluster_id": cid,
+            "sessions": 10,
+            "attrs": {"prompt_version": version},
+        }
+
+    # "loop": 20 dots, 18 on v2.4 (36% of the map's 200). "even" holds its
+    # values near the map's own shares (30% v2.4, 70% v2.3 against 36% and
+    # 64%), so nothing stands out there.
+    loop = [dot("loop", "v2.4" if i < 18 else "v2.3", i) for i in range(20)]
+    even = [dot("even", "v2.4" if i < 54 else "v2.3", i) for i in range(180)]
+    found = map_read._standouts(loop + even, ["prompt_version"])
+
+    assert set(found) == {"loop"}
+    assert found["loop"]["v"] == "v2.4"
+    assert found["loop"]["share"] == 0.9
 
 
 def test_the_feel_answer_names_the_largest_feeling_and_its_top_request():
@@ -198,6 +256,12 @@ def test_the_feel_answer_names_the_largest_feeling_and_its_top_request():
     result = answer("feel", clusters, UNITS)
     assert result["text"] == "Frustrated 30% · mostly Refund status"
     assert result["bad"] == "30%"
+    # The answer is about the frustrated even where another feeling is
+    # bigger (mapdata.js answerOf), as the demo's Satisfied 52% is.
+    clusters.append(_c("satisfied-most", 500, kind="feeling", share=0.5))
+    result = answer("feel", clusters, UNITS)
+    assert result["text"] == "Frustrated 30% · mostly Refund status"
+    assert result["cluster_id"] == "frustrated"
 
 
 def test_the_did_answer_leads_with_failed_quietly():
@@ -617,7 +681,7 @@ def test_did_clusters_are_behaviours_with_regions_lobes_and_highlights(
     group(live_project, "did", lookup, 12, prefix="l", centre=(5.0, 5.0))
     seen = {}
 
-    def lobes_for(project, lens, cluster_points, *, days=None):
+    def lobes_for(project, lens, cluster_points, *, days=None, **_dating):
         seen["days"] = days
         seen["lobes"] = {cid: len(points) for cid, points in cluster_points.items()}
         cid = str(said_done.id)
@@ -1287,6 +1351,29 @@ def test_a_renamed_topic_reads_its_new_name_at_once(live_project, no_map_lobes):
 
 
 @pytest.mark.django_db
+def test_a_topic_made_after_the_layout_is_flagged_so(live_project, no_map_lobes):
+    """Only a topic made after the nightly layout ran is flagged: a topic
+    first seen this week that the layout drew is not (its halo follows its
+    dots)."""
+    from tracer.models.topics import Topic
+    from tracer.tests._topics import topic
+
+    drawn = topic(live_project, "Cancel subscription")
+    late = topic(live_project, "Price match request")
+    layout(live_project, "want")  # computed 3 h before NOW
+    Topic.objects.filter(id=drawn.id).update(created_at=NOW - timedelta(days=2))
+    Topic.objects.filter(id=late.id).update(created_at=NOW - timedelta(hours=1))
+    group(live_project, "want", drawn, 10, prefix="c")
+    group(live_project, "want", late, 6, prefix="p", centre=(3.0, 3.0))
+
+    result = model_for(live_project)
+    flags = {c["id"]: c["flags"] for c in result["clusters"]}
+
+    assert flags[str(drawn.id)]["since_layout"] is False
+    assert flags[str(late.id)]["since_layout"] is True
+
+
+@pytest.mark.django_db
 def test_smaller_reads_and_topic_pages_draw_from_one_build(live_project, no_map_lobes):
     from tracer.models.topics import TopicAssignment
     from tracer.tests._topics import topic
@@ -1351,6 +1438,52 @@ def test_a_topic_pages_failing_part_is_counted_as_its_breakdown_counts_it(
     map_read._counted_parts(live_project, "want", focus, str(refunds.id), WINDOW)
 
     assert [lobe["size"] for lobe in focus["lobes"]] == [7, 4]
+
+
+@pytest.mark.django_db
+def test_the_hub_counts_a_linked_failing_part_as_the_topic_page_does(
+    live_project, monkeypatch
+):
+    """The same failing part reads one number on the hub's map and on the
+    topic page: a part named after a topic of the paired grouping is
+    counted on both, not added up from its dots' weights on the hub."""
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Refund status")
+    failed = topic(live_project, "Said done but the tool failed", lens="short")
+    layout(live_project, "want")
+    made = group(live_project, "want", refunds, 12, prefix="r")
+    for f in made[:7]:
+        assign(live_project, "short", f, failed)
+    cid = str(refunds.id)
+    link = {"source": "link", "key": "short", "v": str(failed.id)}
+
+    def lobes_for(project, lens, cluster_points, **_kw):
+        mix = {"resolved": 3, "partial": 0, "escalated": 0, "unresolved": 6}
+        return {
+            cid: [{"id": f"{cid}:fail", "size": 9, "rule": link, "outcome_mix": mix}]
+        }
+
+    parts = types.ModuleType("tracer.services.topics.map_lobes")
+    parts.lobes_for = lobes_for
+    parts.regions_for = lambda clusters: {}
+    parts.highlights = lambda model: []
+    monkeypatch.setitem(sys.modules, "tracer.services.topics.map_lobes", parts)
+
+    hub = model_for(live_project)
+    page = model_for(live_project, topic_id=cid)
+
+    def part_of(result):
+        cluster = next(c for c in result["clusters"] if c["id"] == cid)
+        return cluster["lobes"][0]
+
+    assert part_of(hub)["size"] == 7
+    assert part_of(page)["size"] == part_of(hub)["size"]
+    # Its outcome mix is scaled to the counted 7, so its "N% failed" is
+    # taken on the same sessions as its count (6 of 9 → 5 of 7, not 6 of 7).
+    mix = part_of(hub)["outcome_mix"]
+    assert sum(mix.values()) == 7
+    assert mix == {"resolved": 2, "partial": 0, "escalated": 0, "unresolved": 5}
 
 
 # ─── The units a dot stands for ──────────────────────────────────────────────

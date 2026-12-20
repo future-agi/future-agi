@@ -623,7 +623,7 @@ SUPPORT = ProjectSpec(
             (
                 "I was charged twice for order RO-58985. Has the refund gone through?",
                 "Where is my refund for the duplicate charge?",
-                "Has my refund for RO-57318 been issued?",
+                "Has my refund for RO-58985 been issued?",
             ),
             count=12_480,
             prev_rates=(0.92, 0.03, 0.02, 0.03),
@@ -708,7 +708,7 @@ SUPPORT = ProjectSpec(
             (
                 "Can you change the delivery address on my order? I moved.",
                 "I typed the wrong street number on RO-24914.",
-                "Please redirect order RO-17685 to our new office.",
+                "Please redirect order RO-24914 to our new office.",
             ),
             count=3_410,
             growth=1.04,

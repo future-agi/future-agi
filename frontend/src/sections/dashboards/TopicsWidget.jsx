@@ -25,6 +25,7 @@ import {
 } from "src/sections/insights-hub/orgOverviewModel";
 import { useOrgOverview } from "src/sections/topics/explore/live/customize/customizeApi";
 import { useLiveRead } from "src/sections/topics/explore/live/liveApi";
+import MapTilePreview from "src/sections/topics/explore/live/MapTilePreview";
 
 // A Topics view on a dashboard (query_config.source "topics", added with
 // "+ Add to dashboard"): drawn with the Topics read itself over the last 7
@@ -175,10 +176,19 @@ function ViewAnswer({ projectId, view, params }) {
       />
     );
   const answer = isMap ? read.data?.meta?.answer : read.data?.answer;
-  return (
+  const text = (
     <Typography variant="s1">
       {answer?.text || "Nothing stands out this week."}
     </Typography>
+  );
+  if (!isMap) return text;
+  // The map's widget draws the map small, as Explore's Map tile does: each
+  // group where the map puts it, the failing one red, suggestions dashed.
+  return (
+    <Stack gap={1}>
+      {text}
+      <MapTilePreview clusters={read.data?.clusters ?? []} />
+    </Stack>
   );
 }
 ViewAnswer.propTypes = {

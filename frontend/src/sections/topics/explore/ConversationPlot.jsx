@@ -7,7 +7,7 @@ import React, {
 } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Tooltip, Typography, useTheme } from "@mui/material";
-import { displayGroup } from "./live/mapDisplay";
+import { capNewHalos, displayGroup } from "./live/mapDisplay";
 import { seriesColor } from "src/theme/data-colors";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { OUTCOMES } from "./mapEvidence";
@@ -25,10 +25,12 @@ import {
 import { placeLabels } from "./live/mapLabels";
 import { GroupCard, MapDots, MapLabel, PointCard } from "./live/MapMarks";
 import {
+  clickGate,
   floorFade,
   groupCount,
   labelCandidates,
   lobeRings,
+  lowMatchIds,
   morphPoints,
   moveRings,
   wholeLobe,
@@ -270,6 +272,10 @@ export default function ConversationPlot({
   const surface = useRef(null);
   const gesture = useRef(null);
   const frame = useRef(null);
+  // A click held for a possible double-click, and what it landed on.
+  const clicks = useRef(null);
+  if (!clicks.current) clicks.current = clickGate();
+  const lastHit = useRef(null);
   const ownMemo = useRef(new Map());
   const sides = labelMemo ?? ownMemo.current;
   const view = useRef(null);
@@ -296,27 +302,28 @@ export default function ConversationPlot({
     () => makeProjection(camera, width, height, spatial || is3d),
     [camera, width, height, is3d, spatial],
   );
-  const target = useMemo(
-    () =>
-      world.flatMap((group) => {
-        const points = visible.get(group.topic.id);
-        if (!points?.length) return [];
-        const shown = displayGroup(
-          projectGroup({ ...group, points }, project),
-          spread,
-        );
-        if (!spatial) return [shown];
-        // Dots drawn besides: faded (left out by a filter) or last week's.
-        const more = extras?.get(group.topic.id) ?? [];
-        const extra = more.length
-          ? projectGroup({ ...group, points: more }, project).points
-          : [];
-        const faded = extra.filter((p) => p.look === "faded").length;
-        const match = points.length / (points.length + faded);
-        return [{ ...shown, rings: lobeRings(shown), extra, match }];
-      }),
-    [world, visible, project, spread, spatial, extras],
-  );
+  const target = useMemo(() => {
+    const drawn = world.flatMap((group) => {
+      const points = visible.get(group.topic.id);
+      if (!points?.length) return [];
+      const shown = displayGroup(
+        projectGroup({ ...group, points }, project),
+        spread,
+      );
+      if (!spatial) return [shown];
+      // Dots drawn besides: faded (left out by a filter) or last week's.
+      const more = extras?.get(group.topic.id) ?? [];
+      const extra = more.length
+        ? projectGroup({ ...group, points: more }, project).points
+        : [];
+      const faded = extra.filter((p) => p.look === "faded").length;
+      const match = points.length / (points.length + faded);
+      return [{ ...shown, rings: lobeRings(shown), extra, match }];
+    });
+    // A topic sorted in since the nightly layout: a halo its size, not its
+    // scattered dots' spread.
+    return spatial ? capNewHalos(drawn) : drawn;
+  }, [world, visible, project, spread, spatial, extras]);
   // A group with no dot in view still draws its faded or last week's dots.
   const loose = useMemo(() => {
     if (!spatial || !extras?.size) return [];
@@ -426,9 +433,14 @@ export default function ConversationPlot({
       });
     }
     // Every drawn dot, by its group: a label never sits over another
-    // group's (Other's too).
-    const dots = projected.flatMap((g) =>
-      g.points.map((p) => ({ x: p.x, y: p.y, owner: g.topic.id })),
+    // group's (Other's too). The dots a filter fades count as before, so
+    // a filter landing never moves a label onto a spot they keep.
+    const dotsOf = (g) => [
+      ...g.points,
+      ...(g.extra ?? []).filter((p) => p.look === "faded"),
+    ];
+    const dots = labelled.flatMap((g) =>
+      dotsOf(g).map((p) => ({ x: p.x, y: p.y, owner: g.topic.id })),
     );
     return placeLabels(candidates, obstacles, width, height, sides, dots);
   }, [
@@ -458,7 +470,13 @@ export default function ConversationPlot({
   const crosshair = pinned
     ? projected.flatMap((g) => g.points).find((p) => p.id === pinned)
     : null;
-  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(frame.current);
+      clicks.current?.cancel();
+    },
+    [],
+  );
 
   // Wheel and pinch zoom toward the pointer (a native listener: React's
   // wheel handler cannot stop the page from scrolling).
@@ -582,9 +600,13 @@ export default function ConversationPlot({
   };
 
   // Double-click a group to fly to it and open it; empty space fits all.
+  // The first click is held (clickGate), so it neither opens its dot nor
+  // moves the camera, and the group is the one under the clicks.
   const onDoubleClick = (event) => {
     if (!spatial || selecting) return;
-    const hit = pick(projected, localPoint(event));
+    clicks.current.double();
+    const hit = lastHit.current ?? pick(projected, localPoint(event));
+    lastHit.current = null;
     if (!hit) {
       fit();
       return;
@@ -644,10 +666,10 @@ export default function ConversationPlot({
     if (target && scale?.id === "topic") return groupColor(target);
     return scale?.colorOf(p, group) ?? color;
   };
-  // A group most of whose dots a filter leaves out keeps a dim label.
-  const lowMatch = new Set(
-    labelled.filter((g) => g.match < 0.5).map((g) => g.topic.id),
-  );
+  // A group that matches a filter far less than the map as a whole keeps a
+  // dim label (map.js:929): a filter that matches a part of every group
+  // dims none.
+  const lowMatch = lowMatchIds(labelled);
   const dimmed = (label) =>
     (Boolean(selected) && label.owner !== selected) ||
     (Boolean(focusTopic) && label.kind === "group") ||
@@ -757,8 +779,17 @@ export default function ConversationPlot({
           }
           if (start.dragging || start.pan) return;
           const hit = pick(projected, localPoint(event));
-          onPick(hit?.group.topic.id ?? null, hit?.point?.id);
-          if (hit?.point && onOpenPoint) onOpenPoint(hit.point, hit.group);
+          const open = () => {
+            onPick(hit?.group.topic.id ?? null, hit?.point?.id);
+            if (hit?.point && onOpenPoint) onOpenPoint(hit.point, hit.group);
+          };
+          // On the live map a click waits for a possible second one.
+          if (!spatial) {
+            open();
+            return;
+          }
+          lastHit.current = hit;
+          clicks.current.click(open);
         }}
       >
         {gridOpacity > 0.03 && (
@@ -962,6 +993,7 @@ export default function ConversationPlot({
             key={label.key}
             label={label}
             unit={unitMany}
+            unitOne={meta.unit_label?.one}
             dim={dimmed(label)}
             selecting={selecting}
             onHover={hoverLabel}

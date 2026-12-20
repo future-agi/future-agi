@@ -23,6 +23,7 @@ CHART_TYPE = "topics"
 # The widget's size on the dashboard's 12-column grid.
 WIDTH = 12
 HEIGHT = 5
+MAP_TITLE = "What do the clusters look like?"
 EXPLORE_TITLES = {
     "moved": "What moved this week",
     "fixfirst": "Fix first",
@@ -41,7 +42,9 @@ def widget_name(view: str, project=None, topic_name: str | None = None) -> str:
     if view == "org_overview":
         return "All projects this week"
     if view == "map":
-        name = "Conversation map"
+        # The title of the Explore card it was added from, as its toast
+        # names it.
+        name = MAP_TITLE
     else:
         name = EXPLORE_TITLES.get(view.split(":", 1)[-1], "Topics")
     if topic_name:

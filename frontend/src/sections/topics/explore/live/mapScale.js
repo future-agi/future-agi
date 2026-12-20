@@ -145,6 +145,15 @@ export function valueLabel(key, value) {
   return text;
 }
 
+/** A recorded value as a chip: "Prompt v2.4" when its label already names
+ * the attribute (never "Prompt version: Prompt v2.4"), else
+ * "Country: Canada". */
+export function attrChip(key, value) {
+  const label = valueLabel(key, value);
+  if (value != null && label !== String(value)) return label;
+  return `${attrName(key)}: ${label}`;
+}
+
 /** The attributes the map's story is told in, first first: the server's
  * list, else its one story attribute. */
 export function storyKeys(meta) {

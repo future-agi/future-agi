@@ -20,6 +20,8 @@ const DAY = 86400000;
 // The first read's dots, and the full read's (the hub map's).
 const QUICK_POINTS = 100;
 const FULL_POINTS = 6000;
+// The card's foot while it draws the small read: fewer, bigger dots.
+const PREVIEW_NOTE = "Preview with fewer dots · the full map is loading";
 const CAPTION = "Position = how similar conversations are. Axes have no units.";
 
 // The map's one-line answer, its bad part after a red dot.
@@ -178,10 +180,16 @@ export default function MapCard({
       )}
       <Stack direction="row" alignItems="center" gap={1} sx={{ mt: 1 }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          {/* Counted on the full read: the small one draws fewer dots. */}
+          {/* Counted on the full read: the small one draws fewer dots,
+              and says it is a preview while the full read is on its way. */}
           {drawable && full.data && (
             <Typography variant="s3" color="text.secondary">
               {note}
+            </Typography>
+          )}
+          {drawable && !full.data && !full.isError && (
+            <Typography variant="s3" color="text.secondary" role="status">
+              {PREVIEW_NOTE}
             </Typography>
           )}
         </Box>

@@ -14,7 +14,7 @@ import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import ErrorState from "src/components/error-state";
 import { useTranscript } from "../api/topicSessionsApi";
-import { attrName, valueLabel } from "./mapScale";
+import { attrChip } from "./mapScale";
 import { formatDay } from "./mapLayers";
 
 // A dot read in full over the map, with its group's panel left open
@@ -241,7 +241,7 @@ export default function MapTranscript({
             <Chip
               size="small"
               variant="outlined"
-              label={formatDay(point.date ?? point.day)}
+              label={formatDay(data?.started_at ?? point.date ?? point.day)}
             />
           )}
           {attrs.map(([key, value]) => (
@@ -249,7 +249,7 @@ export default function MapTranscript({
               key={key}
               size="small"
               variant="outlined"
-              label={`${attrName(key)}: ${valueLabel(key, value)}`}
+              label={attrChip(key, value)}
             />
           ))}
         </Stack>

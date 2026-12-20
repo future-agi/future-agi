@@ -102,9 +102,25 @@ describe("a Topics widget", () => {
 
   // The Explore card's map, added to a dashboard, answers as the card does.
   it("draws the conversation map as its answer, read in a few dots", () => {
+    const group = (id, size, x, extra = {}) => ({
+      id,
+      kind: "topic",
+      size,
+      centroid: [x, 0, 0],
+      lobes: [],
+      flags: {},
+      ...extra,
+    });
     h.live.mockReturnValue({
       isLoading: false,
-      data: { meta: { answer: { text: "Refund status · 31% unresolved" } } },
+      data: {
+        meta: { answer: { text: "Refund status · 31% unresolved" } },
+        clusters: [
+          group("refund", 1200, 0, { lobes: [{ id: "refund:fail" }] }),
+          group("track", 4400, 2),
+          group("sug:1", 100, 1, { kind: "emerging" }),
+        ],
+      },
     });
     show({
       source: "topics",
@@ -122,5 +138,8 @@ describe("a Topics widget", () => {
     expect(
       screen.getByText("Refund status · 31% unresolved"),
     ).toBeInTheDocument();
+    // The map drawn small, as Explore's Map tile: a disc per group.
+    const preview = screen.getByTestId("tile-map-preview");
+    expect(preview.querySelectorAll("circle")).toHaveLength(3);
   });
 });

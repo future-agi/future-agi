@@ -95,6 +95,11 @@ import {
 import { PanelFooter } from "./live/MapPanelActions";
 import { useMapHandoffs } from "./live/useMapHandoffs";
 import { joinSelection } from "./live/mapPanelModel";
+import {
+  drawerMoves,
+  reviewDecisions,
+  useReviewDecisions,
+} from "./live/reviewDecisions";
 import { metric } from "./exploreModel";
 
 const reducedMotion = () =>
@@ -1044,9 +1049,59 @@ export function MapView({
   // Suggestions added as topics here draw as just added (a solid ring and
   // "Sorting") at once: island id → the new topic's id.
   const [added, setAdded] = useState(() => new Map());
+  // Decisions made in the Review drawer draw at once too, as the map's own
+  // do, rather than on the map's next read.
+  const decisions = useReviewDecisions();
+  const fromReview = useMemo(
+    () => reviewDecisions(decisions, model.groups, projectId),
+    [decisions, model.groups, projectId],
+  );
+  const shownDecided = useMemo(() => {
+    const out = new Set([...decided, ...fromReview.decided]);
+    for (const id of fromReview.reopened) out.delete(id);
+    return out;
+  }, [decided, fromReview]);
+  const shownAdded = useMemo(() => {
+    const out = new Map([...added, ...fromReview.added]);
+    for (const id of fromReview.reopened) out.delete(id);
+    return out;
+  }, [added, fromReview]);
+  // A merge made in the Review drawer draws as the map's own does: the
+  // island's dots in the target's colour, "Moving into <topic>". It is kept
+  // with the map's own moves, so it outlasts the read that leaves the
+  // island out, until the sort run moves its dots.
+  const drawerMerged = useMemo(
+    () => drawerMoves(sources, fromReview.mergedInto, moves),
+    [sources, fromReview, moves],
+  );
+  useEffect(() => {
+    if (!drawerMerged.length) return;
+    setMoves((now) => {
+      const kept = new Set(now.map((move) => move.island));
+      const more = drawerMerged.filter((move) => !kept.has(move.island));
+      return more.length ? [...now, ...more] : now;
+    });
+  }, [drawerMerged]);
+  const shownMoves = useMemo(
+    () => (drawerMerged.length ? [...moves, ...drawerMerged] : moves),
+    [moves, drawerMerged],
+  );
+  // The islands merged here: their sessions go to the target, not Other.
+  const mergedIslands = useMemo(
+    () =>
+      new Set([
+        ...shownMoves.map((move) => move.island).filter(Boolean),
+        ...fromReview.merged,
+      ]),
+    [shownMoves, fromReview],
+  );
   const groups = useMemo(
-    () => withAdded(withoutIslands(regroup(sources, field), decided), added),
-    [sources, field, decided, added],
+    () =>
+      withAdded(
+        withoutIslands(regroup(sources, field), shownDecided, mergedIslands),
+        shownAdded,
+      ),
+    [sources, field, shownDecided, shownAdded, mergedIslands],
   );
   // The live map frames every dot it has, those a filter leaves out too,
   // so filtering fades dots in place and the map stays put.
@@ -1201,10 +1256,24 @@ export function MapView({
     [...visible.values()].flat().reduce((sum, p) => sum + weightOf(p), 0),
   );
   let total = Number.isFinite(meta.total) ? meta.total : drawnSessions;
-  if (Number.isFinite(pageGroup?.topic.size)) total = pageGroup.topic.size;
+  // A topic page counts its topic: the week's exact size, else (Last week,
+  // Last 14 days) what all its dots stand for in the days shown, those a
+  // filter fades too (map.js:2291 tSes counts every topic dot in the
+  // window, matching or not), as the neighbours around it count theirs.
+  const pageId = pageGroup?.topic.id;
+  const pageFaded = (spatial && model.faded?.get(pageId)) || [];
+  const pageDots = [
+    ...(visible.get(pageId) ?? []),
+    ...pageFaded.filter((p) => winDays.has(p.day)),
+  ];
+  const pageDrawn = Math.round(
+    pageDots.reduce((sum, p) => sum + weightOf(p), 0),
+  );
+  if (Number.isFinite(pageGroup?.topic.size))
+    total = exact ? pageGroup.topic.size : pageDrawn;
   let shownSessions = total;
   if (Number.isFinite(meta.matched)) shownSessions = meta.matched;
-  if (!exact) shownSessions = drawnSessions;
+  if (!exact) shownSessions = pageGroup ? total : drawnSessions;
   const highlights = useMemo(
     () => new Set((meta.highlights ?? []).map((h) => h.cluster_id)),
     [meta.highlights],
@@ -1432,6 +1501,8 @@ export function MapView({
       </ToggleButton>
     </ToggleButtonGroup>
   );
+  const offerReleases =
+    size === "full" && onBaseline && compare && compareReleases.length > 0;
   const lead = spatial && (
     <>
       {/* The Explore card picks its own grouping; the hub's map takes
@@ -1468,7 +1539,7 @@ export function MapView({
           arrow
         >
           <FormControlLabel
-            label={release ? `Before ${release.name}` : "Compare"}
+            label="Compare"
             labelPlacement="start"
             slotProps={{ typography: { variant: "s1" } }}
             sx={{ ml: 0.5, mr: 0, gap: 0.5 }}
@@ -1483,8 +1554,11 @@ export function MapView({
         </Tooltip>
       )}
       {/* The hub's Compare is off the map's toolbar: the map's own offers
-          the releases in its days, as the week its rings draw. */}
-      {size === "full" && onBaseline && compareReleases.length > 0 && (
+          the releases in its days, as the week its rings draw. The design's
+          row has the Compare switch alone (map.js:2281), so what it
+          compares with shows only while it is on, and names the release
+          there, the switch keeping its one word. */}
+      {offerReleases && (
         <CompareWith
           releases={compareReleases}
           value={release?.id ?? null}
@@ -1795,7 +1869,7 @@ export function MapView({
               mapName={spatial ? plotLabel : undefined}
               size={size}
               focusTopic={focusId}
-              moves={moves}
+              moves={shownMoves}
               onOpenPoint={
                 spatial && projectId
                   ? (point, group) => setReading({ point, group })
@@ -1868,6 +1942,7 @@ export function MapView({
                       key: `move:${selected.id}:${into.id}`,
                       ids: new Set(points.map((p) => p.id)),
                       into,
+                      island: selected.id,
                     },
                   ])
                 }
@@ -1999,6 +2074,11 @@ export function MapView({
           canPlay={!reducedMotion()}
           markers={markers}
           compare={compare}
+          ghostRange={
+            release && release.day > 0
+              ? [Math.max(0, release.day - WEEK), release.day]
+              : null
+          }
           small={size !== "full"}
         />
       ) : releasesOf?.projectId ? (

@@ -28,6 +28,7 @@ import math
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import structlog
 from django.core.cache import cache
@@ -1029,8 +1030,103 @@ def color_indexes(clusters: list[dict]) -> None:
             cluster["color_index"] = target["color_index"] if target else OTHER_COLOR
 
 
-def answer(lens: str, clusters: list[dict], unit_label: dict) -> dict | None:
-    """The one line above the map, and the part of it that is bad."""
+# A group's stand-out value (mapdata.js topAttrsOf, its "more" rows): at
+# least 1.3× as common as in the rest of the grouping's week with z ≥ 3
+# on dot counts, or near-exclusive (95% here, z ≥ 2); on 15% of the group
+# or more, 8 points over the rest, and on 6 dots or more.
+STANDOUT_LIFT = 1.3
+STANDOUT_Z = 3.0
+STANDOUT_EXCLUSIVE = 0.95
+STANDOUT_EXCLUSIVE_Z = 2.0
+STANDOUT_SHARE = 0.15
+STANDOUT_GAP = 0.08
+STANDOUT_DOTS = 6
+STANDOUT_LIFT_CAP = 6.0
+
+
+def _standouts(this_points: list[dict], keys: list[str]) -> dict[str, dict]:
+    """cluster_id → the attribute value that stands out most in the group
+    against the whole week's dots, ``{key, v, v_label, share}``, for
+    the groups that have one (mapdata.js topAttrsOf "more" rows, best score
+    (min(lift, 6) - 1) × share first). One pass over the dots."""
+    label_of: Callable[[str, Any], str] | None
+    try:
+        from tracer.services.topics.map_lobes import _value_label as label_of
+    except ImportError:
+        label_of = None
+    weight_all = 0.0
+    weight_of: Counter = Counter()
+    dots_of: Counter = Counter()
+    value_all: Counter = Counter()
+    value_of: dict[str, Counter] = defaultdict(Counter)
+    dots_with: dict[str, Counter] = defaultdict(Counter)
+    for point in this_points:
+        cid = point["cluster_id"]
+        w = float(point.get("sessions") or 1.0)
+        weight_all += w
+        weight_of[cid] += w
+        dots_of[cid] += 1
+        attrs = point.get("attrs") or {}
+        for key in keys:
+            value = attrs.get(key)
+            if value is None or isinstance(value, dict | list):
+                continue
+            pair = (key, str(value))
+            value_all[pair] += w
+            value_of[cid][pair] += w
+            dots_with[cid][pair] += 1
+    out: dict[str, dict] = {}
+    for cid, here_w in weight_of.items():
+        if here_w <= 0:
+            continue
+        n = dots_of[cid]
+        best, best_score = None, 0.0
+        for pair, w in value_of[cid].items():
+            share = w / here_w
+            # Against the whole week's dots, the group's own too, as
+            # mapdata.js:842 passes the lens's aggregate as the rest.
+            rest = value_all[pair] / weight_all if weight_all > 0 else 0.0
+            lift = share / rest if rest > 0 else (9.9 if share > 0 else 1.0)
+            z = (
+                (share - rest) / math.sqrt(rest * (1 - rest) / n)
+                if 0 < rest < 1
+                else 0.0
+            )
+            exclusive = (
+                share >= STANDOUT_EXCLUSIVE
+                and share - rest >= STANDOUT_GAP
+                and z >= STANDOUT_EXCLUSIVE_Z
+            )
+            if not (
+                ((lift >= STANDOUT_LIFT and z >= STANDOUT_Z) or exclusive)
+                and share >= STANDOUT_SHARE
+                and share - rest >= STANDOUT_GAP
+                and dots_with[cid][pair] >= STANDOUT_DOTS
+            ):
+                continue
+            score = (min(lift, STANDOUT_LIFT_CAP) - 1) * share
+            if best is None or score > best_score:
+                best, best_score = (pair, share), score
+        if best is not None:
+            (key, value), share = best
+            out[cid] = {
+                "key": key,
+                "v": value,
+                "v_label": label_of(key, value) if label_of else value,
+                "share": round(share, 4),
+            }
+    return out
+
+
+def answer(
+    lens: str,
+    clusters: list[dict],
+    unit_label: dict,
+    standouts: Mapping[str, dict] | None = None,
+) -> dict | None:
+    """The one line above the map, and the part of it that is bad.
+    ``standouts`` (cluster_id → its stand-out value) lead the short lens's
+    share, as mapdata.js answerOf's ``lc.topAttrs`` "more" row does."""
     many = unit_label["many"]
     live = [c for c in clusters if c["size"] > 0 and not c["flags"]["merged"]]
     if not live:
@@ -1057,13 +1153,37 @@ def answer(lens: str, clusters: list[dict], unit_label: dict) -> dict | None:
             if failing
             else (max(named, key=lambda c: c["size"]) if named else largest)
         )
-        bad = f"{_pct(pick['share'])}%"
+        # The share says what it is a share of (mapdata.js answerOf): the
+        # value that stands out in the group, else the value nearly all of
+        # it carries, else the request it mostly came from ("Repeated the
+        # same answer · 23% Return an item").
+        standout = (standouts or {}).get(pick["id"]) or {}
+        wholes = [lobe for lobe in pick.get("lobes") or [] if lobe.get("whole")]
+        whole: dict = wholes[0] if wholes else {}
+        lead = (whole.get("top_attrs") or [{}])[0]
+        if standout.get("v_label") and standout.get("share"):
+            bad = f"{_pct(standout['share'])}% {standout['v_label']}"
+        elif lead.get("v_label") and whole.get("whole_share"):
+            bad = f"{_pct(whole['whole_share'])}% {lead['v_label']}"
+        elif pick["links"]:
+            link = pick["links"][0]
+            bad = f"{_pct(link['share'])}% {link['name']}"
+        else:
+            bad = f"{_fmt(pick['size'])} {many}"
         text = f"{pick['short_name'] or pick['name']} · {bad}"
         if pick["prev_size"] and pick["size"] / pick["prev_size"] >= GREW:
             text += f" · {round(pick['size'] / pick['prev_size'], 1)}x last week"
         return {"text": text, "bad": bad, "cluster_id": pick["id"]}
     elif lens == "feel":
-        pick = max(named, key=lambda c: c["size"]) if named else largest
+        # The answer is about the frustrated (mapdata.js answerOf), the
+        # biggest feeling only where none is.
+        frustrated = next(
+            (c for c in named if str(c["name"]).strip().lower() == "frustrated"),
+            None,
+        )
+        pick = frustrated or largest
+        if frustrated is None and named:
+            pick = max(named, key=lambda c: c["size"])
         bad = f"{_pct(pick['share'])}%"
         text = f"{pick['name']} {bad}"
         if pick["links"]:
@@ -1470,6 +1590,23 @@ def _focus(project, lens, model: dict, topic_id: str, this_start, end) -> dict:
     }
 
 
+def _flag_since_layout(clusters, by_id, layout) -> None:
+    """``flags.since_layout``: a topic made after the nightly layout ran.
+    Its units keep the places the layout gave them as other groups', spread
+    among their neighbours, until the next nightly run draws it together."""
+    computed = getattr(layout, "computed_at", None)
+    if computed is not None and timezone.is_naive(computed):
+        computed = computed.replace(tzinfo=UTC)
+    for cluster in clusters:
+        topic = by_id.get(str(cluster.get("topic_id") or ""))
+        made = getattr(topic, "created_at", None) if topic is not None else None
+        if made is not None and timezone.is_naive(made):
+            made = made.replace(tzinfo=UTC)
+        cluster["flags"]["since_layout"] = bool(
+            computed is not None and made is not None and made > computed
+        )
+
+
 def _counted_parts(project, lens, focus: dict, topic_id: str, window) -> None:
     """A topic page's failing parts named after a topic of the paired
     grouping carry the count the page's Breakdown gives that pair: the
@@ -1490,20 +1627,40 @@ def _counted_parts(project, lens, focus: dict, topic_id: str, window) -> None:
         .order_by()
         .values("fact_id")
     )
+    # One grouped count per paired grouping (not one per part), so a cold
+    # build of the hub adds a query per topic with such parts at most.
+    wanted: dict[str, set[str]] = defaultdict(set)
+    for lobe in linked:
+        rule = lobe["rule"]
+        wanted[str(rule.get("key"))].add(str(rule.get("v")))
+    found: dict[tuple[str, str], int] = {}
+    for key, values in wanted.items():
+        rows = (
+            store.assignments(project, key, window=window, include_other=False)
+            .filter(topic_id__in=sorted(values), fact_id__in=mine)
+            .order_by()
+            .values("topic_id")
+            .annotate(n=Count("id"))
+        )
+        for row in rows:
+            found[(key, str(row["topic_id"]))] = int(row["n"])
     counted = {}
     for lobe in linked:
         rule = lobe["rule"]
-        counted[lobe.get("id")] = (
-            store.assignments(
-                project, str(rule.get("key")), window=window, include_other=False
-            )
-            .filter(topic_id=rule.get("v"), fact_id__in=mine)
-            .count()
-        )
-    # New dicts: the build these came from may be the hour's kept one.
+        pair = (str(rule.get("key")), str(rule.get("v")))
+        counted[lobe.get("id")] = found.get(pair, 0)
+    # New dicts: the build these came from may be the hour's kept one. The
+    # part's outcome mix is scaled to the counted size, so its "N% failed"
+    # is taken on the same sessions as its count.
     for index, lobe in enumerate(lobes):
-        if lobe.get("id") in counted:
-            lobes[index] = {**lobe, "size": counted[lobe.get("id")]}
+        if lobe.get("id") not in counted:
+            continue
+        size = counted[lobe.get("id")]
+        part = {**lobe, "size": size}
+        mix = lobe.get("outcome_mix")
+        if isinstance(mix, dict) and sum(mix.values()):
+            part["outcome_mix"] = largest_remainder(size, mix)
+        lobes[index] = part
     focus["lobes"] = lobes
 
 
@@ -1755,6 +1912,7 @@ def _build(
     )
     if islands:
         _island_mixes(clusters, pts, islands)
+    _flag_since_layout(clusters, by_id, layout)
     _neighbours(clusters)
     color_indexes(clusters)
     totals = {key: entry["this"] for key, entry in counts.items()}
@@ -1765,6 +1923,15 @@ def _build(
         _subtopics(base, by_id, clusters, members, str(topic_id), this_start, end)
 
     _hook_lobes(project, lens, clusters, pts, days=meta["days"])
+    # A failing part named after a topic of the paired grouping carries its
+    # counted size on the hub as on the topic page (and its Breakdown), not
+    # its dots' weights added up: one count per such part, kept with the
+    # hour's build.
+    for cluster in clusters:
+        if cluster["kind"] == "topic" and cluster.get("lobes"):
+            _counted_parts(
+                project, lens, cluster, str(cluster["id"]), (this_start, end)
+            )
     if lens == "did":
         _hook_regions(clusters, private)
     meta["releases"] = _releases(project, day0, end)
@@ -1786,7 +1953,8 @@ def _build(
         meta["matched"] = base.filter(
             started_at__gte=this_start, unit_id__in=list(unit_ids)
         ).count()
-    meta["answer"] = answer(lens, clusters, meta["unit_label"])
+    standouts = _standouts(this_points, keys) if lens == "short" else None
+    meta["answer"] = answer(lens, clusters, meta["unit_label"], standouts)
 
     if pts:
         bounds: dict | None = {
@@ -2363,9 +2531,13 @@ def _hook_lobes(project, lens, clusters, pts, days=None) -> None:
     if lobes_for is None:
         return
     by_cluster: dict[str, list[dict]] = defaultdict(list)
+    # The week before: only to date each part from the day it began.
+    before: dict[str, list[dict]] = defaultdict(list)
     for point in pts:
         if point["day"] >= WEEK:
             by_cluster[point["cluster_id"]].append(point)
+        else:
+            before[point["cluster_id"]].append(point)
     targets = {
         c["id"]: by_cluster.get(c["id"], [])
         for c in clusters
@@ -2378,7 +2550,10 @@ def _hook_lobes(project, lens, clusters, pts, days=None) -> None:
         for c in clusters
         if c["id"] in targets and c["flags"].get("handoff_expected")
     }
-    extra = {"handoff": handoff} if handoff else {}
+    extra: dict[str, Any] = {"handoff": handoff} if handoff else {}
+    earlier = {cid: before[cid] for cid in targets if before.get(cid)}
+    if earlier:
+        extra["earlier"] = earlier
     try:
         found = lobes_for(project, lens, targets, days=days, **extra) or {}
     except Exception:  # noqa: BLE001 - failing parts are optional; the map still draws

@@ -149,6 +149,7 @@ export default function MapScrubber({
   canPlay = true,
   markers = [],
   compare = false,
+  ghostRange = null,
   small = false,
 }) {
   const track = useRef(null);
@@ -216,7 +217,13 @@ export default function MapScrubber({
         {canPlay && <PlayButton playing={playing} onPlay={onPlay} />}
       </Stack>
     );
-  const ghost = compare && length === WEEK && start >= 1;
+  // The bracket spans the days the rings draw: the week before the one
+  // shown, or the week before a release (`ghostRange`, [from, to)).
+  let ghost = null;
+  if (compare && ghostRange && ghostRange[1] > ghostRange[0])
+    ghost = { from: ghostRange[0], to: ghostRange[1] };
+  else if (compare && length === WEEK && start >= 1)
+    ghost = { from: Math.max(0, start - WEEK), to: start };
   return (
     <Stack direction="row" alignItems="center" gap={1.5} sx={frame}>
       {canPlay && <PlayButton playing={playing} onPlay={onPlay} />}
@@ -340,12 +347,13 @@ export default function MapScrubber({
         {ghost && (
           <Box
             aria-hidden="true"
+            data-ghost={`${ghost.from}-${ghost.to}`}
             sx={{
               position: "absolute",
               top: 3,
               height: 14,
-              left: at(Math.max(0, start - WEEK)),
-              width: at(start - Math.max(0, start - WEEK)),
+              left: at(ghost.from),
+              width: at(ghost.to - ghost.from),
               border: "1px dashed",
               borderColor: "text.disabled",
               borderRadius: 0.5,
@@ -391,6 +399,9 @@ MapScrubber.propTypes = {
   markers: PropTypes.array,
   // Compare with last week: the week before as a dashed bracket.
   compare: PropTypes.bool,
+  // The days the Compare rings draw, [from, to): the week before a
+  // release when comparing with one. Else the week before the one shown.
+  ghostRange: PropTypes.arrayOf(PropTypes.number),
   // A smaller map (a topic page's): a range pill and Play.
   small: PropTypes.bool,
 };
