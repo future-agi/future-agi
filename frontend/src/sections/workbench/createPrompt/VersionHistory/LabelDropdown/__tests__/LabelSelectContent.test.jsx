@@ -121,7 +121,7 @@ describe("LabelSelectContent — Save button (TH-5894)", () => {
     renderContent({
       selectedLabels: [{ id: "prod", name: "production" }],
       labels: [{ id: "prod", name: "production" }],
-      version: { id: "version-2", template_version: "v2" },
+      version: "v2",
     });
 
     fireEvent.click(saveButton());

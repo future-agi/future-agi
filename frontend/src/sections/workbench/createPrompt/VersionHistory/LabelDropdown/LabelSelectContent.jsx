@@ -80,7 +80,8 @@ const LabelSelectContent = ({
             : null;
         })
         .filter(Boolean);
-      const targetVersion = version?.template_version;
+      const targetVersion =
+        typeof version === "string" ? version : version?.template_version;
       if (movedSummaries.length > 0) {
         const destination = targetVersion ? ` to ${targetVersion}` : "";
         enqueueSnackbar(`Moved ${movedSummaries.join("; ")}${destination}`, {
