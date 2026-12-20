@@ -1035,29 +1035,83 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
                 )
             self._docker("rmi", "-f", img_v1, img_v2, check=False)
 
+    def test_no_profile_overlay_render_keeps_dev_defaults_intact(self) -> None:
+        for files in OVERLAY_FILES:
+            backend_svc = "app" if files[0] == "docker-compose.yml" else "backend"
+            no_profile = _compose_config(files, env=REQUIRED_OVERLAY_ENV)
+            self.assertNotIn("omega-gateway", no_profile["services"], files)
+            self.assertNotIn("omega-ee", no_profile["services"], files)
+            self.assertEqual(
+                no_profile["services"][backend_svc]["environment"][
+                    "OMEGA_EE_INTERNAL_URL"
+                ],
+                "",
+                files,
+            )
+
     def test_opt_in_omega_ee_profile_defaults_sandbox_env_and_explicit_overrides(
         self,
     ) -> None:
         custom_ee_image = "registry.example/omega-ee:1.2.3"
-        custom_remote = "https://external-ee.example.com"
+        byo_remote = "https://external-ee.example.com"
+        explicit_internal = "https://internal-ee.example.com"
         for files in OVERLAY_FILES:
             backend_svc = "app" if files[0] == "docker-compose.yml" else "backend"
 
-            # Without --profile omega-ee, the omega-ee service does not render.
+            # Without --profile omega-ee, omega-ee does not render and dev defaults stay intact.
             omega_only = _compose_config(
                 files, "--profile", "omega", env=REQUIRED_OVERLAY_ENV
             )
             self.assertNotIn("omega-ee", omega_only["services"], files)
+            self.assertEqual(
+                omega_only["services"]["omega-gateway"]["environment"][
+                    "OMEGA_REMOTE_BASE_URL"
+                ],
+                "http://host.docker.internal:8787",
+                files,
+            )
+            self.assertEqual(
+                omega_only["services"][backend_svc]["environment"][
+                    "OMEGA_EE_INTERNAL_URL"
+                ],
+                "",
+                files,
+            )
+
+            # A BYO-EE .env setting only OMEGA_REMOTE_BASE_URL resolves both gateway and backend to it.
+            byo_cfg = _compose_config(
+                files,
+                "--profile",
+                "omega",
+                env={**REQUIRED_OVERLAY_ENV, "OMEGA_REMOTE_BASE_URL": byo_remote},
+            )
+            self.assertEqual(
+                byo_cfg["services"]["omega-gateway"]["environment"][
+                    "OMEGA_REMOTE_BASE_URL"
+                ],
+                byo_remote,
+                files,
+            )
+            self.assertEqual(
+                byo_cfg["services"][backend_svc]["environment"][
+                    "OMEGA_EE_INTERNAL_URL"
+                ],
+                byo_remote,
+                files,
+            )
 
             # With --profile omega-ee, omega-ee renders with local default image,
-            # self-host sandbox env, healthcheck, and default internal/remote URLs.
+            # self-host sandbox env, valid Node healthcheck, and omega-ee allowed in local hosts.
             ee_cfg = _compose_config(
                 files,
                 "--profile",
                 "omega",
                 "--profile",
                 "omega-ee",
-                env=REQUIRED_OVERLAY_ENV,
+                env={
+                    **REQUIRED_OVERLAY_ENV,
+                    "OMEGA_REMOTE_BASE_URL": "http://omega-ee:8787",
+                },
             )
             self.assertIn("omega-ee", ee_cfg["services"], files)
             ee = ee_cfg["services"]["omega-ee"]
@@ -1067,6 +1121,22 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
             self.assertEqual(ee["cap_drop"], ["ALL"], files)
             self.assertIn("no-new-privileges:true", ee["security_opt"], files)
             self.assertIn("healthcheck", ee, files)
+            hc_test = ee["healthcheck"]["test"]
+            self.assertEqual(hc_test[:3], ["CMD", "node", "-e"], files)
+            hc_script = hc_test[3]
+            self.assertNotIn("'''", hc_script, files)
+            if shutil.which("node"):
+                parse_proc = subprocess.run(
+                    ["node", "-e", "new Function(process.argv[1])", hc_script],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(
+                    parse_proc.returncode,
+                    0,
+                    f"healthcheck JS failed to parse for {files}: {parse_proc.stderr}",
+                )
             ee_env = ee["environment"]
             self.assertEqual(ee_env["OMEGA_RELEASE_PROFILE"], "selfhost", files)
             self.assertEqual(str(ee_env["OMEGA_WORKSPACE_SANDBOXES"]), "1", files)
@@ -1105,8 +1175,8 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
                 env={
                     **REQUIRED_OVERLAY_ENV,
                     "OMEGA_EE_IMAGE": custom_ee_image,
-                    "OMEGA_REMOTE_BASE_URL": custom_remote,
-                    "OMEGA_EE_INTERNAL_URL": custom_remote,
+                    "OMEGA_REMOTE_BASE_URL": byo_remote,
+                    "OMEGA_EE_INTERNAL_URL": explicit_internal,
                 },
             )
             self.assertEqual(
@@ -1116,14 +1186,14 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
                 override_cfg["services"]["omega-gateway"]["environment"][
                     "OMEGA_REMOTE_BASE_URL"
                 ],
-                custom_remote,
+                byo_remote,
                 files,
             )
             self.assertEqual(
                 override_cfg["services"][backend_svc]["environment"][
                     "OMEGA_EE_INTERNAL_URL"
                 ],
-                custom_remote,
+                explicit_internal,
                 files,
             )
 
@@ -1136,6 +1206,7 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
             "for omega_profile in omega omega-console-bundle omega-ee; do",
             install_script,
         )
+        self.assertIn('new_omega_remote_setting="http://omega-ee:8787"', install_script)
         # Verify bin/install --help documents --with-omega and passes bash -n.
         syntax = subprocess.run(
             ["bash", "-n", str(ROOT / "bin/install")],

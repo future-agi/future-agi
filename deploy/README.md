@@ -994,10 +994,11 @@ starts an Omega gateway. With no upstream configured, nginx answers
 > `omega-console-static` image is published yet: enable `--profile omega-ee`
 > (default image `futureagi/omega-ee:local`, override with `OMEGA_EE_IMAGE`) or
 > run `./bin/install --with-omega` to wire `omega`, `omega-console-bundle`, and
-> `omega-ee` together (both `OMEGA_REMOTE_BASE_URL` on `omega-gateway` and
-> `OMEGA_EE_INTERNAL_URL` on `app`/`backend` default to `http://omega-ee:8787`,
-> while an explicit env value still wins to point at an external Omega EE
-> instance). See [Omega Console](#omega-console). In auto mode
+> `omega-ee` together (writing `OMEGA_REMOTE_BASE_URL=http://omega-ee:8787` in
+> `.env` when unset; the overlays themselves keep `OMEGA_REMOTE_BASE_URL` at
+> `http://host.docker.internal:8787` and fall back `OMEGA_EE_INTERNAL_URL` to
+> `${OMEGA_REMOTE_BASE_URL:-}` so BYO-EE `.env` files and non-`omega-ee` runs
+> keep their existing defaults). See [Omega Console](#omega-console). In auto mode
 > (`VITE_OMEGA_CONSOLE` unset), a healthy gateway answering `{"live":true}` on
 > `/omega/api/healthz` turns the **Agent infrastructure** sidebar group on;
 > without a reachable gateway (or with `VITE_OMEGA_CONSOLE=0`), the sidebar

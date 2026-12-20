@@ -763,6 +763,7 @@ refuse_standalone_to_distributed() {
 # a refused --distributed leaves .env as it was.
 new_compose_setting=""
 new_profiles_setting=""
+new_omega_remote_setting=""
 record_mode() {
   if [[ -n "$new_compose_setting" ]]; then
     set_env_var COMPOSE_FILE "$new_compose_setting"
@@ -771,6 +772,10 @@ record_mode() {
   if [[ -n "$new_profiles_setting" ]]; then
     set_env_var COMPOSE_PROFILES "$new_profiles_setting"
     new_profiles_setting=""
+  fi
+  if [[ -n "$new_omega_remote_setting" ]]; then
+    set_env_var OMEGA_REMOTE_BASE_URL "$new_omega_remote_setting"
+    new_omega_remote_setting=""
   fi
 }
 
@@ -852,6 +857,9 @@ if (( WITH_OMEGA == 1 )); then
   done
   if [[ "$merged_profiles" != "$existing_profiles" ]]; then
     new_profiles_setting="$merged_profiles"
+  fi
+  if [[ -z "$(env_value OMEGA_REMOTE_BASE_URL "")" ]]; then
+    new_omega_remote_setting="http://omega-ee:8787"
   fi
 fi
 

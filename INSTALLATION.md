@@ -1188,9 +1188,10 @@ reaches through the Omega gateway
 start the `omega-gateway` sidecar with Compose (`--profile omega`, built from
 `services/omega-gateway` with health checks when `OMEGA_GATEWAY_IMAGE` is unset)
 — or run the full local Omega stack (`--profile omega --profile omega-console-bundle --profile omega-ee`,
-which `./bin/install --with-omega` enables automatically, defaulting
-`OMEGA_EE_IMAGE` to `futureagi/omega-ee:local`, `OMEGA_REMOTE_BASE_URL` and
-`OMEGA_EE_INTERNAL_URL` to `http://omega-ee:8787`, with explicit env winning) —
+which `./bin/install --with-omega` enables automatically, using `OMEGA_EE_IMAGE`
+defaulting to `futureagi/omega-ee:local` and writing `OMEGA_REMOTE_BASE_URL=http://omega-ee:8787`
+in `.env` when unset while keeping overlay defaults untouched when `--profile omega-ee`
+is not active) —
 and toggle `VITE_OMEGA_CONSOLE` at runtime in `.env` (`/config.js`) without
 rebuilding the frontend image, see
 [deploy/README.md](deploy/README.md#omega-gateway---profile-omega-optional). An
