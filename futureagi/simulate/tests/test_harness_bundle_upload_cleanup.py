@@ -8,11 +8,18 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
+from django.core.cache import cache
 from django.utils import timezone
 from minio.error import S3Error
 
-from simulate.models import HostedHarnessJob
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    HarnessAgentVersionRuntime,
+    HostedHarnessJob,
+)
 from simulate.services.harness_bundle_upload import (
+    _BUNDLE_CLEANUP_CURSOR_CACHE_KEY,
     _index_key,
     cleanup_unused_uploaded_bundles,
 )
@@ -21,17 +28,25 @@ from simulate.tasks.harness_bundle_upload import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _reset_bundle_cleanup_cursor():
+    cache.delete(_BUNDLE_CLEANUP_CURSOR_CACHE_KEY)
+    yield
+    cache.delete(_BUNDLE_CLEANUP_CURSOR_CACHE_KEY)
+
+
 class _FakeStorageClient:
     def __init__(self, entries: list[tuple[str, datetime]], *, fail_keys=None):
         self.entries = dict(entries)
         self.removed: list[str] = []
         self.fail_keys = set(fail_keys or ())
 
-    def list_objects(self, bucket_name, prefix="", recursive=True):
+    def list_objects(self, bucket_name, prefix="", recursive=True, start_after=None):
         return [
             SimpleNamespace(object_name=key, last_modified=ts)
-            for key, ts in list(self.entries.items())
+            for key, ts in sorted(self.entries.items())
             if key.startswith(prefix)
+            and (start_after is None or key > start_after)
         ]
 
     def remove_object(self, bucket_name, object_name):
@@ -162,6 +177,130 @@ class TestCleanupUnusedUploadedBundles:
         assert fake.removed == [ok_key]
         assert set(fake.entries) == {failing_key}
 
+    def test_preserves_version_referenced_and_soft_deleted_job_bundles(
+        self, organization, workspace
+    ):
+        now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+        version_ref_id = str(uuid4())
+        soft_deleted_job_ref_id = str(uuid4())
+        unused_id = str(uuid4())
+
+        agent_def = AgentDefinition.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            agent_name="Bundle Cleanup Agent",
+            inbound=False,
+            description="Test agent for bundle cleanup",
+        )
+        agent_ver = AgentVersion.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            agent_definition=agent_def,
+            version_number=1,
+            description="v1",
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            agent_definition=agent_def,
+            agent_version=agent_ver,
+            hash=f"sha256:{'a' * 64}",
+            source_kind=HarnessAgentVersionRuntime.SourceKind.BUNDLE,
+            source={"kind": "bundle", "bundle_artifact_id": version_ref_id},
+            trigger=HarnessAgentVersionRuntime.Trigger.UPLOAD,
+        )
+        HostedHarnessJob.all_objects.create(
+            organization=organization,
+            workspace=workspace,
+            deleted=True,
+            run_id=uuid4(),
+            idempotency_key=f"bundle-del-{uuid4().hex}",
+            request_digest=f"sha256:{uuid4().hex}",
+            schema_version="1",
+            payload={
+                "source": {
+                    "kind": "bundle",
+                    "bundle_artifact_id": soft_deleted_job_ref_id,
+                }
+            },
+            seed=1,
+            scenario_count=1,
+            artifact_level="minimal",
+            max_artifact_bytes=1024,
+            deadline_at=timezone.now(),
+        )
+
+        old = now - timedelta(hours=72)
+        version_key = _index_key(organization.id, workspace.id, version_ref_id)
+        soft_deleted_key = _index_key(
+            organization.id, workspace.id, soft_deleted_job_ref_id
+        )
+        unused_key = _index_key(organization.id, workspace.id, unused_id)
+        fake = _FakeStorageClient(
+            [
+                (version_key, old),
+                (soft_deleted_key, old),
+                (unused_key, old),
+            ]
+        )
+
+        with patch("tfc.utils.storage_client.get_storage_client", return_value=fake):
+            stats = cleanup_unused_uploaded_bundles(ttl_seconds=24 * 60 * 60, now=now)
+
+        assert stats == {
+            "scanned": 3,
+            "expired": 3,
+            "kept_referenced": 2,
+            "deleted": 1,
+            "errors": 0,
+        }
+        assert fake.removed == [unused_key]
+        assert set(fake.entries) == {version_key, soft_deleted_key}
+
+    def test_cursor_advances_and_wraps_past_leading_unremovable_keys(
+        self, organization, workspace
+    ):
+        now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+        old = now - timedelta(hours=72)
+        # Leading malformed keys ('!' < '0') always sort before valid UUID keys.
+        leading_1 = "harness-bundle-uploads/!malformed-1.tar.gz"
+        leading_2 = "harness-bundle-uploads/!malformed-2.tar.gz"
+        tail_key = _index_key(organization.id, workspace.id, str(uuid4()))
+        fake = _FakeStorageClient(
+            [
+                (leading_1, old),
+                (leading_2, old),
+                (tail_key, old),
+            ]
+        )
+
+        with patch("tfc.utils.storage_client.get_storage_client", return_value=fake):
+            # Run 1 scans only the 2 leading malformed keys and persists cursor.
+            first = cleanup_unused_uploaded_bundles(
+                ttl_seconds=3600, max_scanned=2, max_deleted=10, now=now
+            )
+            # Run 2 resumes past the leading keys, deletes tail_key, and wraps around.
+            second = cleanup_unused_uploaded_bundles(
+                ttl_seconds=3600, max_scanned=2, max_deleted=10, now=now
+            )
+
+        assert first == {
+            "scanned": 2,
+            "expired": 0,
+            "kept_referenced": 0,
+            "deleted": 0,
+            "errors": 0,
+        }
+        assert second == {
+            "scanned": 2,
+            "expired": 1,
+            "kept_referenced": 0,
+            "deleted": 1,
+            "errors": 0,
+        }
+        assert fake.removed == [tail_key]
+        assert set(fake.entries) == {leading_1, leading_2}
+
 
 def test_ignores_malformed_keys_and_handles_missing_bucket():
     now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
@@ -183,7 +322,9 @@ def test_ignores_malformed_keys_and_handles_missing_bucket():
     }
 
     class _MissingBucketClient:
-        def list_objects(self, bucket_name, prefix="", recursive=True):
+        def list_objects(
+            self, bucket_name, prefix="", recursive=True, start_after=None
+        ):
             raise S3Error(
                 code="NoSuchBucket",
                 message="missing",

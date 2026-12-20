@@ -294,21 +294,35 @@ def _parse_index_key(object_name: str) -> tuple[UUID, str] | None:
     return org_id, artifact_id
 
 
+_BUNDLE_CLEANUP_CURSOR_CACHE_KEY = "simulate:harness_bundle_upload_cleanup:start_after"
+
+
 def _referenced_artifact_ids(
     organization_id: UUID, artifact_ids: Sequence[str]
 ) -> set[str]:
-    from simulate.models import HostedHarnessJob
+    from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
 
-    if not artifact_ids:
+    ids = list(artifact_ids)
+    if not ids:
         return set()
-    return {
+    job_refs = {
         str(value)
-        for value in HostedHarnessJob.no_workspace_objects.filter(
+        for value in HostedHarnessJob.all_objects.filter(
             organization_id=organization_id,
-            payload__source__bundle_artifact_id__in=list(artifact_ids),
+            payload__source__bundle_artifact_id__in=ids,
         ).values_list("payload__source__bundle_artifact_id", flat=True)
         if value
     }
+    version_refs = {
+        str(value)
+        for value in HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            organization_id=organization_id,
+            agent_version__deleted=False,
+            source__bundle_artifact_id__in=ids,
+        ).values_list("source__bundle_artifact_id", flat=True)
+        if value
+    }
+    return job_refs | version_refs
 
 
 def cleanup_unused_uploaded_bundles(
@@ -317,12 +331,22 @@ def cleanup_unused_uploaded_bundles(
     max_scanned: int = DEFAULT_BUNDLE_CLEANUP_MAX_SCANNED,
     max_deleted: int = DEFAULT_BUNDLE_CLEANUP_MAX_DELETED,
     now: datetime | None = None,
+    start_after: str | None = None,
 ) -> dict[str, int]:
     """Delete unreferenced bundle upload index objects older than the configured TTL.
 
-    Bounded by ``max_scanned`` listed objects and ``max_deleted`` removals per run.
-    Any upload still referenced by a ``HostedHarnessJob`` payload is preserved.
+    Bounded by ``max_scanned`` listed objects and ``max_deleted`` removals per run,
+    using a wrap-around ``start_after`` cursor so leading referenced or malformed keys
+    cannot starve later objects across runs. Any upload still referenced by a
+    ``HostedHarnessJob`` payload (including soft-deleted jobs) or an active
+    ``HarnessAgentVersionRuntime`` is preserved.
+
+    Only removes unreferenced upload-index objects under ``harness-bundle-uploads/``;
+    sealed archives copied to job/version paths via ``store_bundle_authoring`` follow
+    their own job and agent-version retention lifecycle.
     """
+    from django.core.cache import cache
+
     from tfc.settings.settings import UPLOAD_BUCKET_NAME
     from tfc.utils.storage_client import get_storage_client
 
@@ -352,17 +376,36 @@ def cleanup_unused_uploaded_bundles(
         reference_now = reference_now.replace(tzinfo=UTC)
     cutoff = reference_now - timedelta(seconds=effective_ttl)
 
+    if start_after is None:
+        cached_cursor = cache.get(_BUNDLE_CLEANUP_CURSOR_CACHE_KEY)
+        cursor: str | None = (
+            cached_cursor if isinstance(cached_cursor, str) and cached_cursor else None
+        )
+    else:
+        cursor = start_after or None
+
     client = get_storage_client()
     expired_by_org: dict[UUID, list[tuple[str, str]]] = {}
-    try:
+    last_scanned_key: str | None = None
+    hit_scan_limit = False
+
+    def _scan_pass(pass_start_after: str | None, stop_at: str | None = None) -> None:
+        nonlocal last_scanned_key, hit_scan_limit
         objects = client.list_objects(
-            UPLOAD_BUCKET_NAME, prefix=BUNDLE_UPLOAD_PREFIX, recursive=True
+            UPLOAD_BUCKET_NAME,
+            prefix=BUNDLE_UPLOAD_PREFIX,
+            recursive=True,
+            start_after=pass_start_after,
         )
         for obj in objects:
+            object_name = getattr(obj, "object_name", "") or ""
+            if stop_at is not None and object_name > stop_at:
+                break
             if stats["scanned"] >= max_scanned:
+                hit_scan_limit = True
                 break
             stats["scanned"] += 1
-            object_name = getattr(obj, "object_name", "") or ""
+            last_scanned_key = object_name
             parsed = _parse_index_key(object_name)
             if parsed is None:
                 continue
@@ -376,11 +419,27 @@ def cleanup_unused_uploaded_bundles(
             stats["expired"] += 1
             org_id, artifact_id = parsed
             expired_by_org.setdefault(org_id, []).append((object_name, artifact_id))
+
+    try:
+        _scan_pass(cursor)
+        if cursor and not hit_scan_limit and stats["scanned"] < max_scanned:
+            _scan_pass(None, stop_at=cursor)
     except S3Error as exc:
         if exc.code == "NoSuchBucket":
             return stats
         raise
 
+    if start_after is None:
+        if hit_scan_limit and last_scanned_key:
+            cache.set(
+                _BUNDLE_CLEANUP_CURSOR_CACHE_KEY,
+                last_scanned_key,
+                timeout=None,
+            )
+        else:
+            cache.delete(_BUNDLE_CLEANUP_CURSOR_CACHE_KEY)
+
+    deleted_keys: list[str] = []
     for org_id, items in expired_by_org.items():
         if stats["deleted"] >= max_deleted:
             break
@@ -405,5 +464,13 @@ def cleanup_unused_uploaded_bundles(
                     )
                 continue
             stats["deleted"] += 1
+            deleted_keys.append(object_name)
+
+    if deleted_keys:
+        logger.info(
+            "harness_bundle_upload_cleanup_deleted",
+            deleted_count=len(deleted_keys),
+            deleted_keys=deleted_keys,
+        )
 
     return stats
