@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -290,3 +291,97 @@ class TestEpochShipGuardContentDigest:
             organization_id=organization.id,
             source_fingerprint=digest,
         )
+
+    def test_older_version_and_base_agent_version_are_not_refused_by_digest(
+        self, organization, workspace
+    ):
+        digest = "e" * 64
+        definition, fix_run, candidate = _make_refused_candidate(
+            organization,
+            workspace,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+        )
+        # Base version shares the same tree digest as the refused candidate.
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=fix_run.base_agent_version_id
+        ).update(source_fingerprint=digest)
+        earlier_version = _make_version(
+            definition,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+        )
+        AgentVersion.no_workspace_objects.filter(id=earlier_version.id).update(
+            created_at=candidate.created_at - timedelta(minutes=10)
+        )
+        later_reupload = _make_version(
+            definition,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+        )
+        AgentVersion.no_workspace_objects.filter(id=later_reupload.id).update(
+            created_at=candidate.created_at + timedelta(minutes=1)
+        )
+
+        # Rolling back to the Epoch's base version or an earlier version is allowed.
+        refuse_outside_the_epoch(
+            organization_id=organization.id,
+            agent_version_id=fix_run.base_agent_version_id,
+        )
+        refuse_outside_the_epoch(
+            organization_id=organization.id,
+            agent_version_id=earlier_version.id,
+        )
+
+        # A later re-upload with the same tree digest is still refused.
+        with pytest.raises(HostedHarnessError) as refused:
+            refuse_outside_the_epoch(
+                organization_id=organization.id,
+                agent_version_id=later_reupload.id,
+            )
+        assert refused.value.status_code == 409
+        assert refused.value.code == "fix_candidate_not_shippable"
+
+    def test_winner_on_another_agent_does_not_exempt_refused_candidate(
+        self, organization, workspace
+    ):
+        digest = "f" * 64
+        _, _, winner_candidate = _make_refused_candidate(
+            organization,
+            workspace,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+        )
+        AgentFixCandidate.no_workspace_objects.filter(id=winner_candidate.id).update(
+            outcome=AgentFixCandidate.Outcome.WINNER
+        )
+        other_definition, _, other_refused = _make_refused_candidate(
+            organization,
+            workspace,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+        )
+        reupload_other = _make_version(
+            other_definition,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+        )
+        AgentVersion.no_workspace_objects.filter(id=reupload_other.id).update(
+            created_at=other_refused.created_at + timedelta(minutes=1)
+        )
+
+        with pytest.raises(HostedHarnessError) as refused_version:
+            refuse_outside_the_epoch(
+                organization_id=organization.id,
+                agent_version_id=reupload_other.id,
+            )
+        assert refused_version.value.status_code == 409
+        assert refused_version.value.code == "fix_candidate_not_shippable"
+
+        with pytest.raises(HostedHarnessError) as refused_digest:
+            refuse_outside_the_epoch(
+                organization_id=organization.id,
+                source_fingerprint=digest,
+            )
+        assert refused_digest.value.status_code == 409
+        assert refused_digest.value.code == "fix_candidate_not_shippable"
