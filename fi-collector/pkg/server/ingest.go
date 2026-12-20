@@ -177,9 +177,10 @@ var (
 	// (auth.MaxNewProjectVersionsPerRequest, auth.ErrTooManyNewProjectVersions).
 	rejectNewProjectVersions = &rejection{reason: "new_project_versions", kind: rejectBusy,
 		msg: fmt.Sprintf("more than %d new project versions in one request; up to %d are added per request, retry", auth.MaxNewProjectVersionsPerRequest, auth.MaxNewProjectVersionsPerRequest)}
-	// rejectQuotaUnavailable: the quota backend did not answer the request's
-	// quota check (auth.CheckResult.Unavailable). Retryable, with a fixed
-	// message; the metering log has the detail.
+	// rejectQuotaUnavailable: PostgreSQL did not answer the plan or allowance
+	// lookup of the request's quota check (auth.CheckResult.Unavailable).
+	// Retryable, with a fixed message; the metering log has the detail. A
+	// Redis counter outage does not refuse: the check fails open.
 	rejectQuotaUnavailable = &rejection{reason: "quota_unavailable", kind: rejectBusy,
 		msg: "quota check temporarily unavailable, retry later"}
 )
@@ -193,7 +194,7 @@ func quotaRejection(reason string) *rejection {
 }
 
 // usageRejection answers a quota check that did not allow the request: a
-// check the quota backend could not answer is retryable (rejectQuotaUnavailable);
+// check whose plan lookup could not be answered is retryable (rejectQuotaUnavailable);
 // anything else is over quota or paused (quotaRejection).
 func usageRejection(check auth.CheckResult) *rejection {
 	if check.Unavailable {
@@ -453,6 +454,9 @@ type IngestStats struct {
 	PendingLeased     int64            `json:"pending_leased_bytes"`
 	LiveHeapBytes     int64            `json:"live_heap_bytes"`
 	Rejected          map[string]int64 `json:"rejected"` // by transport/reason/code
+	// Usage is the deferred (storage-mode, deduplicated) usage path, only
+	// while the trajectory store is active (dormant: absent, as on dev).
+	Usage *UsageStats `json:"usage,omitempty"`
 	// ConnectionsClosed counts connections the listeners closed: past the
 	// connection cap (grpc_over_cap, http_over_cap), and gRPC connections
 	// that sent too many small DATA frames (grpc_small_frames) or had too
@@ -490,6 +494,10 @@ func (s *Server) IngestStats() IngestStats {
 			"grpc_over_cap": s.grpcConnsRefused.Load(), "http_over_cap": s.httpConnsRefused.Load(),
 			"grpc_small_frames": s.smallFrameConns.Load(), "grpc_refused_calls": s.tapRefusalConns.Load(),
 		},
+	}
+	if s.trajCfg.Active() {
+		u := s.UsageStats()
+		st.Usage = &u
 	}
 	s.pendMu.Lock()
 	st.PendingLeased = s.pendLeased

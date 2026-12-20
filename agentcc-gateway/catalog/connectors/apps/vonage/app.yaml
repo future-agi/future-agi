@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "vonage"
-version: "1.0.0"
+version: "1.0.1"
 name: "Vonage"
 description: "Global CPaaS communications API for programmable Voice, Messages, Verify 2FA, and Video."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.vonage.com/en/documentation"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.vonage.com/en/documentation"

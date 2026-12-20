@@ -88,12 +88,12 @@ from simulate.services.harness_environment import environment_name
 
 
 class CreditsField(serializers.FloatField):
-    """US dollars billed, read as credits: 1 credit is $0.01."""
+    """US dollars billed, read as credits: 1 credit is $1.00 (unified with Billing V2)."""
 
     def to_representation(self, value):
         if value is None:
             return None
-        return round(float(value) * 100, 2)
+        return round(float(value), 2)
 
 
 class AgentFixLaunchSerializer(serializers.Serializer):

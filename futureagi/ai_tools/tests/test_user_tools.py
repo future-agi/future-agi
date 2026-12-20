@@ -449,7 +449,12 @@ USER_WRITE_TOOLS = [
     ),
 ]
 
-TARGET_OWNER_TOOLS = ["update_user_role", "remove_user", "deactivate_user"]
+TARGET_OWNER_TOOLS = [
+    "update_user_role",
+    "remove_user",
+    "deactivate_user",
+    "add_workspace_member",
+]
 
 
 @pytest.mark.parametrize(("tool_name", "params_for"), USER_WRITE_TOOLS)
@@ -611,6 +616,7 @@ def test_the_same_tools_still_work_without_a_support_session(tool_context, tool_
 def test_an_invite_grants_at_most_the_inviters_level(
     tool_context, inviter_role, invited_role, allowed
 ):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.user import User
     from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
@@ -625,13 +631,22 @@ def test_an_invite_grants_at_most_the_inviters_level(
     result = run_tool("invite_users", {"emails": [email], "role": invited_role}, actor)
 
     assert result.is_error is not allowed, result.content
-    created = User.objects.filter(email=email).first()
+    assert not User.objects.filter(email=email).exists()
+    invite = OrganizationInvite.objects.filter(
+        organization=tool_context.organization, target_email=email
+    ).first()
     if allowed:
-        assert created is not None
-        assert created.organization_role == invited_role
+        assert invite is not None
+        assert (invite.status, invite.level, invite.invited_by_id) == (
+            InviteStatus.PENDING,
+            Level.STRING_TO_LEVEL[invited_role],
+            actor.user.id,
+        )
+        assert [r["status"] for r in result.data["results"]] == ["pending"]
+        assert result.data["results"][0]["organization_role"] == invited_role
     else:
         assert "role above your own" in result.content
-        assert created is None
+        assert invite is None
 
 
 def _org_membership_of(user, organization):
@@ -681,7 +696,9 @@ def _assert_invited_as(tool_context, user, *, org_role, ws_role):
 def test_an_invite_through_the_assistant_makes_a_new_user_a_member(
     tool_context, role, org_role, ws_role
 ):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.user import User
+    from tfc.constants.levels import Level
 
     email = f"invited-{uuid.uuid4().hex[:8]}@example.com"
 
@@ -689,9 +706,27 @@ def test_an_invite_through_the_assistant_makes_a_new_user_a_member(
 
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
-    assert [r["status"] for r in result.data["results"]] == ["created"]
-    created = User.objects.get(email=email)
-    _assert_invited_as(tool_context, created, org_role=org_role, ws_role=ws_role)
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    assert not User.objects.filter(email=email).exists()
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization, target_email=email
+    )
+    assert (invite.status, invite.level, invite.accepted_by_id) == (
+        InviteStatus.PENDING,
+        Level.STRING_TO_LEVEL[org_role],
+        None,
+    )
+    assert invite.workspace_access == [
+        {
+            "workspace_id": str(tool_context.workspace.id),
+            "level": Level.STRING_TO_LEVEL[ws_role],
+        }
+    ]
+    new_user = User.objects.create_user(
+        email=email, password="testpassword123", name="Invited User"
+    )
+    invite.accept(new_user)
+    _assert_invited_as(tool_context, new_user, org_role=org_role, ws_role=ws_role)
 
 
 @pytest.mark.parametrize("prefix", ["no-membership", "No-Membership"])
@@ -1022,11 +1057,12 @@ def test_an_invite_through_the_assistant_refuses_a_turned_off_fallback_only_acco
 
 @pytest.mark.parametrize("home", ["foreign", "none"])
 @pytest.mark.parametrize("active", [True, False])
-def test_an_invite_refuses_an_account_not_homed_here(tool_context, home, active):
+def test_an_invite_writes_a_pending_invite_for_an_account_not_homed_here(
+    tool_context, home, active
+):
     from accounts.models.organization import Organization
-    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.user import User
-    from tfc.utils.error_codes import get_error_message
 
     other = Organization.objects.create(name="Other Org") if home == "foreign" else None
     account = User.objects.create_user(
@@ -1046,18 +1082,25 @@ def test_an_invite_refuses_an_account_not_homed_here(tool_context, home, active)
 
     result = run_tool("invite_users", {"emails": [email]}, tool_context)
 
-    assert result.data["results"] == [], result.content
-    assert result.data["errors"] == [
-        {"email": email, "error": get_error_message("CANNOT_INVITE_ADDRESS")}
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    assert [(r["email"], r["status"]) for r in result.data["results"]] == [
+        (email, "pending")
     ]
     assert User.objects.get(email__iexact=email).pk == account.pk
-    assert not OrganizationInvite.objects.filter(target_email__iexact=email).exists()
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization, target_email__iexact=email
+    )
+    assert (invite.status, invite.accepted_by_id) == (InviteStatus.PENDING, None)
     assert _org_membership_of(account, tool_context.organization) is None
+    account.refresh_from_db()
+    assert account.organization_id == (other.id if other else None)
+    assert account.is_active is active
 
 
 @pytest.mark.parametrize("exact_match", [False, True])
 def test_an_invite_refuses_only_the_ambiguous_address(tool_context, exact_match):
-    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.user import User
     from tfc.utils.error_codes import get_error_message
 
@@ -1079,10 +1122,15 @@ def test_an_invite_refuses_only_the_ambiguous_address(tool_context, exact_match)
         {"email": email, "error": get_error_message("CANNOT_INVITE_ADDRESS")}
     ]
     assert [(r["email"], r["status"]) for r in result.data["results"]] == [
-        (other, "created")
+        (other, "pending")
     ]
     assert User.objects.filter(email__iexact=email).count() == 2
+    assert not User.objects.filter(email__iexact=other).exists()
     assert not OrganizationInvite.objects.filter(target_email__iexact=email).exists()
+    other_invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization, target_email__iexact=other
+    )
+    assert other_invite.status == InviteStatus.PENDING
     assert _org_membership_of(exact, tool_context.organization) is None
     assert _org_membership_of(twin, tool_context.organization) is None
 
@@ -1821,13 +1869,13 @@ def test_an_invite_with_none_pending_locks_the_account_then_writes_the_invite(
     ]
 
 
-def test_an_invite_for_a_new_address_writes_the_invite_before_the_account(
+def test_an_invite_for_a_new_address_writes_only_the_pending_invite(
     tool_context,
 ):
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
-    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.user import User
     from accounts.models.workspace import WorkspaceMembership
@@ -1844,6 +1892,7 @@ def test_an_invite_for_a_new_address_writes_the_invite_before_the_account(
 
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
     sqls = [q["sql"] for q in queries.captured_queries]
 
     def indexes(table, start, clause=""):
@@ -1861,15 +1910,20 @@ def test_an_invite_for_a_new_address_writes_the_invite_before_the_account(
     seat_locks = indexes(seats, "SELECT", "FOR UPDATE")
     assert invite_locks, sqls
     assert invite_inserts, sqls
-    assert user_inserts, sqls
-    assert len(user_locks) >= 2, sqls
+    assert user_locks, sqls
+    assert not user_inserts, sqls
+    # Inviter membership is locked in canonical order after the invite row to
+    # guard against concurrent demotion; no target user or seat row is created.
     assert membership_locks, sqls
-    assert seat_locks, sqls
-    # The first locking lookup finds no row. The invite is inserted, then
-    # the new account is inserted and locked before its memberships and seats.
-    assert user_locks[0] < invite_locks[0] < invite_inserts[0] < user_inserts[0], sqls
-    assert user_inserts[0] < user_locks[1] < membership_locks[0], sqls
-    assert membership_locks[0] < seat_locks[0], sqls
+    assert not seat_locks, sqls
+    assert user_locks[0] < invite_locks[0] < invite_inserts[0] < membership_locks[0], (
+        sqls
+    )
+    assert not User.objects.filter(email=email).exists()
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization, target_email=email
+    )
+    assert (invite.status, invite.accepted_by_id) == (InviteStatus.PENDING, None)
 
 
 def _miss_account_lookups(mocker, email, *, times, queries=None):
@@ -1894,6 +1948,50 @@ def _miss_account_lookups(mocker, email, *, times, queries=None):
     return lookups
 
 
+class _DriverError(Exception):
+    """A driver error carrying its SQLSTATE as ``pgcode`` only, as psycopg2's
+    errors do."""
+
+
+def _driver_error(message, pgcode):
+    cause = _DriverError(message)
+    cause.pgcode = pgcode
+    return cause
+
+
+def _integrity_error(cause, message):
+    """An IntegrityError as Django raises it, wrapping the driver's error
+    as ``__cause__``."""
+    from django.db import IntegrityError
+
+    error = IntegrityError(message)
+    error.__cause__ = cause
+    return error
+
+
+def _unique_violation(message):
+    return _integrity_error(_driver_error(message, "23505"), message)
+
+
+def _fail_invite_writes(mocker, error, *, times=None):
+    """Raise ``error`` from ``persist_pending_org_invite`` on its first
+    ``times`` calls (or every call when ``times`` is None)."""
+    from accounts import utils as accounts_utils
+
+    real_persist = accounts_utils.persist_pending_org_invite
+    calls = []
+
+    def persist(*args, **kwargs):
+        calls.append(None)
+        if times is None or len(calls) <= times:
+            raise error
+        return real_persist(*args, **kwargs)
+
+    return mocker.patch.object(
+        accounts_utils, "persist_pending_org_invite", side_effect=persist
+    )
+
+
 def test_an_invite_retries_an_address_whose_account_appeared_meanwhile(
     tool_context, mocker
 ):
@@ -1905,17 +2003,23 @@ def test_an_invite_retries_an_address_whose_account_appeared_meanwhile(
     from accounts.models.user import User
     from accounts.models.workspace import WorkspaceMembership
 
-    # The account a Members page member create made for the address after
-    # the tool's first lookup missed it. The first attempt's own account
-    # insert then fails on the unique email, a real IntegrityError.
+    # The first attempt misses the account and hits a unique-key error
+    # (SQLSTATE 23505) on the invite write; it rolls back and retries, then
+    # finds the account and takes the existing-account lock order.
     member = _member_in_the_organization(tool_context)
     users = f'"{User._meta.db_table}"'
+    invites = f'"{OrganizationInvite._meta.db_table}"'
     tables = {
         users: "account",
-        f'"{OrganizationInvite._meta.db_table}"': "invite",
+        invites: "invite",
         f'"{OrganizationMembership._meta.db_table}"': "membership",
         f'"{WorkspaceMembership._meta.db_table}"': "seat",
     }
+    _fail_invite_writes(
+        mocker,
+        _unique_violation(f"duplicate key value ({member.email})"),
+        times=1,
+    )
 
     with CaptureQueriesContext(connection) as queries:
         starts = _miss_account_lookups(mocker, member.email, times=1, queries=queries)
@@ -1927,12 +2031,13 @@ def test_an_invite_retries_an_address_whose_account_appeared_meanwhile(
     assert result.data["errors"] == [], result.content
     assert "IntegrityError" not in result.content
     assert "duplicate key" not in result.content
-    # Two attempts: the first missed the account and tried to insert one;
-    # the retry found it and took the existing-account path.
+    # Two attempts: the first missed the account and rolled back its invite
+    # write; the retry found the account and took the existing-account path.
     assert len(starts) == 2, starts
     sqls = [q["sql"] for q in queries.captured_queries]
     first, retry = sqls[starts[0] : starts[1]], sqls[starts[1] :]
-    assert any(sql.startswith("INSERT") and users in sql for sql in first), first
+    assert any(sql.startswith("INSERT") and invites in sql for sql in first), first
+    assert not any(sql.startswith("INSERT") and users in sql for sql in first)
     assert not any(sql.startswith("INSERT") and users in sql for sql in retry)
     assert [r["status"] for r in result.data["results"]] == ["existing"]
     # The retry locks the account first, then the invite, the membership and
@@ -1966,9 +2071,10 @@ def test_an_invite_reports_a_second_unique_key_failure_without_the_db_text(
     from accounts.models.user import User
 
     member = _member_in_the_organization(tool_context)
-    # Both attempts miss the account, so both account inserts fail on the
-    # unique email.
+    # Both attempts miss the account and fail on a unique-key violation.
     lookups = _miss_account_lookups(mocker, member.email, times=2)
+    error = _unique_violation(f"duplicate key value ({member.email})")
+    _fail_invite_writes(mocker, error)
 
     result = run_tool(
         "invite_users", {"emails": [member.email], "role": "Member"}, tool_context
@@ -1986,17 +2092,6 @@ def test_an_invite_reports_a_second_unique_key_failure_without_the_db_text(
     assert not OrganizationInvite.objects.filter(
         organization=tool_context.organization, target_email=member.email
     ).exists()
-
-
-class _DriverError(Exception):
-    """A driver error carrying its SQLSTATE as ``pgcode`` only, as psycopg2's
-    errors do."""
-
-
-def _driver_error(message, pgcode):
-    cause = _DriverError(message)
-    cause.pgcode = pgcode
-    return cause
 
 
 def _psycopg_deadlock():
@@ -2023,14 +2118,6 @@ def _operational_error(cause, message="deadlock detected"):
     return error
 
 
-def _fail_account_inserts(mocker, error):
-    """Every account insert the invite tool makes raises ``error``. Returns
-    the mock, to count those inserts."""
-    from accounts.models.user import User
-
-    return mocker.patch.object(User.objects, "create_user", side_effect=error)
-
-
 @pytest.mark.parametrize(
     "make_cause",
     [_psycopg_deadlock, _pgcode_only_deadlock],
@@ -2042,12 +2129,11 @@ def test_an_invite_retries_an_address_after_a_deadlock(
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.user import User
 
-    # The database failed the first attempt on a deadlock with a Members page
-    # member create for the address, whose account the first lookup missed
-    # and which committed once this attempt was rolled back.
+    # The database failed the first attempt on a deadlock, rolled back, and
+    # the retry found the account and succeeded.
     member = _member_in_the_organization(tool_context)
     lookups = _miss_account_lookups(mocker, member.email, times=1)
-    inserts = _fail_account_inserts(mocker, _operational_error(make_cause()))
+    writes = _fail_invite_writes(mocker, _operational_error(make_cause()), times=1)
 
     result = run_tool(
         "invite_users", {"emails": [member.email], "role": "Member"}, tool_context
@@ -2056,9 +2142,8 @@ def test_an_invite_retries_an_address_after_a_deadlock(
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
     assert "deadlock" not in result.content.lower()
-    # Tried once more: the retry found the account and made none.
     assert len(lookups) == 2, lookups
-    assert inserts.call_count == 1
+    assert writes.call_count == 2
     assert [r["status"] for r in result.data["results"]] == ["existing"]
     assert User.objects.filter(email=member.email).count() == 1
     [invite] = OrganizationInvite.objects.filter(
@@ -2074,10 +2159,9 @@ def test_an_invite_reports_a_second_deadlock_without_the_db_text(tool_context, m
     from accounts.models.organization_invite import OrganizationInvite
 
     member = _member_in_the_organization(tool_context)
-    # Both attempts miss the account, and the database fails both account
-    # inserts on a deadlock.
+    # Both attempts fail on a deadlock.
     lookups = _miss_account_lookups(mocker, member.email, times=2)
-    inserts = _fail_account_inserts(mocker, _operational_error(_psycopg_deadlock()))
+    writes = _fail_invite_writes(mocker, _operational_error(_psycopg_deadlock()))
 
     result = run_tool(
         "invite_users", {"emails": [member.email], "role": "Member"}, tool_context
@@ -2085,7 +2169,7 @@ def test_an_invite_reports_a_second_deadlock_without_the_db_text(tool_context, m
 
     assert not result.is_error, result.content
     assert len(lookups) == 2, lookups
-    assert inserts.call_count == 2
+    assert writes.call_count == 2
     assert result.data["results"] == [], result.content
     assert result.data["errors"] == [
         {"email": member.email, "error": _CONFLICT_MESSAGE}
@@ -2106,13 +2190,13 @@ def test_an_invite_does_not_retry_another_operational_error(
 ):
     from accounts.models.organization_invite import OrganizationInvite
 
-    # The first attempt's account insert fails with an OperationalError that
-    # is not a deadlock: a cancelled query (SQLSTATE 57014), or one with no
-    # driver error at all.
+    # The first attempt fails with an OperationalError that is not a
+    # deadlock: a cancelled query (SQLSTATE 57014), or one with no driver
+    # error at all.
     member = _member_in_the_organization(tool_context)
     lookups = _miss_account_lookups(mocker, member.email, times=1)
     error = _operational_error(make_cause(), _STATEMENT_TIMEOUT)
-    inserts = _fail_account_inserts(mocker, error)
+    writes = _fail_invite_writes(mocker, error)
 
     result = run_tool(
         "invite_users", {"emails": [member.email], "role": "Member"}, tool_context
@@ -2121,7 +2205,7 @@ def test_an_invite_does_not_retry_another_operational_error(
     assert not result.is_error, result.content
     # One attempt only, reported with the error's own text, as before.
     assert len(lookups) == 1, lookups
-    assert inserts.call_count == 1
+    assert writes.call_count == 1
     assert result.data["results"] == [], result.content
     assert result.data["errors"] == [
         {"email": member.email, "error": _STATEMENT_TIMEOUT}
@@ -2129,16 +2213,6 @@ def test_an_invite_does_not_retry_another_operational_error(
     assert not OrganizationInvite.objects.filter(
         organization=tool_context.organization, target_email=member.email
     ).exists()
-
-
-def _integrity_error(cause, message):
-    """An IntegrityError as Django raises it, wrapping the driver's error
-    as ``__cause__``."""
-    from django.db import IntegrityError
-
-    error = IntegrityError(message)
-    error.__cause__ = cause
-    return error
 
 
 _FOREIGN_KEY_VIOLATION = "insert or update violates foreign key constraint"
@@ -2158,13 +2232,13 @@ def test_an_invite_does_not_retry_another_integrity_error(
 ):
     from accounts.models.organization_invite import OrganizationInvite
 
-    # The first attempt's account insert fails on a foreign key (SQLSTATE
-    # 23503) or a NOT NULL column (23502), not on a unique key: a fault,
-    # not another write's conflict, which another attempt meets again.
+    # The first attempt fails on a foreign key (SQLSTATE 23503) or a NOT
+    # NULL column (23502), not on a unique key: a fault, not another write's
+    # conflict, which another attempt meets again.
     member = _member_in_the_organization(tool_context)
     lookups = _miss_account_lookups(mocker, member.email, times=1)
     error = _integrity_error(_driver_error(message, pgcode), message)
-    inserts = _fail_account_inserts(mocker, error)
+    writes = _fail_invite_writes(mocker, error)
 
     result = run_tool(
         "invite_users", {"emails": [member.email], "role": "Member"}, tool_context
@@ -2174,7 +2248,7 @@ def test_an_invite_does_not_retry_another_integrity_error(
     # One attempt only, reported with a neutral message (the database's text
     # can hold the row being written), not as a conflict.
     assert len(lookups) == 1, lookups
-    assert inserts.call_count == 1
+    assert writes.call_count == 1
     assert result.data["results"] == [], result.content
     assert result.data["errors"] == [
         {"email": member.email, "error": _FAILED_MESSAGE}
@@ -2196,13 +2270,16 @@ def test_an_invite_logs_a_second_failure_by_class_and_sqlstate_only(
 ):
     import logging
 
-    # Both attempts miss the account, so both account inserts fail: on the
-    # real unique email, whose driver text names the address, or on a
-    # deadlock.
+    # Both attempts fail: on a unique-key error whose driver text names the
+    # address, or on a deadlock.
     member = _member_in_the_organization(tool_context)
     _miss_account_lookups(mocker, member.email, times=2)
-    if deadlock:
-        _fail_account_inserts(mocker, _operational_error(_psycopg_deadlock()))
+    failure = (
+        _operational_error(_psycopg_deadlock())
+        if deadlock
+        else _unique_violation(f"duplicate key value ({member.email})")
+    )
+    _fail_invite_writes(mocker, failure)
     logger_name = "ai_tools.tools.users.invite_users"
     caplog.set_level(logging.WARNING, logger=logger_name)
 
@@ -3578,6 +3655,185 @@ def test_a_workspace_role_change_through_the_assistant_moves_its_level(tool_cont
     assert (seat.role, seat.level) == ("workspace_viewer", Level.WORKSPACE_VIEWER)
 
 
+def _add_to_workspace(actor, workspace, target, role="workspace_member"):
+    return run_tool(
+        "add_workspace_member",
+        {
+            "workspace_id": str(workspace.id),
+            "user_id": str(target.id),
+            "role": role,
+        },
+        actor,
+    )
+
+
+def test_a_workspace_grant_through_the_assistant_moves_its_level(tool_context):
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_in_the_organization(tool_context)
+
+    result = _add_to_workspace(
+        actor, tool_context.workspace, target, role="workspace_viewer"
+    )
+
+    assert not result.is_error, result.content
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user=target, workspace=tool_context.workspace
+    )
+    assert (seat.role, seat.level) == ("workspace_viewer", Level.WORKSPACE_VIEWER)
+
+
+def test_the_assistant_finds_a_member_by_their_membership_here(tool_context):
+    from accounts.models.organization import Organization
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    # The account points at the organization it signed up in; it belongs to
+    # this one through its membership row.
+    home = Organization.objects.create(name=f"Home Org {uuid.uuid4().hex[:8]}")
+    target = User.objects.create_user(
+        email=f"tool-joined-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Joined Member",
+        organization=home,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    membership = OrganizationMembership.no_workspace_objects.create(
+        user=target,
+        organization=tool_context.organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+
+    result = _add_to_workspace(actor, tool_context.workspace, target)
+
+    assert not result.is_error, result.content
+    assert result.data["action"] == "added"
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user=target, workspace=tool_context.workspace
+    )
+    assert (seat.level, seat.is_active) == (Level.WORKSPACE_MEMBER, True)
+    assert seat.organization_membership_id == membership.id
+
+
+def _pending_member_invite(tool_context, target):
+    from accounts.models.organization_invite import OrganizationInvite
+    from tfc.constants.levels import Level
+
+    return OrganizationInvite.objects.create(
+        organization=tool_context.organization,
+        target_email=target.email,
+        level=Level.MEMBER,
+        invited_by=tool_context.user,
+    )
+
+
+@pytest.mark.parametrize("pending_invite", [False, True])
+def test_the_assistant_leaves_a_member_whose_membership_here_ended(
+    tool_context, pending_invite
+):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_in_the_organization(tool_context)
+    OrganizationMembership.no_workspace_objects.filter(
+        user=target, organization=tool_context.organization
+    ).update(is_active=False)
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user=target, workspace=tool_context.workspace
+    )
+    seat.is_active = False
+    seat.save(update_fields=["is_active"])
+    if pending_invite:
+        _pending_member_invite(tool_context, target)
+
+    result = _add_to_workspace(
+        actor, tool_context.workspace, target, role="workspace_admin"
+    )
+
+    assert result.error_code == "NOT_FOUND", result.content
+    seat.refresh_from_db()
+    assert not seat.is_active
+    assert (seat.role, seat.level) == ("workspace_member", Level.WORKSPACE_MEMBER)
+
+
+def test_add_workspace_member_reads_the_membership_again_under_the_account_lock(
+    tool_context, mocker
+):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+    from accounts.services import member_role_service
+
+    org = tool_context.organization
+    target = _member_in_the_organization(tool_context)
+    _pending_member_invite(tool_context, target)
+    workspace = Workspace.objects.create(
+        organization=org,
+        name="Second workspace",
+        is_active=True,
+        created_by=tool_context.user,
+    )
+    lock = member_role_service._lock_accounts
+
+    def remove_then_lock(organization, *user_ids):
+        # Change the stored row between the initial read and the real lock.
+        rows = OrganizationMembership.no_workspace_objects.filter(
+            organization=organization, user_id=target.id, is_active=True
+        )
+        assert rows.update(is_active=False) == 1
+        return lock(organization, *user_ids)
+
+    account_lock = mocker.patch.object(
+        member_role_service, "_lock_accounts", side_effect=remove_then_lock
+    )
+
+    result = _add_to_workspace(tool_context, workspace, target)
+
+    account_lock.assert_called_once()
+    assert account_lock.call_args.args[0] == org
+    assert target.id in account_lock.call_args.args[1:]
+    assert result.error_code == "VALIDATION_ERROR", result.content
+    assert not WorkspaceMembership._base_manager.filter(
+        user=target, workspace=workspace
+    ).exists()
+
+
+def test_the_assistant_refuses_an_unknown_workspace_role(tool_context):
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_in_the_organization(tool_context)
+
+    result = _add_to_workspace(actor, tool_context.workspace, target, role="SuperAdmin")
+
+    assert result.error_code == "VALIDATION_ERROR", result.content
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user=target, workspace=tool_context.workspace
+    )
+    assert (seat.role, seat.level) == ("workspace_member", Level.WORKSPACE_MEMBER)
+
+
 def test_an_unknown_role_is_refused_before_anything_changes(tool_context):
     from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
@@ -3614,9 +3870,11 @@ STORED_ROLE = {
     "Owner": "workspace_admin",
     "Admin": "workspace_admin",
     "Member": "workspace_member",
+    "Operator": "workspace_operator",
     "Viewer": "workspace_viewer",
     "Workspace Admin": "workspace_admin",
     "Workspace Member": "workspace_member",
+    "Workspace Operator": "workspace_operator",
     "Workspace Viewer": "workspace_viewer",
 }
 
@@ -3827,6 +4085,8 @@ def test_an_invite_with_an_unknown_role_creates_nothing(tool_context, role):
 
 @pytest.mark.parametrize("role", sorted(WORKSPACE_ROLE_VALUES))
 def test_an_invite_accepts_each_known_role(tool_context, role):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.user import User
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
@@ -3839,10 +4099,24 @@ def test_an_invite_accepts_each_known_role(tool_context, role):
     result = run_tool("invite_users", {"emails": [email], "role": role}, actor)
 
     assert not result.is_error, result.content
-    seat = WorkspaceMembership.no_workspace_objects.get(
-        user__email=email, workspace=tool_context.workspace
-    )
     expected = STORED_ROLE.get(role, role)
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization, target_email=email
+    )
+    assert invite.status == InviteStatus.PENDING
+    assert invite.workspace_access == [
+        {
+            "workspace_id": str(tool_context.workspace.id),
+            "level": Level.STRING_TO_LEVEL[expected],
+        }
+    ]
+    invited_user = User.objects.create_user(
+        email=email, password="testpassword123", name="Invited Role User"
+    )
+    invite.accept(invited_user)
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user=invited_user, workspace=tool_context.workspace
+    )
     assert (seat.role, seat.level) == (expected, Level.STRING_TO_LEVEL[expected])
 
 
@@ -4606,18 +4880,27 @@ def test_an_invite_recognizes_a_member_homed_elsewhere(tool_context):
     ).exists()
 
 
-def test_an_invite_refuses_an_account_with_only_an_inactive_seat_here(tool_context):
-    from tfc.utils.error_codes import get_error_message
+def test_an_invite_leaves_an_account_with_only_an_inactive_seat_here_pending(
+    tool_context,
+):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
     target = _homed_elsewhere(tool_context, active=False)
     email = target.email.lower()
 
     result = run_tool("invite_users", {"emails": [email]}, tool_context)
 
-    assert result.data["results"] == [], result.content
-    assert result.data["errors"] == [
-        {"email": email, "error": get_error_message("CANNOT_INVITE_ADDRESS")}
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    assert [(r["email"], r["status"]) for r in result.data["results"]] == [
+        (email, "pending")
     ]
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization, target_email__iexact=email
+    )
+    assert (invite.status, invite.accepted_by_id) == (InviteStatus.PENDING, None)
+    membership = _org_membership_of(target, tool_context.organization)
+    assert membership is not None and membership.is_active is False
 
 
 def test_create_workspace_tool_refuses_past_the_workspace_plan_limit(

@@ -14,7 +14,6 @@ import {
   TableRow,
   Tabs,
   Typography,
-  alpha,
 } from "@mui/material";
 import Section from "src/components/section";
 
@@ -103,11 +102,7 @@ function SandboxesAndGpusTab() {
           borderRadius: "10px",
           border: "1px solid",
           borderColor: "divider",
-          bgcolor: (theme) =>
-            alpha(
-              theme.palette.primary.main,
-              theme.palette.mode === "dark" ? 0.08 : 0.03,
-            ),
+          bgcolor: "action.selected",
         }}
       >
         <Box>
@@ -154,7 +149,7 @@ function SandboxesAndGpusTab() {
               <Typography variant="caption" color="text.secondary" fontWeight={600}>
                 {tier.name}
               </Typography>
-              <Typography variant="subtitle1" fontWeight={700} sx={TABULAR}>
+              <Typography variant="subtitle1" fontWeight={600} sx={TABULAR}>
                 {tier.concurrent} concurrent
               </Typography>
               <Typography variant="body2" fontWeight={500} sx={TABULAR}>
@@ -297,7 +292,7 @@ function GatewayAndMcpTab() {
       </Box>
       <Box>
         <Typography variant="subtitle2" fontWeight={600} mb={1}>
-          Connectors &amp; Managed MCP (~20% below Composio)
+          Connectors &amp; Managed MCP
         </Typography>
         <RateTable
           rows={MCP_RATE_ROWS}
@@ -408,7 +403,8 @@ export default function HostedSandboxesPricingSection() {
         </Typography>
         <Typography variant="body2" color="text.secondary">
           1 credit = $1. Usage first draws down what your plan includes, then
-          bills at these rates. Active sandbox compute + model credits.
+          bills at these rates. Simulate is billed as active sandbox time plus
+          model credits.
         </Typography>
       </Box>
 

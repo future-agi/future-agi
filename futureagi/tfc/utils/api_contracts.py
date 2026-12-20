@@ -291,6 +291,17 @@ def _serializer_context(serializer_context, request, view_args=(), view_kwargs=N
     return serializer_context
 
 
+def read_only_post(handler):
+    """Mark a POST handler that only reads, so workspace Viewers may call it.
+
+    For a handler whose POST body has its own request serializer, where
+    ``validated_request(read_post=True)`` does not apply. Apply it outermost:
+    the workspace write check reads the marker from the routed handler.
+    """
+    handler._read_query_post = True
+    return handler
+
+
 def validated_request(
     request_serializer=None,
     *,

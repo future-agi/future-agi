@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "tripo3d-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Tripo 3D MCP"
 description: "Convert concept artwork into clean quad-topology 3D models and animations via Tripo MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://platform.tripo3d.ai/docs/introduction"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://platform.tripo3d.ai/docs/introduction"

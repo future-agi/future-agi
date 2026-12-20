@@ -17,8 +17,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.utils import get_request_organization
+from tfc.constants.roles import RolePermissions
 from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
@@ -28,7 +30,7 @@ from tfc.middleware.workspace_context import (
     set_workspace_context,
 )
 from tfc.utils.api_contracts import validated_api_request, validated_request
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, reads_no_workspace_rows
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.shared_link import (
     HASHED_RESOURCE_TYPES,
@@ -59,6 +61,11 @@ from tracer.serializers.shared_link import (
     SharedLinkUpdateSerializer,
 )
 from tracer.serializers.trace import TraceDetailResponseSerializer
+from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailReadUnavailable
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+)
 
 logger = structlog.get_logger(__name__)
 _gm = GeneralMethods()
@@ -70,6 +77,31 @@ SUPPORTED_SHARED_RESOURCE_TYPES = {
     ResourceType.CALL_EXECUTION.value,
     ResourceType.ERROR_FEED_ISSUE.value,
 }
+
+
+def _user_can_write(user, organization, workspace):
+    """True when the user has write access in the link's workspace."""
+    if workspace is not None:
+        return user.can_write_to_workspace(workspace)
+    return user.get_organization_role(organization) in (
+        RolePermissions.WRITE_ACCESS_ROLES
+    )
+
+
+def _user_is_link_admin(user, link):
+    """True when the user is an admin of the link's workspace or organization."""
+    if link.workspace is not None:
+        role = user.get_workspace_role(link.workspace)
+        return role in RolePermissions.ADMIN_ROLES
+    # No workspace: only an organization-wide admin counts, as elsewhere.
+    return user.has_global_workspace_access(link.organization)
+
+
+def _can_manage_link(user, link):
+    """Only the link's creator or an admin may change or revoke it."""
+    if link.created_by_id == user.id:
+        return True
+    return _user_is_link_admin(user, link)
 
 
 class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
@@ -89,7 +121,10 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             qs = qs.filter(resource_type=resource_type)
         if resource_id:
             qs = qs.filter(resource_id=resource_id)
-        return qs
+        # ?mine=true lists only the caller's own links.
+        if self.request.query_params.get("mine", "").lower() in {"true", "1"}:
+            qs = qs.filter(created_by=self.request.user)
+        return _scope_shared_links_for_caller(qs, self.request)
 
     def list(self, request, *args, **kwargs):
         qs = self.filter_queryset(self.get_queryset())
@@ -123,22 +158,51 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         organization = get_request_organization(request)
         workspace = getattr(request, "workspace", None)
 
-        if not _shared_resource_exists(
-            data["resource_type"],
-            data["resource_id"],
-            organization,
-            workspace,
-        ):
+        trace_project_id = None
+        if data["resource_type"] == ResourceType.TRACE.value:
+            if organization is not None and not reads_no_workspace_rows(request):
+                try:
+                    trace_project_id = _get_shared_trace_project_id(
+                        data["resource_id"], organization, workspace
+                    )
+                except (TypeError, ValueError, ValidationError):
+                    trace_project_id = None
+            resource_exists = trace_project_id is not None
+        else:
+            resource_exists = (
+                organization is not None
+                and not reads_no_workspace_rows(request)
+                and _shared_resource_exists(
+                    data["resource_type"],
+                    data["resource_id"],
+                    organization,
+                    workspace,
+                )
+            )
+
+        if not resource_exists:
             return self._gm.not_found("Shared resource not found")
+
+        if data.get(
+            "access_type", AccessType.RESTRICTED
+        ) == AccessType.PUBLIC and not _user_can_write(
+            request.user, organization, workspace
+        ):
+            return self._gm.forbidden_response(
+                "Workspace write access is required to create a public link."
+            )
 
         link = SharedLink.objects.create(
             resource_type=data["resource_type"],
             resource_id=data["resource_id"],
+            trace_project_id=trace_project_id,
             access_type=data.get("access_type", AccessType.RESTRICTED),
             expires_at=data.get("expires_at"),
             created_by=request.user,
             organization=organization,
-            workspace=workspace,
+            workspace=_resolve_link_workspace(
+                workspace, data["resource_type"], data["resource_id"], organization
+            ),
         )
 
         # Add ACL entries if provided
@@ -151,8 +215,38 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             status=status.HTTP_201_CREATED,
         )
 
+    def _deny_change(self, request, link, require_write=True):
+        """A 403 response unless the caller may change or revoke the link."""
+        if not _can_manage_link(request.user, link):
+            return self._gm.forbidden_response(
+                "Only the link creator or a workspace admin can change this link."
+            )
+        if require_write and not _user_can_write(
+            request.user, link.organization, link.workspace
+        ):
+            return self._gm.forbidden_response(
+                "Workspace write access is required to change this link."
+            )
+        return None
+
+    def _deny_acl_change(self, request, link):
+        """Like _deny_change, for the email ACL of a link.
+
+        Anyone may create a restricted link and seed its emails, so the
+        creator may keep managing that list without write access. Every
+        other case still needs write access.
+        """
+        own_restricted = (
+            link.created_by_id == request.user.id
+            and link.access_type == AccessType.RESTRICTED
+        )
+        return self._deny_change(request, link, require_write=not own_restricted)
+
     def partial_update(self, request, *args, **kwargs):
         link = self.get_object()
+        denied = self._deny_change(request, link)
+        if denied is not None:
+            return denied
         serializer = SharedLinkUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -169,6 +263,9 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         link = self.get_object()
+        denied = self._deny_change(request, link, require_write=False)
+        if denied is not None:
+            return denied
         link.is_active = False
         link.save(update_fields=["is_active"])
         return self._gm.success_response({"message": "Link revoked"})
@@ -177,6 +274,9 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
     def add_access(self, request, pk=None):
         """Add email(s) to the ACL of a shared link."""
         link = self.get_object()
+        denied = self._deny_acl_change(request, link)
+        if denied is not None:
+            return denied
         serializer = AddAccessSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -196,6 +296,9 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
     def remove_access(self, request, pk=None, access_id=None):
         """Remove an email from the ACL."""
         link = self.get_object()
+        denied = self._deny_acl_change(request, link)
+        if denied is not None:
+            return denied
         try:
             entry = link.access_list.get(id=access_id, deleted=False)
             entry.delete()
@@ -324,14 +427,14 @@ def resolve_shared_link(request, token):
     if resource_data is None:
         return _gm.not_found("The shared resource no longer exists")
 
-    return Response(
-        {
-            "resource_type": link.resource_type,
-            "resource_id": link.resource_id,
-            "access_type": link.access_type,
-            "data": resource_data,
-        }
-    )
+    payload = {
+        "resource_type": link.resource_type,
+        "access_type": link.access_type,
+        "data": resource_data,
+    }
+    if link.resource_type != ResourceType.DASHBOARD.value:
+        payload["resource_id"] = link.resource_id
+    return Response(payload)
 
 
 @swagger_auto_schema(
@@ -376,7 +479,20 @@ def resolve_shared_issue_trace(request, token, trace_id):
         detail = _in_link_workspace(
             link, _resolve_shared_issue_trace, request, link, trace_id
         )
-    except Exception:
+    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+        # The trace exists; its content cannot be read right now. The global
+        # handler answers 503 (Retry-After when retrying can help), as for
+        # _resolve_resource, never the 404 "not found".
+        raise
+    except Exception as exc:
+        cause = exc.__cause__
+        if isinstance(exc, TraceDetailReadUnavailable) and isinstance(
+            cause, (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable)
+        ):
+            # The trace detail read raises this from a trajectory read it
+            # could not finish (its items not yet visible, the read state
+            # unknown): answer as for that error, never "not found".
+            raise cause from None
         logger.exception(
             "shared_issue_trace_failed", link_id=str(link.id), trace_id=trace_id
         )
@@ -434,6 +550,9 @@ class SharedIssueSidebarView(APIView):
 
         try:
             data = _in_link_workspace(link, _build)
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # A 503 from the global handler, as for the issue's trace.
+            raise
         except Exception:
             logger.exception("shared_issue_sidebar_failed", link_id=str(link.id))
             data = None
@@ -582,11 +701,29 @@ def _resolve_resource(link):
             # One wall for the reads of the link, as the trace detail keeps one
             # for its own: the version evidence read takes what is left of it.
             read_deadline = ReadDeadline.start(TRACE_DETAIL_DEADLINE_MS)
-            project_id = _get_shared_trace_project_id(
-                trace_id,
-                link.organization,
-                link.workspace,
-            )
+            pinned_project_id = getattr(link, "trace_project_id", None)
+            if pinned_project_id is not None:
+                project_id = _get_shared_trace_project_id(
+                    trace_id,
+                    link.organization,
+                    link.workspace,
+                    pinned_project_id,
+                )
+            else:
+                project_id = _get_shared_trace_project_id(
+                    trace_id,
+                    link.organization,
+                    link.workspace,
+                )
+                if project_id and isinstance(link, SharedLink) and link.pk is not None:
+                    try:
+                        bound_uuid = uuid.UUID(str(project_id))
+                    except (TypeError, ValueError):
+                        bound_uuid = None
+                    if bound_uuid is not None:
+                        SharedLink.objects.filter(
+                            pk=link.pk, trace_project_id__isnull=True
+                        ).update(trace_project_id=bound_uuid)
             if not project_id:
                 return None
 
@@ -602,6 +739,9 @@ def _resolve_resource(link):
                 recording_resource_marks(getattr(s, "resource_attrs", None))
                 for s in ch_spans
             ]
+            saved_trace_tags = _apply_saved_shared_tags(
+                trace_id, project_id, spans_data
+            )
             # The Postgres trace row, read before the gate: its own metadata
             # may link the call too, as the trace detail reads it.
             trace_row = _shared_trace_row(trace_id, project_id)
@@ -645,6 +785,8 @@ def _resolve_resource(link):
                     roots.append(entry)
 
             header = _shared_trace_header(trace_id, project_id, roots, trace_row)
+            if saved_trace_tags is not None:
+                header["tags"] = saved_trace_tags
             if recording_urls is not None:
                 from simulate.utils.recording_visibility import (
                     recording_urls_in,
@@ -696,6 +838,11 @@ def _resolve_resource(link):
         # Extend for other resource types as needed
         return None
 
+    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+        # The resource exists; its trace content cannot be read right now.
+        # The global handler answers 503 (with Retry-After when retrying can
+        # help), never the 404 "no longer exists".
+        raise
     except Exception:
         logger.exception("Failed to resolve shared resource", link_id=str(link.id))
         return None
@@ -747,13 +894,39 @@ def _in_link_workspace(link, build, *args):
         )
 
 
+def _organization_user_for_email(organization, email):
+    """Match ``email`` to an active user only within ``organization``."""
+    if organization is None:
+        return None
+    active_membership = models.Q(
+        organization_memberships__organization=organization,
+        organization_memberships__is_active=True,
+        organization_memberships__deleted=False,
+    )
+    legacy_primary = models.Q(
+        ~models.Exists(
+            OrganizationMembership._base_manager.filter(
+                user_id=models.OuterRef("pk"),
+                organization=organization,
+            )
+        ),
+        organization=organization,
+    )
+    return (
+        User.objects.filter(email__iexact=email, is_active=True)
+        .filter(active_membership | legacy_primary)
+        .distinct()
+        .first()
+    )
+
+
 def _grant_access(link, email, granted_by):
     """Add ``email`` to the link's ACL; returns ``(entry, newly_granted)``.
 
     A removed entry is soft-deleted, and the (link, email) unique constraint
     still counts it, so re-inviting restores that row instead of inserting.
     """
-    user = User.objects.filter(email=email).first()
+    user = _organization_user_for_email(link.organization, email)
     folded_email = _ascii_lower(email)
     entry = next(
         (
@@ -921,12 +1094,18 @@ def _workspace_scope_q(workspace, lookup):
     return models.Q(**{lookup: workspace})
 
 
-def _get_shared_trace_project_id(resource_id, organization, workspace):
+def _get_shared_trace_project_id(
+    resource_id, organization, workspace, pinned_project_id=None
+):
     """The trace's project id when its spans live in the org and workspace.
 
     Collector traces only reach ClickHouse, so the spans decide whether the
     trace exists, as in the trace drawer.
     """
+    if pinned_project_id is not None:
+        return _resolve_bound_shared_trace_project_id(
+            resource_id, pinned_project_id, organization, workspace
+        )
     from tracer.models.project import Project
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
     from tracer.services.clickhouse.v2.trace_detail_reads import (
@@ -947,9 +1126,42 @@ def _get_shared_trace_project_id(resource_id, organization, workspace):
     ).build_identity_query()
     rows = V2AnalyticsQueryService().execute_ch_query(query, params).data or []
     live_projects = {
-        str(row["project_id"]) for row in rows if not row.get("latest_is_deleted")
+        str(row["project_id"])
+        for row in rows
+        if row.get("project_id") is not None and not row.get("latest_is_deleted")
     }
     return live_projects.pop() if len(live_projects) == 1 else None
+
+
+def _resolve_bound_shared_trace_project_id(
+    resource_id, pinned_project_id, organization, workspace
+):
+    """Return ``pinned_project_id`` if it is in scope and holds live spans."""
+    from tracer.models.project import Project
+    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.clickhouse.v2.trace_detail_reads import (
+        TraceDetailReadBuilder,
+    )
+
+    trace_id = str(uuid.UUID(str(resource_id)))
+    pinned_str = str(uuid.UUID(str(pinned_project_id)))
+    in_scope = (
+        Project.no_workspace_objects.filter(id=pinned_str, organization=organization)
+        .filter(_workspace_scope_q(workspace, "workspace"))
+        .exists()
+    )
+    if not in_scope:
+        return None
+    query, params = TraceDetailReadBuilder(
+        project_ids=[pinned_str], trace_id=trace_id
+    ).build_identity_query()
+    rows = V2AnalyticsQueryService().execute_ch_query(query, params).data or []
+    live_projects = {
+        str(row["project_id"])
+        for row in rows
+        if row.get("project_id") is not None and not row.get("latest_is_deleted")
+    }
+    return pinned_str if pinned_str in live_projects else None
 
 
 def _shared_trace_version_evidence(project_id, trace_id, deadline):
@@ -1043,6 +1255,50 @@ def _withhold_shared_trace_recordings(
     return withhold_trace_spans(spans_data, gate.call_urls(), every_url=True)
 
 
+def _read_saved_tags(entity_type, project_id, entity_ids):
+    """``{entity_id: tags}`` of the live saved tags among ``entity_ids``. A
+    missing ``saved_tags`` table (UNKNOWN_TABLE) reads as no saved tags."""
+    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.clickhouse.v2.saved_tags_guard import (
+        read_saved_tags_tolerant,
+    )
+    from tracer.services.clickhouse.v2.saved_tags_overlay import (
+        build_saved_tags_query,
+        saved_tags_from_rows,
+    )
+
+    if not entity_ids:
+        return {}
+    query, params = build_saved_tags_query(
+        project_id=project_id, entity_type=entity_type, entity_ids=entity_ids
+    )
+    rows = read_saved_tags_tolerant(
+        lambda: V2AnalyticsQueryService().execute_ch_query(query, params).data,
+        default=None,
+    )
+    return saved_tags_from_rows(
+        (row["entity_id"], row["latest_tags"]) for row in rows or []
+    )
+
+
+def _apply_saved_shared_tags(trace_id, project_id, spans_data):
+    """Show the saved tags of the trace's spans, and return the trace's own
+    saved tags (``None`` when it has none). A saved list replaces the ingested
+    tags of its span, an empty one included. Nothing is read, and ``None`` is
+    returned, while ``FI_SAVED_TAGS_ENABLED`` is off."""
+    from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+
+    if not saved_tags_enabled():
+        return None
+    span_tags = _read_saved_tags(
+        "span", project_id, [span["id"] for span in spans_data]
+    )
+    for span in spans_data:
+        if str(span["id"]) in span_tags:
+            span["tags"] = span_tags[str(span["id"])]
+    return _read_saved_tags("trace", project_id, [trace_id]).get(str(trace_id))
+
+
 def _shared_trace_row(trace_id, project_id):
     """The Postgres trace row of the trace, as its header, or ``None``."""
     from django.db.utils import ProgrammingError
@@ -1075,7 +1331,7 @@ def _shared_trace_header(trace_id, project_id, roots, trace_row=None):
         return trace_row
     root = roots[0]["observation_span"] if roots else {}
     start_time = root.get("start_time")
-    return {
+    header = {
         "id": trace_id,
         "name": root.get("name"),
         "project_id": project_id,
@@ -1085,6 +1341,11 @@ def _shared_trace_header(trace_id, project_id, roots, trace_row=None):
         "tags": root.get("tags") or [],
         "created_at": str(start_time) if start_time else None,
     }
+    # The header copies the root's input/output: a side that is only the
+    # stored preview stays marked here as it is on the root span.
+    if root_unavailable := root.get("content_unavailable"):
+        header["content_unavailable"] = list(root_unavailable)
+    return header
 
 
 def _get_shared_dashboard(resource_id, organization, workspace):
@@ -1140,7 +1401,6 @@ def _serialize_shared_dashboard_widget(widget):
         DASHBOARD_TIME_RANGE_PRESETS,
     )
     return {
-        "id": str(widget.id),
         "name": widget.name,
         "description": widget.description,
         "width": widget.width,
@@ -1265,3 +1525,203 @@ def _shared_project_url_path(project):
     if project.trace_type == "observe":
         return f"/dashboard/observe/{project.id}/llm-tracing"
     return f"/dashboard/prototype/{project.id}"
+
+
+def _resolve_link_workspace(workspace, resource_type, resource_id, organization):
+    if workspace is not None:
+        return workspace
+    _, resolved = _shared_resource_workspace(resource_type, resource_id, organization)
+    return resolved
+
+
+def _shared_resource_workspace(
+    resource_type, resource_id, organization, *, allow_clickhouse=True
+):
+    """Return ``(found, workspace)`` for a shared link's target resource.
+
+    ``found`` is True only when the resource is located inside ``organization``
+    so callers can distinguish a resource that legitimately has ``workspace=None``
+    from an unresolvable or missing resource.
+    """
+    from django.db.utils import ProgrammingError
+
+    from tracer.models.project import Project
+
+    if organization is None:
+        return False, None
+    try:
+        if resource_type == ResourceType.PROJECT.value:
+            project = (
+                Project.no_workspace_objects.filter(
+                    id=resource_id, organization=organization, deleted=False
+                )
+                .select_related("workspace")
+                .first()
+            )
+            if project is None:
+                return False, None
+            return True, project.workspace
+        if resource_type == ResourceType.DASHBOARD.value:
+            from tracer.models.dashboard import Dashboard
+
+            dashboard = (
+                Dashboard.no_workspace_objects.filter(
+                    id=resource_id,
+                    workspace__organization=organization,
+                    deleted=False,
+                )
+                .select_related("workspace")
+                .first()
+            )
+            if dashboard is None:
+                return False, None
+            return True, dashboard.workspace
+        if resource_type == ResourceType.CALL_EXECUTION.value:
+            from simulate.models import CallExecution
+
+            call = (
+                CallExecution.no_workspace_objects.filter(
+                    id=resource_id,
+                    test_execution__deleted=False,
+                    test_execution__run_test__organization=organization,
+                    test_execution__run_test__deleted=False,
+                )
+                .select_related("test_execution__run_test__workspace")
+                .first()
+            )
+            if call is None:
+                return False, None
+            return True, call.test_execution.run_test.workspace
+        if resource_type == ResourceType.ERROR_FEED_ISSUE.value:
+            from tracer.models.trace_error_analysis import TraceErrorGroup
+
+            group_qs = TraceErrorGroup.no_workspace_objects.filter(
+                cluster_id=resource_id,
+                project__organization=organization,
+                deleted=False,
+                target_type="error_feed",
+            ).select_related("project__workspace")
+            groups = list(group_qs[:2])
+            if len(groups) != 1:
+                return False, None
+            return True, groups[0].project.workspace
+        if resource_type == ResourceType.TRACE.value:
+            from tracer.models.trace import Trace
+
+            trace_id = str(uuid.UUID(str(resource_id)))
+            try:
+                trace = (
+                    Trace.no_workspace_objects.filter(
+                        id=trace_id, project__organization=organization
+                    )
+                    .select_related("project__workspace")
+                    .first()
+                )
+            except ProgrammingError:
+                trace = None
+            if trace is not None:
+                return True, trace.project.workspace
+            if not allow_clickhouse:
+                return False, None
+            project_id = _get_shared_trace_project_id(trace_id, organization, None)
+            if not project_id:
+                return False, None
+            project = (
+                Project.no_workspace_objects.filter(
+                    id=project_id, organization=organization
+                )
+                .select_related("workspace")
+                .first()
+            )
+            if project is None:
+                return False, None
+            return True, project.workspace
+    except (TypeError, ValueError, ValidationError):
+        return False, None
+    return False, None
+
+
+def _null_workspace_link_in_default_workspace(link, organization, default_workspace):
+    """True only when a workspace=None link's resource is in the default workspace."""
+    found, resource_workspace = _shared_resource_workspace(
+        link.resource_type,
+        link.resource_id,
+        organization,
+        allow_clickhouse=False,
+    )
+    if not found:
+        return False
+    if resource_workspace is None:
+        return True
+    return resource_workspace.id == default_workspace.id or (
+        getattr(resource_workspace, "is_default", False)
+        and resource_workspace.organization_id == organization.id
+    )
+
+
+def _scope_shared_links_for_caller(queryset, request):
+    """Restrict shared-link reads to workspaces the caller can access.
+
+    Organization Admins and Owners keep the organization-wide view when no
+    workspace is selected, and stay inside the selected workspace otherwise.
+    Every other caller must have access to the request's workspace and never
+    sees links from another workspace, including legacy ``workspace=None``
+    links whose target resource belongs to an inaccessible workspace.
+    """
+    from tfc.utils.base_viewset import reads_no_workspace_rows
+
+    if request is None:
+        return queryset.none()
+    user = getattr(request, "user", None)
+    if user is None or not getattr(user, "is_authenticated", False):
+        return queryset.none()
+
+    organization = get_request_organization(request)
+    if organization is None:
+        return queryset.none()
+    queryset = queryset.filter(organization=organization)
+
+    has_global_access_fn = getattr(user, "has_global_workspace_access", None)
+    has_global = bool(has_global_access_fn and has_global_access_fn(organization))
+    workspace = getattr(request, "workspace", None)
+
+    if has_global:
+        if workspace is not None and (
+            workspace.organization_id != organization.id
+            or workspace.deleted
+            or not workspace.is_active
+        ):
+            return queryset.none()
+        return queryset
+
+    if reads_no_workspace_rows(request) or workspace is None:
+        return queryset.none()
+
+    can_access_fn = getattr(user, "can_access_workspace", None)
+    if (
+        workspace.organization_id != organization.id
+        or workspace.deleted
+        or not workspace.is_active
+        or not can_access_fn
+        or not can_access_fn(workspace)
+    ):
+        return queryset.none()
+
+    if not getattr(workspace, "is_default", False):
+        return queryset.filter(workspace=workspace)
+
+    default_ws_q = models.Q(workspace=workspace) | models.Q(
+        workspace__is_default=True, workspace__organization=organization
+    )
+    # Default-workspace reads may encounter legacy links stored with
+    # workspace=None. Keep those only when the linked resource itself lives in
+    # the default workspace (or has no workspace), never another workspace.
+    null_ws_links = list(queryset.filter(workspace__isnull=True))
+    allowed_null_ids = [
+        link.id
+        for link in null_ws_links
+        if _null_workspace_link_in_default_workspace(link, organization, workspace)
+    ]
+    if allowed_null_ids:
+        return queryset.filter(default_ws_q | models.Q(id__in=allowed_null_ids))
+    return queryset.filter(default_ws_q)

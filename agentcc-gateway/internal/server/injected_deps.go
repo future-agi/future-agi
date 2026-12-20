@@ -76,7 +76,9 @@ func (h *Handlers) defaultInjectedDeps() *InjectedDeps {
 
 // ModelDBPriceLookup prices a model from the model database db returns at
 // call time: the provider-qualified id first, then the bare model. A model
-// with no non-zero price has no card.
+// with no non-zero price has no card. A model the price schedule dates is
+// priced as of now (the managed reserve card is taken at admission, the
+// request's start), with the schedule's reasoning price.
 func ModelDBPriceLookup(db func() *modeldb.ModelDB) models.PriceLookup {
 	return func(providerID, model, endpointID string) (models.PriceCard, bool) {
 		info := modelDBInfo(db(), providerID, model)
@@ -89,6 +91,7 @@ func ModelDBPriceLookup(db func() *modeldb.ModelDB) models.PriceLookup {
 			Completion: p.OutputPerToken,
 			CacheRead:  p.CachedInputPerToken,
 			Image:      p.OutputPerImage,
+			Reasoning:  p.ReasoningPerToken(),
 			Source:     models.PriceSourceModelDB,
 		}
 		return card, card.Prompt > 0 || card.Completion > 0 || card.Image > 0

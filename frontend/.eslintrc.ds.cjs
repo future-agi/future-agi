@@ -180,6 +180,9 @@ module.exports = {
     ],
     "ds-no-bare-dialog": "error",
     "ds-no-bare-right-drawer": "error",
+    // Solar icons only. Existing mdi/eva/mingcute names are counted in
+    // scripts/ds-lint-baseline.json; that count can only go down.
+    "ds-no-non-solar-icon": "error",
     "no-restricted-syntax": ["error", ...styleRestrictions],
   },
 };

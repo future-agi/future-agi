@@ -3,6 +3,7 @@
 import json
 import logging
 import time
+import uuid
 
 import pytest
 import sentry_sdk
@@ -420,6 +421,295 @@ def test_malformed_http_status_is_not_forwarded(tag, value):
     event = {"tags": {"http.status_code": tag, "component": "api"}}
     sentry._scrub_trace_and_tags(event)
     assert event["tags"] == {"component": "api"}
+
+
+_VALID_JOB_ID = "123e4567-e89b-42d3-a456-426614174000"
+_VALID_ATTEMPT_ID = "987fcdeb-51a2-43d7-b890-123456789abc"
+_VALID_INCIDENT_REF = "HX-7Q2M9KDA"
+
+
+def test_harness_correlation_fields_survive_full_capture_pipeline(monkeypatch):
+    monkeypatch.setattr(sentry, "SENTRY_ENABLED", True)
+    fingerprint = ["harness-platform-internal", "0123456789abcdef"]
+    with sentry_capture(
+        PayloadBoundsIntegration(),
+        event_scrubber=sentry._event_scrubber(),
+        attach_stacktrace=True,
+        include_local_variables=False,
+    ) as transport:
+        sentry_sdk.set_tag("component", "celery")
+        sentry.capture_message(
+            "Sandbox lost",
+            level="error",
+            fingerprint=fingerprint,
+            tags={
+                "attribution": "platform_internal",
+                "code": "internal_error",
+                "exit_code": "2",
+                "incident_ref": _VALID_INCIDENT_REF,
+                "unlisted_tag": MARKER,
+            },
+            extra={
+                "job_id": _VALID_JOB_ID,
+                "attempt_id": _VALID_ATTEMPT_ID,
+                "unlisted_extra": MARKER,
+            },
+        )
+        [envelope] = transport.envelopes
+        assert MARKER.encode() not in envelope.serialize()
+        [event] = transport.events
+        assert event["message"] == "Sandbox lost"
+        assert event["fingerprint"] == fingerprint
+        assert event["tags"] == {
+            "component": "celery",
+            "attribution": "platform_internal",
+            "code": "internal_error",
+            "exit_code": "2",
+            "incident_ref": _VALID_INCIDENT_REF,
+        }
+        assert event["extra"] == {
+            "job_id": _VALID_JOB_ID,
+            "attempt_id": _VALID_ATTEMPT_ID,
+        }
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("attribution", "outside_scope"),
+        ("attribution", "user_actionable"),
+        ("attribution", "platform_internal"),
+        ("code", "internal_error"),
+        ("code", "agent_crashed_on_start"),
+        ("code", "egress_blocked"),
+        ("code", "tool_not_bound"),
+        ("code", "voice_transport_unsupported"),
+        ("exit_code", "none"),
+        ("exit_code", "0"),
+        ("exit_code", "2"),
+        ("exit_code", "76"),
+        ("exit_code", "137"),
+        ("exit_code", "255"),
+        ("exit_code", "-1"),
+        ("exit_code", "-255"),
+        ("incident_ref", "HX-7Q2M9KDA"),
+        ("incident_ref", "HX-0000000Z"),
+        ("incident_ref", "HX-ABCDEFGH"),
+        ("incident_ref", "HX-JKMNPQRS"),
+        ("incident_ref", "HX-TVWXYZ00"),
+    ],
+)
+def test_valid_harness_correlation_tags_are_forwarded(key, value):
+    event = {"tags": {key: value, "component": "celery"}}
+    sentry._scrub_trace_and_tags(event)
+    assert event["tags"] == {"component": "celery", key: value}
+
+
+@pytest.mark.parametrize(
+    ("key", "bad"),
+    [
+        ("attribution", "PLATFORM_INTERNAL"),
+        ("attribution", "platform_internal\n"),
+        ("attribution", "platform_internal "),
+        ("attribution", ""),
+        ("attribution", None),
+        ("attribution", True),
+        ("attribution", 1),
+        ("attribution", b"platform_internal"),
+        ("attribution", ["platform_internal"]),
+        ("code", "INTERNAL_ERROR"),
+        ("code", "internal-error"),
+        ("code", "internal_error\n"),
+        ("code", "check_broken"),
+        ("code", "authoring_runtime_validation_failed"),
+        ("code", "user@example.com"),
+        ("code", "x" * 10_000),
+        ("exit_code", 2),
+        ("exit_code", True),
+        ("exit_code", False),
+        ("exit_code", "True"),
+        ("exit_code", "None"),
+        ("exit_code", "2.0"),
+        ("exit_code", "+2"),
+        ("exit_code", "02"),
+        ("exit_code", "-0"),
+        ("exit_code", "256"),
+        ("exit_code", "-256"),
+        ("exit_code", " 2"),
+        ("exit_code", "2\n"),
+        ("exit_code", "0x2"),
+        ("exit_code", "²"),
+        ("exit_code", "١"),
+        ("exit_code", "0" * 65),
+        ("incident_ref", "hx-7q2m9kda"),
+        ("incident_ref", "HX-7q2m9kda"),
+        ("incident_ref", "HX-7Q2M9KD"),
+        ("incident_ref", "HX-7Q2M9KDA9"),
+        ("incident_ref", "HX-7Q2M9KDI"),
+        ("incident_ref", "HX-7Q2M9KDL"),
+        ("incident_ref", "HX-7Q2M9KDO"),
+        ("incident_ref", "HX-7Q2M9KDU"),
+        ("incident_ref", "HX-OLD12345"),
+        ("incident_ref", "HX-7Q2M9KDA\n"),
+        ("incident_ref", " HX-7Q2M9KDA"),
+        ("incident_ref", "HX_7Q2M9KDA"),
+        ("incident_ref", "XX-7Q2M9KDA"),
+        ("incident_ref", "HX-７Ｑ２Ｍ９ＫＤＡ"),
+        ("incident_ref", "HX-" + "A" * 64),
+        ("incident_ref", None),
+        ("incident_ref", MARKER),
+        ("job_id", _VALID_JOB_ID),
+        ("attempt_id", _VALID_ATTEMPT_ID),
+    ],
+)
+def test_malformed_harness_correlation_tags_are_dropped(key, bad):
+    event = {"tags": {key: bad, "component": "celery"}}
+    sentry._scrub_trace_and_tags(event)
+    assert event["tags"] == {"component": "celery"}
+
+
+def test_harness_correlation_rejects_str_and_dict_subclasses():
+    class _StrSub(str):
+        pass
+
+    class _DictSub(dict):
+        pass
+
+    event = {
+        "tags": {
+            "component": "celery",
+            "attribution": _StrSub("platform_internal"),
+            "code": _StrSub("internal_error"),
+            "exit_code": _StrSub("2"),
+            "incident_ref": _StrSub(_VALID_INCIDENT_REF),
+        },
+        "extra": {
+            "job_id": _StrSub(_VALID_JOB_ID),
+            "attempt_id": _StrSub(_VALID_ATTEMPT_ID),
+            "count": 1,
+        },
+    }
+    sentry._scrub_trace_and_tags(event)
+    sentry._scrub_extra(event, grpc_logger=False)
+    assert event["tags"] == {"component": "celery"}
+    assert event["extra"] == {"count": 1}
+
+    sub_event = {
+        "tags": _DictSub(
+            {
+                "component": "celery",
+                "attribution": "platform_internal",
+                "incident_ref": _VALID_INCIDENT_REF,
+            }
+        ),
+        "extra": _DictSub({"job_id": _VALID_JOB_ID, "attempt_id": _VALID_ATTEMPT_ID}),
+    }
+    sentry._scrub_trace_and_tags(sub_event)
+    sentry._scrub_extra(sub_event, grpc_logger=False)
+    assert sub_event["tags"] == {}
+    assert sub_event["extra"] == {}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        uuid.UUID(_VALID_JOB_ID),
+        _VALID_JOB_ID.upper(),
+        _VALID_JOB_ID.replace("-", ""),
+        f"{{{_VALID_JOB_ID}}}",
+        f"urn:uuid:{_VALID_JOB_ID}",
+        f"{_VALID_JOB_ID}\n",
+        _VALID_JOB_ID[:-1],
+        f"{_VALID_JOB_ID}0",
+        f"{_VALID_JOB_ID}{'a' * 32}",
+        "123e4567-e89b-42d3-a456-42661417400g",
+        "user@example.com",
+        None,
+        1,
+        True,
+        MARKER,
+    ],
+)
+@pytest.mark.parametrize("key", ["job_id", "attempt_id"])
+def test_harness_correlation_extra_accepts_only_canonical_uuids(key, bad):
+    event = {
+        "extra": {
+            "job_id": _VALID_JOB_ID,
+            "attempt_id": _VALID_ATTEMPT_ID,
+            key: bad,
+            "count": 3,
+            "input_tokens": 11,
+            "incident_ref": _VALID_INCIDENT_REF,
+            "attribution": "platform_internal",
+            "code": "internal_error",
+            "note": MARKER,
+        }
+    }
+    sentry._scrub_extra(event, grpc_logger=False)
+    other = "attempt_id" if key == "job_id" else "job_id"
+    other_val = _VALID_ATTEMPT_ID if key == "job_id" else _VALID_JOB_ID
+    assert event["extra"] == {
+        other: other_val,
+        "count": 3,
+        "input_tokens": 11,
+    }
+
+
+def test_non_dict_extra_becomes_empty_dict():
+    event = {"extra": ["not-a-dict"]}
+    sentry._scrub_extra(event, grpc_logger=False)
+    assert event["extra"] == {}
+
+
+def test_diagnostic_fields_do_not_forward_harness_correlation_ids():
+    fields = sentry._diagnostic_fields(
+        {
+            "job_id": _VALID_JOB_ID,
+            "attempt_id": _VALID_ATTEMPT_ID,
+            "incident_ref": _VALID_INCIDENT_REF,
+            "count": 2,
+        },
+        grpc_logger=False,
+    )
+    assert fields == {"count": 2}
+
+
+def test_scrub_event_is_idempotent_for_harness_correlation_fields():
+    event = {
+        "message": "Sandbox lost",
+        "tags": {
+            "component": "celery",
+            "attribution": "platform_internal",
+            "code": "internal_error",
+            "exit_code": "2",
+            "incident_ref": _VALID_INCIDENT_REF,
+            "leaked": MARKER,
+        },
+        "extra": {
+            "job_id": _VALID_JOB_ID,
+            "attempt_id": _VALID_ATTEMPT_ID,
+            "count": 1,
+            "leaked": MARKER,
+        },
+    }
+    sentry._scrub_event(event)
+    snapshot_tags = dict(event["tags"])
+    snapshot_extra = dict(event["extra"])
+    sentry._scrub_event(event)
+    assert event["tags"] == snapshot_tags
+    assert event["extra"] == snapshot_extra
+    assert snapshot_tags == {
+        "component": "celery",
+        "attribution": "platform_internal",
+        "code": "internal_error",
+        "exit_code": "2",
+        "incident_ref": _VALID_INCIDENT_REF,
+    }
+    assert snapshot_extra == {
+        "job_id": _VALID_JOB_ID,
+        "attempt_id": _VALID_ATTEMPT_ID,
+        "count": 1,
+    }
 
 
 def test_over_budget_span_list_keeps_a_bounded_prefix(monkeypatch):

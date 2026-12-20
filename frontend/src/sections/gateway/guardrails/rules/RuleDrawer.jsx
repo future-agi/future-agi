@@ -60,11 +60,15 @@ Stat.propTypes = { label: PropTypes.string, value: PropTypes.node };
  * (`meta` with no row: a new rule). `onSave(form, intent?)` and `onRemove()`
  * return promises; the drawer closes when they resolve. Only the Rules host
  * opts into `allowTry` and handles the optional { tryAfterSave: true } intent.
+ * `activity`, when given, is the same rule's current row: the 7-day stats
+ * are read from it, so they follow a read that settles after the drawer
+ * opened, while `row` (and the form and save bound to it) stays as opened.
  */
 export default function RuleDrawer({
   open,
   meta,
   row,
+  activity,
   onClose,
   onSave,
   onRemove,
@@ -142,6 +146,7 @@ export default function RuleDrawer({
   const missing = values && !complete ? incompleteReason(meta, values) : null;
   const stage = row?.stage || meta?.stage || "request";
   const kind = row?.kind || meta?.kind || "custom";
+  const stats = activity || row;
 
   // One layer at a time (D4): the drawer steps aside while the confirm shows,
   // and comes back on Cancel. The confirm is a sibling, not inside the drawer.
@@ -185,39 +190,44 @@ export default function RuleDrawer({
               <Stat
                 label="Matches (7d)"
                 value={
-                  row.statsState === "error"
+                  stats.statsState === "error"
                     ? "Not available"
-                    : row.statsState === "loading"
+                    : stats.statsState === "loading"
                       ? "Loading…"
-                      : row.triggers
+                      : stats.triggers
                 }
               />
               <Stat
                 label="Blocked"
                 value={
-                  row.statsState === "error"
+                  stats.statsState === "error"
                     ? "Not available"
-                    : row.statsState === "loading"
+                    : stats.statsState === "loading"
                       ? "Loading…"
-                      : row.blocked
+                      : stats.blocked
                 }
               />
               <Stat
                 label="Feedback accuracy"
                 value={
-                  row.feedbackState === "error"
+                  stats.feedbackState === "error"
                     ? "Not available"
-                    : row.feedbackState === "loading"
+                    : stats.feedbackState === "loading"
                       ? "Loading…"
-                      : row.accuracy === null
+                      : stats.accuracy === null
                         ? "No reviews"
-                        : `${Math.round(row.accuracy)}%`
+                        : `${Math.round(stats.accuracy)}%`
                 }
               />
-              {(row.statsState === "error" || row.feedbackState === "error") &&
+              {(stats.statsState === "error" ||
+                stats.feedbackState === "error") &&
                 onRetryStats && (
                   <Box sx={{ gridColumn: "1 / -1" }}>
-                    <Button size="small" onClick={onRetryStats}>
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      onClick={onRetryStats}
+                    >
                       Retry activity
                     </Button>
                   </Box>
@@ -287,6 +297,7 @@ export default function RuleDrawer({
             {row && onRemove && (
               <GatewayAdminOnly allowed={canEdit}>
                 <Button
+                  variant="outlined"
                   color="error"
                   disabled={busy || !canEdit || !canRemove}
                   title={
@@ -365,6 +376,8 @@ RuleDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   meta: PropTypes.object,
   row: PropTypes.object,
+  // The same rule's current row, for its 7-day stats only (see above).
+  activity: PropTypes.object,
   onClose: PropTypes.func.isRequired,
   onSave: PropTypes.func.isRequired,
   onRemove: PropTypes.func,

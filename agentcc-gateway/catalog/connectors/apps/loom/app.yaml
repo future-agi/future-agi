@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "loom"
-version: "1.0.0"
+version: "1.0.1"
 name: "Loom"
 description: "Organize async Loom screen recordings, workspace spaces, AI transcripts, and video shares."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://dev.loom.com/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://dev.loom.com/docs"

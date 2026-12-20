@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "beyondtrust"
-version: "1.0.0"
+version: "1.0.1"
 name: "BeyondTrust Password Safe"
 description: "Privileged password vaulting, just-in-time elevation, and remote session recording."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.beyondtrust.com/bips/docs/password-safe-api-guide"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.beyondtrust.com/bips/docs/password-safe-api-guide"

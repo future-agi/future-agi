@@ -3,11 +3,14 @@ against a finished baseline run's failing, held-back, and must-pass scenarios.""
 
 from __future__ import annotations
 
+import math
 import os
 import re
+import statistics
 import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -25,34 +28,42 @@ from simulate.models import (
     AgentFixRun,
     AgentVersion,
     HarnessAgentVersionRuntime,
+    HostedHarnessExecution,
     HostedHarnessJob,
-    TestExecution,
 )
 from simulate.pydantic_schemas.agent_fix import (
+    ALLOWED_MODELS_MAX,
     BUDGET_CREDITS_MAX,
     OUTSIDE_ATTEMPTS_MAX,
     OUTSIDE_SUMMARY_MAX,
     SCENARIOS_MAX,
     CandidateOutcome,
     CandidateVerdict,
+    CeilingNumbers,
     FixRequest,
     FixStep,
     LaunchScenario,
     RecheckSpec,
     Surface,
     VerdictTier,
+    VerdictTierPart,
     VerifyChangeSpec,
+    model_key,
 )
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
+    _read_usage,
+    _reply_latencies,
     active_fix_blocker,
     agent_moved_on,
     default_max_minutes,
     fix_winner,
     is_outside_attempt,
+    models_called,
     recheck_required_keys,
     reusable_recheck_baseline,
     scenario_results,
+    source_run_usage,
 )
 from simulate.selectors.agent_fix_outside import attempts_used
 from simulate.selectors.agent_fix_verify import (
@@ -62,6 +73,7 @@ from simulate.selectors.agent_fix_verify import (
     verify_mode_runs,
 )
 from simulate.selectors.evidence_import import evidence_origins
+from simulate.services.agent_epoch_constraints import read_epoch_constraints
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import (
     ArchiveTree,
@@ -87,15 +99,19 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
     create_selected_harness_run,
+    fail_unscheduled_run,
     max_executions_per_run,
 )
 from simulate.services.hosted_harness_gateway import acquire_source_archive
+from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.services.run_reliability_v3 import majority_passed
+from simulate.services.run_traces_v3 import CallUsage
 from simulate.temporal.client import (
     start_agent_fix_verify_workflow,
     start_hosted_harness_gateway_workflow,
 )
 from simulate.utils.websocket_notifications import schedule_epoch_update
+from tracer.services.clickhouse.client import CHError
 
 logger = structlog.get_logger(__name__)
 
@@ -105,6 +121,8 @@ RECHECK_CANDIDATE_LABEL = "recheck-candidate"
 # Trials a verification check run makes of each scenario. A scenario counts as passed only
 # when it passes in most of its trials, on the baseline run and on the candidate alike.
 VERIFY_TRIALS = 3
+# One-sided exact test bar for target improvement over multi-trial baseline noise.
+VERIFY_SCREEN_P = 0.30
 # Minimum fraction of evaluated target and held-back scenarios that must produce a verdict
 # (passed=True/False) before scoring a verification run; below this, simulator/infra
 # errors close as FAILED (fix_verify_unjudged) instead of NO_IMPROVEMENT.
@@ -131,17 +149,500 @@ def _version_already_checked(
     return False
 
 
-def _verify_trials(environment: HostedHarnessJob) -> int:
+def _source_run_trials(
+    source_run: HostedHarnessJob | None,
+    base_rows: Sequence[LaunchScenario] | None = None,
+) -> int:
+    """Repeat count observed on ``source_run``, or 0 when unavailable."""
+    observed = max((len(row.trial_outcomes) for row in base_rows or ()), default=0)
+    if observed > 0:
+        return observed
+    if source_run is None:
+        return 0
+    payload = source_run.payload if isinstance(source_run.payload, Mapping) else {}
+    raw = payload.get("trials")
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+        return raw
+    return 0
+
+
+def _verify_trials(
+    environment: HostedHarnessJob,
+    source_run: HostedHarnessJob | None = None,
+    *,
+    base_rows: Sequence[LaunchScenario] | None = None,
+) -> int:
     """Trials per scenario for a verification check run on ``environment``: a locked public
-    benchmark refuses any count but its frozen repeats, so it runs those."""
+    benchmark refuses any count but its frozen repeats; otherwise match the source run's
+    repeat count with a floor of ``VERIFY_TRIALS``."""
     from simulate.services.public_benchmarks import (
         benchmark_release_metadata,
         enforce_benchmark_run_repeats,
     )
 
-    if benchmark_release_metadata(environment) is None:
-        return VERIFY_TRIALS
-    return enforce_benchmark_run_repeats(environment, None)
+    if benchmark_release_metadata(environment) is not None:
+        return enforce_benchmark_run_repeats(environment, None)
+    return max(VERIFY_TRIALS, _source_run_trials(source_run, base_rows))
+
+
+def _repeat_pass_rates(
+    keys: Sequence[str], results_by_key: Mapping[str, LaunchScenario]
+) -> list[float]:
+    """Per-repeat pass rate over ``keys`` across judged trial outcomes."""
+    rows = [results_by_key[key] for key in keys if key in results_by_key]
+    max_trials = max((len(row.trial_outcomes) for row in rows), default=0)
+    rates: list[float] = []
+    for trial_idx in range(max_trials):
+        outcomes = [
+            row.trial_outcomes[trial_idx]
+            for row in rows
+            if trial_idx < len(row.trial_outcomes)
+            and row.trial_outcomes[trial_idx] in ("passed", "failed")
+        ]
+        if outcomes:
+            passed = sum(1 for item in outcomes if item == "passed")
+            rates.append(passed / len(outcomes))
+    return rates
+
+
+def _baseline_spread_pts(
+    keys: Sequence[str], results_by_key: Mapping[str, LaunchScenario]
+) -> int:
+    """How far the baseline's pass rate moved between repeats, in percentage points."""
+    rates = _repeat_pass_rates(keys, results_by_key)
+    if len(rates) < 2:
+        return 0
+    return round((max(rates) - min(rates)) * 100)
+
+
+def _convolve(a: Sequence[float], b: Sequence[float]) -> list[float]:
+    out = [0.0] * (len(a) + len(b) - 1)
+    for i, x in enumerate(a):
+        for j, y in enumerate(b):
+            out[i + j] += x * y
+    return out
+
+
+def _exact_improvement_p(
+    keys: Sequence[str],
+    base_by_key: Mapping[str, LaunchScenario],
+    cand_by_key: Mapping[str, LaunchScenario],
+) -> tuple[float, int, int, int, int]:
+    """Stratified exact hypergeometric test comparing candidate vs baseline trials.
+
+    Returns ``(p_value, cand_passed, cand_runs, base_passed, base_runs)``.
+    """
+    chance: list[float] = [1.0]
+    cand_passed = cand_runs = base_passed = base_runs = 0
+    for key in keys:
+        base_row = base_by_key.get(key)
+        cand_row = cand_by_key.get(key)
+        base_judged = (
+            [o for o in base_row.trial_outcomes if o in ("passed", "failed")]
+            if base_row is not None
+            else []
+        )
+        cand_judged = (
+            [o for o in cand_row.trial_outcomes if o in ("passed", "failed")]
+            if cand_row is not None
+            else []
+        )
+        m = len(base_judged)
+        k = len(cand_judged)
+        if m == 0 or k == 0:
+            continue
+        x = sum(1 for o in cand_judged if o == "passed")
+        b = sum(1 for o in base_judged if o == "passed")
+        s = x + b
+        n = k + m
+        denom = math.comb(n, k)
+        pmf = [
+            (math.comb(s, i) * math.comb(n - s, k - i)) / denom for i in range(k + 1)
+        ]
+        chance = _convolve(chance, pmf)
+        cand_passed += x
+        cand_runs += k
+        base_passed += b
+        base_runs += m
+    p_value = sum(chance[cand_passed:]) if cand_runs > 0 else 1.0
+    return p_value, cand_passed, cand_runs, base_passed, base_runs
+
+
+def _exact_regression_p(
+    base_judged: Sequence[str], cand_judged: Sequence[str]
+) -> float:
+    """One-sided exact hypergeometric p-value for a drop across judged trials."""
+    m = len(base_judged)
+    k = len(cand_judged)
+    if m == 0 or k == 0:
+        return 1.0
+    x = sum(1 for o in cand_judged if o == "passed")
+    b = sum(1 for o in base_judged if o == "passed")
+    s = x + b
+    n = k + m
+    denom = math.comb(n, k)
+    return sum(
+        (math.comb(s, i) * math.comb(n - s, k - i)) / denom for i in range(x + 1)
+    )
+
+
+def _merge_allowed_models(seen_models: Sequence[str], constraints: Any) -> list[str]:
+    """Combine observed baseline models with approved constraint models, deduped by
+    ``model_key``, refusing lists past ``ALLOWED_MODELS_MAX``."""
+    approved_models = (
+        list(constraints.model.approved) if constraints.model.mode == "approved" else []
+    )
+    merged: list[str] = []
+    seen_keys: set[str] = set()
+    for name in [*seen_models, *approved_models]:
+        key = model_key(name)
+        if key not in seen_keys:
+            seen_keys.add(key)
+            merged.append(name)
+    if len(merged) > ALLOWED_MODELS_MAX:
+        raise HostedHarnessError(
+            "fix_verify_too_many_models",
+            (
+                f"Too many distinct allowed models ({len(merged)},"
+                f" max {ALLOWED_MODELS_MAX})."
+            ),
+            status_code=422,
+        )
+    return merged
+
+
+def _measured_median(values: Sequence[float | None]) -> float | None:
+    """Median when every value is a finite number; None when empty or any is missing."""
+    if not values:
+        return None
+    nums: list[float] = []
+    for val in values:
+        if val is None or not math.isfinite(val):
+            return None
+        nums.append(val)
+    return float(statistics.median(nums))
+
+
+def _safe_read_usage(run: Any) -> tuple[dict[str, CallUsage], bool]:
+    """Read per-call span usage safely; returns ``(usage, unreadable)``."""
+    if not isinstance(run, HostedHarnessJob):
+        return {}, False
+    try:
+        return _read_usage(run), False
+    except (CHError, TimeoutError):
+        logger.warning(
+            "agent_fix_verify_span_read_failed", run=str(run.id), exc_info=True
+        )
+        return {}, True
+
+
+@dataclass
+class _RunSpanMetrics:
+    latency_by_call: dict[str, float | None] = field(default_factory=dict)
+    repeat_latencies: dict[int, list[float | None]] = field(default_factory=dict)
+    call_trial_index: dict[str, int] = field(default_factory=dict)
+    call_scenario_key: dict[str, str] = field(default_factory=dict)
+    usage: dict[str, CallUsage] = field(default_factory=dict)
+    usage_unreadable: bool = False
+
+
+def _collect_run_span_metrics(run: Any, *, read_spans: bool) -> _RunSpanMetrics:
+    """Collect reply latencies and optional LLM span usage for ``run``."""
+    if not isinstance(run, HostedHarnessJob):
+        return _RunSpanMetrics()
+    executions = list(
+        HostedHarnessExecution.no_workspace_objects.filter(job=run)
+        .select_related("source_scenario", "call_execution")
+        .order_by("execution_key")
+    )
+    if not executions:
+        return _RunSpanMetrics()
+    calls = [execution.call_execution for execution in executions]
+    latencies_ms = _reply_latencies(calls)
+    metrics = _RunSpanMetrics()
+    for execution in executions:
+        call_id = str(execution.call_execution_id)
+        ms = latencies_ms.get(execution.call_execution_id)
+        latency_s = ms / 1000.0 if ms is not None and math.isfinite(ms) else None
+        metrics.latency_by_call[call_id] = latency_s
+        metrics.repeat_latencies.setdefault(execution.trial_index, []).append(latency_s)
+        metrics.call_trial_index[call_id] = execution.trial_index
+        metrics.call_scenario_key[call_id] = execution.source_scenario.scenario_key
+    if read_spans:
+        metrics.usage, metrics.usage_unreadable = _safe_read_usage(run)
+    return metrics
+
+
+def _judge_ceiling(
+    *,
+    what: str,
+    fmt: str,
+    baseline: float | None,
+    candidate: float | None,
+    margin_pct: int,
+    floor: float | None = None,
+    limit: float | None = None,
+    unmeasured: str,
+) -> tuple[bool, bool, CeilingNumbers, str]:
+    """Judge one ceiling metric against baseline + margin, optional floor, and limit.
+
+    Returns ``(measured, breached, numbers, detail_text)``.
+    """
+    if candidate is None:
+        return (
+            False,
+            False,
+            CeilingNumbers(
+                baseline=baseline, candidate=None, allowed=None, limit=limit
+            ),
+            f"{what} unknown: {unmeasured}",
+        )
+    margin = None if baseline is None else baseline * (1.0 + margin_pct / 100.0)
+    allowed = (
+        None if margin is None else max(margin, floor if floor is not None else margin)
+    )
+    breached = (allowed is not None and candidate > allowed) or (
+        limit is not None and candidate > limit
+    )
+    measured = allowed is not None or limit is not None
+    numbers = CeilingNumbers(
+        baseline=round(baseline, 5) if baseline is not None else None,
+        candidate=round(candidate, 5),
+        allowed=round(allowed, 5) if allowed is not None else None,
+        limit=limit,
+    )
+    cand_s = fmt.format(candidate)
+    parts = [f"{what} {cand_s}"]
+    if allowed is None or baseline is None or margin is None:
+        parts.append("baseline not measured")
+    else:
+        basis = "the slowest baseline repeat" if allowed > margin else f"+{margin_pct}%"
+        parts.append(
+            f"baseline {fmt.format(baseline)}, allowed up to {fmt.format(allowed)}"
+            f" ({basis})"
+        )
+    if limit is not None:
+        parts.append(f"limit {fmt.format(limit)}")
+    verdict = (
+        "over"
+        if breached
+        else "not verified against the baseline"
+        if not measured
+        else "within"
+    )
+    return measured, breached, numbers, f"{', '.join(parts)}: {verdict}"
+
+
+def _ceilings_tier(
+    req: FixRequest,
+    base_metrics: _RunSpanMetrics,
+    cand_metrics: _RunSpanMetrics,
+) -> VerdictTier:
+    """Build the ceilings tier (reply latency + agent cost) from run spans."""
+    cand_keys = set(cand_metrics.call_scenario_key.values())
+    if cand_keys and base_metrics.call_scenario_key:
+        base_call_ids = [
+            cid
+            for cid, key in base_metrics.call_scenario_key.items()
+            if key in cand_keys
+        ]
+        base_lat = _measured_median(
+            [
+                base_metrics.latency_by_call[cid]
+                for cid in base_call_ids
+                if cid in base_metrics.latency_by_call
+            ]
+        )
+        if base_metrics.call_trial_index:
+            scoped_repeats: dict[int, list[float | None]] = {}
+            for cid in base_call_ids:
+                if (
+                    cid in base_metrics.call_trial_index
+                    and cid in base_metrics.latency_by_call
+                ):
+                    scoped_repeats.setdefault(
+                        base_metrics.call_trial_index[cid], []
+                    ).append(base_metrics.latency_by_call[cid])
+        else:
+            scoped_repeats = base_metrics.repeat_latencies
+    else:
+        base_lat = _measured_median(list(base_metrics.latency_by_call.values()))
+        scoped_repeats = base_metrics.repeat_latencies
+    cand_lat = _measured_median(list(cand_metrics.latency_by_call.values()))
+    base_slowest_repeat: float | None = None
+    if base_lat is not None and scoped_repeats:
+        rep_medians = [
+            med
+            for vals in scoped_repeats.values()
+            if (med := _measured_median(vals)) is not None
+        ]
+        if rep_medians:
+            base_slowest_repeat = max(rep_medians)
+
+    lat_measured, lat_breached, lat_numbers, lat_text = _judge_ceiling(
+        what="median reply latency",
+        fmt="{:.2f} s",
+        baseline=base_lat,
+        candidate=cand_lat,
+        margin_pct=req.reply_latency_margin_pct,
+        floor=base_slowest_repeat,
+        unmeasured="conversations carry no reply time",
+    )
+
+    traced_keys = {
+        key
+        for call_id, key in base_metrics.call_scenario_key.items()
+        if (not cand_keys or key in cand_keys)
+        and (u := base_metrics.usage.get(call_id)) is not None
+        and (u.llm_spans > 0 or u.partial)
+    }
+    spans_ok = (
+        req.meters_agent_cost
+        and not base_metrics.usage_unreadable
+        and not cand_metrics.usage_unreadable
+    )
+    if spans_ok:
+        base_costs = [
+            base_metrics.usage[cid].cost_usd if cid in base_metrics.usage else None
+            for cid, key in base_metrics.call_scenario_key.items()
+            if key in traced_keys
+        ]
+        cand_costs = [
+            cand_metrics.usage[cid].cost_usd if cid in cand_metrics.usage else None
+            for cid, key in cand_metrics.call_scenario_key.items()
+            if key in traced_keys
+        ]
+        base_cost = _measured_median(base_costs)
+        cand_cost = _measured_median(cand_costs)
+        cost_unmeasured = "some conversations lack agent cost spans"
+    else:
+        base_cost = None
+        cand_cost = None
+        cost_unmeasured = (
+            "could not read spans"
+            if base_metrics.usage_unreadable or cand_metrics.usage_unreadable
+            else "this agent isn't traced"
+        )
+
+    cost_measured, cost_breached, cost_numbers, cost_text = _judge_ceiling(
+        what="median agent cost per conversation",
+        fmt="${:.5f}",
+        baseline=base_cost,
+        candidate=cand_cost,
+        margin_pct=req.cost_margin_pct,
+        limit=req.cost_limit_usd,
+        unmeasured=cost_unmeasured,
+    )
+
+    lat_status = "failed" if lat_breached else "passed" if lat_measured else "skipped"
+    cost_status = (
+        "failed" if cost_breached else "passed" if cost_measured else "skipped"
+    )
+    status = (
+        "failed"
+        if lat_breached or cost_breached
+        else "passed"
+        if lat_measured and cost_measured
+        else "skipped"
+    )
+    return VerdictTier(
+        name="ceilings",
+        status=status,
+        detail=f"{lat_text}; {cost_text}",
+        parts=[
+            VerdictTierPart(name="reply latency", status=lat_status, detail=lat_text),
+            VerdictTierPart(name="agent cost", status=cost_status, detail=cost_text),
+        ],
+        latency=lat_numbers,
+        cost=cost_numbers,
+    )
+
+
+def _model_lock_tier(
+    req: FixRequest,
+    base_metrics: _RunSpanMetrics,
+    cand_metrics: _RunSpanMetrics,
+) -> VerdictTier:
+    """Build the model-lock tier from the check run's LLM spans."""
+    if not req.observes_models or not req.allowed_models:
+        return VerdictTier(
+            name="model-lock",
+            status="skipped",
+            detail="not verified: the agent's model calls are not traced",
+        )
+    if cand_metrics.usage_unreadable or not cand_metrics.call_scenario_key:
+        return VerdictTier(
+            name="model-lock",
+            status="skipped",
+            detail="not verified: could not read the candidate run's spans",
+        )
+    if req.recheck is not None and base_metrics.usage_unreadable:
+        return VerdictTier(
+            name="model-lock",
+            status="skipped",
+            detail="not verified: could not read the baseline run's spans",
+        )
+    raw_allowed = list(req.allowed_models)
+    if req.recheck is not None:
+        raw_allowed.extend(models_called(base_metrics.usage))
+    allowed_names: list[str] = []
+    allowed: set[str] = set()
+    for model in raw_allowed:
+        key = model_key(model)
+        if key not in allowed:
+            allowed.add(key)
+            allowed_names.append(model)
+    outside = sorted(
+        {
+            model
+            for usage in cand_metrics.usage.values()
+            for model in usage.models
+            if model_key(model) not in allowed
+        }
+    )
+    if outside:
+        return VerdictTier(
+            name="model-lock",
+            status="failed",
+            detail=(
+                f"model lock broken: calls went to {', '.join(outside)};"
+                f" allowed: {', '.join(allowed_names)}"
+            ),
+        )
+    traced_keys = {
+        key
+        for call_id, key in base_metrics.call_scenario_key.items()
+        if (u := base_metrics.usage.get(call_id)) is not None
+        and (u.llm_spans > 0 or u.partial)
+    }
+    traced_calls = [
+        cid for cid, key in cand_metrics.call_scenario_key.items() if key in traced_keys
+    ]
+    partial = sum(
+        1
+        for cid in traced_calls
+        if (u := cand_metrics.usage.get(cid)) is not None and u.partial
+    )
+    silent = sum(
+        1
+        for cid in traced_calls
+        if (u := cand_metrics.usage.get(cid)) is None
+        or (u.llm_spans == 0 and not u.partial)
+    )
+    if silent > 0 or partial > 0 or not cand_metrics.usage:
+        return VerdictTier(
+            name="model-lock",
+            status="skipped",
+            detail="not verified: some conversations did not export model calls",
+        )
+    return VerdictTier(
+        name="model-lock",
+        status="passed",
+        detail=(
+            f"every model call in {len(cand_metrics.usage)} conversation(s) named an"
+            f" allowed model ({', '.join(allowed_names)})"
+        ),
+    )
 
 
 def _estimated_verify_budget_usd(
@@ -157,7 +658,7 @@ def _estimated_verify_budget_usd(
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION
     ) + evals * Decimal(settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL)
     estimated = Decimal(max(1, scenario_count) * max(1, runs)) * per_execution
-    max_usd = Decimal(BUDGET_CREDITS_MAX) / Decimal(100)
+    max_usd = Decimal(BUDGET_CREDITS_MAX)
     return min(max_usd, max(Decimal("0.01"), estimated.quantize(Decimal("0.0001"))))
 
 
@@ -196,7 +697,9 @@ def start_verify_change(
         )
     base_version_id = source_run.agent_version_id or environment.agent_version_id
     base_version = (
-        AgentVersion.no_workspace_objects.filter(id=base_version_id).first()
+        AgentVersion.no_workspace_objects.select_related("agent_definition")
+        .filter(id=base_version_id)
+        .first()
         if base_version_id is not None
         else None
     )
@@ -262,8 +765,10 @@ def start_verify_change(
     target_set = set(target_keys)
     held_back = [key for key in split.held_back_keys if key in target_set]
     protected_keys = split.protected_keys[:SCENARIOS_MAX]
+    base_rows = scenario_results(source_run)
+    base_by_key = {row.key: row for row in base_rows}
     cap = max_executions_per_run()
-    trials = _verify_trials(environment)
+    trials = _verify_trials(environment, source_run, base_rows=base_rows)
     all_keys = list(dict.fromkeys([*held_back, *target_keys, *protected_keys]))
     if len(all_keys) * trials > cap:
         raise HostedHarnessError(
@@ -273,8 +778,13 @@ def start_verify_change(
             status_code=422,
         )
     clean_summary = (summary or "").strip()[:OUTSIDE_SUMMARY_MAX]
-    # Outside the transaction: usage check may contact the billing service.
+    # Outside the transaction: usage check and span reads may contact external services.
     require_harness_call_usage(environment)
+    source_usage = source_run_usage(source_run)
+    seen_models = models_called(source_usage)
+    constraints = read_epoch_constraints(base_version.agent_definition)
+    allowed_models = _merge_allowed_models(seen_models, constraints)
+    spread_pts = _baseline_spread_pts(target_keys, base_by_key)
     estimated_budget_usd = _estimated_verify_budget_usd(
         environment, len(all_keys), runs=trials
     )
@@ -313,6 +823,11 @@ def start_verify_change(
             failing_sub_goals=split.failing_sub_goals,
             surfaces=[Surface.PROMPT],
             locked_paths=[],
+            allowed_models=allowed_models,
+            reply_latency_margin_pct=constraints.reply_latency_margin_pct,
+            cost_margin_pct=constraints.cost_margin_pct,
+            observes_models=bool(seen_models),
+            meters_agent_cost=bool(source_usage),
             budget_usd=float(estimated_budget_usd),
             max_minutes=default_max_minutes(split.total_count * trials),
             evidence=evidence_origins(environment, target_keys),
@@ -322,7 +837,7 @@ def start_verify_change(
                 summary=clean_summary,
                 number=attempt_number,
             ),
-        )
+        ).validate_disjoint_scenario_keys()
         plan = {
             "target": max(0, len(target_keys) - len(held_back)),
             "held_back": len(held_back),
@@ -330,7 +845,7 @@ def start_verify_change(
             "protected": len(protected_keys),
             "max_candidates": OUTSIDE_ATTEMPTS_MAX,
             "repeats": trials,
-            "baseline_spread_pts": 0,
+            "baseline_spread_pts": spread_pts,
         }
         try:
             fix_run = AgentFixRun.no_workspace_objects.create(
@@ -656,6 +1171,12 @@ def start_recheck_fix_run(
             failing_sub_goals=list(orig_req.failing_sub_goals),
             surfaces=list(orig_req.surfaces),
             locked_paths=list(orig_req.locked_paths),
+            allowed_models=list(orig_req.allowed_models),
+            reply_latency_margin_pct=orig_req.reply_latency_margin_pct,
+            cost_margin_pct=orig_req.cost_margin_pct,
+            cost_limit_usd=orig_req.cost_limit_usd,
+            observes_models=orig_req.observes_models,
+            meters_agent_cost=orig_req.meters_agent_cost,
             budget_usd=float(estimated_budget_usd),
             max_minutes=default_max_minutes(len(all_keys)),
             evidence=list(orig_req.evidence),
@@ -1352,10 +1873,37 @@ def _score_and_finish(
         base_h_pass, base_h_n, base_held_rate = _pass_rate(held_keys, base_by_key)
         cand_h_pass, cand_h_n, cand_held_rate = _pass_rate(held_keys, cand_by_key)
 
+    to_fix = [
+        key
+        for key in target_eval_keys
+        if _in_most_trials(base_by_key.get(key)) is not True
+    ]
+    fix_set = set(to_fix)
+    to_keep = [key for key in target_eval_keys if key not in fix_set]
+    has_target_failures = any(
+        base_by_key[key].failing_sub_goals
+        for key in target_eval_keys
+        if key in base_by_key
+    )
+    # When no target has failing sub-goals and this is not a re-check, the selector
+    # collapses held-back and must-pass into target_scenario_keys. Whenever that
+    # target set carries baseline-passing scenarios (to_keep) — whether all-passing
+    # or mixed with errored/eval-only-failed scenarios — require every target to be
+    # judged so an unjudged case can never slip through accepted.
+    regression_check = bool(to_keep) and req.recheck is None and not has_target_failures
+
     target_total = len(target_eval_keys)
     held_total = len(held_keys)
-    target_short = _below_valid_floor(cand_t_n, target_total)
-    held_short = bool(held_keys) and _below_valid_floor(cand_h_n, held_total)
+    target_short = (
+        cand_t_n < target_total
+        if regression_check
+        else _below_valid_floor(cand_t_n, target_total)
+    )
+    held_short = bool(held_keys) and (
+        cand_h_n < held_total
+        if regression_check
+        else _below_valid_floor(cand_h_n, held_total)
+    )
     if target_short or held_short:
         shortfalls: list[str] = []
         short_keys: list[str] = []
@@ -1371,7 +1919,7 @@ def _score_and_finish(
             if _in_most_trials(cand_by_key.get(key)) is None
         ]
         dominant_error = dominant_unjudged_failure(check_run, unjudged_keys)
-        floor_pct = round(MIN_VALID_SHARE * 100)
+        floor_pct = 100 if regression_check else round(MIN_VALID_SHARE * 100)
         detail = f"{', '.join(shortfalls)}; need at least {floor_pct}%"
         if dominant_error is not None:
             error_code, error_count = dominant_error
@@ -1403,50 +1951,98 @@ def _score_and_finish(
     )
 
     must_pass_regressions: list[str] = []
+    must_pass_within_noise: list[str] = []
     for key in req.protected_scenario_keys:
         base_row = base_by_key.get(key)
         cand_row = cand_by_key.get(key)
         cand_passed = _in_most_trials(cand_row)
-        if _in_most_trials(base_row) is True:
+        if base_row is not None and _in_most_trials(base_row) is True:
+            base_judged = [
+                o for o in base_row.trial_outcomes if o in ("passed", "failed")
+            ]
+            base_always = bool(base_judged) and all(o == "passed" for o in base_judged)
             # A case missing from the check run is unjudged, like one with undecided trials.
             if cand_row is None or cand_passed is None:
                 must_pass_regressions.append(f"{key}: unjudged")
             elif cand_passed is False:
-                if cand_row.failing_sub_goals:
-                    for sub_goal in cand_row.failing_sub_goals:
-                        must_pass_regressions.append(f"{key}: {sub_goal}")
+                cand_judged = [
+                    o for o in cand_row.trial_outcomes if o in ("passed", "failed")
+                ]
+                cand_passed_count = sum(1 for o in cand_judged if o == "passed")
+                labels = (
+                    [f"{key}: {sub_goal}" for sub_goal in cand_row.failing_sub_goals]
+                    if cand_row.failing_sub_goals
+                    else [f"{key}: failed"]
+                )
+                # Always-passed cases get no noise allowance; a flaky baseline case
+                # is within noise only when a one-sided exact drop test stays above
+                # the screen bar and the candidate still passes at least one trial.
+                drop_p = _exact_regression_p(base_judged, cand_judged)
+                if base_always or cand_passed_count == 0 or drop_p <= VERIFY_SCREEN_P:
+                    must_pass_regressions.extend(labels)
                 else:
-                    must_pass_regressions.append(f"{key}: failed")
+                    must_pass_within_noise.extend(labels)
 
     # A target the baseline failed in most of its trials has to pass in most of the
-    # candidate's; one the baseline passed in most has only to keep passing.
-    to_fix = [
-        key
-        for key in target_eval_keys
-        if _in_most_trials(base_by_key.get(key)) is not True
-    ]
+    # candidate's and clear baseline run-to-run noise; one the baseline passed in most
+    # has only to keep passing.
     nothing_to_fix = False
+    target_noise_blocked = False
+    target_p: float | None = None
     if to_fix:
         _, _, base_fix_rate = _pass_rate(to_fix, base_by_key)
         _, cand_fix_n, cand_fix_rate = _pass_rate(to_fix, cand_by_key)
-        fix_set = set(to_fix)
-        to_keep = [key for key in target_eval_keys if key not in fix_set]
+        base_fix_trials = max(
+            (
+                len(
+                    [
+                        o
+                        for o in base_by_key[key].trial_outcomes
+                        if o in ("passed", "failed")
+                    ]
+                )
+                for key in to_fix
+                if key in base_by_key
+            ),
+            default=0,
+        )
+        cand_fix_trials = max(
+            (
+                len(
+                    [
+                        o
+                        for o in cand_by_key[key].trial_outcomes
+                        if o in ("passed", "failed")
+                    ]
+                )
+                for key in to_fix
+                if key in cand_by_key
+            ),
+            default=0,
+        )
+        noise_ok = True
+        if req.recheck is None and base_fix_trials >= 2 and cand_fix_trials >= 2:
+            target_p, _, _, _, _ = _exact_improvement_p(
+                to_fix, base_by_key, cand_by_key
+            )
+            noise_ok = target_p <= VERIFY_SCREEN_P
+        kept_ok = not any(
+            _in_most_trials(cand_by_key.get(key)) is False for key in to_keep
+        )
         target_ok = (
+            cand_fix_n > 0 and cand_fix_rate > base_fix_rate and kept_ok and noise_ok
+        )
+        target_noise_blocked = (
             cand_fix_n > 0
             and cand_fix_rate > base_fix_rate
-            and not any(
-                _in_most_trials(cand_by_key.get(key)) is False for key in to_keep
-            )
+            and kept_ok
+            and not noise_ok
         )
     else:
         # Every target passed in most baseline trials. A baseline with no failing
         # scenario (a regression check) or a re-check only has to hold them; any
         # other has nothing a change could fix.
-        nothing_to_fix = req.recheck is None and any(
-            base_by_key[key].failing_sub_goals
-            for key in target_eval_keys
-            if key in base_by_key
-        )
+        nothing_to_fix = req.recheck is None and has_target_failures
         target_ok = (
             not nothing_to_fix and cand_t_n > 0 and cand_target_rate >= base_target_rate
         )
@@ -1454,13 +2050,75 @@ def _score_and_finish(
         cand_held_rate >= base_held_rate if held_back_pass_rate is not None else True
     )
     must_pass_ok = not must_pass_regressions
-    accepted = must_pass_ok and held_ok and target_ok
+
+    repeat_keys = held_keys or target_eval_keys
+    cand_repeat_rates = _repeat_pass_rates(repeat_keys, cand_by_key)
+    base_repeat_rates = _repeat_pass_rates(repeat_keys, base_by_key)
+    base_repeat_judged = [
+        o
+        for key in repeat_keys
+        if (row := base_by_key.get(key)) is not None
+        for o in row.trial_outcomes
+        if o in ("passed", "failed")
+    ]
+    cand_repeat_judged = [
+        o
+        for key in repeat_keys
+        if (row := cand_by_key.get(key)) is not None
+        for o in row.trial_outcomes
+        if o in ("passed", "failed")
+    ]
+    repeat_p: float | None = None
+    repeat_dropped = False
+    if base_repeat_judged and cand_repeat_judged:
+        repeat_p = _exact_regression_p(base_repeat_judged, cand_repeat_judged)
+        repeat_dropped = repeat_p <= VERIFY_SCREEN_P
+    repeats_ok = not repeat_dropped
+    cand_rep_str = ", ".join(f"{round(r * 100)}%" for r in cand_repeat_rates) or "n/a"
+    base_rep_str = ", ".join(f"{round(r * 100)}%" for r in base_repeat_rates) or "n/a"
+    repeats_detail = (
+        f"candidate repeats {cand_rep_str}, baseline repeats {base_rep_str}"
+    )
+    if repeat_p is not None:
+        repeats_detail = f"{repeats_detail}; p = {repeat_p:.3f}"
+
+    read_spans = req.observes_models or req.meters_agent_cost
+    base_metrics = _collect_run_span_metrics(source_run, read_spans=read_spans)
+    cand_metrics = _collect_run_span_metrics(check_run, read_spans=read_spans)
+    ceilings_tier = _ceilings_tier(req, base_metrics, cand_metrics)
+    model_lock_tier = _model_lock_tier(req, base_metrics, cand_metrics)
+    ceilings_ok = ceilings_tier.status != "failed"
+    model_lock_ok = model_lock_tier.status != "failed"
+
+    accepted = (
+        must_pass_ok
+        and held_ok
+        and target_ok
+        and repeats_ok
+        and ceilings_ok
+        and model_lock_ok
+    )
+
+    target_detail = (
+        f"{cand_t_pass}/{cand_t_n} passed (baseline {base_t_pass}/{base_t_n})"
+    )
+    if target_p is not None:
+        target_detail = f"{target_detail}; p = {target_p:.3f}"
+
+    if must_pass_ok and must_pass_within_noise:
+        must_pass_detail = (
+            f"0 regressions ({len(must_pass_within_noise)} within baseline noise)"
+        )
+    elif must_pass_ok:
+        must_pass_detail = "0 regressions"
+    else:
+        must_pass_detail = f"{len(must_pass_regressions)} regression(s)"
 
     tiers: list[VerdictTier] = [
         VerdictTier(
             name="target",
             status="passed" if target_ok else "failed",
-            detail=f"{cand_t_pass}/{cand_t_n} passed (baseline {base_t_pass}/{base_t_n})",
+            detail=target_detail,
         ),
     ]
     if held_keys:
@@ -1471,16 +2129,21 @@ def _score_and_finish(
                 detail=f"{cand_h_pass}/{cand_h_n} passed (baseline {base_h_pass}/{base_h_n})",
             )
         )
-    tiers.append(
-        VerdictTier(
-            name="must-pass",
-            status="passed" if must_pass_ok else "failed",
-            detail=(
-                "0 regressions"
-                if must_pass_ok
-                else f"{len(must_pass_regressions)} regression(s)"
+    tiers.extend(
+        [
+            VerdictTier(
+                name="must-pass",
+                status="passed" if must_pass_ok else "failed",
+                detail=must_pass_detail,
             ),
-        )
+            VerdictTier(
+                name="repeats",
+                status="failed" if repeat_dropped else "passed",
+                detail=repeats_detail,
+            ),
+            ceilings_tier,
+            model_lock_tier,
+        ]
     )
 
     if accepted:
@@ -1489,12 +2152,20 @@ def _score_and_finish(
         reasons = []
         if nothing_to_fix:
             reasons.append("every target already passed in most baseline trials")
+        elif target_noise_blocked:
+            reasons.append("target gain did not clear baseline run-to-run variation")
         elif not target_ok:
             reasons.append("target pass rate did not improve")
         if not held_ok:
             reasons.append("held-back pass rate regressed")
         if not must_pass_ok:
             reasons.append(f"{len(must_pass_regressions)} must-pass regression(s)")
+        if repeat_dropped:
+            reasons.append("candidate repeat pass rate dropped below baseline")
+        if not ceilings_ok:
+            reasons.append("latency or cost ceiling exceeded")
+        if not model_lock_ok:
+            reasons.append("model lock broken")
         reason = "; ".join(reasons)
 
     verdict = CandidateVerdict(
@@ -1503,6 +2174,7 @@ def _score_and_finish(
         target_pass_rate=target_pass_rate,
         held_back_pass_rate=held_back_pass_rate,
         must_pass_regressions=must_pass_regressions,
+        must_pass_within_noise=must_pass_within_noise,
         tiers=tiers,
     )
     version_num = candidate.agent_version.version_number
@@ -1582,7 +2254,6 @@ def _score_and_finish(
 
 def _dispatch_check_run(run: HostedHarnessJob) -> None:
     """Start the verification check run's gateway workflow; fail immediately if scheduling fails."""
-    from simulate.services.hosted_harness_ingress import public_base_url
 
     retry = run.payload["retry"]
     try:
@@ -1593,31 +2264,8 @@ def _dispatch_check_run(run: HostedHarnessJob) -> None:
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
         )
+    except HostedHarnessError as exc:
+        fail_unscheduled_run(run, exc.message, code=exc.code)
     except Exception:
         logger.exception("agent_fix_verify_dispatch_failed", run=str(run.id))
-        _fail_unscheduled(run)
-
-
-def _fail_unscheduled(run: HostedHarnessJob) -> None:
-    message = "the verification check run could not be scheduled"
-    now = timezone.now()
-    with transaction.atomic():
-        marked = HostedHarnessJob.no_workspace_objects.filter(
-            id=run.id, state=HostedHarnessJob.State.QUEUED
-        ).update(
-            state=HostedHarnessJob.State.FAILED,
-            current_stage="failed",
-            terminal_at=now,
-            failure={
-                "domain": "infrastructure",
-                "stage": "queued",
-                "code": "scheduler_unavailable",
-                "message": message,
-            },
-        )
-        if marked and run.test_execution_id:
-            TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
-                status=TestExecution.ExecutionStatus.FAILED,
-                completed_at=now,
-                error_reason=message,
-            )
+        fail_unscheduled_run(run, "the verification check run could not be scheduled")

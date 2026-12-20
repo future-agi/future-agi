@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { apiPath } from "src/api/contracts/api-surface";
 import axiosInstance, { endpoints } from "src/utils/axios";
 
@@ -20,6 +19,9 @@ export interface RlAccessResponse {
   locked: boolean;
   lock: RlAccessLock | null;
   sessions: unknown[];
+  // Sent by newer backends; missing or null means available.
+  rl_available?: boolean | null;
+  reason?: string | null;
 }
 
 export interface MintedRlTrainerKey {
@@ -40,14 +42,34 @@ export async function getRlAccess(
   return data;
 }
 
+// An environment key trains only this environment; a workspace key trains any.
+export type RlTrainerKeyScope = "environment" | "workspace";
+
+// Key names are unique per organization, so each mint gets its own suffix:
+// a second mint for the same environment (a lost secret, a teammate) must not
+// collide with the first.
+export function rlTrainerKeyName(
+  envId: string,
+  scope: RlTrainerKeyScope = "environment",
+): string {
+  const stamp = Date.now().toString(36);
+  const random = Math.random().toString(36).slice(2, 6);
+  const target = scope === "workspace" ? "workspace" : envId.slice(0, 8);
+  return `rl-trainer-${target}-${stamp}${random}`;
+}
+
 export async function mintRlTrainerKey(params: {
   keyName: string;
   environmentId: string;
+  scope?: RlTrainerKeyScope;
 }): Promise<MintedRlTrainerKey> {
   const { data } = await axiosInstance.post(endpoints.keys.generateSecretKey, {
     key_name: params.keyName,
     type: "rl_trainer",
-    simulation_environment_id: params.environmentId,
+    // The contract takes a UUID or nothing, so a workspace key leaves it out.
+    ...(params.scope !== "workspace" && {
+      simulation_environment_id: params.environmentId,
+    }),
   });
   const result = (data && (data.result ?? data)) || {};
   return {
@@ -56,17 +78,4 @@ export async function mintRlTrainerKey(params: {
     key_name: result.key_name ?? params.keyName,
     type: result.type ?? "rl_trainer",
   };
-}
-
-export function useRlAccess(
-  environmentId: string,
-  options?: { enabled?: boolean },
-) {
-  return useQuery({
-    queryKey: ["simulate", "rl-access", environmentId],
-    queryFn: () => getRlAccess(environmentId),
-    enabled: Boolean(environmentId) && (options?.enabled ?? true),
-    retry: false,
-    meta: { errorHandled: true },
-  });
 }

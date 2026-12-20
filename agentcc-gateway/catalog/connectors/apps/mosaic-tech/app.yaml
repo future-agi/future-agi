@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "mosaic-tech"
-version: "1.0.0"
+version: "1.0.1"
 name: "Mosaic Strategic Finance"
 description: "Strategic finance platform connecting ERP, CRM, and HRIS for real-time SaaS metrics and planning."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.mosaic.tech/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.mosaic.tech/"

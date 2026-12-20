@@ -76,7 +76,30 @@ class SilentRedis:
 
 
 @pytest.fixture
-def silent_redis():
+def usage_redis_on_real_redis():
+    """Build the usage-metering Redis client before a test overrides REDIS_URL.
+
+    ``ee.usage.services.emitter.get_redis`` caches one client per process,
+    built from REDIS_URL on first use, and request authentication reads rate
+    limits and entitlements through it. If a request in these tests built it,
+    the client would wait on the stand-in, then keep its closed port for every
+    later test in the worker. These tests time the key-cache publish only.
+    """
+    try:
+        from ee.usage.services import emitter
+    except ImportError:
+        yield
+        return
+    saved = emitter._redis_client
+    emitter.get_redis()
+    try:
+        yield
+    finally:
+        emitter._redis_client = saved
+
+
+@pytest.fixture
+def silent_redis(usage_redis_on_real_redis):
     server = SilentRedis().start()
     yield server
     server.close()

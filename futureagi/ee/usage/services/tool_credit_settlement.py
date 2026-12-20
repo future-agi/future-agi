@@ -29,10 +29,21 @@ from django.utils import timezone
 from accounts.models.organization import Organization
 
 try:
-    from agentcc.services.managed_tool_pricing import resolve_managed_tool_rate
+    from agentcc.services.managed_tool_pricing import (
+        ResolvedManagedToolRate,
+        resolve_managed_tool_rate,
+    )
 except ImportError:
+    ResolvedManagedToolRate = Any  # type: ignore[misc, assignment]
 
-    def resolve_managed_tool_rate(*args: Any, **kwargs: Any) -> Any:
+    def resolve_managed_tool_rate(
+        app_id: str,
+        tool_name: str = "",
+        *,
+        at: Any = None,
+        now: datetime | None = None,
+    ) -> ResolvedManagedToolRate | None:
+        del app_id, tool_name, at, now
         raise RuntimeError(
             "Managed tool pricing service is unavailable; refusing to settle at $0."
         )
@@ -268,7 +279,9 @@ def settle_managed_tool_call(
         if getattr(organization, "pk", None) is not None and isinstance(
             organization, Organization
         ):
-            Organization.objects.select_for_update().filter(pk=organization.pk).first()
+            Organization.objects.select_for_update(no_key=True).filter(
+                pk=organization.pk
+            ).first()
         ManagedCreditAccount.objects.select_for_update().filter(
             organization=organization
         ).first()
@@ -412,7 +425,9 @@ def settle_tool_outbox_spend(
     """
     org_id, billed, parsed_fields = managed_credits._spend_fields(fields)
     try:
-        organization = Organization.objects.select_for_update().get(pk=org_id)
+        organization = Organization.objects.select_for_update(no_key=True).get(
+            pk=org_id
+        )
     except (Organization.DoesNotExist, Exception) as exc:
         from django.core.exceptions import ValidationError as DjangoValidationError
 

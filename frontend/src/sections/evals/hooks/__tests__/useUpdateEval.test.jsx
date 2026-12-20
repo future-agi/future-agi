@@ -22,14 +22,19 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
-import { toEvalUpdatePayload, useUpdateEval } from "../useEvalDetail";
+import {
+  toEvalUpdatePayload,
+  usePublishEvalById,
+  useUpdateEval,
+} from "../useEvalDetail";
 
 const TEMPLATE_ID = "0b3c4c2e-5d0e-4c4e-9f43-3a9f3b8f2c11";
 
-function createQueryWrapper() {
-  const queryClient = new QueryClient({
+function createQueryWrapper(
+  queryClient = new QueryClient({
     defaultOptions: { mutations: { retry: false } },
-  });
+  }),
+) {
   function QueryWrapper({ children }) {
     return React.createElement(
       QueryClientProvider,
@@ -243,5 +248,54 @@ describe("useUpdateEval draft flag", () => {
       "sections/evals/components/EvalCreatePage.jsx": [true, false],
       "sections/evals/components/EvalDetailPage.jsx": [true],
     });
+  });
+});
+
+describe("usePublishEvalById", () => {
+  beforeEach(() => {
+    mocks.put.mockReset();
+    mocks.put.mockResolvedValue({ data: { result: {} } });
+  });
+
+  it("publishes the id given at call time, strips a code eval's model and refreshes detail and list", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const { result } = renderHook(() => usePublishEvalById(), {
+      wrapper: createQueryWrapper(queryClient),
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        templateId: TEMPLATE_ID,
+        payload: {
+          name: "quicksave",
+          eval_type: "code",
+          code: "def evaluate(**kwargs):\n    return True\n",
+          code_language: "python",
+          model: "turing_large",
+          publish: true,
+          is_draft: true,
+        },
+      });
+    });
+
+    const [url, body] = mocks.put.mock.calls[0];
+    expect(url).toBe(`/model-hub/eval-templates/${TEMPLATE_ID}/update/`);
+    expect(body).not.toHaveProperty("model");
+    expect(body).toMatchObject({
+      name: "quicksave",
+      eval_type: "code",
+      publish: true,
+      is_draft: false,
+    });
+    expect(
+      validateContractedRequestConfig({ url, method: "put", data: body }),
+    ).toMatchObject({ ok: true });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["evals", "detail", TEMPLATE_ID],
+    });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["evals", "list"] });
   });
 });

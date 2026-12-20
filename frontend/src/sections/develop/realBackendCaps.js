@@ -19,6 +19,7 @@ import {
   surfaceShownIn,
 } from "src/launch/launchSwitch";
 import { productionImportCaps } from "src/sections/common/AddData/productionImportCaps";
+import { endpoints } from "src/utils/axios";
 
 let override = null;
 
@@ -112,7 +113,9 @@ export function datasetCaps(real = isRealBackend()) {
   const versioned =
     !real ||
     (state.madeReal.has("dataset.versions") && shown("dataset.versions"));
-  const listQueryShown = shown("list.organize.query");
+  const hasW9DatasetQuery =
+    !real || Boolean(endpoints?.develop?.w9?.datasetsQuery);
+  const listQueryShown = hasW9DatasetQuery && shown("list.organize.query");
   return Object.freeze({
     real,
     // Datasets list: GET /model-hub/datasets/query/ serves server-backed
@@ -121,7 +124,7 @@ export function datasetCaps(real = isRealBackend()) {
     listColumns: shown("dataset.list.columns"),
     listFilters: listQueryShown,
     listGroupBy: listQueryShown,
-    listFolders: shown("list.organize.folders"),
+    listFolders: hasW9DatasetQuery && shown("list.organize.folders"),
     listStars: shown("list.organize.star"),
     settings: shown("dataset.settings"),
     duplicateMove: shown("dataset.duplicateMove"),

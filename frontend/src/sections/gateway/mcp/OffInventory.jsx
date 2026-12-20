@@ -1,7 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
@@ -9,7 +9,13 @@ import { paths } from "src/routes/paths";
 import { GatewayEmptyState } from "../components/frame";
 import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
-import { useMCPTools } from "./hooks/useMCPConfig";
+import { useMCPStatus, useMCPTools } from "./hooks/useMCPConfig";
+import {
+  HOSTED_UNAVAILABLE_MESSAGE,
+  HOSTED_UNAVAILABLE_TITLE,
+  isHostedDeployment,
+  useOptionalGatewayContext,
+} from "./hooks/hostedAvailability";
 import ToolsGrid from "./servers/ToolsGrid";
 import RuntimeNotice from "./runtimeNotice";
 import { MCP_SAVED_SERVERS, MCP_SAVED_SERVER_NOTICE } from "./runtimeStrings";
@@ -19,12 +25,30 @@ import { MCP_SAVED_SERVERS, MCP_SAVED_SERVER_NOTICE } from "./runtimeStrings";
 export function SavedOverview({ gatewayId }) {
   const navigate = useNavigate();
   const { canEdit } = useGatewayAdmin();
+  const gwCtx = useOptionalGatewayContext();
+  const statusQuery = useMCPStatus(gatewayId);
+  const hosted = isHostedDeployment({
+    status: statusQuery.data,
+    gatewayHosted: gwCtx?.hosted,
+    deploymentModeConfirmed: gwCtx?.deploymentModeConfirmed,
+  });
   const {
     data: config,
     isLoading,
     isError,
     refetch,
   } = useGatewayConfig(gatewayId);
+  if (hosted) {
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+        <GatewayEmptyState
+          icon="mcp"
+          title={HOSTED_UNAVAILABLE_TITLE}
+          description={HOSTED_UNAVAILABLE_MESSAGE}
+        />
+      </Box>
+    );
+  }
   if (isLoading) return <Skeleton variant="rounded" height={132} />;
   if (isError)
     return (
@@ -39,7 +63,7 @@ export function SavedOverview({ gatewayId }) {
   const servers = Object.keys(config?.mcp?.servers || {}).sort();
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-      <RuntimeNotice />
+      <RuntimeNotice status={statusQuery.data} />
       {servers.length === 0 ? (
         <GatewayEmptyState
           icon="mcp"
@@ -65,15 +89,16 @@ export function SavedOverview({ gatewayId }) {
           ))}
         </>
       )}
-      {/* ml -1 takes back the text button's 8 px padding, so its label
-          lines up with the content edge like the text above it. */}
-      <Box sx={{ ml: -1 }}>
-        <Button
-          onClick={() => navigate(`${paths.dashboard.gateway.mcp}?tab=servers`)}
-        >
-          All servers
-        </Button>
-      </Box>
+      <Link
+        component="button"
+        type="button"
+        underline="always"
+        typography="s2"
+        onClick={() => navigate(`${paths.dashboard.gateway.mcp}?tab=servers`)}
+        sx={{ alignSelf: "flex-start" }}
+      >
+        All servers
+      </Link>
     </Box>
   );
 }

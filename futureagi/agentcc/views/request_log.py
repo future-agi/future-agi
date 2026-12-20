@@ -16,9 +16,10 @@ from django.db.models import (
     Value,
 )
 from django.db.models.functions import Coalesce
-from django.http import QueryDict
+from django.http import Http404, QueryDict
 from django.utils.dateparse import parse_datetime
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
@@ -185,6 +186,12 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         if account_pool_ids:
             queryset = queryset.filter(
                 _metadata_matches_any("account_pool_id", account_pool_ids)
+            )
+
+        billing_modes = _parse_csv(params.get("billing_mode"))
+        if billing_modes:
+            queryset = queryset.filter(
+                _metadata_matches_any("billing_mode", billing_modes)
             )
 
         if self._status_codes is not None:
@@ -364,6 +371,8 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
                 return self.get_paginated_response(serializer.data)
             serializer = AgentccRequestLogSerializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
+        except (Http404, NotFound) as e:
+            return self._gm.not_found(str(e))
         except Exception as e:
             logger.exception("request_log_list_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -375,6 +384,8 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             return self._gm.success_response(
                 AgentccRequestLogDetailSerializer(instance).data
             )
+        except (Http404, NotFound):
+            return self._gm.not_found("Request log not found")
         except Exception as e:
             logger.exception("request_log_retrieve_error", error=str(e))
             return self._gm.not_found("Request log not found")
@@ -398,6 +409,8 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
                 return self.get_paginated_response(serializer.data)
             serializer = AgentccRequestLogSerializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
+        except (Http404, NotFound) as e:
+            return self._gm.not_found(str(e))
         except Exception as e:
             logger.exception("request_log_search_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -488,6 +501,8 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             result = list(sessions)
             serializer = AgentccSessionSerializer(result, many=True)
             return self._gm.success_response(serializer.data)
+        except (Http404, NotFound) as e:
+            return self._gm.not_found(str(e))
         except Exception as e:
             logger.exception("request_log_sessions_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -511,6 +526,8 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
                 return self.get_paginated_response(serializer.data)
             serializer = AgentccRequestLogSerializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
+        except (Http404, NotFound) as e:
+            return self._gm.not_found(str(e))
         except Exception as e:
             logger.exception("request_log_session_detail_error", error=str(e))
             return self._gm.bad_request(str(e))

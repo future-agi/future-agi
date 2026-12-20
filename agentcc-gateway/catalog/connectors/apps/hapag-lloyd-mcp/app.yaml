@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "hapag-lloyd-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Hapag-Lloyd Ocean MCP"
 description: "Check Hapag-Lloyd vessel schedules, container tracking, and Quick Quotes via remote MCP."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://api-portal.hlag.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api-portal.hlag.com/"

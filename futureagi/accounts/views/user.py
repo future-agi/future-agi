@@ -26,12 +26,14 @@ from accounts.authentication import (
     login_service_unavailable_result,
 )
 from accounts.middleware.refresh_cookie import cookie_refresh_token
+from accounts.middleware.require_2fa import org_2fa_grace_end
 from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     AuthToken,
     AuthTokenType,
 )
+from accounts.models.waitlist import WaitlistEntry
 from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
 from accounts.serializers import UserSerializer
 from accounts.serializers.contracts import (
@@ -60,6 +62,7 @@ from accounts.services.auth_security_rate import (
 from accounts.services.simulate_access import restrict_simulate_to_environments
 from accounts.services.token_service import (
     CredentialStateChanged,
+    invalidate_password_reset_tokens,
     issue_tokens,
     lock_current_user,
 )
@@ -68,6 +71,8 @@ from accounts.throttles import TokenRefreshRateThrottle
 # from accounts.user_onboard import upload_demo_dataset
 from accounts.utils import record_hubspot_login
 from accounts.views.signup import verify_recaptcha
+from accounts.waitlist import services as waitlist_services
+from accounts.waitlist.gate import org_is_gated, waitlist_env_enabled
 from analytics.utils import (
     MixpanelEvents,
     MixpanelModes,
@@ -116,7 +121,8 @@ def _finish_password_step(user, remember_me):
             "methods": methods,
         }
     else:
-        result = issue_tokens(user)
+        # The password was checked by the caller of this step.
+        result = issue_tokens(user, interactive=True)
     from accounts.views.signup import record_confirmed_signup_domain
 
     record_confirmed_signup_domain(user)
@@ -148,6 +154,12 @@ def _select_login_membership(user):
     )
     if not memberships:
         return None
+
+    if waitlist_env_enabled():
+        # The gate is per org: prefer an org this user can work in.
+        ungated = [m for m in memberships if not org_is_gated(m.organization)]
+        if ungated:
+            memberships = ungated
 
     config = user.config if isinstance(user.config, dict) else {}
     preferred_org_id = config.get("selected_organization_id") or config.get(
@@ -351,6 +363,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             if tokens.get("requires_two_factor"):
                 return Response(tokens, status=status.HTTP_200_OK)
 
+            invalidate_password_reset_tokens(user)
+
             _first_active_membership = _select_login_membership(user)
 
             # If user has no active org membership, signal frontend for org setup
@@ -397,6 +411,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # No-op without HUBSPOT_API_TOKEN; otherwise runs off the request
             # path, so HubSpot can never slow down or fail a login.
             record_hubspot_login(user)
+            from accounts.utils import retry_pending_invite_acceptance_reporting
+
+            retry_pending_invite_acceptance_reporting(user)
 
             properties = get_mixpanel_properties(
                 user=user, mode=MixpanelModes.EMAIL.value
@@ -606,6 +623,14 @@ def _profile_membership(request, user):
     return memberships.order_by("created_at", "pk").first()
 
 
+def _user_info_response(data: dict) -> Response:
+    from tfc.middleware.jwt_auth import WS_AUTH_UID_CAPABILITY_HEADER
+
+    response = Response(data)
+    response[WS_AUTH_UID_CAPABILITY_HEADER] = "1"
+    return response
+
+
 @swagger_auto_schema(
     method="get",
     responses={200: UserInfoResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
@@ -654,6 +679,10 @@ def get_user_info(request):
     data["get_started_completed"] = get_started_completed
     data["onboarding_completed"] = onboarding_completed
 
+    # Launch waitlist state; read from the DB on every call, never from the token.
+    data["waitlist_status"] = waitlist_services.waitlist_status(current_org)
+    data["profiling_step"] = waitlist_services.profiling_step(user, current_org)
+    data["org_setup_pending"] = waitlist_services.org_setup_pending(user, current_org)
     # Handle org-less users (removed from their org)
     if not current_org:
         data["ws_enabled"] = False
@@ -666,7 +695,7 @@ def get_user_info(request):
         data["ws_level"] = None
         data["effective_level"] = None
         data["restrict_simulate_to_environments"] = False
-        return Response(data)
+        return _user_info_response(data)
 
     # Override the serialized organization with the resolved current org
     # (UserSerializer always serializes user.organization FK which may differ
@@ -883,15 +912,11 @@ def get_user_info(request):
         and not user.has_2fa_enabled
     ):
         data["org_2fa_required"] = True
-        if current_org.require_2fa_enforced_at:
-            from datetime import timedelta
-
-            grace_end = current_org.require_2fa_enforced_at + timedelta(
-                days=current_org.require_2fa_grace_period_days
-            )
+        grace_end = org_2fa_grace_end(current_org)
+        if grace_end is not None:
             data["org_2fa_grace_ends_at"] = grace_end.isoformat()
 
-    return Response(data)
+    return _user_info_response(data)
 
 
 def _workspace_scope_q(workspace, *, relation_prefix="", organization_id=None):
@@ -1047,6 +1072,22 @@ class FirstChecksView(APIView):
             )
 
 
+def _onboarding_context(request) -> dict[str, bool]:
+    """Waitlist profiling mode: the env is on and the user has an entry for the request org."""
+    entry = waitlist_services.profiling_entry(
+        request.user, getattr(request, "organization", None)
+    )
+    return {"waitlist_profiling": entry is not None}
+
+
+def _build_fields(entry) -> dict[str, str]:
+    return {
+        "building": entry.building,
+        "stage": entry.stage,
+        "needed_by": entry.needed_by,
+    }
+
+
 @swagger_auto_schema(
     method="get",
     responses={200: UserOnboardingResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
@@ -1059,6 +1100,7 @@ class FirstChecksView(APIView):
 @api_view(["POST", "GET"])
 @permission_classes([IsAuthenticated])
 @validated_api_request(
+    serializer_context=_onboarding_context,
     request_serializer=UserOnboardingSerializer,
     responses={
         200: UserOnboardingSaveResponseSerializer,
@@ -1093,13 +1135,18 @@ def user_onboarding(request):
                 goals = goals if goals else onboarding_data.get("goals", [])
                 completed = onboarding_data.get("completed", False)
 
-            return _gm.success_response(
-                {
-                    "role": role or "",
-                    "goals": goals or [],
-                    "completed": completed,
-                }
+            result = {
+                "role": role or "",
+                "goals": goals or [],
+                "completed": completed,
+            }
+            # Prefill for the build step; only for the user's own waitlist entry.
+            entry = waitlist_services.profiling_entry(
+                user, getattr(request, "organization", None)
             )
+            if entry is not None:
+                result.update(_build_fields(entry))
+            return _gm.success_response(result)
         except User.DoesNotExist:
             return _gm.bad_request("User not found")
         except Exception as e:
@@ -1112,6 +1159,9 @@ def user_onboarding(request):
 
             # Get the user
             user = User.objects.get(id=request.user.id)
+
+            if request.validated_serializer.context.get("waitlist_profiling"):
+                return _save_waitlist_profiling(request, user, validated_data)
 
             # Save to model fields
             user.role = validated_data.get("role")
@@ -1145,3 +1195,41 @@ def user_onboarding(request):
         except Exception as e:
             logger.exception(f"Error saving onboarding data: {e}")
             return _gm.internal_server_error_response("Failed to save onboarding data")
+
+
+def _save_waitlist_profiling(request, user, validated_data):
+    """Waitlist profiling save: only keys present are written, nothing is cleared."""
+    user.role = validated_data["role"]
+    update_fields = ["role"]
+    has_goals = "goals" in validated_data
+    if has_goals:
+        user.goals = validated_data["goals"]
+        update_fields.append("goals")
+    user.save(update_fields=update_fields)
+    if has_goals:
+        user.update_config(onboarding_completed_at=timezone.now().isoformat())
+        try:
+            properties = get_mixpanel_properties(user=user)
+            properties["role"] = user.role
+            properties["goals"] = user.goals
+            track_mixpanel_event("Onboarding Completed", properties)
+        except Exception as e:  # noqa: BLE001 - best-effort analytics event
+            logger.warning("onboarding_event_track_failed", error=str(e))
+
+    entry: WaitlistEntry | None
+    if "building" in validated_data:
+        entry = waitlist_services.save_build_fields(
+            user,
+            request.organization,
+            validated_data["building"],
+            validated_data["stage"],
+            validated_data["needed_by"],
+        )
+    else:
+        entry = waitlist_services.profiling_entry(user, request.organization)
+    data = {"role": user.role, "goals": user.goals or []}
+    if entry is not None:
+        data.update(_build_fields(entry))
+    return GeneralMethods().success_response(
+        {"message": "Onboarding data saved successfully", "data": data}
+    )

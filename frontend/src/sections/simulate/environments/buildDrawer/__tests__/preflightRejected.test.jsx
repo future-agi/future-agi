@@ -305,4 +305,50 @@ describe("PreflightRow server checks", () => {
     expect(screen.getByLabelText("Vapi API key")).toHaveFocus();
     expect(screen.getByRole("button", { name: "Vapi" })).toBeVisible();
   });
+
+  it("exempts credentials_present from reason_code keep-rule when requirement rows are shown", () => {
+    render(
+      <PreflightRow
+        build={{
+          status: "done",
+          readyToSubmit: false,
+          result: {
+            ready_to_submit: true,
+            verdict: "warn",
+            credentials: {
+              scanned_files: 3,
+              detected_connectors: [],
+              requirements: [
+                {
+                  environment_name: "OPENAI_API_KEY",
+                  purpose: "OpenAI key",
+                  required: true,
+                  status: "missing",
+                },
+              ],
+              credential_choices: [],
+              probe: [],
+            },
+            checks: [
+              {
+                id: "credentials_present",
+                label: "Required credentials",
+                status: "warn",
+                detail: "OPENAI_API_KEY is missing",
+                missing: ["OPENAI_API_KEY"],
+                reason_code: "missing_env_values",
+              },
+            ],
+          },
+        }}
+        onRun={vi.fn()}
+        readyTitle="Ready to connect"
+      />,
+    );
+
+    expect(screen.queryByText("Ready to connect")).toBeNull();
+    expect(screen.queryByText("Required credentials")).toBeNull();
+    expect(screen.getByText("Add 1 required key to continue")).toBeVisible();
+    expect(within(rowOf("OPENAI_API_KEY")).getByText("Missing")).toBeVisible();
+  });
 });

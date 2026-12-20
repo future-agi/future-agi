@@ -324,7 +324,8 @@ var reservedMetadataKeys = setOf(
 	// Routing evidence; several come back as x-agentcc-* response headers.
 	metaModelAliasRequested,                        // the gateway's record of an omega alias (applyAgentContext)
 	metaRoutingOptions, metaUpstreamProviderObject, // Gateway-written routing evidence
-	metaSourceChoice, // The auto pool's managed source choice
+	metaSourceChoice,      // The auto pool's managed source choice
+	metaQueuedOrgProvider, // Pinned org provider selected before async enqueue
 	"routing_strategy", "routing_strategy_applied", "routing_rule", "routing_variant",
 	"provider_locked", "provider_lock_target", "race_winner",
 	"complexity_tier", "complexity_score", "complexity_source", "complexity_provider",
@@ -346,6 +347,11 @@ var reservedMetadataKeys = setOf(
 	"stream_outcome", // Gateway-written cancelled stream marker
 	metadataErrorKey, // a malformed x-agentcc-metadata header's flag (parseMetadataHeader)
 	"endpoint_type", "endpoint_format", "translation_drops",
+
+	// Gmail connector trigger target keys (connectortriggers/gmail_poller.go):
+	// the gateway reads the mailbox user and label from them, so a caller
+	// must not set them.
+	"labelid", "userid",
 	"decision_format", "decision_question_count", // the decision handler's format and question count
 	"privacy_mode", "privacy_redacted", // the request's redaction mode comes from the org and the gateway, never the caller
 	"gateway_log_storage_mode", "inspection_operation", // gateway-written log storage mode (ZDR) and inspection surface
@@ -353,6 +359,10 @@ var reservedMetadataKeys = setOf(
 	"tools_requested", "tools_filtered",
 	"assistants_operation", "vector_stores_operation", "files_operation",
 	"edge_cache", "edge_cache_control", "edge_cache_etag", "edge_cache_vary",
+	// Edge worker markers, the async marker and the conditional request are
+	// set by the server from request headers (applyCacheHeaders) and gate a
+	// 304: only a current edge worker's synchronous revalidation gets one.
+	"edge_region", "edge_worker_version", "if_none_match", "async_request",
 	capability.MetaNoPerfDisclosure,
 )
 
@@ -362,7 +372,6 @@ var reservedMetadataKeys = setOf(
 var callerSettableMetadataKeys = map[string]string{
 	// Caller requests the gateway reads by design; no plugin writes them.
 	"provider_lock": "the x-agentcc-provider-lock header's metadata form, checked against provider_lock's allow and deny lists like the header",
-	"if_none_match": "the edge cache's conditional request: a 304 only for the caller's own matching ETag",
 	// Ordinary caller dimensions the gateway writes only on one path, after
 	// intake and unconditionally there, so its own value always wins.
 	"customer_id":  "written by the auth plugin (priority 20, after intake) from the license claims under license auth",

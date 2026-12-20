@@ -11,7 +11,7 @@ import {
   useTheme,
 } from "@mui/material";
 import { formatDistanceToNow, parseISO } from "date-fns";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import PropTypes from "prop-types";
@@ -90,7 +90,10 @@ import useImmediateGridQueryTransition from "./useImmediateGridQueryTransition";
 import { endObserveListTimers } from "./observeActionTimers";
 import useSourceConfirmationHold from "./sourceConfirmationHold";
 import {
+  canRunPassiveListRefresh,
   dispatchObservePageChanged,
+  FOCUS_LIST_REFRESH_MIN_GAP_MS,
+  markPassiveListRefresh,
   OBSERVE_LIST_REFRESH_EVENT,
 } from "../observeEvents";
 import { getRandomId } from "src/utils/utils";
@@ -101,6 +104,7 @@ import {
 import { formatLatency } from "./formatters";
 import useObserveListScope from "./useObserveListScope";
 import SkillFilterPausedState from "./SkillFilterPausedState";
+import { TraceTemplateCell } from "./TraceCustomDisplaySection";
 import { SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID } from "./defaultColumns";
 import {
   skillsColumnDef,
@@ -409,6 +413,7 @@ const TraceGrid = React.forwardRef(
       // detail has not confirmed yet: responses are held until it is.
       sourceConfirmed = true,
       showErrors = false,
+      displayTemplate = null,
       compareType,
       // Only the visible grid of a primary/compare pair renders the drawer.
       hideDetailDrawer = false,
@@ -696,26 +701,59 @@ const TraceGrid = React.forwardRef(
       // datasource so rows from a different query are never presented as
       // current.
       const manualRefresh = () => refreshGrid(false);
-      const autoRefresh = () => {
+      const autoRefresh = (event) => {
         if (!enabled) return;
+        const isPassive = Boolean(event?.detail?.passive);
+        if (isPassive && !sourceConfirmed) return;
+        if (
+          isPassive &&
+          typeof document !== "undefined" &&
+          document.visibilityState === "hidden"
+        ) {
+          return;
+        }
         if (page > 1) {
-          dispatchObservePageChanged(page);
+          if (!isPassive) {
+            dispatchObservePageChanged(page);
+          }
           return;
         }
         // A held read has already left the in-flight map; it is still active.
         if (inFlightPageLoads.current.size > 0 || hasHeldRequests()) return;
         refreshGrid(false);
       };
+      // Independent freshness fallback when polling is off or TraceGrid is
+      // mounted without ObserveHeader: refresh page 1 when the tab returns.
+      const handleVisibilityRefresh = () => {
+        if (
+          !enabled ||
+          !sourceConfirmed ||
+          page > 1 ||
+          document.visibilityState !== "visible" ||
+          inFlightPageLoads.current.size > 0 ||
+          hasHeldRequests() ||
+          !canRunPassiveListRefresh(FOCUS_LIST_REFRESH_MIN_GAP_MS)
+        ) {
+          return;
+        }
+        markPassiveListRefresh();
+        refreshGrid(false);
+      };
       // A manual "Reload rows" reloads on any page; the timer defers.
       const listRefresh = (event) =>
-        event?.detail?.manual ? manualRefresh() : autoRefresh();
+        event?.detail?.manual ? manualRefresh() : autoRefresh(event);
       window.addEventListener("observe-refresh", manualRefresh);
       window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
+      document.addEventListener("visibilitychange", handleVisibilityRefresh);
       return () => {
         window.removeEventListener("observe-refresh", manualRefresh);
         window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
+        document.removeEventListener(
+          "visibilitychange",
+          handleVisibilityRefresh,
+        );
       };
-    }, [enabled, hasHeldRequests, page, refreshGrid]);
+    }, [enabled, hasHeldRequests, page, refreshGrid, sourceConfirmed]);
 
     // Keep the explicit reset event aligned with query-bound invalidation: both
     // paths clear AG Grid, the mirrored store, and the local header state.
@@ -1205,10 +1243,31 @@ const TraceGrid = React.forwardRef(
           sortable: canUsageSort && USAGE_SORT_COLUMNS.includes(col.field),
         }));
       };
+      const withDisplayTemplateColumn = (defs) => {
+        if (!displayTemplate || displayTemplate.enabled === false) return defs;
+        return [
+          {
+            colId: "__saved_view_display_template__",
+            headerName: "Custom Display",
+            field: "__saved_view_display_template__",
+            minWidth: 260,
+            flex: 1.5,
+            sortable: false,
+            filter: false,
+            resizable: true,
+            cellRenderer: TraceTemplateCell,
+            cellRendererParams: { displayTemplate },
+          },
+          ...defs,
+        ];
+      };
+
       // If columns are empty → return initial/default columnDefs
       if (!columns || columns.length === 0) {
         return {
-          columnDefs: displayColumns(TRACE_DEFAULT_COLUMNS),
+          columnDefs: withDisplayTemplateColumn(
+            displayColumns(TRACE_DEFAULT_COLUMNS),
+          ),
           bottomRow: [],
         };
       }
@@ -1257,14 +1316,14 @@ const TraceGrid = React.forwardRef(
         }
       }
       return {
-        columnDefs: displayColumns(columnDefsResult),
+        columnDefs: withDisplayTemplateColumn(displayColumns(columnDefsResult)),
         bottomRow: [
           {
             ...bottomRowObj,
           },
         ],
       };
-    }, [columns, showMetricsIds, canUsageSort, skillTracesEnabled, skillLinksExist, isPhone]);
+    }, [columns, showMetricsIds, canUsageSort, skillTracesEnabled, skillLinksExist, isPhone, displayTemplate]);
 
     useEffect(() => {
       return () => resetMetricIds();
@@ -1666,7 +1725,7 @@ const TraceGrid = React.forwardRef(
         )}
         {!hideDetailDrawer && detailDrawerMounted && (
           <React.Suspense fallback={null}>
-            <LazyTraceDetailDrawer refreshGrid={refreshGrid} />
+            <LazyTraceDetailDrawer refreshGrid={refreshGrid} displayTemplate={displayTemplate} />
           </React.Suspense>
         )}
         <NumberQuickFilterPopover

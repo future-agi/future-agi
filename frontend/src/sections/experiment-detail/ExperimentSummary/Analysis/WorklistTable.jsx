@@ -200,7 +200,7 @@ const WorklistTable = ({
   return (
     <AnalysisCard
       id="analysis-worklist"
-      icon="mdi:format-list-checks"
+      icon="solar:checklist-linear"
       title="Tasks to review"
       titleAdornment={
         <Stack
@@ -265,7 +265,7 @@ const WorklistTable = ({
               variant="outlined"
               component={RouterLink}
               to={gridHref}
-              startIcon={<Iconify icon="mdi:table" width={16} />}
+              startIcon={<Iconify icon="solar:table-linear" width={16} />}
             >
               {total === 1
                 ? "Open it in the grid"
@@ -277,7 +277,7 @@ const WorklistTable = ({
                 variant="outlined"
                 onClick={() => onReview(ids)}
                 startIcon={
-                  <Iconify icon="mdi:account-check-outline" width={16} />
+                  <Iconify icon="solar:user-check-linear" width={16} />
                 }
               >
                 {total === 1 ? "Review this task" : `Review these ${total}`}
@@ -289,7 +289,7 @@ const WorklistTable = ({
               component={RouterLink}
               to={links.addToDataset(current, activeTab)}
               startIcon={
-                <Iconify icon="mdi:database-plus-outline" width={16} />
+                <Iconify icon="solar:database-linear" width={16} />
               }
             >
               Add {fmtCount(total, "row")} to dataset…
@@ -346,7 +346,11 @@ const WorklistTable = ({
       {items.length === 0 ? (
         <EmptyState
           compact
-          icon={activeTab === "flaky" ? "mdi:sine-wave" : "mdi:check-all"}
+          icon={
+            activeTab === "flaky"
+              ? "solar:soundwave-linear"
+              : "solar:check-read-linear"
+          }
           title={
             activeTab === "flaky"
               ? `No flaky tasks on ${cand.label}`
@@ -556,7 +560,10 @@ const WorklistTable = ({
                               gap: 0.25,
                             }}
                           >
-                            <Iconify icon="mdi:compare-horizontal" width={14} />
+                            <Iconify
+                              icon="solar:transfer-horizontal-linear"
+                              width={14}
+                            />
                             Side by side
                           </Link>
                         </CustomTooltip>
@@ -598,7 +605,7 @@ const WorklistTable = ({
             sx={{ display: "inline-flex", alignItems: "center", gap: 0.25 }}
           >
             See all {total} in the grid
-            <Iconify icon="mdi:arrow-top-right" width={14} />
+            <Iconify icon="solar:arrow-right-up-linear" width={14} />
           </Link>
         </Stack>
       )}

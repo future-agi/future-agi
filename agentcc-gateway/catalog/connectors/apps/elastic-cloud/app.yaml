@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "elastic-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Elastic Cloud Observability"
 description: "Provision Elastic Cloud Observability deployments, Kibana APM, traffic filters, and snapshots."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://www.elastic.co/guide/en/cloud/current/ec-restful-api.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.elastic.co/guide/en/cloud/current/ec-restful-api.html"

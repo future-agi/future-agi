@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from accounts.admin import CustomUserAdmin
 from accounts.models import User
-from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.auth_token import AuthToken, AuthTokenOrigin, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.user import ACTIVATED_AT_INTRODUCED, DEACTIVATION_SOURCE_STAFF
@@ -152,7 +152,9 @@ class TestEverActivatedWithoutAStamp:
     it; since the stamp, an accepted invite for its address no longer counts.
     The property and the filter agree."""
 
-    @pytest.mark.parametrize("history", ["refresh_token", "accepted_invite"])
+    @pytest.mark.parametrize(
+        "history", ["refresh_token", "saml_token", "last_login", "accepted_invite"]
+    )
     def test_history_marks_an_unstamped_account_as_once_active(
         self, history, inviter, stamp_org
     ):
@@ -166,6 +168,17 @@ class TestEverActivatedWithoutAStamp:
                 is_active=False,
                 last_used_at=timezone.now(),
             )
+        elif history == "saml_token":
+            # SAML SSO issues an access token without a refresh token.
+            AuthToken.objects.create(
+                user=account,
+                auth_type=AuthTokenType.ACCESS.value,
+                auth_origin=AuthTokenOrigin.SAML.value,
+                is_active=False,
+                last_used_at=timezone.now(),
+            )
+        elif history == "last_login":
+            User.objects.filter(pk=account.pk).update(last_login=timezone.now())
         else:
             # Any organization, any letter case of the address.
             OrganizationInvite.objects.create(
@@ -247,6 +260,8 @@ class TestEverActivatedWithoutAStamp:
         "history, counts",
         [
             ("refresh_token", True),
+            ("saml_token", True),
+            ("last_login", True),
             ("own_organization", True),
             ("accepted_invite", False),
         ],
@@ -254,9 +269,10 @@ class TestEverActivatedWithoutAStamp:
     def test_only_an_accepted_invite_stops_counting_since_the_stamp(
         self, history, counts, inviter, stamp_org
     ):
-        # A refresh token and the account's own organization belong to this
-        # row. An accepted invite is matched by address and may be left from a
-        # deleted account with that address, so it counts only before the stamp.
+        # A refresh token, a SAML sign-in token, a recorded last_login, and
+        # the account's own organization belong to this row. An accepted invite
+        # is matched by address and may be left from a deleted account with
+        # that address, so it counts only before the stamp.
         account = _create(
             "stamp-since@futureagi.com",
             is_active=False,
@@ -272,6 +288,16 @@ class TestEverActivatedWithoutAStamp:
                 is_active=False,
                 last_used_at=timezone.now(),
             )
+        elif history == "saml_token":
+            AuthToken.objects.create(
+                user=account,
+                auth_type=AuthTokenType.ACCESS.value,
+                auth_origin=AuthTokenOrigin.SAML.value,
+                is_active=False,
+                last_used_at=timezone.now(),
+            )
+        elif history == "last_login":
+            User.objects.filter(pk=account.pk).update(last_login=timezone.now())
         elif history == "accepted_invite":
             OrganizationInvite.objects.create(
                 organization=stamp_org,

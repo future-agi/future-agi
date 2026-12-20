@@ -230,3 +230,143 @@ def validate_provider_api_key(provider: str | None, api_key: str | None) -> str:
         status_code=status_code,
     )
     return KEY_VERIFICATION_NOT_VERIFIED
+
+
+# Native Model Hub providers whose saved key is used to list the provider's
+# own model catalog. The listing reuses the probe's endpoint and
+# auth header, so the key only ever goes to the provider's fixed host.
+_MODEL_LISTING_PROVIDERS = frozenset({"openai", "anthropic", "gemini", "google"})
+# Upper bound on how many ids one listing stores, and on each id's length.
+_MAX_LISTED_MODELS = 2000
+_MAX_MODEL_ID_LENGTH = 256
+
+
+class ProviderModelListingError(RuntimeError):
+    """The provider's model listing failed; the message never carries the key."""
+
+
+def supports_provider_model_listing(provider: str | None) -> bool:
+    return (provider or "").strip().lower() in _MODEL_LISTING_PROVIDERS
+
+
+def _listed_model_ids(auth_mode: str, body: Any) -> list[str]:
+    if not isinstance(body, dict):
+        raise ProviderModelListingError("Provider model listing was not a JSON object.")
+    ids: list[str] = []
+    if auth_mode == "google":
+        for item in body.get("models") or []:
+            name = item.get("name") if isinstance(item, dict) else None
+            if isinstance(name, str) and name.startswith("models/"):
+                name = name[len("models/") :]
+            if isinstance(name, str):
+                ids.append(name)
+    else:
+        for item in body.get("data") or []:
+            model_id = item.get("id") if isinstance(item, dict) else None
+            if isinstance(model_id, str):
+                ids.append(model_id)
+    return ids
+
+
+def _cleaned_model_ids(ids: list[str]) -> list[str]:
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for model_id in ids:
+        model_id = model_id.strip()
+        if not model_id or len(model_id) > _MAX_MODEL_ID_LENGTH or model_id in seen:
+            continue
+        if len(cleaned) >= _MAX_LISTED_MODELS:
+            # A cut-down list is not the catalog: never store one.
+            raise ProviderModelListingError("Provider model listing is too long.")
+        seen.add(model_id)
+        cleaned.append(model_id)
+    return cleaned
+
+
+def list_provider_models(provider: str | None, api_key: str | None) -> list[str]:
+    """List the model ids a native OpenAI, Anthropic or Google key can use.
+
+    Returns ``[]`` when listing does not apply: the provider has no listing
+    here, the key is unusable, or save-time upstream calls are disabled
+    (``VALIDATE_PROVIDER_KEYS_ON_SAVE``; off in tests and air-gapped
+    installs). Raises ``ProviderModelListingError`` when the provider call
+    fails, so a caller never mistakes a failure for an empty catalog.
+    """
+    canonical = (provider or "").strip().lower()
+    if canonical not in _MODEL_LISTING_PROVIDERS:
+        return []
+    if not isinstance(api_key, str) or _has_invalid_key_chars(api_key):
+        return []
+    if not should_validate_provider_keys_on_save():
+        return []
+
+    url, auth_mode = _PROVIDER_PROBES[canonical]
+    secret = api_key.strip()
+    headers: dict[str, str] = {}
+    params: dict[str, str] = {}
+    if auth_mode == "bearer":
+        headers["Authorization"] = f"Bearer {secret}"
+    elif auth_mode == "anthropic":
+        headers["x-api-key"] = secret
+        headers["anthropic-version"] = "2023-06-01"
+        params["limit"] = "1000"
+    elif auth_mode == "google":
+        headers["x-goog-api-key"] = secret
+        params["pageSize"] = "1000"
+
+    ids: list[str] = []
+    for _ in range(_MAX_LISTING_PAGES):
+        body = _listing_page(url, headers, params)
+        ids.extend(_listed_model_ids(auth_mode, body))
+        next_query = _next_page_query(auth_mode, body)
+        if next_query is None:
+            return _cleaned_model_ids(ids)
+        if not next_query:
+            break
+        params = {**params, **next_query}
+    # More pages than were read: a partial catalog is never stored, so the
+    # caller keeps what it had.
+    raise ProviderModelListingError("Provider model listing has more pages.")
+
+
+# How many pages of one model listing are read before it counts as partial.
+_MAX_LISTING_PAGES = 20
+
+
+def _listing_page(url: str, headers: dict[str, str], params: dict[str, str]) -> Any:
+    try:
+        response = requests.get(
+            url,
+            headers=headers,
+            params=params or None,
+            timeout=_PROBE_TIMEOUT_SECONDS,
+            allow_redirects=False,
+        )
+    except requests.exceptions.RequestException as exc:
+        raise ProviderModelListingError(
+            f"Provider model listing failed ({type(exc).__name__})."
+        ) from None
+    status_code = getattr(response, "status_code", 0)
+    if not 200 <= status_code < 300:
+        raise ProviderModelListingError(
+            f"Provider model listing answered HTTP {status_code}."
+        )
+    try:
+        return response.json()
+    except ValueError:
+        raise ProviderModelListingError(
+            "Provider model listing was not valid JSON."
+        ) from None
+
+
+def _next_page_query(auth_mode: str, body: Any) -> dict[str, str] | None:
+    """None on the last page; the next page's query, or {} when the
+    provider says there is more but gives no way to ask for it."""
+    if auth_mode == "google":
+        token = body.get("nextPageToken")
+        return {"pageToken": token} if isinstance(token, str) and token else None
+    if body.get("has_more") is not True:
+        return None
+    cursor = body.get("last_id")
+    param = "after_id" if auth_mode == "anthropic" else "after"
+    return {param: cursor} if isinstance(cursor, str) and cursor else {}

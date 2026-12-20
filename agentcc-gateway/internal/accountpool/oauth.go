@@ -260,9 +260,10 @@ type OpenAICodexClaims struct {
 
 // OAuthCallbackResult is returned when a callback successfully exchanges a code for tokens.
 type OAuthCallbackResult struct {
-	Account  *AccountView `json:"account"`
-	Provider string       `json:"provider"`
-	State    string       `json:"state"`
+	Account     *AccountView        `json:"account"`
+	Provider    string              `json:"provider"`
+	State       string              `json:"state"`
+	Credentials *CredentialMaterial `json:"credentials,omitempty"`
 }
 
 type oauthPendingState struct {
@@ -584,7 +585,16 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 	q := u.Query()
 	if provKey == "openrouter-oauth" {
 		if redirectURI != "" {
-			q.Set("callback_url", redirectURI)
+			cbWithState := redirectURI
+			if parsedCB, cbErr := url.Parse(redirectURI); cbErr == nil {
+				cbQ := parsedCB.Query()
+				if cbQ.Get("state") == "" {
+					cbQ.Set("state", state)
+					parsedCB.RawQuery = cbQ.Encode()
+				}
+				cbWithState = parsedCB.String()
+			}
+			q.Set("callback_url", cbWithState)
 		}
 		q.Set("code_challenge", challenge)
 		q.Set("code_challenge_method", "S256")

@@ -4,7 +4,9 @@ Organizations that already configured an active SAML 2.0 Identity Provider
 (``SAMLMetadataModel(deleted=False)``) before SAML SSO was gated under the
 Enterprise Security Pack receive a per-organization ``has_saml_sso=True``
 ``PlanEntitlement`` override during deployment/migration so existing logins
-never break on upgrade.
+never break on upgrade. The row uses plan ``grandfathered``, the same marker
+as usage migration 0044, which the Cloud entitlement sync keeps and which an
+explicit per-organization row overrides.
 """
 
 from __future__ import annotations
@@ -25,11 +27,8 @@ def grandfather_saml_sso_organizations(*, dry_run: bool = False) -> dict[str, in
     """
     from django.db import connection
 
-    from ee.usage.models.usage import (
-        OrganizationSubscription,
-        PlanChoices,
-        PlanEntitlement,
-    )
+    from ee.usage.models.usage import OrganizationSubscription, PlanEntitlement
+    from ee.usage.services.entitlements import GRANDFATHERED_PLAN
     from saml2_auth.models import SAMLMetadataModel
 
     existing_tables = set(connection.introspection.table_names())
@@ -52,21 +51,14 @@ def grandfather_saml_sso_organizations(*, dry_run: bool = False) -> dict[str, in
     if not active_org_ids:
         return {"grandfathered": 0, "skipped_existing": 0}
 
+    # Any per-org row, live or soft-deleted, is a decision already made: a
+    # revoked grandfather row must not come back on the next deploy.
     existing_override_org_ids = set(
-        PlanEntitlement.objects.filter(
+        PlanEntitlement.all_objects.filter(
             feature=SAML_SSO_FEATURE_KEY,
             organization_id__in=active_org_ids,
-            deleted=False,
         ).values_list("organization_id", flat=True)
     )
-
-    plan_by_org = dict(
-        OrganizationSubscription.objects.filter(
-            organization_id__in=active_org_ids,
-            deleted=False,
-        ).values_list("organization_id", "plan")
-    )
-    valid_plans = {choice.value for choice in PlanChoices}
 
     grandfathered = 0
     skipped_existing = 0
@@ -76,12 +68,10 @@ def grandfather_saml_sso_organizations(*, dry_run: bool = False) -> dict[str, in
             skipped_existing += 1
             continue
 
-        raw_plan = plan_by_org.get(org_id)
-        plan = raw_plan if raw_plan in valid_plans else PlanChoices.FREE
         if not dry_run:
             PlanEntitlement.objects.create(
                 feature=SAML_SSO_FEATURE_KEY,
-                plan=plan,
+                plan=GRANDFATHERED_PLAN,
                 organization_id=org_id,
                 value_bool=True,
                 value_int=None,

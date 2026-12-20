@@ -487,7 +487,11 @@ export default function ClusterHeadlineCard({
               Analyzed {data?.analyzedAt ?? "just now"}
             </Typography>
             {!readOnly && (
-              <CustomTooltip show title="Re-run analysis (1 credit)" arrow>
+              <CustomTooltip
+                show
+                title="Re-run analysis (billed by measured usage)"
+                arrow
+              >
                 <Box
                   onClick={(e) => {
                     e.stopPropagation();

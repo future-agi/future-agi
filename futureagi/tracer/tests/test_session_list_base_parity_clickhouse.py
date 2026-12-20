@@ -353,6 +353,7 @@ def application_facts(current_writer, monkeypatch):
     )
     native_label_schema(
         writer.store.client,
+        project_id=writer.lease.project_id,
         sessions=[(session, "external session"), (other, "external other")],
         users=[
             (old_user, "latest user", "synthetic", "synthetic-hash"),

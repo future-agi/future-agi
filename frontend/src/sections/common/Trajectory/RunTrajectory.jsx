@@ -164,7 +164,7 @@ function NoTrace({ reason, compact }) {
       data-testid="trajectory-no-trace"
     >
       <Iconify
-        icon="mdi:timeline-remove-outline"
+        icon="solar:forbidden-circle-linear"
         width={22}
         sx={{ color: "text.disabled" }}
       />
@@ -769,7 +769,7 @@ export default function RunTrajectory({
             size="small"
             color="inherit"
             onClick={() => setObserveOpen(true)}
-            endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+            endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
             sx={{ typography: "s2", color: "text.secondary", flexShrink: 0 }}
           >
             Open in Observe
@@ -818,7 +818,11 @@ export default function RunTrajectory({
       }}
     >
       <Iconify
-        icon={detailExpanded ? "mdi:chevron-down" : "mdi:chevron-right"}
+        icon={
+          detailExpanded
+            ? "solar:alt-arrow-down-linear"
+            : "solar:alt-arrow-right-linear"
+        }
         width={16}
       />
       <Typography typography="s2" fontWeight="fontWeightSemiBold" noWrap>

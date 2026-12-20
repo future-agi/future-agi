@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "jwplayer"
-version: "1.0.0"
+version: "1.0.1"
 name: "JW Player"
 description: "Deliver video streaming catalogs, dynamic playlists, and SSAI ad schedules via JW Player."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.jwplayer.com/platform/reference/introduction"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.jwplayer.com/platform/reference/introduction"

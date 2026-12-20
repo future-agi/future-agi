@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "aftership"
-version: "1.0.0"
+version: "1.0.1"
 name: "AfterShip"
 description: "Track parcels across 1,100+ couriers with predictive delivery dates and webhooks in AfterShip."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.aftership.com/docs/tracking/quickstart/api-quick-start"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.aftership.com/docs/tracking/quickstart/api-quick-start"

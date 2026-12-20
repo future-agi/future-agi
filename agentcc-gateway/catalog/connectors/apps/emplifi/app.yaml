@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "emplifi"
-version: "1.0.0"
+version: "1.0.1"
 name: "Emplifi"
 description: "Unified social media marketing and analytics cloud for cross-network publishing and benchmarks."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.emplifi.io/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.emplifi.io/docs"

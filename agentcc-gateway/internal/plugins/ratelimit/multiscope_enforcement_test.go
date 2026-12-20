@@ -571,7 +571,7 @@ func TestRedis_ConfigKeyTPMSharedAcrossReplicasAndEmitsHeaders(t *testing.T) {
 	}
 }
 
-// Regression test for Item 2 (OME-1057): model-scope 429 error metadata never
+// Regression test: model-scope 429 error metadata never
 // echoes a model ID or routed ARN in the JSON body while x-agentcc-ratelimit-scope
 // masks rc.RoutedModel back to rc.Model.
 func TestMultiScope_ModelScopeRefusalMasksRoutedModelAndKeepsMetadataSafe(t *testing.T) {

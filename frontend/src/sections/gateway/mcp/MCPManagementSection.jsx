@@ -30,15 +30,14 @@ import { GatewayPageFrame, GatewayStatusChip } from "../components/frame";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import {
   useGatewayConfig,
-  SavedButNotAppliedError,
   useReloadConfig,
 } from "../providers/hooks/useGatewayConfig";
 import { useGatewayContext } from "../context/useGatewayContext";
-import { apiErrorMessage } from "./api";
 import { useMCPStatus } from "./hooks/useMCPConfig";
-import { useMCPConfigPatch } from "./hooks/useMCPConfigPatch";
-import { confirmedTurnOn } from "./turnOnToast";
+import { useMCPToggleActions } from "./hooks/useMCPToggleActions";
 import McpIcon from "./components/McpIcon";
+import { MCPClientsBlockedNotice } from "./clients/MCPClientsAccessNotice";
+import { isClientOAuthStatusKnown } from "./clients/clientStatus";
 import MCPStatusBanner, {
   MCP_ORG_OFF_HINT,
   MCP_ORG_OFF_LINE,
@@ -46,7 +45,6 @@ import MCPStatusBanner, {
   mcpVerdict,
 } from "./MCPStatusBanner";
 import TurnOffMCPDialog from "./TurnOffMCPDialog";
-import { isMCPEnabled, isMCPTurnedOff } from "./utils";
 import {
   MCP_TAB_PARAM,
   isVisibleMCPTab,
@@ -54,6 +52,7 @@ import {
   shownMCPTabs,
 } from "./tabs";
 import { isMCPRuntimeOff } from "./hooks/mcpRuntimeState";
+import { isHostedClosed, isHostedDeployment } from "./hooks/hostedAvailability";
 import { usePendingApprovalCount } from "./hooks/usePendingApprovalCount";
 import { toolCallFeatures } from "./hooks/useMCPToolCallFeatures";
 import {
@@ -71,19 +70,6 @@ import PlaygroundTab from "./playground/PlaygroundTab";
 // client grants remain independently revocable when client OAuth is enabled.
 // The bar's tabs follow deployment capabilities
 // (tabs.js shownMCPTabs).
-
-// Client authorization is a deployment gate (AGENTCC_MCP_CLIENT_OAUTH_ENABLED,
-// agentcc/mcp_features.py), never organization-writable configuration, so no
-// one turns it on from this page. An Owner or Admin reads who does and how;
-// anyone else is pointed at an Owner or Admin.
-const CLIENTS_OFF_MEMBER_LINE =
-  "Client authorization is off. Ask an Owner or Admin of this organization to turn it on.";
-const CLIENTS_OFF_ADMIN_LINE =
-  "Client authorization is off for this deployment. It lets MCP clients sign in to the gateway with OAuth instead of a personal gateway API key.";
-const CLIENTS_OFF_ADMIN_REMEDY =
-  "It is a deployment setting, so it can't be turned on from this page. For a self-hosted gateway, ask your operator to set AGENTCC_MCP_CLIENT_OAUTH_ENABLED to true for both the platform and the gateway, turn on mcp.oauth, and restart both.";
-const CLIENTS_SETUP_DOCS =
-  'Setup steps: docs/gateway/mcp.md, section "Independent deployment sub-features", in your Future AGI checkout.';
 
 // A tab MCP being off for the organization holds back. It opens as before;
 // the tab row's org-off rule dims it while it is not the open tab.
@@ -266,7 +252,11 @@ OffNoticeTab.propTypes = {
 };
 
 const MCPManagementSection = () => {
-  const { gatewayId } = useGatewayContext();
+  const {
+    gatewayId,
+    hosted: gatewayHosted,
+    deploymentModeConfirmed,
+  } = useGatewayContext();
   const { currentOrganizationId } = useOrganization();
   // Drafts and answers live only in this mounted session, never in URLs or
   // browser storage. A different organization or gateway starts a new session.
@@ -274,11 +264,17 @@ const MCPManagementSection = () => {
     <MCPManagementSession
       key={JSON.stringify([currentOrganizationId, gatewayId])}
       gatewayId={gatewayId}
+      gatewayHosted={gatewayHosted}
+      deploymentModeConfirmed={deploymentModeConfirmed}
     />
   );
 };
 
-const MCPManagementSession = ({ gatewayId }) => {
+const MCPManagementSession = ({
+  gatewayId,
+  gatewayHosted,
+  deploymentModeConfirmed,
+}) => {
   const { tab: pathSlug } = useParams();
   const [searchParams] = useSearchParams();
   const fromConnector = Boolean(
@@ -308,7 +304,19 @@ const MCPManagementSession = ({ gatewayId }) => {
     !statusError && mcpStatus?.features?.client_installs === true;
   // Share the cache's last authoritative restriction with live-list guards;
   // the current verdict still reports rejected or semantically failed reads.
-  const mcpOff = isMCPRuntimeOff(mcpStatus);
+  const hostedDeployment = isHostedDeployment({
+    status: mcpStatus,
+    gatewayHosted,
+    deploymentModeConfirmed,
+  });
+  const hostedClosed = isHostedClosed({
+    status: mcpStatus,
+    isError: statusError,
+    isLoading: statusLoading,
+    gatewayHosted,
+    deploymentModeConfirmed,
+  });
+  const mcpOff = isMCPRuntimeOff(mcpStatus) || hostedClosed;
   const { explorer: toolCallExplorer } = toolCallFeatures({
     data: mcpStatus,
     isError: statusError,
@@ -339,6 +347,8 @@ const MCPManagementSession = ({ gatewayId }) => {
     status: mcpStatus,
     isError: statusError,
     mcpConfig,
+    hosted: hostedDeployment,
+    deploymentModeConfirmed,
   });
   // The banner says MCP is off for this organization; each tab says what
   // adding does there. The banner's Turn on MCP stays the one action. Try a
@@ -391,15 +401,12 @@ const MCPManagementSession = ({ gatewayId }) => {
   const tabIndex = resolveMCPTabIndex(requestedSlug, tabs);
   const { Content, disabled, slug, offNotice } = tabs[tabIndex];
   // A cached capability can keep its tab in the bar, but cannot open grants.
-  const clientStatusKnown =
-    isFetchedAfterMount &&
-    fetchStatus === "idle" &&
-    !statusError &&
-    typeof mcpStatus?.enabled === "boolean" &&
-    (mcpStatus.reason == null ||
-      mcpStatus.reason === "gateway_not_org_scoped" ||
-      isMCPTurnedOff(mcpStatus)) &&
-    typeof mcpStatus.features?.client_oauth === "boolean";
+  const clientStatusKnown = isClientOAuthStatusKnown({
+    isFetchedAfterMount,
+    fetchStatus,
+    statusError,
+    mcpStatus,
+  });
   const clientsBlocked =
     slug === "clients" && !(clientStatusKnown && clientOAuth);
   const narrow = useCardLayout();
@@ -510,31 +517,26 @@ const MCPManagementSession = ({ gatewayId }) => {
   // offers Turn on MCP.
   const { canEdit } = useGatewayAdmin();
   const reloadMutation = useReloadConfig();
-  const patch = useMCPConfigPatch(gatewayId);
-  const canTurnOff =
-    canEdit &&
-    Boolean(gatewayId) &&
-    !mcpOff &&
-    !statusError &&
-    mcpStatus !== undefined &&
-    (verdict.kind === "on" || verdict.kind === "empty") &&
-    (mcpConfig?.enabled === true || isMCPEnabled(mcpStatus));
-  const [turnOffOpen, setTurnOffOpen] = useState(false);
-  const [turnOffError, setTurnOffError] = useState(null);
-  const turnOffShown = turnOffOpen && canTurnOff;
-  // A save answers after the render that sent it, so its error handler reads
-  // here whether the question is still on screen.
-  const turnOffShownRef = useRef(turnOffShown);
-  useEffect(() => {
-    turnOffShownRef.current = turnOffShown;
-  }, [turnOffShown]);
-  // The question closes when MCP stops reading as on (for example a status
-  // read fails), so it never opens again by itself when the status recovers.
-  useEffect(() => {
-    if (canTurnOff) return;
-    setTurnOffOpen(false);
-    setTurnOffError(null);
-  }, [canTurnOff]);
+  const {
+    canTurnOff,
+    isPending: togglePending,
+    turnOffShown,
+    turnOffError,
+    openTurnOff,
+    closeTurnOff,
+    turnOn,
+    turnOff,
+  } = useMCPToggleActions({
+    gatewayId,
+    canEdit,
+    mcpOff,
+    statusError,
+    mcpStatus,
+    mcpConfig,
+    verdict,
+    refetchConfig,
+    refetchStatus,
+  });
 
   const handleTabChange = useCallback(
     (_, index) => {
@@ -564,69 +566,6 @@ const MCPManagementSession = ({ gatewayId }) => {
         enqueueSnackbar("Failed to reload config", { variant: "error" });
       },
     });
-  };
-
-  const turnOn = () => {
-    if (!canEdit || mcpOff || patch.isPending || !gatewayId) return;
-    patch.mutate(
-      { enabled: true },
-      {
-        onSuccess: async (result) => {
-          if (result?.gateway_synced === false) {
-            enqueueSnackbar(new SavedButNotAppliedError(result).message, {
-              variant: "warning",
-            });
-          } else {
-            // What the re-read configuration and status confirm.
-            const { message, variant } = await confirmedTurnOn({
-              refetchConfig,
-              refetchStatus,
-            });
-            enqueueSnackbar(message, { variant });
-          }
-        },
-        onError: (err) =>
-          enqueueSnackbar(apiErrorMessage(err, "MCP could not be turned on."), {
-            variant: "error",
-          }),
-      },
-    );
-  };
-
-  const openTurnOff = () => {
-    setTurnOffError(null);
-    setTurnOffOpen(true);
-  };
-
-  // The same write as turnOn, with the off value. Nothing changes on the
-  // page until it lands; a failure stays in the dialog, and MCP stays on. If
-  // the dialog closed while the save was pending, the failure shows as an
-  // error toast, as Turn on MCP's does.
-  const turnOff = () => {
-    if (!canTurnOff || patch.isPending) return;
-    setTurnOffError(null);
-    patch.mutate(
-      { enabled: false },
-      {
-        onSuccess: (result) => {
-          setTurnOffOpen(false);
-          if (result?.gateway_synced === false) {
-            enqueueSnackbar(new SavedButNotAppliedError(result).message, {
-              variant: "warning",
-            });
-          } else {
-            enqueueSnackbar("MCP turned off for this organization", {
-              variant: "success",
-            });
-          }
-        },
-        onError: (err) => {
-          const message = apiErrorMessage(err, "MCP could not be turned off.");
-          if (turnOffShownRef.current) setTurnOffError(message);
-          else enqueueSnackbar(message, { variant: "error" });
-        },
-      },
-    );
   };
 
   const renderNavigation = () =>
@@ -766,7 +705,7 @@ const MCPManagementSession = ({ gatewayId }) => {
             <Button
               variant="outlined"
               onClick={openTurnOff}
-              disabled={patch.isPending}
+              disabled={togglePending}
             >
               Turn off MCP
             </Button>
@@ -787,7 +726,7 @@ const MCPManagementSession = ({ gatewayId }) => {
         isError={statusError}
         mcpConfig={mcpConfig}
         onTurnOn={canEdit ? turnOn : undefined}
-        turningOn={patch.isPending}
+        turningOn={togglePending}
         onRetry={refetchStatus ? () => refetchStatus() : undefined}
         retrying={statusFetching}
         titleId={bannerTitleId}
@@ -856,50 +795,14 @@ const MCPManagementSession = ({ gatewayId }) => {
               </Typography>
             )}
             {clientsBlocked && (
-              <>
-                {clientStatusKnown && canEdit ? (
-                  <Box
-                    data-testid="mcp-clients-off-admin"
-                    sx={{
-                      maxWidth: 640,
-                      minWidth: 0,
-                      overflowWrap: "anywhere",
-                    }}
-                  >
-                    <Typography>{CLIENTS_OFF_ADMIN_LINE}</Typography>
-                    <Typography
-                      variant="body2"
-                      color="text.secondary"
-                      sx={{ mt: 0.5 }}
-                    >
-                      {CLIENTS_OFF_ADMIN_REMEDY}
-                    </Typography>
-                    <Typography
-                      variant="body2"
-                      color="text.secondary"
-                      sx={{ mt: 0.5 }}
-                    >
-                      {CLIENTS_SETUP_DOCS}
-                    </Typography>
-                  </Box>
-                ) : (
-                  <Typography>
-                    {clientStatusKnown
-                      ? CLIENTS_OFF_MEMBER_LINE
-                      : fetchStatus === "fetching"
-                        ? "Checking MCP client status."
-                        : "MCP client status could not be checked."}
-                  </Typography>
-                )}
-                {/* Status errors and unreachable gateways already have a retry in the banner. */}
-                {!clientStatusKnown &&
-                  !statusError &&
-                  verdict.kind !== "unreachable" &&
-                  fetchStatus === "idle" &&
-                  refetchStatus && (
-                    <Button onClick={() => refetchStatus()}>Try again</Button>
-                  )}
-              </>
+              <MCPClientsBlockedNotice
+                clientStatusKnown={clientStatusKnown}
+                canEdit={canEdit}
+                fetchStatus={fetchStatus}
+                statusError={statusError}
+                unreachable={verdict.kind === "unreachable"}
+                refetchStatus={refetchStatus}
+              />
             )}
             {!disabled && !playgroundActive && !clientsBlocked && (
               <Content
@@ -926,15 +829,19 @@ const MCPManagementSession = ({ gatewayId }) => {
       )}
       <TurnOffMCPDialog
         open={turnOffShown}
-        pending={Boolean(patch.isPending)}
+        pending={Boolean(togglePending)}
         error={turnOffError}
-        onCancel={() => setTurnOffOpen(false)}
+        onCancel={closeTurnOff}
         onConfirm={turnOff}
       />
     </GatewayPageFrame>
   );
 };
 
-MCPManagementSession.propTypes = { gatewayId: PropTypes.string };
+MCPManagementSession.propTypes = {
+  gatewayId: PropTypes.string,
+  gatewayHosted: PropTypes.bool,
+  deploymentModeConfirmed: PropTypes.bool,
+};
 
 export default MCPManagementSection;

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "shutterstock"
-version: "1.0.0"
+version: "1.0.1"
 name: "Shutterstock"
 description: "Search and license commercial photos, 4K video clips, editorial media, and audio on Shutterstock."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api-reference.shutterstock.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api-reference.shutterstock.com/"

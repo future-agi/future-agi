@@ -216,8 +216,11 @@ def test_listing_hides_epoch_tools_without_the_entitlement(
     assert OPEN_NAMES <= enabled
     assert (EPOCH_NAMES <= enabled) is entitled
     assert bool(EPOCH_NAMES & enabled) is entitled
-    # One check per listing, for the connection's organization.
-    assert checked == [("fix_my_agent", str(mcp_connection.organization_id))]
+    # One check per relevant feature per listing, for the connection's organization.
+    org_id = str(mcp_connection.organization_id)
+    assert ("fix_my_agent", org_id) in checked
+    assert len(checked) == len(set(checked))
+    assert all(checked_org == org_id for _, checked_org in checked)
 
 
 @pytest.mark.django_db

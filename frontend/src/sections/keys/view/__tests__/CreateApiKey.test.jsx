@@ -9,6 +9,7 @@ import {
 import { enqueueSnackbar } from "notistack";
 import { handleError } from "src/utils/queryErrorHandler";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { REPLAY_BLOCK_CLASS } from "src/utils/sessionReplayPolicy";
 import CreateApiKey from "../CreateApiKey";
 
 const mocks = vi.hoisted(() => ({ post: vi.fn() }));
@@ -173,5 +174,20 @@ describe("CreateApiKey", () => {
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
     fireEvent.keyDown(screen.getByLabelText(/Key name/), { key: "Enter" });
     expect(mocks.post).not.toHaveBeenCalled();
+  });
+
+  it("marks the revealed API key and secret key container as replay-blocked", async () => {
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText(/Key name/), {
+      target: { value: "ci key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    const apiKeyInput = await screen.findByLabelText("API key");
+    const blockedAncestor = apiKeyInput.closest(
+      `[data-sentry-block].${REPLAY_BLOCK_CLASS}`,
+    );
+    expect(blockedAncestor).not.toBeNull();
   });
 });

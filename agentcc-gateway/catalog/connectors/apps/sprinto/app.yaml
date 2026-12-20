@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sprinto"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sprinto"
 description: "Continuous security compliance automation mapping entity checks to SOC 2, ISO 27001, and GDPR."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.sprinto.com/api-reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.sprinto.com/api-reference"

@@ -37,7 +37,7 @@ from model_hub.services.skills_hub.v11.types import (
 from tfc.utils.serializer_fields import JsonValueField
 
 JOB_STATUSES = sorted(ACTIVE_JOB_STATUSES | TERMINAL_JOB_STATUSES)
-VARIANTS = ["candidate", "production", "without_target"]
+VARIANTS = ["candidate", "production", "without_target", "base"]
 VERDICTS = ["pass", "fail", "not_applicable", "not_graded", "unverifiable"]
 ATTEMPT_STATUSES = [
     "not_started",
@@ -335,6 +335,19 @@ class CandidateRef(HubV11Serializer):
         )
 
 
+class RunCandidateRef(CandidateRef):
+    """Draft, version, or a completed revision proposal checked against its base."""
+
+    kind = s.ChoiceField(choices=["draft", "version", "assist_proposal"])
+    proposal_id = s.UUIDField(required=False)
+
+    def validate(self, attrs):
+        field = {"draft": "revision", "version": "version"}.get(
+            attrs["kind"], "proposal_id"
+        )
+        return _branch(attrs, {"kind", "digest", field})
+
+
 class CompetitorRef(HubV11Serializer):
     skill_id = s.UUIDField()
     version = Integer(min_value=1)
@@ -365,12 +378,14 @@ class RunBudget(HubV11Serializer):
 
 
 class RunConfig(HubV11Serializer):
-    candidate = CandidateRef()
+    # Subclasses may narrow this to the plain draft/version reference.
+    candidate: CandidateRef = RunCandidateRef()
     cases = CaseSelection()
     baselines = s.ListField(
-        child=s.ChoiceField(choices=["production", "without_target"]),
+        child=s.ChoiceField(choices=["production", "without_target", "base"]),
         min_length=1,
         max_length=2,
+        help_text="base is accepted only, and alone, for an assist_proposal.",
     )
     competitors = CompetitorRef(many=True, max_length=5)
     model = ModelConfig()
@@ -382,6 +397,15 @@ class RunConfig(HubV11Serializer):
     parent_run_id = s.UUIDField(allow_null=True)
 
     def validate(self, attrs):
+        proposal = attrs["candidate"]["kind"] == "assist_proposal"
+        if proposal and (
+            attrs["baselines"] != ["base"]
+            or attrs["competitors"]
+            or attrs["parent_run_id"] is not None
+        ):
+            raise s.ValidationError("Compare a proposal only with its base draft.")
+        if not proposal and "base" in attrs["baselines"]:
+            raise s.ValidationError("Only a revision proposal has a base draft.")
         v11_limits.validate_run_limits(
             attrs, skill_id=self.context.get("skill_id"), deployment_limits=False
         )
@@ -528,6 +552,10 @@ class TestRunPreview(HubV11Serializer):
     production_event_id = s.UUIDField(allow_null=True)
     release_revision = Integer()
     competitors = SnapshotIdentity(many=True)
+    base = SnapshotIdentity(
+        allow_null=True, help_text="Frozen base draft of a revision proposal check."
+    )
+    assist_proposal_id = s.UUIDField(allow_null=True)
     case_count = Integer()
     variant_count = Integer()
     repetitions = Integer()
@@ -631,7 +659,7 @@ class Decision(HubV11Serializer):
 
 
 class AnswerComparison(HubV11Serializer):
-    baseline = s.ChoiceField(choices=["production", "without_target"])
+    baseline = s.ChoiceField(choices=["production", "without_target", "base"])
     matched_cases = Integer()
     expected_cases = Integer()
     delta_percentage_points = s.FloatField(allow_null=True)
@@ -652,6 +680,8 @@ class RunSummary(HubV11Serializer):
     candidate = SnapshotIdentity()
     production = SnapshotIdentity(allow_null=True)
     competitors = SnapshotIdentity(many=True)
+    base = SnapshotIdentity(allow_null=True)
+    assist_proposal_id = s.UUIDField(allow_null=True)
     suite_revision = Integer(allow_null=True)
     selected_case_ids = s.ListField(child=s.UUIDField())
     full_suite = Boolean()
@@ -856,13 +886,16 @@ _ASSIST_FIELDS = {
     "description": _ASSIST_COMMON
     | {"revision", "expected_digest", "source_run_id", "case_ids"},
     "summary": _ASSIST_COMMON | {"from_version", "to"},
+    "revise": _ASSIST_COMMON
+    | {"revision", "expected_digest", "source_run_id", "case_ids"},
 }
+ASSIST_KINDS = ["draft", "description", "summary", "revise"]
 
 
 class AssistInput(HubV11Serializer):
     """Non-paid preview input; no job, acknowledgment or release fields."""
 
-    kind = s.ChoiceField(choices=["draft", "description", "summary"])
+    kind = s.ChoiceField(choices=ASSIST_KINDS)
     revision = Integer(min_value=1, required=False)
     expected_digest = Digest(required=False)
     instruction = s.CharField(trim_whitespace=False, required=False)
@@ -882,6 +915,8 @@ class AssistInput(HubV11Serializer):
             attrs["case_ids"]
         ):
             raise s.ValidationError("Select each source case once.")
+        if attrs["kind"] == "revise" and len(attrs["case_ids"]) > 10:
+            raise s.ValidationError("Select at most 10 failing examples.")
         return attrs
 
 
@@ -938,7 +973,7 @@ class AssistPreview(HubV11Serializer):
 
 
 class AssistAck(JobAck):
-    kind = s.ChoiceField(choices=["draft", "description", "summary"])
+    kind = s.ChoiceField(choices=ASSIST_KINDS)
     base_revision = Integer(allow_null=True)
     base_digest = Digest()
 
@@ -948,15 +983,79 @@ class AssistProposedContent(HubV11Serializer):
     tradeoffs = s.ListField(
         child=s.CharField(max_length=2000), max_length=20, required=False
     )
+    changed_paths = s.ListField(
+        child=s.CharField(),
+        max_length=v11_limits.MAX_ASSIST_FILES,
+        required=False,
+        help_text="Revision only: paths whose content differs from the base draft.",
+    )
     files = FileInput(many=True, allow_null=True)
     description = s.CharField(allow_null=True)
     summary = s.CharField(allow_null=True)
 
 
+class CapabilityChange(HubV11Serializer):
+    path = s.CharField()
+    category = s.CharField()
+    name = s.CharField(allow_null=True)
+    change = s.ChoiceField(choices=["added", "removed", "modified"])
+    before = s.CharField(allow_null=True)
+    after = s.CharField(allow_null=True)
+
+
+class CapabilityChanges(HubV11Serializer):
+    """Recognized static declarations only; not a sandbox or safety result."""
+
+    before_digest = Digest()
+    after_digest = Digest()
+    changes = CapabilityChange(many=True)
+    scope = s.CharField()
+    notice = s.CharField()
+    fingerprint = s.CharField()
+
+
+class RevisionComparison(HubV11Serializer):
+    diff = CompareResult()
+    capabilities = CapabilityChanges()
+
+
+class RevisionArmCounts(HubV11Serializer):
+    planned = Integer()
+    completed = Integer()
+    routing_passed = Integer()
+    routing_graded = Integer()
+    delivery_passed = Integer()
+    delivery_graded = Integer()
+    answer_passed = Integer()
+    answer_graded = Integer()
+
+
+class RevisionDecision(HubV11Serializer):
+    improved_cases = Integer()
+    regressed_cases = Integer()
+    unchanged_cases = Integer()
+    unmatched_cases = Integer()
+
+
+class RevisionVerification(HubV11Serializer):
+    """Latest private check of the proposal against its frozen base draft."""
+
+    run_id = s.UUIDField()
+    status = s.ChoiceField(choices=JOB_STATUSES)
+    validity = s.ChoiceField(choices=["reviewed", "diagnostic"])
+    validity_reasons = s.ListField(child=s.CharField())
+    proposal = RevisionArmCounts()
+    base = RevisionArmCounts()
+    decision = RevisionDecision()
+    delta_percentage_points = s.FloatField(
+        allow_null=True, help_text="Null for diagnostic or incomplete checks."
+    )
+
+
 class AssistProposalOut(HubV11Serializer):
     id = s.UUIDField()
     status = s.ChoiceField(choices=JOB_STATUSES)
-    kind = s.ChoiceField(choices=["draft", "description", "summary"])
+    kind = s.ChoiceField(choices=ASSIST_KINDS)
     base_revision = Integer(allow_null=True)
     base_digest = Digest()
     input_fingerprint = Fingerprint()
@@ -967,6 +1066,8 @@ class AssistProposalOut(HubV11Serializer):
     metrics = Metrics()
     error = ErrorOut(allow_null=True)
     payload_expired = Boolean()
+    comparison = RevisionComparison(allow_null=True)
+    verification = RevisionVerification(allow_null=True)
 
 
 class ApplyAssistRequest(HubV11Serializer):

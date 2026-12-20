@@ -122,8 +122,7 @@ describe("SiemExportDrawer", () => {
 
   it("adds a webhook and shows its signing secret once", async () => {
     routeGets({ destinations: [] });
-    // Built at runtime: no secret-shaped literal in the source.
-    const secret = ["whsec", `${"A".repeat(43)}=`].join("_");
+    const secret = "whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
     api.post.mockResolvedValue({
       data: {
         result: { ...destination({ name: "New SOC" }), signing_secret: secret },

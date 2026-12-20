@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "bardeen"
-version: "1.0.0"
+version: "1.0.1"
 name: "Bardeen"
 description: "AI browser workflow playbooks, cloud scraper templates, and GTM automations."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.bardeen.ai/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.bardeen.ai/docs"

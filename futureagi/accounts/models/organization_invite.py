@@ -2,7 +2,8 @@ import uuid
 from datetime import timedelta
 from typing import Any
 
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
+from django.db.models import F
 from django.db.models.functions import Collate, Lower
 from django.utils import timezone
 
@@ -259,7 +260,9 @@ class OrganizationInvite(BaseModel):
             org_membership = (
                 OrganizationMembership.all_objects.select_for_update()
                 .filter(user=user, organization=self.organization)
-                .order_by("deleted", "-updated_at")
+                .order_by(
+                    "deleted", F("deleted_at").desc(nulls_last=True), "-updated_at"
+                )
                 .first()
             )
             if not restore_removed and self.is_for_removed_membership(
@@ -269,16 +272,46 @@ class OrganizationInvite(BaseModel):
                     "This invite cannot restore a removed or deactivated membership."
                 )
             if org_membership is None:
-                org_membership = OrganizationMembership(
-                    user=user, organization=self.organization
-                )
-            org_membership.level = self.level
-            org_membership.role = Level.to_org_string(self.level)
-            org_membership.invited_by = self.invited_by
-            org_membership.is_active = True
-            org_membership.deleted = False
-            org_membership.deleted_at = None
-            org_membership.save()
+                try:
+                    with transaction.atomic():
+                        org_membership = OrganizationMembership.objects.create(
+                            user=user,
+                            organization=self.organization,
+                            level=self.level,
+                            role=Level.to_org_string(self.level),
+                            invited_by=self.invited_by,
+                            is_active=True,
+                            deleted=False,
+                            deleted_at=None,
+                        )
+                except IntegrityError:
+                    org_membership = (
+                        OrganizationMembership.all_objects.select_for_update()
+                        .filter(user=user, organization=self.organization)
+                        .order_by(
+                            "deleted",
+                            F("deleted_at").desc(nulls_last=True),
+                            "-updated_at",
+                        )
+                        .first()
+                    )
+                    if org_membership is None:
+                        raise
+                    org_membership.level = self.level
+                    org_membership.role = Level.to_org_string(self.level)
+                    org_membership.invited_by = self.invited_by
+                    org_membership.is_active = True
+                    org_membership.deleted = False
+                    org_membership.deleted_at = None
+                    org_membership.save()
+            else:
+                org_membership.level = self.level
+                org_membership.role = Level.to_org_string(self.level)
+                org_membership.invited_by = self.invited_by
+                org_membership.is_active = True
+                org_membership.deleted = False
+                org_membership.deleted_at = None
+                org_membership.save()
 
             # 2. Create workspace memberships
             granted_workspaces = []

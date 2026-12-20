@@ -8,6 +8,7 @@ import MenuItem from "@mui/material/MenuItem";
 import { useResponsive } from "src/hooks/use-responsive";
 
 import { GatewayIcon } from "../shell/gateway-icons";
+import { useToggleGroupKeyboardNav } from "./useToggleGroupKeyboardNav";
 
 // The gateway's one-of-many list filter (Keys status, Logs status): a
 // segmented control, 32px tall with a 6px radius, never a strip of ~22px
@@ -34,6 +35,14 @@ export default function SegmentedFilter({
   sx,
 }) {
   const phone = useResponsive("down", "sm");
+  const { getItemProps } = useToggleGroupKeyboardNav({
+    values: options.map((opt) => opt.value),
+    value,
+    onSelect: onChange,
+    disabledValues: new Set(
+      options.filter((opt) => opt.disabled).map((opt) => opt.value),
+    ),
+  });
   if (phone && options.length > PHONE_SELECT_ABOVE) {
     const selected = options.find((option) => option.value === value);
     return (
@@ -100,11 +109,12 @@ export default function SegmentedFilter({
         ...sx,
       }}
     >
-      {options.map((option) => (
+      {options.map((option, index) => (
         <ToggleButton
           key={String(option.value)}
           value={option.value}
           disabled={option.disabled}
+          {...getItemProps(option.value, index)}
         >
           {option.label}
         </ToggleButton>

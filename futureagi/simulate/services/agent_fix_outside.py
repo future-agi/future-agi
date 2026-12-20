@@ -25,6 +25,7 @@ from simulate.services.agent_fix_engine import (
     ArchiveTree,
     archive_tree,
     candidate_patch,
+    delete_outside_trees,
     pack_tree,
     patch_files,
     refuse_unwritable,
@@ -119,52 +120,68 @@ def submit_outside_attempt(
     _refuse_unrebuildable(base, files)
     require_agent_fix_usage(str(environment.organization_id))
     fix_run_id = uuid.uuid4()
-    # Storage first, outside the run's lock: trees no fix points at are harmless.
+    # Storage first, outside the run's lock; clean up staged trees if the submission fails.
     store_outside_trees(
         environment.organization_id, fix_run_id, base=base_body, submitted=submitted
     )
-    with transaction.atomic():
-        # Two submissions at once take their numbers one after the other.
-        HostedHarnessJob.no_workspace_objects.select_for_update().get(id=source_run.id)
-        # The same tree sent twice at once: the second reads the first as in progress
-        # here, before any "already checked", which only a verdict makes true.
-        if blocked := active_fix_blocker(environment):
-            raise blocked
-        attempts = list(outside_attempts(source_run))
-        counted = used_attempts(source_run)
-        used = len(counted)
-        if refused := attempts_used(used, reader=reader):
-            raise refused
-        _refuse_checked_already(counted, submitted)
-        previous = attempts[-1] if attempts else None
-        request = outside_attempt_request(
-            source_run,
-            previous,
-            number=used + 1,
-            summary=summary,
-            locked_paths=locked_paths,
-            budget_credits=budget_credits,
-            reader=reader,
-        )
-        # Here, with the locks the previous attempt leaves this one.
-        patch = candidate_patch(base, files, request.locked_paths)
-        if request.outside_candidate is not None:
-            request.outside_candidate.changed_files = [
-                OutsideChangedFile(path=one.path, added=one.added, removed=one.removed)
-                for one in patch_files(patch)
-            ]
-        fix_run = create_fix_run(
-            source_run,
-            base_version_id=previous.base_agent_version_id
-            if previous
-            else agent_kind(environment).base_version_id(source_run),
-            request=request.model_dump(mode="json"),
-            user=user,
-            suite_version_id=previous.suite_version_id if previous else None,
-            attempt_of=previous,
-            fix_run_id=fix_run_id,
-            seen_models=request.allowed_models,
-        )
+    committed = False
+
+    def _mark_committed() -> None:
+        nonlocal committed
+        committed = True
+
+    try:
+        with transaction.atomic():
+            transaction.on_commit(_mark_committed)
+            # Two submissions at once take their numbers one after the other.
+            HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=source_run.id
+            )
+            # The same tree sent twice at once: the second reads the first as in progress
+            # here, before any "already checked", which only a verdict makes true.
+            if blocked := active_fix_blocker(environment):
+                raise blocked
+            attempts = list(outside_attempts(source_run))
+            counted = used_attempts(source_run)
+            used = len(counted)
+            if refused := attempts_used(used, reader=reader):
+                raise refused
+            _refuse_checked_already(counted, submitted)
+            previous = attempts[-1] if attempts else None
+            request = outside_attempt_request(
+                source_run,
+                previous,
+                number=used + 1,
+                summary=summary,
+                locked_paths=locked_paths,
+                budget_credits=budget_credits,
+                reader=reader,
+            )
+            # Here, with the locks the previous attempt leaves this one.
+            patch = candidate_patch(base, files, request.locked_paths)
+            if request.outside_candidate is not None:
+                request.outside_candidate.changed_files = [
+                    OutsideChangedFile(
+                        path=one.path, added=one.added, removed=one.removed
+                    )
+                    for one in patch_files(patch)
+                ]
+            fix_run = create_fix_run(
+                source_run,
+                base_version_id=previous.base_agent_version_id
+                if previous
+                else agent_kind(environment).base_version_id(source_run),
+                request=request.model_dump(mode="json"),
+                user=user,
+                suite_version_id=previous.suite_version_id if previous else None,
+                attempt_of=previous,
+                fix_run_id=fix_run_id,
+                seen_models=request.allowed_models,
+            )
+    except BaseException:
+        if not committed:
+            delete_outside_trees(environment.organization_id, fix_run_id)
+        raise
     logger.info(
         "agent_fix_outside_attempt_submitted",
         fix_run=str(fix_run.id),

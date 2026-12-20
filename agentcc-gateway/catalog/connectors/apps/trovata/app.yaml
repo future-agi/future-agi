@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "trovata"
-version: "1.0.0"
+version: "1.0.1"
 name: "Trovata"
 description: "Multi-bank cash management and treasury analytics connecting JPMorgan, BofA, Citi, and Wells APIs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.trovata.io/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.trovata.io/"

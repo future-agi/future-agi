@@ -2,6 +2,8 @@
 <html lang="en" style="max-height: 100vh;">
   <head>
     <meta charset="utf-8" />
+    <!-- Keep product links clickable without speculative cross-origin DNS. -->
+    <meta http-equiv="x-dns-prefetch-control" content="off" />
     <!-- Omega connect intake. Keep this the FIRST script on the page.
          `omega dev` prints links such as /dashboard/studio#connect=<url>&t=<token>.
          Take connect and t out of the address bar before GTM or any analytics
@@ -106,7 +108,7 @@
         // ONE_TIME_PARAM_PREFIXES in src/utils/analytics-url.js, which a test
         // compares. Names are compared in lower case. A marketplace sign-up
         // name (onboarding_* / aws_link_code) also needs a fresh document.
-        var oneTimeParams = ["sso_token", "access_token", "refresh_token", "id_token", "is_new_user", "saml_code", "oauth_code", "onboarding_token", "onboarding_gcp_token", "aws_link_code", "code_challenge", "connect", "t", "samlresponse", "samlrequest", "relaystate"];
+        var oneTimeParams = ["sso_code", "sso_token", "access_token", "refresh_token", "id_token", "is_new_user", "saml_code", "oauth_code", "onboarding_token", "onboarding_gcp_token", "aws_link_code", "challenge_token", "code_challenge", "connect", "t", "samlresponse", "samlrequest", "relaystate"];
         var oneTimePrefixes = ["onboarding_"];
         // Names that keep tags off on every page as well: a copy of
         // TAG_MANAGER_PARAMS in analytics-url.js, which a test compares.
@@ -116,7 +118,7 @@
         // pages as a path pattern. A test compares the ids and params, and
         // checks each pattern against the entry's pages on sample paths.
         var pageParams = [
-          { id: "support-sign-in", path: /^\/sos\/?$/i, params: ["access", "refresh"] },
+          { id: "support-sign-in", path: /^\/sos\/?$/i, params: ["access", "refresh", "code"] },
           { id: "mcp-authorization", path: /\/mcp\/(?:authorize|oauth\/(?:authorize|approve-info|approve|consent|token))\/?$/i, params: ["request_id", "code", "state"] },
           { id: "sso-callback", path: /\/saml2_auth(?:\/|$)/i, params: ["code", "state", "c", "token"] },
           { id: "connector-callback", path: /\/integrations\/slack\/callback\/?$|(?:^|(?!.)[\s\S])(?=.*\/mcp-connectors\/).*\/oauth\/callback\/?$/i, params: ["code", "state", "c"] },
@@ -210,7 +212,7 @@
     </script>
     <script id="saml-initial-marker-guard">
       (function () {
-        var reserved = ["saml_code", "oauth_code", "oauth_provider", "sso_token", "access_token", "refresh_token", "auth"];
+        var reserved = ["saml_code", "oauth_code", "oauth_provider", "sso_code", "sso_token", "access_token", "refresh_token", "auth"];
         function scrubCodeUrl(url) {
           var fragment = new URL("https://saml.invalid/?" + url.hash.slice(1)).searchParams;
           if (!url.searchParams.has("saml_code") && !fragment.has("saml_code")) return false;

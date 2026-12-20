@@ -741,6 +741,57 @@ class TestDatasetExecute:
         run = GraphExecution.no_workspace_objects.get(id=execution_id)
         assert run.graph_version_id == active_graph_version.id
 
+    @pytest.mark.parametrize("in_flight", [False, True])
+    def test_execute_maps_dispatch_deletion_consistently(
+        self,
+        authenticated_client,
+        graph,
+        graph_dataset,
+        active_graph_version,
+        monkeypatch,
+        in_flight,
+    ):
+        """404 consistently when the graph is deleted before or during Temporal dispatch."""
+        from django.db import transaction
+
+        from agent_playground.utils.cascade_delete import cascade_soft_delete_graph
+        from tfc.temporal.agent_playground import client as execution_client
+
+        running = set()
+        create_execution = execution_client._create_graph_execution
+
+        def delete_graph():
+            with transaction.atomic():
+                cascade_soft_delete_graph(graph)
+
+        def admit(**kwargs):
+            execution_id = create_execution(**kwargs)
+            if not in_flight:
+                delete_graph()
+            return execution_id
+
+        def start(*, workflow_input, **kwargs):
+            if in_flight:
+                delete_graph()
+            running.add(workflow_input.graph_execution_id)
+
+        def cancel(execution_id):
+            running.discard(execution_id)
+            return True
+
+        monkeypatch.setattr(execution_client, "_create_graph_execution", admit)
+        monkeypatch.setattr(execution_client, "start_workflow_sync", start)
+        monkeypatch.setattr(execution_client, "cancel_graph_execution", cancel)
+        monkeypatch.setattr(
+            "agent_playground.utils.cascade_delete.cancel_graph_execution", cancel
+        )
+
+        url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
+        response = authenticated_client.post(url, data={}, format="json")
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert not running
+
     def test_bad_request_empty_row_ids_does_not_dispatch(
         self,
         authenticated_client,

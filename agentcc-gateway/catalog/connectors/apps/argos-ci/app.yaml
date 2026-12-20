@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "argos-ci"
-version: "1.0.0"
+version: "1.0.1"
 name: "Argos CI"
 description: "Automate Argos CI open-source visual testing builds, screenshot uploads, projects, and approvals."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://argos-ci.com/docs/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://argos-ci.com/docs/api"

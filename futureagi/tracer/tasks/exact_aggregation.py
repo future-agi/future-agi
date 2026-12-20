@@ -316,6 +316,7 @@ def _attribute_detail_payload(identity: dict[str, Any]) -> Any:
         project_id=str(identity["project_id"]),
         attribute_key=str(identity["attribute_key"]),
         horizon_days=int(identity.get("horizon_days") or 365),
+        organization=organization,
     )
 
 

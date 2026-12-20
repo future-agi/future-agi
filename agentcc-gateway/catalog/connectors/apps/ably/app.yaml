@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ably"
-version: "1.0.0"
+version: "1.0.1"
 name: "Ably"
 description: "Low-latency serverless WebSocket and pub/sub messaging API with guaranteed ordering and presence."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://ably.com/docs/api/rest-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://ably.com/docs/api/rest-api"

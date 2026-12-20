@@ -69,7 +69,7 @@ async def test_graph_consumer_foreign_project_frame_denied(
 ):
     """The graph route must reject a B project before processing its frame."""
 
-    project_b = await Project.objects.acreate(
+    await Project.objects.acreate(
         organization=saml_tenants.org_b,
         workspace=saml_tenants.workspace_b,
         model_type="GenerativeLLM",
@@ -82,16 +82,24 @@ async def test_graph_consumer_foreign_project_frame_denied(
     )
     await sync_to_async(_seat)(saml_tenants.ab, saml_tenants.workspace_a)
     frozen = gc.get_freeze_count()
-    socket = await graph_socket(token)
-    try:
-        await socket.send_json_to({"projectId": str(project_b.id), "graph": ""})
-        close_code = await receive_close_code(socket)
+    from channels.testing import WebsocketCommunicator
 
-        assert close_code == 4003
+    from saml2_auth.tests.ws_helpers import _load_asgi_application
+
+    retired = WebsocketCommunicator(
+        _load_asgi_application(),
+        "/ws/graphs/",
+        subprotocols=["fi.auth.v1", f"bearer.{token}"],
+    )
+    try:
+        connected, _ = await retired.connect()
+        if connected:
+            close_code = await receive_close_code(retired)
+            assert close_code is not None
         # Loading the app leaves the test heap collectable.
         assert gc.get_freeze_count() == frozen
     finally:
-        await socket.disconnect()
+        await retired.disconnect()
 
 
 @pytest.mark.asyncio

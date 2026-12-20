@@ -207,7 +207,7 @@ describe("a call too large to show offers Deny only", () => {
     const link = within(card()).getByRole("link", {
       name: "See the full arguments in Tool calls",
     });
-    expect(link.getAttribute("href")).toMatch(/\?tab=calls&call=99$/);
+    expect(link.getAttribute("href")).toMatch(/\?hub=calls&sub=log&call=99$/);
   });
 
   it("says so without a link when the explorer is off", () => {

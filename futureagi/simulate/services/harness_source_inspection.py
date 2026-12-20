@@ -22,7 +22,7 @@ import tarfile
 import time
 import tomllib
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
@@ -30,9 +30,14 @@ from simulate.credential_validation import is_reserved_environment_name
 from simulate.services.hosted_harness_gateway import (
     _SCRIPT_SUFFIXES,
     _code_only,
+    _is_agent_key_source,
+    _is_test_file_name,
     _relative_source_path,
     _source_texts,
 )
+
+if TYPE_CHECKING:
+    from simulate.services.hosted_harness import HostedHarnessError
 
 # Copied byte-for-byte from ALK src/fi/alk/harness/public_material.py:23-31 (D7).
 # A complete ellipsis-only example contains no key; malformed key bodies still fail closed.
@@ -60,9 +65,7 @@ _SECRET_FAST_MARKERS: tuple[bytes, ...] = (
 )
 
 # Pinned to ALK src/fi/alk/harness/bundle_author_v2.py:1841,5918-5925 (D8).
-ALK_SUPPORTED_LANGUAGES: frozenset[str] = frozenset(
-    {"python", "py", "node", "nodejs", "bun"}
-)
+ALK_SUPPORTED_LANGUAGES: frozenset[str] = frozenset({"python", "py", "node", "nodejs"})
 
 # Pinned to ALK src/fi/alk/harness/generated_runtime.py:59-68,1894-1903 (D7/D8).
 # ALK omits these sensitive files from packaging rather than refusing the repo,
@@ -82,6 +85,21 @@ ALK_SENSITIVE_SUFFIXES: frozenset[str] = frozenset({".key", ".p12", ".pem", ".pf
 
 # Env-var identifier format matching C3 (^[A-Z][A-Z0-9_]{1,63}$).
 _ENV_VAR_NAME = r"([A-Z][A-Z0-9_]{1,63})"
+_DOTENV_KEY_LINE = re.compile(r"^[ \t]*(?:export[ \t]+)?" + _ENV_VAR_NAME + r"[ \t]*=")
+_DOTENV_EXCLUDED_SUFFIXES: tuple[str, ...] = (
+    ".enc",
+    ".gpg",
+    ".asc",
+    ".key",
+    ".pem",
+    ".p12",
+    ".pfx",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".tgz",
+    ".bin",
+)
 
 # General env-var read patterns across Python, Node/JS/TS, and Deno.
 PYTHON_ENV_READ_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -170,10 +188,11 @@ _LOCKFILE_NAMES: frozenset[str] = frozenset(
 _PYTHON_MANIFESTS: frozenset[str] = frozenset(
     {"pyproject.toml", "setup.py", "setup.cfg", "pipfile", "poetry.lock", "uv.lock"}
 )
-_NODE_MANIFESTS: frozenset[str] = frozenset(
-    {"package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml"}
+_NODE_LOCKFILES: frozenset[str] = frozenset(
+    {"package-lock.json", "yarn.lock", "pnpm-lock.yaml"}
 )
-_BUN_MANIFESTS: frozenset[str] = frozenset({"bun.lock", "bun.lockb"})
+_NODE_MANIFESTS: frozenset[str] = frozenset({"package.json", *_NODE_LOCKFILES})
+_BUN_MANIFESTS: frozenset[str] = frozenset({"bun.lock", "bun.lockb", "bunfig.toml"})
 _COMPOSE_MANIFESTS: frozenset[str] = frozenset(
     {
         "docker-compose.yml",
@@ -197,8 +216,84 @@ _UNSUPPORTED_MANIFESTS: dict[str, tuple[str, str]] = {
     "package.swift": ("swift", "Swift"),
     "mix.exs": ("elixir", "Elixir"),
     "pubspec.yaml": ("dart", "Dart"),
+    "build.sbt": ("scala", "Scala"),
+    "build.zig": ("zig", "Zig"),
     "cmakelists.txt": ("cpp", "C/C++"),
+    "bun.lock": ("bun", "Bun"),
+    "bun.lockb": ("bun", "Bun"),
+    "bunfig.toml": ("bun", "Bun"),
 }
+_UNSUPPORTED_DOCKER_IMAGES: tuple[tuple[str, str, str], ...] = (
+    ("golang", "go", "Go"),
+    ("openjdk", "java", "Java"),
+    ("eclipse-temurin", "java", "Java"),
+    ("temurin", "java", "Java"),
+    ("amazoncorretto", "java", "Java"),
+    ("maven", "java", "Java"),
+    ("gradle", "java", "Java"),
+    ("zulu-openjdk", "java", "Java"),
+    ("sapmachine", "java", "Java"),
+    ("rust", "rust", "Rust"),
+    ("ruby", "ruby", "Ruby"),
+    ("php", "php", "PHP"),
+    ("composer", "php", "PHP"),
+    ("dotnet", "csharp", "C#"),
+    ("aspnet", "csharp", "C#"),
+    ("swift", "swift", "Swift"),
+    ("elixir", "elixir", "Elixir"),
+    ("dart", "dart", "Dart"),
+)
+_SUPPORTED_COMPOSE_LAUNCHERS: dict[str, str] = {
+    "python": "python",
+    "python3": "python",
+    "uv": "python",
+    "poetry": "python",
+    "pipenv": "python",
+    "uvicorn": "python",
+    "gunicorn": "python",
+    "fastapi": "python",
+    "flask": "python",
+    "celery": "python",
+    "node": "node",
+    "npm": "node",
+    "pnpm": "node",
+    "yarn": "node",
+    "npx": "node",
+    "tsx": "node",
+    "ts-node": "node",
+    "deno": "node",
+    "bun": "node",
+    "bunx": "node",
+}
+_UNSUPPORTED_COMPOSE_LAUNCHERS: dict[str, tuple[str, str]] = {
+    "java": ("java", "Java"),
+    "javac": ("java", "Java"),
+    "mvn": ("java", "Java"),
+    "mvnw": ("java", "Java"),
+    "gradle": ("java", "Java"),
+    "gradlew": ("java", "Java"),
+    "go": ("go", "Go"),
+    "cargo": ("rust", "Rust"),
+    "rustc": ("rust", "Rust"),
+    "ruby": ("ruby", "Ruby"),
+    "bundle": ("ruby", "Ruby"),
+    "rails": ("ruby", "Ruby"),
+    "php": ("php", "PHP"),
+    "composer": ("php", "PHP"),
+    "dotnet": ("csharp", "C#"),
+    "swift": ("swift", "Swift"),
+    "kotlinc": ("kotlin", "Kotlin"),
+    "elixir": ("elixir", "Elixir"),
+    "mix": ("elixir", "Elixir"),
+    "scala": ("scala", "Scala"),
+    "sbt": ("scala", "Scala"),
+    "dart": ("dart", "Dart"),
+    "zig": ("zig", "Zig"),
+}
+_DOCKER_FROM_LINE = re.compile(r"^FROM\s+(?:--platform=\S+\s+)?([^\s]+)", re.I)
+_DOCKER_HEREDOC_START = re.compile(
+    r"(?<![<\w])<<-?(?!<)\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?(?=\s|$)"
+)
 _UNSUPPORTED_SUFFIXES: dict[str, tuple[str, str]] = {
     ".go": ("go", "Go"),
     ".rs": ("rust", "Rust"),
@@ -235,7 +330,7 @@ _SUBFOLDER_CANDIDATE_SKIP_DIRS: frozenset[str] = frozenset(
         "doc",
     }
 )
-_SUBFOLDER_CANDIDATE_MAX_DEPTH = 2
+_SUBFOLDER_CANDIDATE_MAX_DEPTH = 3
 
 _ENTRYPOINT_SKIP_DIRS: frozenset[str] = frozenset(
     {
@@ -353,13 +448,149 @@ def _is_supported_manifest(basename_lower: str) -> bool:
             and basename_lower.endswith(".txt")
         )
         or basename_lower in _NODE_MANIFESTS
-        or basename_lower in _BUN_MANIFESTS
     )
 
 
-def _subfolder_candidate_dir(rel_path: str, basename_lower: str) -> str | None:
-    """Return the relative subdirectory path (depth 1..2) when ``rel_path`` is a
-    supported manifest inside a non-vendor, non-dot subdirectory; else ``None``."""
+def _classify_docker_image(
+    raw_image: str,
+) -> tuple[str | None, tuple[str, str] | None]:
+    """Return ``(supported_lang, unsupported_pair)`` for a Docker image reference."""
+    cleaned = raw_image.strip().strip("\"'")
+    if not cleaned or cleaned.startswith("$"):
+        return None, None
+    no_digest = cleaned.split("@", 1)[0]
+    no_tag = no_digest.split(":", 1)[0].lower()
+    repo_name = no_tag.rsplit("/", 1)[-1]
+    if repo_name.startswith("python") or repo_name == "uv":
+        return "python", None
+    if repo_name in {"node", "deno", "bun"}:
+        return "node", None
+    for prefix, lang_key, lang_label in _UNSUPPORTED_DOCKER_IMAGES:
+        if (
+            repo_name == prefix
+            or repo_name.startswith(f"{prefix}-")
+            or f"/{prefix}/" in no_tag
+        ):
+            return None, (lang_key, lang_label)
+    return None, None
+
+
+def _inspect_dockerfile_language(
+    text: str,
+) -> tuple[str | None, tuple[str, str] | None, int]:
+    """Classify Dockerfile ``FROM`` stages (preferring supported runtime stages)."""
+    stages: list[tuple[str | None, tuple[str, str] | None, int]] = []
+    heredoc_end: str | None = None
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        if heredoc_end is not None:
+            if line.strip() == heredoc_end:
+                heredoc_end = None
+            continue
+        if line.lstrip().startswith("#"):
+            continue
+        match = _DOCKER_FROM_LINE.match(line)
+        if match:
+            sup, unsup = _classify_docker_image(match.group(1))
+            stages.append((sup, unsup, line_no))
+            continue
+        hd_match = _DOCKER_HEREDOC_START.search(line)
+        if hd_match:
+            heredoc_end = hd_match.group(1)
+    if not stages:
+        return None, None, 0
+    final_sup, final_unsup, final_line = stages[-1]
+    if final_sup is not None:
+        return final_sup, None, final_line
+    last_sup: tuple[str, int] | None = None
+    last_unsup: tuple[tuple[str, str], int] | None = None
+    for sup, unsup, line_no in stages:
+        if sup is not None:
+            last_sup = (sup, line_no)
+        if unsup is not None:
+            last_unsup = (unsup, line_no)
+    if final_unsup is None and last_sup is not None:
+        return last_sup[0], None, last_sup[1]
+    if final_unsup is not None:
+        return None, final_unsup, final_line
+    if last_unsup is not None:
+        return None, last_unsup[0], last_unsup[1]
+    return None, None, final_line
+
+
+def _command_executable(command: Any) -> str:
+    tokens: list[str] = []
+    if isinstance(command, str):
+        tokens = command.strip().split()
+    elif isinstance(command, list):
+        tokens = [str(t) for t in command if isinstance(t, (str, int, float))]
+    if not tokens:
+        return ""
+    idx = 0
+    first = tokens[0].rsplit("/", 1)[-1].lower()
+    if first == "env":
+        idx = 1
+        while idx < len(tokens):
+            tok = tokens[idx]
+            if tok.startswith("-") or "=" in tok:
+                idx += 1
+                continue
+            return tok.rsplit("/", 1)[-1].lower()
+        return ""
+    return first
+
+
+def _inspect_compose_languages(
+    text: str,
+) -> tuple[set[str], dict[str, str], bool]:
+    """Inspect Compose services per-service for supported/unsupported signals."""
+    supported: set[str] = set()
+    unsupported: dict[str, str] = {}
+    has_unclassified_build = False
+    try:
+        data = yaml.safe_load(text)
+    except (yaml.YAMLError, ValueError, TypeError, RecursionError):
+        return supported, unsupported, has_unclassified_build
+    services = data.get("services") if isinstance(data, dict) else None
+    if not isinstance(services, dict):
+        return supported, unsupported, has_unclassified_build
+    for cfg in services.values():
+        if not isinstance(cfg, dict):
+            continue
+        svc_supported: set[str] = set()
+        svc_unsupported: dict[str, str] = {}
+        image = cfg.get("image")
+        if isinstance(image, str):
+            sup, unsup = _classify_docker_image(image)
+            if sup:
+                svc_supported.add(sup)
+            elif unsup:
+                svc_unsupported.setdefault(unsup[0], unsup[1])
+        for cmd_key in ("entrypoint", "command"):
+            exe = _command_executable(cfg.get(cmd_key))
+            if not exe:
+                continue
+            if exe in _SUPPORTED_COMPOSE_LAUNCHERS or exe.startswith("python3."):
+                svc_supported.add(_SUPPORTED_COMPOSE_LAUNCHERS.get(exe, "python"))
+            elif exe in _UNSUPPORTED_COMPOSE_LAUNCHERS:
+                lang_key, lang_label = _UNSUPPORTED_COMPOSE_LAUNCHERS[exe]
+                svc_unsupported.setdefault(lang_key, lang_label)
+        if svc_supported:
+            supported.update(svc_supported)
+        elif svc_unsupported:
+            for k, v in svc_unsupported.items():
+                unsupported.setdefault(k, v)
+        elif cfg.get("build") is not None:
+            has_unclassified_build = True
+    return supported, unsupported, has_unclassified_build
+
+
+def _subfolder_candidate_dir(
+    rel_path: str, basename_lower: str, *, base_folder: str | None = None
+) -> str | None:
+    """Return the repo-relative subdirectory path when ``rel_path`` (relative to
+    ``base_folder`` or the repository root) is a supported manifest at depth
+    ``1.._SUBFOLDER_CANDIDATE_MAX_DEPTH`` inside a non-vendor, non-dot
+    subdirectory; else ``None``."""
     if not _is_supported_manifest(basename_lower) or "/" not in rel_path:
         return None
     dir_path = rel_path.rsplit("/", 1)[0]
@@ -370,7 +601,37 @@ def _subfolder_candidate_dir(rel_path: str, basename_lower: str) -> str | None:
         lower = part.lower()
         if not part or part.startswith(".") or lower in _SUBFOLDER_CANDIDATE_SKIP_DIRS:
             return None
-    return _safe_evidence_path(dir_path)
+    full_path = f"{base_folder}/{dir_path}" if base_folder else dir_path
+    return _safe_evidence_path(full_path)
+
+
+def _prune_nested_candidates(
+    dirs: set[str], *, limit: int = MAX_CANDIDATES
+) -> list[str]:
+    """Return up to ``limit`` sorted candidate folders, dropping any nested under another candidate."""
+    kept: list[str] = []
+    for candidate in sorted(dirs):
+        if any(candidate.startswith(f"{parent}/") for parent in kept):
+            continue
+        kept.append(candidate)
+        if len(kept) >= limit:
+            break
+    return kept
+
+
+_NODE_NON_SOURCE_DIRS: frozenset[str] = frozenset({"static", "public", "assets"})
+
+
+def _is_root_node_source(scoped_path: str, basename_lower: str) -> bool:
+    """Whether a depth<=1 script file in scope looks like agent Node/TS source."""
+    if not basename_lower.endswith(_SCRIPT_SUFFIXES):
+        return False
+    if scoped_path.count("/") > 1 or _is_test_or_doc_path(scoped_path):
+        return False
+    if basename_lower.startswith(".") or ".config." in basename_lower:
+        return False
+    parent_parts = scoped_path.split("/")[:-1]
+    return not any(part.lower() in _NODE_NON_SOURCE_DIRS for part in parent_parts)
 
 
 def _is_test_or_doc_path(rel_path: str) -> bool:
@@ -412,10 +673,37 @@ def _scan_secrets_in_text(rel_path: str, text: str) -> list[tuple[str, int]]:
     return hits
 
 
+def _is_dotenv_filename(basename_lower: str) -> bool:
+    """Whether ``basename_lower`` is a ``.env`` or ``.env.*`` text config file."""
+    if basename_lower == ".env":
+        return True
+    if not basename_lower.startswith(".env."):
+        return False
+    return not basename_lower.endswith(_DOTENV_EXCLUDED_SUFFIXES)
+
+
+def _scan_dotenv_key_names(rel_path: str, text: str) -> list[tuple[str, str, int]]:
+    """Extract only variable names (never values) from a ``.env`` / ``.env.*`` file."""
+    if "\x00" in text:
+        return []
+    safe_path = _safe_evidence_path(rel_path)
+    results: list[tuple[str, str, int]] = []
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        stripped = line.lstrip(" \t")
+        if not stripped or stripped.startswith("#"):
+            continue
+        match = _DOTENV_KEY_LINE.match(line)
+        if match is not None:
+            results.append((match.group(1), safe_path, line_no))
+    return results
+
+
 def _scan_env_reads_in_text(
     rel_path: str, basename_lower: str, text: str
 ) -> list[tuple[str, str, int]]:
-    """Return ``(var_name, rel_path, line)`` tuples for code env reads."""
+    """Return ``(var_name, rel_path, line)`` tuples for code env reads and ``.env*`` keys."""
+    if _is_dotenv_filename(basename_lower):
+        return _scan_dotenv_key_names(rel_path, text)
     if basename_lower.endswith(".py"):
         if "environ" not in text and "getenv" not in text:
             return []
@@ -504,14 +792,29 @@ ENTRY_CHECK_ID = "source.entrypoints"
 _ENTRY_CODE_SUFFIXES = (".py", ".sh", *_SCRIPT_SUFFIXES)
 
 
-def _archive_paths(archive: bytes) -> tuple[set[str], set[str]] | None:
+def _archive_paths(
+    archive: bytes,
+    *,
+    max_members: int | None = None,
+    deadline: float | None = None,
+) -> tuple[set[str], set[str]] | None:
     """Every file and folder in the archive, relative to its root, or None when it
     can't be read."""
     files: set[str] = set()
     folders: set[str] = set()
+    seen = 0
     try:
         with tarfile.open(fileobj=io.BytesIO(archive), mode="r:*") as tar:
             for member in tar:
+                seen += 1
+                if max_members is not None and seen > max_members:
+                    return None
+                if (
+                    deadline is not None
+                    and seen % 256 == 0
+                    and time.monotonic() > deadline
+                ):
+                    return None
                 rel_path = _relative_source_path(member.name)
                 if not rel_path:
                     continue
@@ -680,11 +983,23 @@ def inspect_source(
     folder_files = 0
     detected_languages: set[str] = set()
     ancestor_supported_languages: set[str] = set()
+    root_supported_manifests: set[str] = set()
+    root_unsupported_manifests: dict[str, str] = {}
+    root_unsupported_evidence: list[tuple[str, int]] = []
+    dockerfile_supported_lang: str | None = None
+    dockerfile_unsupported: tuple[str, str, str, int] | None = None
+    has_root_node_source = False
+    compose_supported_langs: set[str] = set()
+    compose_unsupported_labels: dict[str, str] = {}
+    compose_unsupported_evidence: list[tuple[str, int]] = []
+    has_unclassified_compose_build = False
     unsupported_labels: dict[str, str] = {}
     unsupported_evidence: list[tuple[str, int]] = []
     has_container_manifest = False
     has_compose_manifest = False
-    has_root_manifest = False
+    has_bun_manifest = False
+    has_node_lockfile = False
+    has_scope_manifest = False
     subdir_manifest_dirs: set[str] = set()
     truncated_flags: list[bool] = []
 
@@ -699,32 +1014,54 @@ def inspect_source(
     ancestor_extras: set[str] = set()
     archive_corrupt = False
     files_read = 0
+    entry_path = _relative_source_path(entry if isinstance(entry, str) else "")
 
     def observe_member(rel_path: str, _size: int) -> None:
-        nonlocal total_files, folder_files, has_container_manifest, has_compose_manifest
-        nonlocal has_root_manifest
+        nonlocal has_root_node_source
+        nonlocal \
+            total_files, \
+            folder_files, \
+            has_container_manifest, \
+            has_compose_manifest, \
+            has_bun_manifest, \
+            has_node_lockfile
+        nonlocal has_scope_manifest
         total_files += 1
         basename_lower = rel_path.rsplit("/", 1)[-1].lower()
-        if folder is None:
-            if "/" not in rel_path and _is_supported_manifest(basename_lower):
-                has_root_manifest = True
-            elif not has_root_manifest:
-                candidate_dir = _subfolder_candidate_dir(rel_path, basename_lower)
-                if candidate_dir:
-                    subdir_manifest_dirs.add(candidate_dir)
         if not _in_folder(rel_path, folder):
-            # Track root/ancestor supported manifests for monorepo subfolders that
-            # hold config/code relying on a parent pyproject.toml or package.json.
-            if basename_lower in _PYTHON_MANIFESTS or (
-                basename_lower.startswith("requirements")
-                and basename_lower.endswith(".txt")
-            ):
-                ancestor_supported_languages.add("python")
-            elif basename_lower in _BUN_MANIFESTS:
-                ancestor_supported_languages.add("bun")
-            elif basename_lower in _NODE_MANIFESTS:
-                ancestor_supported_languages.add("node")
+            rel_parent = rel_path.rsplit("/", 1)[0] if "/" in rel_path else ""
+            is_ancestor = (
+                not rel_parent
+                or folder == rel_parent
+                or (folder is not None and folder.startswith(f"{rel_parent}/"))
+            )
+            # Track root/ancestor manifests for monorepo subfolders that rely on
+            # parent manifests/lockfiles (never sibling folders).
+            if is_ancestor:
+                if basename_lower in _PYTHON_MANIFESTS or (
+                    basename_lower.startswith("requirements")
+                    and basename_lower.endswith(".txt")
+                ):
+                    ancestor_supported_languages.add("python")
+                elif basename_lower in _BUN_MANIFESTS:
+                    has_bun_manifest = True
+                    unsupported_labels.setdefault("bun", "Bun")
+                    if len(unsupported_evidence) < MAX_EVIDENCE_ITEMS:
+                        unsupported_evidence.append((rel_path, 0))
+                elif basename_lower in _NODE_MANIFESTS:
+                    if basename_lower in _NODE_LOCKFILES:
+                        has_node_lockfile = True
+                    ancestor_supported_languages.add("node")
             return
+        scoped_path = rel_path[len(folder) + 1 :] if folder else rel_path
+        if "/" not in scoped_path and _is_supported_manifest(basename_lower):
+            has_scope_manifest = True
+        elif not has_scope_manifest:
+            candidate_dir = _subfolder_candidate_dir(
+                scoped_path, basename_lower, base_folder=folder
+            )
+            if candidate_dir:
+                subdir_manifest_dirs.add(candidate_dir)
         folder_files += 1
         archive_files_in_scope.add(rel_path)
 
@@ -734,6 +1071,7 @@ def inspect_source(
             has_compose_manifest = True
 
         # Supported language detection (pinned to ALK_SUPPORTED_LANGUAGES).
+        at_scope_root = "/" not in scoped_path
         if (
             basename_lower in _PYTHON_MANIFESTS
             or (
@@ -743,25 +1081,54 @@ def inspect_source(
             or basename_lower.endswith(".py")
         ):
             detected_languages.add("python")
+            if at_scope_root and (
+                basename_lower in _PYTHON_MANIFESTS
+                or (
+                    basename_lower.startswith("requirements")
+                    and basename_lower.endswith(".txt")
+                )
+            ):
+                root_supported_manifests.add("python")
         elif basename_lower in _BUN_MANIFESTS:
+            has_bun_manifest = True
             detected_languages.add("bun")
+            unsupported_labels["bun"] = "Bun"
+            if len(unsupported_evidence) < MAX_EVIDENCE_ITEMS:
+                unsupported_evidence.append((rel_path, 0))
         elif basename_lower in _NODE_MANIFESTS or basename_lower.endswith(
             _SCRIPT_SUFFIXES
         ):
+            if basename_lower in _NODE_LOCKFILES:
+                has_node_lockfile = True
             detected_languages.add("node")
+            if at_scope_root and basename_lower in _NODE_MANIFESTS:
+                root_supported_manifests.add("node")
+            if _is_root_node_source(scoped_path, basename_lower):
+                has_root_node_source = True
+        elif at_scope_root and basename_lower == "tsconfig.json":
+            detected_languages.add("node")
+            has_root_node_source = True
         else:
             unsupported = _UNSUPPORTED_MANIFESTS.get(basename_lower)
+            is_unsupported_manifest = unsupported is not None
             if unsupported is None:
                 for suffix, info in _UNSUPPORTED_SUFFIXES.items():
                     if basename_lower.endswith(suffix):
                         unsupported = info
+                        if suffix in (".csproj", ".sln"):
+                            is_unsupported_manifest = True
                         break
             if unsupported is not None:
                 lang_key, lang_label = unsupported
                 detected_languages.add(lang_key)
                 unsupported_labels.setdefault(lang_key, lang_label)
+                ev_item = (_safe_evidence_path(rel_path), 1)
                 if len(unsupported_evidence) < MAX_EVIDENCE_ITEMS:
-                    unsupported_evidence.append((_safe_evidence_path(rel_path), 1))
+                    unsupported_evidence.append(ev_item)
+                if at_scope_root and is_unsupported_manifest:
+                    root_unsupported_manifests.setdefault(lang_key, lang_label)
+                    if len(root_unsupported_evidence) < MAX_EVIDENCE_ITEMS:
+                        root_unsupported_evidence.append(ev_item)
 
         # Entrypoint filename candidates inside the agent folder.
         if not _is_test_or_doc_path(rel_path):
@@ -779,6 +1146,7 @@ def inspect_source(
             relative=True,
             extra_suffixes=_INSPECTION_EXTRA_SUFFIXES,
             extra_names=_INSPECTION_EXTRA_NAMES,
+            include_name=_is_dotenv_filename,
             member_observer=observe_member,
             max_elapsed_seconds=DEFAULT_TIME_BUDGET_SECONDS,
             truncated_out=truncated_flags,
@@ -800,14 +1168,18 @@ def inspect_source(
                         if len(secret_evidence) >= MAX_EVIDENCE_ITEMS:
                             break
 
-            # 2. General env-var reads scan.
-            for var_name, ev_path, line_no in _scan_env_reads_in_text(
-                rel_path, basename_lower, text
+            # 2. General env-var reads scan (skipping sample/doc/test paths so
+            # preflight warnings stay aligned with agent credential detection).
+            if not _is_test_file_name(basename_lower) and _is_agent_key_source(
+                rel_path, folder, entry_path
             ):
-                locations = env_reads_map.setdefault(var_name, [])
-                loc = (ev_path, line_no)
-                if loc not in locations and len(locations) < MAX_EVIDENCE_ITEMS:
-                    locations.append(loc)
+                for var_name, ev_path, line_no in _scan_env_reads_in_text(
+                    rel_path, basename_lower, text
+                ):
+                    locations = env_reads_map.setdefault(var_name, [])
+                    loc = (ev_path, line_no)
+                    if loc not in locations and len(locations) < MAX_EVIDENCE_ITEMS:
+                        locations.append(loc)
 
             # 3. pyproject.toml extras & [project.scripts].
             if basename_lower == "pyproject.toml":
@@ -835,6 +1207,34 @@ def inspect_source(
                 and _PYTHON_MAIN_GUARD.search(text)
             ):
                 file_entrypoints.add(_safe_evidence_path(rel_path))
+
+            # 6. Root Dockerfile and Compose language signals.
+            if in_target_folder:
+                scoped_rel = rel_path[len(folder) + 1 :] if folder else rel_path
+                if "/" not in scoped_rel and basename_lower == "dockerfile":
+                    df_sup, df_unsup, df_line = _inspect_dockerfile_language(text)
+                    if df_sup is not None:
+                        dockerfile_supported_lang = df_sup
+                    elif df_unsup is not None:
+                        dockerfile_unsupported = (
+                            df_unsup[0],
+                            df_unsup[1],
+                            _safe_evidence_path(rel_path),
+                            df_line,
+                        )
+                elif "/" not in scoped_rel and basename_lower in _COMPOSE_MANIFESTS:
+                    c_sup, c_unsup, c_unclassified = _inspect_compose_languages(text)
+                    compose_supported_langs.update(c_sup)
+                    if c_unclassified:
+                        has_unclassified_compose_build = True
+                    for c_key, c_label in c_unsup.items():
+                        compose_unsupported_labels.setdefault(c_key, c_label)
+                        ev_item = (_safe_evidence_path(rel_path), 1)
+                        if (
+                            ev_item not in compose_unsupported_evidence
+                            and len(compose_unsupported_evidence) < MAX_EVIDENCE_ITEMS
+                        ):
+                            compose_unsupported_evidence.append(ev_item)
     except (tarfile.TarError, OSError, EOFError):
         archive_corrupt = True
 
@@ -877,10 +1277,101 @@ def inspect_source(
     )
 
     # Check 2: source.language (pinned to ALK_SUPPORTED_LANGUAGES).
-    # Never emit an absence blocker on a truncated scan, on compose repos (which
-    # ALK's compose lane may build), or on a subfolder backed by an ancestor manifest.
-    supported_found = detected_languages & ALK_SUPPORTED_LANGUAGES
-    if supported_found:
+    # Never emit an absence blocker on a truncated scan or on a subfolder backed
+    # by an ancestor manifest. Primary root manifests, Dockerfile final FROM,
+    # Compose service images/commands, and an explicit picked entry determine
+    # the language so stray helper scripts or Compose files without a supported
+    # runtime do not mask an unsupported Java/Go/Rust/etc. repository.
+    existing_pkg_entries = {
+        ep for ep in package_json_entrypoints if ep in archive_files_in_scope
+    }
+    if (
+        not truncated
+        and package_json_entrypoints
+        and len(existing_pkg_entries) < len(package_json_entrypoints)
+    ):
+        fallback_deadline = max(
+            started + DEFAULT_TIME_BUDGET_SECONDS,
+            time.monotonic() + 0.25,
+        )
+        archive_index = _archive_paths(
+            archive,
+            max_members=10_000,
+            deadline=fallback_deadline,
+        )
+        if archive_index is not None:
+            raw_files, _raw_folders = archive_index
+            existing_pkg_entries.update(
+                ep
+                for ep in package_json_entrypoints
+                if ep in raw_files and _in_folder(ep, folder)
+            )
+    supported_found = set(detected_languages & ALK_SUPPORTED_LANGUAGES)
+    if (
+        has_bun_manifest
+        and not has_node_lockfile
+        and "python" not in detected_languages
+    ):
+        supported_found.discard("node")
+        root_supported_manifests.discard("node")
+
+    entry_supported_lang: str | None = None
+    if entry_path:
+        entry_lower = entry_path.lower()
+        if entry_lower.endswith(".py"):
+            entry_supported_lang = "python"
+        elif entry_lower.endswith(_SCRIPT_SUFFIXES):
+            entry_supported_lang = "node"
+
+    explicit_supported: set[str] = set()
+    if entry_supported_lang:
+        explicit_supported.add(entry_supported_lang)
+    explicit_supported.update(compose_supported_langs)
+    if dockerfile_supported_lang:
+        explicit_supported.add(dockerfile_supported_lang)
+    if "python" in root_supported_manifests:
+        explicit_supported.add("python")
+    if "node" in root_supported_manifests and (
+        has_node_lockfile
+        or (
+            dockerfile_unsupported is None
+            and (
+                not root_unsupported_manifests
+                or bool(existing_pkg_entries)
+                or has_root_node_source
+            )
+        )
+    ):
+        explicit_supported.add("node")
+    if (
+        folder
+        and ancestor_supported_languages
+        and dockerfile_unsupported is None
+        and not root_unsupported_manifests
+    ):
+        ancestor_allowed = ancestor_supported_languages & ALK_SUPPORTED_LANGUAGES
+        if unsupported_labels:
+            ancestor_allowed &= detected_languages
+        explicit_supported.update(ancestor_allowed)
+
+    primary_unsupported_labels: dict[str, str] = {}
+    primary_unsupported_evidence: list[tuple[str, int]] = []
+    if dockerfile_unsupported is not None:
+        df_key, df_label, df_path, df_line = dockerfile_unsupported
+        primary_unsupported_labels[df_key] = df_label
+        primary_unsupported_evidence.append((df_path, df_line))
+        detected_languages.add(df_key)
+    elif root_unsupported_manifests:
+        primary_unsupported_labels = dict(root_unsupported_manifests)
+        primary_unsupported_evidence = list(root_unsupported_evidence)
+    elif compose_unsupported_labels and not (
+        has_unclassified_compose_build and (supported_found or subdir_manifest_dirs)
+    ):
+        primary_unsupported_labels = dict(compose_unsupported_labels)
+        primary_unsupported_evidence = list(compose_unsupported_evidence)
+        detected_languages.update(compose_unsupported_labels)
+
+    if truncated:
         findings.append(
             SourceFinding(
                 id="source.language",
@@ -891,7 +1382,57 @@ def inspect_source(
                 fields={"languages": sorted(supported_found)},
             )
         )
-    elif truncated or has_compose_manifest:
+    elif explicit_supported:
+        findings.append(
+            SourceFinding(
+                id="source.language",
+                status="pass",
+                reason_code=None,
+                attribution=None,
+                evidence=(),
+                fields={"languages": sorted(explicit_supported | supported_found)},
+            )
+        )
+    elif primary_unsupported_labels and not has_scope_manifest and subdir_manifest_dirs:
+        findings.append(
+            SourceFinding(
+                id="source.subfolder",
+                status="block",
+                reason_code="source_folder_unusable",
+                attribution="user_actionable",
+                evidence=(),
+                fields={"path": folder or ""},
+            )
+        )
+        findings = [findings[-1]]
+    elif primary_unsupported_labels:
+        primary_key = sorted(primary_unsupported_labels)[0]
+        primary_label = primary_unsupported_labels[primary_key]
+        findings.append(
+            SourceFinding(
+                id="source.language",
+                status="block",
+                reason_code="language_unsupported",
+                attribution="outside_scope",
+                evidence=tuple(primary_unsupported_evidence[:MAX_EVIDENCE_ITEMS]),
+                fields={
+                    "language": primary_label,
+                    "languages": sorted(detected_languages),
+                },
+            )
+        )
+    elif supported_found:
+        findings.append(
+            SourceFinding(
+                id="source.language",
+                status="pass",
+                reason_code=None,
+                attribution=None,
+                evidence=(),
+                fields={"languages": sorted(supported_found)},
+            )
+        )
+    elif has_compose_manifest and not primary_unsupported_labels:
         findings.append(
             SourceFinding(
                 id="source.language",
@@ -1009,11 +1550,18 @@ def inspect_source(
         )
 
     # Check 5: source.entrypoints (warn when >1 candidate)
-    existing_pkg_entries = {
-        ep for ep in package_json_entrypoints if ep in archive_files_in_scope
+    pkg_entrypoint_candidates = {
+        ep
+        for ep in existing_pkg_entries
+        if not any(
+            part.lower() in _SUBFOLDER_CANDIDATE_SKIP_DIRS
+            for part in (
+                ep[len(folder) + 1 :] if folder and ep.startswith(f"{folder}/") else ep
+            ).split("/")[:-1]
+        )
     }
     all_candidates = sorted(
-        file_entrypoints | existing_pkg_entries | set(script_entrypoints)
+        file_entrypoints | pkg_entrypoint_candidates | set(script_entrypoints)
     )[:MAX_CANDIDATES]
     picked = entry_finding(archive, entry, subfolder)
     if picked is not None:
@@ -1051,8 +1599,8 @@ def inspect_source(
 
     python_extras = tuple(sorted(folder_extras or ancestor_extras))
     subfolder_candidates = (
-        tuple(sorted(subdir_manifest_dirs)[:MAX_CANDIDATES])
-        if folder is None and not has_root_manifest and subdir_manifest_dirs
+        tuple(_prune_nested_candidates(subdir_manifest_dirs, limit=MAX_CANDIDATES))
+        if not has_scope_manifest and subdir_manifest_dirs
         else ()
     )
     elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
@@ -1090,6 +1638,25 @@ def blocker_error_message(finding: SourceFinding) -> str:
     if code.startswith("entry_"):
         return _entry_detail(finding)
     return "Your repository couldn't be prepared for building."
+
+
+def blocker_error(finding: SourceFinding) -> HostedHarnessError:
+    """Turn a blocking ``SourceFinding`` into the 422 ``HostedHarnessError`` raised by
+    scan and submit gates."""
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    return HostedHarnessError(
+        finding.reason_code or "source_folder_unusable",
+        blocker_error_message(finding),
+        status_code=422,
+        details={
+            "attribution": finding.attribution,
+            "reason_code": finding.reason_code,
+            "evidence": [
+                {"path": path, "line": line} for path, line in finding.evidence
+            ],
+        },
+    )
 
 
 def _entry_detail(finding: SourceFinding) -> str:
@@ -1221,6 +1788,7 @@ __all__ = [
     "SECRET_CONTENT_STR_PATTERNS",
     "SourceFinding",
     "SourceInspection",
+    "blocker_error",
     "blocker_error_message",
     "entry_finding",
     "manifest_finding",

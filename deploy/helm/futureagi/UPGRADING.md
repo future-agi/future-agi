@@ -27,9 +27,25 @@ Kubernetes transition: storage, controllers and recovery procedures differ.
    Pin the chart digest and the target release's signing identity together. Retain
    the verification record beside the reviewed change, without credentials.
 
+### Sealing `OrgApiKey.secret_key` at rest (`FI_API_SECRET_PEPPER` and rollback order)
+
+- **Shared `FI_API_SECRET_PEPPER` and `FI_API_SECRET_PEPPERS_RETIRED`.** The chart now wires `FI_API_SECRET_PEPPER` and `FI_API_SECRET_PEPPERS_RETIRED` from the application Secret to the backend, workers, bootstrap/migration Jobs, and `fi-collector`. Chart-managed installs generate a persistent 64-character `FI_API_SECRET_PEPPER` in `<fullname>-secrets` (preserved across upgrades). Installs using `secrets.existingSecret` mark both keys `optional: true` when not overridden inline so existing Secrets upgrade without `CreateContainerConfigError`; add `FI_API_SECRET_PEPPER` (at least 32 characters) to your existing Secret (or set `secrets.apiSecretPepper`) before sealing keys.
+- **GitOps renders (`helm template`, Argo CD).** `lookup` cannot read the generated pepper back there, so a new one would be generated on every sync and every API key would return 401. The chart now refuses such a render unless `secrets.existingSecret` or `secrets.apiSecretPepper` is set. If an Argo CD install was relying on the chart's generated keys, copy `FI_API_SECRET_PEPPER` (and the other generated keys) out of `<fullname>-secrets` into the Secret named by `secrets.existingSecret` before this upgrade; see [API key pepper](README.md#api-key-pepper-fi_api_secret_pepper).
+- **Rolling upgrade order.** Every `backend`, worker and `fi-collector` runs this release first; this release authenticates both legacy plaintext rows and `hmac-sha256$` hashes. The chart's `<release>-post-upgrade` Job then seals the keys with `reconcile_oss_upgrade_data --phase post-rollout`. Upgrade with `--wait` (or with Argo CD / Flux health gating) so the Job starts once the updated Deployments are ready; without `--wait` it starts as soon as the manifests are applied, while earlier-release pods may still serve (see [Post-rollout credential backfill](#post-rollout-credential-backfill)). Upgrade any collector the chart does not manage to this release before the upgrade.
+- **Before rolling back to an earlier release.** Earlier releases compare `secret_key = <plaintext>` directly in SQL and cannot authenticate sealed `enc::` rows. Before a Helm or image rollback (and before reversing `accounts` migration `0044_orgapikey_seal_secret_key`), stop this release's writers (`backend`, workers, `fi-collector`), run `seal_org_api_keys --reverse` while `INTEGRATION_ENCRYPTION_KEY` is still configured, then roll back, as [Restoring API key secrets before a rollback](#restoring-api-key-secrets-before-a-rollback) shows. For Compose installs, see [update/README.md](../../update/README.md#roll-back).
+
+### Check network defaults
+
+`networkPolicy.enabled` now defaults to `true`, and `ALLOWED_HOSTS` and
+`CORS_ALLOWED_ORIGINS` are never `*` unless you ask for it. Before upgrading,
+confirm that nothing outside the release namespace calls a bundled datastore
+or a ClusterIP gateway directly, and that every Host your clients send is
+`urls.api` or listed in `config.allowedHosts`. See
+[Secure network defaults](README.md#secure-network-defaults).
+
 ### Upgrading from v1.66.x: `GATEWAY_POOL_MASTER_KEY`, URL rules, and telemetry default
 
-Review three chart changes before upgrading an existing release:
+Review four release changes before upgrading an existing release:
 
 1. **Eighth application secret key (`GATEWAY_POOL_MASTER_KEY`).** The gateway now
    supports an encrypted Connected Accounts vault keyed by `GATEWAY_POOL_MASTER_KEY`
@@ -54,6 +70,57 @@ Review three chart changes before upgrading an existing release:
 3. **Telemetry default changed to `false`.** `config.telemetry` now defaults to
    `false` (previously `true`). Set `config.telemetry: true` explicitly if you want
    to keep anonymous telemetry enabled.
+4. **Model Hub credential Fernet encryption (`FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET`, rolling upgrade and rollback).**
+   Model Hub provider API keys (`ApiKey.key`, `ApiKey.config_json`), workspace
+   secrets (`SecretModel.key`), and custom model credentials (`CustomAIModel.key_config`)
+   are written as `enc::` Fernet ciphertext by default, sealed with the
+   chart's persistent `INTEGRATION_ENCRYPTION_KEY`. New pods read both `enc::`
+   and the legacy salted-base64 values. The pre-upgrade bootstrap job runs
+   `reconcile_oss_upgrade_data` in `expand` phase, which never converts these
+   credentials; the post-rollout step
+   (`python manage.py reconcile_oss_upgrade_data --phase post-rollout`)
+   converts the remaining legacy rows in per-row transactions, is idempotent
+   and reports rows it could not convert in `failed_rows` without changing them.
+   - **Upgrading from a release that cannot read `enc::`:** pods of that
+     release cannot read keys that new pods save during the rollout. To avoid
+     that window, set `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` in
+     `config.extraEnv` for the rollout (new pods then keep writing legacy
+     salted-base64 and the post-rollout step skips the conversion), and remove
+     it once every old pod has exited, then run the post-rollout step.
+   - **No persistent key:** with the flag unset and no valid persistent
+     `INTEGRATION_ENCRYPTION_KEY`, credentials keep the legacy encoding and the
+     backend logs `model_hub_credential_fernet_default_unavailable`. Setting
+     the flag to `true` instead refuses to save a credential without a key.
+   - **Rollback and repair:** before rolling back to an earlier release that
+     cannot read `enc::` (v1.68.0 and older), with the writers stopped, set
+     `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` and run
+     `python manage.py encrypt_provider_credentials --reverse` so all `enc::`
+     credentials are converted back to legacy salted-base64 readable by old
+     pods. If an old writer accidentally salt-wrapped an `enc::` row, new pods
+     unwrap it transparently on read and `encrypt_provider_credentials --repair`
+     (or normal backfill) normalizes it to a single `enc::` ciphertext.
+
+### Django admin defaults (`config.adminEnabled` and `config.adminRequire2fa`)
+
+`config.adminEnabled` now defaults to `false` (previously the application
+default `ADMIN_ENABLED=true`), so Django admin routes under `/admin/` return
+`404` on upgrade unless you opt back in. `config.adminRequire2fa` also defaults
+to `true` (`ADMIN_REQUIRE_2FA=true`), requiring every staff account to enter a
+code from an authenticator app confirmed for their account in the product after
+password sign-in.
+
+To keep Django `/admin/` enabled on upgrade, first verify every active staff
+account has a confirmed authenticator app (`python manage.py
+admin_staff_without_authenticator` shows `0`), then opt back in:
+
+```sh
+helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z \
+  --namespace futureagi -f my-values.yaml --set config.adminEnabled=true
+```
+
+If staff accounts do not have authenticator apps configured yet, keep
+`config.adminEnabled=false` until they do (or explicitly pass `--set
+config.adminRequire2fa=false` if password-only admin sign-in is intended).
 
 ### Check the collector admin address
 
@@ -78,6 +145,65 @@ rolling out an unreachable Pod. If a Pod-reachable listener is appropriate,
 replace such an override with `:PORT` or remove it to use the default; otherwise
 do not upgrade with this chart. `HEALTHCHECK_URL` is for the standalone Docker
 image check and does not configure Kubernetes probes.
+
+### The trajectory store schema
+
+This release adds the trajectory store's ClickHouse schema, and the pre-upgrade
+bootstrap job applies it automatically as the named upgrade
+`native:040_trajectory_store`: a new, empty `trajectory_items` table and six
+columns on `spans` with constant defaults. Adding the columns is metadata-only:
+existing parts are not rewritten and no mutation is queued. An interrupted job
+resumes on the next run from the columns already added.
+
+- An external ClickHouse user (`clickhouse.user`) is the application's
+  ClickHouse user, and the job connects as it. It keeps the read and write
+  access it already has on the database: the application uses it, and with
+  `config.cdcMode=outbox` (the default) the same job also creates, reads and
+  writes the change-data-capture landing tables with it. The job's native
+  schema step also needs the privileges below. It reads the storage policy,
+  the database's table and column metadata and `spans`, then creates the new
+  tables and adds the six columns.
+
+  ```sql
+  GRANT SELECT ON system.storage_policies TO <user>;
+  GRANT SHOW COLUMNS ON <database>.* TO <user>;
+  GRANT SELECT ON <database>.spans TO <user>;
+  GRANT CREATE TABLE ON <database>.* TO <user>;
+  GRANT ALTER ADD COLUMN ON <database>.spans TO <user>;
+  -- With a password set, the trace, end-user and session dictionaries
+  -- read their source tables as this user:
+  GRANT SELECT ON <database>.traces TO <user>;
+  GRANT SELECT ON <database>.end_users TO <user>;
+  GRANT SELECT ON <database>.trace_sessions TO <user>;
+  ```
+
+  `system.tables`, `system.columns` and `system.settings` need no grant; the
+  `SHOW COLUMNS` grant (which includes `SHOW TABLES`) decides which tables
+  and columns they list.
+
+  With a password set, each dictionary keeps the user and password it was
+  created with. When `clickhouse.user` or the password differs from those (a
+  new user, a changed password, or a password set for the first time), the
+  job re-creates the dictionaries with `CREATE OR REPLACE DICTIONARY`.
+  ClickHouse builds each one under a temporary name, swaps it in and drops
+  the old one, so for that run the user also needs:
+
+  ```sql
+  GRANT CREATE DICTIONARY, DROP DICTIONARY, DROP TABLE, SELECT, INSERT ON <database>.* TO <user>;
+  ```
+
+  Keeping the same user and password through the upgrade avoids this. When
+  the native schema step cannot read or change what it needs, the job fails,
+  and the upgrade stops before any Deployment is rolled.
+- The store stays off. Readers stay off (`backend.trajectoryStore.readMode`
+  empty, the default), and the chart refuses any `fiCollector.trajectory.dedupMode`
+  other than `off`, because this release's collector refuses it at startup.
+  Dedup cannot be turned on in this release; it arrives with the next one.
+- Rolling back: releases from v1.60.0 accept all six columns and ignore the new
+  table, once the job has finished (they refuse a partial set). Releases before
+  v1.60.0 refuse a `spans` table with these columns, and `helm rollback` does not
+  remove them, so going back to one of those needs the pre-upgrade ClickHouse
+  backup restored.
 
 ## Prepare a signed release without changing the cluster
 
@@ -141,9 +267,145 @@ image-only rollback (`--atomic` in Helm 3 or `--rollback-on-failure` in Helm 4)
 unless that exact transition is known to tolerate it. A failed migration can
 leave changed data even when no new Deployment was rolled out.
 
-The bootstrap Job has its own deadline. A Helm timeout is not evidence that the
-Job stopped: inspect its terminal state before another upgrade, rollback or
-restore. Keep failed Job diagnostics; do not repeatedly replace a running Job.
+The bootstrap Job (`<release>-bootstrap`) and the post-upgrade Job
+(`<release>-post-upgrade`) share the configured `bootstrap` deadline and retry
+settings. A Helm timeout is not evidence that either Job stopped: inspect their
+terminal state before another upgrade, rollback or restore. Keep failed Job
+diagnostics; do not repeatedly replace a running Job.
+
+### Post-rollout credential backfill
+
+During rolling upgrades, the `pre-upgrade` bootstrap Job runs upgrade data
+reconciliation in `expand` mode so running previous-version pods are not
+disrupted. After the new Deployments roll out, the chart's `post-upgrade` hook
+Job (`<release>-post-upgrade`, annotated `argocd.argoproj.io/hook: PostSync` for
+Argo CD) automatically runs:
+
+```sh
+python manage.py reconcile_oss_upgrade_data --phase post-rollout
+```
+
+with `FI_UPGRADE_RECONCILE_PHASE=post-rollout` (`SERVICE_TYPE=bootstrap`,
+`STARTUP_DB_MUTATION_MODE=operator`, `NO_STARTUP_DB_MUTATIONS=false`),
+encrypting any legacy plaintext monitor delivery credentials (`enc:v1:`) once
+all pods can read encrypted rows.
+
+When upgrading from `v1.67.0` or earlier (`v1.68.0`+ reads `enc:v1:`), use
+`--wait`: `--wait` (and Argo CD / Flux health gating before `PostSync`) starts
+the Job after the updated pods are ready; old pods may still be finishing
+in-flight work for up to their termination grace period (backend 90 s, workers
+105 s by default). If that window matters, scale the old workers down before
+upgrading or upgrade in a maintenance window.
+
+If `<release>-post-upgrade` fails (for example, on a database error or malformed
+`INTEGRATION_ENCRYPTION_KEY`) after updated Deployments become ready (with
+`--wait`), `helm upgrade` exits with `post-upgrade hooks failed` and the release
+is marked `failed`. With `--atomic` / `--rollback-on-failure`, images roll back,
+but rows from completed encryption batches remain encrypted; fix the key or
+database issue and re-run `helm upgrade` (`before-hook-creation` replaces the
+failed Job and `reconcile_oss_upgrade_data --phase post-rollout` is idempotent)
+instead of blindly rolling back to `v1.67.0` or earlier (where `enc:v1:`
+webhooks are unreadable and alerts fail silently). The same `enc:v1:` rollback
+caveat applies to Compose installs: the Standalone bootstrap runs full upgrade
+reconciliation (`--phase all`), and on Distributed the `post-rollout-reconcile`
+job runs `--phase post-rollout` on each `docker compose up` (outside the
+production overlay, where the operator runs that step).
+
+If Helm hooks were skipped (`--no-hooks`) or you manage jobs manually, inspect
+or run the post-rollout backfill explicitly after rollout succeeds:
+
+```sh
+kubectl --context CONTEXT -n futureagi logs job/futureagi-post-upgrade
+kubectl --context CONTEXT -n futureagi exec deploy/futureagi-backend -c backend -- \
+  env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false FI_UPGRADE_RECONCILE_PHASE=post-rollout \
+  python manage.py reconcile_oss_upgrade_data --phase post-rollout
+```
+
+(`python manage.py encrypt_monitor_webhooks` under the same operator environment
+performs the monitor delivery credential backfill alone.)
+
+### Restoring API key secrets before a rollback
+
+Earlier releases cannot authenticate `OrgApiKey` secrets this release sealed
+(see [Sealing `OrgApiKey.secret_key` at rest](#sealing-orgapikeysecret_key-at-rest-fi_api_secret_pepper-and-rollback-order)).
+Restore the plaintext values before a Helm rollback, while this release and its
+`INTEGRATION_ENCRYPTION_KEY` are still configured. With the writers scaled to 0
+there is no pod to exec into, so the command runs once in a Pod cloned from the
+backend Deployment's pod template: same image, environment, Secrets, volumes and
+security context, with the operator environment the command needs. This needs
+`kubectl` and `jq` 1.6 or later. With Argo CD or Flux, suspend reconciliation
+first, as [Failed rollout and recovery](#failed-rollout-and-recovery) describes,
+so the controller does not scale the writers back up.
+
+```sh
+NS=futureagi        # release namespace
+FULL=futureagi      # chart full name: Deployments $FULL-backend, $FULL-fi-collector, $FULL-worker*
+RELEASE=futureagi   # Helm release name
+
+# 1. Record the writers' replicas, then scale them to 0.
+kubectl -n "$NS" get deployment -o name | grep -E "^deployment.apps/$FULL-(backend|fi-collector|worker)" > writers.txt
+while read -r d; do echo "$d $(kubectl -n "$NS" get "$d" -o jsonpath='{.spec.replicas}')"; done < writers.txt > writer-replicas.txt
+xargs kubectl -n "$NS" scale --replicas=0 < writers.txt
+# Repeat until it prints nothing:
+kubectl -n "$NS" get pods -o name | grep -E "^pod/$FULL-(backend|fi-collector|worker)"
+
+# 2. Run the reverse once in a Pod cloned from the backend's pod template.
+kubectl -n "$NS" get deployment "$FULL-backend" -o json | jq --arg pod "$FULL-seal-reverse" '
+  .spec.template as $t
+  | ($t.spec.containers[] | select(.name == "backend")) as $c
+  | {apiVersion: "v1", kind: "Pod",
+     metadata: {name: $pod,
+                labels: {"app.kubernetes.io/name": $t.metadata.labels["app.kubernetes.io/name"],
+                         "app.kubernetes.io/instance": $t.metadata.labels["app.kubernetes.io/instance"],
+                         "app.kubernetes.io/component": "seal-reverse"}},
+     spec: (($t.spec | with_entries(select(.key | IN("serviceAccountName", "automountServiceAccountToken",
+               "securityContext", "volumes", "imagePullSecrets", "nodeSelector", "tolerations",
+               "affinity", "priorityClassName"))))
+           + {restartPolicy: "Never",
+              containers: [($c | with_entries(select(.key | IN("image", "imagePullPolicy", "envFrom",
+                                 "volumeMounts", "securityContext", "resources"))))
+                           + {name: "seal-reverse",
+                              command: ["python", "manage.py", "seal_org_api_keys", "--reverse"],
+                              env: ([($c.env // [])[]
+                                     | select(.name | IN("SERVICE_TYPE", "STARTUP_DB_MUTATION_MODE",
+                                                         "NO_STARTUP_DB_MUTATIONS") | not)]
+                                    + [{name: "SERVICE_TYPE", value: "bootstrap"},
+                                       {name: "STARTUP_DB_MUTATION_MODE", value: "operator"},
+                                       {name: "NO_STARTUP_DB_MUTATIONS", value: "false"}])}]})}' \
+  | kubectl -n "$NS" create -f -
+until phase=$(kubectl -n "$NS" get pod "$FULL-seal-reverse" -o jsonpath='{.status.phase}') \
+  && { [ "$phase" = Succeeded ] || [ "$phase" = Failed ]; }; do sleep 5; done
+kubectl -n "$NS" logs "pod/$FULL-seal-reverse"
+kubectl -n "$NS" delete pod "$FULL-seal-reverse"
+
+# 3. Roll back, then bring back any writer the rollback left at 0.
+helm -n "$NS" rollback "$RELEASE" <REVISION> --wait --timeout 20m
+while read -r d n; do
+  [ "$(kubectl -n "$NS" get "$d" -o jsonpath='{.spec.replicas}' 2>/dev/null)" = 0 ] \
+    && kubectl -n "$NS" scale "$d" --replicas="$n"
+done < writer-replicas.txt
+```
+
+Step 2 prints one JSON line. Continue to step 3 only when `status` is
+`unsealed` or `clean` and `undecryptable` is `0`; undecryptable rows mean the
+configured key is not the one that sealed them. The Pod keeps the release's
+`app.kubernetes.io/name` and `app.kubernetes.io/instance` labels, so the chart's
+NetworkPolicy admits it to the bundled datastores, and its own component label
+keeps it out of the backend Service and ReplicaSet. To also reverse `accounts`
+migration `0044_orgapikey_seal_secret_key`, run step 2 again with the command
+`["python", "manage.py", "migrate", "accounts", "0043_merge_0041_authtoken_refresh_family_and_0042"]`;
+with the operator environment its post-migrate reconciliation runs only the
+expand step.
+
+**Model Hub credentials.** This release writes Model Hub provider and BYOK keys,
+dataset secrets and custom model credentials as `enc::` Fernet ciphertext and
+its `<release>-post-upgrade` Job converts older ones. Earlier releases (v1.68.0
+and older) cannot read `enc::`, so before step 3 also run step 2 again with
+the command `["python", "manage.py", "encrypt_provider_credentials", "--reverse"]`
+and `{name: "FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET", value: "false"}` added to
+its `env` list. It converts them back to the legacy encoding and prints one
+JSON line; continue only when `mode` is `reverse` and `skipped_undecryptable`
+is `0`. Running it again reports `reversed: 0`.
 
 ## Argo CD
 
@@ -156,7 +418,7 @@ uses `repoURL: oci://ghcr.io/future-agi/charts/futureagi`, `path: .` and a diges
    allows only this chart repository and that namespace, with no cluster-scoped
    resources or application RBAC creation. This is an additional project boundary,
    not a claim that it replaces the controller's Kubernetes RBAC configuration.
-2. Pre-create the application's seven keys and datastore credentials as described
+2. Pre-create the application's keys (including `FI_API_SECRET_PEPPER`) and datastore credentials as described
    in [Secrets](README.md#secrets). Argo's `helm template` cannot use Helm `lookup`
    to preserve generated keys; never rely on random values during reconciliation.
 3. Copy [argocd-application.yaml](examples/gitops/argocd-application.yaml), set the
@@ -172,6 +434,9 @@ The chart's bootstrap is PreSync when every datastore is external. With bundled
 stores it is a Sync hook in wave -1, after the stores in wave -2 and before the
 application in wave 0. Existing old pods are not automatically quiesced by those
 waves. Use the migration review/maintenance plan above for active writers.
+After wave 0 workloads become healthy, `<release>-post-upgrade` runs as a
+`PostSync` hook (sync wave `1`) with `FI_UPGRADE_RECONCILE_PHASE=post-rollout`
+to execute `reconcile_oss_upgrade_data --phase post-rollout`.
 
 Inspect the Application's desired revision, observed sync revision, health and
 operation state, then the actual Job and workload rollouts:
@@ -180,6 +445,7 @@ operation state, then the actual Job and workload rollouts:
 kubectl --context CONTEXT -n argocd get application futureagi -o yaml
 kubectl --context CONTEXT -n futureagi get jobs,deployments,statefulsets,pvc
 kubectl --context CONTEXT -n futureagi logs job/futureagi-bootstrap
+kubectl --context CONTEXT -n futureagi logs job/futureagi-post-upgrade
 ```
 
 Treat the Application YAML as operator-only output: inline values may contain
@@ -240,7 +506,14 @@ source must match the reviewed digest; application readiness must be checked too
    values revision, installed image identities and backup identifiers. Keep
    credentials and raw Helm/Secret output out of public diagnostics.
 3. Choose recovery for the observed state. A failed image rollout with no
-   incompatible data change may permit an image/configuration rollback. A partial
+   incompatible data change may permit an image/configuration rollback. If
+   `<release>-post-upgrade` failed after Deployments rolled out, inspect
+   `logs job/<release>-post-upgrade`, fix any database or
+   `INTEGRATION_ENCRYPTION_KEY` error, and re-run `helm upgrade`
+   (`before-hook-creation` replaces the failed Job and
+   `reconcile_oss_upgrade_data --phase post-rollout` is idempotent); do not roll
+   back to `v1.67.0` or earlier once legacy monitor webhooks are encrypted as
+   `enc:v1:` unless you restore the pre-upgrade database backup. A partial
    or incompatible migration requires the deployment-specific data restore plan;
    a newer chart becoming Healthy does not itself prove data preservation.
 4. If restoration is required, stop application writers and reconcile PostgreSQL,
@@ -260,3 +533,13 @@ controller's release using the other controller.
 promise here.** Snapshot authority, operators, external services and retained
 state determine the recovery path. Image/chart signature verification and a
 Helm revision rollback cannot substitute for those facts.
+
+### Trace ingestion retries during rolling upgrades
+
+If a trace batch fails PII scrubbing during a rolling upgrade or rollback,
+its delayed retry (up to 15 minutes) may be picked up by a worker running an
+older image that does not recognize a newly added retry keyword argument. In
+that rare window, the retried batch is dropped rather than stored unredacted.
+Current workers ignore unknown keyword arguments on
+`bulk_create_observation_span_task` so future retry parameters remain
+forward-compatible across rolling deploys.

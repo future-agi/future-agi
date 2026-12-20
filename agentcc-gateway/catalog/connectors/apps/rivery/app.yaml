@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "rivery"
-version: "1.0.0"
+version: "1.0.1"
 name: "Rivery"
 description: "Managed SaaS ELT and Logic orchestration platform built around modular Rivers."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.rivery.io"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.rivery.io"

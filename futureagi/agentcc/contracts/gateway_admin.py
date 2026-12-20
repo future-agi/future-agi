@@ -629,6 +629,13 @@ class AlertRuleConfig(GatewayAdminContractModel):
     cooldown: str | None = None
     channels: list[str] | None = None
     severity: Literal["info", "warning", "critical"] | None = None
+    filters: AlertRuleFilter | None = None
+
+
+class AlertRuleFilter(GatewayAdminContractModel):
+    api_keys: Annotated[list[Annotated[str, Field(min_length=1, max_length=256)]], Field(max_length=50)] | None = Field(None, validation_alias=AliasChoices('api_keys', 'apiKeys'))
+    metadata: dict[Annotated[Any, Field(min_length=1, max_length=64)], Annotated[list[Annotated[str, Field(min_length=1, max_length=256)]], Field(max_length=50)]] | None = None
+    status_classes: list[Literal["4xx", "5xx", "provider"]] | None = Field(None, validation_alias=AliasChoices('status_classes', 'statusClasses'))
 
 
 class AlertChannelConfig(GatewayAdminContractModel):
@@ -736,6 +743,8 @@ class MCPServerOrgConfig(GatewayAdminContractModel):
     catalog_ref: str | None = Field(None, validation_alias=AliasChoices('catalog_ref', 'catalogRef'))
     url_variables: dict[str, Annotated[str, Field(min_length=1, max_length=253)]] | None = Field(None, validation_alias=AliasChoices('url_variables', 'urlVariables'))
     part_values: dict[str, Annotated[str, Field(min_length=1, max_length=253)]] | None = Field(None, validation_alias=AliasChoices('part_values', 'partValues'))
+    managed_by_platform: bool | None = Field(None, validation_alias=AliasChoices('managed_by_platform', 'managedByPlatform'))
+    billing_mode: Literal["managed", "byok"] | None = Field(None, validation_alias=AliasChoices('billing_mode', 'billingMode'))
 
 
 class MCPGuardrailOrgConfig(GatewayAdminContractModel):
@@ -789,7 +798,7 @@ class MCPVirtualServerAccess(GatewayAdminContractModel):
 
 
 class MCPApprovalConfig(GatewayAdminContractModel):
-    require: Literal["none", "destructive", "listed"] | None = None
+    require: Literal["none", "write", "destructive", "listed"] | None = None
     tools: list[str] | None = None
     validity: Literal["once", "ttl", "step"] | None = None
     ttl_seconds: Annotated[int, Field(ge=1)] | None = Field(None, validation_alias=AliasChoices('ttl_seconds', 'ttlSeconds'))
@@ -1326,6 +1335,14 @@ class KeyResponse(GatewayAdminContractModel):
     last_used_at: str | None = Field(None, validation_alias=AliasChoices('last_used_at', 'lastUsedAt'))
     credit_balance: float | None = Field(None, validation_alias=AliasChoices('credit_balance', 'creditBalance'))
     expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
+    budget: KeyBudgetReport | None = None
+
+
+class KeyBudgetReport(GatewayAdminContractModel):
+    limit_usd: float | None = Field(None, validation_alias=AliasChoices('limit_usd', 'limitUsd', 'limitUSD'))
+    period: str
+    spent_usd: float | None = Field(None, validation_alias=AliasChoices('spent_usd', 'spentUsd', 'spentUSD'))
+    state: Literal["ok", "unreadable", "invalid"]
 
 
 class KeyListResponse(GatewayAdminContractModel):

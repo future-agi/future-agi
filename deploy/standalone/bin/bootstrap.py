@@ -40,7 +40,10 @@ First-run experience, around that work:
     ("starting", and the current phase) instead of refusing connections, and
     each phase is written to /run/futureagi/status.json, which the UI's
     starting page (deploy/standalone/starting.html, served by nginx on :3000
-    until the app is up) shows.
+    until the app is up) shows. When Django refuses the configuration
+    (ImproperlyConfigured, e.g. a required variable is missing), both also
+    carry that refusal's first line, so the operator sees which variable to
+    set; any environment variable's value in it is redacted.
   * Once done it frees the API port, marks the boot ready for the API and the
     collector, and re-executes itself as a small waiter (no Django in memory
     while the API starts): when /health/ answers it writes
@@ -132,6 +135,14 @@ LLM_PROVIDERS = (
 
 _phase = "starting"
 _placeholder = None
+# The configuration refusal behind the current "retrying" phase, already
+# redacted (startup_detail); None for any other failure.
+_detail: str | None = None
+# Longest refusal text shown; the full message is in the log.
+DETAIL_MAX_CHARS = 300
+# Environment values shorter than this are not redacted: "1", "true", "DEV"
+# and the like are no secrets and would mangle the message.
+REDACT_MIN_CHARS = 6
 
 
 class BootstrapError(RuntimeError):
@@ -148,12 +159,38 @@ def env_set(name: str) -> bool:
     return bool(value) and not value.upper().startswith("CHANGEME")
 
 
+def startup_detail(exc: BaseException) -> str:
+    """The first line of a configuration refusal, safe to show unauthenticated:
+    every environment variable value it contains is replaced, and it is capped
+    at DETAIL_MAX_CHARS. Variable names stay, so it says what to set."""
+    lines = str(exc).strip().splitlines()
+    text = lines[0].strip() if lines else ""
+    values = {
+        value.strip()
+        for value in os.environ.values()
+        if len(value.strip()) >= REDACT_MIN_CHARS
+    }
+    # Longest first, so a value containing another is replaced whole.
+    for value in sorted(values, key=len, reverse=True):
+        text = text.replace(value, "[redacted]")
+    if len(text) > DETAIL_MAX_CHARS:
+        text = text[: DETAIL_MAX_CHARS - 3].rstrip() + "..."
+    return text
+
+
+def phase_message(phase: str) -> str:
+    """PHASES[phase], plus the configuration refusal while retrying after one."""
+    if phase == "retrying" and _detail:
+        return f"{PHASES[phase]}. Configuration error: {_detail}"
+    return PHASES[phase]
+
+
 def write_status(phase: str) -> None:
     """Best effort: the starting page is a nicety, never a reason to fail."""
     payload = {
         "status": "ready" if phase == "ready" else "starting",
         "phase": phase,
-        "message": PHASES[phase],
+        "message": phase_message(phase),
     }
     try:
         RUN_DIR.mkdir(parents=True, exist_ok=True)
@@ -165,16 +202,20 @@ def write_status(phase: str) -> None:
         pass
 
 
-def set_phase(phase: str) -> None:
-    global _phase
+def set_phase(phase: str, detail: str | None = None) -> None:
+    """``detail`` is a startup_detail() text, kept only for "retrying"."""
+    global _phase, _detail
     _phase = phase
+    _detail = detail if phase == "retrying" else None
     write_status(phase)
 
 
 class _StartingHandler(BaseHTTPRequestHandler):
     """Answers every request on the API port with a JSON 503 while the
     bootstrap runs, so clients see "starting" instead of connection refused.
-    Says nothing but the phase: no error text, no configuration."""
+    Says the phase and nothing else: no traceback, no configuration value.
+    The one exception is a configuration refusal while retrying, shown as its
+    redacted first line (startup_detail) so the operator knows what to set."""
 
     server_version = "futureagi"
     sys_version = ""
@@ -184,7 +225,7 @@ class _StartingHandler(BaseHTTPRequestHandler):
             {
                 "status": "starting",
                 "phase": _phase,
-                "message": f"Future AGI is starting: {PHASES[_phase]}.",
+                "message": f"Future AGI is starting: {phase_message(_phase)}.",
                 "retry_after_seconds": 5,
             }
         ).encode()
@@ -308,14 +349,18 @@ def telemetry_summary() -> str:
     (https://docs.futureagi.com/docs/self-hosting/configuration/telemetry)."""
     config = telemetry_config()
     if config.telemetry_is_disabled():
-        return (
-            "off: one registration ping (instance id, version, deployment type, "
-            "timestamp) only"
-        )
+        return "off: nothing is sent, not even a registration"
     host = config.get_telemetry_url().split("://", 1)[-1].split("/", 1)[0]
     return (
         "on: owner, admin and staff emails once, then usage counts every "
-        f"{config.get_telemetry_interval_hours()} h, never content, to {host}. "
+        f"{config.get_telemetry_interval_hours()} h and content-free journey "
+        "events, such as sign-ins, API key creation and one per request made "
+        "with a sign-in, an API key, or an agent or MCP client header "
+        "(including its route template, method, status, duration and auth "
+        "method, a pseudonymous actor id, and organization and workspace ids), "
+        f"never content, to {host}. Recording an event starts a best-effort "
+        "send; events not yet sent are retried every "
+        f"{config.get_event_flush_seconds()} s. "
         "FUTURE_AGI_TELEMETRY_DISABLED=true turns it off"
     )
 
@@ -381,7 +426,7 @@ def boot_summary() -> list[str]:
         (
             "Traces",
             public_url("FI_COLLECTOR_PUBLIC_URL", "FI_COLLECTOR_OTLP_HTTP_PORT", 4318)
-            + " (OTLP/HTTP; the SDK's FI_BASE_URL)",
+            + " (OTLP/HTTP; the SDK's FI_TRACES_URL)",
         ),
         (
             "LLM keys",
@@ -626,20 +671,34 @@ def unapplied_migrations(migrations: list[str]) -> set[str]:
     return set(migrations) - applied
 
 
-def migrate_and_seed() -> str:
+def migrate_and_seed() -> str | None:
     """bootstrap_install's migrate and seeds, skipped while the image and the
-    applied migrations are unchanged since the last successful boot."""
+    applied migrations are unchanged since the last successful boot.
+
+    Returns the fingerprint to record once the boot succeeds, or None when an
+    advisory step failed: the boot still goes on, but without a fingerprint
+    the next boot runs migrate and the seeds again, so the failed step is
+    retried instead of being skipped for as long as the image is unchanged."""
     import tfc.management.commands.bootstrap_install as steps
 
     fingerprint, migrations = schema_fingerprint()
     stored = FINGERPRINT.read_text().strip() if FINGERPRINT.exists() else None
     if stored == fingerprint and not unapplied_migrations(migrations):
+        steps.ensure_known_migrations(log)
         log(
             "image and migrations unchanged since the last boot; skipping migrate and seeds"
         )
         return fingerprint
     set_phase("migrating")
-    steps.migrate_and_seed(log)
+    # Clear any prior fingerprint before mutating so a failed migrate/reconcile
+    # never leaves a stale fingerprint behind even if django_migrations advanced.
+    FINGERPRINT.unlink(missing_ok=True)
+    failed = steps.migrate_and_seed(log)
+    if failed:
+        log(
+            f"{', '.join(failed)} failed; migrate and seeds run again on the next boot"
+        )
+        return None
     return fingerprint
 
 
@@ -730,7 +789,10 @@ def main() -> None:
     )
     collect_static()
 
-    FINGERPRINT.write_text(fingerprint + "\n")
+    if fingerprint is None:
+        FINGERPRINT.unlink(missing_ok=True)
+    else:
+        FINGERPRINT.write_text(fingerprint + "\n")
     if adopting:
         ADOPTED.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ\n", time.gmtime()))
     # Bootstrap runs as root and may create tfc/logs/wsgi.log owned by root:
@@ -759,21 +821,28 @@ if __name__ == "__main__":
 
     # The shared steps fail with bootstrap_install.BootstrapError, a
     # CommandError; like this script's own, its message says what to do.
+    # Settings refuse a bad configuration with ImproperlyConfigured, whose
+    # message names the variable (never its value) and is shown while retrying.
+    from django.core.exceptions import ImproperlyConfigured
     from django.core.management.base import CommandError
 
     attempt_started_at = time.time()
     show_summary_once()
     _placeholder = start_placeholder()
+    detail = None
     try:
         main()
     except (BootstrapError, CommandError) as exc:
         log(f"FAILED: {exc}")
+    except ImproperlyConfigured as exc:
+        traceback.print_exc()
+        detail = startup_detail(exc)
     except (Exception, SystemExit):
         traceback.print_exc()
     else:
         hand_over(boot_started_at(attempt_started_at))
     # The placeholder keeps answering "starting" through the back-off.
-    set_phase("retrying")
+    set_phase("retrying", detail)
     log(f"retrying in {RETRY_DELAY_SECONDS}s")
     time.sleep(RETRY_DELAY_SECONDS)
     sys.exit(1)

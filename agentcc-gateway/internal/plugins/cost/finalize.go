@@ -2,6 +2,7 @@ package cost
 
 import (
 	"log/slog"
+	"math"
 	"slices"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
@@ -207,6 +208,12 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 			if got == string(models.CostSourceProviderReported) {
 				c.source = models.CostSourceProviderReported
 				c.reportedUSD, _ = reportedCost(usage)
+			} else if !ok && !c.managed && source == models.CostSourceOrgCustom && usage != nil && validZeroOrgCard(card) {
+				// Any valid finite non-negative org custom rate (including explicit zero)
+				// is recorded as org_custom whenever the response carries usage.
+				c.upstream, c.billed, c.landed = 0, 0, 0
+				c.source = models.CostSourceOrgCustom
+				ok = true
 			}
 		}
 		p.addServerToolFees(rc, &priced, usage, card, ok, &c)
@@ -316,7 +323,7 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 
 	if (source == models.CostSourceModelDB || source == models.CostSourceUnpriced || source == "") && (card.Source == models.PriceSourceModelDB || card.Source == "") {
 		for _, model := range candidates {
-			if cost, ok := db.CalculateProviderCost(model, a.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts); ok {
+			if cost, ok := db.CalculateProviderCostAt(model, a.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts, billingTime(rc)); ok {
 				return cost * p.aliasFactor(rc), true, true
 			}
 		}
@@ -337,7 +344,7 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 			}
 		}
 		for _, model := range orgCandidates {
-			if cat, ok := db.GetPricing(db.PriceKey(model, a.Provider, table)); ok && cat.InputPerToken > 0 {
+			if cat, ok := db.ProviderPricingAt(model, a.Provider, table, billingTime(rc)); ok && cat.InputPerToken > 0 {
 				input := cat.OrgPromptCost(usage.PromptTokens, opts, card.Prompt)
 				output := float64(usage.CompletionTokens) * card.Completion
 				return input + output, true, true
@@ -526,4 +533,11 @@ func usedBillable(rc *models.RequestContext, usage *models.Usage, modality bool)
 	default:
 		return usage != nil && usage.PromptTokens+usage.CompletionTokens > 0
 	}
+}
+
+// validZeroOrgCard reports whether card carries valid finite non-negative token
+// rates suitable for recording an explicit zero org_custom cost.
+func validZeroOrgCard(card models.PriceCard) bool {
+	return !math.IsNaN(card.Prompt) && !math.IsInf(card.Prompt, 0) && card.Prompt >= 0 &&
+		!math.IsNaN(card.Completion) && !math.IsInf(card.Completion, 0) && card.Completion >= 0
 }

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "assembled"
-version: "1.0.0"
+version: "1.0.1"
 name: "Assembled"
 description: "Support workforce management platform for ticket forecasting, shift scheduling, and adherence."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.assembled.com/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.assembled.com/reference"

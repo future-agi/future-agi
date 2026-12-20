@@ -5,6 +5,8 @@ from django.conf import settings
 from django.core.exceptions import DisallowedHost
 from django.http import HttpResponseForbidden
 
+from tfc.utils.request_id import request_id_middleware
+
 
 class OriginCheckMiddleware:
     """Enforce configured CORS origin allowlists on cross-origin requests.
@@ -16,7 +18,9 @@ class OriginCheckMiddleware:
     """
 
     def __init__(self, get_response):
-        self.get_response = get_response
+        # This layer wraps CommonMiddleware, which can replace an inner 404
+        # (including its headers) with an APPEND_SLASH redirect.
+        self.get_response = request_id_middleware(get_response)
 
     @staticmethod
     def _is_same_origin(request, origin: str) -> bool:

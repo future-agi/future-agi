@@ -419,13 +419,15 @@ def tick(*, limit: int = 200) -> int:
     ReadinessFixRun.no_workspace_objects.filter(
         job_id__in=environments, state__in=ACTIVE
     ).update(updated_at=timezone.now())
-    for environment_id in environments:
+    for position, environment_id in enumerate(environments):
         try:
             tasks.schedule_fix_check(environment_id)
-        except Exception as exc:  # noqa: BLE001 - the next tick schedules it
+        except Exception as exc:  # noqa: BLE001 - the next tick schedules the rest
             logger.warning(
                 "harness_fix_check_schedule_failed",
                 environment=str(environment_id),
                 error=type(exc).__name__,
+                skipped=len(environments) - position - 1,
             )
+            break
     return len(environments)

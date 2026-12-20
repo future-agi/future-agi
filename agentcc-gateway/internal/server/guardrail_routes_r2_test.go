@@ -209,9 +209,10 @@ func routeR2AssertOutcome(t *testing.T, audit *runtimePolicyAudit, name, mode, o
 	return models.GuardrailResult{}
 }
 
-// Native projections are inspection-only; translated completion remediation is
-// wire-backed. In particular an earlier remediator must not conceal an email
-// from a later Block while forwarding the unchanged native CompletionRequest.
+// Both native pass-through and translated completions write Pre-stage
+// remediations (static, org, and key-policy) to the upstream wire body, while
+// native key-policy blocks still read the client projection so an earlier
+// remediator never conceals PII from a later Block.
 func TestGuardrailRoutesR2CompletionRemediationActualWire(t *testing.T) {
 	for _, source := range []string{"static", "org", "key"} {
 		for _, path := range []string{"native", "translated", "translated-stream"} {

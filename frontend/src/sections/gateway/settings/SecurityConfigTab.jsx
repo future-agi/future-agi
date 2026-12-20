@@ -1,5 +1,5 @@
 /* eslint-disable react/prop-types */
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Box,
   Stack,
@@ -14,8 +14,16 @@ import {
   Chip,
   IconButton,
   Button,
+  Link,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
+import { enqueueSnackbar } from "notistack";
+import axiosInstance from "src/utils/axios";
+import {
+  DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS,
+  getBillingV2Endpoint,
+  normalizeLogStorageMode,
+} from "src/sections/settings/BillingV2/retentionConstants";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
@@ -47,6 +55,57 @@ const SecurityConfigTab = ({
   const { canEdit, disabledReason } = useGatewayAdmin();
   const toolConfig = toolPolicy || {};
   const dataMaskingDenied = useOptionalFeatureDenied(CAPABILITY.DATA_MASKING);
+
+  // Gateway request log storage mode (reachable in Standalone and Cloud)
+  const [logStorageMode, setLogStorageMode] = useState("raw_050");
+  const [logStorageSaving, setLogStorageSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const retentionUrl = getBillingV2Endpoint("retention");
+    if (!retentionUrl) return undefined;
+    axiosInstance
+      .get(retentionUrl)
+      .then((res) => {
+        if (!active) return;
+        const payload = res?.data?.result ?? res?.data ?? {};
+        if (typeof payload.gateway_log_storage_mode === "string") {
+          setLogStorageMode(
+            normalizeLogStorageMode(payload.gateway_log_storage_mode),
+          );
+        }
+      })
+      .catch(() => {
+        // Keep default when retention endpoint is unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleLogStorageModeChange = async (event) => {
+    const nextMode = event.target.value;
+    const prevMode = logStorageMode;
+    const updateUrl = getBillingV2Endpoint("retentionUpdate");
+    if (!updateUrl || !canEdit) return;
+    setLogStorageMode(nextMode);
+    setLogStorageSaving(true);
+    try {
+      await axiosInstance.post(updateUrl, {
+        gateway_log_storage_mode: nextMode,
+      });
+      enqueueSnackbar("Gateway request log storage updated", {
+        variant: "success",
+      });
+    } catch {
+      setLogStorageMode(prevMode);
+      enqueueSnackbar("Failed to update gateway request log storage", {
+        variant: "error",
+      });
+    } finally {
+      setLogStorageSaving(false);
+    }
+  };
 
   // IP ACL state
   const [newAllowIP, setNewAllowIP] = useState("");
@@ -274,6 +333,42 @@ const SecurityConfigTab = ({
         </Paper>
       )}
 
+      {/* ===== GATEWAY REQUEST LOG STORAGE ===== */}
+      <Paper
+        variant="outlined"
+        sx={{ p: 2, mb: 3 }}
+        data-testid="gateway-log-storage-section"
+      >
+        <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
+          <Icon icon="solar:database-linear" width={20} />
+          <Typography variant="subtitle1" fontWeight="600">
+            Gateway Request Log Storage
+          </Typography>
+        </Stack>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Control whether gateway requests are stored for Logs, Sessions, and
+          Analytics. Changes take effect immediately for new requests.
+        </Typography>
+        <TextField
+          select
+          size="small"
+          label="Log storage mode"
+          value={logStorageMode}
+          onChange={handleLogStorageModeChange}
+          disabled={!canEdit || logStorageSaving}
+          inputProps={{ "data-testid": "gateway-log-storage-mode-select" }}
+          sx={{ minWidth: 320 }}
+        >
+          {DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS.map((option) => (
+            <MenuItem key={option.key} value={option.key}>
+              {option.key === "off"
+                ? "Off: do not store request logs"
+                : option.label}
+            </MenuItem>
+          ))}
+        </TextField>
+      </Paper>
+
       {/* ===== PRIVACY ===== */}
       <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
@@ -331,15 +426,18 @@ const SecurityConfigTab = ({
             severity="info"
             sx={{ mb: 2 }}
             action={
-              <Button
+              <Link
                 color="inherit"
-                size="small"
                 href={CONTACT_URL}
                 target="_blank"
                 rel="noopener"
+                underline="always"
+                typography="s2"
+                sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
               >
                 {UPGRADE_CTA}
-              </Button>
+                <Icon icon="solar:arrow-right-up-linear" width={14} />
+              </Link>
             }
           >
             Privacy &amp; PII redaction requires an Enterprise license. Upgrade

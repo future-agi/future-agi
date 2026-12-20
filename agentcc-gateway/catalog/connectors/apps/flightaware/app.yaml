@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "flightaware"
-version: "1.0.0"
+version: "1.0.1"
 name: "FlightAware AeroAPI"
 description: "Track live ADS-B flight positions, gate delays, ground stops, and tail numbers via FlightAware."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.flightaware.com/commercial/aeroapi/documentation.rvt"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.flightaware.com/commercial/aeroapi/documentation.rvt"

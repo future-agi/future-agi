@@ -21,7 +21,9 @@ func TestIsBlockedMetadataKeyLicenseInspectionAndEdgeCache(t *testing.T) {
 		}
 	}
 
-	allowed := []string{"license", "inspection", "edge_region", "customer_id"}
+	// edge_region is not listed: the server sets it from x-agentcc-edge-region
+	// and the edge cache reads it, so callers cannot write it.
+	allowed := []string{"license", "inspection", "customer_id"}
 	for _, k := range allowed {
 		if isBlockedMetadataKey(k) {
 			t.Errorf("%q is a caller dimension and must not be reserved", k)

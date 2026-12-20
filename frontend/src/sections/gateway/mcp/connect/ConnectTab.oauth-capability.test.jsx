@@ -9,6 +9,7 @@ import { clientInstalls } from "./clientInstalls";
 const featureState = vi.hoisted(() => ({
   clientOAuth: false,
   clientOAuthOff: true,
+  baseUrl: "https://org-gateway.example.test/v1",
 }));
 
 vi.mock("../../providers/hooks/useGatewayConfig", () => ({
@@ -20,7 +21,7 @@ vi.mock("../../providers/hooks/useGatewayConfig", () => ({
 }));
 vi.mock("../../context/useGatewayContext", () => ({
   useGatewayContext: () => ({
-    gateway: { baseUrl: "https://org-gateway.example.test/v1" },
+    gateway: { baseUrl: featureState.baseUrl },
     hosted: false,
   }),
 }));
@@ -122,5 +123,26 @@ describe("ConnectTab client OAuth capability gating (OME-1898)", () => {
     expect(screen.getByLabelText("Client setup").value).toBe(
       "https://org-gateway.example.test/mcp/v/review",
     );
+  });
+
+  it("replaces Copy URL and snippets with setup guidance when gateway URL is a placeholder", () => {
+    featureState.clientOAuth = false;
+    featureState.clientOAuthOff = true;
+    featureState.baseUrl = "https://YOUR_GATEWAY_URL/v1";
+
+    expect(() =>
+      clientInstalls("https://YOUR_GATEWAY_URL/v1", "review", {
+        clientOAuth: true,
+      }),
+    ).toThrow(/not configured/i);
+
+    renderTab();
+    expect(
+      screen.getByText(/The gateway URL is not configured/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/YOUR_GATEWAY_URL/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Gateway endpoint")).not.toBeInTheDocument();
+
+    featureState.baseUrl = "https://org-gateway.example.test/v1";
   });
 });

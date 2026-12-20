@@ -10,13 +10,12 @@ import {
   Grid,
   Typography,
   Button,
-  Drawer,
   LinearProgress,
   IconButton,
   Stack,
   Link,
 } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import Iconify from "../iconify";
 import TraceTree from "./trace-tree";
 import DrawerRight from "./drawer-right";
@@ -69,9 +68,6 @@ const TraceDetailDrawerChild = ({
   const [showRightSection] = useState(false);
   const [annotateRunDrawerOpen, setAnnotateRunDrawerOpen] = useState(null);
   const [annotationSidebarOpen, setAnnotationSidebarOpen] = useState(false);
-  const annotationCovered = useDrawerCovered(annotationSidebarOpen, {
-    overlay: true,
-  });
   const [actionToDataset, setActionToDataset] = useState(false);
   const [configureAnnotationsDrawerOpen, setConfigureAnnotationsDrawerOpen] =
     useState(false);
@@ -805,17 +801,11 @@ const TraceDetailDrawerChild = ({
         />
 
         {/* Annotation sidebar drawer */}
-        <Drawer
-          anchor="right"
+        <SideDrawer
+          size="sm"
+          overlay
           open={annotationSidebarOpen}
           onClose={() => setAnnotationSidebarOpen(false)}
-          sx={coveredDrawerSx(annotationCovered)}
-          PaperProps={{
-            sx: {
-              width: 480,
-              backgroundColor: "background.paper",
-            },
-          }}
           ModalProps={{
             BackdropProps: {
               style: { backgroundColor: "transparent" },
@@ -841,7 +831,7 @@ const TraceDetailDrawerChild = ({
               });
             }}
           />
-        </Drawer>
+        </SideDrawer>
 
         {/* collapse button */}
 
@@ -905,22 +895,17 @@ const TraceDetailDrawer = ({
     onClose();
   };
 
-  const covered = useDrawerCovered(open);
-
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
       onClose={handleClose}
-      sx={coveredDrawerSx(covered)}
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           overflowY: "hidden",
           zIndex: 9999,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
           width: "95vw",
         },
       }}
@@ -946,7 +931,7 @@ const TraceDetailDrawer = ({
           setAnalysisExists={setAnalysisExists}
         />
       )}
-    </Drawer>
+    </SideDrawer>
   );
 };
 

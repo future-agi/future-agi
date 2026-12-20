@@ -104,7 +104,7 @@ def test_expire_retirement_keeps_earlier_cancel_time_and_bumps_answers_version(
         cutoff=cutoff,
     )
 
-    assert result == {"instant_eval_runs": 1, "insight_runs": 0}
+    assert result == {"instant_eval_runs": 1, "insight_runs": 0, "why_explanations": 0}
     run.refresh_from_db()
     assert run.cancelled_at == earlier_cancel
     assert run.answers_version == 2
@@ -146,7 +146,7 @@ def test_expire_retirement_sets_cancel_time_on_uncancelled_run(observe_project):
         cutoff=cutoff,
     )
 
-    assert result == {"instant_eval_runs": 1, "insight_runs": 0}
+    assert result == {"instant_eval_runs": 1, "insight_runs": 0, "why_explanations": 0}
     run.refresh_from_db()
     assert run.cancelled_at is not None
     assert run.cancelled_at >= before

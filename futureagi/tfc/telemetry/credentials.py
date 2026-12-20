@@ -1,16 +1,15 @@
-"""Span export boundary for credentials.
+"""Mask credentials on spans before they leave the process.
 
 Model-library instrumentors record a call's own arguments on its span. For
 example traceai_litellm sets ``raw.input`` to every keyword argument of
-``litellm.completion`` (and of ``acompletion`` and ``completion_with_retries``)
-and ``llm.invocation_parameters`` to every one but the model and the messages,
-so a call's ``api_key=``, or an ``Authorization`` header in its
-``extra_headers``, would be exported as given. Every finished span passes
-through this processor before any exporting processor sees it, whichever
-instrumentor made it:
+``litellm.completion`` and ``llm.invocation_parameters`` to every one but the
+model and the messages, so a call's ``api_key=``, or an ``Authorization``
+header in its ``extra_headers``, would be exported as given. Every span goes
+through :class:`CredentialMaskingSpanExporter` on its way to the OTLP
+exporter, whichever instrumentor made it:
 
-- an attribute named like a credential (``is_credential_name``, read on the
-  last dotted part of its name) keeps its name, and its value becomes
+- an attribute named like a credential (:func:`is_credential_name`, read on
+  the last dotted part of its name) keeps its name, and its value becomes
   ``MASKED``;
 - text that holds a JSON object or array is parsed; the value of every name
   like a credential in it, at any depth, becomes ``MASKED``, and the text is
@@ -18,19 +17,28 @@ instrumentor made it:
 - text that holds a call's arguments (``ARGUMENT_ATTRIBUTES``) and does not
   parse (cut short by an attribute length limit, or not JSON), and other
   JSON-like text that does not parse and names a credential, becomes
-  ``UNCHECKED``: it is never exported as it was.
+  ``UNCHECKED``: it is never exported as it was;
+- any other text has credential-shaped values masked by
+  :func:`tfc.logging.credential_scrub.scrub_text` (``sk-proj-***``,
+  ``Bearer ***``).
 
 Span, event and link attributes are all checked. A span with nothing to mask
-is passed on as it is (the same object). A credential in free text that is
-not JSON (an exception message, an object's repr) is not found here.
+is passed on as it is (the same object). A span that cannot be checked is
+dropped, never exported unmasked.
 """
+
+from __future__ import annotations
 
 import json
 import logging
 import re
+from collections.abc import Sequence
 
 from opentelemetry.sdk.trace import Event, ReadableSpan, SpanProcessor
+from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from opentelemetry.trace import Link
+
+from tfc.logging.credential_scrub import scrub_text
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +53,8 @@ UNCHECKED = "[withheld: could not be checked for credentials]"
 ARGUMENT_ATTRIBUTES = frozenset({"raw.input", "llm.invocation_parameters"})
 
 # Names whose value is a credential, compared as ``_normal_name`` gives them.
+# Spans carry structured call arguments, so this is broader than the log
+# rule: a bare ``key`` or ``token`` argument is a credential here.
 _CREDENTIAL_NAMES = frozenset(
     {
         "access_token",
@@ -84,7 +94,7 @@ _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _QUOTED_NAME = re.compile(r"[\"']([^\"'\\\n]{1,200})[\"']\s*:")
 
 
-def _normal_name(name):
+def _normal_name(name: str) -> str:
     """``name``'s last dotted part in snake case and lower case, with ``-``
     and spaces read as ``_``."""
     leaf = name.strip().rsplit(".", 1)[-1]
@@ -107,12 +117,12 @@ def is_credential_name(name) -> bool:
     )
 
 
-def _may_name_a_credential(text) -> bool:
+def _may_name_a_credential(text: str) -> bool:
     folded = text.casefold()
     return _UNICODE_ESCAPE in text or any(word in folded for word in _CREDENTIAL_WORDS)
 
 
-def _names_a_credential(text) -> bool:
+def _names_a_credential(text: str) -> bool:
     """Whether ``text``, which did not parse, quotes a credential's name
     before a colon, or escapes characters (an escape can spell a name)."""
     return _UNICODE_ESCAPE in text or any(
@@ -122,8 +132,7 @@ def _names_a_credential(text) -> bool:
 
 def _masked_json(value):
     """(``value``, parsed JSON, with every credential's value masked at any
-    depth; whether anything changed). Text in it that holds JSON is checked
-    the same way."""
+    depth; whether anything changed). Text in it is checked the same way."""
     if isinstance(value, dict):
         result, changed = {}, False
         for name, item in value.items():
@@ -142,17 +151,19 @@ def _masked_json(value):
     return value, False
 
 
-def _masked_text(text, arguments=False):
+def _masked_text(text: str, arguments: bool = False):
     """(the text to export for ``text``; whether it changed). ``arguments``:
     the text holds a call's arguments, and must parse."""
     if not arguments and not (_JSON_START.match(text) and _may_name_a_credential(text)):
-        return text, False
+        scrubbed = scrub_text(text)
+        return scrubbed, scrubbed != text
     try:
         parsed = json.loads(text)
     except (ValueError, RecursionError):
         if arguments or _names_a_credential(text):
             return UNCHECKED, True
-        return text, False
+        scrubbed = scrub_text(text)
+        return scrubbed, scrubbed != text
     masked, changed = _masked_json(parsed)
     if not changed:
         return text, False
@@ -161,8 +172,7 @@ def _masked_text(text, arguments=False):
 
 
 def _masked_value(name, value):
-    """(the value to export for the attribute ``name``; whether it
-    changed)."""
+    """(the value to export for the attribute ``name``; whether it changed)."""
     if is_credential_name(name):
         return MASKED, value != MASKED
     arguments = name in ARGUMENT_ATTRIBUTES
@@ -190,7 +200,7 @@ def _masked_attributes(attributes):
     return (result, True) if changed else (attributes, False)
 
 
-def mask_span(span):
+def mask_span(span: ReadableSpan) -> ReadableSpan:
     """Return ``span``, or a copy with every credential masked in its own,
     its events' and its links' attributes."""
     attributes, changed = _masked_attributes(span.attributes)
@@ -231,13 +241,13 @@ class CredentialMaskingSpanProcessor(SpanProcessor):
     wrapped processor: the exporting one, or another boundary in front of
     it."""
 
-    def __init__(self, delegate):
+    def __init__(self, delegate) -> None:
         self._delegate = delegate
 
-    def on_start(self, span, parent_context=None):
+    def on_start(self, span, parent_context=None) -> None:
         self._delegate.on_start(span, parent_context=parent_context)
 
-    def on_end(self, span):
+    def on_end(self, span) -> None:
         try:
             masked = mask_span(span)
             if masked is not span:
@@ -252,8 +262,44 @@ class CredentialMaskingSpanProcessor(SpanProcessor):
             return
         self._delegate.on_end(masked)
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         self._delegate.shutdown()
 
-    def force_flush(self, timeout_millis=30000):
-        return self._delegate.force_flush(timeout_millis)
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        return bool(self._delegate.force_flush(timeout_millis))
+
+
+class CredentialMaskingSpanExporter(SpanExporter):
+    """SpanExporter wrapper that exports only spans with every credential
+    masked (:func:`mask_span`). A span that cannot be checked is dropped."""
+
+    def __init__(self, exporter: SpanExporter) -> None:
+        self._exporter = exporter
+
+    def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+        masked = []
+        for span in spans:
+            try:
+                masked.append(mask_span(span))
+            except Exception:  # noqa: BLE001 - fail closed: drop, never export unmasked
+                logger.warning("credential_span_masking_failed")
+        if not masked:
+            return SpanExportResult.SUCCESS
+        return self._exporter.export(masked)
+
+    def shutdown(self) -> None:
+        self._exporter.shutdown()
+
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        return self._exporter.force_flush(timeout_millis)
+
+
+__all__ = [
+    "ARGUMENT_ATTRIBUTES",
+    "MASKED",
+    "UNCHECKED",
+    "CredentialMaskingSpanExporter",
+    "CredentialMaskingSpanProcessor",
+    "is_credential_name",
+    "mask_span",
+]

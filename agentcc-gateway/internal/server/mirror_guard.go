@@ -188,7 +188,7 @@ func (h *Handlers) dispatchMirrorRule(ctx context.Context, m *routing.Mirror, ru
 	}
 
 	reqCopy := cloneMirrorChatRequest(rc.Request)
-	m.ExecuteRuleAsync(rule, &reqCopy, rc.Provider, rc.Model, mirrorProductionInfo(m.Store, rc))
+	m.ExecuteRuleAsyncWithSecrets(rule, &reqCopy, rc.Provider, rc.Model, mirrorProductionInfo(m.Store, rc), rc.LogSecrets()...)
 }
 
 // dispatchRequestMirror executes per-request mirror rules from
@@ -249,14 +249,12 @@ func (h *Handlers) dispatchRequestMirror(ctx context.Context, rc *models.Request
 		if p == nil || targetProvider == "" {
 			continue
 		}
-		if rc.Metadata["key_type"] != "internal" {
-			if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && !slices.Contains(splitCSV(allowedCSV), targetProvider) {
-				slog.DebugContext(ctx, "traffic mirror refused",
-					"reason", "provider_acl", "request_id", rc.RequestID,
-					"target_provider", targetProvider, "target_model", targetModel,
-					"source_model", rc.Model)
-				continue
-			}
+		if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && !slices.Contains(splitCSV(allowedCSV), targetProvider) {
+			slog.DebugContext(ctx, "traffic mirror refused",
+				"reason", "provider_acl", "request_id", rc.RequestID,
+				"target_provider", targetProvider, "target_model", targetModel,
+				"source_model", rc.Model)
+			continue
 		}
 		if err := h.hopPolicyRefusal(rc, targetProvider, judgeModel, targetModel); err != nil {
 			slog.DebugContext(ctx, "traffic mirror refused",
@@ -294,7 +292,7 @@ func (h *Handlers) dispatchRequestMirror(ctx context.Context, rc *models.Request
 			ExperimentID:   rule.ExperimentID,
 		}
 		reqCopy := cloneMirrorChatRequest(rc.Request)
-		m.ExecuteRuleAsync(execRule, &reqCopy, rc.Provider, rc.Model, prod)
+		m.ExecuteRuleAsyncWithSecrets(execRule, &reqCopy, rc.Provider, rc.Model, prod, rc.LogSecrets()...)
 	}
 }
 

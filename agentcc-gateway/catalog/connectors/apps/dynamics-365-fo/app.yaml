@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dynamics-365-fo"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dynamics 365 Finance"
 description: "Enterprise Dynamics 365 Finance OData API for legal entities, ledger journals, and vendor invoices."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/data-entities/odata"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/data-entities/odata"

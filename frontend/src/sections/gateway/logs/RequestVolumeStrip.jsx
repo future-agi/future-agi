@@ -6,7 +6,9 @@ import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import Chart from "react-apexcharts";
 
+import { isGatewayControlHidden } from "../shell/page-status";
 import {
+  isVolumeRouteMissing,
   requestLogQueryParams,
   useOldestRequestTime,
   useRequestVolume,
@@ -61,8 +63,11 @@ LegendItem.propTypes = {
 
 export default function RequestVolumeStrip({ filters, now }) {
   const theme = useTheme();
+  const volumeHidden = isGatewayControlHidden("requestLogVolume");
   const { startedAfter, startedBefore } = filters;
-  const oldest = useOldestRequestTime(filters, { enabled: !startedAfter });
+  const oldest = useOldestRequestTime(filters, {
+    enabled: !volumeHidden && !startedAfter,
+  });
   const waiting = !startedAfter && oldest.isLoading;
   const none = !startedAfter && !oldest.isLoading && oldest.data === null;
   const range = useMemo(
@@ -74,11 +79,11 @@ export default function RequestVolumeStrip({ filters, now }) {
       ),
     [startedAfter, startedBefore, oldest.data, now],
   );
-  const { data, isLoading, isError, isFetching, dataUpdatedAt } =
+  const { data, isLoading, isError, error, isFetching, dataUpdatedAt } =
     useRequestVolume(
       filters,
       { start: range.start, end: range.end, granularity: range.granularity },
-      { meta: { errorHandled: true }, enabled: !waiting && !none },
+      { meta: { errorHandled: true }, enabled: !volumeHidden && !waiting && !none },
     );
 
   // Keep a failed moving-clock read usable, but never retain another filter's
@@ -206,6 +211,10 @@ export default function RequestVolumeStrip({ filters, now }) {
         />
       </Box>
     );
+  }
+
+  if (volumeHidden || (isError && isVolumeRouteMissing(error) && !displayed)) {
+    return null;
   }
 
   return (

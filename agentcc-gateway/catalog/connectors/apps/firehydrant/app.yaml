@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "firehydrant"
-version: "1.0.0"
+version: "1.0.1"
 name: "FireHydrant"
 description: "Coordinate FireHydrant incident response, service catalogs, automated runbooks, and retrospectives."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developers.firehydrant.io/docs/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.firehydrant.io/docs/api"

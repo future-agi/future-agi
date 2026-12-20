@@ -141,7 +141,8 @@ const EvaluationCellRenderer = (params) => {
   const headerParams = column?.colDef?.headerComponentParams;
 
   const dataType = dataTypeMapping[output] ?? "text";
-  const originType = column?.colDef?.originType;
+  const originType =
+    column?.colDef?.context?.originType ?? column?.colDef?.originType;
   const handleRun = cellParams?.col?.handleClick;
   // Hide the hover rerun button while the Evaluation drawer is open —
   // the button's tooltip renders via a portal at z-index 1500 which

@@ -150,5 +150,13 @@ class DeploymentInfoView(APIView):
                 # exists (yes/no only) so login/setup hide first-run signup once
                 # installation is complete.
                 "account_exists": None if cloud else _account_exists(),
+                "oauth_providers": {
+                    "google": bool(
+                        str(getattr(settings, "AUTH0_CLIENT_ID", "") or "").strip()
+                    ),
+                    "github": bool(
+                        str(getattr(settings, "GITHUB_CLIENT_ID", "") or "").strip()
+                    ),
+                },
             }
         )

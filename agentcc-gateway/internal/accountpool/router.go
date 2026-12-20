@@ -34,6 +34,11 @@ type SelectRequest struct {
 	// AccountID, when set, pins selection to that one account. It is applied
 	// after CanAccess, so a caller can never reach an account it cannot see.
 	AccountID string
+	// EstimatedTokens / EstimatedUSD are this request's pre-dispatch estimate (max output tokens plus
+	// counted prompt tokens, and its price). Select reserves them against the chosen account's caps
+	// atomically; an account whose reservation is refused is skipped like a capped one.
+	EstimatedTokens int64
+	EstimatedUSD    float64
 }
 
 // ComputePrefixFingerprint computes a deterministic SHA-256 hex digest over the stable prompt prefix
@@ -60,6 +65,9 @@ type SelectedAccount struct {
 	HeadroomPct          float64
 	StickyAccountHit     bool
 	ManagedPromptCaching bool
+	// ReservationID is the quota reservation taken for this request ("" when the account has no
+	// caps). The caller must Settle it on success or Release it on any failure path.
+	ReservationID string
 }
 
 // AttemptResult captures the outcome of one upstream attempt inside ExecuteWithFailover.
@@ -112,6 +120,7 @@ type Manager struct {
 	refreshClient                *http.Client
 	providerBaseOverrides        map[string]string // test-only override for provider /models base URL
 	onAccountChanged             func(workspaceID, accountID string)
+	onCredentialsRefreshed       func(workspaceID, accountID string, mat CredentialMaterial)
 	stopOnce                     sync.Once
 	stopCh                       chan struct{}
 }
@@ -140,6 +149,9 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 	}
 	if quota == nil {
 		quota = NewQuotaTracker()
+	}
+	if qs, ok := store.(QuotaStore); ok {
+		quota.SetStore(qs)
 	}
 	policies := make(map[string]PoolPolicy)
 	defaultStrategy := make(map[string]Strategy)
@@ -398,6 +410,131 @@ func (m *Manager) notifyAccountChanged(workspaceID, accountID string) {
 	if fn != nil {
 		fn(workspaceID, accountID)
 	}
+}
+
+// SetOnCredentialsRefreshed registers a hook invoked whenever OAuth token
+// refresh rotates credentials so the control plane can persist the updated
+// token material for store-loss durability.
+func (m *Manager) SetOnCredentialsRefreshed(fn func(workspaceID, accountID string, mat CredentialMaterial)) {
+	m.mu.Lock()
+	m.onCredentialsRefreshed = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) notifyCredentialsRefreshed(workspaceID, accountID string, mat CredentialMaterial) {
+	m.mu.RLock()
+	fn := m.onCredentialsRefreshed
+	m.mu.RUnlock()
+	if fn != nil {
+		fn(workspaceID, accountID, mat)
+	}
+}
+
+// RehydrateAccountPayload holds the decrypted durable mirror of an OAuth account
+// fetched from the Django control plane during gateway startup rehydration.
+type RehydrateAccountPayload struct {
+	ID            string             `json:"id"`
+	Provider      string             `json:"provider"`
+	Label         string             `json:"label"`
+	AuthType      AuthType           `json:"auth_type"`
+	Scope         Scope              `json:"scope"`
+	Models        []string           `json:"models,omitempty"`
+	Paused        bool               `json:"paused"`
+	OAuthProvider string             `json:"oauth_provider,omitempty"`
+	Priority      int                `json:"priority,omitempty"`
+	Weight        int                `json:"weight,omitempty"`
+	DailyTokenCap int64              `json:"daily_token_cap,omitempty"`
+	MonthlyUSDCap float64            `json:"monthly_usd_cap,omitempty"`
+	Credentials   CredentialMaterial `json:"credentials"`
+}
+
+// RehydratePolicy restores a durable pool policy from the control plane at startup
+// without requiring an interactive UI visit first.
+func (m *Manager) RehydratePolicy(workspaceID string, policy PoolPolicy) error {
+	ws := strings.TrimSpace(workspaceID)
+	if ws == "" {
+		return ErrInvalidInput
+	}
+	def := DefaultPoolPolicy()
+	if policy.Strategy == "" {
+		policy.Strategy = def.Strategy
+	}
+	if policy.SoftBalanceCapPct <= 0 {
+		policy.SoftBalanceCapPct = def.SoftBalanceCapPct
+	}
+	if policy.StickyAffinityTTLSec <= 0 {
+		policy.StickyAffinityTTLSec = def.StickyAffinityTTLSec
+	}
+	m.mu.Lock()
+	m.policies[ws] = policy
+	m.mu.Unlock()
+	if ps, ok := m.store.(PolicyStore); ok {
+		if err := ps.PutPolicy(ws, policy); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RehydrateAccount restores a durable mirrored account from the control plane at
+// startup when the local/Redis pool store does not already hold it.
+func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req RehydrateAccountPayload) error {
+	ws := strings.TrimSpace(workspaceID)
+	id := strings.TrimSpace(req.ID)
+	if ws == "" || id == "" {
+		return ErrInvalidInput
+	}
+	if _, exists := m.store.Get(id); exists {
+		return nil
+	}
+	provider := strings.ToLower(strings.TrimSpace(req.Provider))
+	if provider == "" || IsDisallowedOAuthProvider(provider) || IsDisallowedOAuthProvider(req.OAuthProvider) {
+		return ErrInvalidInput
+	}
+	ct, err := m.vault.Encrypt(ws, id, req.Credentials)
+	if err != nil {
+		return err
+	}
+	weight := req.Weight
+	if weight <= 0 {
+		weight = 1
+	}
+	scope := req.Scope
+	if scope == "" {
+		scope = ScopePersonal
+	}
+	authType := req.AuthType
+	if authType == "" {
+		authType = AuthTypeOAuth
+	}
+	now := m.now()
+	acct := &Account{
+		ID:             id,
+		WorkspaceID:    ws,
+		OwnerUserID:    strings.TrimSpace(ownerUserID),
+		Provider:       provider,
+		Label:          strings.TrimSpace(req.Label),
+		AuthType:       authType,
+		Scope:          scope,
+		Models:         sanitizeModels(req.Models),
+		Priority:       req.Priority,
+		Weight:         weight,
+		DailyTokenCap:  req.DailyTokenCap,
+		MonthlyUSDCap:  req.MonthlyUSDCap,
+		Strategy:       StrategyCacheStickyBalanced,
+		Paused:         req.Paused,
+		OAuthProvider:  strings.TrimSpace(req.OAuthProvider),
+		Ciphertext:     ct,
+		KeyFingerprint: MaskSecret(req.Credentials.ActiveSecret()),
+		TokenExpiresAt: req.Credentials.ExpiresAt,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if err := m.store.Put(acct); err != nil {
+		return err
+	}
+	m.notifyAccountChanged(ws, id)
+	return nil
 }
 
 // GetPolicy returns the workspace's active balancing & managed prompt-cache policy.
@@ -1049,9 +1186,32 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 		prefixHash = ComputePrefixFingerprint(req.SystemPrompt, req.Tools, req.OpeningMessages)
 	}
 	scopeKey := strings.ToLower(strings.TrimSpace(req.Provider)) + ":" + strings.ToLower(strings.TrimSpace(req.Model))
-	chosen, stickyHit := m.pickCandidateWithAffinity(caller.WorkspaceID, caller.UserID, scopeKey, candidates, strategy, prefixHash, policy)
+	var chosen scoredCandidate
+	var stickyHit bool
+	reservationID := ""
+	for {
+		chosen, stickyHit = m.pickCandidateWithAffinity(caller.WorkspaceID, caller.UserID, scopeKey, candidates, strategy, prefixHash, policy)
+		// reserve the request's estimate atomically before dispatch, so concurrent requests
+		// cannot all pass a cap check made on a stale snapshot. A refused account is skipped.
+		id, ok := m.quota.Reserve(chosen.acct, req.EstimatedTokens, req.EstimatedUSD)
+		if ok {
+			reservationID = id
+			break
+		}
+		remaining := candidates[:0:0]
+		for _, c := range candidates {
+			if c.acct.ID != chosen.acct.ID {
+				remaining = append(remaining, c)
+			}
+		}
+		candidates = remaining
+		if len(candidates) == 0 {
+			return nil, ErrNoEligibleAccount
+		}
+	}
 	mat, err := m.vault.Decrypt(chosen.acct.WorkspaceID, chosen.acct.ID, chosen.acct.Ciphertext)
 	if err != nil {
+		m.quota.Release(reservationID)
 		return nil, err
 	}
 
@@ -1085,6 +1245,7 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 				return updErr
 			}
 			m.notifyAccountChanged(wsID, acctID)
+			m.notifyCredentialsRefreshed(wsID, acctID, updated)
 			return nil
 		})
 		if err == nil {
@@ -1102,34 +1263,42 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 		HeadroomPct:          chosen.headroom,
 		StickyAccountHit:     stickyHit,
 		ManagedPromptCaching: policy.ManagedPromptCaching,
+		ReservationID:        reservationID,
 	}, nil
 }
 
 // RefreshAccountOAuth forces an immediate single-flight OAuth token refresh for an account.
 func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id string) (*AccountView, error) {
+	view, _, err := m.RefreshAccountOAuthWithMaterial(ctx, caller, id)
+	return view, err
+}
+
+// RefreshAccountOAuthWithMaterial forces an immediate single-flight OAuth token
+// refresh and returns the refreshed CredentialMaterial for trusted control-plane mirroring.
+func (m *Manager) RefreshAccountOAuthWithMaterial(ctx context.Context, caller Caller, id string) (*AccountView, CredentialMaterial, error) {
 	if !caller.Valid() {
-		return nil, ErrUnauthenticated
+		return nil, CredentialMaterial{}, ErrUnauthenticated
 	}
 	acct, ok := m.store.Get(id)
 	if !ok || acct.WorkspaceID != caller.WorkspaceID {
-		return nil, ErrNotFound
+		return nil, CredentialMaterial{}, ErrNotFound
 	}
 	if !CanMutate(caller, acct) {
-		return nil, ErrForbidden
+		return nil, CredentialMaterial{}, ErrForbidden
 	}
 	if !IsOAuthAuthType(acct.AuthType) {
-		return nil, fmt.Errorf("%w: account is not an OAuth account", ErrInvalidInput)
+		return nil, CredentialMaterial{}, fmt.Errorf("%w: account is not an OAuth account", ErrInvalidInput)
 	}
 	if IsDisallowedOAuthProvider(acct.Provider) || IsDisallowedOAuthProvider(acct.OAuthProvider) {
 		quarantined := *acct
 		quarantined.Paused = true
 		quarantined.UpdatedAt = time.Now().UTC()
 		_ = m.store.Put(&quarantined)
-		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
+		return nil, CredentialMaterial{}, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
 	}
 	mat, err := m.vault.Decrypt(acct.WorkspaceID, acct.ID, acct.Ciphertext)
 	if err != nil {
-		return nil, err
+		return nil, CredentialMaterial{}, err
 	}
 	if acct.OAuthProvider != "" {
 		provKey := NormalizeOAuthProviderID(acct.OAuthProvider)
@@ -1140,7 +1309,7 @@ func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id str
 		}
 	}
 	var updatedAcct *Account
-	_, err = m.oauth.ForceRefreshTokenLatest(ctx, acct.ID, func() (CredentialMaterial, error) {
+	refreshedMat, err := m.oauth.ForceRefreshTokenLatest(ctx, acct.ID, func() (CredentialMaterial, error) {
 		latest, ok := m.store.Get(acct.ID)
 		if !ok || latest.WorkspaceID != caller.WorkspaceID {
 			return CredentialMaterial{}, ErrNotFound
@@ -1170,6 +1339,9 @@ func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id str
 			cur.Ciphertext = ct
 			cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
 			cur.TokenExpiresAt = updated.ExpiresAt
+			// Fresh tokens from a successful refresh make the account
+			// usable again after an upstream 401 flagged it.
+			cur.ReauthRequired = false
 			cur.UpdatedAt = m.now()
 			return nil
 		})
@@ -1177,16 +1349,17 @@ func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id str
 			return updErr
 		}
 		m.notifyAccountChanged(saved.WorkspaceID, saved.ID)
+		m.notifyCredentialsRefreshed(saved.WorkspaceID, saved.ID, updated)
 		updatedAcct = saved
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, CredentialMaterial{}, err
 	}
 	if updatedAcct == nil {
 		updatedAcct = acct
 	}
-	return m.toView(updatedAcct), nil
+	return m.toView(updatedAcct), refreshedMat, nil
 }
 
 // SaveOAuthClientConfig encrypts and stores workspace-scoped OAuth app credentials for a provider (admin only).
@@ -1512,6 +1685,8 @@ func (m *Manager) ExecuteWithFailover(
 		} else if res.TokensUsed > 0 || res.USDUsed > 0 {
 			m.quota.RecordUsage(sel.Account.ID, res.TokensUsed, res.USDUsed)
 		}
+		// Usage (if any) is recorded above, so the reservation is settled; drop it on every outcome.
+		m.quota.Release(sel.ReservationID)
 
 		isRetryableStatus := res.StatusCode == http.StatusTooManyRequests ||
 			res.StatusCode == 529 ||

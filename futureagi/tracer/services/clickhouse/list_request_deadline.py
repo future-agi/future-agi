@@ -25,12 +25,18 @@ logger = structlog.get_logger(__name__)
 
 @contextmanager
 def bounded_list_postgres_reads(deadline: ReadDeadline):
-    """Keep request checks separate from uncapped PostgreSQL execution."""
+    """Keep request checks separate from uncapped PostgreSQL execution.
+
+    Releases each PostgreSQL statement transaction immediately when not already
+    inside an outer transaction so list views never hold a database transaction
+    open while waiting on ClickHouse queries or response formatting.
+    """
     try:
         with application_postgres_reads(
             connection=connection,
             atomic=transaction.atomic,
             check_request=lambda: deadline.remaining_ms(floor_ms=1),
+            release_after_statement=True,
         ):
             yield
     except DatabaseError as exc:

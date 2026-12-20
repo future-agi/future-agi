@@ -56,7 +56,12 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 	// callCtx bounds an attempt only until its first chunk. The stream itself
 	// lives on the request context: failover cancels callCtx as soon as the
 	// attempt returns, which would otherwise end the stream after one chunk.
-	openStream := func(callCtx context.Context, callProvider providers.Provider, providerID string, kind models.AttemptKind, prev error, routed bool) error {
+	// The model's own timeout (model_timeouts) bounds that start too, as it
+	// bounds a non-stream attempt: a start it cuts is a 504 the failover and
+	// the model fallbacks move on from.
+	openStream := func(hopCtx context.Context, callProvider providers.Provider, providerID string, kind models.AttemptKind, prev error, routed bool) error {
+		callCtx, cancelModelTimeout, _ := h.withModelAttemptTimeout(hopCtx, rc, orgCfg, rc.Request.Model)
+		defer cancelModelTimeout()
 		if refusal := h.scheduledDispatchRefusal(callCtx, rc); refusal != nil {
 			return routing.RejectDispatch(refusal)
 		}
@@ -143,7 +148,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		if err != nil {
 			h.recordProviderOutcome(ctx, callProvider, time.Since(started), err)
 			cancelAndDrainStream(attemptCancel, candidateChunks)
-			return err
+			return wrapAttemptTimeout(hopCtx, callCtx, err)
 		}
 		latency := time.Since(started)
 
@@ -159,6 +164,9 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		chunks = candidateChunks
 		errCh = candidateErrCh
 		firstChunk = chunk
+		if chunk != nil && chunk.Model != "" {
+			rc.ResolvedModel = chunk.Model // x-agentcc-model-used names the model that served
+		}
 		streamPrefixes = prefixes
 		return nil
 	}

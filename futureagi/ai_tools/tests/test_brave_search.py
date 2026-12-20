@@ -2,7 +2,7 @@ import json
 import logging
 import uuid
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import pytest
 import requests
@@ -114,12 +114,20 @@ def test_brave_http_errors_keep_the_response_status(web_status, monkeypatch):
             _context(),
         )
 
-    warning.assert_called_once_with(
-        "brave_llm_context_unavailable",
-        endpoint=brave_search.BRAVE_LLM_CONTEXT_ENDPOINT,
-        status=403,
-        correlation_id=None,
-    )
+    assert warning.call_args_list == [
+        call(
+            "brave_llm_context_unavailable",
+            endpoint=brave_search.BRAVE_LLM_CONTEXT_ENDPOINT,
+            status=403,
+            correlation_id=None,
+        ),
+        call(
+            "brave_search_request_failed",
+            endpoint=brave_search.BRAVE_WEB_SEARCH_URL,
+            status=web_status,
+            error_class="HTTPError",
+        ),
+    ]
     assert result.error_code == "API_ERROR"
     assert f"HTTP {web_status}" in result.content
 

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "wave-accounting"
-version: "1.0.0"
+version: "1.0.1"
 name: "Wave Accounting"
 description: "Small business accounting and invoicing platform tracking income, expenses, and customer statements."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.waveapps.com/hc/en-us/articles/360019968212-API-Reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.waveapps.com/hc/en-us/articles/360019968212-API-Reference"

@@ -2,15 +2,18 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ActionLedger, summarizeLedger } from '../../lib/skills-r3/ledger.mjs';
 import { assertObservation, OracleFailure } from '../../lib/skills-r3/oracles.mjs';
-import { COMMIT, SHA256, canonical, digest, exactSet, requireValue, token } from '../../lib/skills-r3/canonical.mjs';
+import { COMMIT, SHA256, approvedGcpProject, canonical, digest, exactSet, requireValue, token } from '../../lib/skills-r3/canonical.mjs';
 import { JOBS, getJob } from './jobs.mjs';
 import { UNMEASURED_LOAD_COVERAGE, pinnedHostsDigest, validateLoadExpectations, verifiedLoadCoverage } from './host-cohort.mjs';
 
-// Approved environments: the GCP test project, E2B sandboxes, and a CI job's own
+// Approved environments: the GCP test project (CTXHUB_GCP_PROJECT), E2B sandboxes, and a CI job's own
 // ephemeral runner (identified by runner label and Actions run): a Blacksmith
 // runner, or the GitHub-hosted ubuntu-24.04 runner (environment 'github').
 export function approvedEnvironment(value) {
-  if (value?.environment === 'gcp') return value.project === 'fagi-omega-staging';
+  if (value?.environment === 'gcp') {
+    const project = approvedGcpProject();
+    return project !== null && value.project === project;
+  }
   if (value?.environment === 'blacksmith') {
     return /^blacksmith-\d+vcpu-ubuntu-\d{4}$/.test(value.runner ?? '') && /^\d+$/.test(value.run_id ?? '');
   }

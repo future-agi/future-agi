@@ -23,18 +23,26 @@ import { railPlaceholders } from "./railPlaceholders";
 export const RAIL_W = 248;
 
 export const CHARTS = [
-  { key: "distribution", label: "Distribution", icon: "mdi:chart-histogram" },
+  {
+    key: "distribution",
+    label: "Distribution",
+    icon: "solar:chart-square-linear",
+  },
   {
     key: "cost_quality",
     label: "Cost vs quality",
-    icon: "mdi:chart-scatter-plot",
+    icon: "solar:diagram-up-linear",
   },
-  { key: "bars", label: "Bars by group", icon: "mdi:chart-bar" },
-  { key: "trend", label: "Trend", icon: "mdi:chart-line" },
-  { key: "heatmap", label: "Heatmap", icon: "mdi:view-grid-outline" },
+  { key: "bars", label: "Bars by group", icon: "solar:chart-2-linear" },
+  { key: "trend", label: "Trend", icon: "solar:graph-up-linear" },
+  { key: "heatmap", label: "Heatmap", icon: "solar:widget-4-linear" },
   // W5 B5
-  { key: "scatter2", label: "Two runs (scatter)", icon: "mdi:chart-bubble" },
-  { key: "delta_bars", label: "Delta bars", icon: "mdi:chart-gantt" },
+  {
+    key: "scatter2",
+    label: "Two runs (scatter)",
+    icon: "solar:pie-chart-2-linear",
+  },
+  { key: "delta_bars", label: "Delta bars", icon: "solar:graph-linear" },
 ];
 
 /** A collapsible rail section: label + chevron. */
@@ -62,7 +70,7 @@ function Section({ label, children, defaultOpen = true }) {
           {label}
         </Typography>
         <Iconify
-          icon={open ? "mdi:chevron-up" : "mdi:chevron-down"}
+          icon={open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
           width={16}
           sx={{ color: "text.disabled" }}
         />
@@ -126,7 +134,11 @@ function RailSelect({
               </Typography>
               {o.arrow && (
                 <Iconify
-                  icon={o.arrow === "up" ? "mdi:arrow-up" : "mdi:arrow-down"}
+                  icon={
+                    o.arrow === "up"
+                      ? "solar:arrow-up-linear"
+                      : "solar:arrow-down-linear"
+                  }
                   width={14}
                   sx={{ color: "text.secondary" }}
                 />
@@ -137,7 +149,6 @@ function RailSelect({
                   size="small"
                   variant="outlined"
                   sx={{
-                    height: 18,
                     typography: "s3",
                     "& .MuiChip-label": { px: 0.75 },
                   }}
@@ -318,7 +329,6 @@ const WorkbenchRail = ({
                   mt: 0.75,
                   "& .MuiToggleButton-root": {
                     ...SEGMENTED_SX["& .MuiToggleButton-root"],
-                    px: 0.5,
                     whiteSpace: "nowrap",
                   },
                 }}
@@ -454,10 +464,6 @@ const WorkbenchRail = ({
                   ...SEGMENTED_SX,
                   // W5 B5: seven kinds wrap onto two lines in the rail.
                   flexWrap: "wrap",
-                  "& .MuiToggleButton-root": {
-                    ...SEGMENTED_SX["& .MuiToggleButton-root"],
-                    px: 1,
-                  },
                 }}
               >
                 {CHARTS.map((c) => {

@@ -44,6 +44,9 @@ type lagLine struct {
 	MaxLagSeconds    float64 `json:"max_lag_seconds"`
 	RetentionSeconds float64 `json:"retention_seconds"`
 	Ratio            float64 `json:"lag_retention_ratio"`
+	MaxLagBytesEst   float64 `json:"max_lag_bytes_est"`
+	RetentionBytes   int64   `json:"retention_bytes"`
+	BytesRatio       float64 `json:"lag_retention_bytes_ratio"`
 	SecondsSincePoll float64 `json:"seconds_since_last_poll"`
 }
 
@@ -238,10 +241,10 @@ func TestConsumerLagStaysAtLastCommittedOffsetAfterSinkFailure(t *testing.T) {
 		t.Fatalf("expected a commit of only the written prefix: err=%v writes=%d commits=%d", err, writes, source.commits)
 	}
 	consumer.lagMu.Lock()
-	partitions, records, seconds := consumer.lagSummary(now)
+	partitions, records, seconds, bytesEst := consumer.lagSummary(now)
 	consumer.lagMu.Unlock()
-	if partitions != 1 || records != 19 || seconds != 60 {
-		t.Fatalf("expected lag from offset 11 and the timestamp of record 10, got %d partitions, %d records, %vs", partitions, records, seconds)
+	if partitions != 1 || records != 19 || seconds != 60 || bytesEst != float64(19*len(raw)) {
+		t.Fatalf("expected lag from offset 11 and the timestamp/size of record 10, got %d partitions, %d records, %vs, %v bytes", partitions, records, seconds, bytesEst)
 	}
 	if got := lines(); len(got) != 0 {
 		t.Fatalf("expected no lag line from a failed poll, got %+v", got)
@@ -347,6 +350,72 @@ func TestKafkaConfigReadsRetentionFromEnv(t *testing.T) {
 	for _, value := range []string{"abc", "-2", "1.5", "72h", "2000000000000"} {
 		if _, err := read(value); err == nil {
 			t.Fatalf("retention %q was accepted", value)
+		}
+	}
+}
+
+func TestConsumerLagBytesEstimateAndRetentionRatio(t *testing.T) {
+	small := keyRecordValue(t, "s", 1)
+	large := keyRecordValue(t, "l", 20)
+	// Partition 0: 2 committed records (small + large), lag 10 -> 10 * mean(small, large).
+	// Partition 1: 1 committed record (small), lag 12 -> 12 * len(small).
+	// Partition 0 dominates max_lag_bytes_est even though Partition 1 has more lag records.
+	wantEst := float64(10) * (float64(len(small)+len(large)) / 2)
+	for _, tc := range []struct {
+		name           string
+		retentionBytes int64
+		wantRatio      float64
+	}{
+		{"configured", int64(wantEst * 4), 0.25},
+		{"unknown", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := captureLagLines(t)
+			source := &lagSource{
+				sourceStub: sourceStub{records: []*kgo.Record{
+					{Topic: DefaultTopic, Partition: 0, Offset: 0, Value: small, Timestamp: lagNow.Add(-20 * time.Second)},
+					{Topic: DefaultTopic, Partition: 0, Offset: 1, Value: large, Timestamp: lagNow.Add(-10 * time.Second)},
+					{Topic: DefaultTopic, Partition: 1, Offset: 0, Value: small, Timestamp: lagNow.Add(-5 * time.Second)},
+				}},
+				highWatermarks: map[int32]int64{0: 12, 1: 13},
+			}
+			now := lagNow
+			consumer := newLagConsumer(source, 0, &now)
+			consumer.cfg.RetentionBytes = tc.retentionBytes
+			if err := consumer.processOnce(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			got := lines()
+			if len(got) != 1 || got[0].MaxLagRecords != 12 ||
+				got[0].MaxLagBytesEst != wantEst ||
+				got[0].RetentionBytes != tc.retentionBytes ||
+				got[0].BytesRatio != tc.wantRatio {
+				t.Fatalf("expected bytes est %v / ratio %v, got %+v", wantEst, tc.wantRatio, got)
+			}
+		})
+	}
+}
+
+func TestKafkaConfigReadsRetentionBytesFromEnv(t *testing.T) {
+	read := func(value string) (KafkaConfig, error) {
+		return KafkaConfigFromEnv(func(key string) string {
+			switch key {
+			case "FI_OBSERVED_CATALOG_KAFKA_BROKERS":
+				return "localhost:9092"
+			case "FI_OBSERVED_CATALOG_KAFKA_RETENTION_BYTES":
+				return value
+			}
+			return ""
+		})
+	}
+	for value, want := range map[string]int64{"": 0, "0": 0, "-1": 0, "3221225472": 3221225472} {
+		if cfg, err := read(value); err != nil || cfg.RetentionBytes != want {
+			t.Fatalf("retention bytes %q: got %v, %v; want %v", value, cfg.RetentionBytes, err, want)
+		}
+	}
+	for _, value := range []string{"abc", "-2", "1.5", "3GiB"} {
+		if _, err := read(value); err == nil {
+			t.Fatalf("retention bytes %q was accepted", value)
 		}
 	}
 }

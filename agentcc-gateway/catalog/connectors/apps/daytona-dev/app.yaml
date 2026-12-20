@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "daytona-dev"
-version: "1.0.0"
+version: "1.0.1"
 name: "Daytona"
 description: "Provision Daytona code sandboxes, container snapshots, persistent volumes, and workspaces."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.daytona.io/docs/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.daytona.io/docs/api/"

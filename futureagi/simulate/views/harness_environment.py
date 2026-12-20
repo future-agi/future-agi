@@ -280,6 +280,7 @@ from simulate.services.evidence_import import (
 from simulate.services.harness_actor_rules import UPLOAD_MAX_BYTES, ActorLimits
 from simulate.services.harness_actor_validation import Problem
 from simulate.services.harness_environment import (
+    EnvironmentStatusPredicates,
     annotate_for_list,
     environment_detail,
     environment_rows,
@@ -305,7 +306,7 @@ from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
-    max_executions_per_run,
+    effective_max_executions_per_run,
 )
 from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.throttles import HarnessSecretCompareThrottle
@@ -2083,7 +2084,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             job,
             op=body["op"],
             kind=body["kind"],
-            item_id=body["id"],
+            item_id=body.get("id") or "",
             text=body.get("text"),
             user=request.user,
         )
@@ -3412,12 +3413,16 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         selected = plan["scenario_keys"] if "scenario_keys" in plan else scenario_keys
         if selected is None:
             selected = all_run_keys(job, picks=picks, hidden=hidden)
+        calls = len(selected) * query["trials"]
+        plan_payload = {**(job.payload or {}), "scenario_count": calls}
         return Response(
             {
                 **plan,
                 "trials": query["trials"],
-                "calls": len(selected) * query["trials"],
-                "max_executions": max_executions_per_run(),
+                "calls": calls,
+                "max_executions": effective_max_executions_per_run(
+                    plan_payload, environment=job
+                ),
             }
         )
 
@@ -3552,8 +3557,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         scoped = deduplicate_environment_rows(self._scoped_jobs(request, designs=True))
         # Filter and paginate on lightweight ids first so COUNT(*) and page slicing
         # avoid joins, subqueries and JSONB detoasting on non-page rows.
+        predicates = EnvironmentStatusPredicates()
         filtered = filter_for_list(
             scoped,
+            predicates=predicates,
             search=query.get("search"),
             status=query.get("status"),
             agent_type=query.get("agent_type"),
@@ -3577,7 +3584,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 job.id: job
                 for job in with_version_contract(
                     annotate_for_list(
-                        HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids)
+                        HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids),
+                        predicates=predicates,
                     )
                 )
             }
@@ -3589,7 +3597,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         else:
             page = []
         response = paginator.get_paginated_response(environment_rows(page))
-        response.data["status_counts"] = status_counts(scoped)
+        response.data["status_counts"] = status_counts(scoped, predicates=predicates)
         return response
 
     @validated_request(
@@ -3613,11 +3621,15 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         from simulate.services.harness_failure_attribution import viewer_audience
 
         version = request.validated_query_data["contract_version"]
+        hidden = _held_back_from(request, job)
         detail = detail_without(
             environment_detail(
-                job, contract_version=version, audience=viewer_audience(request)
+                job,
+                contract_version=version,
+                audience=viewer_audience(request),
+                hidden_scenarios=hidden,
             ),
-            _held_back_from(request, job),
+            hidden,
         )
         if version == 2:
             return Response(HarnessEnvironmentDetailV2Serializer(detail).data)

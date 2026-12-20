@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "aviator-co"
-version: "1.0.0"
+version: "1.0.1"
 name: "Aviator"
 description: "Automate Aviator MergeQueue pull requests, parallel batching, release cuts, and test flakiness."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.aviator.co/reference/api-reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.aviator.co/reference/api-reference"

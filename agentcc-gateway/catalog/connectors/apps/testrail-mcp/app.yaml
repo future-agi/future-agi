@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "testrail-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "TestRail QA MCP"
 description: "Remote MCP server for managing TestRail QA cases, release test runs, and pass/fail summaries."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://support.testrail.com/hc/en-us/sections/7077199254420-API"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://support.testrail.com/hc/en-us/sections/7077199254420-API"

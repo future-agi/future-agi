@@ -121,7 +121,7 @@ export default function DagDefinitionEditor({
                 size="small"
                 variant="outlined"
                 sx={{ typography: "caption" }}
-                startIcon={<Iconify icon="mingcute:add-line" width={14} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 onClick={() =>
                   onChange({
                     ...dag,

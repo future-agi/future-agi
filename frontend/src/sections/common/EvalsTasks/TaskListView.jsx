@@ -1,4 +1,11 @@
-import { Box, Button, IconButton, Popover, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  IconButton,
+  Popover,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import { formatDistanceToNow } from "date-fns";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -490,6 +497,10 @@ const TaskListView = ({
     return items.filter((item) => rowSelection[item.id]);
   }, [rowSelection, items]);
 
+  const canManageTasks = Boolean(
+    RolePermission.OBSERVABILITY[PERMISSIONS.ADD_TASKS_ALERTS][role],
+  );
+
   // Columns
   const columns = useMemo(() => {
     const cols = [
@@ -561,36 +572,66 @@ const TaskListView = ({
             <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
               <StatusBadge status={status} />
               {status === "running" && (
-                <IconButton
-                  size="small"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    pauseTask(row.original.id);
-                  }}
-                  sx={{ p: 0.25 }}
+                <Tooltip
+                  title={
+                    canManageTasks
+                      ? "Pause task"
+                      : "Viewers can't pause tasks. Ask a workspace admin for Member access."
+                  }
                 >
-                  <Iconify
-                    icon="solar:pause-circle-linear"
-                    width={16}
-                    sx={{ color: "text.secondary" }}
-                  />
-                </IconButton>
+                  <span>
+                    <IconButton
+                      size="small"
+                      disabled={!canManageTasks}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        pauseTask(row.original.id);
+                      }}
+                      sx={{ p: 0.25 }}
+                    >
+                      <Iconify
+                        icon="solar:pause-circle-linear"
+                        width={16}
+                        sx={{
+                          color: canManageTasks
+                            ? "text.secondary"
+                            : "text.disabled",
+                        }}
+                      />
+                    </IconButton>
+                  </span>
+                </Tooltip>
               )}
               {isResumableTaskStatus(status) && (
-                <IconButton
-                  size="small"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    resumeTask(row.original.id);
-                  }}
-                  sx={{ p: 0.25 }}
+                <Tooltip
+                  title={
+                    canManageTasks
+                      ? "Resume task"
+                      : "Viewers can't resume tasks. Ask a workspace admin for Member access."
+                  }
                 >
-                  <Iconify
-                    icon="solar:play-circle-linear"
-                    width={16}
-                    sx={{ color: "text.secondary" }}
-                  />
-                </IconButton>
+                  <span>
+                    <IconButton
+                      size="small"
+                      disabled={!canManageTasks}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        resumeTask(row.original.id);
+                      }}
+                      sx={{ p: 0.25 }}
+                    >
+                      <Iconify
+                        icon="solar:play-circle-linear"
+                        width={16}
+                        sx={{
+                          color: canManageTasks
+                            ? "text.secondary"
+                            : "text.disabled",
+                        }}
+                      />
+                    </IconButton>
+                  </span>
+                </Tooltip>
               )}
             </Box>
           );
@@ -642,7 +683,7 @@ const TaskListView = ({
     );
 
     return cols;
-  }, [observeId, pauseTask, resumeTask]);
+  }, [canManageTasks, observeId, pauseTask, resumeTask]);
 
   return (
     <Box

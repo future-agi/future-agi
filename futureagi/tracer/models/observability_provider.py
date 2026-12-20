@@ -67,12 +67,32 @@ class ObservabilityProvider(BaseModel):
             state = self.poll_state if isinstance(self.poll_state, dict) else {}
             self.poll_state = {**state, "retell_started_at": timezone.now().isoformat()}
 
+    def clear_sync_backoff(self) -> bool:
+        """Clear backoff state in ``poll_state['sync_health']`` if present."""
+        if not isinstance(self.poll_state, dict) or not isinstance(
+            self.poll_state.get("sync_health"), dict
+        ):
+            return False
+        health = dict(self.poll_state["sync_health"])
+        if (
+            health.get("next_retry_at") is None
+            and health.get("consecutive_failures") == 0
+        ):
+            return False
+        health["next_retry_at"] = None
+        health["consecutive_failures"] = 0
+        self.poll_state = {**self.poll_state, "sync_health": health}
+        return True
+
     def set_enabled(self, enabled):
         """Apply the switch to a locked row and return the fields to persist."""
         fields = ["enabled", "updated_at"]
         if enabled and not self.enabled and self.provider == ProviderChoices.RETELL:
             self.mark_poll_start()
             fields.append("poll_state")
+        if enabled and not self.enabled and self.clear_sync_backoff():
+            if "poll_state" not in fields:
+                fields.append("poll_state")
         self.enabled = enabled
         return fields
 

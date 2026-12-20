@@ -203,6 +203,31 @@ func IsWholeValueKey(key string) bool {
 	return false
 }
 
+// keyIdentifierExact holds the whole-value keys that carry a model id or a
+// provider name. They are compared with the lower-cased key.
+var keyIdentifierExact = map[string]struct{}{
+	"llm.model_name":                  {},
+	"gen_ai.request.model":            {},
+	"gen_ai.response.model":           {},
+	"llm.request.model":               {},
+	"langfuse.observation.model.name": {},
+	"gen_ai.provider.name":            {},
+	"llm.system":                      {},
+	"gen_ai.system":                   {},
+	"llm.vendor":                      {},
+	"llm.provider":                    {},
+}
+
+// keyIsIdentifier reports whether the attribute named key holds a model id
+// or a provider name. Its single-token text leaves skip the phone shape
+// matcher (see valueIsIdentifierToken), so the date in a dated model id such
+// as o1-2024-12-17 is kept, as the backend keeps it. The key is matched in
+// any letter case.
+func keyIsIdentifier(key string) bool {
+	_, ok := keyIdentifierExact[keyLower(key)]
+	return ok
+}
+
 // isScrubbedAttributeKey selects the span and resource attributes whose
 // values are scanned: content keys and whole-value keys.
 func isScrubbedAttributeKey(key string) bool {

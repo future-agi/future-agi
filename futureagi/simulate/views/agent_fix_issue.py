@@ -2,6 +2,8 @@
 traces to a running epoch, and each issue's newest job. The issue page and the `fi` CLI
 read the same routes."""
 
+from uuid import UUID
+
 from django.db import transaction
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -24,8 +26,8 @@ from simulate.selectors.agent_fix_issue import (
     issue_sample,
     issue_scenarios,
     issue_scenarios_max,
+    issue_status_page,
     issue_view,
-    jobs_of_issues,
     launch_defaults,
     linked_agent_for_project,
     open_job,
@@ -113,9 +115,13 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         return environment
 
     def _job(self, request, pk) -> AgentFixIssueJob | None:
+        try:
+            job_id = UUID(str(pk))
+        except (TypeError, ValueError):
+            return None
         return (
             AgentFixIssueJob.no_workspace_objects.filter(
-                id=pk, environment__in=self._environments(request)
+                id=job_id, environment__in=self._environments(request)
             )
             .select_related(
                 "environment",
@@ -263,12 +269,12 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
                 target_type="error_feed",
             )
         )
-        jobs = jobs_of_issues(issues, environments=self._environments(request))
+        jobs = issue_status_page(issues, self._environments(request))
         results = [
             {
                 "cluster_id": issue.cluster_id,
                 "project_id": issue.project_id,
-                "job": issue_job_view(jobs[issue.id][0]),
+                "job": jobs[issue.id],
             }
             for issue in issues
             if jobs.get(issue.id)

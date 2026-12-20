@@ -51,10 +51,12 @@ export default function useConnectPreflight() {
           ? "done"
           : "idle";
 
+  const keys = status === "done" ? keyGate(preflight.data) : null;
   const ready =
     preflight.data?.ready_to_submit === true &&
-    !hasBlockingPreflightCheck(preflight.data);
-  const keys = status === "done" ? keyGate(preflight.data) : null;
+    !hasBlockingPreflightCheck(preflight.data) &&
+    Boolean(keys?.proceed) &&
+    (keys?.unchecked?.length ?? 0) === 0;
 
   return {
     status,

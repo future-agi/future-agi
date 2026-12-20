@@ -88,7 +88,7 @@ from simulate.temporal.types.agent_fix import (
     AgentFixVerifyLook,
 )
 from simulate.temporal.workflows.agent_fix_verify_workflow import AgentFixVerifyWorkflow
-from simulate.tests.test_agent_fix_api import BASE
+from simulate.tests.test_agent_fix_api import BASE, _connect_github
 from simulate.tests.test_agent_fix_api import browser_client as browser_client
 from simulate.tests.test_agent_fix_api import entitled as entitled
 from simulate.tests.test_agent_fix_services import (
@@ -503,7 +503,7 @@ class TestBudgetPreservationAndContinue:
         ) as credit_check:
             too_low = browser_client.post(
                 f"{BASE}/{fix.id}/continue/",
-                {"budget_credits": 1000},
+                {"budget_credits": 10},
                 format="json",
             )
             assert too_low.status_code == 400
@@ -519,7 +519,7 @@ class TestBudgetPreservationAndContinue:
         ):
             ok = browser_client.post(
                 f"{BASE}/{fix.id}/continue/",
-                {"budget_credits": 2500, "extra_minutes": 45, "notify_me": True},
+                {"budget_credits": 25, "extra_minutes": 45, "notify_me": True},
                 format="json",
             )
         assert ok.status_code == 201, ok.data
@@ -532,18 +532,18 @@ class TestBudgetPreservationAndContinue:
         assert ok.data["finished_at"] is None
         assert ok.data["failure"] is None
         assert ok.data["report"] is None
-        assert ok.data["request"]["budget_credits"] == 2500.0
-        assert ok.data["request"]["continued_from_budget_credits"] == 1000.0
-        assert ok.data["request"]["lineage_budget_credits"] == 2500.0
+        assert ok.data["request"]["budget_credits"] == 25.0
+        assert ok.data["request"]["continued_from_budget_credits"] == 10.0
+        assert ok.data["request"]["lineage_budget_credits"] == 25.0
         assert ok.data["request"]["max_minutes"] == 75
-        assert ok.data["lineage_budget_credits"] == 2500.0
+        assert ok.data["lineage_budget_credits"] == 25.0
         assert ok.data["notify_me"] is True
 
         # Reopened active row refuses concurrent duplicate continue with 409
         with patch("simulate.services.agent_fix_runs.require_agent_fix_usage"):
             dup = browser_client.post(
                 f"{BASE}/{fix.id}/continue/",
-                {"budget_credits": 3000},
+                {"budget_credits": 30},
                 format="json",
             )
         assert dup.status_code == 409
@@ -557,8 +557,8 @@ class TestBudgetPreservationAndContinue:
             notified_at=timezone.now(),
             request={
                 **ok.data["request"],
-                "budget_usd": float(BUDGET_CREDITS_MAX / 100),
-                "lineage_budget_usd": float(BUDGET_CREDITS_MAX / 100),
+                "budget_usd": float(BUDGET_CREDITS_MAX),
+                "lineage_budget_usd": float(BUDGET_CREDITS_MAX),
             },
         )
         fix.refresh_from_db()
@@ -622,7 +622,7 @@ class TestBudgetPreservationAndContinue:
 
         # In-place cumulative budget = $15.00; committed remains $10.00 ($5.00 headroom for worker).
         with patch("simulate.services.agent_fix_runs.require_agent_fix_usage"):
-            resumed = continue_fix_run(fix, budget_credits=1500, user=user)
+            resumed = continue_fix_run(fix, budget_credits=15, user=user)
         assert resumed.id == fix.id
         assert Decimal(str(resumed.request["budget_usd"])) == Decimal("15.0")
         assert Decimal(str(resumed.request["lineage_budget_usd"])) == Decimal("15.0")
@@ -947,7 +947,7 @@ class TestBudgetPreservationAndContinue:
             patch("simulate.services.agent_fix_runs.require_agent_fix_usage"),
             TestCase.captureOnCommitCallbacks(execute=True),
         ):
-            resumed = continue_fix_run(child, budget_credits=2500, user=user)
+            resumed = continue_fix_run(child, budget_credits=25, user=user)
 
         assert resumed.id == child.id
         # Ancestor spent $8.50 -> row budget must be $25.00 - $8.50 = $16.50,
@@ -966,9 +966,7 @@ class TestBudgetPreservationAndContinue:
         child.refresh_from_db()
         with patch("simulate.services.agent_fix_runs.require_agent_fix_usage"):
             with pytest.raises(HostedHarnessError) as exc_info:
-                continue_fix_run(
-                    child, budget_credits=2500, extra_minutes=30, user=user
-                )
+                continue_fix_run(child, budget_credits=25, extra_minutes=30, user=user)
         assert exc_info.value.status_code == 400
         assert exc_info.value.code == "fix_budget_too_low"
 
@@ -1055,7 +1053,7 @@ class TestBudgetPreservationAndContinue:
             patch("simulate.services.agent_fix_runs.require_agent_fix_usage"),
             TestCase.captureOnCommitCallbacks(execute=True),
         ):
-            resumed = continue_fix_run(fix, budget_credits=2500, user=user)
+            resumed = continue_fix_run(fix, budget_credits=25, user=user)
 
         assert resumed.engine_notes["segment_max_minutes"] == 15
 
@@ -1526,6 +1524,17 @@ class TestStaleRecheckAndDisposition:
                 return_value="https://github.com/acme/bot/pull/99",
             ) as open_pr,
         ):
+            with pytest.raises(HostedHarnessError) as disconnected:
+                open_pull_request(winner, user=user)
+            assert disconnected.value.code == "github_installation_not_connected"
+            assert disconnected.value.status_code == 422
+            provider.credential.assert_not_called()
+            push_mock.assert_not_called()
+            open_pr.assert_not_called()
+
+            _connect_github(
+                environment.organization_id, environment.workspace_id, "123"
+            )
             url = open_pull_request(winner, user=user)
         assert url == "https://github.com/acme/bot/pull/99"
         push_mock.assert_called_once()

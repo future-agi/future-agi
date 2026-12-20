@@ -103,8 +103,8 @@ export function buildCompositeChildConfigs(children = []) {
 
 /**
  * The whole composite edit the page sends, from Save or before a Test. It
- * carries every child's pin (null for none): the server reads a child list
- * sent without its pins as "no pins" and clears them.
+ * carries every child's pin explicitly (null for none) so clearing a pin is
+ * sent explicitly rather than relying on the server to keep omitted pins.
  */
 export function buildCompositeUpdatePayload({
   name,

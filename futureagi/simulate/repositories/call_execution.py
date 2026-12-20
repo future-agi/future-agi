@@ -223,6 +223,8 @@ class CallExecutionRepository:
         ended_reason: str | None = None,
         service_provider_call_id: str | None = None,
         token_guard: dict[str, Any] | None = None,
+        skip_if_room_finished: bool = False,
+        room_finished_sid: str = "",
     ) -> bool:
         """Update lifecycle fields on a CallExecution atomically under a row lock.
 
@@ -343,6 +345,21 @@ class CallExecutionRepository:
                         )
                         if already_held:
                             raise PermissionDenied("The room belongs to another call")
+
+                if skip_if_room_finished:
+                    livekit_existing = (ce.provider_call_data or {}).get("livekit")
+                    if isinstance(livekit_existing, dict) and livekit_existing.get(
+                        "room_finished_recorded"
+                    ):
+                        recorded_sid = str(
+                            livekit_existing.get("room_finished_sid") or ""
+                        ).strip()
+                        if not (
+                            recorded_sid
+                            and room_finished_sid
+                            and recorded_sid != room_finished_sid
+                        ):
+                            return False
 
                 update_fields: list[str] = []
 
