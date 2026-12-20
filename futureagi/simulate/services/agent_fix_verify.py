@@ -32,6 +32,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.pydantic_schemas.agent_fix import (
+    ALLOWED_MODELS_MAX,
     BUDGET_CREDITS_MAX,
     OUTSIDE_ATTEMPTS_MAX,
     OUTSIDE_SUMMARY_MAX,
@@ -283,6 +284,30 @@ def _exact_regression_p(
     return sum(
         (math.comb(s, i) * math.comb(n - s, k - i)) / denom for i in range(x + 1)
     )
+
+
+def _merge_allowed_models(
+    seen_models: Sequence[str], constraints: Any
+) -> list[str]:
+    """Combine observed baseline models with approved constraint models, deduped by
+    ``model_key``, refusing lists past ``ALLOWED_MODELS_MAX``."""
+    approved_models = (
+        list(constraints.model.approved) if constraints.model.mode == "approved" else []
+    )
+    merged: list[str] = []
+    seen_keys: set[str] = set()
+    for name in [*seen_models, *approved_models]:
+        key = model_key(name)
+        if key not in seen_keys:
+            seen_keys.add(key)
+            merged.append(name)
+    if len(merged) > ALLOWED_MODELS_MAX:
+        raise HostedHarnessError(
+            "fix_verify_too_many_models",
+            f"Too many distinct allowed models ({len(merged)}, max {ALLOWED_MODELS_MAX}).",
+            status_code=422,
+        )
+    return merged
 
 
 def _measured_median(values: Sequence[float | None]) -> float | None:
@@ -550,7 +575,10 @@ def _model_lock_tier(
             status="skipped",
             detail="not verified: could not read the candidate run's spans",
         )
-    allowed = {model_key(model) for model in req.allowed_models}
+    allowed_names = list(req.allowed_models)
+    if req.recheck is not None:
+        allowed_names.extend(models_called(base_metrics.usage))
+    allowed = {model_key(model) for model in allowed_names}
     outside = sorted(
         {
             model
@@ -560,12 +588,13 @@ def _model_lock_tier(
         }
     )
     if outside:
+        shown_allowed = list(dict.fromkeys(allowed_names))
         return VerdictTier(
             name="model-lock",
             status="failed",
             detail=(
                 f"model lock broken: calls went to {', '.join(outside)};"
-                f" allowed: {', '.join(req.allowed_models)}"
+                f" allowed: {', '.join(shown_allowed)}"
             ),
         )
     traced_keys = {
@@ -742,10 +771,7 @@ def start_verify_change(
     source_usage = source_run_usage(source_run)
     seen_models = models_called(source_usage)
     constraints = read_epoch_constraints(base_version.agent_definition)
-    approved_models = (
-        list(constraints.model.approved) if constraints.model.mode == "approved" else []
-    )
-    allowed_models = list(dict.fromkeys([*seen_models, *approved_models]))
+    allowed_models = _merge_allowed_models(seen_models, constraints)
     spread_pts = _baseline_spread_pts(target_keys, base_by_key)
     estimated_budget_usd = _estimated_verify_budget_usd(
         environment, len(all_keys), runs=trials
@@ -2016,10 +2042,15 @@ def _score_and_finish(
     repeat_keys = held_keys or target_eval_keys
     cand_repeat_rates = _repeat_pass_rates(repeat_keys, cand_by_key)
     base_repeat_rates = _repeat_pass_rates(repeat_keys, base_by_key)
+    base_spread = (
+        max(base_repeat_rates) - min(base_repeat_rates)
+        if len(base_repeat_rates) >= 2
+        else 0.0
+    )
     repeat_dropped = (
         bool(cand_repeat_rates)
         and bool(base_repeat_rates)
-        and min(cand_repeat_rates) < min(base_repeat_rates)
+        and min(cand_repeat_rates) < min(base_repeat_rates) - base_spread - 1e-9
     )
     repeats_ok = (held_ok if held_keys else target_ok) and not repeat_dropped
     cand_rep_str = ", ".join(f"{round(r * 100)}%" for r in cand_repeat_rates) or "n/a"
@@ -2106,7 +2137,7 @@ def _score_and_finish(
             reasons.append("held-back pass rate regressed")
         if not must_pass_ok:
             reasons.append(f"{len(must_pass_regressions)} must-pass regression(s)")
-        if not repeats_ok:
+        if repeat_dropped:
             reasons.append("candidate repeat dropped below baseline floor")
         if not ceilings_ok:
             reasons.append("latency or cost ceiling exceeded")

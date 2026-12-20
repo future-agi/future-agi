@@ -19,6 +19,7 @@ from simulate.pydantic_schemas.agent_fix import (
 from simulate.services.agent_fix_verify import (
     VERIFY_TRIALS,
     _baseline_spread_pts,
+    _merge_allowed_models,
     _RunSpanMetrics,
     _score_and_finish,
     _verify_trials,
@@ -457,3 +458,112 @@ def test_repeats_tier_fails_when_candidate_repeat_drops_below_baseline_floor() -
     assert out.candidate.outcome == CandidateOutcome.REJECTED.value
     reason = out.candidate.verdict["reason"]
     assert "candidate repeat dropped below baseline floor" in reason
+
+
+def test_held_back_single_flake_within_baseline_spread_stays_winner() -> None:
+    req = _request(target_keys=["t"], held_back_keys=["h1", "h2"])
+    # Baseline held-back repeats: [50%, 100%, 50%] (min 50%, spread 50% -> floor 0%).
+    # Candidate held-back repeats: [100%, 100%, 50%] (one flake on h2, rate 5/6 > 4/6).
+    out = _run_score(
+        base_rows=[_trials("t", "fff"), _trials("h1", "ppf"), _trials("h2", "fpp")],
+        cand_rows=[_trials("t", "ppp"), _trials("h1", "ppp"), _trials("h2", "ppf")],
+        req=req,
+    )
+    assert out.candidate.outcome == CandidateOutcome.WINNER.value
+    by_name = {t["name"]: t for t in out.candidate.verdict["tiers"]}
+    assert by_name["repeats"]["status"] == "passed"
+
+
+def test_recheck_model_lock_allows_baseline_version_model_switch() -> None:
+    req = _request(
+        target_keys=["a"],
+        allowed_models=["gpt-4o"],
+        observes_models=True,
+        recheck=RecheckSpec(
+            source_fix_run_id=uuid.uuid4(),
+            source_candidate_id=uuid.uuid4(),
+            target_agent_version_id=uuid.uuid4(),
+        ),
+    )
+    base_metrics = _RunSpanMetrics(
+        call_scenario_key={"b1": "a"},
+        usage={"b1": CallUsage(cost_usd=0.01, llm_spans=1, models=["gpt-4.1"])},
+    )
+    cand_ok = _RunSpanMetrics(
+        call_scenario_key={"c1": "a"},
+        usage={"c1": CallUsage(cost_usd=0.01, llm_spans=1, models=["gpt-4.1"])},
+    )
+    ok_out = _run_score(
+        base_rows=[_trials("a", "f")],
+        cand_rows=[_trials("a", "p")],
+        req=req,
+        base_metrics=base_metrics,
+        cand_metrics=cand_ok,
+    )
+    assert ok_out.candidate.outcome == CandidateOutcome.WINNER.value
+
+    cand_bad = _RunSpanMetrics(
+        call_scenario_key={"c1": "a"},
+        usage={"c1": CallUsage(cost_usd=0.01, llm_spans=1, models=["claude-3-opus"])},
+    )
+    bad_out = _run_score(
+        base_rows=[_trials("a", "f")],
+        cand_rows=[_trials("a", "p")],
+        req=req,
+        base_metrics=base_metrics,
+        cand_metrics=cand_bad,
+    )
+    assert bad_out.candidate.outcome == CandidateOutcome.REJECTED.value
+    by_name = {t["name"]: t for t in bad_out.candidate.verdict["tiers"]}
+    assert by_name["model-lock"]["status"] == "failed"
+
+
+def test_merge_allowed_models_dedups_by_model_key_and_enforces_cap() -> None:
+    import pytest
+
+    from simulate.pydantic_schemas.agent_fix import (
+        ALLOWED_MODELS_MAX,
+        AgentEpochConstraints,
+        AgentEpochModelConstraint,
+    )
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    approved = AgentEpochConstraints(
+        model=AgentEpochModelConstraint(
+            mode="approved", approved=["gpt-4o", "claude-sonnet-4-5"]
+        )
+    )
+    merged = _merge_allowed_models(["openai/gpt-4o"], approved)
+    assert merged == ["openai/gpt-4o", "claude-sonnet-4-5"]
+
+    locked = AgentEpochConstraints(
+        model=AgentEpochModelConstraint(mode="locked", approved=["claude-sonnet-4-5"])
+    )
+    assert _merge_allowed_models(["openai/gpt-4o"], locked) == ["openai/gpt-4o"]
+
+    too_many = [f"model-{i}" for i in range(ALLOWED_MODELS_MAX + 1)]
+    with pytest.raises(HostedHarnessError) as exc_info:
+        _merge_allowed_models(too_many, locked)
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.code == "fix_verify_too_many_models"
+
+
+def test_source_run_usage_fail_closed_503_on_clickhouse_error() -> None:
+    import pytest
+    from clickhouse_connect.driver.exceptions import ClickHouseError
+
+    from simulate.selectors.agent_fix import source_run_usage
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    fake_run = SimpleNamespace(id=uuid.uuid4())
+    with (
+        patch(
+            "simulate.selectors.agent_fix._read_usage",
+            side_effect=ClickHouseError("ch down"),
+        ),
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        source_run_usage(fake_run)
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "fix_traces_unreadable"
+    assert exc_info.value.retryable is True
