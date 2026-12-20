@@ -93,12 +93,15 @@ class ProjectVersionSerializer(serializers.ModelSerializer):
         if not request:
             return
 
+        project_field = cast(
+            serializers.PrimaryKeyRelatedField, self.fields["project"]
+        )
         annotations_field = cast(
             serializers.PrimaryKeyRelatedField, self.fields["annotations"]
         )
         organization = getattr(request, "organization", None)
         if not organization or withholds_workspace_rows(request):
-            self.fields["project"].queryset = Project.objects.none()
+            project_field.queryset = Project.objects.none()
             annotations_field.queryset = Annotations.objects.none()
             return
 
@@ -117,9 +120,7 @@ class ProjectVersionSerializer(serializers.ModelSerializer):
                 project_scope &= Q(workspace=workspace)
 
         project_manager = getattr(Project, "no_workspace_objects", Project.objects)
-        self.fields["project"].queryset = project_manager.filter(
-            project_scope, deleted=False
-        )
+        project_field.queryset = project_manager.filter(project_scope, deleted=False)
         # A run may only point at an annotation of the request organization and
         # workspace; annotations use the same field names as projects.
         annotations_field.queryset = Annotations.no_workspace_objects.filter(
