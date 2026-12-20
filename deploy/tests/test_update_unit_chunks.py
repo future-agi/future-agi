@@ -429,7 +429,7 @@ class MeasureTests(unittest.TestCase):
             workflows.mkdir(parents=True)
             (root / "deploy" / "tests").mkdir(parents=True)
             (root / "scripts").mkdir()
-            (workflows / "update-ci.yml").write_text(clean)
+            (workflows / "update-ci.yml").write_text(clean, encoding="utf-8")
             self.assertEqual(redirecting_onto_the_times_file(root), [])
             # Each place the scan reads, with a redirect seeded in it.
             places = {
@@ -438,9 +438,9 @@ class MeasureTests(unittest.TestCase):
                 "scripts/refresh_update_times.sh": root / "scripts" / "refresh_update_times.sh",
             }
             for name, path in places.items():
-                path.write_text(seeded)
+                path.write_text(seeded, encoding="utf-8")
                 self.assertEqual(redirecting_onto_the_times_file(root), [name], name)
-                path.write_text(clean)
+                path.write_text(clean, encoding="utf-8")
             # A binary file is not read, however it looks.
             (root / "deploy" / "blob.bin").write_bytes(b"\0" + seeded.encode())
             self.assertEqual(redirecting_onto_the_times_file(root), [])

@@ -22,8 +22,10 @@ from the logs of finished unit legs (each Update CI run has six or eight):
 between two finished tests is charged to the later test's module; the first one
 is charged from the "Chunk K/N" line). It fails, with a reason on stderr and a
 non-zero exit, when no log is given, a log cannot be read, a log holds no
-test_update_* result (the wrong job, a truncated log), or a time goes backwards
-(a log of several jobs).
+test_update_* result (the wrong job), a log has no "Ran N tests in" line (cut
+short: a job still running, or a download that stopped), or a time goes
+backwards (a log of several jobs). A test that prints between its header and its
+result leaves the result alone on a line; that line still ends the test.
 
 Always write the times with --output PATH. It writes a temporary file beside
 PATH and renames it over PATH only once every log has been read, so a failure
@@ -82,20 +84,29 @@ _HEADER = re.compile(r"\((test_update_\w+)\.[\w.]+\)")
 _FINISHED = re.compile(
     r"\.\.\. (?:ok|FAIL|ERROR|skipped\b.*|expected failure|unexpected success)$"
 )
+# A test that prints between its header and its result leaves the result alone on
+# a line ("ok", "skipped 'why'"), without the "... " in front.
+_BARE_RESULT = re.compile(
+    r"(?:ok|FAIL|ERROR|skipped\b.*|expected failure|unexpected success)$"
+)
 _CHUNK_LINE = re.compile(r"Chunk \d+/\d+: \d+ modules")
+# unittest's last line; a log without it was cut short.
+_RAN = re.compile(r"Ran \d+ tests? in ")
 
 
 def measure(logs: list[str]) -> dict[str, float]:
     """Mean seconds per module over unittest -v logs with GitHub's timestamps.
 
-    Raises ValueError for a log with no test_update_* result or whose time goes
-    backwards, so a wrong log never becomes a quiet empty or negative answer.
+    Raises ValueError for a log with no test_update_* result, one cut short (no
+    "Ran N tests in" line) or whose time goes backwards, so a wrong log never
+    becomes a quiet empty, partial or negative answer.
     """
     seen: dict[str, list[float]] = {}
     for number, log in enumerate(logs, start=1):
         spent: dict[str, float] = {}
         module = None
         previous = None
+        ran = False
         for line in log.splitlines():
             found = _STAMP.search(_ANSI.sub("", line))
             if not found:
@@ -107,10 +118,11 @@ def measure(logs: list[str]) -> dict[str, float]:
             if previous is None and _CHUNK_LINE.match(text):
                 previous = stamp
                 continue
+            ran = ran or bool(_RAN.match(text))
             header = _HEADER.search(text)
             if header:
                 module = header.group(1)
-            if module and _FINISHED.search(text):
+            if module and (_FINISHED.search(text) or _BARE_RESULT.match(text)):
                 if previous is not None:
                     if stamp < previous:
                         raise ValueError(
@@ -127,9 +139,20 @@ def measure(logs: list[str]) -> dict[str, float]:
                 f"log {number} has no test_update_* test results "
                 "(the wrong job, or a truncated log?)"
             )
+        if not ran:
+            raise ValueError(
+                f"log {number} is cut short: it has no 'Ran N tests in' line "
+                "(a job still running, or a log that stopped downloading?)"
+            )
         for name, seconds in spent.items():
             seen.setdefault(name, []).append(seconds)
     return {name: round(sum(v) / len(v), 1) for name, v in sorted(seen.items())}
+
+
+def _new_file_mode() -> int:
+    umask = os.umask(0)  # the only way to read it; put it straight back
+    os.umask(umask)
+    return 0o666 & ~umask
 
 
 def write_replacing(path: Path, text: str) -> None:
@@ -138,8 +161,9 @@ def write_replacing(path: Path, text: str) -> None:
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
             stream.write(text)
-        # mkstemp makes the file private (0600); keep the old file's mode.
-        os.chmod(name, path.stat().st_mode & 0o777 if path.exists() else 0o644)
+        # mkstemp makes the file private (0600). Keep the old file's mode; a new
+        # file gets what any new file would, under the caller's umask.
+        os.chmod(name, path.stat().st_mode & 0o777 if path.exists() else _new_file_mode())
         os.replace(name, path)
     except BaseException:
         if os.path.exists(name):
@@ -153,15 +177,22 @@ def main(argv: list[str]) -> int:
         "       update_unit_chunks.py --measure [--output PATH] LOG [LOG ...]"
     )
     if argv[:1] == ["--measure"]:
-        rest = argv[1:]
         output = None
-        if "--output" in rest:
-            at = rest.index("--output")
-            if at + 1 >= len(rest):
-                print(f"--output needs a path\n{usage}", file=sys.stderr)
+        rest: list[str] = []
+        args = iter(argv[1:])
+        for arg in args:
+            if arg == "--output":
+                path = next(args, "--")  # "--" stands for no path at all
+                if output is not None or path.startswith("--"):
+                    why = "given twice" if output is not None else "needs a path"
+                    print(f"--output {why}\n{usage}", file=sys.stderr)
+                    return 2
+                output = Path(path)
+            elif arg.startswith("--"):
+                print(f"unknown option {arg}\n{usage}", file=sys.stderr)
                 return 2
-            output = Path(rest[at + 1])
-            rest = rest[:at] + rest[at + 2 :]
+            else:
+                rest.append(arg)
         if not rest:
             print(f"--measure needs at least one log file\n{usage}", file=sys.stderr)
             return 2
