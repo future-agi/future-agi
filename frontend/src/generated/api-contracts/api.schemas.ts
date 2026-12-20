@@ -77613,6 +77613,9 @@ export const ProjectUsersAggregateGraphDataRequestApiReqDataConfigSource = {
   sessions: "sessions",
 } as const;
 
+/**
+ * Omit to use the active_users system metric. If provided, include id and type.
+ */
 export type ProjectUsersAggregateGraphDataRequestApiReqDataConfig = {
   id: string;
   type: ProjectUsersAggregateGraphDataRequestApiReqDataConfigType;
@@ -77634,6 +77637,7 @@ export interface ProjectUsersAggregateGraphDataRequestApi {
   filters?: ProjectUsersAggregateGraphDataRequestApiFiltersItem[];
   /** @minLength 1 */
   property?: string;
+  /** Omit to use the active_users system metric. If provided, include id and type. */
   req_data_config?: ProjectUsersAggregateGraphDataRequestApiReqDataConfig;
 }
 
