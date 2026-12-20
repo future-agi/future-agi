@@ -31,6 +31,7 @@ from simulate.services.hosted_sandbox import (
     SandboxNotFoundError,
     SandboxProviderConfigurationError,
     SandboxProviderError,
+    clear_sandbox_provider_cache,
     get_sandbox_provider,
     sandbox_provider_name,
     sandbox_runtime_policy,
@@ -332,7 +333,11 @@ def boxd(settings, monkeypatch, tmp_path):
     settings.ALK_BOXD_SNAPSHOT_MEMORY_MB = 16384
     settings.ALK_BOXD_SNAPSHOT_DISK_GB = 100
     settings.ALK_HOSTED_SANDBOX_OS_USER = "svc-control"
-    return machines
+    clear_sandbox_provider_cache()
+    try:
+        yield machines
+    finally:
+        clear_sandbox_provider_cache()
 
 
 def _created(machines):
@@ -341,8 +346,12 @@ def _created(machines):
 
 
 def test_boxd_is_selected_by_hosted_sandbox_provider(boxd):
-    assert sandbox_provider_name() == "boxd"
-    assert isinstance(get_sandbox_provider(), BoxdSandboxRuntimeProvider)
+    clear_sandbox_provider_cache()
+    try:
+        assert sandbox_provider_name() == "boxd"
+        assert isinstance(get_sandbox_provider(), BoxdSandboxRuntimeProvider)
+    finally:
+        clear_sandbox_provider_cache()
     assert sandbox_runtime_reference() == ("alk-hosted", DIGEST)
     policy = sandbox_runtime_policy()
     assert (policy.name, policy.digest) == ("alk-hosted", DIGEST)

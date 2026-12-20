@@ -775,9 +775,29 @@ class BoxdSandboxRuntimeProvider(SandboxRuntimeProvider):
         )
         self.org = str(getattr(settings, "BOXD_ORG", "") or "") or None
         self.region = str(getattr(settings, "BOXD_REGION", "") or "") or None
-        self._client = Boxd(
-            api_key=api_key, region=self.region, timeout=_CLIENT_TIMEOUT_SECONDS
+        self._api_key = api_key
+        self._client_cls = Boxd
+        # boxd's SyncTransport, SyncCredentials, and SyncRouter mutate token,
+        # channel, and region caches without locks. Keep one SDK client per
+        # thread so a cached provider can be shared safely across worker
+        # threads without racing or rebuilding a channel on every poll.
+        self._thread_local = threading.local()
+        self._thread_local.client = self._new_client()
+
+    def _new_client(self) -> Any:
+        return self._client_cls(
+            api_key=self._api_key,
+            region=self.region,
+            timeout=_CLIENT_TIMEOUT_SECONDS,
         )
+
+    @property
+    def _client(self) -> Any:
+        client = getattr(self._thread_local, "client", None)
+        if client is None:
+            client = self._new_client()
+            self._thread_local.client = client
+        return client
 
     @staticmethod
     def configured_resources() -> tuple[int, int, int]:
