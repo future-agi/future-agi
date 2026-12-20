@@ -286,9 +286,7 @@ def _exact_regression_p(
     )
 
 
-def _merge_allowed_models(
-    seen_models: Sequence[str], constraints: Any
-) -> list[str]:
+def _merge_allowed_models(seen_models: Sequence[str], constraints: Any) -> list[str]:
     """Combine observed baseline models with approved constraint models, deduped by
     ``model_key``, refusing lists past ``ALLOWED_MODELS_MAX``."""
     approved_models = (
