@@ -228,6 +228,18 @@ export function moveRings(projected, moves) {
 // drawer) or the pan that keeps the group beside its panel.
 export const DOUBLE_CLICK_MS = 250;
 
+// A slower double-click (still one to the system, which counts it in the
+// click's `detail`) comes after the held click has opened its dot: for
+// this long after, its second click closes that drawer and flies in.
+export const LATE_DOUBLE_MS = 600;
+
+/** Whether `event` is the second click of a double-click whose first one
+ * opened a dot's drawer at `openedAt`. */
+export const lateDouble = (event, openedAt, now = Date.now()) =>
+  Number.isFinite(openedAt) &&
+  (event?.detail ?? 0) >= 2 &&
+  now - openedAt <= LATE_DOUBLE_MS;
+
 /**
  * Holds a single click until no second one comes: `click(run)` runs `run`
  * after `delay` unless another click or `double()` comes first; `double()`
@@ -357,9 +369,13 @@ function partLabels(group) {
     const y = dots.reduce((s, p) => s + p.y, 0) / dots.length;
     const size = group.topic.size ?? 0;
     const count = Math.round((part.share ?? 0) * size);
+    // Its feeling owns it: that group's halo and failing-part rings never
+    // block it (a request that is also a failing part, Confused's Cancel
+    // subscription, lost its label to that part's ring), and all three are
+    // named, out on a leader when crowded.
     labels.push({
       key: `part:${part.id}`,
-      owner: `part:${part.id}`,
+      owner: group.topic.id,
       kind: "sub",
       group,
       name: part.name,
@@ -369,6 +385,7 @@ function partLabels(group) {
       r: 6,
       w: labelWidth(part.name, formatCount(count)),
       h: 18,
+      keep: true,
       priority: 55,
     });
   }

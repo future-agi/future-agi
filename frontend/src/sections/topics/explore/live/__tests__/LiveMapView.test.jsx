@@ -957,9 +957,12 @@ describe("a group's panel and a selection", () => {
     const more = within(part).getByRole("button", { name: "More actions" });
     fireEvent.click(more);
     fireEvent.click(screen.getByRole("menuitem", { name: "Select it" }));
-    // The six dots of the part: the bar and the selection's panel.
+    // The six dots of the part: the bar and the selection's panel. QA: the
+    // bar read the dots' weights (6 × 90 = 540) one click from a box that
+    // said 300; a part picked whole reads its counted size.
     const bar = screen.getByRole("toolbar", { name: "Selection" });
-    expect(bar).toHaveTextContent("540 sessions · 33% failed");
+    expect(bar).toHaveTextContent("300 sessions · 33% failed");
+    expect(bar).not.toHaveTextContent("540");
     expect(
       screen.getByRole("complementary", { name: "Cluster details" }),
     ).toHaveTextContent("Selection");
@@ -998,6 +1001,34 @@ describe("a group's panel and a selection", () => {
     );
     expect(bar).toHaveTextContent("Prompt v2.4 ·");
     expect(bar).not.toHaveTextContent("Prompt version v2.4");
+    explained.data = refunds;
+  });
+
+  // QA (coding): the chip read "Service version Agent 1.8 · …" and a long
+  // "mostly …" group squeezed it to "Service v…".
+  it("names a version value by itself and lets a long group name give way", () => {
+    const { panel } = openRefunds();
+    explained.data = {
+      ...refunds,
+      kind: "selection",
+      stands_out: [
+        {
+          ...refunds.stands_out[0],
+          key: "service_version",
+          label: "Service version",
+          v: "Agent 1.8",
+          v_label: "Agent 1.8",
+        },
+      ],
+      clusters: [{ cluster_id: "Refunds", name: "Refunds", share: 0.9 }],
+    };
+    fireEvent.click(within(panel).getByRole("button", { name: "Select it" }));
+    const bar = screen.getByRole("toolbar", { name: "Selection" });
+    expect(bar).toHaveTextContent("Agent 1.8 ·");
+    expect(bar).not.toHaveTextContent("Service version");
+    expect(within(bar).getByTestId("selection-where")).toHaveStyle({
+      textOverflow: "ellipsis",
+    });
     explained.data = refunds;
   });
 

@@ -1463,6 +1463,54 @@ describe("live topic changes", () => {
     ).toBeInTheDocument();
   });
 
+  // QA: after Undo the title read the old name, then the undone one again
+  // for about 3 s (a read that left before the Undo landed after a fresher
+  // one), then the old name.
+  it("keeps the name Undo put back while an older read lands", async () => {
+    mount();
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rename topic" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), {
+      target: { value: "Refund state" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
+    // The re-read after the rename.
+    h.detail.mockReturnValue({
+      data: detail({ topic: { name: "Refund state" } }),
+    });
+    clickUndo();
+    await waitFor(() => expect(h.undo).toHaveBeenCalled());
+    // The page draws again on any change of its own: here, opening and
+    // closing its menu.
+    const redraw = () => {
+      const button = screen.getByRole("button", {
+        name: "More topic actions",
+        hidden: true,
+      });
+      fireEvent.click(button);
+      const menu = screen.getAllByRole("menu", { hidden: true }).at(-1);
+      fireEvent.keyDown(menu, { key: "Escape" });
+    };
+    // A fresh read with the old name, then an older one with the new.
+    h.detail.mockReturnValue({ data: detail() });
+    redraw();
+    h.detail.mockReturnValue({
+      data: detail({ topic: { name: "Refund state" } }),
+    });
+    redraw();
+    expect(
+      await screen.findByRole("heading", {
+        name: "Refund status",
+        hidden: true,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Refund state", hidden: true }),
+    ).toBeNull();
+  });
+
   it("merges into another top-level topic and follows it there, and Undo comes back", async () => {
     mount();
     openMenu();

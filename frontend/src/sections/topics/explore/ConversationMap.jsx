@@ -87,6 +87,7 @@ import MapSelectionBar from "./live/MapSelectionBar";
 import MapScrubber from "./live/MapScrubber";
 import {
   WEEK,
+  lateDouble,
   nextWindow,
   windowLabel,
   withAdded,
@@ -94,7 +95,7 @@ import {
 } from "./live/mapLayers";
 import { PanelFooter } from "./live/MapPanelActions";
 import { useMapHandoffs } from "./live/useMapHandoffs";
-import { joinSelection } from "./live/mapPanelModel";
+import { joinSelection, wholePart } from "./live/mapPanelModel";
 import {
   drawerMoves,
   reviewDecisions,
@@ -856,6 +857,9 @@ export function MapView({
   // The live map's lasso selection (ids), the failing part being read in
   // the panel, the dot a panel row points at and map-only names.
   const [picked, setPicked] = useState(null);
+  // A failing part picked whole by its Select it: its counted size and
+  // outcomes, so the bar reads the number its box shows.
+  const [pickedPart, setPickedPart] = useState(null);
   const [panelLobe, setPanelLobe] = useState(null);
   const [pin, setPin] = useState(null);
   const [names, setNames] = useState(() => new Map());
@@ -1189,10 +1193,19 @@ export function MapView({
   const selectDots = (ids, add = false) => {
     const next = joinSelection(picked, ids, add);
     setPicked(next?.size ? next : null);
+    setPickedPart(null);
     setSelection({});
     setPanelLobe(null);
   };
-  const selectLive = (points) => selectDots(new Set(points.map((p) => p.id)));
+  // `part` is the failing part a Select it picks whole: this week, the map
+  // counts it exactly, as its box does.
+  const selectLive = (points, part = null) => {
+    const ids = new Set(points.map((p) => p.id));
+    selectDots(ids);
+    if (part && explainWeek === "this" && Number.isFinite(part.size))
+      setPickedPart({ ids, size: part.size, mix: part.outcome_mix ?? null });
+  };
+  const partCount = wholePart(picked, pickedPart);
   const pickedPoints = useMemo(
     () =>
       picked
@@ -1333,6 +1346,26 @@ export function MapView({
     setPicked(null);
     if (size !== "topic") setFocus({ id, lobeId, nonce: Date.now() });
   };
+  const flyRef = useRef(flyTo);
+  flyRef.current = flyTo;
+  // A double-click slower than the map's held click (DOUBLE_CLICK_MS) is
+  // still one to the system: its first click has opened the dot's drawer,
+  // so its second lands there. It closes the drawer and flies in to the
+  // group, as a quicker double-click does (map.js dblclick).
+  const openedAt = reading?.at;
+  const openedIn = reading?.group?.topic?.id;
+  useEffect(() => {
+    if (!Number.isFinite(openedAt) || !openedIn) return undefined;
+    const onClick = (event) => {
+      if (!lateDouble(event, openedAt)) return;
+      event.stopPropagation();
+      event.preventDefault();
+      setReading(null);
+      flyRef.current(openedIn);
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, [openedAt, openedIn]);
   // A link to the paired grouping switches Group by, then opens the group
   // once that grouping is drawn.
   const switchLens = (next, id) => {
@@ -1872,7 +1905,8 @@ export function MapView({
               moves={shownMoves}
               onOpenPoint={
                 spatial && projectId
-                  ? (point, group) => setReading({ point, group })
+                  ? (point, group) =>
+                      setReading({ point, group, at: Date.now() })
                   : undefined
               }
             >
@@ -1908,6 +1942,7 @@ export function MapView({
                   lens={lens}
                   layoutVersion={model.layoutVersion}
                   week={explainWeek ?? "both"}
+                  counted={partCount}
                   onClear={() => setPicked(null)}
                 />
               )}
@@ -1980,7 +2015,12 @@ export function MapView({
                     handoffs={handoffs}
                     onWhy={whyFor(selected)}
                     onOpenTopic={onOpenTopic}
-                    onSelect={selectLive}
+                    onSelect={(points) =>
+                      selectLive(
+                        points,
+                        selected?.lobes?.find((l) => l.id === panelLobe),
+                      )
+                    }
                   />
                 )}
               />
@@ -1997,6 +2037,7 @@ export function MapView({
                 projectId={projectId}
                 layoutVersion={model.layoutVersion}
                 week={explainWeek ?? "both"}
+                counted={partCount}
                 onClose={() => setPicked(null)}
                 onOpen={(id) => flyTo(id)}
                 onSelect={selectLive}

@@ -533,6 +533,21 @@ def test_the_cost_card_without_a_cheaper_model_has_no_estimate(observe_project):
     assert card["value"]["before"] is None
 
 
+def test_the_cost_card_says_costs_the_most_only_on_the_biggest_spend(
+    observe_project,
+):
+    # QA (coding): the list marked Refactor a module "Costs the most" while
+    # the cheaper-route card gave the same chip to Explain this code.
+    live(observe_project)
+    status = topic(observe_project, "Order status")
+    many(observe_project, status, 100, 100, metrics={"cost_usd": 0.1})
+    refactor = topic(observe_project, "Refactor a module")
+    many(observe_project, refactor, 100, 30, metrics={"cost_usd": 0.5})
+    card = by_topic(cards(observe_project))[str(status.id)]
+    assert card["kind"] == "cost"
+    assert card["chip"] == "cheaper"
+
+
 def test_the_cheaper_route_comes_before_worst_on_cards(observe_project, monkeypatch):
     # The design's coding overview: a drop, a new topic, then the cost card
     # (data.js whatChanged). Two "worst on" topics filled the last slots

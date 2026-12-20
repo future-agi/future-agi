@@ -448,6 +448,19 @@ def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     return best
 
 
+def _route_chip(by_id: dict, topic_id: str) -> str:
+    """The cheaper-route card's chip: "costs_most" when its topic has the
+    biggest spend of the lens, as the topic list marks it; else "cheaper"
+    (Could run cheaper), so one page never names two topics as costing the
+    most."""
+    spend = {
+        tid: float((row.get("cost") or {}).get("total_usd") or 0)
+        for tid, row in by_id.items()
+    }
+    top = max(spend, key=lambda tid: (spend[tid], tid == topic_id), default=None)
+    return "costs_most" if top == topic_id else "cheaper"
+
+
 def cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     """``_cheaper_model`` for the topic page's Cheaper model step."""
     return _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost)
@@ -1146,6 +1159,9 @@ def _cards_body(
                 "cost",
                 tid,
                 row["cost"]["total_usd"],
+                # "Costs the most" only on the topic that does, as the topic
+                # list's chip says; a smaller spend reads "Could run cheaper".
+                chip=_route_chip(by_id, tid),
                 title=title,
                 tooltip=(
                     f"{_pct(resolution)} resolved and {_pct(row['share'])} of "

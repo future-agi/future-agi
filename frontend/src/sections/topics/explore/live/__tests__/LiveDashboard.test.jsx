@@ -1455,6 +1455,26 @@ describe("the toolbar's menus", () => {
     expect(screen.queryByRole("button", { name: /^Split by/ })).toBeNull();
   });
 
+  // QA: on View › Map six Explore tiles were bare icons, while the hub draws
+  // them from the project's data (overview.js renderExploreTiles).
+  it("draws the Explore tiles from the data on View › Map", async () => {
+    setup({
+      entry: "/?view=map",
+      config: {
+        lenses: [
+          { id: "want", name: "What users want" },
+          { id: "did", name: "What the AI did", map_only: true },
+        ],
+      },
+    });
+    expect(
+      await screen.findByTestId("tile-chart-trends", undefined, {
+        timeout: 8000,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("tile-icon-trends")).toBeNull();
+  });
+
   it("leaves Split by off the map's toolbar", async () => {
     setup({
       entry: "/?view=map",

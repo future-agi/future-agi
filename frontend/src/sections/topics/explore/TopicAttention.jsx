@@ -1280,9 +1280,13 @@ function Side({
   const group = concentrated
     ? String(topic.cardTitle ?? "").split(": worst on ")[1] || "This group"
     : null;
+  // The cheaper route says what it proposes, as the design's card line does:
+  // "Same answers for less: <topic> on a cheaper route (estimated N% lower
+  // cost)", the estimate only where a cheaper model already serves it.
+  const route = live && kind === "cost" && topic.cardTitle;
   const title = drop
     ? dropTitle(topic.name, drop)
-    : concentrated && topic.cardTitle
+    : (concentrated || route) && topic.cardTitle
       ? topic.cardTitle
       : topic.name;
   // What the big number is, for its tooltip.
@@ -1297,9 +1301,13 @@ function Side({
     ];
     chart = <PeakBars peak={peak} />;
     // What the big number counts: the share of that ask's units this
-    // topic holds, against its share of all ("…peaks on refund status").
+    // topic holds, against its share of all. The server's line names the
+    // ask as the topic list does ("…of Fix CI runs…"); the title lowers it
+    // only to read as a sentence ("…peaks on fix ci").
     const ask = String(topic.cardTitle ?? "").split(" peaks on ")[1];
-    figureTip = `${metric(peak.now, "pct")} of ${ask ? `${ask} ` : "that ask's "}${units.many} end ${topic.name.toLowerCase()}, against ${metric(peak.before, "pct")} across all ${units.many}`;
+    figureTip =
+      String(topic.tooltip ?? "").replace(/\.$/, "") ||
+      `${metric(peak.now, "pct")} of ${ask ? `${ask} ` : "that ask's "}${units.many} end ${topic.name.toLowerCase()}, against ${metric(peak.before, "pct")} across all ${units.many}`;
   } else if (concentrated) {
     const unit = concentrated.unit || measure.unit;
     figure = [

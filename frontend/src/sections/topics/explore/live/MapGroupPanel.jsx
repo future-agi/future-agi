@@ -458,6 +458,7 @@ export default function MapGroupPanel({
   layoutVersion = null,
   week = "this",
   reading = null,
+  counted = null,
   onClose,
   onOpen,
   onExplainLobe = null,
@@ -530,6 +531,11 @@ export default function MapGroupPanel({
     name = lobe.name;
     definition = definition || `Failing part of ${topic.name}`;
   } else if (kind === "selection") {
+    // A failing part selected whole reads the number its box shows.
+    if (counted) {
+      sessions = counted.size;
+      mix = counted.mix ?? mix;
+    }
     name = explain?.suggested_name || explain?.name || "Selection";
     definition = explain?.definition || "";
     chip = "Selection";
@@ -752,7 +758,10 @@ export default function MapGroupPanel({
             unit={unit}
             onExplain={() => onExplainLobe(firstLobe.id)}
             onSelect={() =>
-              onSelect(points.filter((p) => p.lobeId === firstLobe.id))
+              onSelect(
+                points.filter((p) => p.lobeId === firstLobe.id),
+                firstLobe,
+              )
             }
           />
         )}
@@ -887,6 +896,8 @@ MapGroupPanel.propTypes = {
   week: PropTypes.string,
   // The topic's main measure this week: {text, reading, measure, comparison}.
   reading: PropTypes.object,
+  // A selection that is still one failing part, whole: {size, mix}.
+  counted: PropTypes.object,
   onClose: PropTypes.func.isRequired,
   onOpen: PropTypes.func.isRequired,
   // A failing part's Explain (a group's panel only).
