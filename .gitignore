@@ -278,3 +278,6 @@ agent_learning_kit-*.whl
 /fi-collector/cmd/loadgen/loadgen
 /fi-collector/cmd/otlpbench/otlpbench
 /fi-collector/cmd/parity/parity
+
+# Generated OpenAPI 3.0 contract. CI publishes it as the openapi-v3 artifact.
+/api_contracts/openapi/openapi.json

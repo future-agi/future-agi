@@ -23,8 +23,10 @@ export function extractResponseSchema(rf) {
   return null;
 }
 
-// Named formats the API accepts as plain strings. Anything else (a saved
-// schema id) is resolved to its schema object before it is sent.
+export function resolveResponseSchema(responseFormat, responseSchema) {
+  return responseSchema ?? extractResponseSchema(responseFormat);
+}
+
 export const KNOWN_FORMAT_VALUES = [
   "text",
   "json",
@@ -123,12 +125,15 @@ export function getDefaultValues(nodeData) {
           mergedConfig.outputFormat ||
           mergedConfig.payload?.promptConfig?.[0]?.configuration
             ?.outputFormat ||
+          mergedConfig.payload?.promptConfig?.[0]?.configuration
+            ?.output_format ||
           "string",
         templateFormat:
           mergedConfig.templateFormat ||
           mergedConfig.payload?.promptConfig?.[0]?.configuration
             ?.template_format ||
           "mustache",
+        payload: mergedConfig.payload,
         modelConfig: mergedConfig.modelConfig || PROMPT_DEFAULT_MODEL_CONFIG,
         messages: mergedConfig.messages || [
           {
@@ -253,7 +258,10 @@ export function mapNodeDetailToNodeData(apiNode, existingNode) {
             existingConfig?.modelConfig?.modelDetail ||
             {},
           responseFormat: normalizeResponseFormat(responseFormat),
-          responseSchema: extractResponseSchema(responseFormat),
+          responseSchema: resolveResponseSchema(
+            responseFormat,
+            firstDefined(pt.responseSchema, pt.response_schema),
+          ),
           toolChoice:
             firstDefined(pt.toolChoice, pt.tool_choice) ??
             existingConfig?.modelConfig?.toolChoice ??
@@ -305,6 +313,10 @@ export function mapNodeDetailToNodeData(apiNode, existingNode) {
                 ),
                 tools: pt.tools || [],
                 toolChoice: firstDefined(pt.toolChoice, pt.tool_choice),
+                response_schema: firstDefined(
+                  pt.responseSchema,
+                  pt.response_schema,
+                ),
                 template_format:
                   firstDefined(pt.templateFormat, pt.template_format) ||
                   "mustache",
