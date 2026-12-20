@@ -514,16 +514,14 @@ def _row_dimensions(
         first_te = _loaded_relation(calls[0], "test_execution")
         first_rt = _loaded_relation(first_te, "run_test")
         organization_id = getattr(first_rt, "organization_id", None)
-    base_cells = (
-        org_cells(organization_id)
+    matching_cells = (
+        org_cells(organization_id).filter(row_id__in=row_ids, column__name__in=names)
         if organization_id is not None
-        else Cell.all_objects.all()
+        else Cell.all_objects.filter(row_id__in=row_ids, column__name__in=names)
     )
     # Cell's default order, newest first: the oldest cell for a column wins.
-    cells = (
-        base_cells.filter(row_id__in=row_ids, column__name__in=names)
-        .order_by("-created_at")
-        .values_list("row_id", "column__name", "value")
+    cells = matching_cells.order_by("-created_at").values_list(
+        "row_id", "column__name", "value"
     )
     for row_id, column_name, value in cells:
         dimensions[str(row_id)][column_name] = value
