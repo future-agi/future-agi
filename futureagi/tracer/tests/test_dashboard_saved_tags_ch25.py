@@ -149,8 +149,10 @@ def test_dashboard_raw_and_filtered_tag_queries_execute_on_ch25(saved_ch):
         "project_ids": [project_id],
         "organization_id": ORGANIZATION_ID,
         "workspace_id": str(uuid4()),
-        "start_date": START - timedelta(hours=1),
-        "end_date": START + timedelta(hours=1),
+        "time_range": {
+            "custom_start": (START - timedelta(hours=1)).isoformat(),
+            "custom_end": (START + timedelta(hours=1)).isoformat(),
+        },
         "granularity": "day",
         "metrics": [
             {
