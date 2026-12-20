@@ -1076,6 +1076,12 @@ class Updater:
 
         if record.get("kind") != "apply":
             return
+        if self.installation.production:
+            self.say(
+                "Deferring API key sealing verification to the production post-rollout step "
+                "(run `reconcile_oss_upgrade_data --phase post-rollout` after rollout)"
+            )
+            return
         names = {s["service"] for s in services}
         if self.installation.mode == "standalone":
             if "app" not in names:

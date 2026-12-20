@@ -1204,6 +1204,13 @@ class ApplyModeTests(UpdaterCase):
         self.rollback()
         self.assertNotIn("exec", [c[0] for c in self.compose_calls()])
 
+    def test_production_apply_defers_seal_org_api_keys_check_to_post_rollout(self):
+        self.build("production")
+        staged_by(self)
+        self.apply(finishing_plan(self))
+        self.assertNotIn("exec", [c[0] for c in self.compose_calls()])
+        self.assertIn("reconcile_oss_upgrade_data --phase post-rollout", self.out.getvalue())
+
     def test_distributed_changes_every_version_key_only(self):
         self.build("distributed")
         self.apply()

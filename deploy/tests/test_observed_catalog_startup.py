@@ -579,15 +579,21 @@ class StartupComposeContractTests(unittest.TestCase):
                 jobs.extend(
                     self.phase_job(services, phase) for phase in ("native", "cdc")
                 )
-                # Reports OrgApiKey seal status only; the post-rollout step is
-                # an operator step on production (deploy/README.md).
+                # Production overlay keeps OrgApiKey seal status report-only;
+                # sealing runs in the operator post-rollout step (deploy/README.md).
+                # Dev distributed overlay fails closed with --status --check.
                 post_rollout = services[POST_ROLLOUT]
                 self.assert_python_job(
                     post_rollout, ["python", "manage.py", "seal_org_api_keys"]
                 )
+                expected_post_rollout_argv = (
+                    ["python", "manage.py", "seal_org_api_keys", "--status", "--check"]
+                    if variant == "dev"
+                    else ["python", "manage.py", "seal_org_api_keys", "--status"]
+                )
                 self.assertEqual(
                     argv(post_rollout),
-                    ["python", "manage.py", "seal_org_api_keys", "--status", "--check"],
+                    expected_post_rollout_argv,
                 )
                 self.assertEqual(
                     post_rollout["environment"].get("NO_STARTUP_DB_MUTATIONS"), "true"
