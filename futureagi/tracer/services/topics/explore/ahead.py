@@ -3,11 +3,13 @@ beside Who is hit hardest's copies (``hurt_snapshot``).
 
 A first open of What moved, What to fix first, Struggles with no error,
 Evals vs users, Where the money goes or Who is hit hardest's pair grid
-reads the rows for seconds. The landing's window ends on the next whole
-hour, so the sweep reads each view as the landing opens it (live, Past 7D,
-no hub filters, no topic, compare with the previous 7 days, each lens's
-default measure) over the hour's windows (``hurt_snapshot.windows_ahead``),
-and keeps each answer under the same key the Explore view reads
+reads the rows for seconds, and so does the first read of a grouping's
+topic rows and change cards in a new hour. The landing's window ends on the
+next whole hour, so the sweep reads each as the landing opens it (live,
+Past 7D, no hub filters, no topic, compare with the previous 7 days, each
+lens's default measure) over the hour's windows
+(``hurt_snapshot.windows_ahead``): the rows and cards into their own
+copies, each view's answer under the key the Explore view reads
 (``explore.result_key``). A first open in the hour is then served from it.
 
 Only an answer that is not kept yet is read. One warm shares the deadline
@@ -98,6 +100,10 @@ def warm(project, config, now: datetime, *, deadline: float) -> int:
     for window in windows:
         for lens in wanted:
             default = hurt_snapshot._default_measure(project, lens, basic)
+            # The rows and change cards first: every landing reads them.
+            if deadline - time.monotonic() < MIN_LEFT_S:
+                return kept
+            _read_landing(project, lens, window, default)
             for view_id in VIEWS:
                 if deadline - time.monotonic() < MIN_LEFT_S:
                     logger.info(
@@ -108,6 +114,43 @@ def warm(project, config, now: datetime, *, deadline: float) -> int:
                     return kept
                 kept += _read_one(project, view_id, lens, window, default, unit)
     return kept
+
+
+def _read_landing(project, lens, window, measure_id) -> None:
+    """The landing's topic rows and change cards for the window, read into
+    their own copies: ``analytics.overview`` and ``changes.cards`` keep each
+    per exact request and data stamp (why links and the order are applied
+    on every read, outside the copy), so a copy already kept costs one
+    cache read."""
+    from tracer.services.topics import analytics, changes
+
+    try:
+        analytics.overview(
+            project,
+            lens,
+            window=window,
+            compare=COMPARE,
+            measure_id=measure_id,
+            unit_ids=None,
+            sort=None,
+            with_why=False,
+            filters=[],
+        )
+        changes.cards(
+            project,
+            lens,
+            window=window,
+            compare=COMPARE,
+            measure_id=measure_id,
+            unit_ids=None,
+            filters=[],
+        )
+    except Exception:  # noqa: BLE001 - those reads stay on request
+        logger.exception(
+            "topics_explore_ahead_landing_failed",
+            project_id=str(project.pk),
+            lens=lens,
+        )
 
 
 def _read_one(project, view_id, lens, window, default, unit) -> int:

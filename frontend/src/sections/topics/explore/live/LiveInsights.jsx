@@ -1746,6 +1746,17 @@ const actionColumn = {
   display: "flex",
   justifyContent: "flex-end",
 };
+// What a Fix first row's click lists: the sessions that ended unresolved.
+// Escalations with no tool count in the row but are not in that list, so
+// the hover says how many it lists.
+function fixListGo(item, units) {
+  const many = units?.many ?? "sessions";
+  const escalated = Number(item.no_tool_escalated) || 0;
+  if (!escalated) return `Click to see the unresolved ${many}`;
+  const ended = Math.max(0, (Number(item.lost) || 0) - escalated);
+  return `Click to see the ${formatCount(ended)} that ended unresolved; the ${formatCount(escalated)} escalated with no tool are not in that list`;
+}
+
 // The red bar already says a topic got worse, so its chip is left out.
 const fixChips = (item) =>
   (item.chips ?? []).filter((id) => id !== "got_worse").slice(0, 2);
@@ -1856,11 +1867,7 @@ function FixRow({ item, peak, worse, open, ask, sessionsOf, units }) {
           `${formatCount(item.lost)} not served of ${formatCount(item.sessions)}${item.no_tool_escalated ? ` (${formatCount(item.no_tool_escalated)} escalated with no tool)` : ""}`,
           kind ? FIX_WHY[kind] : null,
         ]}
-        go={
-          unresolved
-            ? `Click to see the unresolved ${units?.many ?? "sessions"}`
-            : openGo(item.name)
-        }
+        go={unresolved ? fixListGo(item, units) : openGo(item.name)}
       >
         <ButtonBase
           onClick={go}

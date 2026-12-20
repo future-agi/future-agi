@@ -587,6 +587,43 @@ def test_the_sweeps_reads_ahead_serve_the_landings_first_open(
     assert again == 0
 
 
+def test_the_reads_ahead_read_each_groupings_rows_and_cards(
+    observe_project, monkeypatch
+):
+    """The landing's rows and change cards for the hour's window, per
+    grouping and its default measure, What users want first."""
+    from tracer.services.topics import analytics, changes
+    from tracer.services.topics.explore import ahead, hurt_snapshot
+
+    config = live(observe_project)
+    for name in ("moved", "fixfirst", "silent", "evals", "spend", "hurt"):
+        fake_view(monkeypatch, name)
+    asked = []
+
+    def overview(project, lens, **kwargs):
+        asked.append(("overview", lens, kwargs))
+        return {}
+
+    def cards(project, lens, **kwargs):
+        asked.append(("changes", lens, kwargs))
+        raise analytics.CompareError("unknown_compare")
+
+    monkeypatch.setattr(analytics, "overview", overview)
+    monkeypatch.setattr(changes, "cards", cards)
+    now = timezone.now()
+    ahead.warm(observe_project, config, now, deadline=time.monotonic() + 600)
+    window = hurt_snapshot.windows_ahead(now, 7)[0]
+    first = [(kind, lens) for kind, lens, _ in asked[:2]]
+    assert first == [("overview", "want"), ("changes", "want")]
+    _, _, kwargs = asked[0]
+    assert kwargs["window"] == window
+    assert kwargs["compare"] == "prev7"
+    assert kwargs["unit_ids"] is None
+    assert kwargs["filters"] == []
+    # A failed read never stops the others.
+    assert {lens for _, lens, _ in asked} >= {"want", "short"}
+
+
 def test_the_reads_ahead_stop_short_of_the_deadline(observe_project, monkeypatch):
     from tracer.services.topics.explore import ahead
 

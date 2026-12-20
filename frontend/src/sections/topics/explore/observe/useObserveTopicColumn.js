@@ -5,6 +5,7 @@ import { fetchTopicsConfig, isTopicsActive } from "../api/configApi";
 import { topicsKeys } from "../api/topicsKeys";
 import { readLiveTopics } from "../live/liveApi";
 import { cohortCacheParams } from "../live/liveCohort";
+import { currentWindow } from "../live/liveModel";
 import { readTopicFilter } from "../topicSessionsLink";
 import {
   readTopicColumnVisible,
@@ -87,15 +88,27 @@ const combine = (results) => ({
   isError: results.map((result) => result.isError),
 });
 
+const DAY_MS = 86400000;
+const MENU_DAYS = 7;
+
 /**
  * Each lens's topics for the Topic column's filter menu, read only while
- * the menu is open, from the overview the Topics tab reads (the last 7
- * days): one entry per lens, `null` until read.
+ * the menu is open, from the overview the Topics tab reads: the 7 days to
+ * the next whole hour, as the tab asks, so the menu shares the tab's kept
+ * copies instead of a new window (and a full read) on every open. One
+ * entry per lens, `null` until read.
  */
 export function useLensTopics(projectId, lenses, enabled) {
+  const end = currentWindow();
+  const start = new Date(end - MENU_DAYS * DAY_MS).toISOString();
   return useQueries({
     queries: (lenses ?? []).map((lens) => {
-      const params = { project_id: projectId, lens: lens.id };
+      const params = {
+        project_id: projectId,
+        lens: lens.id,
+        start,
+        end: new Date(end).toISOString(),
+      };
       return {
         queryKey: [
           ...topicsKeys.all,
