@@ -362,5 +362,14 @@ class ErrorFeedReferenceTests(unittest.TestCase):
         self.assertIn("'error_feed_reference: status origin drift'", s.ERROR_FEED_REFERENCE_PREPARE)
 
 
+class ErrorFeedInventoryTests(unittest.TestCase):
+    def test_every_seedable_release_and_dev_is_a_reviewed_shape(self):
+        from deploy.tests.reference_inventory_sources import inventory_mismatches
+        models = {name: (app, name) for app, name in s.ERROR_FEED_REFERENCE_MODELS}
+        self.assertEqual(set(models), set(s.ERROR_FEED_REFERENCE_INVENTORY))
+        problems = inventory_mismatches(s.ERROR_FEED_REFERENCE_INVENTORY, models)
+        self.assertFalse(problems, '\n'.join(problems))
+
+
 if __name__ == '__main__':
     unittest.main()
