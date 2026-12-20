@@ -5846,21 +5846,57 @@ def test_sandbox_create_forwards_typed_credentials_as_environment_values(user):
     assert response.status_code == 202, response.content
     forwarded = submit.call_args.args[0]
     assert forwarded["environment_values"] == {"OPENAI_API_KEY": "sk-sandbox-test-key"}
-    assert set(forwarded["secret_refs"]) == {"OPENAI_API_KEY", "OTHER_REF"}
+    assert set(forwarded["secret_refs"]) == {"OTHER_REF"}
+    assert set(forwarded["environment_values"]).isdisjoint(forwarded["secret_refs"])
     assert forwarded["secret_refs"]["OTHER_REF"] == {
         "manager": "platform-vault",
         "key": "OTHER_REF",
         "purpose": "target_provider",
     }
-    assert HostedHarnessSecret.all_objects.filter(
+    assert not HostedHarnessSecret.all_objects.filter(
         organization=user.organization
     ).exists()
-    assert HarnessEnvironmentCredentials.no_workspace_objects.filter(
+    stored = HarnessEnvironmentCredentials.no_workspace_objects.get(
         harness_job_id="job-creds-1"
+    )
+    assert stored.get_environment() == {"OPENAI_API_KEY": "sk-sandbox-test-key"}
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="sandbox")
+def test_sandbox_create_drops_seeded_names_only_refs_without_overlap(user):
+    from simulate.models import HarnessEnvironmentCredentials, HostedHarnessSecret
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+    expected = {"job": {"job_id": "job-creds-seeded"}, "status": {"stage": "queued"}}
+    body = {
+        **_v1_payload(),
+        "credential_values": {"OPENAI_API_KEY": "sk-seeded-only"},
+        "agent": {"connector": "auto"},
+    }
+
+    with patch(
+        "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+        return_value=expected,
+    ) as submit:
+        response = client.post("/simulate/api/harness-jobs/", body, format="json")
+
+    assert response.status_code == 202, response.content
+    forwarded = submit.call_args.args[0]
+    assert forwarded["environment_values"] == {"OPENAI_API_KEY": "sk-seeded-only"}
+    assert forwarded["secret_refs"] == {}
+    assert set(forwarded["environment_values"]).isdisjoint(forwarded["secret_refs"])
+    assert not HostedHarnessSecret.all_objects.filter(
+        organization=user.organization
     ).exists()
+    stored = HarnessEnvironmentCredentials.no_workspace_objects.get(
+        harness_job_id="job-creds-seeded"
+    )
+    assert stored.get_environment() == {"OPENAI_API_KEY": "sk-seeded-only"}
 
 
-def test_sandbox_flatten_source_includes_env_values_and_preserves_refs():
+def test_sandbox_flatten_source_excludes_env_aliases_from_secret_refs():
     base = {
         "source": {"kind": "github", "repository": "acme/agent"},
         "agent": {
@@ -5888,4 +5924,5 @@ def test_sandbox_flatten_source_includes_env_values_and_preserves_refs():
         base, environment_values={"OPENAI_API_KEY": "sk-test"}
     )
     assert with_env["environment_values"] == {"OPENAI_API_KEY": "sk-test"}
-    assert set(with_env["secret_refs"]) == {"OPENAI_API_KEY", "KEEP_REF"}
+    assert set(with_env["secret_refs"]) == {"KEEP_REF"}
+    assert set(with_env["environment_values"]).isdisjoint(with_env["secret_refs"])

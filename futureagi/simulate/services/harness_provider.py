@@ -8820,10 +8820,10 @@ class SandboxHarnessProvider:
 
     @staticmethod
     def _extract_environment_values(data: dict[str, Any]) -> dict[str, str]:
-        raw = data.get("credential_values") or {}
+        secret_values = data.pop("credential_values", None) or {}
         return {
             str(alias): str(secret_value)
-            for alias, secret_value in raw.items()
+            for alias, secret_value in secret_values.items()
             if secret_value
         }
 
@@ -8836,12 +8836,18 @@ class SandboxHarnessProvider:
         source = data["source"]
         agent = data["agent"]
         env_values = dict(environment_values or {})
+        raw_secret_refs = agent.get("secret_refs", {}) or {}
+        secret_refs = {
+            alias: ref
+            for alias, ref in raw_secret_refs.items()
+            if alias not in env_values
+        }
         flat: dict[str, Any] = {
             "scenario_count": data.get("scenario_count", 10),
             "seed": data.get("seed"),
             "connector": agent.get("connector", "auto"),
             "connector_config": agent.get("config", {}) or {},
-            "secret_refs": agent.get("secret_refs", {}) or {},
+            "secret_refs": secret_refs,
             "platform_run_id": data.get("platform_run_id"),
             "metadata": data.get("metadata", {}) or {},
         }
@@ -8892,12 +8898,18 @@ class SandboxHarnessProvider:
                 build_error_envelope("an organization is required"),
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        environment_values = self._extract_environment_values(request.validated_data)
-        refused = _refuse_browser_on_sandbox(
-            request.validated_data
-        ) or _mint_sandbox_values(request)
+        refused = _refuse_browser_on_sandbox(request.validated_data)
         if refused is not None:
             return refused
+        environment_values = self._extract_environment_values(request.validated_data)
+        if environment_values:
+            agent = request.validated_data.get("agent")
+            if isinstance(agent, dict) and agent.get("secret_refs"):
+                agent["secret_refs"] = {
+                    alias: ref
+                    for alias, ref in agent["secret_refs"].items()
+                    if alias not in environment_values
+                }
         try:
             payload = self._flatten_source(
                 request.validated_data, environment_values=environment_values
