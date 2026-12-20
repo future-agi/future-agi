@@ -79842,8 +79842,11 @@ export interface SharedLinkResolvedDataApi {
 
 export interface SharedLinkResolveResponseApi {
   resource_type: SharedLinkResolveResponseApiResourceType;
-  /** @minLength 1 */
-  resource_id: string;
+  /**
+   * Identifier of the resolved resource; omitted for dashboard links.
+   * @minLength 1
+   */
+  resource_id?: string;
   access_type: SharedLinkResolveResponseApiAccessType;
   data: SharedLinkResolvedDataApi;
 }
