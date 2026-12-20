@@ -1407,9 +1407,7 @@ def test_edit_and_run_at_run_credit_limit_returns_409_before_save(
     # Asked before the save with the units the re-grade would queue: one per
     # completed call, plus the tool-call eval when the run test grades it.
     budget_check.assert_called_once()
-    assert budget_check.call_args.kwargs["queued_eval_units"] == (
-        2 if tool_eval else 1
-    )
+    assert budget_check.call_args.kwargs["queued_eval_units"] == (2 if tool_eval else 1)
     assert budget_check.call_args.kwargs["organization_id"] == (
         harness_run.organization_id
     )
