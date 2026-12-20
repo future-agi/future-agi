@@ -324,18 +324,23 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
         if input.mode == "voice_sip":
             telephony_provider = _job_telephony_provider(job)
             run_seconds = input.run_seconds if input.run_seconds is not None else 0
+            # A non-default carrier's inbound run cannot fall back to the
+            # SDK's own rule (see below), so it waits out a full pool like an
+            # originator run instead of failing on the first busy check.
+            carrier_inbound = (
+                telephony_provider != _DEFAULT_TELEPHONY_PROVIDER
+                and transport.get("kind") == "sip_inbound"
+            )
             did_slot = await _acquire_did_slot_with_wait(
                 input.job_id,
                 run_seconds,
                 originator=originator,
                 provider=telephony_provider,
+                wait=carrier_inbound,
             )
             if did_slot:
                 _inject_did_slot(job, did_slot)
-            elif (
-                telephony_provider != _DEFAULT_TELEPHONY_PROVIDER
-                and transport.get("kind") == "sip_inbound"
-            ):
+            elif carrier_inbound:
                 # Without a slot the SDK provisions its own rule on the
                 # worker's default inbound trunk, which belongs to the default
                 # carrier. Refuse rather than run this carrier's call there.
@@ -1739,8 +1744,10 @@ async def _acquire_did_slot_with_wait(
     *,
     originator: str | None,
     provider: str = _DEFAULT_TELEPHONY_PROVIDER,
+    wait: bool = False,
 ) -> dict[str, Any] | None:
-    """Acquire a DID slot, waiting with jittered backoff when an originator run hits pool exhaustion."""
+    """Acquire a DID slot, waiting with jittered backoff when an originator run
+    (or a caller passing ``wait``) hits pool exhaustion."""
     # Pass the carrier only when it is not the default, so callers (and test
     # stubs) of the default path see the same call as before.
     carrier_kwargs: dict[str, Any] = (
@@ -1748,8 +1755,9 @@ async def _acquire_did_slot_with_wait(
         if provider and provider != _DEFAULT_TELEPHONY_PROVIDER
         else {}
     )
-    if not originator:
+    if not originator and not wait:
         return await _acquire_did_slot(job_id, run_seconds, **carrier_kwargs)
+    waiting_for = f"{originator} originator" if originator else f"{provider} carrier"
 
     max_wait = _env_nonneg_float("ALK_DID_POOL_WAIT_MAX_SECONDS", 120.0)
     poll_base = max(0.05, _env_nonneg_float("ALK_DID_POOL_POLL_BASE_SECONDS", 2.0))
@@ -1777,7 +1785,7 @@ async def _acquire_did_slot_with_wait(
             if remaining <= 0:
                 raise ApplicationError(
                     "Outbound simulation could not lease a phone number (DID) for the "
-                    f"{originator} originator because all pool slots remained in use "
+                    f"{waiting_for} because all pool slots remained in use "
                     f"for {int(max_wait)}s; retry once an active call finishes",
                     type="did_pool_exhausted",
                     non_retryable=False,
@@ -1786,6 +1794,7 @@ async def _acquire_did_slot_with_wait(
                 {
                     "phase": "waiting_for_did_slot",
                     "originator": str(originator),
+                    "telephony_provider": provider,
                     "attempt": attempt,
                 }
             )
