@@ -682,10 +682,13 @@ class CustomPromptEvaluator(LLM):
                     return None
 
                 turing_client = TuringClient()
+                turing_model = ModelConfigs.resolve_turing_model_for_modalities(
+                    self._model, detected_media_types
+                )
                 # TuringClient handles model upgrade (e.g. turing_large → turing_large_xl
                 # for audio/pdf) and modality validation internally.
                 chat_completion_response = turing_client.chat_completion(
-                    model=self._model,
+                    model=turing_model,
                     messages=messages,
                     temperature=self.temperature,
                     max_tokens=self.max_tokens,

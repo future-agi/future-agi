@@ -26,6 +26,7 @@ import Iconify from "src/components/iconify";
 import { useMapToVariable } from "./useMapToVariable";
 import axios, { endpoints } from "src/utils/axios";
 import { canonicalEntries, canonicalKeys } from "src/utils/utils";
+import { resolveSimulationEvalModel } from "../utils/simulationEvalModel";
 import CustomAudioPlayer from "src/components/custom-audio/CustomAudioPlayer";
 import { AudioPlaybackProvider } from "src/components/custom-audio/context-provider/AudioPlaybackContext";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
@@ -1414,9 +1415,14 @@ const SimulationTestMode = React.forwardRef(
         const compositeConfig = buildCompositeRuntimeConfig({
           codeParams,
         });
+        const effectiveModel = resolveSimulationEvalModel(
+          model,
+          evalMapping,
+          selections,
+        );
         const compositePayload = {
           mapping: evalMapping,
-          model,
+          model: effectiveModel,
           error_localizer: errorLocalizerEnabled,
           config: compositeConfig,
           ...(callDetail ? { call_context: callDetail } : {}),
@@ -1444,7 +1450,7 @@ const SimulationTestMode = React.forwardRef(
               }
           : await axios.post(endpoints.develop.eval.evalPlayground, {
               template_id: tid,
-              ...(model ? { model } : {}),
+              ...(effectiveModel ? { model: effectiveModel } : {}),
               ...(useWorkingCopy ? { use_working_copy: true } : {}),
               error_localizer: errorLocalizerEnabled,
               config: {

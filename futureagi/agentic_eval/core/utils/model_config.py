@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from typing import Final
@@ -349,3 +350,31 @@ class ModelConfigs:
         """Check if the model supports PDF inputs."""
         cfg = cls.get_config(model_name)
         return bool(cfg and cfg.supports_pdf)
+
+    @classmethod
+    def resolve_turing_model_for_modalities(
+        cls,
+        model_name: str,
+        detected_media_types: Mapping[str, str] | None,
+    ) -> str:
+        """Route audio-input Turing evaluations to Turing Large.
+
+        Turing Flash and Turing Small do not support audio inputs; whenever
+        detected media includes audio, promote those variants to
+        ``turing_large`` (which TuringClient upgrades to ``turing_large_xl``
+        as needed). Non-Turing models and non-audio inputs are unchanged.
+        """
+        if not model_name or not cls.is_turing(model_name):
+            return model_name
+        if not detected_media_types:
+            return model_name
+        has_audio = any(
+            str(media_type or "").strip().lower() == "audio"
+            for media_type in detected_media_types.values()
+        )
+        if has_audio and model_name in (
+            cls.TURING_FLASH.model_name,
+            cls.TURING_SMALL.model_name,
+        ):
+            return cls.TURING_LARGE.model_name
+        return model_name
