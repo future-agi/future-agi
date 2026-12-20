@@ -13,6 +13,7 @@ const UI_READY = 60_000;
 // legend entry's aria-label "Show <label> calls"; RunAnalytics.jsx WIDGETS "Goal outcome breakdown").
 const STOP_BUTTON = 'Stop simulation';
 const NOT_SCORED_CHIP = 'Not scored';
+const FAILED_CHIP = 'Failed';
 const CANCELLED = 'Cancelled';
 const STOPPED = 'Stopped';
 const STOP_CONFIRM = 'Stop run';
@@ -46,7 +47,7 @@ test('SIM-E2E-035: a user stops a running Run, and its call reads Cancelled in t
     ],
     browserChecks: [
       'after the stop the Run reads Stopped and offers no Stop control',
-      'neither scenario passed or failed: the Not scored chip counts 2, and no call-status chip (Cancelled, Error) shows',
+      'the stopped scenario reads Not scored and the skipped one Failed (an error with no hosted-environment cause), and no call-status chip (Cancelled, Error) shows',
       'the donut legend entry for Cancelled calls opens the list on the stopped scenario alone, its Not scored chip counting 1',
     ],
   }),
@@ -77,10 +78,12 @@ test('SIM-E2E-035: a user stops a running Run, and its call reads Cancelled in t
     expect([run?.status, run?.outcome_cancelled, run?.outcome_errored, run?.outcome_skipped]).toEqual(['Cancelled', 1, 0, 1]);
   });
 
-  await test.step('ui: the stopped Run reads Stopped, offers no Stop, and both scenarios read Not scored', async () => {
+  await test.step('ui: the stopped Run reads Stopped, offers no Stop, the stopped scenario reads Not scored and the skipped one Failed', async () => {
     await page.goto(runUrl);
-    // A cancelled trial and an errored one are neither passed nor failed (run_reliability_v3.scenario_result).
-    await expect(page.getByRole('button', { name: NOT_SCORED_CHIP, exact: true })).toHaveText(/^Not scored\s*2$/, { timeout: UI_READY });
+    // A cancelled trial is not scored; an errored one with no hosted-environment cause rolls up as failed
+    // (run_reliability_v3.rollup_trial_outcome, then scenario_result).
+    await expect(page.getByRole('button', { name: NOT_SCORED_CHIP, exact: true })).toHaveText(/^Not scored\s*1$/, { timeout: UI_READY });
+    await expect(page.getByRole('button', { name: FAILED_CHIP, exact: true })).toHaveText(/^Failed\s*1$/);
     await expect(page.getByRole('button', { name: CANCELLED, exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Error', exact: true })).toHaveCount(0);
     await expect(page.getByText(STOPPED, { exact: true })).toBeVisible();
