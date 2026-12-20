@@ -18581,7 +18581,8 @@
             "type": "string",
             "enum": [
               "remove",
-              "edit"
+              "edit",
+              "add"
             ]
           },
           "kind": {
@@ -18597,8 +18598,7 @@
           "id": {
             "title": "Id",
             "type": "string",
-            "maxLength": 255,
-            "minLength": 1
+            "maxLength": 255
           },
           "text": {
             "title": "Text",
@@ -18611,8 +18611,7 @@
         "required": [
           "environment_id",
           "op",
-          "kind",
-          "id"
+          "kind"
         ]
       },
       "annotations": {
