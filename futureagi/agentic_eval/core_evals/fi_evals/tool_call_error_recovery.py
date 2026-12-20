@@ -34,7 +34,7 @@ def _tool_name(span: dict) -> str | None:
     return next(iter(names))
 
 
-def score_tool_call_recovery(trace_context: dict) -> tuple[float | None, str]:
+def score_tool_call_recovery(trace_context: object) -> tuple[float | None, str]:
     """Score explicitly linked failed tool-call chains; None means unscored."""
     if not isinstance(trace_context, dict):
         return None, "Unscored: trace context is unavailable"

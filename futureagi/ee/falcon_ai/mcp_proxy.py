@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import httpx
+from opentelemetry.trace import Status, StatusCode
 import structlog
 from django.conf import settings
 from django.utils import timezone
@@ -31,17 +32,8 @@ from ee.falcon_ai.oauth_registration import save_connector
 from ee.falcon_ai.url_fetcher import _names_a_public_host
 from tfc.ee_loader import is_cloud_env
 
-try:
-    from opentelemetry.trace import Status, StatusCode
-
-    from tfc.telemetry import get_tracer, get_tracer_provider
-    from tfc.telemetry.llm_spans import create_tool_span
-except ImportError:
-    Status = None
-    StatusCode = None
-    get_tracer = None
-    get_tracer_provider = None
-    create_tool_span = None
+from tfc.telemetry import get_tracer, get_tracer_provider
+from tfc.telemetry.llm_spans import create_tool_span
 
 _DEFAULT_DECRYPT_TOKEN = decrypt_token
 logger = structlog.get_logger(__name__)
@@ -92,7 +84,7 @@ def _safe_telemetry_context(context, default=None):
     """Prevent telemetry context failures from breaking MCP tool calls."""
     try:
         value = context.__enter__()
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - telemetry must not break tool calls
         logger.debug(
             "mcp_telemetry_context_enter_failed",
             error_type=type(error).__name__,
@@ -105,7 +97,7 @@ def _safe_telemetry_context(context, default=None):
     except BaseException as error:
         try:
             context.__exit__(type(error), error, error.__traceback__)
-        except Exception as telemetry_error:
+        except Exception as telemetry_error:  # noqa: BLE001 - telemetry must not break tool calls
             logger.debug(
                 "mcp_telemetry_context_exit_failed",
                 error_type=type(telemetry_error).__name__,
@@ -114,7 +106,7 @@ def _safe_telemetry_context(context, default=None):
     else:
         try:
             context.__exit__(None, None, None)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - telemetry must not break tool calls
             logger.debug(
                 "mcp_telemetry_context_exit_failed",
                 error_type=type(error).__name__,
@@ -336,14 +328,11 @@ class MCPConnectorProxy:
 
     def _get_telemetry_tracer(self):
         """Return the telemetry tracer when OpenTelemetry is available."""
-        if get_tracer is None or get_tracer_provider is None:
-            return None
-
         try:
             if get_tracer_provider() is None:
                 return None
             return get_tracer(__name__)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - telemetry must not break tool calls
             logger.debug(
                 "mcp_telemetry_unavailable",
                 error_type=type(error).__name__,
@@ -356,8 +345,11 @@ class MCPConnectorProxy:
             span_context = span.get_span_context()
             if span_context.is_valid:
                 return format(span_context.span_id, "016x")
-        except Exception:
-            pass
+        except Exception as error:  # noqa: BLE001 - telemetry must not break tool calls
+            logger.debug(
+                "mcp_telemetry_span_id_unavailable",
+                error_type=type(error).__name__,
+            )
         return None
 
     def _next_id(self):
@@ -1498,7 +1490,7 @@ class MCPConnectorProxy:
                 if tracer is not None
                 else nullcontext()
             )
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - telemetry must not break tool calls
             logger.debug(
                 "mcp_telemetry_parent_creation_failed",
                 error_type=type(error).__name__,
@@ -1543,7 +1535,7 @@ class MCPConnectorProxy:
 
                 for attempt in range(3):
                     failed_span_id = None
-                    retry_attributes = (
+                    retry_attributes: dict[str, str] = (
                         {"fi.tool.retry_of": previous_span_id}
                         if previous_span_id
                         else {}
@@ -1559,10 +1551,10 @@ class MCPConnectorProxy:
                                 set_status_on_exception=False,
                                 **retry_attributes,
                             )
-                            if tracer is not None and create_tool_span is not None
+                            if tracer is not None
                             else nullcontext(None)
                         )
-                    except Exception as error:
+                    except Exception as error:  # noqa: BLE001 - telemetry must not break tool calls
                         logger.debug(
                             "mcp_telemetry_attempt_creation_failed",
                             error_type=type(error).__name__,
@@ -1590,18 +1582,14 @@ class MCPConnectorProxy:
                                 httpx.HTTPStatusError,
                             ):
                                 failed_span_id = self._get_attempt_span_id(span)
-                                if (
-                                    span is not None
-                                    and Status is not None
-                                    and StatusCode is not None
-                                ):
+                                if span is not None:
                                     try:
                                         span.set_status(
                                             Status(
                                                 StatusCode.ERROR, "MCP tool call failed"
                                             )
                                         )
-                                    except Exception as telemetry_error:
+                                    except Exception as telemetry_error:  # noqa: BLE001 - telemetry must not break tool calls
                                         logger.debug(
                                             "mcp_telemetry_status_failed",
                                             error_type=type(telemetry_error).__name__,
@@ -1618,11 +1606,7 @@ class MCPConnectorProxy:
                             )
                             is_error = result.get("isError", False)
 
-                            if (
-                                span is not None
-                                and Status is not None
-                                and StatusCode is not None
-                            ):
+                            if span is not None:
                                 try:
                                     span.set_status(
                                         Status(
@@ -1634,7 +1618,7 @@ class MCPConnectorProxy:
                                             else None,
                                         )
                                     )
-                                except Exception as telemetry_error:
+                                except Exception as telemetry_error:  # noqa: BLE001 - telemetry must not break tool calls
                                     logger.debug(
                                         "mcp_telemetry_status_failed",
                                         error_type=type(telemetry_error).__name__,
@@ -1730,7 +1714,7 @@ class MCPConnectorProxy:
                 if tracer is not None
                 else nullcontext()
             )
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - telemetry must not break tool calls
             logger.debug(
                 "mcp_telemetry_parent_creation_failed",
                 error_type=type(error).__name__,
@@ -1776,7 +1760,7 @@ class MCPConnectorProxy:
 
                 for attempt in range(3):
                     failed_span_id = None
-                    retry_attributes = (
+                    retry_attributes: dict[str, str] = (
                         {"fi.tool.retry_of": previous_span_id}
                         if previous_span_id
                         else {}
@@ -1792,10 +1776,10 @@ class MCPConnectorProxy:
                                 set_status_on_exception=False,
                                 **retry_attributes,
                             )
-                            if tracer is not None and create_tool_span is not None
+                            if tracer is not None
                             else nullcontext(None)
                         )
-                    except Exception as error:
+                    except Exception as error:  # noqa: BLE001 - telemetry must not break tool calls
                         logger.debug(
                             "mcp_telemetry_attempt_creation_failed",
                             error_type=type(error).__name__,
@@ -1820,18 +1804,14 @@ class MCPConnectorProxy:
                                 httpx.HTTPStatusError,
                             ):
                                 failed_span_id = self._get_attempt_span_id(span)
-                                if (
-                                    span is not None
-                                    and Status is not None
-                                    and StatusCode is not None
-                                ):
+                                if span is not None:
                                     try:
                                         span.set_status(
                                             Status(
                                                 StatusCode.ERROR, "MCP tool call failed"
                                             )
                                         )
-                                    except Exception as telemetry_error:
+                                    except Exception as telemetry_error:  # noqa: BLE001 - telemetry must not break tool calls
                                         logger.debug(
                                             "mcp_telemetry_status_failed",
                                             error_type=type(telemetry_error).__name__,
@@ -1847,11 +1827,7 @@ class MCPConnectorProxy:
                             )
                             is_error = result.get("isError", False)
 
-                            if (
-                                span is not None
-                                and Status is not None
-                                and StatusCode is not None
-                            ):
+                            if span is not None:
                                 try:
                                     span.set_status(
                                         Status(
@@ -1863,7 +1839,7 @@ class MCPConnectorProxy:
                                             else None,
                                         )
                                     )
-                                except Exception as telemetry_error:
+                                except Exception as telemetry_error:  # noqa: BLE001 - telemetry must not break tool calls
                                     logger.debug(
                                         "mcp_telemetry_status_failed",
                                         error_type=type(telemetry_error).__name__,

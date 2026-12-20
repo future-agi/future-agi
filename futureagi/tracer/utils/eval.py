@@ -1118,7 +1118,7 @@ def build_trace_context(
                         span.attributes_extra,
                     )
                     return _tool_call_evidence(attrs)
-                except Exception:
+                except Exception:  # noqa: BLE001 - evidence is optional; flag it unavailable
                     _span_evidence_failed = True
                     return {}
 
