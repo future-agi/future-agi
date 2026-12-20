@@ -106,6 +106,12 @@ class FakeActivities:
             call_ids=list(self.call_ids), total_created=len(self.call_ids)
         )
 
+    @activity.defn(name="create_call_execution_records_bounded")
+    async def create_bounded(
+        self, _input: CreateCallRecordsInput
+    ) -> CreateCallRecordsOutput:
+        return await self.create(_input)
+
     @activity.defn(name="get_unlaunched_call_ids")
     async def unlaunched(
         self, _input: GetUnlaunchedCallsInput
@@ -130,7 +136,13 @@ class FakeActivities:
         return None
 
     def queue_l(self):
-        return [self.setup, self.create, self.unlaunched, self.finalize]
+        return [
+            self.setup,
+            self.create,
+            self.create_bounded,
+            self.unlaunched,
+            self.finalize,
+        ]
 
     def queue_s(self):
         return [self.update_counts, self.report_error]

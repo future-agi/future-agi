@@ -593,14 +593,15 @@ def mark_terminal(
     error: bool | None = None,
     error_message: str | None = None,
     skipped_reason: str | None = None,
+    output_metadata: dict[str, Any] | None = None,
     epoch: datetime | None = None,
 ) -> bool:
     """Record an entry's terminal state (status + the hash that produced it).
 
     No-op (returns False) if the entry was soft-deleted mid-run — a Delete &
-    rerun landing while it ran. error / error_message / skipped_reason are set
-    only when passed, so a result already written by the evaluator isn't
-    clobbered.
+    rerun landing while it ran. error / error_message / skipped_reason /
+    output_metadata are set only when passed, so a result already written by
+    the evaluator isn't clobbered.
 
     ``epoch`` is the claim the caller owns; it defaults to the running-entry
     epoch in scope (``running_entry_epoch``). A caller outside that scope that
@@ -617,6 +618,8 @@ def mark_terminal(
         fields["error_message"] = error_message
     if skipped_reason is not None:
         fields["skipped_reason"] = skipped_reason
+    if output_metadata is not None:
+        fields["output_metadata"] = output_metadata
     # Fence on RUNNING *and* on the claim: after the reaper requeued the entry
     # and another worker re-claimed it the row is RUNNING again, so RUNNING
     # alone would let the abandoned run's write through.

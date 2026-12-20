@@ -323,6 +323,9 @@ def test_an_unknown_alert_is_not_found(auth_client, observe_project):
         # https, but not a Slack incoming webhook: refused, not a failed save.
         {"slack_webhook_url": "https://example.com/hook"},
         {"emails": [f"p{n}@example.com" for n in range(6)]},
+        # Skill file-read evidence and its containers are never a measure.
+        {"measure": "attr:fi.skill.files_read.dropped_count"},
+        {"measure": "attr:fi.skill"},
     ],
 )
 def test_bad_alerts_are_refused(auth_client, observe_project, body):

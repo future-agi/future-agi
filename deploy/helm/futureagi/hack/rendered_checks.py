@@ -216,6 +216,80 @@ def check_bootstrap_order(name: str, docs: list[dict]) -> list[str]:
                 failed.append(f"{when}, not before {', '.join(sorted(late))}")
     return failed
 
+def check_bundled_gateway_bootstrap_readiness(name: str, docs: list[dict]) -> list[str]:
+    """Bundled-datastore installs run bootstrap as a post-install hook, so
+    `helm install --wait` waits for agentcc-gateway /readyz before starting
+    bootstrap. Backend must enable STARTUP_SCHEMA_GUARD_ENABLED and share the
+    exact AGENTCC_ADMIN_TOKEN Secret key with agentcc-gateway so authenticated
+    key sync gets 503 migrations_pending and /readyz unblocks bootstrap."""
+    failed: list[str] = []
+    post_install_bootstrap = any(
+        d["kind"] == "Job"
+        and component(d) == "bootstrap"
+        and "post-install" in annotation_csv(d, "helm.sh/hook")
+        for d in docs
+    )
+    if not post_install_bootstrap:
+        return failed
+
+    deployments = {
+        component(d): d
+        for d in docs
+        if d["kind"] == "Deployment" and component(d) in ("backend", "agentcc-gateway")
+    }
+    backend = deployments.get("backend")
+    gateway = deployments.get("agentcc-gateway")
+    if not backend or not gateway:
+        return failed
+
+    backend_containers = [
+        c for c in containers(backend) if c.get("name") == "backend"
+    ] or containers(backend)
+    backend_c = backend_containers[0]
+    backend_env = env_values(backend_c)
+    if backend_env.get("STARTUP_SCHEMA_GUARD_ENABLED") != "true":
+        failed.append(
+            f"{name}: Deployment {backend['metadata']['name']} must set "
+            "STARTUP_SCHEMA_GUARD_ENABLED=true when bootstrap is a post-install hook"
+        )
+    backend_probe_path = (
+        (backend_c.get("readinessProbe") or {}).get("httpGet", {}).get("path")
+    )
+    if backend_probe_path != "/health/":
+        failed.append(
+            f"{name}: Deployment {backend['metadata']['name']} readinessProbe "
+            f"must probe /health/ (got {backend_probe_path!r}) so post-install "
+            "bootstrap is not deadlocked before migrations run"
+        )
+
+    gateway_c = containers(gateway)[0]
+    gateway_env = env_values(gateway_c)
+    probe_path = (
+        (gateway_c.get("readinessProbe") or {}).get("httpGet", {}).get("path")
+    )
+    if probe_path != "/readyz":
+        failed.append(
+            f"{name}: Deployment {gateway['metadata']['name']} readinessProbe "
+            f"must probe /readyz (got {probe_path!r})"
+        )
+
+    if gateway_env.get("AGENTCC_SYNC_ON_STARTUP") == "true":
+        backend_token = secret_refs(backend_c).get("AGENTCC_ADMIN_TOKEN")
+        gateway_token = secret_refs(gateway_c).get("AGENTCC_ADMIN_TOKEN")
+        if not backend_token or backend_token != gateway_token:
+            failed.append(
+                f"{name}: backend and agentcc-gateway must share AGENTCC_ADMIN_TOKEN "
+                f"from the same Secret key (backend={backend_token}, gateway={gateway_token})"
+            )
+        cp_url = gateway_env.get("AGENTCC_CONTROL_PLANE_URL") or ""
+        expected_host = f"{backend['metadata']['name']}:"
+        if expected_host not in cp_url:
+            failed.append(
+                f"{name}: agentcc-gateway AGENTCC_CONTROL_PLANE_URL ({cp_url!r}) "
+                f"must target backend Service {backend['metadata']['name']}"
+            )
+    return failed
+
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 
@@ -2311,6 +2385,7 @@ def main() -> int:
         failed += check_native_tls(name, docs)
         failed += check_tls_key_mode(name, docs)
         failed += check_bootstrap_order(name, docs)
+        failed += check_bundled_gateway_bootstrap_readiness(name, docs)
         failed += check_alb_health_checks(name, docs)
         # ci/all-components.yaml turns serviceAccount.automountServiceAccountToken on.
         failed += check_token_mounts(name, docs, mounted=name == "all-components")

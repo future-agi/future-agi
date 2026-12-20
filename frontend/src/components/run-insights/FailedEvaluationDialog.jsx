@@ -11,7 +11,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
   useTheme,
 } from "@mui/material";
@@ -79,18 +78,6 @@ const FailedEvaluationsDialog = ({ open, onClose, data }) => {
         <Typography variant="m3" fontWeight={600} color="text.primary">
           {data?.errorTitle}
         </Typography>
-        <IconButton
-          aria-label="close"
-          onClick={onClose}
-          sx={{
-            position: "absolute",
-            right: 8,
-            top: 8,
-            color: "text.primary",
-          }}
-        >
-          <Iconify icon="solar:close-linear" sx={{ color: "text.primary" }} />
-        </IconButton>
       </DialogTitle>
 
       <DialogContent

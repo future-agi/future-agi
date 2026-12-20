@@ -705,19 +705,7 @@ func spanToRow(
 	// legacy producers keep their existing compatibility path.
 	unknownDetailedCost := false
 	if qualifiedProfile && !nonAdditive && !hot.CostUserSet {
-		for _, key := range []string{
-			"gen_ai.usage.cache_read_tokens", "gen_ai.usage.cache_write_tokens",
-			"gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.cache_write.input_tokens",
-			"gen_ai.usage.output_tokens.reasoning", "gen_ai.usage.reasoning.output_tokens",
-		} {
-			// A sender may report the count as a string; Split keeps it in
-			// attrsStr, so check both maps or it would be priced as uncached.
-			_, inNum := attrsNum[key]
-			if inNum || strings.TrimSpace(attrsStr[key]) != "" {
-				unknownDetailedCost = true
-				break
-			}
-		}
+		unknownDetailedCost = hasDetailedUsageAttr(span.Attributes(), attrsStr, attrsNum)
 	}
 	// estimated is earned by this conversion's own pricer result, never taken
 	// from an incoming fi.cost.kind: a span the pricer skipped (detailed usage)
@@ -733,6 +721,14 @@ func spanToRow(
 		if saved, ok := pricingname.SavedNamesFrom(ctx).Lookup(projectID, span.TraceID(), span.SpanID()); ok {
 			model = saved.Model()
 			viaOpenRouter = fromOpenRouter || saved.ProviderIs(openRouterName)
+		}
+		// Price at the span's own time: its start, else its end, else none
+		// (the pricer then reads the clock). Test the raw timestamp: a zero
+		// one reads as 1970 through AsTime, which would pick the oldest row.
+		if span.StartTimestamp() != 0 {
+			ctx = pricingname.WithPricedAt(ctx, span.StartTimestamp().AsTime())
+		} else if span.EndTimestamp() != 0 {
+			ctx = pricingname.WithPricedAt(ctx, span.EndTimestamp().AsTime())
 		}
 		var c float64
 		var ok bool
@@ -1255,6 +1251,29 @@ func isTruthyAttr(v pcommon.Value) bool {
 func flattenAttrs(m pcommon.Map) map[string]any {
 	out := make(map[string]any, m.Len())
 	m.Range(func(k string, v pcommon.Value) bool {
+		if adapter.IsFileReadKey(k) {
+			return true
+		}
+		// A container that holds file-read evidence nested inside it is
+		// stored without it; an unchanged value is stored as below.
+		if adapter.IsFileReadContainer(k) {
+			if text, keep, changed := adapter.FileReadContainerText(k, v); changed {
+				if keep {
+					out[k] = text
+				}
+				return true
+			}
+		} else if text, keep, changed := adapter.NestedFileReadText(k, v); changed {
+			// Any other map or list is stored without the keys nested in
+			// it that name the namespace or a container. Text that names
+			// the namespace is stored cleaned when it reads as a JSON
+			// object or list, dropped when it only looks like JSON, and
+			// kept as sent when it is prose that mentions it.
+			if keep {
+				out[k] = text
+			}
+			return true
+		}
 		switch v.Type() {
 		case pcommon.ValueTypeStr:
 			out[k] = v.Str()
@@ -1469,9 +1488,35 @@ func spanEventsJSON(events ptrace.SpanEventSlice) string {
 	values := make([]map[string]any, 0, events.Len())
 	for i := 0; i < events.Len(); i++ {
 		ev := events.At(i)
+		attrs := ev.Attributes().AsRaw()
+		for key, value := range attrs {
+			if adapter.IsFileReadKey(key) {
+				delete(attrs, key)
+				continue
+			}
+			// A container is stored without the evidence nested inside it.
+			if adapter.IsFileReadContainer(key) {
+				if cleaned, keep, changed := adapter.CheckFileReadContainerValue(key, value); changed {
+					if keep {
+						attrs[key] = cleaned
+					} else {
+						delete(attrs, key)
+					}
+				}
+			} else if cleaned, keep, changed := adapter.CheckNestedFileReadValue(key, value); changed {
+				// So is any other map or list, of the keys nested in it that
+				// name the namespace or a container, and so is JSON text that
+				// names the namespace.
+				if keep {
+					attrs[key] = cleaned
+				} else {
+					delete(attrs, key)
+				}
+			}
+		}
 		values = append(values, map[string]any{
 			"name": ev.Name(), "timestamp": formatDateTime64(ev.Timestamp().AsTime()),
-			"attributes": ev.Attributes().AsRaw(), "dropped_attributes_count": ev.DroppedAttributesCount(),
+			"attributes": attrs, "dropped_attributes_count": ev.DroppedAttributesCount(),
 		})
 	}
 	encoded, _ := json.Marshal(values) // only finite sanitized scalars
@@ -1757,4 +1802,59 @@ func detectForwardedSimulationHeader(
 		return false, "", ""
 	}
 	return false, "", "invalid_value"
+}
+// detailedUsageKeys lists cache and reasoning token keys that prevent two-count
+// estimation on qualified spans. Keep in sync with _DETAILED_USAGE_LOOKUP_KEYS
+// in futureagi/tracer/utils/otel.py.
+var detailedUsageKeys = []string{
+	"gen_ai.usage.cache_read_tokens",
+	"gen_ai.usage.cache_write_tokens",
+	"gen_ai.usage.cache_read.input_tokens",
+	"gen_ai.usage.cache_write.input_tokens",
+	"gen_ai.usage.output_tokens.reasoning",
+	"gen_ai.usage.reasoning.output_tokens",
+	"llm.token_count.prompt_tokens_details.cached",
+	"llm.token_count.prompt_tokens_details.cache_write",
+	"llm.token_count.prompt_details.cache_read",
+	"llm.token_count.prompt_details.cache_write",
+	"llm.token_count.completion_details.reasoning",
+}
+
+func hasNestedDetailedUsageKey(attrs pcommon.Map, dottedKey string) bool {
+	parts := strings.Split(dottedKey, ".")
+	cur := attrs
+	for i, part := range parts {
+		v, ok := cur.Get(part)
+		if !ok {
+			return false
+		}
+		if i == len(parts)-1 {
+			switch v.Type() {
+			case pcommon.ValueTypeEmpty:
+				return false
+			case pcommon.ValueTypeStr:
+				return strings.TrimSpace(v.Str()) != ""
+			default:
+				return true
+			}
+		}
+		if v.Type() != pcommon.ValueTypeMap {
+			return false
+		}
+		cur = v.Map()
+	}
+	return false
+}
+
+func hasDetailedUsageAttr(attrs pcommon.Map, attrsStr map[string]string, attrsNum map[string]float64) bool {
+	for _, key := range detailedUsageKeys {
+		// A sender may report the count as a string or nested OTLP map;
+		// check flat split maps and nested map attributes so it is never
+		// priced as uncached.
+		_, inNum := attrsNum[key]
+		if inNum || strings.TrimSpace(attrsStr[key]) != "" || hasNestedDetailedUsageKey(attrs, key) {
+			return true
+		}
+	}
+	return false
 }

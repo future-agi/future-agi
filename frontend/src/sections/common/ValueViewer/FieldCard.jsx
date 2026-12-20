@@ -543,7 +543,8 @@ const FieldCard = ({
             alignItems="center"
             gap={1}
             sx={{
-              px: 2,
+              pl: 2,
+              pr: 7,
               py: 1.25,
               borderBottom: "1px solid",
               borderColor: "divider",
@@ -562,13 +563,6 @@ const FieldCard = ({
               {name}
             </Typography>
             {toolbar()}
-            <IconButton
-              size="small"
-              aria-label="Close"
-              onClick={() => setFull(false)}
-            >
-              <Iconify icon="solar:close-linear" width={18} />
-            </IconButton>
           </Stack>
           <Box sx={{ p: 2, maxHeight: "80vh", overflow: "auto" }}>
             <ValueViewer

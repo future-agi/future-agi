@@ -112,7 +112,8 @@ def test_project_lock_covers_session_marker_and_attachment_cleanup(
                 Project._base_manager.select_for_update(nowait=True).get(
                     pk=r.scope.project_id
                 )
-            return "unlocked"
+                deleted_visible = TraceSession._base_manager.get(pk=session.pk).deleted
+            return ("unlocked", deleted_visible)
         except DatabaseError as exc:
             return getattr(exc.__cause__, "sqlstate", None) or getattr(
                 exc.__cause__, "pgcode", None
@@ -128,7 +129,7 @@ def test_project_lock_covers_session_marker_and_attachment_cleanup(
 
     monkeypatch.setattr(session_deletion, "sweep_deleted_sessions", checked_sweep)
     _soft_delete_trace_session_tree([session])
-    assert observed == ["55P03"]  # PostgreSQL lock_not_available, not a timing guess.
+    assert observed == [("unlocked", True)]
     r.row.refresh_from_db()
     assert r.row.deleted_at is not None
     assert (

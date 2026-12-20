@@ -120,8 +120,17 @@ def apply_trace_rollup(row: dict[str, Any], rollup: Mapping[str, Any]) -> None:
             row[column] = value
     # Only an explicit coverage result can replace a numeric root with NULL.
     # An absent/join-default rollup must still leave the root unchanged.
+    # cost_status / price_known carry price availability apart from the
+    # amount, so a client can tell unpriced usage from known free usage
+    # (an explicit or estimated $0). The rollup cost is NULL whenever any
+    # span's price is unknown, so there is no partial state to report.
     if rollup.get("trace_rollup_cost_unknown"):
         row["cost"] = None
+        row["cost_status"] = "unknown"
+        row["price_known"] = False
+    elif rollup.get("trace_rollup_cost") is not None:
+        row["cost_status"] = "known"
+        row["price_known"] = True
     capture = capture_coverage_from_counts(
         source_summary_present=bool(rollup.get("trace_rollup_source_summary_present")),
         request_count=int(rollup.get("trace_rollup_request_count") or 0),

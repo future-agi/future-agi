@@ -124,10 +124,6 @@ import {
   debugFailuresBlockedReason,
 } from "src/sections/test-detail/debugFailuresRule";
 
-const EXPORT_MENU_ITEM_SX = {
-  "& .MuiListItemIcon-root": { minWidth: 0, mr: 1.5 },
-};
-
 const EXPORT_MENU_TEXT_PROPS = {
   primaryTypographyProps: { typography: "s2", fontWeight: 500 },
   secondaryTypographyProps: {
@@ -400,9 +396,17 @@ export default function RunDetail({
   // the rule blocks still stays openable when it already holds a diagnosis.
   const readDiagnosis =
     headerLaunchOpen || (access.canRun && !!identity && !live && !fixRun);
-  const diagnosis = useDebugAnalysis(readDiagnosis ? executionId : null);
+  // Only poll the full report while the drawer or header Run Epoch dialog is
+  // open; otherwise a one-shot read is enough for button state and credit estimate.
+  const diagnosis = useDebugAnalysis(readDiagnosis ? executionId : null, {
+    poll: debugging || headerLaunchOpen,
+  });
+  // Allow opening the drawer to retry when the initial read of an existing
+  // diagnosis failed; only block when we confirmed no diagnosis exists yet.
   const debugBlocked =
-    ruleBlocked && diagnosis.analysis.status === "not_requested"
+    ruleBlocked &&
+    !diagnosis.loadError &&
+    diagnosis.analysis.status === "not_requested"
       ? ruleBlocked
       : null;
   const debugTooltip = debugFailuresTooltip({
@@ -542,6 +546,7 @@ export default function RunDetail({
         useFlexGap
         columnGap={2}
         rowGap={1}
+        data-testid="run-detail-header"
         sx={{
           px: 3,
           py: 1.25,
@@ -550,24 +555,37 @@ export default function RunDetail({
           flexShrink: 0,
         }}
       >
-        <IconButton size="small" onClick={back} aria-label="Back">
-          <Iconify
-            icon="solar:alt-arrow-left-linear"
-            width={18}
-            sx={{ color: "text.subtitle" }}
-          />
-        </IconButton>
-
-        {/* Its own width first, so the buttons wrap before the title row does. */}
-        <Box sx={{ flex: "1 0 auto", maxWidth: "100%" }}>
-          <Stack
-            direction="row"
-            alignItems="center"
-            flexWrap="wrap"
-            useFlexGap
-            columnGap={1}
-            rowGap={0.5}
+        {/* Keep the Back button paired with a shrinkable title/status group so narrow headers wrap actions underneath without stranding Back or overflowing. */}
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1.5}
+          data-testid="run-detail-header-identity"
+          sx={{ flex: "1 1 320px", minWidth: 0 }}
+        >
+          <IconButton
+            size="small"
+            onClick={back}
+            aria-label="Back"
+            sx={{ flexShrink: 0 }}
           >
+            <Iconify
+              icon="solar:alt-arrow-left-linear"
+              width={18}
+              sx={{ color: "text.subtitle" }}
+            />
+          </IconButton>
+
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Stack
+              direction="row"
+              alignItems="center"
+              flexWrap="wrap"
+              useFlexGap
+              columnGap={1}
+              rowGap={0.5}
+              sx={{ minWidth: 0 }}
+            >
             {identity && !fixRun && identity.ordinal != null && (
               <Box
                 sx={{
@@ -764,16 +782,17 @@ export default function RunDetail({
               </Typography>
             </Tooltip>
           )}
-          {identity?.buildNotice && (
-            <Alert
-              severity="warning"
-              sx={{ mt: 1 }}
-              data-testid="run-build-notice"
-            >
-              {identity.buildNotice}
-            </Alert>
-          )}
-        </Box>
+            {identity?.buildNotice && (
+              <Alert
+                severity="warning"
+                sx={{ mt: 1 }}
+                data-testid="run-build-notice"
+              >
+                {identity.buildNotice}
+              </Alert>
+            )}
+          </Box>
+        </Stack>
 
         {/* The actions wrap as one group, under the title when they don't fit beside it. */}
         <Stack
@@ -782,6 +801,8 @@ export default function RunDetail({
           flexWrap="wrap"
           useFlexGap
           gap={2}
+          data-testid="run-detail-header-actions"
+          sx={{ flexShrink: 0 }}
         >
           {/* A backed run opens its evals, to grade again or add to; a
             client-only env keeps its store picker. */}
@@ -831,7 +852,9 @@ export default function RunDetail({
               startIcon={
                 <Iconify icon="solar:download-minimalistic-linear" width={15} />
               }
-              endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+              endIcon={
+                <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+              }
             >
               {exporting ? "Exporting…" : "Export"}
             </Button>
@@ -844,10 +867,7 @@ export default function RunDetail({
             transformOrigin={{ vertical: "top", horizontal: "right" }}
             slotProps={{ paper: { sx: { mt: 0.5, width: 300 } } }}
           >
-            <MenuItem
-              sx={EXPORT_MENU_ITEM_SX}
-              onClick={() => exportResults("csv")}
-            >
+            <MenuItem onClick={() => exportResults("csv")}>
               <ListItemIcon>
                 <Iconify icon="solar:document-text-linear" width={16} />
               </ListItemIcon>
@@ -858,10 +878,7 @@ export default function RunDetail({
               />
             </MenuItem>
             {showTrajectoryExports && (
-              <MenuItem
-                sx={EXPORT_MENU_ITEM_SX}
-                onClick={() => exportResults("rlds_jsonl")}
-              >
+              <MenuItem onClick={() => exportResults("rlds_jsonl")}>
                 <ListItemIcon>
                   <Iconify icon="solar:database-linear" width={16} />
                 </ListItemIcon>
@@ -873,10 +890,7 @@ export default function RunDetail({
               </MenuItem>
             )}
             {showTrajectoryExports && (
-              <MenuItem
-                sx={EXPORT_MENU_ITEM_SX}
-                onClick={() => exportResults("sft_jsonl")}
-              >
+              <MenuItem onClick={() => exportResults("sft_jsonl")}>
                 <ListItemIcon>
                   <Iconify icon="solar:chat-square-code-linear" width={16} />
                 </ListItemIcon>

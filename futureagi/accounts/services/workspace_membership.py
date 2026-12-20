@@ -65,6 +65,7 @@ ORGANIZATION_ROLE_VALUES = frozenset(
         OrganizationRoles.OWNER,
         OrganizationRoles.ADMIN,
         OrganizationRoles.MEMBER,
+        OrganizationRoles.OPERATOR,
         OrganizationRoles.MEMBER_VIEW_ONLY,
     )
 )

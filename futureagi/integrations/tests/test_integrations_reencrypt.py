@@ -439,10 +439,20 @@ class TestIntegrationsReencryptLifecycle:
             AgentccAccountPoolOAuthConfig,
             AgentccAccountPoolRecord,
         )
+        from agentcc.models.api_key import AgentccAPIKey
         from agentcc.models.email_alert import AgentccEmailAlert
         from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
         from agentcc.models.mcp_credential import AgentccMCPCredential
+        from agentcc.models.mcp_oauth import AgentccMCPOAuthSigningKey
+        from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
+        from agentcc.models.mcp_vendor import (
+            AgentccMCPVendorBinding,
+            AgentccMCPVendorCleanup,
+            AgentccMCPVendorConnection,
+        )
         from agentcc.models.provider_credential import AgentccProviderCredential
+        from agentcc.models.siem import AgentccSIEMDestination
+        from agentcc.models.webhook import AgentccWebhook
         from model_hub.models.api_key import ApiKey, SecretModel
         from model_hub.models.custom_models import CustomAIModel
         from model_hub.models.remote_eval import RemoteEvalConfig, RemoteEvalJob
@@ -461,12 +471,23 @@ class TestIntegrationsReencryptLifecycle:
 
         assert reencrypt.COLUMNS == (
             (IntegrationConnection, ("encrypted_credentials",)),
+            (AgentccAPIKey, ("encrypted_raw_key",)),
             (AgentccProviderCredential, ("encrypted_credentials",)),
             (AgentccGuardrailPolicy, ("encrypted_check_configs",)),
             (AgentccEmailAlert, ("encrypted_config",)),
             (AgentccAccountPoolOAuthConfig, ("encrypted_client_secret",)),
             (AgentccAccountPoolRecord, ("encrypted_credentials",)),
+            (AgentccSIEMDestination, ("encrypted_secret",)),
+            (AgentccWebhook, ("encrypted_headers", "encrypted_secret")),
             (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
+            (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
+            (AgentccMCPConnectState, ("encrypted_verifier",)),
+            (AgentccMCPVendorBinding, ("encrypted_bearer",)),
+            (
+                AgentccMCPVendorConnection,
+                ("encrypted_session", "encrypted_endpoint"),
+            ),
+            (AgentccMCPVendorCleanup, ("encrypted_session",)),
             (ProviderCredentials, ("api_key", "api_secret")),
             (HarnessCredentialFile, ("encrypted_content",)),
             (HarnessEnvironmentCredentials, ("encrypted_environment",)),

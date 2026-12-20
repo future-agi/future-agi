@@ -67,3 +67,26 @@ def send_critical_slack_notification(
     except Exception as e:
         logger.error(f"Failed to send critical Slack notification: {str(e)}")
         return False
+
+
+def escape_slack_text(value: object) -> str:
+    """Slack mrkdwn escaping: user text cannot ping (<!channel>) or forge a link."""
+    return str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+class SlackWebhookError(Exception):
+    """A webhook post failed. Carries only the status code, never the URL."""
+
+    def __init__(self, status_code: int | None):
+        super().__init__(f"Slack webhook failed (status {status_code})")
+        self.status_code = status_code
+
+
+def post_slack_webhook(url: str, text: str, *, timeout: int = 10) -> None:
+    """One message to an incoming webhook. Raises SlackWebhookError on a non-2xx or a client error."""
+    try:
+        response = WebhookClient(url, timeout=timeout).send(text=text)
+    except Exception as exc:
+        raise SlackWebhookError(None) from exc
+    if not 200 <= response.status_code < 300:
+        raise SlackWebhookError(response.status_code)

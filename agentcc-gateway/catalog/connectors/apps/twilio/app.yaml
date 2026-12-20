@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "twilio"
-version: "1.0.1"
+version: "1.1.0"
 name: "Twilio"
 description: "Send and inspect SMS/MMS messages, initiate voice calls, and manage phone numbers via Twilio."
 vendor:
@@ -19,8 +19,7 @@ tags:
 docsUrl: "https://www.twilio.com/docs/usage/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-14"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://www.twilio.com/docs/usage/api"

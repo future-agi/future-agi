@@ -11,6 +11,48 @@ except ImportError:
 from simulate.models import CallExecution, SimulateEvalConfig
 from simulate.utils.verdicts import is_sealed_verdict
 
+# Stream narrow (id, eval_outputs) rows without caching wide JSONB columns in memory.
+CALL_EXECUTION_ITERATOR_CHUNK_SIZE = 500
+# Bound per-config explanation volume so large runs stay within worker memory and model context.
+MAX_REASONS_PER_EVAL_CONFIG = 200
+MAX_REASON_CHARS_PER_EVAL_CONFIG = 40_000
+MAX_SINGLE_REASON_CHARS = 2_000
+
+
+def _truncate_reason(text: Any, max_chars: int) -> str:
+    if not text:
+        return ""
+    value = str(text)
+    if len(value) <= max_chars:
+        return value
+    return value[:max_chars]
+
+
+def _bound_explanations(
+    explanations: list[dict[str, Any]],
+    *,
+    max_reasons: int = MAX_REASONS_PER_EVAL_CONFIG,
+    max_chars: int = MAX_REASON_CHARS_PER_EVAL_CONFIG,
+    max_single_chars: int = MAX_SINGLE_REASON_CHARS,
+) -> list[dict[str, Any]]:
+    """Return a deterministically bounded slice of explanations within count and char caps."""
+    bounded: list[dict[str, Any]] = []
+    total_chars = 0
+    for item in explanations:
+        if len(bounded) >= max_reasons:
+            break
+        remaining = max_chars - total_chars
+        if remaining <= 0:
+            break
+        raw_text = item.get("text", "")
+        text = _truncate_reason(raw_text, min(max_single_chars, remaining))
+        total_chars += len(text)
+        if text == raw_text:
+            bounded.append(item)
+        else:
+            bounded.append({**item, "text": text})
+    return bounded
+
 
 def _get_cluster_dict_by_eval(run_test, execution_id):
     """Get evaluation explanation summary for a run test"""
@@ -72,10 +114,10 @@ def _generate_cluster_dict_by_eval(eval_reasons_by_config):
 
     for config_data in per_config.values():
         config_name = config_data["config_name"]
-        explanations = config_data["explanations"]
+        explanations = _bound_explanations(config_data["explanations"])
         eval_name = config_data["eval_template_name"]
         eval_criteria = config_data["eval_template_criteria"]
-        eval_values = [e.get("value") for e in explanations]
+        eval_values = [e["value"] for e in explanations]
 
         result = explanation_agent.evaluate(
             explanation=explanations,
@@ -120,7 +162,7 @@ def _get_eval_configs(run_test):
 
 
 def _get_filtered_call_executions(run_test, execution_id):
-    """Get completed call executions with eval outputs"""
+    """Stream completed call executions projecting only id and eval_outputs."""
     base_query = {
         "test_execution__run_test": run_test,
         "status": "completed",
@@ -130,13 +172,18 @@ def _get_filtered_call_executions(run_test, execution_id):
     if execution_id is not None:
         base_query["test_execution"] = execution_id
 
-    return CallExecution.objects.filter(**base_query).exclude(eval_outputs={})
+    return (
+        CallExecution.objects.filter(**base_query)
+        .exclude(eval_outputs={})
+        .only("id", "eval_outputs")
+        .order_by("id")
+        .iterator(chunk_size=CALL_EXECUTION_ITERATOR_CHUNK_SIZE)
+    )
 
 
-def _collect_eval_data_by_call_execution(eval_configs, call_executions):
-    """Collect evaluation reasons grouped by call execution id"""
-    eval_data_by_call_execution: dict[Any, Any] = {}
-
+def _prepare_eval_config_metadata(eval_configs) -> list[dict[str, Any]]:
+    """Precompute template metadata once per config before streaming call executions."""
+    prepared: list[dict[str, Any]] = []
     for eval_config in eval_configs:
         # Skip if eval_template is missing
         if not eval_config.eval_template:
@@ -204,39 +251,94 @@ def _collect_eval_data_by_call_execution(eval_configs, call_executions):
                         range_max = 1.0
                     failure_threshold = (range_min + range_max) / 2.0
 
-        for call_execution in call_executions:
-            if not call_execution.eval_outputs:
+        prepared.append(
+            {
+                "eval_config_id": eval_config_id,
+                "eval_template_id": str(eval_template.id),
+                "eval_template_name": str(eval_template.name),
+                "eval_template_criteria": str(eval_template.criteria),
+                "config_name": eval_config.name,
+                "eval_template_output": eval_template_output,
+                "eval_template_eval_type_id": eval_template_eval_type_id,
+                "eval_template_reverse_output": reverse_output,
+                "eval_template_failure_threshold": failure_threshold,
+                "eval_template_score_range_hint": score_range_hint,
+            }
+        )
+    return prepared
+
+
+def _collect_eval_data_by_call_execution(eval_configs, call_executions):
+    """Collect bounded evaluation reasons grouped by call execution id in a single pass."""
+    prepared_configs = _prepare_eval_config_metadata(eval_configs)
+    if not prepared_configs:
+        return {}
+
+    eval_data_by_call_execution: dict[Any, Any] = {}
+    kept_counts: dict[str, int] = {cfg["eval_config_id"]: 0 for cfg in prepared_configs}
+    kept_chars: dict[str, int] = {cfg["eval_config_id"]: 0 for cfg in prepared_configs}
+
+    for call_execution in call_executions:
+        if isinstance(call_execution, tuple) and len(call_execution) == 2:
+            raw_call_id, eval_outputs = call_execution
+        else:
+            raw_call_id = call_execution.id
+            eval_outputs = call_execution.eval_outputs
+
+        if not eval_outputs or not isinstance(eval_outputs, dict):
+            continue
+
+        call_exec_id = str(raw_call_id)
+        all_saturated = True
+        for cfg in prepared_configs:
+            eval_config_id = cfg["eval_config_id"]
+            if (
+                kept_counts[eval_config_id] >= MAX_REASONS_PER_EVAL_CONFIG
+                or kept_chars[eval_config_id] >= MAX_REASON_CHARS_PER_EVAL_CONFIG
+            ):
+                continue
+            all_saturated = False
+
+            eval_data = eval_outputs.get(eval_config_id)
+            if not eval_data:
+                continue
+            # Timed-out, skipped, failed and pending rows are not verdicts.
+            if not is_sealed_verdict(eval_data):
+                continue
+            if eval_data.get("error"):
                 continue
 
-            eval_data = call_execution.eval_outputs.get(eval_config_id)
-            if eval_data:
-                # Timed-out, skipped, failed and pending rows are not verdicts.
-                if not is_sealed_verdict(eval_data):
-                    continue
+            remaining_chars = (
+                MAX_REASON_CHARS_PER_EVAL_CONFIG - kept_chars[eval_config_id]
+            )
+            reason = _truncate_reason(
+                eval_data.get("reason", ""),
+                min(MAX_SINGLE_REASON_CHARS, remaining_chars),
+            )
+            kept_counts[eval_config_id] += 1
+            kept_chars[eval_config_id] += len(reason)
 
-                call_exec_id = str(call_execution.id)
+            if call_exec_id not in eval_data_by_call_execution:
+                eval_data_by_call_execution[call_exec_id] = {}
 
-                # Initialize the call_execution entry if it doesn't exist
-                if call_exec_id not in eval_data_by_call_execution:
-                    eval_data_by_call_execution[call_exec_id] = {}
+            eval_data_by_call_execution[call_exec_id][eval_config_id] = {
+                "eval_reason": reason,
+                "eval_value": eval_data.get("output"),
+                "eval_template_id": cfg["eval_template_id"],
+                "eval_template_name": cfg["eval_template_name"],
+                "eval_template_criteria": cfg["eval_template_criteria"],
+                "eval_config_id": eval_config_id,
+                "config_name": cfg["config_name"],
+                "eval_template_output": cfg["eval_template_output"],
+                "eval_template_eval_type_id": cfg["eval_template_eval_type_id"],
+                "eval_template_reverse_output": cfg["eval_template_reverse_output"],
+                "eval_template_failure_threshold": cfg[
+                    "eval_template_failure_threshold"
+                ],
+                "eval_template_score_range_hint": cfg["eval_template_score_range_hint"],
+            }
 
-                if eval_data.get("error"):
-                    continue
-
-                # Add this eval config's data to the call execution
-                eval_data_by_call_execution[call_exec_id][eval_config_id] = {
-                    "eval_reason": eval_data.get("reason", ""),
-                    "eval_value": eval_data.get("output"),
-                    "eval_template_id": str(eval_template.id),
-                    "eval_template_name": str(eval_template.name),
-                    "eval_template_criteria": str(eval_template.criteria),
-                    "eval_config_id": str(eval_config.id),
-                    "config_name": eval_config.name,
-                    "eval_template_output": eval_template_output,
-                    "eval_template_eval_type_id": eval_template_eval_type_id,
-                    "eval_template_reverse_output": reverse_output,
-                    "eval_template_failure_threshold": failure_threshold,
-                    "eval_template_score_range_hint": score_range_hint,
-                }
+        if all_saturated:
+            break
 
     return eval_data_by_call_execution

@@ -5,7 +5,6 @@ import {
   Box,
   DialogContent,
   DialogTitle,
-  IconButton,
   InputAdornment,
   Link,
   Stack,
@@ -23,7 +22,6 @@ import {
   shortcutRows,
 } from "src/utils/keymap";
 import { SHORTCUT_SHEET_ATTR } from "src/utils/keyboard-guards";
-import { commandKOwner } from "src/sections/common/CommandPalette/shortcutOwner";
 import Term from "src/sections/common/ux/Term";
 import { glossaryEntry, searchGlossary } from "src/sections/common/ux/glossary";
 import {
@@ -188,11 +186,6 @@ function ShortcutsTab({ surface, query }) {
         title: SURFACE_TITLES[s] ?? s,
         rows: shortcutRows(s)
           .filter((r) => !live || live.has(r.action) || off[r.action])
-          .map((r) =>
-            r.action === "paletteK" && commandKOwner() === "falcon"
-              ? { ...r, description: "Falcon AI" }
-              : r,
-          )
           .filter((r) => rowMatches(r, q))
           .map((r) =>
             off[r.action] ? { ...r, unavailable: off[r.action] } : r,
@@ -332,28 +325,13 @@ const ShortcutSheet = ({
         sx: { height: "min(720px, 80vh)" },
       }}
     >
-      <DialogTitle sx={{ pb: 0, pr: 1.5 }}>
-        <Stack direction="row" alignItems="center">
-          <Typography
-            typography="m3"
-            fontWeight="fontWeightSemiBold"
-            sx={{ flex: 1 }}
-          >
-            {tab === "glossary" ? "Glossary" : "Keyboard shortcuts"}
-          </Typography>
-          <IconButton size="small" aria-label="Close" onClick={onClose}>
-            <Iconify icon="solar:close-linear" width={18} />
-          </IconButton>
-        </Stack>
-        <Tabs
-          value={tab}
-          onChange={(_, v) => setTab(v)}
-          sx={{ mt: 0.5 }}
-        >
+      <DialogTitle sx={{ pb: 0 }}>
+        <Typography typography="m3" fontWeight="fontWeightSemiBold">
+          {tab === "glossary" ? "Glossary" : "Keyboard shortcuts"}
+        </Typography>
+        <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mt: 0.5 }}>
           <Tab value="shortcuts" label="Shortcuts" />
-          {glossaryShown ? (
-            <Tab value="glossary" label="Glossary" />
-          ) : null}
+          {glossaryShown ? <Tab value="glossary" label="Glossary" /> : null}
         </Tabs>
         <TextField
           autoFocus

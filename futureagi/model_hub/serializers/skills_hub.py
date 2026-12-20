@@ -219,6 +219,18 @@ class SetLabelRequest(RemoveLabelRequest, ReleaseRequest):
     require_note_without_evidence = s.BooleanField(default=False, required=False)
 
 
+class SetVersionLabelsRequest(HubSerializer):
+    labels = s.ListField(
+        child=s.RegexField(limits.LABEL_RE),
+        max_length=limits.MAX_LABELS,
+        allow_empty=True,
+        help_text="The complete list of labels this version should have.",
+    )
+    expected_release_revision = s.IntegerField(min_value=0)
+    expected_digest = s.RegexField(r"^sha256:[0-9a-f]{64}$", required=False)
+    note = s.CharField(max_length=500, allow_blank=True, default="")
+
+
 class PageQuery(HubSerializer):
     page = s.IntegerField(min_value=1, default=1)
     page_size = s.IntegerField(
@@ -226,12 +238,49 @@ class PageQuery(HubSerializer):
     )
 
 
+class OneOrMany(s.ListField):
+    """A query value sent once or as repeated keys, such as ?tag=a&tag=b.
+
+    A bare string, such as an MCP {"tag": "approved"}, becomes a one-item list.
+    The OpenAPI declares repeated keys (collectionFormat multi), as simulate's
+    OneOrManyField does for GET /agent-definitions/.
+    """
+
+    swagger_collection_format = "multi"
+
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            data = [data]
+        return super().to_internal_value(data)
+
+
+def _distinct_values(values):
+    """Drop repeats and blanks; a blank value filters nothing, as before."""
+    return list(dict.fromkeys(value for value in values if value))
+
+
 class LibraryQuery(PageQuery):
     search = s.CharField(required=False, allow_blank=True)
-    tag = s.CharField(required=False, allow_blank=True)
-    label = s.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
+    tag = OneOrMany(
+        child=s.CharField(allow_blank=True),
+        max_length=limits.MAX_TAGS,
+        required=False,
+        help_text="One tag or several (repeated query key or a list); any matches.",
+    )
+    label = OneOrMany(  # type: ignore[assignment]
+        child=s.CharField(allow_blank=True),
+        max_length=limits.MAX_LABELS,
+        required=False,
+        help_text="One label or several (repeated query key or a list); any matches.",
+    )
     sort = s.ChoiceField(choices=["updated", "name", "created"], default="updated")
     order = s.ChoiceField(choices=["asc", "desc"], default="desc")
+
+    def validate_tag(self, value):
+        return _distinct_values(value)
+
+    def validate_label(self, value):
+        return _distinct_values(value)
 
 
 FRONTMATTER_VALUE_OPS = {
@@ -325,6 +374,14 @@ class SkillLibraryQuery(LibraryQuery):
         ):
             if field in self.initial_data and self.initial_data[field] == "":
                 raise s.ValidationError({field: "Enter a value or omit this filter."})
+        # The regression check reads the last move of one label.
+        if (
+            attrs.get("regressed_after_last_label_move")
+            and len(attrs.get("label", [])) > 1
+        ):
+            raise s.ValidationError(
+                {"label": "Choose one label to check for regressions."}
+            )
         for field in ("frontmatter_key", "frontmatter_value"):
             if attrs.get(field) == "":
                 attrs.pop(field)
@@ -650,6 +707,34 @@ class LabelOut(LabelSummary):
 
     def get_can_remove(self, obj) -> bool:
         return self.get_can_move(obj)
+
+
+class LabelSetVersion(HubSerializer):
+    class Meta:
+        ref_name = None
+
+    id = s.UUIDField()
+    number = s.IntegerField()
+    digest = s.CharField()
+
+
+class LabelMove(HubSerializer):
+    class Meta:
+        ref_name = None
+
+    label = s.CharField()  # type: ignore[assignment]
+    from_version = s.IntegerField()
+
+
+class VersionLabelSetResult(HubSerializer):
+    version = LabelSetVersion()
+    labels = s.ListField(child=s.CharField())
+    added = s.ListField(child=s.CharField())
+    moved = LabelMove(many=True)
+    removed = s.ListField(child=s.CharField())
+    unchanged = s.ListField(child=s.CharField())
+    release_revision = s.IntegerField()
+    changed = s.BooleanField()
 
 
 class VersionSummary(HubSerializer):
@@ -1349,6 +1434,7 @@ class ConflictDetail(HubSerializer):
     revision = s.IntegerField(required=False)
     updated_at = s.DateTimeField(required=False, allow_null=True)
     release_revision = s.IntegerField(required=False)
+    protected_labels = s.ListField(child=s.CharField(), required=False)
     retry_at = s.DateTimeField(required=False, allow_null=True)
     reason = s.CharField(required=False)
     # Push-by-name head compare-and-swap: stale_base on publish (including its

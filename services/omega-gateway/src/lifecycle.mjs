@@ -91,6 +91,7 @@ export function createLifecycle(
   let pendingCheck = null;
   const inFlight = new Set();
   const streams = new Map();
+  const sockets = new Set();
   let idle = null;
 
   function settleIdle() {
@@ -154,6 +155,20 @@ export function createLifecycle(
       }
       streams.set(response, source);
     },
+    /** An established upgraded socket: on drain `closeFn` closes both ends cleanly. */
+    trackSocket(closeFn) {
+      if (typeof closeFn !== "function") return () => {};
+      if (draining) {
+        try {
+          closeFn();
+        } catch {}
+        return () => {};
+      }
+      sockets.add(closeFn);
+      return () => {
+        sockets.delete(closeFn);
+      };
+    },
     inFlight: () => inFlight.size,
     /**
      * Drain within `drainMs`. Resolves with what happened, for the shutdown log.
@@ -164,9 +179,15 @@ export function createLifecycle(
       draining = true;
       const started = now();
       for (const server of servers) server.close();
-      const streamsEnded = streams.size;
+      const streamsEnded = streams.size + sockets.size;
       for (const [response, source] of streams) endStream(response, source);
       streams.clear();
+      for (const closeFn of [...sockets]) {
+        try {
+          closeFn();
+        } catch {}
+      }
+      sockets.clear();
       for (const server of servers) server.closeIdleConnections?.();
       if (inFlight.size > 0) {
         await new Promise((resolve) => {

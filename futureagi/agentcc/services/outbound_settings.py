@@ -821,4 +821,25 @@ def alerting_settings_error(value, path="alerting", lookups=None):
             reason = url_error(url, lookups=lookups)
         if reason:
             return f"{child}.url {reason}"
+    return _alert_rule_filters_error(value, path)
+
+
+def _alert_rule_filters_error(value, path):
+    """Reason a rule's filters may not be saved, or None."""
+    from agentcc.services.notification_filters import FilterError, normalize_filters
+
+    rules = value.get("rules") if isinstance(value, dict) else None
+    if isinstance(rules, dict):
+        entries = [(f"{path}.rules.{key}", item) for key, item in rules.items()]
+    elif isinstance(rules, list):
+        entries = [(f"{path}.rules[{i}]", item) for i, item in enumerate(rules)]
+    else:
+        entries = []
+    for child, rule in entries:
+        if not isinstance(rule, dict) or "filters" not in rule:
+            continue
+        try:
+            normalize_filters(rule["filters"], f"{child}.filters")
+        except FilterError as exc:
+            return str(exc)
     return None
