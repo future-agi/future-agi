@@ -2105,32 +2105,62 @@ describe("A users verdict's what-if", () => {
 });
 
 describe("A group comparison's reference line", () => {
-  // Spanish sessions, with English ones at 90% as the group they are held
-  // against over the same days: no change is compared.
-  const grouped = (reference = { label: "English", level: 90, points: [] }) => {
+  // Spanish sessions, with English ones as the group they are held against
+  // over the same days, in the shape the engine keeps (groups.read): the
+  // onset is only the window's first point, and no change is compared.
+  const ENGLISH = [
+    { t: "2026-11-23T00:00:00+00:00", value: 90, n: 300 },
+    { t: "2026-11-24T00:00:00+00:00", value: 91, n: 300 },
+    { t: "2026-11-25T00:00:00+00:00", value: 89, n: 300 },
+    { t: "2026-11-26T00:00:00+00:00", value: 90, n: 300 },
+  ];
+  const grouped = (
+    reference = { label: "English", level: 90, points: ENGLISH },
+  ) => {
     const base = explanation().result;
+    const first = base.series.points[0].t;
     return {
       ...base,
       comparisons: {},
       series: { ...base.series, reference },
+      change: {
+        ...base.change,
+        onset: { t: first, direction: "down", delta: -13, p: 0.0001 },
+        segments: [
+          { start: first, end: first, mean: 90, n: 1200, group: "b" },
+          { start: first, end: first, mean: 77, n: 494, group: "a" },
+        ],
+        groups: {
+          key: "attr:language",
+          p: 0.0001,
+          buckets: null,
+          a: { value: "Spanish", level: 77, n: 494 },
+          b: { value: "English", level: 90, n: 1200 },
+        },
+      },
     };
   };
   const hourly = (result) => forkChartModel(result, { bucket: "hour" });
 
-  it("draws the other group dashed and flat at its level, named by it", () => {
+  it("draws the other group's own points dashed, named by it", () => {
     const model = hourly(grouped());
-    expect(model.reference).toEqual({
+    expect(model.reference).toMatchObject({
       value: 90,
       name: "English",
       from: model.from,
       to: model.to,
     });
+    expect(model.reference.data.map((point) => point.y)).toEqual([
+      90, 91, 89, 90,
+    ]);
     expect(chartLabel(model)).toContain("against English, the other group");
     renderChart(grouped());
     const { series, options } = state.apex.at(-1);
     const index = series.findIndex((s) => s.name === "English");
     expect(index).toBeGreaterThan(0);
-    expect(series[index].data.every((point) => point.y === 90)).toBe(true);
+    expect(series[index].data.map((point) => point.y)).toEqual([
+      90, 91, 89, 90,
+    ]);
     expect(series[index].data).toHaveLength(model.path.length);
     expect(options.stroke.dashArray[index]).toBe(4);
     measure();
@@ -2145,9 +2175,42 @@ describe("A group comparison's reference line", () => {
     );
   });
 
+  it("never reads Before or After, and names its line by the group asked about", () => {
+    const model = hourly(grouped());
+    // The window's first point is not a change: no onset, no side.
+    expect(model.onset).toBeNull();
+    const readout = readoutAt(model, at(25), "%");
+    expect(readout.side).toBeNull();
+    expect(readout.rows.map((row) => [row.label, row.text])).toEqual([
+      ["Spanish", "64%"],
+      ["English", "89%"],
+    ]);
+    renderChart(grouped());
+    const { series, options } = state.apex.at(-1);
+    expect(series[0]).toMatchObject({ name: "Spanish", role: "overall" });
+    // No dashed onset line at the plot's left edge, no Before/After words.
+    expect(options.annotations.xaxis.filter((line) => !line.x2)).toEqual([]);
+    measure();
+    expect(screen.queryByText("Before")).toBeNull();
+    expect(screen.queryByText("After")).toBeNull();
+    const chart = screen.getByTestId("why-fork-hover");
+    fireEvent.touchStart(chart, { touches: [{ clientX: 0 }] });
+    const shown = screen.getByTestId("why-fork-readout");
+    expect(shown).toHaveTextContent("Nov 23");
+    expect(shown).not.toHaveTextContent(/Before|After/);
+    expect(shown).toHaveTextContent("English");
+  });
+
+  it("draws a snapshot that kept only the other group's level flat at it", () => {
+    const model = hourly(grouped({ label: "English", level: 90 }));
+    expect(model.reference.data.every((point) => point.y === 90)).toBe(true);
+    expect(readoutAt(model, at(25), "%").rows).toHaveLength(1);
+  });
+
   it("draws none for any other explanation", () => {
     expect(hourly(explanation().result).reference).toBeNull();
     expect(hourly(grouped({ label: " ", level: 90 })).reference).toBeNull();
+    expect(hourly(explanation().result).overallName).toBe("Overall");
     const plain = [{ role: "overall", data: [] }];
     expect(withReference(plain, { reference: null })).toBe(plain);
     const level = referenceLevel(

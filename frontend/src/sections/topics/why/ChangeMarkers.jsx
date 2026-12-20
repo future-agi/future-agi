@@ -23,6 +23,7 @@ import {
   formatWhen,
   leadEventId,
   originText,
+  resultGroups,
   timeOf,
   windowText,
 } from "./whyApi";
@@ -233,17 +234,21 @@ function mergeClose(groups, width) {
  * The change that leads (the cause, or else the largest part) comes first,
  * then causes and part causes, then the other changes near the onset, those
  * the strip names but has not ruled out first; ties go to the nearest one.
+ *
+ * A group comparison (resultGroups) has no onset: nothing changed at a
+ * time, so every change in the plot is a dot where it landed, none near an
+ * onset or moved onto one.
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export function changeMarkers(result, { from, to, width = null } = {}) {
-  const onset = timeOf(result?.change?.onset?.t);
+  const sameDays = Boolean(resultGroups(result));
+  const onset = sameDays ? null : timeOf(result?.change?.onset?.t);
   if (
-    onset === null ||
+    (!sameDays && onset === null) ||
     typeof from !== "number" ||
     typeof to !== "number" ||
     !(to > from) ||
-    onset < from ||
-    onset > to
+    (!sameDays && (onset < from || onset > to))
   ) {
     return [];
   }
@@ -285,7 +290,7 @@ export function changeMarkers(result, { from, to, width = null } = {}) {
       // The cause is drawn on the onset, so it shows wherever it landed.
       if (event.cause) return true;
       if (event.at < from || event.at > to) return false;
-      if (event.rank <= 1) return true;
+      if (event.rank <= 1 || sameDays) return true;
       return (
         event.at >= onset - NEAR_BEFORE_MS && event.at <= onset + NEAR_AFTER_MS
       );
@@ -300,7 +305,7 @@ export function changeMarkers(result, { from, to, width = null } = {}) {
   );
   const groups = runs.map((run) => {
     // Once grouped by when they landed, the cause's dot moves to the onset.
-    const main = run === mainRun;
+    const main = !sameDays && run === mainRun;
     const t = main ? onset : run[0].at;
     return {
       key: run.map((event) => event.id).join("|"),
@@ -309,7 +314,9 @@ export function changeMarkers(result, { from, to, width = null } = {}) {
       label: joinLabels(run),
       main,
       rank: Math.min(...run.map((event) => event.rank)),
-      distance: Math.min(...run.map((event) => Math.abs(event.at - onset))),
+      distance: sameDays
+        ? 0
+        : Math.min(...run.map((event) => Math.abs(event.at - onset))),
       events: run.map(({ id, label, at, state, origin }) => ({
         id,
         label,

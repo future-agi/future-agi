@@ -1342,6 +1342,27 @@ export function compareGroups(explanation) {
 }
 
 /**
+ * A group comparison's two groups as its result reads them, `{ a, b }`,
+ * each `{ value, level, n }`: group `a` the one asked about, `b` the one it
+ * is held against. Null for any other result. Its onset is only where the
+ * window's points start, not a time anything changed.
+ */
+export function resultGroups(result) {
+  const found = result?.change?.groups;
+  return isRow(found) && isRow(found.a) && isRow(found.b) ? found : null;
+}
+
+/**
+ * When the number started to move: the onset's time, or null with none or
+ * for a group comparison (resultGroups), which compares groups over the
+ * same days and has no time anything changed.
+ */
+export function onsetTime(result) {
+  if (resultGroups(result)) return null;
+  return timeOf(result?.change?.onset?.t);
+}
+
+/**
  * Whether Compare can ask `explanation`'s number as two groups: a system
  * metric, split by a span attribute, or a live topic's measure, split by a
  * session attribute. An eval, an Ask answer and a saved report cannot be.

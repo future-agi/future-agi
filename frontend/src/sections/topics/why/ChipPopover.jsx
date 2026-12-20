@@ -42,6 +42,7 @@ import {
   isMarkedChange,
   laneLabelFor,
   lowerIsWorse,
+  onsetTime,
   originText,
   partDigits,
   releaseNotes,
@@ -98,7 +99,8 @@ function MiniTimeline({ explanation, event }) {
   for (let t = firstDay; t <= end && ticks.length < 62; t += DAY_MS) {
     ticks.push(t);
   }
-  const onset = timeOf(explanation?.result?.change?.onset?.t);
+  // A group comparison has no onset to draw (onsetTime).
+  const onset = onsetTime(explanation?.result);
   const at = timeOf(event?.at);
   const inside = (t) => t !== null && t >= start && t <= end;
   return (

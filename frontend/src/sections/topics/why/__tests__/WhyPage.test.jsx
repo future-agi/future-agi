@@ -3497,9 +3497,15 @@ describe("Revert eval", () => {
 
 describe("A group comparison", () => {
   // Spanish sessions against English ones over the same days, as the
-  // engine saves one: the model mix carries most of the gap.
+  // engine saves one (groups.read): the onset is only the window's first
+  // point, and the model mix carries most of the gap.
   const grouped = () => {
     const base = explanation();
+    const first = base.result.series.points[0].t;
+    const english = base.result.series.points.map((point) => ({
+      ...point,
+      value: 92,
+    }));
     return explanation({
       request: {
         ...base.request,
@@ -3515,7 +3521,22 @@ describe("A group comparison", () => {
         },
         series: {
           ...base.result.series,
-          reference: { label: "English", level: 92, points: [] },
+          reference: { label: "English", level: 92, points: english },
+        },
+        change: {
+          ...base.result.change,
+          onset: { t: first, direction: "down", delta: -31, p: 0.0001 },
+          segments: [
+            { start: first, end: first, mean: 92, n: 1200, group: "b" },
+            { start: first, end: first, mean: 61, n: 494, group: "a" },
+          ],
+          groups: {
+            key: "attr:language",
+            p: 0.0001,
+            buckets: null,
+            a: { value: "Spanish", level: 61, n: 494 },
+            b: { value: "English", level: 92, n: 1200 },
+          },
         },
         waterfall: [
           { kind: "anchor", label: "English", value: 92, group: "b" },
@@ -3551,9 +3572,17 @@ describe("A group comparison", () => {
     expect(within(waterfall).getByText("Spanish")).toBeInTheDocument();
     expect(within(waterfall).queryByText("Before")).toBeNull();
     expect(within(waterfall).queryByText("After")).toBeNull();
-    // The other group is the chart's reference line.
-    const lines = state.apex.flatMap((props) => props.series ?? []);
-    const reference = lines.find((line) => line.name === "English");
+    // The other group is the chart's reference line, from its own points,
+    // and the main line is the group asked about.
+    const fork = [...state.apex].reverse().find((props) =>
+      (props.series ?? []).some((line) => line.role === "reference"),
+    );
+    const reference = fork.series.find((line) => line.name === "English");
     expect(reference.data.every((point) => point.y === 92)).toBe(true);
+    const main = fork.series.find((line) => line.role === "overall");
+    expect(main.name).toBe("Spanish");
+    // The window's first point is no change: no dashed onset line on it.
+    const { xaxis } = fork.options.annotations;
+    expect(xaxis.filter((line) => !line.x2)).toEqual([]);
   });
 });
