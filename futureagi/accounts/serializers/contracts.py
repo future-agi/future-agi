@@ -724,7 +724,7 @@ class SystemKeyRotateDataSerializer(serializers.Serializer):
 
 class SystemKeyRotateResponseSerializer(serializers.Serializer):
     status = serializers.CharField()
-    data = SystemKeyRotateDataSerializer()
+    data = SystemKeyRotateDataSerializer()  # type: ignore[assignment]
 
 
 class SecretKeyListMetadataSerializer(serializers.Serializer):

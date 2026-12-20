@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 
 import structlog
 from django.core.cache import cache
@@ -937,7 +938,7 @@ class OrgTwoFactorAffectedKeysView(APIView):
             for key in machine_candidates
             if key.id not in mint_audit_2fa and key.minted_by_id is not None
         }
-        earliest_2fa_by_user: dict[object, object] = {}
+        earliest_2fa_by_user: dict[object, datetime] = {}
         if fallback_minter_ids:
             for user_id, created_at in UserTOTPDevice.objects.filter(
                 user_id__in=fallback_minter_ids, confirmed=True

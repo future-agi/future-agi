@@ -17,7 +17,7 @@ from rest_framework.viewsets import ViewSet
 from accounts.key_cache import publish_key_revocation as _publish_key_revocation
 from accounts.key_scopes import SCOPE_FULL
 from accounts.middleware.require_2fa import _user_has_2fa, org_requires_caller_2fa
-from accounts.models import OrgApiKey, Organization, User
+from accounts.models import Organization, OrgApiKey, User
 from accounts.models.audit_log import AuditAction, AuditScope
 from accounts.permissions import (
     RefusesSupportSession,
@@ -190,7 +190,7 @@ class GetKeysView(APIView):
     _gm = GeneralMethods()
 
     def get_permissions(self):
-        permission_classes: list[type[BasePermission]] = list(self.permission_classes)
+        permission_classes = list(self.permission_classes)
         if self.request.method == "POST":
             # Rotating the organization's system key requires the admin's own
             # interactive sign-in; API keys (including the system key itself)
