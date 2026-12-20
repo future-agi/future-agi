@@ -11517,8 +11517,8 @@ def test_export_environment_and_keys_for_a_bound_source_agent_with_observability
     }
     if word == "traceai":
         assert mark["FI_TRACES_URL"] == _COLLECTOR
-        assert "FI_BASE_URL" not in mark
-        expected_names.add("FI_TRACES_URL")
+        assert mark["FI_BASE_URL"] == _COLLECTOR
+        expected_names.update({"FI_TRACES_URL", "FI_BASE_URL"})
     assert set(mark) == expected_names
     # The same two secrets for both words, and none of the names an SDK reads.
     assert world.secrets == _INGEST_PAIR
@@ -12094,7 +12094,7 @@ def test_a_trailing_slash_on_the_collector_never_doubles_the_traces_path(
             == f"{_COLLECTOR}/v1/traces"
         )
         assert world.mark["FI_TRACES_URL"] == _COLLECTOR
-        assert "FI_BASE_URL" not in world.mark
+        assert world.mark["FI_BASE_URL"] == _COLLECTOR
         assert "collector.example.com" in world.domains
         assert world.export_log() == []
 
@@ -12775,10 +12775,14 @@ def test_an_empty_dictionary_from_the_function_passes_and_is_not_logged(
         ({}, True),
         ({"OTEL_RESOURCE_ATTRIBUTES": "a=b"}, True),
         (
-            {"FI_SIMULATION_EXPORT": "our_keys", "FI_TRACES_URL": "https://x.example"},
+            {
+                "FI_SIMULATION_EXPORT": "our_keys",
+                "FI_TRACES_URL": "https://x.example",
+                "FI_BASE_URL": "https://x.example",
+            },
             True,
         ),
-        ({"FI_BASE_URL": "https://x.example"}, False),
+        ({"FI_TRACES_URLX": "x"}, False),
         ({f"OTEL_NAME_{n}": "v" for n in range(10)}, True),
         ({f"OTEL_NAME_{n}": "v" for n in range(11)}, False),
         ({"OTEL_X": "a" * 2048}, True),
