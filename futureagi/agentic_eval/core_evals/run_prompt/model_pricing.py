@@ -817,10 +817,9 @@ def price_changes(model_name: str) -> tuple[datetime, ...]:
     if is_decision_model(model_name):
         return ()
     resolved = _catalogue_pricing(model_name)
-    if resolved is None:
-        key = model_name
-    else:
-        key = _schedule_key(model_name, resolved[0])
+    key: str | None = (
+        model_name if resolved is None else _schedule_key(model_name, resolved[0])
+    )
     if key is None:
         return ()
     return tuple(start for start, _rates in _PRICE_SCHEDULE.get(key, ()))

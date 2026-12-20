@@ -1,6 +1,6 @@
 """The cost of a run prompt's past cells, each priced when it was last run."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.db.models import Q, QuerySet, Sum
 
@@ -24,17 +24,19 @@ def run_prompt_cells_cost(cells: QuerySet, model_name: str) -> float:
     """
     changes = price_changes(model_name)
     starts = [None, *changes]
-    aggregates = {}
+    aggregates: dict[str, Sum] = {}
     for index, start in enumerate(starts):
         end = starts[index + 1] if index + 1 < len(starts) else None
-        stretch = {}
+        stretch: dict[str, datetime] = {}
         if start is not None:
             stretch["updated_at__gte"] = start
         if end is not None:
             stretch["updated_at__lt"] = end
-        extra = {"filter": Q(**stretch)} if stretch else {}
-        aggregates[f"prompt_{index}"] = Sum("prompt_tokens", default=0, **extra)
-        aggregates[f"completion_{index}"] = Sum("completion_tokens", default=0, **extra)
+        within = Q(**stretch) if stretch else None
+        aggregates[f"prompt_{index}"] = Sum("prompt_tokens", default=0, filter=within)
+        aggregates[f"completion_{index}"] = Sum(
+            "completion_tokens", default=0, filter=within
+        )
     totals = cells.aggregate(**aggregates)
 
     cost = 0.0
