@@ -116,6 +116,51 @@ describe("BulkActionsBar", () => {
     expect(await screen.findByText("Annotate")).toBeInTheDocument();
   });
 
+  it("shows a visible Compare traces action only when exactly two rows are selected", async () => {
+    const onAction = vi.fn();
+    const { rerender } = render(
+      <BulkActionsBar {...defaultProps} selectedCount={2} onAction={onAction} />,
+    );
+
+    const compareButton = screen.getByTestId("bulk-action-compare");
+    expect(compareButton).toBeInTheDocument();
+    expect(compareButton).toHaveTextContent("Compare traces");
+
+    fireEvent.click(compareButton);
+    expect(onAction).toHaveBeenCalledWith("compare", expect.any(Object));
+
+    // Hidden for 1, 3, allMatching, or lower-bound counts.
+    rerender(
+      <BulkActionsBar {...defaultProps} selectedCount={1} onAction={onAction} />,
+    );
+    expect(screen.queryByTestId("bulk-action-compare")).not.toBeInTheDocument();
+
+    rerender(
+      <BulkActionsBar {...defaultProps} selectedCount={3} onAction={onAction} />,
+    );
+    expect(screen.queryByTestId("bulk-action-compare")).not.toBeInTheDocument();
+
+    rerender(
+      <BulkActionsBar
+        {...defaultProps}
+        selectedCount={2}
+        allMatching
+        onAction={onAction}
+      />,
+    );
+    expect(screen.queryByTestId("bulk-action-compare")).not.toBeInTheDocument();
+
+    rerender(
+      <BulkActionsBar
+        {...defaultProps}
+        selectedCount={2}
+        selectedCountIsLowerBound
+        onAction={onAction}
+      />,
+    );
+    expect(screen.queryByTestId("bulk-action-compare")).not.toBeInTheDocument();
+  });
+
   it("calls onAction with action id when menu item is clicked", async () => {
     const onAction = vi.fn();
     render(<BulkActionsBar {...defaultProps} onAction={onAction} />);

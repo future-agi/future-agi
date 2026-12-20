@@ -44,8 +44,20 @@ def test_default_is_a_check_that_issues_no_alter(fixed_store):
 
 
 def test_check_flag_issues_no_alter(fixed_store):
-    _call("--check")
+    output = _call("--check")
     assert fixed_store.alters == []
+    assert "  org=* window=30d cutoff=" in output
+
+
+def test_org_filter_is_passed_and_validated(fixed_store):
+    org = "6f1c2a4e-1b2c-4d5e-8f90-123456789abc"
+    with mock.patch.object(retention, "run", wraps=retention.run) as run:
+        output = _call("--org", org)
+    assert run.call_args.kwargs["org"] == org
+    # A fixed window drops whole partitions, so one org plans nothing.
+    assert " drop " not in output
+    with pytest.raises(CommandError):
+        _call("--org", "not-a-uuid")
 
 
 def test_apply_runs_each_action(fixed_store):

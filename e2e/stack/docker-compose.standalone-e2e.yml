@@ -184,7 +184,7 @@ services:
     restart: "no"
   skills-fakes:
     networks: [default]
-    image: mirror.gcr.io/library/node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/skills-fakes/server.mjs:/srv/server.mjs:ro
@@ -192,7 +192,7 @@ services:
       - "127.0.0.1:${E2E_SKILLS_FIXTURE_PORT:-28085}:8080"
     restart: "no"
   mock-llm:
-    image: mirror.gcr.io/library/node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
     command: ["node", "/srv/server.mjs"]
     volumes:
       # Paths resolve against the project directory (repo root).
@@ -216,7 +216,7 @@ services:
       - "private.example:172.30.91.10"
     restart: "no"
   link-canary:
-    image: mirror.gcr.io/library/node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
@@ -240,7 +240,7 @@ services:
   # Separate listeners identify browser versus Temporal regressions; both
   # journals must stay empty because the shipped link evaluators are offline.
   link-worker-canary:
-    image: mirror.gcr.io/library/node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
@@ -314,6 +314,10 @@ services:
       CTXHUB_PROVIDER_URL: http://skills-fakes:8080/v1
       CTXHUB_MODEL: gpt-4o-mini
       CTXHUB_BUSINESS_DB: /fi_business/business.sqlite
+      # The isolated stack serves plain http on the internal network (http://app:8000), and the
+      # SDK refuses to send a credential over plain http to a non-loopback host unless told to.
+      # Test container only; in-process runs (production_request.py) read this environment.
+      FI_ALLOW_INSECURE_HTTP: "1"
     volumes:
       - ./e2e/fixtures/skills-r3/support-application:/fi_app:ro
       - native-context:/fi_context:ro

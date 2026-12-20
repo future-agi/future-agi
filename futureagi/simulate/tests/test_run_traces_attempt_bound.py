@@ -239,7 +239,7 @@ def test_run_traces_sql_prefilters_by_call_mark_before_grouping():
     assert "AND trace_id IN (SELECT DISTINCT trace_id FROM spans WHERE " in before_group
     subquery = before_group.split("AND trace_id IN (", maxsplit=1)[1]
     assert "FINAL" not in subquery
-    assert "['fi.simulator.call_execution_id'] = %(call_execution_id)s" in subquery
+    assert "[%(call_mark_key)s] = %(call_execution_id)s" in subquery
     assert "AND start_time > %(attempt_since)s" in subquery
     assert "HAVING call_execution_id = %(call_execution_id)s" in after_group
     assert "AND min(start_time) > %(attempt_since)s" in after_group

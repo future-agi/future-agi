@@ -125,7 +125,9 @@ def consume_scoped_credits(
         if org_pk is not None:
             from accounts.models.organization import Organization
 
-            Organization.objects.select_for_update().filter(pk=org_pk).first()
+            Organization.objects.select_for_update(no_key=True).filter(
+                pk=org_pk
+            ).first()
 
         # Check idempotent replay first (handles both single-grant and split multi-grant keys)
         existing_entries = list(
@@ -650,7 +652,7 @@ def mark_contract_invoice_paid(
 
     with transaction.atomic():
         locked_inv = (
-            CustomContractInvoice.objects.select_for_update()
+            CustomContractInvoice.objects.select_for_update(of=("self",))
             .select_related("contract", "organization")
             .get(pk=invoice.pk)
         )

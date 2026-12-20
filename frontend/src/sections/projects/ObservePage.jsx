@@ -55,6 +55,7 @@ const ObservePage = React.memo(() => {
     createModalOpen,
     editModalView,
     contextMenuAnchor,
+    openEditModal,
     closeCreateModal,
     closeContextMenu,
     startRenaming,
@@ -62,6 +63,7 @@ const ObservePage = React.memo(() => {
     createModalOpen: s.createModalOpen,
     editModalView: s.editModalView,
     contextMenuAnchor: s.contextMenuAnchor,
+    openEditModal: s.openEditModal,
     closeCreateModal: s.closeCreateModal,
     closeContextMenu: s.closeContextMenu,
     startRenaming: s.startRenaming,
@@ -401,6 +403,9 @@ const ObservePage = React.memo(() => {
         projectId={observeId}
         onSuccess={(newView) => {
           if (newView?.id) {
+            if (newView.config !== undefined) {
+              setActiveViewConfig(newView.config);
+            }
             handleTabChange(`view-${newView.id}`);
           }
         }}
@@ -417,6 +422,7 @@ const ObservePage = React.memo(() => {
           }
           projectId={observeId}
           onClose={closeContextMenu}
+          onEdit={openEditModal}
           onRename={startRenaming}
           onTabChange={handleTabChange}
         />

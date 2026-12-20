@@ -74,6 +74,19 @@ EVAL_QUEUED_KEY = "eval_queued"
 # absent, `False`, or otherwise non-`True` value all mean "not finished."
 EVAL_COMPLETED_KEY = "eval_completed"
 
+# Bounded batch size for `CallExecution.objects.bulk_update` when stamping or
+# clearing queued evals on large runs so one UPDATE does not carry thousands of
+# JSONB payloads in a single statement.
+EVAL_STAMP_BATCH_SIZE = 500
+
+# Runs with up to this many eligible calls dispatch inline inside the
+# `on_commit` hook; larger runs hand off bounded chunks to the background
+# dispatcher activity so the HTTP request returns well before timeout.
+EVAL_INLINE_DISPATCH_LIMIT = 50
+
+# Maximum calls handed off per background dispatcher activity chunk.
+EVAL_DISPATCH_CHUNK_SIZE = 200
+
 
 def _metadata(call_execution: CallExecution) -> dict[str, Any]:
     """This call's metadata as a dict, whatever the column actually holds.
@@ -193,6 +206,24 @@ def _dispatch_one(call_execution_id: str, eval_config_ids: list[str]) -> None:
     )
 
 
+def _dispatch_chunk_async(
+    chunk: list[tuple[str, list[str]]], test_execution_id: str
+) -> None:
+    """Hand off a bounded chunk of ``(call_execution_id, eval_config_ids)``
+    pairs to the background dispatcher activity on ``tasks_xl``."""
+    from simulate.services.test_executor import (
+        dispatch_harness_run_eval_batch_task,
+    )
+
+    serializable_chunk = [
+        [str(call_id), [str(cfg_id) for cfg_id in cfg_ids]]
+        for call_id, cfg_ids in chunk
+    ]
+    dispatch_harness_run_eval_batch_task.apply_async(
+        args=(serializable_chunk, str(test_execution_id)),
+    )
+
+
 # Stands for "the call did not have this key" in the record a failed dispatch
 # restores a call from. Never stored.
 _ABSENT: Any = object()
@@ -302,7 +333,9 @@ def _clear_queued_stamps(
                 to_update.append(call_execution)
             if to_update:
                 CallExecution.objects.bulk_update(
-                    to_update, ["call_metadata", "eval_outputs", "updated_at"]
+                    to_update,
+                    ["call_metadata", "eval_outputs", "updated_at"],
+                    batch_size=EVAL_STAMP_BATCH_SIZE,
                 )
             if reopened_run_id is not None:
                 # Local import: `scoring_status` imports this module.
@@ -343,6 +376,59 @@ def _clear_queued_stamps(
             ),
             run_restore_attempted=reopened_run_id is not None,
         )
+
+
+def _undo_unreached_dispatch(
+    remaining: list[tuple[str, list[str]]],
+    *,
+    test_execution_id: str,
+    previous: dict[str, dict[str, dict[str, Any]]] | None,
+    run_reopened: bool,
+    nothing_dispatched: bool,
+    previous_grading_snapshot: Any,
+) -> None:
+    """Undo queued stamps (and restore run status/snapshot if nothing went out)."""
+    # Every config stamped on a call not reached is undone, config by
+    # config. The run goes back to `completed` (when nothing was
+    # dispatched) only with the last of them, once no stamp is left.
+    unreached: dict[str, list[str]] = {}
+    for call_id, config_ids in remaining:
+        for config_id in config_ids:
+            unreached.setdefault(config_id, []).append(call_id)
+    for position, (config_id, call_ids) in enumerate(unreached.items()):
+        last = position == len(unreached) - 1
+        _clear_queued_stamps(
+            call_ids,
+            config_id,
+            (previous or {}).get(config_id),
+            reopened_run_id=(
+                test_execution_id
+                if run_reopened and nothing_dispatched and last
+                else None
+            ),
+            test_execution_id=test_execution_id,
+        )
+    if nothing_dispatched and previous_grading_snapshot is not _ABSENT:
+        try:
+            with transaction.atomic():
+                locked_exec = (
+                    TestExecution.objects.select_for_update()
+                    .only("id", "execution_metadata")
+                    .get(id=test_execution_id)
+                )
+                exec_meta = (
+                    dict(locked_exec.execution_metadata)
+                    if isinstance(locked_exec.execution_metadata, dict)
+                    else {}
+                )
+                exec_meta[GRADING_SNAPSHOT_KEY] = previous_grading_snapshot
+                locked_exec.execution_metadata = exec_meta
+                locked_exec.save(update_fields=["execution_metadata"])
+        except Exception:  # noqa: BLE001 - best-effort snapshot restore
+            logger.exception(
+                "harness_run_eval_snapshot_restore_failed",
+                test_execution_id=test_execution_id,
+            )
 
 
 def _dispatch_batch_after_commit(
@@ -393,6 +479,32 @@ def _dispatch_batch_after_commit(
     start together from producing two stored verdicts, so this function does
     not try to tell the two failure modes apart.
     """
+    if len(batch) > EVAL_INLINE_DISPATCH_LIMIT:
+        for start in range(0, len(batch), EVAL_DISPATCH_CHUNK_SIZE):
+            chunk = batch[start : start + EVAL_DISPATCH_CHUNK_SIZE]
+            try:
+                _dispatch_chunk_async(chunk, test_execution_id)
+            except Exception as exc:  # noqa: BLE001 - stop the batch, not the request
+                remaining = batch[start:]
+                logger.exception(
+                    "harness_run_eval_dispatch_chunk_failed",
+                    chunk_start=start,
+                    chunk_size=len(chunk),
+                    test_execution_id=test_execution_id,
+                    remaining_count=len(remaining),
+                    error=str(exc),
+                )
+                _undo_unreached_dispatch(
+                    remaining,
+                    test_execution_id=test_execution_id,
+                    previous=previous,
+                    run_reopened=run_reopened,
+                    nothing_dispatched=start == 0,
+                    previous_grading_snapshot=previous_grading_snapshot,
+                )
+                return
+        return
+
     for index, (call_execution_id, eval_config_ids) in enumerate(batch):
         try:
             _dispatch_one(call_execution_id, eval_config_ids)
@@ -406,48 +518,186 @@ def _dispatch_batch_after_commit(
                 remaining_count=len(remaining),
                 error=str(exc),
             )
-            # Every config stamped on a call not reached is undone, config by
-            # config. The run goes back to `completed` (when nothing was
-            # dispatched) only with the last of them, once no stamp is left.
-            unreached: dict[str, list[str]] = {}
-            for call_id, config_ids in remaining:
-                for config_id in config_ids:
-                    unreached.setdefault(config_id, []).append(call_id)
-            for position, (config_id, call_ids) in enumerate(unreached.items()):
-                last = position == len(unreached) - 1
-                _clear_queued_stamps(
-                    call_ids,
-                    config_id,
-                    (previous or {}).get(config_id),
-                    reopened_run_id=(
-                        test_execution_id
-                        if run_reopened and index == 0 and last
-                        else None
-                    ),
-                    test_execution_id=test_execution_id,
-                )
-            if index == 0 and previous_grading_snapshot is not _ABSENT:
-                try:
-                    with transaction.atomic():
-                        locked_exec = (
-                            TestExecution.objects.select_for_update()
-                            .only("id", "execution_metadata")
-                            .get(id=test_execution_id)
-                        )
-                        exec_meta = (
-                            dict(locked_exec.execution_metadata)
-                            if isinstance(locked_exec.execution_metadata, dict)
-                            else {}
-                        )
-                        exec_meta[GRADING_SNAPSHOT_KEY] = previous_grading_snapshot
-                        locked_exec.execution_metadata = exec_meta
-                        locked_exec.save(update_fields=["execution_metadata"])
-                except Exception:  # noqa: BLE001 - best-effort snapshot restore
-                    logger.exception(
-                        "harness_run_eval_snapshot_restore_failed",
-                        test_execution_id=test_execution_id,
-                    )
+            _undo_unreached_dispatch(
+                remaining,
+                test_execution_id=test_execution_id,
+                previous=previous,
+                run_reopened=run_reopened,
+                nothing_dispatched=index == 0,
+                previous_grading_snapshot=previous_grading_snapshot,
+            )
             return
+
+
+def _run_limit_reached_error() -> Any:
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    return HostedHarnessError(
+        "run_limit_reached",
+        "This run reached its credit limit. Raise the limit to continue.",
+        status_code=409,
+    )
+
+
+def _projected_eval_work_credits(queued_eval_units: int) -> Any:
+    """Worst-case projected credit cost for newly queued post-run evaluations.
+
+    Uses ``AGENT_FIX_WORST_CASE_USD_PER_EVAL`` converted via ``credits_decimal``
+    so the unit cost matches ``pending_eval_hold_usd`` and
+    ``native_pending_eval_hold_usd`` (1 credit == $1.00).
+    """
+    from decimal import Decimal
+
+    from django.conf import settings
+
+    from simulate.services.harness_usage import credits_decimal
+
+    units = max(0, int(queued_eval_units))
+    if units <= 0:
+        return Decimal("0.00")
+    per_eval_usd = Decimal(
+        str(getattr(settings, "AGENT_FIX_WORST_CASE_USD_PER_EVAL", "0.02"))
+    )
+    projected_usd = (Decimal(units) * per_eval_usd).quantize(Decimal("0.0001"))
+    return credits_decimal(projected_usd)
+
+
+def _resolve_run_credit_headroom(
+    test_execution: TestExecution,
+    locked_exec: TestExecution,
+    *,
+    organization_id: Any = None,
+) -> Any:
+    """Return remaining credit headroom ``max_credits - spend - holds`` for a run,
+    or ``None`` when no per-run credit cap applies.
+
+    Enforced when cloud billing is active and the run carries a per-run
+    ``max_credits`` cap (hosted job or native run budget). Raises
+    ``HostedHarnessError`` (409 ``run_limit_reached``) immediately when the run
+    already reached its cap (``limit_reached_at`` set or ``spent >= cap``).
+    """
+    from decimal import Decimal
+
+    from simulate.models import HostedHarnessJob
+    from simulate.services.credit_cap_migration import job_dollar_cap
+    from simulate.services.harness_usage import (
+        NATIVE_RUN_BUDGET_KEY,
+        credits_decimal,
+        is_cloud_billing_active,
+        native_pending_eval_hold_usd,
+        pending_eval_hold_usd,
+    )
+    from simulate.services.hosted_harness import (
+        HostedHarnessError,
+        _current_run_spent_credits,
+    )
+
+    if not is_cloud_billing_active():
+        return None
+
+    run_job = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            test_execution_id=test_execution.id
+        )
+        .order_by("-created_at")
+        .first()
+    )
+    if run_job is not None:
+        run_cap = job_dollar_cap(run_job)
+        if run_cap is None:
+            return None
+        if run_job.limit_reached_at is not None:
+            raise _run_limit_reached_error()
+        spent_credits = _current_run_spent_credits(run_job)
+        cap_decimal = Decimal(str(run_cap))
+        spent_decimal = Decimal(str(spent_credits))
+        if spent_decimal >= cap_decimal:
+            raise _run_limit_reached_error()
+        try:
+            with transaction.atomic():
+                hold_usd = pending_eval_hold_usd(run_job, include_asking_call=False)
+        except Exception as exc:
+            logger.exception(
+                "hosted_run_eval_hold_check_failed", job_id=str(run_job.id)
+            )
+            raise HostedHarnessError(
+                "usage_check_failed",
+                "Unable to verify run credit spend right now.",
+                status_code=422,
+            ) from exc
+        hold_decimal = credits_decimal(hold_usd)
+        return cap_decimal - spent_decimal - hold_decimal
+
+    raw_budget = (locked_exec.execution_metadata or {}).get(NATIVE_RUN_BUDGET_KEY)
+    if not isinstance(raw_budget, dict):
+        return None
+    max_credits = raw_budget.get("max_credits")
+    if max_credits is None:
+        return None
+    if raw_budget.get("limit_reached_at"):
+        raise _run_limit_reached_error()
+    from simulate.services.native_run_budget import (
+        _execution_org_id_from_model,
+        _native_spent_credits,
+    )
+
+    org_id = (
+        str(organization_id)
+        if organization_id is not None
+        else _execution_org_id_from_model(test_execution)
+    )
+    spent_credits = _native_spent_credits(
+        locked_exec.id,
+        raw_budget,
+        org_id=org_id,
+    )
+    cap_decimal = Decimal(str(max_credits))
+    spent_decimal = Decimal(str(spent_credits))
+    if spent_decimal >= cap_decimal:
+        raise _run_limit_reached_error()
+    try:
+        with transaction.atomic():
+            hold_usd = native_pending_eval_hold_usd(
+                test_execution, include_asking_call=False
+            )
+    except Exception as exc:
+        logger.exception(
+            "native_run_eval_hold_check_failed",
+            test_execution_id=str(locked_exec.id),
+        )
+        raise HostedHarnessError(
+            "usage_check_failed",
+            "Unable to verify run credit spend right now.",
+            status_code=422,
+        ) from exc
+    hold_decimal = credits_decimal(hold_usd)
+    return cap_decimal - spent_decimal - hold_decimal
+
+
+def assert_run_credit_budget_available(
+    test_execution: TestExecution,
+    locked_exec: TestExecution,
+    *,
+    queued_eval_units: int = 0,
+    organization_id: Any = None,
+) -> None:
+    """Refuse queueing post-run evaluations when the run already reached its credit
+    limit or the projected queued work exceeds remaining headroom
+    (``max_credits - spend - holds``).
+
+    Raises ``HostedHarnessError`` (409 ``run_limit_reached``) before any call is
+    stamped so outer transactions roll back cleanly.
+    """
+    headroom = _resolve_run_credit_headroom(
+        test_execution, locked_exec, organization_id=organization_id
+    )
+    if headroom is None or queued_eval_units <= 0:
+        return
+    if _projected_eval_work_credits(queued_eval_units) > headroom:
+        raise _run_limit_reached_error()
+
+
+_assert_run_credit_budget_available = assert_run_credit_budget_available
 
 
 def queue_eval_for_finished_calls(
@@ -586,6 +836,7 @@ def queue_evals_for_finished_calls(
             .only("id", "execution_metadata")
             .get(id=test_execution.id)
         )
+        credit_headroom = _resolve_run_credit_headroom(test_execution, locked_exec)
         finished_calls = list(
             CallExecution.objects.select_for_update(of=("self",))
             .filter(
@@ -715,11 +966,20 @@ def queue_evals_for_finished_calls(
                 call_execution.updated_at = now
                 to_stamp.append(call_execution)
 
+        # Project the queued work against remaining credit headroom before
+        # stamping any calls so an over-budget request rolls back cleanly.
+        queued_eval_units = sum(len(cfg_ids) for cfg_ids in per_call.values())
+        if credit_headroom is not None and queued_eval_units > 0:
+            if _projected_eval_work_credits(queued_eval_units) > credit_headroom:
+                raise _run_limit_reached_error()
+
         # One UPDATE for every eligible call, not one per row: the lock above
         # is held for this single statement, not N of them.
         if to_stamp:
             CallExecution.objects.bulk_update(
-                to_stamp, ["call_metadata", "eval_outputs", "updated_at"]
+                to_stamp,
+                ["call_metadata", "eval_outputs", "updated_at"],
+                batch_size=EVAL_STAMP_BATCH_SIZE,
             )
             keep_replaced_verdicts(replaced_rows)
 

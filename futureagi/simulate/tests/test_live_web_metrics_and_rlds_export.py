@@ -126,7 +126,7 @@ class TestSurfaceMeasurementStatusModelAndIngestion:
         metadata: dict = {}
         with patch(
             "simulate.services.hosted_harness_ingestion._read_hosted_json_artifact",
-            side_effect=lambda art, *, field: (
+            side_effect=lambda art, *, field, prefetched_bytes=None: (
                 timeline_doc if art.kind == "visual_timeline" else guards_doc
             ),
         ):

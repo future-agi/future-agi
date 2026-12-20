@@ -480,7 +480,13 @@ def run(
             definitions = native.native_definitions(config.destination.database)
             upgrades = native.native_upgrade_statements(config.destination.database)
             allowed = packaged(
-                (*definitions.values(), *upgrades.values()),
+                (
+                    *definitions.values(),
+                    *upgrades.values(),
+                    *native.native_spans_upgrade_statements(
+                        config.destination.database
+                    ),
+                ),
                 (ddl for name, ddl in definitions.items() if name.endswith("_dict")),
             )
 

@@ -43,6 +43,11 @@ fail() {
   exit 1
 }
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the chart
+# refuses to render a chart-managed one there ("API key pepper" in the README).
+# Offline renders without secrets.existingSecret pass this render-only value.
+pepper=(--set-string secrets.apiSecretPepper=ci-render-only-pepper-never-applied-0000)
+
 # name|values files (space-separated, relative to the chart)
 value_sets=(
   "bundled|examples/bundled.yaml"
@@ -203,7 +208,7 @@ refused=(
 for case in "${refused[@]}"; do
   IFS='|' read -r name expected args <<<"$case"
   # shellcheck disable=SC2086 # args is a word list
-  if "$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" $args >"$out/refused.txt" 2>&1; then
+  if "$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" "${pepper[@]}" $args >"$out/refused.txt" 2>&1; then
     fail "rendered despite: $name"
   fi
   if [[ $expected == re:* ]]; then
@@ -224,7 +229,7 @@ echo "== opt-outs: wildcard hosts and origins, no NetworkPolicies, only when ask
 # The defaults name the hosts and origins and render NetworkPolicies
 # (rendered_checks.py); an evaluation behind a port-forward may still ask for
 # the old allow-all behaviour explicitly.
-"$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" --set-string 'config.allowedHosts=*' \
+"$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set-string 'config.allowedHosts=*' \
   --set-string 'config.corsAllowedOrigins=*' --set networkPolicy.enabled=false >"$out/opt-out.txt" 2>&1 || {
   cat "$out/opt-out.txt" >&2
   fail "explicit '*' hosts and origins with networkPolicy.enabled=false did not render"
@@ -237,7 +242,7 @@ echo "ok   allowedHosts=* corsAllowedOrigins=* networkPolicy.enabled=false"
 
 echo "== an HTTPS-only frontend without urls.app: the API accepts its origin"
 # NOTES.txt forwards its https port to local port 3000: https://localhost:3000.
-"$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" --set frontend.tls.enabled=true \
+"$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set frontend.tls.enabled=true \
   --set frontend.tls.existingSecret=fe --set frontend.tls.httpEnabled=false >"$out/cors-tls.txt" 2>&1 || {
   cat "$out/cors-tls.txt" >&2
   fail "an HTTPS-only frontend without urls.app did not render"
@@ -250,7 +255,7 @@ echo "ok   http://localhost:3000,https://localhost:3000"
 
 echo "== gateway reload intervals the gateway accepts render"
 for interval in 30s 1.5s 0.5s 500ms 500us 1m 1m0s 0.5m 59.999s 1m0ms; do
-  "$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" --set agentccGateway.tls.enabled=true \
+  "$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set agentccGateway.tls.enabled=true \
     --set agentccGateway.tls.existingSecret=gw --set "agentccGateway.tls.reloadInterval=$interval" >"$out/interval.txt" 2>&1 || {
     cat "$out/interval.txt" >&2
     fail "agentccGateway.tls.reloadInterval=$interval is a duration the gateway accepts, but did not render"
@@ -292,7 +297,7 @@ for case in "${live_cases[@]}"; do
   printf 'futureagi-postgres:\n  spec:\n    volumeClaimTemplates:\n      - metadata: {name: data}\n        spec:\n%s          resources: {requests: {storage: %s}}\n' \
     "$class_line" "$size" >"$live_chart/live.yaml"
   # shellcheck disable=SC2086 # args is a word list
-  if "$helm" template futureagi "$live_chart" -f "$chart/examples/bundled.yaml" $args >"$out/live.txt" 2>&1; then
+  if "$helm" template futureagi "$live_chart" -f "$chart/examples/bundled.yaml" "${pepper[@]}" $args >"$out/live.txt" 2>&1; then
     [ -z "$expected" ] || fail "rendered despite: $name"
   elif [ -z "$expected" ] || ! grep -qF -- "$expected" "$out/live.txt"; then
     cat "$out/live.txt" >&2
@@ -308,6 +313,12 @@ for set in "${value_sets[@]}"; do
   for file in ${set#*|}; do
     args+=(-f "$chart/$file")
   done
+  # The sets that read the application keys from secrets.existingSecret
+  # render as they are; the others take the render-only pepper.
+  case " ${set#*|} " in
+    *" ci/gitops.yaml "* | *" examples/external-secrets.yaml "*) ;;
+    *) args+=("${pepper[@]}") ;;
+  esac
   echo "== $name"
   "$helm" lint "$chart" --strict "${args[@]}" >"$out/$name.lint.txt" 2>&1 || {
     cat "$out/$name.lint.txt" >&2
@@ -329,6 +340,8 @@ for ownership in managed existing; do
   args=(-f "$chart/examples/bundled.yaml")
   if [[ $ownership == existing ]]; then
     args+=(-f "$chart/ci/gitops.yaml")
+  else
+    args+=("${pepper[@]}")
   fi
   "$helm" template futureagi "$chart" "${args[@]}" \
     --set 'config.extraEnvFrom[0].secretRef.name=other-env' \
@@ -447,18 +460,57 @@ diff -u "$out/gitops.yaml" "$out/gitops.again.txt" || fail "a second render of g
 rm -f "$out/gitops.again.txt"
 echo "ok   identical"
 
+echo "== GitOps: no API key pepper is generated without cluster access"
+# Without lookup a generated FI_API_SECRET_PEPPER would be new on every render,
+# and every stored API key would stop authenticating: helm template and a
+# client-side dry run refuse it, with what to set instead.
+for source in "" "--set-string secrets.extra.FI_API_SECRET_PEPPER=ci-render-only-pepper-never-applied-0000"; do
+  # shellcheck disable=SC2086 # source is a word list
+  if "$helm" template futureagi "$chart" --namespace futureagi -f "$chart/examples/bundled.yaml" $source \
+    >"$out/pepper.txt" 2>&1; then
+    [ -n "$source" ] || fail "rendered a generated FI_API_SECRET_PEPPER without cluster access"
+  elif [ -n "$source" ]; then
+    cat "$out/pepper.txt" >&2
+    fail "secrets.extra.FI_API_SECRET_PEPPER did not render"
+  else
+    for expected in "secrets.apiSecretPepper or secrets.existingSecret is required" "--dry-run=server"; do
+      grep -qF -- "$expected" "$out/pepper.txt" || {
+        cat "$out/pepper.txt" >&2
+        fail "the refused pepper render does not mention: $expected"
+      }
+    done
+  fi
+done
+"$helm" template futureagi "$chart" --namespace futureagi -f "$chart/examples/bundled.yaml" "${pepper[@]}" \
+  >"$out/pepper.txt"
+"$helm" template futureagi "$chart" --namespace futureagi -f "$chart/examples/bundled.yaml" "${pepper[@]}" \
+  >"$out/pepper.again.txt"
+"$python" - "$out/pepper.txt" "$out/pepper.again.txt" <<'PY2' || fail "an inline secrets.apiSecretPepper renders differently twice"
+import sys
+import yaml
+
+values = set()
+for path in sys.argv[1:]:
+    for doc in yaml.safe_load_all(open(path)):
+        if doc and doc["kind"] == "Secret" and doc["metadata"]["name"] == "futureagi-secrets":
+            values.add(doc["data"]["FI_API_SECRET_PEPPER"])
+assert len(values) == 1, "FI_API_SECRET_PEPPER differs between renders"
+PY2
+rm -f "$out/pepper.txt" "$out/pepper.again.txt"
+echo "ok   refused without a source; an inline value renders the same every time"
+
 echo "== openshift-auto (the security.openshift.io/v1 API present)"
-"$helm" template futureagi "$chart" --namespace futureagi -f "$chart/examples/bundled.yaml" \
+"$helm" template futureagi "$chart" --namespace futureagi -f "$chart/examples/bundled.yaml" "${pepper[@]}" \
   --api-versions security.openshift.io/v1 >"$out/openshift-auto.yaml"
 echo "ok   rendered"
 
 
 echo "== executor-relaxed (codeExecutor.confinement=relaxed, the Unconfined opt-out)"
-"$helm" template futureagi "$chart" --namespace futureagi -f "$chart/examples/bundled.yaml" \
+"$helm" template futureagi "$chart" --namespace futureagi -f "$chart/examples/bundled.yaml" "${pepper[@]}" \
   --set codeExecutor.enabled=true --set codeExecutor.confinement=relaxed >"$out/executor-relaxed.yaml"
 for version in $kube_versions; do
   "$helm" template futureagi "$chart" --namespace futureagi --kube-version "$version" \
-    -f "$chart/examples/bundled.yaml" --set codeExecutor.enabled=true --set codeExecutor.confinement=relaxed >"$out/kube/executor-relaxed-$version.yaml"
+    -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set codeExecutor.enabled=true --set codeExecutor.confinement=relaxed >"$out/kube/executor-relaxed-$version.yaml"
   "$kubeconform" -strict -summary -kubernetes-version "$version" -schema-location default "$out/kube/executor-relaxed-$version.yaml" ||
     fail "kubeconform (executor-relaxed, Kubernetes $version)"
 done
@@ -469,7 +521,7 @@ echo "== the install notes print the proxy's host, never its login"
 # never talks to the caller's cluster (no kubeconfig): Helm 3 wants one for a
 # dry run, so it is skipped there.
 if KUBECONFIG="$out/no-kubeconfig" "$helm" install futureagi "$chart" --dry-run=client --namespace futureagi \
-  -f "$chart/examples/bundled.yaml" --set global.proxy.httpsProxy=http://corp:notes-123@proxy.corp.example:3128 \
+  -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set global.proxy.httpsProxy=http://corp:notes-123@proxy.corp.example:3128 \
   --set objectStorage.bundled.service.downloadPort=9100 >"$out/notes.txt" 2>&1; then
   sed -n '/^NOTES:/,$p' "$out/notes.txt" >"$out/notes-only.txt"
   if grep -q 'notes-123' "$out/notes-only.txt" || ! grep -qF 'through the proxy proxy.corp.example:3128;' "$out/notes-only.txt"; then
@@ -483,7 +535,7 @@ if KUBECONFIG="$out/no-kubeconfig" "$helm" install futureagi "$chart" --dry-run=
   }
   # A login urlParse cannot parse ('#', a stray '%') still renders.
   KUBECONFIG="$out/no-kubeconfig" "$helm" install futureagi "$chart" --dry-run=client --namespace futureagi \
-    -f "$chart/examples/bundled.yaml" --set-string 'global.proxy.httpsProxy=http://corp:n#o%zz@proxy.corp.example:3128' \
+    -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set-string 'global.proxy.httpsProxy=http://corp:n#o%zz@proxy.corp.example:3128' \
     >"$out/notes-odd.txt" 2>&1 || { cat "$out/notes-odd.txt" >&2; fail "install notes with an odd proxy login"; }
   grep -qF 'through the proxy proxy.corp.example:3128;' "$out/notes-odd.txt" || {
     sed -n '/^NOTES:/,$p' "$out/notes-odd.txt" >&2
@@ -493,7 +545,7 @@ if KUBECONFIG="$out/no-kubeconfig" "$helm" install futureagi "$chart" --dry-run=
   # An HTTPS-only frontend Service has no http port: forward its https one, to
   # local port 3000, whose https origin the API trusts (APP_URL localhost:3000).
   KUBECONFIG="$out/no-kubeconfig" "$helm" install futureagi "$chart" --dry-run=client --namespace futureagi \
-    -f "$chart/examples/bundled.yaml" --set frontend.tls.enabled=true --set frontend.tls.existingSecret=fe \
+    -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set frontend.tls.enabled=true --set frontend.tls.existingSecret=fe \
     --set frontend.tls.httpEnabled=false >"$out/notes-tls.txt" 2>&1 || { cat "$out/notes-tls.txt" >&2; fail "install notes with an HTTPS-only frontend"; }
   sed -n '/^NOTES:/,$p' "$out/notes-tls.txt" >"$out/notes-tls-only.txt"
   if ! grep -qF 'port-forward svc/futureagi-frontend 3000:443' "$out/notes-tls-only.txt" ||
@@ -503,7 +555,7 @@ if KUBECONFIG="$out/no-kubeconfig" "$helm" install futureagi "$chart" --dry-run=
     fail "the install notes forward the HTTP port of an HTTPS-only frontend"
   fi
   KUBECONFIG="$out/no-kubeconfig" "$helm" install futureagi "$chart" --dry-run=client --namespace futureagi \
-    -f "$chart/examples/bundled.yaml" --set frontend.tls.enabled=true --set frontend.tls.existingSecret=fe \
+    -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set frontend.tls.enabled=true --set frontend.tls.existingSecret=fe \
     --set frontend.tls.httpEnabled=false --set frontend.service.type=LoadBalancer >"$out/notes-tls-lb.txt" 2>&1 || { cat "$out/notes-tls-lb.txt" >&2; fail "install notes with an HTTPS-only LoadBalancer frontend"; }
   grep -qF 'https://localhost (LoadBalancer' "$out/notes-tls-lb.txt" && grep -qF 'set urls.app' "$out/notes-tls-lb.txt" || {
     sed -n '/^NOTES:/,$p' "$out/notes-tls-lb.txt" >&2

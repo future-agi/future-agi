@@ -232,6 +232,98 @@ def test_a_call_the_sandbox_could_not_wholly_measure_has_no_known_cost(
 
 
 @pytest.mark.integration
+def test_measured_and_unmeasured_marker_traces_for_one_call_read_cost_unknown(
+    spans, monkeypatch
+):
+    """A covered LLM trace plus a separate unmeasured-call marker trace for the same
+    conversation must read cost_usd=None (never the partial cost or $0)."""
+    _traced(monkeypatch)
+    mixed_call = str(uuid.uuid4())
+    clean_call = str(uuid.uuid4())
+    measured_trace = str(uuid.uuid4())
+    marker_trace = str(uuid.uuid4())
+    clean_trace = str(uuid.uuid4())
+
+    # Covered SDK call in one trace for mixed_call.
+    spans(
+        measured_trace,
+        call=mixed_call,
+        kind="llm",
+        model="gpt-4o-mini",
+        cost=0.015,
+        name="chat gpt-4o-mini",
+        at=START + timedelta(minutes=5),
+    )
+    # Sandbox marker span in a separate trace for the same conversation.
+    spans(
+        marker_trace,
+        call=mixed_call,
+        kind="unknown",
+        name="unmeasured model call",
+        extra={run_traces_v3.UNMEASURED_KEY: "partial"},
+        at=START + timedelta(minutes=6),
+    )
+    # Unrelated fully measured conversation in the same run keeps its exact cost.
+    spans(
+        clean_trace,
+        call=clean_call,
+        kind="llm",
+        model="gpt-4o-mini",
+        cost=0.025,
+        name="chat gpt-4o-mini",
+        at=START + timedelta(minutes=7),
+    )
+
+    usage = run_traces_v3.run_usage(SimpleNamespace())
+
+    assert usage is not None
+    assert usage[mixed_call] == CallUsage(
+        models=["gpt-4o-mini"],
+        llm_spans=1,
+        cost_usd=None,
+        partial=True,
+    )
+    assert usage[mixed_call].cost_usd is None
+    assert usage[clean_call] == CallUsage(
+        models=["gpt-4o-mini"],
+        llm_spans=1,
+        cost_usd=pytest.approx(0.025),
+        partial=False,
+    )
+
+
+def test_run_usage_row_parser_marks_partial_call_cost_unknown(monkeypatch):
+    """Unit check: run_usage never returns the measured subtotal or 0.0 when partial."""
+    _traced(monkeypatch)
+    mixed_call = str(uuid.uuid4())
+    clean_call = str(uuid.uuid4())
+    rows = [
+        (mixed_call, ["gpt-4o-mini"], 1, 1, 0.015, 0, [], 1),
+        (clean_call, ["gpt-4o-mini"], 1, 1, 0.025, 0, [], 0),
+    ]
+    fake_ch = SimpleNamespace(execute_read=lambda *_a, **_kw: (rows, [], 0.0))
+    monkeypatch.setattr(run_traces_v3, "get_clickhouse_client", lambda: fake_ch)
+    assert run_traces_v3.UNMEASURED_KEY in run_traces_v3.run_usage_sql()
+
+    usage = run_traces_v3.run_usage(SimpleNamespace())
+
+    assert usage is not None
+    assert usage[mixed_call] == CallUsage(
+        models=["gpt-4o-mini"],
+        llm_spans=1,
+        cost_usd=None,
+        partial=True,
+    )
+    assert usage[mixed_call].cost_usd is None
+    assert usage[clean_call] == CallUsage(
+        models=["gpt-4o-mini"],
+        llm_spans=1,
+        cost_usd=pytest.approx(0.025),
+        partial=False,
+    )
+
+
+@pytest.mark.integration
 def test_a_span_counts_for_the_call_it_names_before_its_trace_s(spans, monkeypatch):
     _traced(monkeypatch)
     first, second, trace = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())

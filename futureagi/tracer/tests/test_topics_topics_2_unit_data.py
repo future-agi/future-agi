@@ -5,6 +5,7 @@ ClickHouse is replaced by fakes."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -145,6 +146,49 @@ def test_long_strings_are_not_kept():
         span("t1", attrs_string={"short": "ok", "long": "x" * 300})
     )
     assert attrs == {"short": "ok"}
+
+
+def test_skill_file_read_evidence_is_never_kept():
+    skill = {
+        "name": "pdf-tools",
+        "files_read": {"path": "/srv/skills/pdf-tools/forms.md"},
+    }
+    attrs = unit_data.scalar_attrs(
+        span(
+            "t1",
+            attrs_string={
+                "plan": "business",
+                "fi.skill.files_read.path": "/srv/skills/pdf-tools/SKILL.md",
+                "fi.skill": json.dumps(skill),
+                # A container with no evidence in it is not kept either.
+                "fi": json.dumps({"skill": {"name": "pdf-tools"}}),
+            },
+            attrs_number={"retries": 1.0, "fi.skill.files_read.dropped_count": 2.0},
+            attrs_bool={"vip": True, "fi.skill.files_read.used": True},
+        )
+    )
+    # No key whose values are never read back is kept, counts included;
+    # ordinary keys are kept with their types.
+    assert attrs == {"plan": "business", "retries": 1, "vip": True}
+    assert type(attrs["retries"]) is int
+    assert attrs["vip"] is True
+    assert "/srv/skills" not in json.dumps(attrs)
+
+
+def test_a_span_attribute_named_eval_attributes_is_an_ordinary_value():
+    def kept(**maps):
+        return unit_data.scalar_attrs(span("t1", **maps))
+
+    assert kept(attrs_string={"eval_attributes": "strict"}) == {
+        "eval_attributes": "strict"
+    }
+    numbers = kept(attrs_number={"eval_attributes": 3.0})
+    assert numbers == {"eval_attributes": 3}
+    assert type(numbers["eval_attributes"]) is int
+    assert kept(attrs_bool={"eval_attributes": False}) == {"eval_attributes": False}
+    # Text that holds evidence and reads empty without it is not kept.
+    cut_short = '{"fi.skill.files_read.path": "/srv/skills/pdf-tools/SKILL.md'
+    assert kept(attrs_string={"eval_attributes": cut_short}) == {}
 
 
 def test_metrics_of_a_session(reader):

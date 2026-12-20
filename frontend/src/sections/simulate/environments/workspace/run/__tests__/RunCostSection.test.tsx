@@ -36,9 +36,7 @@ describe("RunCostSection", () => {
     expect(screen.queryByTestId("run-cost-estimate")).toBeNull();
     expect(screen.queryByText("Estimated cost")).toBeNull();
     expect(screen.queryByTestId("run-cost-assumptions")).toBeNull();
-    expect(screen.getByTestId("run-cost-total-calls")).toHaveTextContent(
-      "240",
-    );
+    expect(screen.getByTestId("run-cost-total-calls")).toHaveTextContent("240");
     expect(screen.getByTestId("run-cost-max-allowed")).toHaveTextContent(
       "max 5,000 ($5,000.00)",
     );
@@ -157,6 +155,22 @@ describe("RunCostSection", () => {
       value: null,
       error: null,
     });
+  });
+
+  it("displays visible inline RL cost guidance without promising 0%", () => {
+    render(
+      <RunCostSection
+        cost={ESTIMATE_COST}
+        value=""
+        onChange={vi.fn()}
+        totalCalls={10}
+      />,
+    );
+
+    const basis = screen.getByTestId("run-cost-basis-note");
+    expect(basis).toHaveTextContent(/sandbox minutes/i);
+    expect(basis).toHaveTextContent(/model credits/i);
+    expect(basis.textContent).not.toMatch(/0%/);
   });
 
   it("hides completely when reason is billing_off", () => {

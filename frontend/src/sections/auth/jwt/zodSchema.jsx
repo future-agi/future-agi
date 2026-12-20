@@ -1,4 +1,11 @@
 import { z } from "zod";
+import {
+  BUILDING_MAX_CHARS,
+  NEEDED_BY_OPTIONS,
+  STAGE_OPTIONS,
+} from "./constants";
+
+const optionValues = (options) => options.map((o) => o.value);
 
 export const userDataSchema = z
   .object({
@@ -42,4 +49,21 @@ export const organizationSchema = z.object({
         }
       });
     }),
+});
+
+// Counts code points, like the backend's len().
+export const buildStepSchema = z.object({
+  building: z
+    .string()
+    .trim()
+    .min(1, "Tell us what you want to build or fix")
+    .refine((s) => Array.from(s).length <= BUILDING_MAX_CHARS, {
+      message: `Keep it to ${BUILDING_MAX_CHARS} characters or fewer`,
+    }),
+  stage: z.enum(optionValues(STAGE_OPTIONS), {
+    error: "Choose where it is today",
+  }),
+  needed_by: z.enum(optionValues(NEEDED_BY_OPTIONS), {
+    error: "Choose when you need it",
+  }),
 });

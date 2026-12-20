@@ -197,7 +197,9 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   const [traceIds, setTraceIds] = useState(
     kind0 === "traces" && !selectAll ? src0.trace_ids ?? [] : [],
   );
-  const [resolution, setResolution] = useState(selectAll ? "any" : "Fail");
+  const [resolution, setResolution] = useState(
+    src0.resolution ?? (src0.failures_only ? "Fail" : "any"),
+  );
   const [queueId, setQueueId] = useState(src0.queue_id ?? null);
   const [completedOnly, setCompletedOnly] = useState(true);
   const [target, setTarget] = useState(() => {
@@ -350,6 +352,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     failing: countQ.isPlaceholderData ? undefined : countQ.data?.ids,
     overrides,
     expected,
+    dedupe,
   };
   const realBody = real
     ? realNewObserve
@@ -561,10 +564,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   const failNamesQ = useQuery({
     queryKey: ["add-data", "fail-sessions", failBody],
     queryFn: () =>
-      axios.post(
-        apiPath("/tracer/dataset/preview_sources/"),
-        failBody,
-      ),
+      axios.post(apiPath("/tracer/dataset/preview_sources/"), failBody),
     select: (res) =>
       new Set(
         (res?.data?.result?.items ?? [])
@@ -1180,9 +1180,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
                 variant="outlined"
                 size="small"
                 disabled={!target}
-                startIcon={
-                  <Iconify icon="solar:upload-linear" width={16} />
-                }
+                startIcon={<Iconify icon="solar:upload-linear" width={16} />}
                 onClick={() => setFileOpen(true)}
               >
                 Choose a file
@@ -1571,7 +1569,9 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
             <LoadingButton
               variant="contained"
               color="primary"
-              loading={commitM.isPending || createFromObserveM.isPending || jobRunning}
+              loading={
+                commitM.isPending || createFromObserveM.isPending || jobRunning
+              }
               disabled={Boolean(blockReason) || jobRunning}
               onClick={onCommit}
               data-testid="add-data-commit"

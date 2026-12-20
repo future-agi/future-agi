@@ -103,7 +103,8 @@ type Handlers struct {
 	// reserveDefaultOutputTokens is managed.reserve_default_output_tokens:
 	// the output a hold assumes for a request with no max output, below the
 	// model's own maximum (heldResponsesUsage, as the credits plugin's hold).
-	reserveDefaultOutputTokens int
+	reserveDefaultOutputTokens            int
+	requireInternalListenerForProviderKey bool
 	// mixedBillingChains is managed.mixed_billing_chains: whether one
 	// request's attempts may change billing mode (managed to byok or back).
 	// Off, mixedBillingRefusal skips every such hop (mixed_billing.go).
@@ -656,6 +657,9 @@ func (h *Handlers) applyPeekedKey(rc *models.RequestContext, found *authpkg.APIK
 	if ag, ok := apiKey.Metadata["access_groups"]; ok && ag != "" {
 		rc.Metadata["key_access_groups"] = ag
 	}
+	if byok, ok := apiKey.Metadata["auth_platform_byok"]; ok && byok != "" {
+		rc.Metadata[platformByokMetadata] = byok
+	}
 	// The key's content mode, for step 5. Copied whenever the key is
 	// found, empty included, so resolveContentMode never looks the key up
 	// again. Step 5 and the logging plugin keep an empty copy out of the log.
@@ -969,6 +973,22 @@ func (h *Handlers) applyOrgCacheOverrides(orgCfg *tenant.OrgConfig, rc *models.R
 	// Per-org cache backend info for observability.
 	if cache.Backend != "" {
 		rc.Metadata["org_cache_backend"] = cache.Backend
+	}
+
+	// Semantic caching is opt-in per org: default OFF unless the org explicitly
+	// enables cache.semantic.enabled so a different prompt is never answered
+	// with another prompt's cached reply by default.
+	const (
+		minOrgSemanticThreshold = 0.50
+		maxOrgSemanticThreshold = 1.00
+	)
+	if cache.Semantic != nil && cache.Semantic.Enabled {
+		rc.Metadata["org_cache_semantic_enabled"] = "true"
+		if cache.Semantic.Threshold >= minOrgSemanticThreshold && cache.Semantic.Threshold <= maxOrgSemanticThreshold {
+			rc.Metadata["org_cache_semantic_threshold"] = strconv.FormatFloat(cache.Semantic.Threshold, 'f', 4, 64)
+		}
+	} else {
+		rc.Metadata["org_cache_semantic_enabled"] = "false"
 	}
 }
 
@@ -1401,6 +1421,7 @@ func (h *Handlers) clampTimeout(d time.Duration) time.Duration {
 func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer h.releaseAccountPoolReservation(rc)
 	defer rc.RunFinalizers()
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
@@ -1554,6 +1575,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Platform execution metadata headers are trusted only after chatPreRoute
+	// has peeked the caller key and stamped key_auth_platform_byok == "true".
+	applyPlatformMetadataHeaders(rc, r)
 
 	// The effective config's timeout (header > its model timeout > the
 	// node's) bounds everything from routing on; steps 1 to 10 ran on
@@ -1580,7 +1604,17 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	// A refusal from here to the pipeline is a route-stage refusal
 	// (routeRefusal): logged once the key authenticates.
 	callerModel := rc.Model
-	provider, _, err := h.resolveRoute(ctx, r, rc, orgCfg, "chat")
+	rawProviderKey, providerHint, keyHdrErr := h.extractPlatformProviderKey(r, rc)
+	if keyHdrErr != nil {
+		h.failChat(w, rc, h.routeRefusal(ctx, rc, keyHdrErr))
+		return
+	}
+	var provider providers.Provider
+	if rawProviderKey != "" {
+		provider, _, err = h.resolveProviderWithPlatformKey(ctx, rc, rc.Metadata["org_id"], orgCfg, rc.Model, rawProviderKey, providerHint)
+	} else {
+		provider, _, err = h.resolveRoute(ctx, r, rc, orgCfg, "chat")
+	}
 	if err != nil {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, providerFailure(rc, err)))
 		return

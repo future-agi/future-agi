@@ -31,6 +31,7 @@ from simulate.models.hosted_harness import HostedHarnessJob
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
 from simulate.models.test_execution import CallExecution, TestExecution
+from simulate.selectors.run_asks import ask_rows
 from simulate.services import ask_engine as engine
 from simulate.services import call_evidence
 from simulate.services.ask_engine import (
@@ -571,6 +572,8 @@ def test_a_grading_writes_the_answer_on_its_row_through_the_shared_evaluator(
     assert {r.score for r in rows} == {1.0}
     assert {r.confidence for r in rows} == {0.8}
     assert all(r.reason for r in rows)
+    assert all(r.reason.startswith('The evaluator selected "Yes"') for r in rows)
+    assert all("Jev" not in r.reason for r in rows)
     assert all(r.evaluator_log_id for r in rows)
     assert all(r.finished_at for r in rows)
     assert len({r.question_definition["version"] for r in rows}) == 1
@@ -582,6 +585,30 @@ def test_a_grading_writes_the_answer_on_its_row_through_the_shared_evaluator(
     assert decision_model.requests[0]["state"] == (
         "You are a refunds agent. Never refund over 100."
     )
+
+
+@pytest.mark.django_db
+def test_ask_rows_reformats_stored_raw_reason_on_read(
+    organization, workspace, user, selection, calls, gate_passes, queued
+):
+    ask = _launch(selection, organization, workspace, user)
+    row = _rows(ask)[0]
+    SimulateEvalResult.objects.filter(id=row.id).update(
+        state=STATE.ANSWERED,
+        label="Yes",
+        reason='Jev chose "Yes" (probability 0.54)',
+    )
+
+    returned = ask_rows(ask)
+    matched = [
+        item for item in returned if item["call_execution_id"] == row.call_execution_id
+    ]
+    assert len(matched) == 1
+    assert matched[0]["reason"] == (
+        'The evaluator selected "Yes" (54%, borderline confidence). '
+        "No text rationale is returned for typed questions."
+    )
+    assert "Jev" not in matched[0]["reason"]
 
 
 @pytest.mark.django_db

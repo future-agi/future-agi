@@ -75,6 +75,19 @@ def test_files_by_hash_route_is_mounted_beside_the_file_route():
     assert read.url_name == "skills-file"
 
 
+def test_replace_version_labels_route_is_mounted():
+    match = resolve(
+        concrete_path(PREFIX + "{skill_id}/versions/{number}/labels/"),
+        urlconf=__name__,
+    )
+    assert match.url_name == "skills-version-labels"
+    assert match.kwargs["number"] == 1
+    view = match.func.view_class
+    assert callable(getattr(view, "put", None))
+    assert getattr(view, "get", None) is None
+    assert getattr(view, "delete", None) is None
+
+
 def test_unknown_path_parameters_are_not_silently_substituted():
     with pytest.raises(AssertionError):
         concrete_path(PREFIX + "{unknown}/")
