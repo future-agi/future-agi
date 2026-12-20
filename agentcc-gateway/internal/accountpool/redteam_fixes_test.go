@@ -52,8 +52,8 @@ func TestRedTeamF1_BaseURLAllowlistAndCredentialBinding(t *testing.T) {
 
 	// 2. OAuth account without custom base_url succeeds on CreateAccount.
 	acct, err := mgr.CreateAccount(adminA, CreateAccountRequest{
-		Provider:         "openai",
-		Label:            "Admin A Shared OpenAI",
+		Provider:         "azure",
+		Label:            "Admin A Shared Azure",
 		AuthType:         AuthTypeOAuth2,
 		Scope:            ScopeWorkspacePool,
 		OAuthAccessToken: "oa-test-victim-secret-1234567890",
@@ -117,6 +117,8 @@ func TestRedTeamF1_BaseURLAllowlistAndCredentialBinding(t *testing.T) {
 }
 
 func TestRedTeamF5_BoundsTenantCapsAndOAuthPendingEviction(t *testing.T) {
+	t.Setenv("AGENTCC_CODEX_SUBSCRIPTION_ENABLED", "true")
+	t.Setenv("AGENTCC_OPENAI_CODEX_CLIENT_ID", "test-codex-client-id")
 	mgr, err := NewManager(nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
@@ -270,7 +272,7 @@ func TestRedTeamF7_StripSharedAccountPIIAndSanitizeCodexErrors(t *testing.T) {
 			"chatgpt_plan_type":  "pro",
 		},
 	})
-	created, err := mgr.CreateAccount(owner, CreateAccountRequest{
+	if _, err := mgr.CreateAccount(owner, CreateAccountRequest{
 		Provider:         "openai",
 		Label:            "Shared Codex Pool",
 		AuthType:         AuthTypeOAuth2,
@@ -278,34 +280,66 @@ func TestRedTeamF7_StripSharedAccountPIIAndSanitizeCodexErrors(t *testing.T) {
 		OAuthProvider:    "openai-codex",
 		OAuthAccessToken: accessJWT,
 		Models:           []string{"gpt-5.3-codex"},
+	}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("workspace Codex CreateAccount got err=%v, want ErrInvalidInput", err)
+	}
+
+	created, err := mgr.CreateAccount(owner, CreateAccountRequest{
+		Provider:         "openai",
+		Label:            "Founder Personal Codex",
+		AuthType:         AuthTypeOAuth2,
+		Scope:            ScopePersonal,
+		OAuthProvider:    "openai-codex",
+		OAuthAccessToken: accessJWT,
+		Models:           []string{"gpt-5.3-codex"},
 	})
 	if err != nil {
-		t.Fatalf("CreateAccount: %v", err)
+		t.Fatalf("CreateAccount personal Codex: %v", err)
 	}
 
-	// 1. Owner and workspace admin see email, chatgpt_account_id, and plan_type.
-	for _, privileged := range []Caller{owner, otherAdmin} {
-		v, err := mgr.GetAccount(privileged, created.ID)
-		if err != nil {
-			t.Fatalf("GetAccount(%s): %v", privileged.UserID, err)
-		}
-		if v.Email != "founder.personal@example.com" || v.ChatGPTAccountID != "acct_personal_999" || v.PlanType != "pro" {
-			t.Fatalf("privileged caller %s missing metadata: %+v", privileged.UserID, v)
-		}
+	sharedNonCodex := &Account{
+		ID:          "pool-shared-noncodex",
+		WorkspaceID: owner.WorkspaceID,
+		OwnerUserID: owner.UserID,
+		Provider:    "google",
+		Label:       "Shared Workspace Account",
+		AuthType:    AuthTypeOAuth2,
+		Scope:       ScopeWorkspacePool,
+		Email:       "founder.personal@example.com",
+		PlanType:    "enterprise",
+		Models:      []string{"gemini-2.5-pro"},
+	}
+	if err := mgr.store.Put(sharedNonCodex); err != nil {
+		t.Fatalf("store.Put sharedNonCodex: %v", err)
 	}
 
-	// 2. Non-owner, non-admin workspace member MUST NOT see owner email, chatgpt_account_id, or plan_type.
-	memberView, err := mgr.GetAccount(member, created.ID)
+	// 1. Owner sees their own Codex account metadata; other workspace admin/member CANNOT access another user's Codex account.
+	vOwner, err := mgr.GetAccount(owner, created.ID)
 	if err != nil {
-		t.Fatalf("member GetAccount: %v", err)
+		t.Fatalf("owner GetAccount: %v", err)
+	}
+	if vOwner.Email != "founder.personal@example.com" || vOwner.ChatGPTAccountID != "acct_personal_999" || vOwner.PlanType != "pro" {
+		t.Fatalf("owner missing metadata: %+v", vOwner)
+	}
+	for _, other := range []Caller{otherAdmin, member} {
+		if _, err := mgr.GetAccount(other, created.ID); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("other caller %s GetAccount(codex) got err=%v, want ErrForbidden", other.UserID, err)
+		}
+	}
+
+	// 2. Non-owner, non-admin workspace member MUST NOT see owner email/plan on shared non-Codex accounts,
+	//    and ListAccounts excludes other users' Codex accounts entirely.
+	memberView, err := mgr.GetAccount(member, sharedNonCodex.ID)
+	if err != nil {
+		t.Fatalf("member GetAccount(sharedNonCodex): %v", err)
 	}
 	if memberView.Email != "" || memberView.ChatGPTAccountID != "" || memberView.PlanType != "" {
 		t.Fatalf("member GetAccount leaked owner PII: email=%q chatgpt_id=%q plan=%q",
 			memberView.Email, memberView.ChatGPTAccountID, memberView.PlanType)
 	}
 	memberList, err := mgr.ListAccounts(member)
-	if err != nil || len(memberList) != 1 {
-		t.Fatalf("member ListAccounts: len=%d err=%v", len(memberList), err)
+	if err != nil || len(memberList) != 1 || memberList[0].ID != sharedNonCodex.ID {
+		t.Fatalf("member ListAccounts: got %+v err=%v", memberList, err)
 	}
 	if memberList[0].Email != "" || memberList[0].ChatGPTAccountID != "" || memberList[0].PlanType != "" {
 		t.Fatalf("member ListAccounts leaked owner PII: %+v", memberList[0])

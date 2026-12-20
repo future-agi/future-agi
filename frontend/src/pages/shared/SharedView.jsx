@@ -228,7 +228,9 @@ export default function SharedView() {
                 : isTrace
                   ? `Shared Trace — ${resourceId?.substring(0, 8) || "..."}`
                   : resourceType === "dashboard"
-                    ? `Shared Dashboard — ${resourceData?.name || resourceId?.substring(0, 8) || "..."}`
+                    ? resourceData?.name
+                      ? `Shared Dashboard — ${resourceData.name}`
+                      : "Shared Dashboard"
                     : resourceType === "project"
                       ? `Shared Project — ${resourceData?.name || resourceId?.substring(0, 8) || "..."}`
                       : "Shared Resource"}
@@ -300,7 +302,7 @@ export default function SharedView() {
                         ? "Shared project"
                         : `Shared ${resourceType || "resource"}`}
             </Typography>
-            {resourceId && (
+            {resourceId && resourceType !== "dashboard" && (
               <Box
                 sx={{
                   display: "flex",
@@ -714,8 +716,8 @@ function SharedDashboardView({ dashboard }) {
               gap: 2,
             }}
           >
-            {widgets.map((widget) => (
-              <DashboardWidgetPreview key={widget.id} widget={widget} />
+            {widgets.map((widget, index) => (
+              <DashboardWidgetPreview key={widget.id ?? index} widget={widget} />
             ))}
           </Box>
         ) : (

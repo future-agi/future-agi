@@ -2414,6 +2414,28 @@ class EvaluationRunner:
                 },
             )
             self._commit_http_result_cells(dataset, row, response, status)
+            from model_hub.services.native_eval_score_sync import (
+                sync_native_eval_score_ref,
+            )
+
+            sync_native_eval_score_ref(
+                source_configs=getattr(self, "source_configs", None),
+                user_eval_metric_id=self.user_eval_metric_id,
+                row_id=row.id,
+                value=value,
+                response=response,
+                status=status,
+                output_column_id=(
+                    self.column.id
+                    if getattr(self, "column", None) is not None
+                    else None
+                ),
+                choice_scores=(
+                    self._effective_choice_scores()
+                    if hasattr(self, "_effective_choice_scores")
+                    else None
+                ),
+            )
         except Exception as e:
             logger.error(
                 "eval_runner_cell_upsert_failed",
