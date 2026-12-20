@@ -197,6 +197,7 @@ class TestCleanupUnusedUploadedBundles:
             agent_definition=agent_def,
             version_number=1,
             description="v1",
+            commit_message="",
         )
         HarnessAgentVersionRuntime.no_workspace_objects.create(
             organization=organization,
