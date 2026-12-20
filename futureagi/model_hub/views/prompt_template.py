@@ -3144,7 +3144,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     def bulk_delete_evaluation_configs(self, request, pk=None):
         """Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction."""
         try:
-            template = self.get_queryset().filter(id=pk).first()
+            try:
+                template = self.get_queryset().filter(id=pk).first()
+            except (DjangoValidationError, ValueError):
+                return self._gm.not_found("Prompt template not found")
             if not template:
                 return self._gm.not_found("Prompt template not found")
 
