@@ -168,6 +168,30 @@ describe("Explore this topic", () => {
     expect(pairAxes(axes, suggested)).toEqual(axes);
   });
 
+  it("falls back to the topic's text attributes of a few values", () => {
+    // A falls-short topic: one Which groups card, Split by suggests the
+    // same attribute, and the topic's attributes fill the second axis.
+    const version = { key: "prompt_version", type: "system" };
+    const attributes = [
+      { key: "shop.order_value", value_type: "number", distinct: 5542 },
+      { key: "shop.account_created", value_type: "string", distinct: 1048 },
+      { key: "shop.returning_customer", value_type: "bool", distinct: 2 },
+      { key: "plan_tier", value_type: "string", distinct: 1 },
+      { key: "channel", value_type: "string", distinct: 4 },
+      { key: "country", value_type: "string", distinct: 5 },
+    ];
+    expect(pairAxes([version], [version], attributes)).toEqual([
+      version,
+      {
+        key: "channel",
+        type: "attribute",
+        value_type: "string",
+        label: "Channel",
+      },
+    ]);
+    expect(pairAxes([version], [], attributes.slice(0, 4))).toEqual([version]);
+  });
+
   it("opens at the evals view when sent from Evals vs users", async () => {
     const scrolled = vi.fn();
     window.HTMLElement.prototype.scrollIntoView = scrolled;

@@ -1,6 +1,7 @@
 import { metric, shortDay } from "../exploreModel";
 import { MEASURES } from "../measures";
 import { chartMarks, releaseStep } from "../live/evalLinesModel";
+import { sliceAttrLabel } from "../topicSessionsLink";
 
 // The live topic page's rules, apart from its components: the order its
 // sections tell the topic's story in, the words of its No errors chip and
@@ -288,15 +289,35 @@ export function evalsSince(lead, releases, evalChanged = null) {
   return step?.mark?.name || null;
 }
 
+// A topic attribute the grid can cross: text, with a few values.
+const PAIR_VALUES_MAX = 12;
+
+const pairAttribute = (item) =>
+  typeof item?.key === "string" &&
+  item.value_type === "string" &&
+  item.distinct >= 2 &&
+  item.distinct <= PAIR_VALUES_MAX
+    ? {
+        key: item.key,
+        type: "attribute",
+        value_type: "string",
+        label: sliceAttrLabel(item.key),
+      }
+    : null;
+
 /**
  * The two attributes "One group, or two together?" crosses: the Which
- * groups cards' first, then the ones Split by suggests for the topic, each
- * key once. Fewer than two draws no grid.
+ * groups cards' first, then the ones Split by suggests for the topic, then
+ * the topic's own text attributes of a few values each (most held first),
+ * each key once. A falls-short topic often has one Which groups card and
+ * no other suggestion, so the last fills its second axis. Fewer than two
+ * draws no grid.
  */
-export function pairAxes(axes, suggested) {
+export function pairAxes(axes, suggested, attributes) {
   const out = [];
   const seen = new Set();
-  for (const item of [...(axes ?? []), ...(suggested ?? [])]) {
+  const held = (attributes ?? []).map(pairAttribute).filter(Boolean);
+  for (const item of [...(axes ?? []), ...(suggested ?? []), ...held]) {
     const key = item?.key;
     if (!key || seen.has(key)) continue;
     seen.add(key);
