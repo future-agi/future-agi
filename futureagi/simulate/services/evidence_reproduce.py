@@ -517,9 +517,9 @@ def _launch_reproduce_chunks(
             else f"evidence-repro:{evidence_import.id}:c{idx}"
         )
         try:
-            canceled_link = canceled_links.get(idx)
-            if canceled_link is not None:
-                canceled_link.delete()
+            link_to_delete = canceled_links.get(idx)
+            if link_to_delete is not None:
+                link_to_delete.delete()
             run, created = create_selected_harness_run(
                 environment,
                 scenario_keys=[c.scenario_key for c in target_cases],
