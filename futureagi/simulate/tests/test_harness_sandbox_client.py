@@ -1,3 +1,4 @@
+import hashlib
 import io
 from types import SimpleNamespace
 
@@ -12,6 +13,10 @@ from simulate.services.harness_sandbox import (
 )
 
 TOKEN = "tok-sentinel-9548"
+
+
+def _short_sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
 @pytest.fixture
@@ -162,6 +167,12 @@ def test_a_403_off_the_connect_path_is_kept_as_rejected(sandbox):
         f"{TOKEN}\x00",
         f"{TOKEN}\x0b",
         f"{TOKEN}\x7f",
+        f"{TOKEN}\x80",
+        f"{TOKEN}\x85",
+        f"{TOKEN}\x9f",
+        f"{TOKEN}\xa0",
+        f"{TOKEN}\xad",
+        f"{TOKEN}\xe9",
         "   ",
     ],
     ids=[
@@ -175,6 +186,12 @@ def test_a_403_off_the_connect_path_is_kept_as_rejected(sandbox):
         "embedded-nul",
         "embedded-vt",
         "embedded-del",
+        "c1-start",
+        "c1-nel",
+        "c1-end",
+        "nbsp",
+        "soft-hyphen",
+        "latin-1-non-ascii",
         "whitespace-only",
     ],
 )
@@ -513,7 +530,7 @@ def test_an_unreachable_sandbox_shows_a_fixed_sentence(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("raw_msg", "expected_code", "expected_kit_message"),
+    ("raw_msg", "expected_code", "expected_clean_msg"),
     [
         (
             "Value error, future_sandbox_config_flag",
@@ -529,7 +546,7 @@ def test_an_unreachable_sandbox_shows_a_fixed_sentence(monkeypatch):
     ids=["unknown-slug", "free-form-prose"],
 )
 def test_a_configuration_refusal_with_unknown_code_stays_our_side_and_logs_error(
-    sandbox, monkeypatch, raw_msg, expected_code, expected_kit_message
+    sandbox, monkeypatch, raw_msg, expected_code, expected_clean_msg
 ):
     refusal_logs = []
 
@@ -557,13 +574,20 @@ def test_a_configuration_refusal_with_unknown_code_stays_our_side_and_logs_error
 
     assert str(caught.value) == our_side_sentence(expected_code)
     assert "sk-live" not in str(caught.value)
+    assert "sk-live" not in repr(refusal_logs)
     assert "Try again" not in str(caught.value)
     assert "try again" not in str(caught.value)
     assert refusal_logs == [
         (
             "error",
             "harness_sandbox_refusal_on_our_side",
-            {"code": expected_code, "kit_message": expected_kit_message},
+            {
+                "code": expected_code,
+                "status_code": 500,
+                "path": "/v1/jobs",
+                "message_len": len(expected_clean_msg),
+                "message_sha256": _short_sha256(expected_clean_msg),
+            },
         )
     ]
 
@@ -598,10 +622,10 @@ def test_a_configuration_refusal_with_empty_msg_falls_back_to_generic_5xx(
     )
 
 
-def test_a_non_json_5xx_response_logs_body_text_and_stays_unavailable(
+def test_a_non_json_5xx_response_logs_metadata_and_stays_unavailable(
     monkeypatch, sandbox_logs
 ):
-    html = "<html><body>502 Bad Gateway</body></html>"
+    html = "<html><body>502 Bad Gateway sk-live-502</body></html>"
 
     def fake_request(method, url, *, headers, timeout, **kwargs):
         def bad_json():
@@ -620,45 +644,55 @@ def test_a_non_json_5xx_response_logs_body_text_and_stays_unavailable(
         "few minutes."
     )
     assert "<html>" not in str(caught.value)
+    assert "<html>" not in repr(sandbox_logs)
+    assert "sk-live" not in repr(sandbox_logs)
     assert sandbox_logs == [
         (
             "warning",
             "harness_sandbox_unavailable",
-            {"status_code": 502, "kit_detail": html},
+            {
+                "status_code": 502,
+                "path": "/v1/jobs",
+                "detail_len": len(html),
+                "detail_sha256": _short_sha256(html),
+            },
         )
     ]
 
 
-def test_a_non_json_4xx_on_connect_path_falls_back_without_echoing_html(monkeypatch):
-    html = "<html><body>413 Request Entity Too Large</body></html>"
-    expected = refusal_sentence("")
-    refusal_logs = []
-
-    class _RefusalLog:
-        def error(self, event, **fields):
-            refusal_logs.append(("error", event, fields))
-
-        def warning(self, event, **fields):
-            refusal_logs.append(("warning", event, fields))
+@pytest.mark.parametrize("status_code", [404, 413])
+def test_a_non_json_4xx_on_connect_path_is_our_side_and_logged_at_error(
+    monkeypatch, sandbox_logs, status_code
+):
+    html = f"<html><body>{status_code} Proxy Error sk-live-html</body></html>"
 
     def fake_request(method, url, *, headers, timeout, **kwargs):
         def bad_json():
             raise ValueError("not json")
 
-        return SimpleNamespace(status_code=413, json=bad_json, text=html)
+        return SimpleNamespace(status_code=status_code, json=bad_json, text=html)
 
-    monkeypatch.setattr(harness_refusals, "logger", _RefusalLog())
     monkeypatch.setattr(harness_sandbox.requests, "request", fake_request)
     client = HarnessSandboxClient(base_url="http://sandbox.test", token=TOKEN)
 
-    with pytest.raises(HarnessSandboxRejected) as caught:
+    with pytest.raises(HarnessSandboxUnavailable) as caught:
         client.submit({"source_id": "abc"})
 
-    assert caught.value.status_code == 413
-    assert str(caught.value) == expected
+    assert str(caught.value) == our_side_sentence("sandbox_unexpected_response")
     assert "<html>" not in str(caught.value)
-    assert refusal_logs == [
-        ("warning", "harness_sandbox_refusal_unknown", {"kit_message": html})
+    assert "<html>" not in repr(sandbox_logs)
+    assert "sk-live" not in repr(sandbox_logs)
+    assert sandbox_logs == [
+        (
+            "error",
+            "harness_sandbox_non_json_refusal",
+            {
+                "status_code": status_code,
+                "path": "/v1/jobs",
+                "body_len": len(html),
+                "body_sha256": _short_sha256(html),
+            },
+        )
     ]
 
 
@@ -682,12 +716,102 @@ def test_a_non_json_4xx_off_connect_path_uses_plain_text_body(monkeypatch):
 @pytest.mark.parametrize(
     ("body", "raw_text"),
     [
+        (
+            {"error": "bad_request", "secret": "sk-live-999"},
+            '{"error": "bad_request", "secret": "sk-live-999"}',
+        ),
+        (["raw-secret-sk-live-999"], '["raw-secret-sk-live-999"]'),
+        ({}, "{}"),
+    ],
+    ids=["dict-without-detail", "list-json", "empty-dict"],
+)
+def test_a_json_4xx_without_detail_off_connect_path_does_not_leak_raw_body(
+    monkeypatch, sandbox_logs, body, raw_text
+):
+    def fake_request(method, url, *, headers, timeout, **kwargs):
+        return SimpleNamespace(status_code=400, json=lambda: body, text=raw_text)
+
+    monkeypatch.setattr(harness_sandbox.requests, "request", fake_request)
+    client = HarnessSandboxClient(base_url="http://sandbox.test", token=TOKEN)
+
+    with pytest.raises(HarnessSandboxRejected) as caught:
+        client.get("job-1")
+
+    assert caught.value.status_code == 400
+    assert str(caught.value) == "unknown error"
+    assert "sk-live" not in str(caught.value)
+    assert "bad_request" not in str(caught.value)
+    assert "sk-live" not in repr(sandbox_logs)
+    assert sandbox_logs == [
+        (
+            "warning",
+            "harness_sandbox_rejected_without_detail",
+            {
+                "status_code": 400,
+                "path": "/v1/jobs/job-1",
+                "body_len": len(raw_text),
+                "body_sha256": _short_sha256(raw_text),
+            },
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        {"message": "github_ref_invalid"},
+        [{"message": "Value error, github_ref_invalid"}],
+        [{"msg": "   ", "message": "github_ref_invalid"}],
+    ],
+    ids=["dict-message", "list-message", "blank-msg-fallback-to-message"],
+)
+def test_connect_path_reads_message_keyed_detail_entries(sandbox, detail):
+    client = sandbox(422, detail=detail)
+
+    with pytest.raises(HarnessSandboxRejected) as caught:
+        client.submit({"github_repository": "acme/agent"})
+
+    assert caught.value.status_code == 422
+    assert str(caught.value) == refusal_sentence("github_ref_invalid")
+
+
+def test_connect_path_unrecognized_dict_detail_logs_metadata_without_raw_text(
+    sandbox, sandbox_logs
+):
+    detail = {"error": "unexpected", "input": "sk-live-secret"}
+    client = sandbox(400, detail=detail)
+
+    with pytest.raises(HarnessSandboxRejected) as caught:
+        client.submit({"github_repository": "acme/agent"})
+
+    assert caught.value.status_code == 400
+    assert str(caught.value).startswith("The agent sandbox refused this.")
+    assert "sk-live-secret" not in str(caught.value)
+    assert "sk-live-secret" not in repr(sandbox_logs)
+    raw = str(detail)
+    assert sandbox_logs == [
+        (
+            "warning",
+            "harness_sandbox_refusal_unparsed",
+            {
+                "status_code": 400,
+                "path": "/v1/jobs",
+                "detail_len": len(raw),
+                "detail_sha256": _short_sha256(raw),
+            },
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("body", "raw_text"),
+    [
         ({"error": "bad_gateway"}, '{"error": "bad_gateway"}'),
         (["bad_gateway"], '["bad_gateway"]'),
     ],
     ids=["dict-without-detail", "non-dict-json"],
 )
-def test_a_json_5xx_without_detail_falls_back_to_response_text_in_logs(
+def test_a_json_5xx_without_detail_logs_metadata_without_raw_body(
     monkeypatch, sandbox_logs, body, raw_text
 ):
     def fake_request(method, url, *, headers, timeout, **kwargs):
@@ -704,11 +828,17 @@ def test_a_json_5xx_without_detail_falls_back_to_response_text_in_logs(
         "few minutes."
     )
     assert "bad_gateway" not in str(caught.value)
+    assert "bad_gateway" not in repr(sandbox_logs)
     assert sandbox_logs == [
         (
             "warning",
             "harness_sandbox_unavailable",
-            {"status_code": 502, "kit_detail": raw_text},
+            {
+                "status_code": 502,
+                "path": "/v1/jobs",
+                "detail_len": len(raw_text),
+                "detail_sha256": _short_sha256(raw_text),
+            },
         )
     ]
 
@@ -717,7 +847,8 @@ def test_a_json_5xx_without_detail_falls_back_to_response_text_in_logs(
 def test_connect_path_408_and_429_are_transient_unavailability(
     sandbox, sandbox_logs, status_code
 ):
-    client = sandbox(status_code, detail="upstream rate limit or timeout")
+    raw_detail = "upstream rate limit or timeout sk-live-429"
+    client = sandbox(status_code, detail=raw_detail)
 
     with pytest.raises(HarnessSandboxUnavailable) as caught:
         client.submit({"github_repository": "acme/agent"})
@@ -728,13 +859,16 @@ def test_connect_path_408_and_429_are_transient_unavailability(
     )
     assert "agent source" not in str(caught.value)
     assert "upstream rate limit" not in str(caught.value)
+    assert "sk-live" not in repr(sandbox_logs)
     assert sandbox_logs == [
         (
             "warning",
             "harness_sandbox_unavailable",
             {
                 "status_code": status_code,
-                "kit_detail": "upstream rate limit or timeout",
+                "path": "/v1/jobs",
+                "detail_len": len(raw_detail),
+                "detail_sha256": _short_sha256(raw_detail),
             },
         )
     ]

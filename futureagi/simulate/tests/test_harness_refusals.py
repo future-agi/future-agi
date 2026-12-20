@@ -6,6 +6,7 @@ platform can cause says so and keeps the code for support; any other code gets a
 sentence and its code, never the kit's own message.
 """
 
+import hashlib
 import re
 
 import pytest
@@ -112,16 +113,20 @@ PLATFORM_CODES = [
 ]
 
 
+def _short_sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
 @pytest.fixture
 def logged(monkeypatch):
     seen = []
 
     class _Log:
         def error(self, event, **fields):
-            seen.append(("error", event, fields.get("code"), fields.get("kit_message")))
+            seen.append(("error", event, fields))
 
         def warning(self, event, **fields):
-            seen.append(("warning", event, fields.get("kit_message")))
+            seen.append(("warning", event, fields))
 
     monkeypatch.setattr(harness_refusals, "logger", _Log())
     return seen
@@ -198,8 +203,18 @@ def test_a_code_only_the_platform_causes_says_so_never_says_retry_and_is_logged(
     if re.fullmatch(r"[a-z][a-z0-9_]*", code):
         assert shown == code
     assert sentence.endswith(".")
-    # The kit's full message goes to the server log with the code.
-    assert logged == [("error", "harness_sandbox_refusal_on_our_side", shown, message)]
+    # Only the validated code plus message length/hash go to the server log.
+    assert logged == [
+        (
+            "error",
+            "harness_sandbox_refusal_on_our_side",
+            {
+                "code": shown,
+                "message_len": len(message),
+                "message_sha256": _short_sha256(message),
+            },
+        )
+    ]
 
 
 def test_our_side_sentence_uses_the_no_retry_wording():
@@ -236,8 +251,19 @@ def test_an_unknown_code_gets_a_generic_sentence_never_the_kits_message(
     if message and message != code:
         assert message not in sentence
     assert "SOME_NAME" not in sentence and "sk-live" not in sentence
-    # The kit's message goes to the server log, not to the page.
-    assert logged == [("warning", "harness_sandbox_refusal_unknown", message)]
+    # Raw upstream prose never reaches server logs; only validated code and length/hash do.
+    assert "SOME_NAME" not in repr(logged) and "sk-live" not in repr(logged)
+    assert logged == [
+        (
+            "warning",
+            "harness_sandbox_refusal_unknown",
+            {
+                "code": code,
+                "message_len": len(message),
+                "message_sha256": _short_sha256(message),
+            },
+        )
+    ]
 
 
 @pytest.mark.parametrize(
@@ -317,6 +343,15 @@ def test_configuration_refusal_sentence_always_logs_error_and_stays_our_side(
     assert sentence == our_side_sentence(expected_code)
     assert "Try again" not in sentence and "try again" not in sentence
     assert "sk-live" not in sentence and "SOME_DETAIL" not in sentence
+    assert "sk-live" not in repr(logged) and "SOME_DETAIL" not in repr(logged)
     assert logged == [
-        ("error", "harness_sandbox_refusal_on_our_side", expected_code, message)
+        (
+            "error",
+            "harness_sandbox_refusal_on_our_side",
+            {
+                "code": expected_code,
+                "message_len": len(message),
+                "message_sha256": _short_sha256(message),
+            },
+        )
     ]
