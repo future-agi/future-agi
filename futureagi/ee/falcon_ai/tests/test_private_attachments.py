@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from minio.error import S3Error
 from rest_framework.test import APIClient
 
 from ee.falcon_ai.consumers import FalconAIConsumer
@@ -58,18 +59,39 @@ class _InMemoryPolicyStorageSDK:
     def bucket_exists(self, bucket: str) -> bool:
         return True
 
+    def make_bucket(self, bucket: str) -> None:
+        return None
+
     def get_bucket_policy(self, bucket: str) -> str:
         return json.dumps(self.policy)
 
     def set_bucket_policy(self, bucket: str, policy_json: str) -> None:
         self.policy = json.loads(policy_json)
 
+    def delete_bucket_policy(self, bucket: str) -> None:
+        self.policy = {"Version": "2012-10-17", "Statement": []}
+
     def put_object(
-        self, bucket: str, object_key: str, data, size, content_type, metadata=None
+        self,
+        bucket_name: str,
+        object_name: str,
+        data,
+        length,
+        content_type="application/octet-stream",
+        metadata=None,
     ):
-        self.objects[(bucket, object_key)] = data.read()
+        self.objects[(bucket_name, object_name)] = data.read()
 
     def get_object(self, bucket: str, object_key: str):
+        if (bucket, object_key) not in self.objects:
+            raise S3Error(
+                None,
+                "NoSuchKey",
+                "The specified key does not exist.",
+                object_key,
+                "",
+                "",
+            )
         return _FakeObjectResponse(self.objects[(bucket, object_key)])
 
     def remove_object(self, bucket: str, object_key: str):

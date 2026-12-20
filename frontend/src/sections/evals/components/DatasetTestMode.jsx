@@ -43,6 +43,7 @@ import { buildTree } from "./columnTree";
 import RequiredMark from "src/components/RequiredMark";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import ContentSkeleton from "src/components/content-skeleton";
+import { datasetMappingValueFits } from "../utils/evalTestMapping";
 
 const DATASET_PAGE_SIZE = 25;
 
@@ -759,6 +760,14 @@ const DatasetTestMode = React.forwardRef(
       contextOptions = ["variables_only"],
       errorLocalizerEnabled = false,
       initialMapping = null,
+      // Optional: the variable→column mapping saved with the viewed eval
+      // version. Applied by the auto-map below, for each unmapped variable
+      // whose saved column exists in the chosen dataset, ahead of name
+      // matching. Unlike initialMapping it survives picking a dataset.
+      preferredMapping = null,
+      // Called with { mapping } whenever it changes, so Save Version can keep
+      // it with the version.
+      onTestMappingChange,
       isComposite = false,
       compositeAdhocConfig = null,
       sourceColumns,
@@ -1160,14 +1169,29 @@ const DatasetTestMode = React.forwardRef(
       });
     }, [variables]);
 
-    // Auto-map variables to columns when names match (case-insensitive)
+    const preferredMappingRef = useRef(preferredMapping);
+    preferredMappingRef.current = preferredMapping;
+    const onTestMappingChangeRef = useRef(onTestMappingChange);
+    onTestMappingChangeRef.current = onTestMappingChange;
+    useEffect(() => {
+      onTestMappingChangeRef.current?.({ mapping });
+    }, [mapping]);
+
+    // Auto-map variables to columns: the saved mapping first, then names
+    // that match (case-insensitive)
     useEffect(() => {
       if (!columnNames.length || !variables.length) return;
+      const preferred = preferredMappingRef.current || {};
       setMapping((prev) => {
         const next = { ...prev };
         let changed = false;
         variables.forEach((v) => {
           if (next[v]) return; // Already mapped
+          if (datasetMappingValueFits(preferred[v], columnNames)) {
+            next[v] = preferred[v];
+            changed = true;
+            return;
+          }
           const vt = v.trim();
           // Try exact match, then case-insensitive, then trimmed+normalized
           const exact = columnNames.find((c) => c === vt);
@@ -2114,6 +2138,8 @@ DatasetTestMode.propTypes = {
   onReadyChange: PropTypes.func,
   onClearResult: PropTypes.func,
   initialMapping: PropTypes.object,
+  preferredMapping: PropTypes.object,
+  onTestMappingChange: PropTypes.func,
   sourceColumns: PropTypes.array,
   extraColumns: PropTypes.array,
   isComposite: PropTypes.bool,

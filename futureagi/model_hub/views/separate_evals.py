@@ -137,7 +137,11 @@ from model_hub.serializers.eval_runner import (
     UpdateColumnConfigSerializer,
     UpdateEvalTemplateSerializer,
 )
-from model_hub.services import composite_versions, eval_template_audit
+from model_hub.services import (
+    composite_versions,
+    eval_template_audit,
+    eval_test_mapping,
+)
 from model_hub.services.composite_versions import (
     CompositeVersionNotRestorable,
     _resolve_child_pinned_versions,
@@ -5000,6 +5004,7 @@ class EvalTemplateVersionListView(APIView):
                         eval_tags=list(resolved["eval_tags"] or []),
                         choices=resolved["choices"],
                         choices_map=cs.get("choices_map") or cs.get("choicesMap") or {},
+                        test_mapping=v.test_mapping,
                     )
                 )
 
@@ -5052,6 +5057,16 @@ class EvalTemplateVersionCreateView(APIView):
 
             organization = (
                 getattr(request, "organization", None) or request.user.organization
+            )
+
+            try:
+                test_mapping_update = eval_test_mapping.normalize_test_mapping(
+                    req.test_mapping
+                )
+            except eval_test_mapping.EvalTestMappingError as exc:
+                return self._gm.bad_request(str(exc))
+            test_mapping_update = _drop_inaccessible_tracing_project(
+                test_mapping_update, request, organization
             )
 
             from model_hub.utils.jev_templates import validate_jev_template_save
@@ -5117,6 +5132,17 @@ class EvalTemplateVersionCreateView(APIView):
                 if jev_error is not None:
                     return jev_error
 
+                # Test panel inputs: tabs this save carries replace the saved
+                # ones; tabs it leaves out are carried from the current default.
+                test_mapping_kwargs = {}
+                if test_mapping_update:
+                    test_mapping_kwargs["test_mapping"] = (
+                        eval_test_mapping.merge_test_mapping(
+                            EvalTemplateVersion.objects.current_test_mapping(template),
+                            test_mapping_update,
+                        )
+                    )
+
                 _content_before = content_sha256(template)
                 version = EvalTemplateVersion.objects.create_version(
                     eval_template=template,
@@ -5128,6 +5154,7 @@ class EvalTemplateVersionCreateView(APIView):
                     organization=organization,
                     workspace=getattr(template, "workspace", None),
                     make_default=True,
+                    **test_mapping_kwargs,
                 )
 
                 update_fields = _apply_version_snapshot_to_template(template, version)
@@ -5147,6 +5174,7 @@ class EvalTemplateVersionCreateView(APIView):
                 id=str(version.id),
                 version_number=version.version_number,
                 is_default=version.is_default,
+                test_mapping=version.test_mapping,
             )
             return self._gm.success_response(response.model_dump())
 
@@ -5358,6 +5386,13 @@ class RestoreVersionView(APIView):
                         choices=resolved["choices"],
                         multi_choice=resolved["multi_choice"],
                         make_default=True,
+                        # The restored version's own test panel inputs; a
+                        # version saved before they existed keeps the current.
+                        **(
+                            {"test_mapping": copy.deepcopy(source_version.test_mapping)}
+                            if source_version.test_mapping is not None
+                            else {}
+                        ),
                     )
 
                     EvalTemplateVersion.objects.filter(
@@ -5440,6 +5475,28 @@ def _get_accessible_eval_template(
 
 def _request_organization(request):
     return getattr(request, "organization", None) or request.user.organization
+
+
+def _drop_inaccessible_tracing_project(test_mapping, request, organization):
+    """Keep the saved Tracing project only when the caller can see it.
+
+    The id is only echoed back to preselect the project picker, and the
+    trace reads stay scoped to the caller, but a version must not record a
+    project from another organization or workspace.
+    """
+    project_id = eval_test_mapping.tracing_project_id(test_mapping)
+    if project_id is None:
+        return test_mapping
+    from tracer.models.project import Project
+
+    visible = (
+        Project.objects.filter(id=project_id, organization=organization)
+        .filter(_request_workspace_filter(request))
+        .exists()
+    )
+    if visible:
+        return test_mapping
+    return eval_test_mapping.without_tracing_project(test_mapping)
 
 
 def _request_workspace_filter(request, field_name="workspace"):
