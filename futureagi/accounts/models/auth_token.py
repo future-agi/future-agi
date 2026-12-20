@@ -1,4 +1,5 @@
 import uuid
+from typing import ClassVar
 
 from django.db import models
 
@@ -53,9 +54,11 @@ class AuthTokenNoWorkspaceManager(NoWorkspaceFilterManager):
 
 
 class AuthToken(BaseModel):
-    objects = AuthTokenManager()
-    all_objects = AuthTokenAllObjectsManager()
-    no_workspace_objects = AuthTokenNoWorkspaceManager()
+    objects: ClassVar[AuthTokenManager] = AuthTokenManager()
+    all_objects: ClassVar[AuthTokenAllObjectsManager] = AuthTokenAllObjectsManager()
+    no_workspace_objects: ClassVar[AuthTokenNoWorkspaceManager] = (
+        AuthTokenNoWorkspaceManager()
+    )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
