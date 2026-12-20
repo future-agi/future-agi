@@ -18,7 +18,7 @@ from tracer.queries import feed
 
 def _mock_reader(trace_ids, start_times=None):
     reader = MagicMock()
-    reader.session_trace_ids.return_value = trace_ids
+    reader.session_trace_ids_map.return_value = {"sess-A": trace_ids}
     reader.per_trace_root_span_start_times.return_value = start_times or {}
     cm = MagicMock()
     cm.__enter__.return_value = reader
@@ -32,7 +32,7 @@ def test_session_traces_map_resolves_via_ch_with_threaded_project_id():
         out = feed._session_traces_map(["sess-A"], "proj-1")
 
     # Members come from CH, pinned to the project the caller threaded in.
-    reader.session_trace_ids.assert_called_once_with("proj-1", "sess-A")
+    reader.session_trace_ids_map.assert_called_once_with("proj-1", ["sess-A"])
     assert set(out["sess-A"]) == {"t1", "t2"}
 
 
@@ -71,7 +71,7 @@ def test_session_traces_map_empty_when_ch_has_no_members():
     with patch.object(feed, "get_reader", return_value=cm):
         out = feed._session_traces_map(["sess-A"], "proj-1")
 
-    reader.session_trace_ids.assert_called_once_with("proj-1", "sess-A")
+    reader.session_trace_ids_map.assert_called_once_with("proj-1", ["sess-A"])
     assert out == {}
 
 

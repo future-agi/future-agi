@@ -1,10 +1,6 @@
 import { Button } from "@mui/material";
 import React from "react";
 import SvgColor from "src/components/svg-color";
-import {
-  GeneratePromptButton,
-  GeneratePromptButtonIcon,
-} from "../../../../components/PromptCards/PromptCardStyleComponents";
 import PropTypes from "prop-types";
 import { VIEW } from "../../store";
 
@@ -32,42 +28,20 @@ export default function HeaderActions({
           startIcon={
             <SvgColor
               src="/assets/icons/navbar/hugeicons.svg"
-              sx={{
-                width: "16px",
-                height: "16px",
-                color: "text.primary",
-              }}
+              width="16px"
+              sx={{ color: "text.primary" }}
             />
           }
           onClick={onOpenImportDatasetDrawer}
           sx={{
             color: "text.primary",
             border: "1px solid",
-            fontSize: "12px",
-            fontWeight: 400,
-            borderColor: "whiteScale.500",
-            paddingX: 3,
+            borderColor: "divider",
           }}
         >
           Import from Dataset
         </Button>
       )}
-      <GeneratePromptButton
-        // onClick={handleGenerateDataClick}
-        startIcon={<GeneratePromptButtonIcon />}
-        size="small"
-        borderRadius={"4px"}
-        padding="5px 12px"
-        height="30px"
-        disabled={disabled}
-        sx={{
-          "& .svg-color": {
-            mr: 1,
-          },
-        }}
-      >
-        Generate Sample Data
-      </GeneratePromptButton>
     </>
   );
 }

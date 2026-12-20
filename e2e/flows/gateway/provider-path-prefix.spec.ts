@@ -3,9 +3,9 @@ import { test, expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 
-// docker-compose.distributed.yml AGENTCC_ADMIN_TOKEN default. This flow talks to the
+// The stack's generated AGENTCC_ADMIN_TOKEN (bin/e2e). This flow talks to the
 // managed E2E gateway's admin read endpoint to prove Django pushed the value.
-const GATEWAY_ADMIN_TOKEN = 'local-dev-only-admin-token-replace-me';
+const GATEWAY_ADMIN_TOKEN = E2E.gatewayAdminToken;
 const UI_READY = 60_000;
 
 interface ProviderCredentialResponse {
@@ -62,9 +62,6 @@ test('GW-E2E-002: custom provider keeps an explicitly empty API path prefix', {
   // The prefix is deliberately not `/v1`: that is also the Django read default
   // (`views/gateway.py`) and the form default (`utils.js`), so the hydration
   // assertion below would pass off a default even if the seed never landed.
-  // `base_url` is the one public host under `e2e/flows/`; listing models from it
-  // is EXPECTED to fail, and that failure is load-bearing, because the "type
-  // manually" placeholder only renders while `modelOptions` is empty.
   const created = await actor.api.post<ProviderCredentialResponse>(
     '/agentcc/provider-credentials/',
     {
@@ -82,27 +79,46 @@ test('GW-E2E-002: custom provider keeps an explicitly empty API path prefix', {
   });
 
   await page.goto('/dashboard/gateway/providers/config');
-  const providerCard = page.locator('.MuiCard-root').filter({ hasText: providerName });
-  await expect(providerCard).toBeVisible({ timeout: UI_READY });
-  await providerCard.getByTitle('Edit provider').click();
+  const dialog = page.getByRole('dialog');
+  const openAdvanced = async () => {
+    const toggle = dialog.getByRole('button', { name: 'Advanced connection settings' });
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
+      await toggle.click();
+    }
+  };
+  const editButton = page.getByRole('button', { name: `Edit provider ${providerName}`, exact: true });
+  await expect(editButton).toBeVisible({ timeout: UI_READY });
+  await editButton.click();
 
-  const prefixInput = page.getByLabel('API Path Prefix');
+  // Wait for saved-model hydration (fetch_models with saved_models_only: true) before editing.
+  await expect(dialog.locator('.MuiAutocomplete-tag')).toHaveText([modelName], { timeout: UI_READY });
+  await openAdvanced();
+  const prefixInput = dialog.getByLabel('API path prefix');
   await expect(prefixInput).toHaveValue('/openai/v1', { timeout: UI_READY });
   await prefixInput.fill('');
-  await page.getByPlaceholder(/type manually/i).fill(manuallyAddedModel);
-  await page.getByPlaceholder(/type manually/i).press('Enter');
-  await expect(page.getByRole('button', { name: 'Save Changes' })).toBeEnabled({ timeout: UI_READY });
+  // A new prefix sends the stored key to a new path, so it is entered again.
+  await dialog.getByLabel(/^API key/).fill(`e2e-key-next-${suffix}`);
+  const modelInput = dialog.getByLabel('Model ID');
+  await modelInput.fill(manuallyAddedModel);
+  await modelInput.press('Enter');
+  await expect(dialog.locator('.MuiAutocomplete-tag')).toHaveText(
+    [modelName, manuallyAddedModel],
+    { timeout: UI_READY },
+  );
+  await expect(dialog.getByRole('button', { name: 'Save changes' })).toBeEnabled({ timeout: UI_READY });
 
   const updateResponse = page.waitForResponse(
     (response) => response.url().includes('/agentcc/gateways/default/update-provider/')
       && response.request().method() === 'POST',
     { timeout: UI_READY },
   );
-  await page.getByRole('button', { name: 'Save Changes' }).click();
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
   expect((await updateResponse).status()).toBe(200);
+  await expect(dialog).toBeHidden({ timeout: UI_READY });
 
-  await providerCard.getByTitle('Edit provider').click();
-  await expect(page.getByLabel('API Path Prefix')).toHaveValue('', { timeout: UI_READY });
+  await editButton.click();
+  await openAdvanced();
+  await expect(dialog.getByLabel('API path prefix')).toHaveValue('', { timeout: UI_READY });
 
   const credential = await actor.api.get<ProviderCredentialResponse>(
     `/agentcc/provider-credentials/${created.result.id}/`,

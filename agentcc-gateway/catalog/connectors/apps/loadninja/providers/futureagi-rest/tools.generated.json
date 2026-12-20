@@ -1,0 +1,636 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://support.smartbear.com/loadninja/docs/api/index.html",
+    "sha256": "3c0f1c4ca7de8e73360da9ca268a7167cf8e369432395de42c4107d6b8e36a6c"
+  },
+  "tools": [
+    {
+      "name": "list_ln_projects",
+      "title": "List SmartBear LoadNinja ln projects",
+      "description": "Retrieve a paginated list of ln projects from SmartBear LoadNinja.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ln projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ln_project",
+      "title": "Get SmartBear LoadNinja ln project",
+      "description": "Fetch full details for one SmartBear LoadNinja ln project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "SmartBear LoadNinja ln project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ln_project",
+      "title": "Create SmartBear LoadNinja ln project",
+      "description": "Create a new ln project record in SmartBear LoadNinja.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "LoadNinja project name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ln_project",
+      "title": "Delete SmartBear LoadNinja ln project",
+      "description": "Permanently delete a ln project from SmartBear LoadNinja.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "SmartBear LoadNinja ln project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ln_scenarios",
+      "title": "List SmartBear LoadNinja ln scenarios",
+      "description": "Retrieve a paginated list of ln scenarios from SmartBear LoadNinja.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ln scenarios per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ln_scenario",
+      "title": "Get SmartBear LoadNinja ln scenario",
+      "description": "Fetch full details for one SmartBear LoadNinja ln scenario by scenario_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/scenarios/{scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "scenario_id": {
+            "type": "string",
+            "description": "SmartBear LoadNinja ln scenario identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com",
+        "required": [
+          "project_id",
+          "scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ln_scenario",
+      "title": "Create SmartBear LoadNinja ln scenario",
+      "description": "Create a new ln scenario record in SmartBear LoadNinja.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Load test scenario name"
+          },
+          "vuCount": {
+            "type": "integer",
+            "description": "Virtual user browser count"
+          },
+          "durationMinutes": {
+            "type": "integer",
+            "description": "Run duration minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com",
+        "required": [
+          "project_id",
+          "name",
+          "vuCount",
+          "durationMinutes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ln_scenario",
+      "title": "Update SmartBear LoadNinja ln scenario",
+      "description": "Update fields on an existing SmartBear LoadNinja ln scenario.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}/scenarios/{scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "scenario_id": {
+            "type": "string",
+            "description": "SmartBear LoadNinja ln scenario identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Load test scenario name"
+          },
+          "vuCount": {
+            "type": "integer",
+            "description": "Virtual user browser count"
+          },
+          "durationMinutes": {
+            "type": "integer",
+            "description": "Run duration minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com",
+        "required": [
+          "project_id",
+          "scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ln_scenario",
+      "title": "Delete SmartBear LoadNinja ln scenario",
+      "description": "Permanently delete a ln scenario from SmartBear LoadNinja.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/scenarios/{scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "scenario_id": {
+            "type": "string",
+            "description": "SmartBear LoadNinja ln scenario identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com",
+        "required": [
+          "project_id",
+          "scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ln_runs",
+      "title": "List SmartBear LoadNinja ln runs",
+      "description": "Retrieve a paginated list of ln runs from SmartBear LoadNinja.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ln runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ln_run",
+      "title": "Get SmartBear LoadNinja ln run",
+      "description": "Fetch full details for one SmartBear LoadNinja ln run by run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/runs/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "SmartBear LoadNinja ln run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ln_ui_tests",
+      "title": "List SmartBear LoadNinja ln ui tests",
+      "description": "Retrieve a paginated list of ln ui tests from SmartBear LoadNinja.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ln ui tests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ln_ui_test",
+      "title": "Get SmartBear LoadNinja ln ui test",
+      "description": "Fetch full details for one SmartBear LoadNinja ln ui test by test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "test_id": {
+            "type": "string",
+            "description": "SmartBear LoadNinja ln ui test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com",
+        "required": [
+          "project_id",
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ln_ui_test",
+      "title": "Delete SmartBear LoadNinja ln ui test",
+      "description": "Permanently delete a ln ui test from SmartBear LoadNinja.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "test_id": {
+            "type": "string",
+            "description": "SmartBear LoadNinja ln ui test identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com",
+        "required": [
+          "project_id",
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_ln_scenario",
+      "title": "Start LoadNinja load scenario",
+      "description": "Launch a real-browser virtual-user load scenario in LoadNinja.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scenarios/{scenario_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenario_id": {
+            "type": "string",
+            "description": "Scenario ID"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Build or release note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com",
+        "required": [
+          "scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_ln_run",
+      "title": "Stop LoadNinja active run",
+      "description": "Immediately abort an active LoadNinja browser load test.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/runs/{run_id}/stop"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ln_run_metrics",
+      "title": "Fetch LoadNinja step timings",
+      "description": "Retrieve navigation timings, error rates, and VU throughput for a run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/runs/{run_id}/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loadninja.com",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

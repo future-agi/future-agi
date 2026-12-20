@@ -508,6 +508,7 @@ def _resolve_voice_call_ids_clickhouse(
     builder = _use_authoritative_eval_source(
         VoiceCallListQueryBuilderV2(
             project_id=str(project_id),
+            eval_count_mode=True,
             page_number=0,
             page_size=cap + 1,
             filters=filters or [],
@@ -640,6 +641,7 @@ def _resolve_trace_ids_clickhouse(
     builder = _use_authoritative_eval_source(
         TraceListQueryBuilderV2(
             project_id=str(project_id),
+            eval_count_mode=True,
             page_number=0,
             # Fetch cap+1 as the page size so a >cap result trips the truncation
             # sentinel below. Unlike the voice builder, the trace ``build()`` LIMIT
@@ -909,6 +911,7 @@ def _resolve_span_ids_clickhouse(
     builder = _use_authoritative_eval_source(
         SpanListQueryBuilderV2(
             project_id=str(project_id),
+            eval_count_mode=True,
             filters=ch_filters,
             annotation_label_ids=annotation_label_ids,
             bounded_internal_scan=_needs_bounded_internal_scan(ch_filters),
@@ -1685,7 +1688,7 @@ def resolve_filtered_call_execution_ids(
 
     ``project_id`` is reinterpreted here as the agent_definition_id to keep
     the serializer contract uniform across source types. The resolver
-    scopes by organization + workspace through the agent_definition FK.
+    scopes by organization and by the call's workspace, as the per-item add does.
 
     Supports ``apply_created_at_filters`` in ``filters``; other filter
     shapes are currently ignored — Phase 8 is scoped to the simple case.
@@ -1704,7 +1707,11 @@ def resolve_filtered_call_execution_ids(
         test_execution__run_test__deleted=False,
     )
     if workspace is not None:
-        qs = qs.filter(test_execution__agent_definition__workspace=workspace)
+        from model_hub.utils.annotation_queue_helpers import (
+            filter_call_executions_to_workspace,
+        )
+
+        qs = filter_call_executions_to_workspace(qs, workspace)
 
     if filters:
         qs, remaining = apply_created_at_filters(qs, filters)

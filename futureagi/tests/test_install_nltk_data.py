@@ -4,8 +4,14 @@ import hashlib
 import importlib.util
 import io
 import re
+import ssl
 import zipfile
+from contextlib import closing, nullcontext
+from email.message import Message
+from http.client import IncompleteRead
 from pathlib import Path
+from unittest.mock import Mock, call
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -48,6 +54,36 @@ def test_slim_image_installs_the_minimal_profile() -> None:
     assert "NLTK_DOWNLOAD_MISSING=false" in contents
 
 
+@pytest.mark.parametrize(
+    ("failures", "outcome", "delays"),
+    [
+        ([HTTPError("", 503, "busy", Message(), None)], nullcontext(), [5]),
+        ([URLError("offline")], nullcontext(), [5]),
+        ([ConnectionResetError()], nullcontext(), [5]),
+        (
+            [closing(Mock(read=Mock(side_effect=IncompleteRead(b"partial"))))],
+            nullcontext(),
+            [5],
+        ),
+        ([TimeoutError] * 4, pytest.raises(RuntimeError, match="wordnet"), [5, 15, 45]),
+        ([HTTPError("", 404, "absent", Message(), None)], pytest.raises(HTTPError), []),
+        (
+            [URLError(ssl.SSLCertVerificationError(1, "certificate verify failed"))],
+            pytest.raises(URLError, match="certificate verify failed"),
+            [],
+        ),
+    ],
+)
+def test_download_retries(monkeypatch, failures, outcome, delays) -> None:
+    opener = Mock(side_effect=[*failures, io.BytesIO(b"ok")])
+    monkeypatch.setattr("urllib.request.urlopen", opener)
+    sleep = Mock()
+    with outcome:
+        assert install_nltk_data._download("corpora/wordnet.zip", sleep=sleep) == b"ok"
+    assert opener.call_count == len(delays) + 1
+    assert sleep.call_args_list == [call(delay) for delay in delays]
+
+
 def test_nltk_archives_are_revision_and_checksum_pinned() -> None:
     assert re.fullmatch(r"[0-9a-f]{40}", install_nltk_data.NLTK_DATA_REVISION)
     assert set(install_nltk_data.PACKAGES) == {
@@ -57,7 +93,9 @@ def test_nltk_archives_are_revision_and_checksum_pinned() -> None:
         "taggers/averaged_perceptron_tagger_eng",
         "taggers/averaged_perceptron_tagger",
         "corpora/wordnet",
+        # Both omw packages: nltk<3.10 reads omw-1.4, nltk>=3.10 omw-2.0.
         "corpora/omw-1.4",
+        "corpora/omw-2.0",
     }
 
     for _, expected_sha256 in install_nltk_data.PACKAGES.values():
@@ -100,6 +138,28 @@ def test_full_profile_is_the_default_and_selects_everything(
     assert install_nltk_data.selected_packages("full") == dict.fromkeys(
         install_nltk_data.PACKAGES
     )
+
+
+def test_full_profile_carries_the_omw_the_installed_nltk_resolves() -> None:
+    """The `full` profile's multilingual verification must have its corpus.
+
+    WordNetCorpusReader's omw reader moved from omw-1.4 to omw-2.0 in nltk 3.10
+    (nltk/corpus/__init__.py), so a lang!="eng" lookup raises LookupError
+    without it — which failed the image build, not the test suite, because the
+    verification only runs under the `full` profile.
+    """
+    from nltk.corpus import wordnet as wordnet_module
+
+    # wordnet_module._omw_reader forces nltk to fully construct the real
+    # WordNetCorpusReader, which requires the wordnet corpus already present
+    # on disk -- exactly the install this test is supposed to verify, not
+    # assume. The omw reader name is a static constant nltk wires in via an
+    # unloaded LazyCorpusLoader (nltk/corpus/__init__.py); read that directly
+    # so this test doesn't depend on another test (or the local machine)
+    # having already pulled the corpus down.
+    omw_loader = wordnet_module._LazyCorpusLoader__args[0]
+    omw_name = omw_loader.__name__
+    assert f"corpora/{omw_name}" in install_nltk_data.selected_packages("full")
 
 
 def test_unknown_profile_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:

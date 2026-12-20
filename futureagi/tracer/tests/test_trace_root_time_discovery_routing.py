@@ -10,6 +10,9 @@ import pytest
 
 from tracer.selectors import trace_filter_reads
 from tracer.services.clickhouse.list_cursor import ListCursor
+from tracer.services.clickhouse.v2.query_builders.observe_usage import (
+    ObserveTraceListQueryBuilderV2,
+)
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
@@ -31,7 +34,9 @@ def _setup(monkeypatch):
     metadata = MagicMock()
     metadata.select_related.return_value = []
     monkeypatch.setattr(
-        view_module.CustomEvalConfig.objects, "filter", lambda **_kwargs: metadata
+        view_module.CustomEvalConfig.objects,
+        "filter",
+        lambda *_args, **_kwargs: metadata,
     )
     monkeypatch.setattr(
         view_module, "get_annotation_labels_for_project", lambda *_args: []
@@ -167,7 +172,7 @@ def test_public_trace_cursor_passes_discovery_only_for_qualified_safe_boundaries
             read_deadline=deadline,
         )
     assert captured["root_time_discovery"] is enabled
-    assert type(captured["builder"]) is TraceListQueryBuilderV2
+    assert type(captured["builder"]) is ObserveTraceListQueryBuilderV2
     assert captured["analytics"] is analytics
     assert captured["builder"].project_id == (
         None if case == "org_user_detail" else PROJECT

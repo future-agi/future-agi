@@ -1,4 +1,4 @@
-import { Box, Button, Collapse, Drawer } from "@mui/material";
+import { Box, Button, Collapse } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -21,6 +21,7 @@ import {
 } from "src/sections/workbench/createPrompt/common";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
 import { useActiveSocket } from "src/hooks/use-active-socket";
+import SideDrawer from "src/components/side-drawer";
 
 const schema = z.object({
   prompt: z.string().min(1, "Prompt is required"),
@@ -62,7 +63,31 @@ export default function ImprovePromptDrawer({
   });
 
   const { mutate: improvePrompt } = useMutation({
-    mutationFn: (data) => {
+    mutationFn: async (data) => {
+      let resolvedUrl;
+      try {
+        resolvedUrl =
+          typeof promptStreamUrl === "function"
+            ? await promptStreamUrl()
+            : promptStreamUrl;
+      } catch (err) {
+        setIsImprovingPrompt(false);
+        setLoadingStage("");
+        enqueueSnackbar("Failed to connect. Please try again.", {
+          variant: "error",
+        });
+        throw err;
+      }
+      if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
+        setIsImprovingPrompt(false);
+        setLoadingStage("");
+        const err = new Error("Prompt stream WebSocket URL is unavailable");
+        enqueueSnackbar("Failed to connect. Please try again.", {
+          variant: "error",
+        });
+        throw err;
+      }
+
       return new Promise((resolve, reject) => {
         // We can receive two different "completed" messages:
         // one from llm streaming activity completion and one canonical final completion.
@@ -89,7 +114,7 @@ export default function ImprovePromptDrawer({
 
         // @ts-ignore
         const socket = runPromptOverSocket({
-          url: promptStreamUrl,
+          url: resolvedUrl,
           payload: {
             existing_prompt: data?.existingPrompt,
             improvement_requirements: data?.prompt,
@@ -289,17 +314,16 @@ export default function ImprovePromptDrawer({
 
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size={showImrpovedPrompt ? "lg" : "md"}
         open={open}
         onClose={handleSoftClose}
         PaperProps={{
           sx: {
+            width: showImrpovedPrompt ? "min(1100px, 95vw)" : 550,
             height: "100vh",
             position: "fixed",
             zIndex: 2,
-            boxShadow: "-10px 0px 100px #00000035",
-            backgroundColor: "background.paper",
             overflow: "visible",
           },
         }}
@@ -339,7 +363,7 @@ export default function ImprovePromptDrawer({
             />
           </Collapse>
         </Box>
-      </Drawer>
+      </SideDrawer>
       <ConfirmDialog
         content="Are you sure you want to close? Your work will be lost"
         action={

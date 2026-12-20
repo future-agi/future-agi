@@ -1,5 +1,6 @@
 eval_id: 166
 name: code_complexity
+display_name: "Code Complexity"
 description: Computes cyclomatic complexity of Python code using AST analysis. Counts decision points (if, for, while, except,
   boolean ops). Lower complexity = higher score. Useful for code quality evaluation.
 criteria: Measures code complexity by counting branching decision points in the control flow graph.
@@ -29,7 +30,7 @@ config:
         try:
             tree = ast.parse(text)
         except SyntaxError as e:
-            return {"score": 0.0, "reason": f"Cannot parse: {e}"}
+            raise ValueError(f"Cannot parse code: {e}") from e
         cc = 1
         for node in ast.walk(tree):
             if isinstance(node, (ast.If, ast.IfExp)):

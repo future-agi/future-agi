@@ -48,14 +48,89 @@ type Event struct {
 	EmittedAt      time.Time `json:"emitted_at"`
 }
 
+const (
+	simOriginKey   = "fi.simulation.origin"
+	simCallIDKey   = "fi.simulator.call_execution_id"
+	zeroUUIDString = "00000000-0000-0000-0000-000000000000"
+)
+
+// IsSimulatedRow reports whether a converted span row carries a canonical simulation mark
+// on either its resource attributes or string span attributes.
+func IsSimulatedRow(row map[string]any) bool {
+	if res, ok := row["resource_attrs"].(map[string]any); ok {
+		if _, marked := res[simOriginKey]; marked {
+			return true
+		}
+	}
+	if attrs, ok := row["attrs_string"].(map[string]string); ok {
+		if _, marked := attrs[simOriginKey]; marked {
+			return true
+		}
+		if _, marked := attrs[simCallIDKey]; marked {
+			return true
+		}
+	}
+	if attrs, ok := row["attrs_string"].(map[string]any); ok {
+		if _, marked := attrs[simOriginKey]; marked {
+			return true
+		}
+		if _, marked := attrs[simCallIDKey]; marked {
+			return true
+		}
+	}
+	return false
+}
+
+// TraceKey identifies a trace within one project. A trace ID is not unique
+// across the projects of one payload, so a simulation mark is keyed by both.
+type TraceKey struct {
+	ProjectID string
+	TraceID   string
+}
+
+// RowTraceKey returns the (project, trace) key of a converted span row.
+func RowTraceKey(row map[string]any) TraceKey {
+	projectID, _ := row["project_id"].(string)
+	traceID, _ := row["trace_id"].(string)
+	return TraceKey{ProjectID: projectID, TraceID: traceID}
+}
+
+// SimulatedTraceIDs returns the set of (project, non-zero trace ID) keys in
+// rows that carry a canonical simulation mark on any span in the batch. A mark
+// in one project never marks the same trace ID in another project.
+func SimulatedTraceIDs(rows []map[string]any) map[TraceKey]struct{} {
+	var simTraces map[TraceKey]struct{}
+	for _, row := range rows {
+		if !IsSimulatedRow(row) {
+			continue
+		}
+		key := RowTraceKey(row)
+		if key.TraceID == "" || key.TraceID == zeroUUIDString {
+			continue
+		}
+		if simTraces == nil {
+			simTraces = make(map[TraceKey]struct{})
+		}
+		simTraces[key] = struct{}{}
+	}
+	return simTraces
+}
+
 // ExtractRoots uses authenticated project scope and copies only small metadata.
+// Simulated roots (including roots whose sibling/child span of the same project
+// and trace in the batch is marked simulated) are excluded so Error Feed investigations never inspect them.
 // The caller must wait for the corresponding canonical insert before enqueueing.
 func ExtractRoots(rows []map[string]any, org, workspace string, projects map[string]struct{}) []Root {
 	if _, err := uuid.Parse(org); err != nil {
 		return nil
 	}
+	simTraces := SimulatedTraceIDs(rows)
 	roots := make([]Root, 0)
 	for _, row := range rows {
+		trace, _ := row["trace_id"].(string)
+		if _, markedTrace := simTraces[RowTraceKey(row)]; markedTrace || IsSimulatedRow(row) {
+			continue
+		}
 		parent, ok := row["parent_span_id"].(string)
 		if !ok || parent != "" {
 			continue
@@ -64,7 +139,6 @@ func ExtractRoots(rows []map[string]any, org, workspace string, projects map[str
 		if _, allowed := projects[project]; !allowed {
 			continue
 		}
-		trace, _ := row["trace_id"].(string)
 		span, _ := row["id"].(string)
 		ended, _ := row["end_time"].(string)
 		end, err := time.ParseInLocation("2006-01-02 15:04:05.999999", ended, time.UTC)

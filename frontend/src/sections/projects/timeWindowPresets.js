@@ -80,7 +80,9 @@ export function presetToRange(key, now = new Date()) {
   const dayStart = startOfDay(now);
   const nextDayStart = addDays(dayStart, 1);
   if (key === "Today") return [dayStart, nextDayStart];
-  if (key === "Yesterday") return [subDays(dayStart, 1), dayStart];
+  // Yesterday's own start: when today's midnight was skipped, today starts at
+  // 01:00, and one day before that is not a midnight.
+  if (key === "Yesterday") return [startOfDay(subDays(dayStart, 1)), dayStart];
   if (key === "30 mins" || key === "6 hrs") {
     return [sub(now, DURATIONS[key]), now];
   }
@@ -116,6 +118,26 @@ export function observePresetDateFilter(key, now = new Date()) {
     rolling ? floorToStep(start, ROLLING_PRESET_START_STEP_MS) : start,
     end,
   ].map(formatDate);
+}
+
+// A stored or linked date keeps a preset's name next to the window it
+// resolved to back then. Re-resolve presets against now so "Today" means
+// today; Custom, and options the Observe dropdown does not offer, keep their
+// bounds. Returns the input itself when nothing changes, so callers can
+// compare by reference.
+export function resolvePresetDateFilter(value, now = new Date()) {
+  const fresh = observePresetDateFilter(value?.dateOption, now);
+  if (!fresh) return value;
+  const current = value.dateFilter;
+  if (
+    Array.isArray(current) &&
+    current.length === 2 &&
+    current[0] === fresh[0] &&
+    current[1] === fresh[1]
+  ) {
+    return value;
+  }
+  return { ...value, dateFilter: fresh };
 }
 
 // Presets end at startOfTomorrow so the query covers all of today; showing that

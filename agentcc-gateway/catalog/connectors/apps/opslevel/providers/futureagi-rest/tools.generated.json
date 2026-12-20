@@ -1,0 +1,752 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.opslevel.com/docs/api-overview",
+    "sha256": "fb27cfba8dae00b0dac78de80feda4cd3ed43c36ef041e7b4b7986e62af5c23b"
+  },
+  "tools": [
+    {
+      "name": "list_ol_services",
+      "title": "List OpsLevel ol services",
+      "description": "Retrieve a paginated list of ol services from OpsLevel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ol services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ol_service",
+      "title": "Get OpsLevel ol service",
+      "description": "Fetch full details for one OpsLevel ol service by service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "OpsLevel ol service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ol_service",
+      "title": "Create OpsLevel ol service",
+      "description": "Create a new ol service record in OpsLevel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Service name"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owning team alias"
+          },
+          "tier": {
+            "type": "string",
+            "description": "tier_1 through tier_4"
+          },
+          "lifecycle": {
+            "type": "string",
+            "description": "ga, beta, or deprecated"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ol_service",
+      "title": "Update OpsLevel ol service",
+      "description": "Update fields on an existing OpsLevel ol service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "OpsLevel ol service identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Service name"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owning team alias"
+          },
+          "tier": {
+            "type": "string",
+            "description": "tier_1 through tier_4"
+          },
+          "lifecycle": {
+            "type": "string",
+            "description": "ga, beta, or deprecated"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ol_service",
+      "title": "Delete OpsLevel ol service",
+      "description": "Permanently delete a ol service from OpsLevel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "OpsLevel ol service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ol_checks",
+      "title": "List OpsLevel ol checks",
+      "description": "Retrieve a paginated list of ol checks from OpsLevel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ol checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ol_check",
+      "title": "Get OpsLevel ol check",
+      "description": "Fetch full details for one OpsLevel ol check by check_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/checks/{check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "description": "OpsLevel ol check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ol_check",
+      "title": "Create OpsLevel ol check",
+      "description": "Create a new ol check record in OpsLevel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Maturity check name"
+          },
+          "categoryId": {
+            "type": "string",
+            "description": "Rubric category ID"
+          },
+          "levelId": {
+            "type": "string",
+            "description": "Maturity level ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "repo_file or tool_usage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com",
+        "required": [
+          "name",
+          "categoryId",
+          "levelId",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ol_check",
+      "title": "Update OpsLevel ol check",
+      "description": "Update fields on an existing OpsLevel ol check.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/checks/{check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "description": "OpsLevel ol check identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Maturity check name"
+          },
+          "categoryId": {
+            "type": "string",
+            "description": "Rubric category ID"
+          },
+          "levelId": {
+            "type": "string",
+            "description": "Maturity level ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "repo_file or tool_usage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ol_check",
+      "title": "Delete OpsLevel ol check",
+      "description": "Permanently delete a ol check from OpsLevel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/checks/{check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "description": "OpsLevel ol check identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ol_teams",
+      "title": "List OpsLevel ol teams",
+      "description": "Retrieve a paginated list of ol teams from OpsLevel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/teams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ol teams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ol_team",
+      "title": "Get OpsLevel ol team",
+      "description": "Fetch full details for one OpsLevel ol team by team_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/teams/{team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "OpsLevel ol team identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com",
+        "required": [
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ol_team",
+      "title": "Create OpsLevel ol team",
+      "description": "Create a new ol team record in OpsLevel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/teams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Engineering team name"
+          },
+          "responsibilities": {
+            "type": "string",
+            "description": "Team charter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ol_team",
+      "title": "Delete OpsLevel ol team",
+      "description": "Permanently delete a ol team from OpsLevel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/teams/{team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "OpsLevel ol team identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com",
+        "required": [
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ol_campaigns",
+      "title": "List OpsLevel ol campaigns",
+      "description": "Retrieve a paginated list of ol campaigns from OpsLevel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ol campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ol_campaign",
+      "title": "Get OpsLevel ol campaign",
+      "description": "Fetch full details for one OpsLevel ol campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "OpsLevel ol campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ol_campaign",
+      "title": "Create OpsLevel ol campaign",
+      "description": "Create a new ol campaign record in OpsLevel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Standards campaign title"
+          },
+          "targetDate": {
+            "type": "string",
+            "description": "ISO deadline"
+          },
+          "checkIds": {
+            "type": "array",
+            "description": "Check IDs tracked",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com",
+        "required": [
+          "name",
+          "targetDate",
+          "checkIds"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ol_campaign",
+      "title": "Delete OpsLevel ol campaign",
+      "description": "Permanently delete a ol campaign from OpsLevel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "OpsLevel ol campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "record_ol_deploy",
+      "title": "Record OpsLevel service deploy",
+      "description": "Log a production deployment event for a cataloged OpsLevel service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/integrations/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Service alias"
+          },
+          "environment": {
+            "type": "string",
+            "description": "Deployment environment"
+          },
+          "commit_sha": {
+            "type": "string",
+            "description": "Git SHA"
+          },
+          "deployer": {
+            "type": "object",
+            "description": "Deployer identity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com",
+        "required": [
+          "service",
+          "environment",
+          "commit_sha"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ol_maturity_report",
+      "title": "Fetch OpsLevel maturity report",
+      "description": "Retrieve service maturity rubric pass counts grouped by owner team.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/maturity/report"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_alias": {
+            "type": "string",
+            "description": "Optional team filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.opslevel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

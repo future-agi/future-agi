@@ -1,0 +1,689 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.leandata.com/",
+    "sha256": "b50ff5833a2f3733bf9e41dd7abaa173638d2ee6984740916e04a30f44224341"
+  },
+  "tools": [
+    {
+      "name": "list_routing_graphs",
+      "title": "List LeanData routing graphs",
+      "description": "Retrieve a paginated list of routing graphs from LeanData.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/graphs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum routing graphs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_routing_graph",
+      "title": "Get LeanData routing graph",
+      "description": "Fetch full details for one LeanData routing graph by graph_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/graphs/{graph_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "graph_id": {
+            "type": "string",
+            "description": "LeanData routing graph identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com",
+        "required": [
+          "graph_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_routing_graph",
+      "title": "Create LeanData routing graph",
+      "description": "Create a new routing graph record in LeanData.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/graphs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Routing graph name"
+          },
+          "object_type": {
+            "type": "string",
+            "description": "Lead, Contact, or Opportunity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com",
+        "required": [
+          "name",
+          "object_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_routing_graph",
+      "title": "Update LeanData routing graph",
+      "description": "Update fields on an existing LeanData routing graph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/graphs/{graph_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "graph_id": {
+            "type": "string",
+            "description": "LeanData routing graph identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Routing graph name"
+          },
+          "object_type": {
+            "type": "string",
+            "description": "Lead, Contact, or Opportunity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com",
+        "required": [
+          "graph_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_match_pools",
+      "title": "List LeanData match pools",
+      "description": "Retrieve a paginated list of match pools from LeanData.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum match pools per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_match_pool",
+      "title": "Get LeanData match pool",
+      "description": "Fetch full details for one LeanData match pool by pool_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pools/{pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pool_id": {
+            "type": "string",
+            "description": "LeanData match pool identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com",
+        "required": [
+          "pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_match_pool",
+      "title": "Create LeanData match pool",
+      "description": "Create a new match pool record in LeanData.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Round-robin rep pool name"
+          },
+          "member_ids": {
+            "type": "array",
+            "description": "Pool member user IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_match_pool",
+      "title": "Update LeanData match pool",
+      "description": "Update fields on an existing LeanData match pool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/pools/{pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pool_id": {
+            "type": "string",
+            "description": "LeanData match pool identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Round-robin rep pool name"
+          },
+          "member_ids": {
+            "type": "array",
+            "description": "Pool member user IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com",
+        "required": [
+          "pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_match_pool",
+      "title": "Delete LeanData match pool",
+      "description": "Permanently delete a match pool from LeanData.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/pools/{pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pool_id": {
+            "type": "string",
+            "description": "LeanData match pool identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com",
+        "required": [
+          "pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_routing_audits",
+      "title": "List LeanData routing audits",
+      "description": "Retrieve a paginated list of routing audits from LeanData.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/audit-logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum routing audits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_routing_audit",
+      "title": "Get LeanData routing audit",
+      "description": "Fetch full details for one LeanData routing audit by audit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/audit-logs/{audit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audit_id": {
+            "type": "string",
+            "description": "LeanData routing audit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com",
+        "required": [
+          "audit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_routing_audit",
+      "title": "Create LeanData routing audit",
+      "description": "Create a new routing audit record in LeanData.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/audit-logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "record_id": {
+            "type": "string",
+            "description": "CRM record ID"
+          },
+          "graph_id": {
+            "type": "string",
+            "description": "Executed graph ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com",
+        "required": [
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_routing_audit",
+      "title": "Delete LeanData routing audit",
+      "description": "Permanently delete a routing audit from LeanData.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/audit-logs/{audit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audit_id": {
+            "type": "string",
+            "description": "LeanData routing audit identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com",
+        "required": [
+          "audit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sla_schedules",
+      "title": "List LeanData sla schedules",
+      "description": "Retrieve a paginated list of sla schedules from LeanData.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sla schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sla_schedules_item",
+      "title": "Get LeanData sla schedules item",
+      "description": "Fetch full details for one LeanData sla schedules item by schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/schedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "description": "LeanData sla schedules item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com",
+        "required": [
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sla_schedules_item",
+      "title": "Create LeanData sla schedules item",
+      "description": "Create a new sla schedules item record in LeanData.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Working hours schedule"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com",
+        "required": [
+          "name",
+          "timezone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sla_schedules_item",
+      "title": "Update LeanData sla schedules item",
+      "description": "Update fields on an existing LeanData sla schedules item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/schedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "description": "LeanData sla schedules item identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Working hours schedule"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com",
+        "required": [
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "match_leandata_account",
+      "title": "Match lead to account",
+      "description": "Run LeanData fuzzy lead-to-account matching for a prospective record.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/matching/l2a"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Lead email"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Lead company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_leandata_routing",
+      "title": "Trigger LeanData routing graph",
+      "description": "Submit a CRM record ID to execute its deployed LeanData routing graph.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/graphs/{graph_id}/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "graph_id": {
+            "type": "string",
+            "description": "Graph ID"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "CRM record ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leandata.com",
+        "required": [
+          "graph_id",
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

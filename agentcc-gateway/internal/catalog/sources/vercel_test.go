@@ -1,0 +1,322 @@
+package sources
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/config"
+)
+
+func TestParseVercelMapsInputOutputCacheLines(t *testing.T) {
+	body := []byte(`{
+		"object": "list",
+		"data": [{
+			"id": "anthropic/claude-sonnet-4.5",
+			"name": "Claude Sonnet 4.5",
+			"description": "Balanced model",
+			"created": 1755815280,
+			"context_window": 200000,
+			"max_tokens": 64000,
+			"modalities": {"input": ["text", "image"], "output": ["text"]},
+			"supported_parameters": ["max_tokens", "tools"],
+			"pricing": {
+				"input": "0.000003",
+				"output": "0.000015",
+				"input_cache_read": "0.0000003",
+				"input_cache_write": "0.00000375",
+				"image": "0.0048",
+				"web_search": "0.005"
+			}
+		}]
+	}`)
+	models, err := ParseVercel(body)
+	if err != nil {
+		t.Fatalf("ParseVercel: %v", err)
+	}
+	m, ok := models["anthropic/claude-sonnet-4.5"]
+	if !ok {
+		t.Fatal("missing parsed model")
+	}
+	if m.Unpriced || !m.Priced() || !m.Sellable() {
+		t.Fatalf("model priced/sellable = (%v, %v), unpriced=%v, want priced and sellable", m.Priced(), m.Sellable(), m.Unpriced)
+	}
+	want := catalog.Prices{
+		Prompt:     3e-6,
+		Completion: 15e-6,
+		CacheRead:  0.3e-6,
+		CacheWrite: 3.75e-6,
+		Image:      0.0048,
+		WebSearch:  0.005,
+	}
+	if m.Prices != want {
+		t.Errorf("Prices = %+v, want %+v", m.Prices, want)
+	}
+	if m.InputPerToken != want.Prompt || m.OutputPerToken != want.Completion || m.CacheReadPerToken != want.CacheRead {
+		t.Errorf("mirrored per-token fields = (%v, %v, %v), want (%v, %v, %v)",
+			m.InputPerToken, m.OutputPerToken, m.CacheReadPerToken, want.Prompt, want.Completion, want.CacheRead)
+	}
+	if m.ContextLength != 200000 || m.MaxOutputTokens != 64000 {
+		t.Errorf("limits = (%d, %d), want (200000, 64000)", m.ContextLength, m.MaxOutputTokens)
+	}
+	if len(m.Endpoints) != 1 || m.Endpoints[0].Source != catalog.SourceVercel || m.Endpoints[0].UpstreamProvider != catalog.SourceVercel {
+		t.Errorf("endpoints = %+v, want single vercel endpoint", m.Endpoints)
+	}
+}
+
+func TestParseVercelTiersBecomePromptThresholds(t *testing.T) {
+	body := []byte(`{
+		"object": "list",
+		"data": [{
+			"id": "anthropic/claude-sonnet-4.5",
+			"context_window": 1000000,
+			"modalities": {"input": ["text"], "output": ["text"]},
+			"pricing": {
+				"input": "0.000003",
+				"output": "0.000015",
+				"input_cache_read": "0.0000003",
+				"input_cache_write": "0.00000375",
+				"input_tiers": [
+					{"cost": "0.000003", "min": 0, "max": 200001},
+					{"cost": "0.000006", "min": 200001}
+				],
+				"output_tiers": [
+					{"cost": "0.000015", "min": 0, "max": 200001},
+					{"cost": "0.0000225", "min": 200001}
+				],
+				"input_cache_read_tiers": [
+					{"cost": "0.0000003", "min": 0, "max": 200001},
+					{"cost": "0.0000006", "min": 200001}
+				],
+				"input_cache_write_tiers": [
+					{"cost": "0.00000375", "min": 0, "max": 200001},
+					{"cost": "0.0000075", "min": 200001}
+				]
+			}
+		}]
+	}`)
+	models, err := ParseVercel(body)
+	if err != nil {
+		t.Fatalf("ParseVercel: %v", err)
+	}
+	m := models["anthropic/claude-sonnet-4.5"]
+	if m == nil || m.Unpriced || !m.Priced() {
+		t.Fatalf("tiered model = %+v, want priced", m)
+	}
+	if len(m.PriceTiers) != 1 {
+		t.Fatalf("len(PriceTiers) = %d, want 1 (%+v)", len(m.PriceTiers), m.PriceTiers)
+	}
+	tier := m.PriceTiers[0]
+	if tier.MinPromptTokens != 200001 {
+		t.Errorf("MinPromptTokens = %d, want 200001", tier.MinPromptTokens)
+	}
+	if tier.Prices.Prompt != 6e-6 || tier.Prices.Completion != 22.5e-6 ||
+		tier.Prices.CacheRead != 0.6e-6 || tier.Prices.CacheWrite != 7.5e-6 {
+		t.Errorf("tier.Prices = %+v, want prompt=6e-6 completion=22.5e-6 cache_read=0.6e-6 cache_write=7.5e-6", tier.Prices)
+	}
+	if len(m.Endpoints) != 1 || len(m.Endpoints[0].PriceTiers) != 1 || m.Endpoints[0].PriceTiers[0].MinPromptTokens != 200001 {
+		t.Errorf("endpoint tiers = %+v", m.Endpoints)
+	}
+}
+
+func TestParseVercelUnpairedTiersListUnpriced(t *testing.T) {
+	body := []byte(`{
+		"object": "list",
+		"data": [
+			{
+				"id": "acme/missing-output-tiers",
+				"pricing": {
+					"input": "0.000005",
+					"output": "0.00002",
+					"input_tiers": [
+						{"cost": "0.000005", "min": 0, "max": 200000},
+						{"cost": "0.00001", "min": 200000}
+					]
+				}
+			},
+			{
+				"id": "acme/mismatched-min",
+				"pricing": {
+					"input": "0.000005",
+					"output": "0.00002",
+					"input_tiers": [
+						{"cost": "0.000005", "min": 0, "max": 200000},
+						{"cost": "0.00001", "min": 200000}
+					],
+					"output_tiers": [
+						{"cost": "0.00002", "min": 0, "max": 256000},
+						{"cost": "0.00004", "min": 256000}
+					]
+				}
+			},
+			{
+				"id": "acme/good-flat",
+				"pricing": {"input": "0.000001", "output": "0.000002"}
+			}
+		]
+	}`)
+	models, err := ParseVercel(body)
+	if err != nil {
+		t.Fatalf("ParseVercel: %v", err)
+	}
+	for _, id := range []string{"acme/missing-output-tiers", "acme/mismatched-min"} {
+		m := models[id]
+		if m == nil {
+			t.Fatalf("expected %s to remain listed as unpriced", id)
+		}
+		if !m.Unpriced || m.Priced() || m.Sellable() || len(m.PriceTiers) != 0 || len(m.Endpoints) != 0 {
+			t.Errorf("%s: got unpriced=%v priced=%v sellable=%v tiers=%d endpoints=%d, want unpriced with no tiers/endpoints",
+				id, m.Unpriced, m.Priced(), m.Sellable(), len(m.PriceTiers), len(m.Endpoints))
+		}
+	}
+	if good := models["acme/good-flat"]; good == nil || !good.Priced() || !good.Sellable() {
+		t.Errorf("good-flat = %+v, want priced and sellable", good)
+	}
+}
+
+func TestParseVercelMissingPricingNotSellable(t *testing.T) {
+	body := []byte(`{
+		"object": "list",
+		"data": [
+			{"id": "acme/no-pricing"},
+			{"id": "acme/empty-pricing", "pricing": {}},
+			{"id": "acme/only-input", "pricing": {"input": "0.000001"}},
+			{"id": "acme/zero-prices", "pricing": {"input": "0", "output": "0"}},
+			{"id": "acme/negative-price", "pricing": {"input": "-0.000001", "output": "0.000002"}},
+			{"id": "acme/valid", "pricing": {"input": "0.000001", "output": "0.000002"}}
+		]
+	}`)
+	models, err := ParseVercel(body)
+	if err != nil {
+		t.Fatalf("ParseVercel: %v", err)
+	}
+	for _, id := range []string{"acme/no-pricing", "acme/empty-pricing", "acme/only-input", "acme/zero-prices", "acme/negative-price"} {
+		m := models[id]
+		if m == nil {
+			t.Fatalf("expected %s to be listed", id)
+		}
+		if !m.Unpriced || m.Sellable() || m.ManagedBillable(catalog.SourceVercel) {
+			t.Errorf("%s: unpriced=%v sellable=%v billable=%v, want unpriced and unsellable",
+				id, m.Unpriced, m.Sellable(), m.ManagedBillable(catalog.SourceVercel))
+		}
+	}
+	if valid := models["acme/valid"]; valid == nil || !valid.Sellable() || !valid.ManagedBillable(catalog.SourceVercel) {
+		t.Errorf("acme/valid = %+v, want sellable and managed-billable", valid)
+	}
+}
+
+func TestVercelSnapshotSeedsStoreAtBoot(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Providers = map[string]config.ProviderConfig{
+		"vercel": {
+			Type:          "vercel",
+			Managed:       true,
+			CatalogSource: catalog.SourceVercel,
+		},
+	}
+	in := []catalog.Source{{ProviderID: "vercel", Type: "vercel", URL: "https://ai-gateway.vercel.sh/v1/models"}}
+	resolved, err := Resolve(cfg, in)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if len(resolved) != 1 || resolved[0].Kind() != catalog.SourceVercel || resolved[0].Parse == nil || resolved[0].Bundled == nil {
+		t.Fatalf("resolved = %+v, want Parse and Bundled attached for vercel", resolved)
+	}
+
+	store := catalog.NewStore()
+	if err := store.Configure(catalog.OptionsFromConfig(cfg, resolved)); err != nil {
+		t.Fatalf("Configure: %v", err)
+	}
+	catalog.SeedStatic(store, resolved)
+
+	snaps := store.Load().Snapshots()
+	if len(snaps) != 1 {
+		t.Fatalf("snapshots = %d, want 1", len(snaps))
+	}
+	snap := snaps[0]
+	if snap.ProviderID != "vercel" || snap.Source != catalog.OriginBundled || snap.CatalogSource != catalog.SourceVercel {
+		t.Fatalf("seeded snapshot = %+v", snap)
+	}
+	if snap.FetchedAt.IsZero() {
+		t.Error("bundled vercel snapshot has zero fetched_at")
+	}
+	if snap.UpstreamFeeBps != 0 {
+		t.Errorf("UpstreamFeeBps = %d, want 0", snap.UpstreamFeeBps)
+	}
+	if len(snap.Models) == 0 {
+		t.Fatal("bundled vercel snapshot seeded 0 models")
+	}
+	if len(store.History(0)) != 0 {
+		t.Errorf("seed created %d history entries, want 0", len(store.History(0)))
+	}
+	// At least one known flat-priced language model is seeded and billable.
+	m, ok := store.Load().Get("vercel", "openai/gpt-4o")
+	if !ok || !m.Priced() || !m.ManagedBillable(catalog.SourceVercel) {
+		t.Errorf("seeded openai/gpt-4o = %+v (ok=%v), want priced and managed-billable", m, ok)
+	}
+}
+
+func TestVercelFetchFailureKeepsPreviousSnapshot(t *testing.T) {
+	var fail atomic.Bool
+	var sawAuthHeader atomic.Bool
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			sawAuthHeader.Store(true)
+		}
+		if fail.Load() {
+			http.Error(w, "upstream down", http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte(`{"object":"list","data":[{"id":"openai/gpt-4o","context_window":128000,"modalities":{"input":["text"],"output":["text"]},"pricing":{"input":"0.0000025","output":"0.00001"}}]}`))
+	}))
+	t.Cleanup(up.Close)
+
+	cfg := config.DefaultConfig()
+	cfg.Providers = map[string]config.ProviderConfig{
+		"vercel": {
+			Type:          "vercel",
+			BaseURL:       up.URL,
+			APIFormat:     "openai",
+			APIKey:        "synthetic-never-sent-to-models",
+			Managed:       true,
+			CatalogSource: catalog.SourceVercel,
+		},
+	}
+	resolved, err := Resolve(cfg, []catalog.Source{{ProviderID: "vercel", Type: "vercel", URL: up.URL + "/v1/models"}})
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	store := catalog.NewStore()
+	if err := store.Configure(catalog.OptionsFromConfig(cfg, resolved)); err != nil {
+		t.Fatalf("Configure: %v", err)
+	}
+	catalog.SeedStatic(store, resolved)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	r := catalog.NewRefresher(ctx, store, resolved, nil)
+
+	// First live fetch succeeds without sending any Authorization header.
+	r.RefreshModels("vercel")
+	if sawAuthHeader.Load() {
+		t.Fatal("/v1/models fetch sent an Authorization header; Vercel model list must be fetched without key")
+	}
+	beforeID := store.Load().ID()
+	m, ok := store.Load().Get("vercel", "openai/gpt-4o")
+	if !ok || m.Prices.Prompt != 2.5e-6 || m.Prices.Completion != 10e-6 {
+		t.Fatalf("after live refresh openai/gpt-4o = %+v (ok=%v)", m, ok)
+	}
+
+	// Subsequent fetch failure preserves the previous snapshot untouched.
+	fail.Store(true)
+	r.RefreshModels("vercel")
+	if got := store.Load().ID(); got != beforeID {
+		t.Fatalf("snapshot ID changed on failed fetch: got %s, want %s", got, beforeID)
+	}
+	if _, ok := store.Load().Get("vercel", "openai/gpt-4o"); !ok {
+		t.Fatal("failed fetch dropped previously known model")
+	}
+}

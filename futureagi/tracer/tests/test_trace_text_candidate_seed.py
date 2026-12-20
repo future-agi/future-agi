@@ -123,7 +123,7 @@ def test_short_exact_string_seeds_the_requested_root_population(width, make):
     sql, params = builder.build_filter_candidate_seed_page(
         slice_start=END - timedelta(hours=1), slice_end=END, limit=200
     )
-    cte, roots = sql.split("SELECT trace_id, id AS root_span_id", 1)
+    cte, roots = sql.split("SELECT trace_id, start_time", 1)
     assert "matching_scalar_trace_identities" in cte
     assert "AND trace_id IN (" in cte
     assert "WHERE parent_span_id IS NULL OR parent_span_id = ''" in cte
@@ -169,7 +169,7 @@ def test_page_keyset_does_not_limit_the_necessary_child_witness():
         before_start_time=END - timedelta(minutes=5),
         before_id="previous",
     )
-    cte, roots = sql.split("SELECT trace_id, id AS root_span_id", 1)
+    cte, roots = sql.split("SELECT trace_id, start_time", 1)
     assert "filter_before" not in cte
     assert "filter_before_start_us" in roots
     assert params["filter_before_id"] == "previous"
@@ -2145,7 +2145,7 @@ def test_the_switch_bounds_the_witness_scan_on_hour_aligned_parameters(
         sql, params = picker_leaves(1).build_filter_candidate_seed_page(
             slice_start=slice_start, slice_end=slice_end, limit=200
         )
-    cte, roots = sql.split("SELECT trace_id, id AS root_span_id", 1)
+    cte, roots = sql.split("SELECT trace_id, start_time", 1)
 
     # The bound belongs to the witness scan, not to the root population.
     assert _ENVELOPE_SQL in cte
@@ -2193,7 +2193,7 @@ def test_a_keyset_continuation_tightens_the_envelope_to_the_cursor_hour():
     # The lower bound is the slice's, which the cursor does not move.
     assert params["filter_witness_start"] == page_one_params["filter_witness_start"]
     # The keyset itself stays where it was: outside the witness scan.
-    cte, roots = sql.split("SELECT trace_id, id AS root_span_id", 1)
+    cte, roots = sql.split("SELECT trace_id, start_time", 1)
     assert "filter_before_start_us" in roots
     assert "filter_before" not in cte
 
@@ -2232,7 +2232,7 @@ def test_a_ragged_continuation_ceils_the_cursor_hour_not_the_ragged_slice_end():
     # The envelope still covers every root the continuation can publish.
     assert params["filter_witness_start"] <= SLICE[0]
     assert params["filter_witness_end"] >= cursor
-    cte, roots = sql.split("SELECT trace_id, id AS root_span_id", 1)
+    cte, roots = sql.split("SELECT trace_id, start_time", 1)
     assert _ENVELOPE_SQL in cte
     assert _ENVELOPE_SQL not in roots
     assert "filter_before_start_us" in roots
@@ -3704,7 +3704,7 @@ def _conjunction_seed(*extra_leaves: dict[str, Any], slack: int = 1, **kwargs):
 def _gate(sql: str) -> str:
     """The presence gate of one seed statement, or ``''`` when there is none."""
 
-    cte, _roots = sql.split("SELECT trace_id, id AS root_span_id", 1)
+    cte, _roots = sql.split("SELECT trace_id, start_time", 1)
     start = cte.find(_GATE_HEAD)
     if start < 0:
         return ""

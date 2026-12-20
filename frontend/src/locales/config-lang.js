@@ -1,35 +1,12 @@
-import merge from "lodash/merge";
 import {
+  es as esESAdapter,
   fr as frFRAdapter,
+  ptBR as ptBRAdapter,
   vi as viVNAdapter,
   enUS as enUSAdapter,
   zhCN as zhCNAdapter,
   arSA as arSAAdapter,
 } from "date-fns/locale";
-
-// date-pickers
-import {
-  enUS as enUSDate,
-  frFR as frFRDate,
-  viVN as viVNDate,
-  zhCN as zhCNDate,
-} from "@mui/x-date-pickers/locales";
-// core
-import {
-  enUS as enUSCore,
-  frFR as frFRCore,
-  viVN as viVNCore,
-  zhCN as zhCNCore,
-  arSA as arSACore,
-} from "@mui/material/locale";
-// data-grid
-import {
-  enUS as enUSDataGrid,
-  frFR as frFRDataGrid,
-  viVN as viVNDataGrid,
-  zhCN as zhCNDataGrid,
-  arSD as arSDDataGrid,
-} from "@mui/x-data-grid";
 
 // PLEASE REMOVE `LOCAL STORAGE` WHEN YOU CHANGE SETTINGS.
 // ----------------------------------------------------------------------
@@ -38,41 +15,62 @@ export const allLangs = [
   {
     label: "English",
     value: "en",
-    systemValue: merge(enUSDate, enUSDataGrid, enUSCore),
     adapterLocale: enUSAdapter,
     icon: "flagpack:gb-nir",
   },
   {
-    label: "French",
+    label: "Español",
+    value: "es",
+    adapterLocale: esESAdapter,
+    icon: "solar:global-linear",
+  },
+  {
+    label: "Français",
     value: "fr",
-    systemValue: merge(frFRDate, frFRDataGrid, frFRCore),
     adapterLocale: frFRAdapter,
     icon: "flagpack:fr",
   },
   {
-    label: "Vietnamese",
-    value: "vi",
-    systemValue: merge(viVNDate, viVNDataGrid, viVNCore),
-    adapterLocale: viVNAdapter,
-    icon: "flagpack:vn",
+    label: "Português",
+    value: "pt",
+    adapterLocale: ptBRAdapter,
+    icon: "solar:global-linear",
   },
   {
-    label: "Chinese",
+    label: "中文",
     value: "cn",
-    systemValue: merge(zhCNDate, zhCNDataGrid, zhCNCore),
     adapterLocale: zhCNAdapter,
     icon: "flagpack:cn",
   },
   {
-    label: "Arabic",
+    label: "العربية",
     value: "ar",
-    systemValue: merge(arSDDataGrid, arSACore),
     adapterLocale: arSAAdapter,
     icon: "flagpack:sa",
+  },
+  {
+    label: "Tiếng Việt",
+    value: "vi",
+    adapterLocale: viVNAdapter,
+    icon: "flagpack:vn",
   },
 ];
 
 export const defaultLang = allLangs[0]; // English
+
+const LANG_ALIASES = {
+  zh: "cn",
+};
+
+export function resolveSupportedLang(code) {
+  if (!code || typeof code !== "string") return defaultLang;
+  const normalized = code.trim().toLowerCase();
+  const exact = allLangs.find((lang) => lang.value === normalized);
+  if (exact) return exact;
+  const base = normalized.split(/[-_]/)[0];
+  const mapped = LANG_ALIASES[base] || base;
+  return allLangs.find((lang) => lang.value === mapped) || defaultLang;
+}
 
 // GET MORE COUNTRY FLAGS
 // https://icon-sets.iconify.design/flagpack/

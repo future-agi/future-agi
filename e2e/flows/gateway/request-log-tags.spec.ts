@@ -1,4 +1,4 @@
-import { request } from '@playwright/test';
+import { newBackendRequest } from '../../lib/backend-request';
 import { test, expect } from '../../lib/fixtures';
 import { POLL } from '../../lib/state-probe';
 import { E2E } from '../../lib/env';
@@ -8,7 +8,7 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // logs to and the secret it signs them with (FormatLogsWebhookURL in
 // agentcc-gateway/internal/plugins/logging/flusher.go, GatewayWebhookView), the
 // list endpoint the Request Logs table calls, the picker's placeholder, and the
-// Application column's place in that table (RequestTable.jsx COLUMNS).
+// Application column's AG Grid cell selector (RequestTable.jsx / columnModel.js).
 //
 // The traffic is delivered on that webhook rather than by calling the gateway
 // itself: a key minted by an org may only use providers the org configured
@@ -20,8 +20,7 @@ const LOGS_WEBHOOK_PATH = '/agentcc/webhook/logs/';
 const WEBHOOK_SECRET =
   process.env.AGENTCC_WEBHOOK_SECRET || 'e2e-agentcc-webhook-secret';
 const REQUEST_LOGS_PATH = '/agentcc/request-logs/';
-const APPLICATION_PLACEHOLDER = 'Select applications...';
-const APPLICATION_CELL = 'tbody tr td:nth-child(4)';
+const APPLICATION_CELL = '.ag-center-cols-container .ag-row [col-id="builtin:application"]';
 // Ingestion is synchronous, but the poll keeps a slow runner from flaking.
 const LOG_VISIBLE = POLL.ASYNC_JOB;
 // Browser-side waits, sized like the other flows: the local stack slows
@@ -61,6 +60,7 @@ test(
         'each request stored in PG agentcc_request_log under the key\'s org with the caller metadata the gateway parsed',
         'the list endpoint returns only the rows of the filtered application',
         'two applications in one filter return both, a service filter and a team tag filter narrow the same way',
+        'filtering by the delivering key\'s gateway_key_id returns all rows stamped with that key, not a 400',
         'metadata-values offers exactly the two applications the org sent',
         'usage analytics grouped by application counts each application on its own',
         'the filtered UI row set equals the API result for the same filter',
@@ -72,7 +72,7 @@ test(
     // default, so a slow run ends on the assertion that ran out rather than a
     // bare timeout.
     test.setTimeout(240_000);
-    const req = await request.newContext();
+    const req = await newBackendRequest();
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const checkout = `e2e-checkout-${suffix}`;
     const search = `e2e-search-${suffix}`;
@@ -99,7 +99,9 @@ test(
               total_tokens: 42,
               cost: '0.000420',
               timestamp: new Date().toISOString(),
-              metadata: { application, service, team },
+              // The gateway stamps the key's org on every entry; ingestion
+              // quarantines a live key's entry without that stamp.
+              metadata: { org_id: actor.organizationId, application, service, team },
             },
           ],
         },
@@ -135,6 +137,10 @@ test(
       expect((await listFor({ service: 'answer' })).count).toBe(1);
       expect((await listFor({ tags: `team:${team}` })).count).toBe(3);
 
+      // gatewayKeyId is the gateway's own key id (e.g. "gw-key-7f3a"), not the
+      // API key's UUID primary key; api_key_id must accept it.
+      expect((await listFor({ api_key_id: gatewayKeyId })).count).toBe(3);
+
       const options = await actor.api.get<{
         result: { application: string[]; service: string[] };
       }>('/agentcc/request-logs/metadata-values/');
@@ -161,6 +167,12 @@ test(
 
     await test.step('UI: filter Request Logs down to one application', async () => {
       await page.goto('/dashboard/gateway/logs', { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('.ag-center-cols-container .ag-row')).toHaveCount(3, { timeout: UI_READY });
+      // Application is hidden in the default column layout (columnModel.js DEFAULT_HIDDEN).
+      await page.getByRole('button', { name: 'Columns' }).click();
+      await page.getByRole('dialog', { name: 'Choose columns' })
+        .getByRole('checkbox', { name: 'Application' }).check();
+      await page.keyboard.press('Escape');
       await expect(applicationCells).toHaveCount(3, { timeout: UI_READY });
 
       const filtered = page.waitForResponse(
@@ -170,12 +182,17 @@ test(
           r.url().includes(`application=${checkout}`),
         { timeout: UI_READY },
       );
-      await page.getByRole('button', { name: 'Filters' }).click();
-      // The picker's options are the metadata-values endpoint's answer.
-      await page.getByPlaceholder(APPLICATION_PLACEHOLDER).click();
+      // Request Logs filters in the gateway Filters drawer (logs/FilterPanel.jsx): pick
+      // values, then Apply. Its Application options are the metadata-values endpoint's answer.
+      await page.getByRole('button', { name: 'Filters', exact: true }).click();
+      const drawer = page.locator('.MuiDrawer-paper')
+        .filter({ has: page.getByRole('button', { name: 'Close filters' }) });
+      await drawer.getByPlaceholder('Select applications...').click();
       await page.getByRole('option', { name: checkout, exact: true }).click();
+      await expect(drawer.locator('.MuiChip-label')).toHaveText([checkout], { timeout: UI_READY });
+      // The option list stays open after a pick; Escape closes only the list, not the drawer.
       await page.keyboard.press('Escape');
-      await page.getByRole('button', { name: 'Apply' }).click();
+      await drawer.getByRole('button', { name: 'Apply', exact: true }).click();
       await filtered;
 
       await expect(applicationCells).toHaveText([checkout, checkout], { timeout: UI_READY });

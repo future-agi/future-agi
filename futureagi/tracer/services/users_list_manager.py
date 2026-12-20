@@ -13,7 +13,7 @@ from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.conf import settings
@@ -49,6 +49,15 @@ from tracer.services.users_matching_walk import (
     walk_matching_activity_page,
 )
 from tracer.services.users_walk_witness import WalkedTypedFilter, typed_walk_filter
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    reserved_keys,
+    reserved_value_key,
+    stored_file_attributes,
+)
+
+if TYPE_CHECKING:
+    from tracer.services.derived_metrics.base_list_current import CurrentFactsRead
 
 logger = structlog.get_logger(__name__)
 
@@ -74,6 +83,14 @@ USERS_EXPORT_COLUMNS = [
     ("Evals Pass Rate (%)", "bool_eval_pass_rate"),
     ("Input Tokens", "input_tokens"),
     ("Output Tokens", "output_tokens"),
+    # Rows are per project + user (one EndUser each), so a user active in two
+    # projects exports twice; the project names each row's scope.  Appended
+    # so existing column positions stay stable.
+    ("Project", "project_name"),
+    ("Cost coverage", "cost_coverage.status"),
+    ("Known cost subtotal ($)", "cost_coverage.known_subtotal"),
+    ("Known cost fact count", "cost_coverage.known_fact_count"),
+    ("Unknown cost fact count", "cost_coverage.unknown_fact_count"),
 ]
 
 
@@ -118,6 +135,24 @@ _USER_LIST_READ_SETTINGS = {
     "max_bytes_to_read": 36 * 1024 * 1024 * 1024,
     "max_memory_usage": 36 * 1024 * 1024 * 1024,
     "timeout_overflow_mode": "throw",
+    # The ClickHouse 25.3 default, pinned so a server profile or an upgrade
+    # cannot change it under the reads this manager sends. The Users survivor
+    # maps (the seeded map of the candidate page, the dimension and session
+    # maps) filter ``*_id_remap FINAL`` on the non-key ``new_id``. That filter
+    # is exact only after the FINAL merge: moved to PREWHERE it reads an
+    # old_id's stale version, which can put that id back in a group it has
+    # left and change the group's survivor. Only reads sent with these
+    # settings carry it; the seeded candidate page also states it in its own
+    # SETTINGS clause. Instant eval's own reads (``_read``) do not send these
+    # settings; they send the pin in ``instant_eval_users._READ_SETTINGS``
+    # (its per-user replay goes through this manager and sends these).
+    "optimize_move_to_prewhere_if_final": 0,
+    # The seeded candidate page renders the project scope in its seed as well
+    # as in its other CTEs, and clickhouse-driver inlines the id tuple into
+    # the query text, so a workspace-wide page carries it four times. The
+    # 256 KiB default would cap the projects a workspace page can serve; the
+    # attribute seed read already sends this larger limit.
+    "max_query_size": 4 * 1024 * 1024,
 }
 _USER_LIST_RESULT_BYTES = 32 * 1024 * 1024
 _USER_LIST_ATTR_RESULT_ROWS = 50_000
@@ -282,6 +317,17 @@ def _users_attr_enrichment_query(
     )
     if not requested_keys:
         return "", {}
+    from tracer.services.clickhouse.v2.trajectory_sql import (
+        refuse_promoted_attribute_sql,
+    )
+
+    # Promoted content keys and sentinels have no exact SQL value on items_v1
+    # rows; refuse them (503) while the store is readable.
+    refuse_promoted_attribute_sql(
+        requested_keys,
+        surface="users_attribute_columns",
+        project_ids=project_ids or project_id,
+    )
 
     params: dict = {"requested_attribute_keys": list(requested_keys)}
     project_clause = ""
@@ -386,7 +432,8 @@ def _users_attr_enrichment_query(
         )
     if walked_typed_filter is not None:
         params.update(walked_typed_filter.order_params)
-        matching_activity_clauses.append(walked_typed_filter.order_clause)
+        if walked_typed_filter.order_clause:
+            matching_activity_clauses.append(walked_typed_filter.order_clause)
     matching_activity_projection = (
         ",\n        maxIf(latest_start_time, (("
         + ") OR (".join(matching_activity_clauses)
@@ -394,6 +441,14 @@ def _users_attr_enrichment_query(
         if matching_activity_clauses
         else ""
     )
+    if walked_typed_filter is not None and walked_typed_filter.canonical_values:
+        # One newest timestamp per distinct stored value, not one record per
+        # span. Python applies the very same canonical comparison as membership.
+        matching_activity_projection = """,
+        maxMapIf(
+            map(assumeNotNull(latest_attribute_value_json), latest_start_time),
+            latest_attribute_value_type = 'string'
+        ) AS canonical_string_activity"""
     sql = f"""
     WITH
     eu_survivor_map AS ({eu_map}),
@@ -424,38 +479,32 @@ def _users_attr_enrichment_query(
             argMax(tuple(end_user_id), _version).1 AS latest_end_user_id,
             argMax(start_time, _version) AS latest_start_time,
             argMax(
-                tuple(
-                    multiIf(
-                        notEmpty(JSONExtractRaw(attributes_extra, attribute_key)),
-                            JSONExtractRaw(attributes_extra, attribute_key),
-                        mapContains(attrs_bool, attribute_key),
-                            if(attrs_bool[attribute_key] != 0, 'true', 'false'),
-                        mapContains(attrs_number, attribute_key),
+                multiIf(
+                    attributes_extra NOT IN ('', '{{}}', 'null')
+                        AND notEmpty(JSONExtractRaw(attributes_extra, attribute_key)),
+                        tuple('json', JSONExtractRaw(attributes_extra, attribute_key)),
+                    mapContains(attrs_bool, attribute_key),
+                        tuple(
+                            'boolean',
+                            if(attrs_bool[attribute_key] != 0, 'true', 'false')
+                        ),
+                    mapContains(attrs_number, attribute_key),
+                        tuple(
+                            'number',
                             if(
                                 isFinite(attrs_number[attribute_key]),
                                 toString(attrs_number[attribute_key]),
                                 'null'
-                            ),
-                        mapContains(attrs_string, attribute_key),
-                            toJSONString(attrs_string[attribute_key]),
-                        ''
-                    )
+                            )
+                        ),
+                    mapContains(attrs_string, attribute_key),
+                        tuple('string', toJSONString(attrs_string[attribute_key])),
+                    tuple('', '')
                 ),
                 _version
-            ).1 AS latest_attribute_value_json,
-            argMax(
-                tuple(
-                    multiIf(
-                        notEmpty(JSONExtractRaw(attributes_extra, attribute_key)),
-                            'json',
-                        mapContains(attrs_bool, attribute_key), 'boolean',
-                        mapContains(attrs_number, attribute_key), 'number',
-                        mapContains(attrs_string, attribute_key), 'string',
-                        ''
-                    )
-                ),
-                _version
-            ).1 AS latest_attribute_value_type,
+            ) AS latest_attribute_pair,
+            latest_attribute_pair.2 AS latest_attribute_value_json,
+            latest_attribute_pair.1 AS latest_attribute_value_type,
             argMax(is_deleted, _version) AS latest_is_deleted
         FROM spans
         ARRAY JOIN %(requested_attribute_keys)s AS attribute_key
@@ -525,6 +574,7 @@ class UsersListManager:
         sort_params: list[dict] | None = None,
         requested_columns: list[str] | None = None,
         attribute_keys: list[str] | None = None,
+        project_names: dict[str, str] | None = None,
     ):
         self.organization_id = str(organization_id)
         self.project_id = str(project_id) if project_id else None
@@ -551,6 +601,7 @@ class UsersListManager:
             if UserListQueryBuilderV2._is_relation_filter(item)
         )
         attribute_filter_items: dict[str, list[dict[str, Any]]] = {}
+        filtered_attribute_keys: list[str] = []
         # A native span column has no key in the attribute maps, so reading it
         # as a custom attribute evaluates it as NULL for every user. Keep those
         # leaves in their own namespace, answered from the span row.
@@ -568,6 +619,7 @@ class UsersListManager:
                 continue
             attribute_key = str(column_id)
             requested_attribute_keys.append(attribute_key)
+            filtered_attribute_keys.append(attribute_key)
             attribute_filter_items.setdefault(attribute_key, []).append(item)
         # Each native leaf keyed by its index in ``self.filters``: two leaves on
         # one column are two decisions.
@@ -581,6 +633,13 @@ class UsersListManager:
                 "Observe Users does not support payload attribute keys: "
                 + ", ".join(unsupported_attribute_keys)
             )
+        # Requested and filtered keys alike are read back into the rows. A
+        # filter on a container key also matches the evidence stored inside it,
+        # so those exact keys are refused for filters (projection stays cleaned).
+        if reserved_keys(self.attribute_keys) or any(
+            reserved_value_key(key) for key in filtered_attribute_keys
+        ):
+            raise ValueError(RESERVED_KEY_MESSAGE)
         self._attribute_value_types_by_user: dict[
             str, dict[str, dict[str, frozenset[str]]]
         ] = {}
@@ -623,7 +682,9 @@ class UsersListManager:
                 filter_type = config.get("filter_type") or config.get("filterType")
                 raw_value = config.get("filter_value", config.get("filterValue"))
                 raw_values = raw_value if isinstance(raw_value, list) else [raw_value]
-                value_types = config.get("attribute_value_types")
+                value_types = config.get(
+                    "attribute_value_types", config.get("attributeValueTypes")
+                )
                 if (
                     operation not in {"equals", "in"}
                     or filter_type not in {"text", "string"}
@@ -700,6 +761,35 @@ class UsersListManager:
         self.scoped_project_ids, self.empty_scope = self._resolve_scope(
             self.project_id, allowed_project_ids
         )
+        # Display names for row labels, limited to this request's scope.
+        # ``None`` (no names supplied) leaves rows unlabelled.
+        scoped = set(self.scoped_project_ids)
+        self.project_names: dict[str, str] | None = (
+            None
+            if project_names is None
+            else {
+                str(project_id): name
+                for project_id, name in project_names.items()
+                if str(project_id) in scoped
+            }
+        )
+
+    def bind_current_facts(self, read: "CurrentFactsRead | None") -> None:
+        """Borrow BL01-Q's pin; this manager never issues source authority.
+
+        The owner must retain the pin across the entire request and validate
+        source/remap freshness through publication. Native exact remains default.
+        """
+        from tracer.services.derived_metrics.base_list_current import CurrentFactsRead
+
+        if read is not None and not isinstance(read, CurrentFactsRead):
+            raise TypeError("expected a qualified current-fact read")
+        self._current_facts = read
+
+    def _bind_current_facts(self, builder: UserListQueryBuilderV2) -> None:
+        read = getattr(self, "_current_facts", None)
+        if read is not None:
+            builder.bind_current_facts(read)
 
     @staticmethod
     def _resolve_scope(
@@ -717,6 +807,27 @@ class UsersListManager:
             return [], True
         scoped = [str(p) for p in allowed_project_ids]
         return scoped, not scoped
+
+    def _label_project_scope(self, rows: list[dict]) -> None:
+        """Name the project each published row belongs to.
+
+        A Users row is one ``EndUser``: a user *within one project*.  The same
+        ``user_id`` active in two projects is two rows, so every row carries
+        its project's display name for the table and CSV export.  This adds
+        no cross-project identity aggregation and no read: the names come
+        from the request's authorized-project lookup (``project_names``),
+        restricted again to this page's scope.  A row whose project is outside
+        that scope gets ``None``, never another project's name.  A caller that
+        supplies no names leaves rows untouched.
+        """
+
+        if self.project_names is None:
+            return
+        for row in rows:
+            project_id = row.get("project_id")
+            row["project_name"] = (
+                self.project_names.get(str(project_id)) if project_id else None
+            )
 
     def _fetch_rows(
         self,
@@ -740,6 +851,7 @@ class UsersListManager:
         )
         if self.empty_scope:
             return [], 0, builder
+        self._bind_current_facts(builder)
         # Build the page first: a filter/sort this path refuses is refused by
         # its shape, before any read, whether or not the window has user spans.
         query, params = builder.build_candidate_page_query()
@@ -872,6 +984,21 @@ class UsersListManager:
                 if not uid or not key:
                     continue
                 newest_match = attr_row.get("latest_matching_start_time")
+                walked = self._walked_typed_filter
+                if walked is not None and walked.canonical_values and key == walked.key:
+                    matches = [
+                        moment
+                        for raw, moment in attr_row.get(
+                            "canonical_string_activity", {}
+                        ).items()
+                        if self._candidate_value_matches(
+                            json.loads(raw),
+                            "in",
+                            list(walked.canonical_values),
+                            case_insensitive=True,
+                        )
+                    ]
+                    newest_match = max(matches, default=None)
                 if isinstance(newest_match, datetime):
                     if newest_match.tzinfo is None:
                         newest_match = newest_match.replace(tzinfo=UTC)
@@ -899,11 +1026,20 @@ class UsersListManager:
                     # the earlier one-value projected response.
                     raw_values = [("", attr_row.get("attribute_value_json", ""))]
                 values = collected.setdefault(uid, {}).setdefault(key, {})
+                withheld = False
                 for storage_type, raw in raw_values:
                     try:
                         value = json.loads(raw) if isinstance(raw, str) else raw
                     except (json.JSONDecodeError, TypeError):
                         value = raw
+                    # The container keys ("fi", "fi.skill") carry file-read
+                    # evidence: a value is served only as it survives the
+                    # cleaning every other read path applies.
+                    kept = stored_file_attributes({key: value})
+                    if key not in kept:
+                        withheld = True
+                        continue
+                    value = kept[key]
                     # These values decide exact filter membership, not a
                     # dropdown preview. Discarding long strings silently turns
                     # real matches into misses (and presence into absence).
@@ -922,6 +1058,8 @@ class UsersListManager:
                         storage_type = self._inferred_attribute_storage_type(value)
                     canonical = self._canonical_filter_value(value)
                     values[(storage_type, canonical)] = (value, storage_type)
+                if withheld and not values:
+                    del collected[uid][key]
 
         def _read_key_bucket(
             keys: tuple[str, ...],
@@ -1530,6 +1668,7 @@ class UsersListManager:
             filters=self.filters,
             empty_scope=self.empty_scope,
         )
+        self._bind_current_facts(builder)
         query, params = builder.build_dimension_candidate_query(
             limit=limit,
             before_first_seen=before_first_seen,
@@ -2125,6 +2264,13 @@ class UsersListManager:
             value = self._native_filter_values_by_user.get(
                 str(row.get("end_user_id")), {}
             ).get(key, row.get(key))
+            coverage = row.get("cost_coverage")
+            if (
+                key == "total_cost"
+                and coverage is not None
+                and coverage["status"] != "complete"
+            ):
+                value = None
             expected = config.get("filter_value", config.get("filterValue"))
             operation = config.get("filter_op") or config.get("filterOp")
             if key in {"activated_at", "last_active"} and operation not in {
@@ -2148,6 +2294,26 @@ class UsersListManager:
         return True
 
     def list_cursor_payload(
+        self,
+        *,
+        page_size: int,
+        cursor: ListCursor | None = None,
+        page_wall: bool = True,
+    ) -> UserCursorRead:
+        """Read one exact cursor page and name each row's project.
+
+        ``_read_cursor_page`` owns the page contract (and every early return
+        through the matching-activity walk); this boundary only labels the
+        published rows' project scope for the table and the CSV export.
+        """
+
+        cursor_read = self._read_cursor_page(
+            page_size=page_size, cursor=cursor, page_wall=page_wall
+        )
+        self._label_project_scope(cursor_read.payload.get("table") or [])
+        return cursor_read
+
+    def _read_cursor_page(
         self,
         *,
         page_size: int,
@@ -2542,6 +2708,7 @@ class UsersListManager:
             # turn an arbitrary programming defect into a successful empty or
             # partially enriched user page.
             raise
+        self._label_project_scope(rows)
         total_pages = (count // page_size) + (1 if count % page_size > 0 else 0)
         return {"table": rows, "total_count": count, "total_pages": total_pages}
 
@@ -2579,12 +2746,27 @@ class UsersListManager:
         rows = list(payload.get("table") or ())
 
         for row in rows:
-            writer.writerow(
-                [
-                    self._format_export_cell(row.get(field))
-                    for _, field in USERS_EXPORT_COLUMNS
-                ]
-            )
+            coverage = row.get("cost_coverage")
+            cells = []
+            for _, field in USERS_EXPORT_COLUMNS:
+                if field.startswith("cost_coverage."):
+                    value = (
+                        coverage[field.split(".", 1)[1]]
+                        if coverage is not None
+                        else None
+                    )
+                elif (
+                    field == "total_cost"
+                    and coverage is not None
+                    and coverage["status"] != "complete"
+                ):
+                    # Keep the old complete-price column honest; the numeric
+                    # compatibility subtotal has its own explicitly named cell.
+                    value = None
+                else:
+                    value = row.get(field)
+                cells.append(self._format_export_cell(value))
+            writer.writerow(cells)
             yield _drain()
 
         truncated = bool(

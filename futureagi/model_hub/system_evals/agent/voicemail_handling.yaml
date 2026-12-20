@@ -1,5 +1,6 @@
 eval_id: 207
 name: voicemail_handling
+display_name: "Voicemail Handling"
 description: Evaluates whether the agent responded correctly upon reaching a voicemail - hangs up cleanly or leaves a brief
   appropriate message per its prompt, and does not proceed as if speaking to a live customer.
 criteria: "You are evaluating whether the agent responded correctly upon reaching a voicemail.\n\n## Criteria\n1. Correct\

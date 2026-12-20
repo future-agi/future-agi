@@ -1,3 +1,4 @@
+import EmptyState from "src/components/empty-state";
 import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import {
@@ -12,10 +13,16 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
+import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import { useQueueItemsForSource } from "src/api/annotation-queues/annotation-queues";
 import { useBulkCreateScores } from "src/api/scores/scores";
 import LabelInput from "src/sections/annotations/queues/annotate/label-input";
+import {
+  labelProblems,
+  problemsText,
+} from "src/sections/annotations/queues/utils/label-rules";
+import ContentSkeleton from "src/components/content-skeleton";
 
 const SOURCE_TYPE_LABELS = {
   trace: "Trace",
@@ -35,6 +42,19 @@ const SHORTCUT_ROWS = [
   { keys: ["?"], desc: "Toggle this help" },
 ];
 
+// The app's axios rejects with { ...body, statusCode, transportCode }.
+const TIMEOUT_CODES = new Set(["ECONNABORTED", "ETIMEDOUT"]);
+const queueLoadErrorDetail = (error) => {
+  const code = error?.transportCode || error?.code;
+  if (TIMEOUT_CODES.has(code) || /timeout/i.test(error?.message || "")) {
+    return "The server took too long to answer. Try again in a moment.";
+  }
+  if (error?.statusCode >= 500) {
+    return "The server ran into a problem. Try again in a moment.";
+  }
+  return "Something went wrong. Try again.";
+};
+
 const Kbd = ({ children }) => (
   <Box
     component="kbd"
@@ -45,16 +65,14 @@ const Kbd = ({ children }) => (
       minWidth: 20,
       height: 20,
       px: 0.5,
-      borderRadius: 0.5,
-      bgcolor: (theme) =>
-        theme.palette.mode === "dark" ? "action.hover" : "action.disabled",
+      borderRadius: "4px",
+      bgcolor: "action.hover",
       border: "1px solid",
       borderColor: "divider",
-      fontSize: 11,
+      fontSize: 12,
       fontWeight: 600,
       fontFamily: "inherit",
-      color: (theme) =>
-        theme.palette.mode === "dark" ? "primary.contrastText" : "text.primary",
+      color: "text.primary",
       lineHeight: 1,
     }}
   >
@@ -90,7 +108,6 @@ function ShortcutsHelp({ onClose }) {
           borderRadius: 2,
           p: 2.5,
           width: 280,
-          boxShadow: 8,
         }}
       >
         <Box
@@ -104,15 +121,15 @@ function ShortcutsHelp({ onClose }) {
           <Stack direction="row" spacing={0.75} alignItems="center">
             <Iconify
               icon="solar:keyboard-bold-duotone"
-              width={18}
+              width={20}
               color="primary.main"
             />
-            <Typography variant="subtitle2" fontWeight={700}>
+            <Typography variant="subtitle2" fontWeight={600}>
               Keyboard Shortcuts
             </Typography>
           </Stack>
-          <IconButton size="small" onClick={onClose} sx={{ p: 0.25 }}>
-            <Iconify icon="mingcute:close-line" width={16} />
+          <IconButton size="small" onClick={onClose}>
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Box>
         <Stack spacing={1}>
@@ -166,6 +183,8 @@ export default function AnnotationSidebarContent({
   const {
     data: queueItems,
     isLoading,
+    isError,
+    error,
     isFetching,
     refetch,
   } = useQueueItemsForSource(validSources, { projectId });
@@ -184,7 +203,24 @@ export default function AnnotationSidebarContent({
     if (hideEmpty) return null;
     return (
       <Box sx={{ display: "flex", justifyContent: "center", py: 6 }}>
-        <CircularProgress size={24} />
+        <ContentSkeleton variant="panel" />
+      </Box>
+    );
+  }
+
+  if (isError && !queueItems) {
+    if (hideEmpty) return null;
+    return (
+      <Box sx={{ p: 3, textAlign: "center" }}>
+        <Typography sx={{ typography: "m3", fontWeight: 600, mb: 0.5 }}>
+          Couldn&apos;t load annotation queues
+        </Typography>
+        <Typography sx={{ typography: "s1", color: "text.secondary", mb: 2 }}>
+          {queueLoadErrorDetail(error)}
+        </Typography>
+        <Button size="small" variant="outlined" onClick={() => refetch()}>
+          Retry
+        </Button>
       </Box>
     );
   }
@@ -245,7 +281,7 @@ export default function AnnotationSidebarContent({
                 disabled={isFetching}
                 startIcon={
                   <Iconify
-                    icon="mingcute:refresh-2-line"
+                    icon="solar:refresh-linear"
                     width={16}
                     sx={{
                       animation: isFetching
@@ -258,7 +294,7 @@ export default function AnnotationSidebarContent({
                     }}
                   />
                 }
-                sx={{ fontSize: 12, px: 1, py: 0.5, minWidth: 0 }}
+                sx={{ minWidth: 0 }}
               >
                 Refresh
               </Button>
@@ -282,7 +318,7 @@ export default function AnnotationSidebarContent({
                 <Iconify icon="solar:keyboard-bold-duotone" width={20} />
               </IconButton>
               <IconButton size="small" onClick={onClose}>
-                <Iconify icon="mingcute:close-line" />
+                <Iconify icon="solar:close-linear" />
               </IconButton>
             </Stack>
           </Box>
@@ -294,46 +330,24 @@ export default function AnnotationSidebarContent({
       {/* Content */}
       <Box sx={{ flex: 1, overflowY: "auto", p: showHeader ? 2.5 : 0 }}>
         {!hasQueues ? (
-          <Box
-            sx={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              py: 8,
-              gap: 1,
-            }}
-          >
-            <Iconify
-              icon="solar:document-text-linear"
-              width={40}
-              color="text.disabled"
-            />
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              textAlign="center"
-            >
-              No labels assigned to you for this item.
-            </Typography>
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              textAlign="center"
-            >
-              This item is not part of any annotation queue assigned to you.
-            </Typography>
-            {onAddLabel && (
-              <Button
-                size="small"
-                startIcon={<Iconify icon="mingcute:add-line" width={16} />}
-                onClick={onAddLabel}
-                sx={{ mt: 1 }}
-              >
-                Add Label
-              </Button>
-            )}
-          </Box>
+          <EmptyState
+            icon="solar:document-text-linear"
+            title="No labels assigned yet"
+            description="This item is not part of any annotation queue assigned to you."
+            action={
+              onAddLabel ? (
+                <Button
+                  variant="contained"
+                  color="primary"
+                  size="small"
+                  onClick={onAddLabel}
+                >
+                  Add label
+                </Button>
+              ) : undefined
+            }
+            sx={{ pt: 4, pb: 4 }}
+          />
         ) : (
           <Stack spacing={3}>
             {queueItems.map((queueEntry) => (
@@ -351,7 +365,7 @@ export default function AnnotationSidebarContent({
             {onAddLabel && (
               <Button
                 size="small"
-                startIcon={<Iconify icon="mingcute:add-line" width={16} />}
+                startIcon={<Iconify icon="solar:add-linear" width={16} />}
                 onClick={onAddLabel}
                 sx={{ alignSelf: "flex-start" }}
               >
@@ -403,12 +417,25 @@ function QueueAnnotationSection({
   } = queueEntry;
 
   const [values, setValues] = useState({});
+  const valuesRef = useRef({});
+  // The answers the item was opened with. An answer still equal to its loaded
+  // one is not checked against limits its label gained since it was saved.
+  const loadedRef = useRef({});
+  // Labels whose answer was refused, shown as errors until changed.
+  const [errorLabels, setErrorLabels] = useState(() => new Set());
+  // The server's reason for each label it did not save, by label id; shown
+  // under that label until it is changed or the labels are sent again.
+  const [failedReasons, setFailedReasons] = useState({});
+  const textFlushRefs = useRef({});
   const [notes, setNotes] = useState("");
   const [notesTouched, setNotesTouched] = useState(false);
   const [labelNotes, setLabelNotes] = useState({});
   const [showNotes, setShowNotes] = useState(false);
   const [focusedIndex, setFocusedIndex] = useState(0);
-  const { mutate: bulkCreate, isPending: isSaving } = useBulkCreateScores();
+  // The labels name the ones the server did not save in the save message.
+  const { mutate: bulkCreate, isPending: isSaving } = useBulkCreateScores({
+    labels,
+  });
   const isCompleted = item?.status === "completed";
   const containerRef = useRef(null);
   const hasInitializedScoresRef = useRef(false);
@@ -431,7 +458,11 @@ function QueueAnnotationSection({
   useEffect(() => {
     hasInitializedScoresRef.current = false;
     hasInitializedNotesRef.current = false;
-    setValues({});
+    valuesRef.current = {};
+    loadedRef.current = {};
+    setValues(valuesRef.current);
+    setErrorLabels(new Set());
+    setFailedReasons({});
     setLabelNotes({});
     setNotes("");
     setNotesTouched(false);
@@ -446,6 +477,8 @@ function QueueAnnotationSection({
       Object.keys(existingScores).length > 0
     ) {
       hasInitializedScoresRef.current = true;
+      valuesRef.current = existingScores;
+      loadedRef.current = { ...existingScores };
       setValues(existingScores);
       if (existingLabelNotes && Object.keys(existingLabelNotes).length > 0) {
         setLabelNotes(existingLabelNotes);
@@ -460,7 +493,21 @@ function QueueAnnotationSection({
   }, [existingScores, existingNotes, existingLabelNotes]);
 
   const handleChange = useCallback((labelId, value) => {
-    setValues((prev) => ({ ...prev, [labelId]: value }));
+    // Flush can publish several labels before React processes state updates.
+    valuesRef.current = { ...valuesRef.current, [labelId]: value };
+    setValues(valuesRef.current);
+    setErrorLabels((prev) => {
+      if (!prev.has(labelId)) return prev;
+      const next = new Set(prev);
+      next.delete(labelId);
+      return next;
+    });
+    setFailedReasons((prev) => {
+      if (!(labelId in prev)) return prev;
+      const next = { ...prev };
+      delete next[labelId];
+      return next;
+    });
   }, []);
 
   const hasValues = useMemo(
@@ -472,7 +519,24 @@ function QueueAnnotationSection({
   );
 
   const handleSubmit = useCallback(() => {
-    const scores = Object.entries(values)
+    Object.values(textFlushRefs.current).forEach((input) => input?.flush?.());
+
+    // The queue's rule: an answer that breaks its label's limits is refused,
+    // unless it is the answer the item was opened with. A label left empty is
+    // not refused here; the sidebar saves the labels that have answers.
+    const problems = labelProblems(
+      labels,
+      valuesRef.current,
+      {},
+      loadedRef.current,
+    ).filter((problem) => problem.kind !== "empty");
+    if (problems.length > 0) {
+      enqueueSnackbar(problemsText(problems), { variant: "warning" });
+      setErrorLabels(new Set(problems.map((problem) => problem.label_id)));
+      return;
+    }
+
+    const scores = Object.entries(valuesRef.current)
       .filter(([_, v]) => v !== null && v !== undefined)
       .map(([labelId, value]) => ({
         label_id: labelId,
@@ -482,6 +546,8 @@ function QueueAnnotationSection({
 
     if (scores.length === 0) return;
 
+    setErrorLabels(new Set());
+    setFailedReasons({});
     // Send queue_item_id so the bulk score write lands in *this* queue's
     // review context. Without it the backend falls back to the source's
     // default queue, and every section in this drawer would write to the
@@ -502,13 +568,21 @@ function QueueAnnotationSection({
         projectId: projectMap[itemSourceType],
       },
       {
-        onSuccess: () => {
+        onSuccess: (response) => {
+          // A refused label keeps what was entered, with the server's reason
+          // under it, so it can be fixed and sent again.
+          const result = response?.data?.result || {};
+          const failedLabels = (result.failed_labels || []).map(String);
+          if (failedLabels.length > 0) {
+            setErrorLabels(new Set(failedLabels));
+            setFailedReasons({ ...(result.failed_reasons ?? {}) });
+          }
           onScoresChanged?.();
         },
       },
     );
   }, [
-    values,
+    labels,
     notes,
     notesTouched,
     existingNotes,
@@ -641,33 +715,22 @@ function QueueAnnotationSection({
           mb: 2,
           px: 1,
           py: 0.75,
-          borderRadius: 0.75,
+          borderRadius: "4px",
           bgcolor: "background.neutral",
         }}
       >
         <Iconify
           icon="solar:clipboard-list-linear"
-          width={18}
+          width={20}
           color="primary.main"
         />
         <Typography variant="subtitle2" color="text.primary" sx={{ flex: 1 }}>
           {queue.name}
         </Typography>
         {isCompleted && (
-          <Chip
-            label="Submitted"
-            size="small"
-            color="success"
-            variant="soft"
-            sx={{ height: 20, fontSize: 10 }}
-          />
+          <Chip label="Submitted" size="small" color="success" variant="soft" />
         )}
-        <Chip
-          label={sourceLabel}
-          size="small"
-          variant="outlined"
-          sx={{ height: 20, fontSize: 10 }}
-        />
+        <Chip label={sourceLabel} size="small" variant="outlined" />
       </Box>
 
       {queue.instructions && (
@@ -697,7 +760,17 @@ function QueueAnnotationSection({
                 allow_notes: label.allow_notes ?? false,
               }}
               value={values[label.id] || null}
+              loadedValue={loadedRef.current[label.id]}
+              hasError={errorLabels.has(label.id)}
               onChange={(val) => handleChange(label.id, val)}
+              textFlushRef={
+                label.type === "text"
+                  ? (input) => {
+                      if (input) textFlushRefs.current[label.id] = input;
+                      else delete textFlushRefs.current[label.id];
+                    }
+                  : undefined
+              }
               index={i}
               focused={focusedIndex === i}
               labelNotes={labelNotes[label.id] || ""}
@@ -705,6 +778,16 @@ function QueueAnnotationSection({
                 handleLabelNotesChange(label.id, val)
               }
             />
+            {failedReasons[label.id] && (
+              <Typography
+                component="p"
+                variant="caption"
+                color="error.main"
+                sx={{ mt: 0.5 }}
+              >
+                {failedReasons[label.id]}
+              </Typography>
+            )}
           </Box>
         ))}
 
@@ -735,25 +818,21 @@ function QueueAnnotationSection({
                 position: "absolute",
                 top: 4,
                 right: 4,
-                p: 0.25,
                 color: "text.disabled",
                 "&:hover": { color: "text.secondary" },
               }}
             >
-              <Iconify icon="mingcute:close-line" width={14} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           </Box>
         ) : (
           <Button
             size="small"
-            startIcon={<Iconify icon="mingcute:add-line" width={14} />}
+            startIcon={<Iconify icon="solar:add-linear" width={14} />}
             onClick={() => setShowNotes(true)}
             sx={{
               alignSelf: "flex-start",
               color: "text.secondary",
-              fontSize: 12,
-              fontWeight: 500,
-              px: 0.5,
               "&:hover": { color: "text.primary", bgcolor: "transparent" },
             }}
           >
@@ -781,7 +860,7 @@ function QueueAnnotationSection({
               alignItems: "center",
               gap: 0.25,
               opacity: 0.7,
-              fontSize: 10,
+              fontSize: 12,
             }}
           >
             <Kbd>{"\u2318"}</Kbd>

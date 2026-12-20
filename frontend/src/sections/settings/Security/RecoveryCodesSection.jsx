@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   Chip,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -13,6 +12,7 @@ import {
   useTheme,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
@@ -132,10 +132,7 @@ const RecoveryCodesSection = ({ remaining, hasTotp, onStatusChange }) => {
               {isLow && (
                 <Chip
                   icon={
-                    <Iconify
-                      icon="mdi:alert"
-                      sx={{ width: "14px", height: "14px" }}
-                    />
+                    <Iconify width={14} icon="solar:danger-triangle-linear" />
                   }
                   label="Low"
                   color="warning"
@@ -160,10 +157,11 @@ const RecoveryCodesSection = ({ remaining, hasTotp, onStatusChange }) => {
       </Box>
 
       {/* Regenerate Confirmation Dialog */}
-      <Dialog
+      <ClosableDialog
         open={regenOpen}
         onClose={handleRegenClose}
-        maxWidth="xs"
+        maxWidth={false}
+        PaperProps={{ sx: { maxWidth: 560 } }}
         fullWidth
       >
         <DialogTitle>
@@ -233,13 +231,14 @@ const RecoveryCodesSection = ({ remaining, hasTotp, onStatusChange }) => {
             </Typography>
           </LoadingButton>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
 
       {/* Recovery Codes Display Dialog */}
       <RecoveryCodesDialog
         open={recoveryDialogOpen}
         onClose={handleRecoveryDialogClose}
         codes={recoveryCodes || []}
+        reason="regenerated"
       />
     </>
   );

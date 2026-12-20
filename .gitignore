@@ -34,6 +34,12 @@ futureagi/agentcc-gateway/config.*.yaml
 !futureagi/agentcc-gateway/config.e2e.yaml
 !futureagi/agentcc-gateway/config.loadtest.yaml
 
+# Gateway build output: `make build` writes bin/, and a bare
+# `go build ./cmd/agentcc` writes agentcc (agentcc.exe on Windows).
+agentcc-gateway/bin/
+agentcc-gateway/agentcc
+agentcc-gateway/*.exe
+
 # Private compose overlays (workspace-specific, internal testing, etc.)
 docker-compose.ws*.yml
 docker-compose.local.yml
@@ -56,6 +62,10 @@ license.json
 **/eval_orchestrator/*_test_results.txt
 
 
+# bin/update: its host-only settings and its state (lock, journal, receipts)
+/update.conf
+/.futureagi-updates/
+
 # ----------------------------------------------------------------------------
 # Python
 # ----------------------------------------------------------------------------
@@ -70,6 +80,8 @@ __pycache__/
 *.egg
 build/
 dist/
+# Keep generated connector catalog bundle outputs committable under the Python dist/ rule above.
+!agentcc-gateway/catalog/connectors/dist/
 wheels/
 pip-wheel-metadata/
 
@@ -257,3 +269,12 @@ docker-compose.override.yml
 
 # Local ALK wheel, copied to the build context for the dev simulation-runner image
 agent_learning_kit-*.whl
+
+# Go binaries built inside a fi-collector command directory take the
+# directory's name; ignore only that file so the sources stay tracked.
+/fi-collector/cmd/fi-collector/fi-collector
+/fi-collector/cmd/fi-observed-catalog-backfill/fi-observed-catalog-backfill
+/fi-collector/cmd/fi-property-catalog-consumer/fi-property-catalog-consumer
+/fi-collector/cmd/loadgen/loadgen
+/fi-collector/cmd/otlpbench/otlpbench
+/fi-collector/cmd/parity/parity

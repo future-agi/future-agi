@@ -1,0 +1,793 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.flagsmith.com/clients/rest",
+    "sha256": "02b2f2899286a2ada5d022149a2590a4dc0a7ab53a346a6aad983822f7e172ef"
+  },
+  "tools": [
+    {
+      "name": "list_fsmith_features",
+      "title": "List Flagsmith fsmith features",
+      "description": "Retrieve a paginated list of fsmith features from Flagsmith.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/features"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Flagsmith project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fsmith features per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fsmith_feature",
+      "title": "Get Flagsmith fsmith feature",
+      "description": "Fetch full details for one Flagsmith fsmith feature by feature_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/features/{feature_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Flagsmith project ID"
+          },
+          "feature_id": {
+            "type": "string",
+            "description": "Flagsmith fsmith feature identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "project_id",
+          "feature_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fsmith_feature",
+      "title": "Create Flagsmith fsmith feature",
+      "description": "Create a new fsmith feature record in Flagsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_id}/features"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Flagsmith project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Feature flag key"
+          },
+          "default_enabled": {
+            "type": "boolean",
+            "description": "Default on/off state"
+          },
+          "initial_value": {
+            "type": "string",
+            "description": "Remote config payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fsmith_feature",
+      "title": "Update Flagsmith fsmith feature",
+      "description": "Update fields on an existing Flagsmith fsmith feature.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{project_id}/features/{feature_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Flagsmith project ID"
+          },
+          "feature_id": {
+            "type": "string",
+            "description": "Flagsmith fsmith feature identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Feature flag key"
+          },
+          "default_enabled": {
+            "type": "boolean",
+            "description": "Default on/off state"
+          },
+          "initial_value": {
+            "type": "string",
+            "description": "Remote config payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "project_id",
+          "feature_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fsmith_feature",
+      "title": "Delete Flagsmith fsmith feature",
+      "description": "Permanently delete a fsmith feature from Flagsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_id}/features/{feature_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Flagsmith project ID"
+          },
+          "feature_id": {
+            "type": "string",
+            "description": "Flagsmith fsmith feature identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "project_id",
+          "feature_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fsmith_segments",
+      "title": "List Flagsmith fsmith segments",
+      "description": "Retrieve a paginated list of fsmith segments from Flagsmith.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fsmith segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fsmith_segment",
+      "title": "Get Flagsmith fsmith segment",
+      "description": "Fetch full details for one Flagsmith fsmith segment by segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "Flagsmith fsmith segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "project_id",
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fsmith_segment",
+      "title": "Create Flagsmith fsmith segment",
+      "description": "Create a new fsmith segment record in Flagsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "User segment name"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Trait matching rule tree",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "project_id",
+          "name",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fsmith_segment",
+      "title": "Update Flagsmith fsmith segment",
+      "description": "Update fields on an existing Flagsmith fsmith segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{project_id}/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "Flagsmith fsmith segment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "User segment name"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Trait matching rule tree",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "project_id",
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fsmith_segment",
+      "title": "Delete Flagsmith fsmith segment",
+      "description": "Permanently delete a fsmith segment from Flagsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_id}/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "Flagsmith fsmith segment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "project_id",
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fsmith_envs",
+      "title": "List Flagsmith fsmith envs",
+      "description": "Retrieve a paginated list of fsmith envs from Flagsmith.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fsmith envs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fsmith_env",
+      "title": "Get Flagsmith fsmith env",
+      "description": "Fetch full details for one Flagsmith fsmith env by env_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/environments/{env_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_key": {
+            "type": "string",
+            "description": "Flagsmith fsmith env identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "env_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fsmith_env",
+      "title": "Create Flagsmith fsmith env",
+      "description": "Create a new fsmith env record in Flagsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "project": {
+            "type": "integer",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "name",
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fsmith_env",
+      "title": "Delete Flagsmith fsmith env",
+      "description": "Permanently delete a fsmith env from Flagsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/environments/{env_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_key": {
+            "type": "string",
+            "description": "Flagsmith fsmith env identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "env_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fsmith_change_reqs",
+      "title": "List Flagsmith fsmith change reqs",
+      "description": "Retrieve a paginated list of fsmith change reqs from Flagsmith.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/environments/{env_key}/list-change-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_key": {
+            "type": "string",
+            "description": "Environment API key"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fsmith change reqs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "env_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fsmith_change_req",
+      "title": "Get Flagsmith fsmith change req",
+      "description": "Fetch full details for one Flagsmith fsmith change req by cr_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/environments/{env_key}/list-change-requests/{cr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_key": {
+            "type": "string",
+            "description": "Environment API key"
+          },
+          "cr_id": {
+            "type": "string",
+            "description": "Flagsmith fsmith change req identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "env_key",
+          "cr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fsmith_change_req",
+      "title": "Create Flagsmith fsmith change req",
+      "description": "Create a new fsmith change req record in Flagsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/environments/{env_key}/list-change-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_key": {
+            "type": "string",
+            "description": "Environment API key"
+          },
+          "title": {
+            "type": "string",
+            "description": "Change request title"
+          },
+          "feature_states": {
+            "type": "array",
+            "description": "Proposed flag updates",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "env_key",
+          "title",
+          "feature_states"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fsmith_change_req",
+      "title": "Delete Flagsmith fsmith change req",
+      "description": "Permanently delete a fsmith change req from Flagsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/environments/{env_key}/list-change-requests/{cr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_key": {
+            "type": "string",
+            "description": "Environment API key"
+          },
+          "cr_id": {
+            "type": "string",
+            "description": "Flagsmith fsmith change req identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "env_key",
+          "cr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "commit_fsmith_change_req",
+      "title": "Commit Flagsmith change request",
+      "description": "Approve and publish a staged feature flag change request to live SDKs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/features/workflows/change-requests/{cr_id}/commit/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cr_id": {
+            "type": "integer",
+            "description": "Change request ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "cr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "evaluate_fsmith_identity",
+      "title": "Evaluate Flagsmith identity flags",
+      "description": "Fetch resolved feature flags and traits for a specific user identifier.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/identities/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identifier": {
+            "type": "string",
+            "description": "End-user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flagsmith.com",
+        "required": [
+          "identifier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

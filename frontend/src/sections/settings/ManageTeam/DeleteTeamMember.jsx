@@ -1,6 +1,5 @@
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -9,6 +8,7 @@ import {
 import React from "react";
 import PropTypes from "prop-types";
 import { LoadingButton } from "@mui/lab";
+import { ClosableDialog } from "src/components/custom-dialog";
 
 const DeleteTeamMember = ({
   selectedUser,
@@ -17,10 +17,11 @@ const DeleteTeamMember = ({
   isLoading,
 }) => {
   return (
-    <Dialog
+    <ClosableDialog
       onClose={onClose}
       open={Boolean(selectedUser)}
-      maxWidth="xs"
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 400 } }}
       fullWidth
     >
       <DialogTitle>Delete User</DialogTitle>
@@ -43,7 +44,7 @@ const DeleteTeamMember = ({
           Yes, Delete
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

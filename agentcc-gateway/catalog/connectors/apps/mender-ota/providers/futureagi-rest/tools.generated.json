@@ -1,0 +1,630 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.mender.io/api/",
+    "sha256": "7d9bf4acd19d337a41d9f227d94ee9175f26188f3751197b4754cd0bc9c5aed6"
+  },
+  "tools": [
+    {
+      "name": "list_ota_artifacts",
+      "title": "List Mender ota artifacts",
+      "description": "Retrieve a paginated list of ota artifacts from Mender.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/management/v1/deployments/artifacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ota artifacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ota_artifact",
+      "title": "Get Mender ota artifact",
+      "description": "Fetch full details for one Mender ota artifact by artifact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/management/v1/deployments/artifacts/{artifact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "artifact_id": {
+            "type": "string",
+            "description": "Mender ota artifact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io",
+        "required": [
+          "artifact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ota_artifact",
+      "title": "Create Mender ota artifact",
+      "description": "Create a new ota artifact record in Mender.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/management/v1/deployments/artifacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Signed .mender artifact release name"
+          },
+          "device_types_compatible": {
+            "type": "array",
+            "description": "Supported board slugs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io",
+        "required": [
+          "name",
+          "device_types_compatible"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ota_artifact",
+      "title": "Delete Mender ota artifact",
+      "description": "Permanently delete a ota artifact from Mender.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/management/v1/deployments/artifacts/{artifact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "artifact_id": {
+            "type": "string",
+            "description": "Mender ota artifact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io",
+        "required": [
+          "artifact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ota_deployments",
+      "title": "List Mender ota deployments",
+      "description": "Retrieve a paginated list of ota deployments from Mender.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/management/v1/deployments/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ota deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ota_deployment",
+      "title": "Get Mender ota deployment",
+      "description": "Fetch full details for one Mender ota deployment by deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/management/v1/deployments/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Mender ota deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ota_deployment",
+      "title": "Create Mender ota deployment",
+      "description": "Create a new ota deployment record in Mender.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/management/v1/deployments/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Phased rollout campaign name"
+          },
+          "artifact_name": {
+            "type": "string",
+            "description": "Target artifact version"
+          },
+          "group": {
+            "type": "string",
+            "description": "Target fleet group"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io",
+        "required": [
+          "name",
+          "artifact_name",
+          "group"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ota_deployment",
+      "title": "Delete Mender ota deployment",
+      "description": "Permanently delete a ota deployment from Mender.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/management/v1/deployments/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Mender ota deployment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mender_devices",
+      "title": "List Mender mender devices",
+      "description": "Retrieve a paginated list of mender devices from Mender.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/management/v2/devauth/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mender devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mender_device",
+      "title": "Get Mender mender device",
+      "description": "Fetch full details for one Mender mender device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/management/v2/devauth/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Mender mender device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mender_devices",
+      "title": "Search Mender mender devices",
+      "description": "Search and filter Mender mender devices by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/management/v2/devauth/devices/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for mender devices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mender_device",
+      "title": "Update Mender mender device",
+      "description": "Update fields on an existing Mender mender device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/management/v2/devauth/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Mender mender device identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "accepted, rejected, or preauthorized"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mender_device",
+      "title": "Delete Mender mender device",
+      "description": "Permanently delete a mender device from Mender.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/management/v2/devauth/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Mender mender device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_device_configs",
+      "title": "List Mender device configs",
+      "description": "Retrieve a paginated list of device configs from Mender.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/management/v1/deviceconfig/configurations/device"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum device configs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_device_config",
+      "title": "Get Mender device config",
+      "description": "Fetch full details for one Mender device config by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/management/v1/deviceconfig/configurations/device/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Mender device config identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_device_config",
+      "title": "Update Mender device config",
+      "description": "Update fields on an existing Mender device config.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/management/v1/deviceconfig/configurations/device/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Mender device config identifier"
+          },
+          "configuration": {
+            "type": "object",
+            "description": "JSON desired edge config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "abort_ota_rollout",
+      "title": "Abort active Mender OTA rollout",
+      "description": "Halt an in-progress firmware rollout before further edge nodes update.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/management/v1/deployments/deployments/{deployment_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Mender deployment UUID"
+          },
+          "status": {
+            "type": "string",
+            "description": "aborted"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io",
+        "required": [
+          "deployment_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_deployment_stats",
+      "title": "Inspect Mender rollout health",
+      "description": "Check counts of succeeded, rebooting, and failed-rollback edge devices.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/management/v1/deployments/deployments/{deployment_id}/statistics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Mender deployment UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hosted.mender.io",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,42 +1,23 @@
 import React, { useEffect, useCallback } from "react";
 import PropTypes from "prop-types";
-import { Box, Stack, Tooltip, Typography } from "@mui/material";
+import { IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
 
-/* ── Small bordered button (24×24) ── */
+/* ── Icon button ── */
 
 const HeaderButton = ({ icon, tooltip, onClick, disabled }) => (
   <Tooltip title={tooltip} arrow placement="bottom">
     <span style={{ display: "inline-flex" }}>
-      <Box
-        component="button"
+      <IconButton
         type="button"
+        size="small"
+        aria-label={tooltip}
         onClick={onClick}
         disabled={disabled}
-        sx={{
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          width: 24,
-          height: 24,
-          p: 0,
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: "4px",
-          bgcolor: "background.paper",
-          cursor: disabled ? "default" : "pointer",
-          opacity: disabled ? 0.4 : 1,
-          flexShrink: 0,
-          "&:hover:not(:disabled)": {
-            bgcolor: "action.hover",
-            borderColor: "text.disabled",
-          },
-          transition: "all 120ms",
-        }}
       >
         <Iconify icon={icon} width={16} sx={{ color: "text.primary" }} />
-      </Box>
+      </IconButton>
     </span>
   </Tooltip>
 );
@@ -48,39 +29,20 @@ HeaderButton.propTypes = {
   disabled: PropTypes.bool,
 };
 
-/* ── Nav arrow button (24×24 with 2px radius) ── */
+/* ── Nav arrow button ── */
 
 const NavButton = ({ icon, tooltip, onClick, disabled }) => (
   <Tooltip title={tooltip} arrow placement="bottom">
     <span style={{ display: "inline-flex" }}>
-      <Box
-        component="button"
+      <IconButton
         type="button"
+        size="small"
+        aria-label={tooltip}
         onClick={onClick}
         disabled={disabled}
-        sx={{
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          width: 24,
-          height: 24,
-          p: 0,
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: "2px",
-          bgcolor: "background.paper",
-          cursor: disabled ? "default" : "pointer",
-          opacity: disabled ? 0.4 : 1,
-          flexShrink: 0,
-          "&:hover:not(:disabled)": {
-            bgcolor: "action.hover",
-            borderColor: "text.disabled",
-          },
-          transition: "all 120ms",
-        }}
       >
-        <Iconify icon={icon} width={20} sx={{ color: "text.primary" }} />
-      </Box>
+        <Iconify icon={icon} width={16} sx={{ color: "text.primary" }} />
+      </IconButton>
     </span>
   </Tooltip>
 );
@@ -104,11 +66,17 @@ const DrawerHeader = ({
   onNext,
   hasPrev = true,
   hasNext = true,
+  // False while another view owns J and K (the Conversation transcript).
+  // Escape still closes the drawer.
+  navigationShortcuts = true,
   onFullscreen,
   isFullscreen = false,
   onOpenNewTab,
   onDownload,
   onShare,
+  onDelete,
+  canDelete = true,
+  deleteDisabledReason = null,
 }) => {
   // Keyboard shortcuts: J = next, K = prev, Esc = close. They belong to the
   // open drawer only: the persistent Drawer keeps this header mounted while
@@ -137,6 +105,9 @@ const DrawerHeader = ({
         if (!closeOnEscape) return;
         e.preventDefault();
         onClose?.();
+      } else if (!navigationShortcuts) {
+        // Left unhandled so the view that owns J/K still receives them.
+        return;
       } else if ((e.key === "j" || e.key === "J") && hasNext) {
         e.preventDefault();
         onNext?.();
@@ -145,7 +116,15 @@ const DrawerHeader = ({
         onPrev?.();
       }
     },
-    [closeOnEscape, onClose, onPrev, onNext, hasPrev, hasNext],
+    [
+      closeOnEscape,
+      navigationShortcuts,
+      onClose,
+      onPrev,
+      onNext,
+      hasPrev,
+      hasNext,
+    ],
   );
 
   useEffect(() => {
@@ -176,6 +155,8 @@ const DrawerHeader = ({
         borderBottom: "1px solid",
         borderColor: "divider",
         flexShrink: 0,
+        flexWrap: { xs: "wrap", sm: "nowrap" },
+        rowGap: 1,
         minHeight: 48,
       }}
     >
@@ -190,7 +171,7 @@ const DrawerHeader = ({
         >
           <Typography
             sx={{
-              fontSize: 14,
+              fontSize: 12,
               fontWeight: 500,
               fontFamily: "'IBM Plex Sans', sans-serif",
               color: "text.primary",
@@ -202,7 +183,7 @@ const DrawerHeader = ({
           <Typography
             noWrap
             sx={{
-              fontSize: 13,
+              fontSize: 12,
               fontFamily: "'IBM Plex Sans', sans-serif",
               color: "text.primary",
               whiteSpace: "nowrap",
@@ -211,42 +192,34 @@ const DrawerHeader = ({
             {traceId || "-"}
           </Typography>
           <Tooltip title="Copy Trace ID" arrow placement="bottom">
-            <Box
-              component="button"
+            <IconButton
               type="button"
+              size="small"
+              aria-label="Copy Trace ID"
               onClick={handleCopy}
-              sx={{
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                p: 0,
-                border: "none",
-                bgcolor: "transparent",
-                cursor: "pointer",
-                flexShrink: 0,
-                "&:hover": { opacity: 0.7 },
-              }}
             >
               <Iconify
-                icon="mdi:content-copy"
+                icon="solar:copy-linear"
                 width={12}
                 sx={{ color: "text.secondary" }}
               />
-            </Box>
+            </IconButton>
           </Tooltip>
         </Stack>
 
         {/* Nav arrows */}
         <Stack direction="row" spacing={0.5}>
           <NavButton
-            icon="mdi:chevron-up"
-            tooltip="Previous trace (K)"
+            icon="solar:alt-arrow-up-linear"
+            tooltip={
+              navigationShortcuts ? "Previous trace (K)" : "Previous trace"
+            }
             onClick={onPrev}
             disabled={!hasPrev}
           />
           <NavButton
-            icon="mdi:chevron-down"
-            tooltip="Next trace (J)"
+            icon="solar:alt-arrow-down-linear"
+            tooltip={navigationShortcuts ? "Next trace (J)" : "Next trace"}
             onClick={onNext}
             disabled={!hasNext}
           />
@@ -259,28 +232,46 @@ const DrawerHeader = ({
         <Stack direction="row" spacing={0.5}>
           {onFullscreen && (
             <HeaderButton
-              icon={isFullscreen ? "lucide:minimize" : "lucide:fullscreen"}
+              icon={
+                isFullscreen
+                  ? "solar:quit-full-screen-linear"
+                  : "solar:full-screen-linear"
+              }
               tooltip={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
               onClick={onFullscreen}
             />
           )}
           {onOpenNewTab && (
             <HeaderButton
-              icon="iconoir:open-new-window"
+              icon="solar:arrow-right-up-linear"
               tooltip="Open in new tab"
               onClick={onOpenNewTab}
             />
           )}
           <HeaderButton
-            icon="mdi:download-outline"
+            icon="solar:download-minimalistic-linear"
             tooltip="Download raw data"
             onClick={onDownload}
           />
-          <HeaderButton
-            icon="basil:share-outline"
-            tooltip="Share trace"
-            onClick={onShare}
-          />
+          {onShare && (
+            <HeaderButton
+              icon="solar:share-linear"
+              tooltip="Share trace"
+              onClick={onShare}
+            />
+          )}
+          {onDelete && (
+            <HeaderButton
+              icon="solar:trash-bin-trash-linear"
+              tooltip={
+                !canDelete && deleteDisabledReason
+                  ? deleteDisabledReason
+                  : "Delete trace"
+              }
+              onClick={canDelete ? onDelete : undefined}
+              disabled={!canDelete}
+            />
+          )}
         </Stack>
 
         {/* Close button */}
@@ -289,28 +280,18 @@ const DrawerHeader = ({
           arrow
           placement="bottom"
         >
-          <Box
-            component="button"
+          <IconButton
             type="button"
+            size="small"
+            aria-label={closeOnEscape ? "Close (Esc)" : "Close"}
             onClick={onClose}
-            sx={{
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              p: 0,
-              border: "none",
-              bgcolor: "transparent",
-              cursor: "pointer",
-              flexShrink: 0,
-              "&:hover": { opacity: 0.6 },
-            }}
           >
             <Iconify
-              icon="mdi:close"
-              width={20}
+              icon="solar:close-linear"
+              width={16}
               sx={{ color: "text.primary" }}
             />
-          </Box>
+          </IconButton>
         </Tooltip>
       </Stack>
     </Stack>
@@ -329,11 +310,15 @@ DrawerHeader.propTypes = {
   onNext: PropTypes.func,
   hasPrev: PropTypes.bool,
   hasNext: PropTypes.bool,
+  navigationShortcuts: PropTypes.bool,
   onFullscreen: PropTypes.func,
   isFullscreen: PropTypes.bool,
   onOpenNewTab: PropTypes.func,
   onDownload: PropTypes.func,
   onShare: PropTypes.func,
+  onDelete: PropTypes.func,
+  canDelete: PropTypes.bool,
+  deleteDisabledReason: PropTypes.string,
 };
 
 export default React.memo(DrawerHeader);

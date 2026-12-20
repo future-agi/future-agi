@@ -1,0 +1,767 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.builder.io/c/docs/write-api",
+    "sha256": "bff47c515825d698b6005f0cf68882b1cda29ccfa5c6aa12750961e4dd40088a"
+  },
+  "tools": [
+    {
+      "name": "list_builder_contents",
+      "title": "List Builder.io builder contents",
+      "description": "Retrieve a paginated list of builder contents from Builder.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/write/{model_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "description": "Builder.io model name parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum builder contents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "model_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_builder_content",
+      "title": "Get Builder.io builder content",
+      "description": "Fetch full details for one Builder.io builder content by entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/write/{model_name}/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "description": "Builder.io model name parameter"
+          },
+          "entry_id": {
+            "type": "string",
+            "description": "Builder.io builder content identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "model_name",
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_builder_content",
+      "title": "Create Builder.io builder content",
+      "description": "Create a new builder content record in Builder.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/write/{model_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "description": "Builder.io model name parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Content entry title"
+          },
+          "published": {
+            "type": "string",
+            "description": "published, draft, or archived"
+          },
+          "data": {
+            "type": "object",
+            "description": "Visual JSON tree and fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "model_name",
+          "name",
+          "published",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_builder_content",
+      "title": "Update Builder.io builder content",
+      "description": "Update fields on an existing Builder.io builder content.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/write/{model_name}/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "description": "Builder.io model name parameter"
+          },
+          "entry_id": {
+            "type": "string",
+            "description": "Builder.io builder content identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Content entry title"
+          },
+          "published": {
+            "type": "string",
+            "description": "published, draft, or archived"
+          },
+          "data": {
+            "type": "object",
+            "description": "Visual JSON tree and fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "model_name",
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_builder_content",
+      "title": "Delete Builder.io builder content",
+      "description": "Permanently delete a builder content from Builder.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/write/{model_name}/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "description": "Builder.io model name parameter"
+          },
+          "entry_id": {
+            "type": "string",
+            "description": "Builder.io builder content identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "model_name",
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_builder_models",
+      "title": "List Builder.io builder models",
+      "description": "Retrieve a paginated list of builder models from Builder.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum builder models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_builder_model",
+      "title": "Get Builder.io builder model",
+      "description": "Fetch full details for one Builder.io builder model by model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/models/{model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Builder.io builder model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_builder_model",
+      "title": "Create Builder.io builder model",
+      "description": "Create a new builder model record in Builder.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Model slug e.g. page or section"
+          },
+          "kind": {
+            "type": "string",
+            "description": "page, component, or data"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "name",
+          "kind"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_builder_model",
+      "title": "Update Builder.io builder model",
+      "description": "Update fields on an existing Builder.io builder model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/models/{model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Builder.io builder model identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Model slug e.g. page or section"
+          },
+          "kind": {
+            "type": "string",
+            "description": "page, component, or data"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_builder_assets",
+      "title": "List Builder.io builder assets",
+      "description": "Retrieve a paginated list of builder assets from Builder.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/upload"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum builder assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_builder_asset",
+      "title": "Get Builder.io builder asset",
+      "description": "Fetch full details for one Builder.io builder asset by asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/upload/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Builder.io builder asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_builder_asset",
+      "title": "Create Builder.io builder asset",
+      "description": "Create a new builder asset record in Builder.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/upload"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Media filename"
+          },
+          "folder": {
+            "type": "string",
+            "description": "Asset folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_builder_asset",
+      "title": "Delete Builder.io builder asset",
+      "description": "Permanently delete a builder asset from Builder.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/upload/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Builder.io builder asset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_content_variations",
+      "title": "List Builder.io content variations",
+      "description": "Retrieve a paginated list of content variations from Builder.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/write/{model_name}/{entry_id}/variations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "description": "Builder.io entry id parameter"
+          },
+          "model_name": {
+            "type": "string",
+            "description": "Builder.io model name parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum content variations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "entry_id",
+          "model_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_content_variation",
+      "title": "Get Builder.io content variation",
+      "description": "Fetch full details for one Builder.io content variation by variation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/write/{model_name}/{entry_id}/variations/{variation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "description": "Builder.io entry id parameter"
+          },
+          "model_name": {
+            "type": "string",
+            "description": "Builder.io model name parameter"
+          },
+          "variation_id": {
+            "type": "string",
+            "description": "Builder.io content variation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "entry_id",
+          "model_name",
+          "variation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_content_variation",
+      "title": "Create Builder.io content variation",
+      "description": "Create a new content variation record in Builder.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/write/{model_name}/{entry_id}/variations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "description": "Builder.io entry id parameter"
+          },
+          "model_name": {
+            "type": "string",
+            "description": "Builder.io model name parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "A/B test variant title"
+          },
+          "test_ratio": {
+            "type": "number",
+            "description": "Traffic split 0-1"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "entry_id",
+          "model_name",
+          "name",
+          "test_ratio"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_content_variation",
+      "title": "Update Builder.io content variation",
+      "description": "Update fields on an existing Builder.io content variation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/write/{model_name}/{entry_id}/variations/{variation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "description": "Builder.io entry id parameter"
+          },
+          "model_name": {
+            "type": "string",
+            "description": "Builder.io model name parameter"
+          },
+          "variation_id": {
+            "type": "string",
+            "description": "Builder.io content variation identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "A/B test variant title"
+          },
+          "test_ratio": {
+            "type": "number",
+            "description": "Traffic split 0-1"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "entry_id",
+          "model_name",
+          "variation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_builder_content",
+      "title": "Query Builder.io Content API",
+      "description": "Fetch published visual pages or structured data matched by URL path and attributes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/api/v3/content/{model_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "description": "Model name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target page URL path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "model_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "archive_builder_entry",
+      "title": "Archive Builder.io entry",
+      "description": "Unpublish and archive a Builder.io visual page or section entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/write/{model_name}/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "description": "Model name"
+          },
+          "entry_id": {
+            "type": "string",
+            "description": "Entry ID"
+          },
+          "published": {
+            "type": "string",
+            "description": "archived"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://builder.io",
+        "required": [
+          "model_name",
+          "entry_id",
+          "published"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

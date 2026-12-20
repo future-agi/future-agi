@@ -46,28 +46,28 @@ const getValidationSchema = () => {
         description: z.string().min(1, "Description is required"),
         displayOption: z.string().optional(),
 
-        min: z
-          .string()
-          .transform((val) => Number(val))
-          .optional(),
-
-        max: z
-          .string()
-          .transform((val) => Number(val))
-          .optional(),
-
-        stepSize: z
-          .string()
-          .optional()
-          .transform((val) => Number(val)),
+        // Kept as typed, so a numeric label can tell an empty field from a 0.
+        min: z.string().optional(),
+        max: z.string().optional(),
+        stepSize: z.string().optional(),
         promptDesc: z.string().optional(),
         multiChoice: z.boolean().default(false),
         placeholderText: z.string().optional(),
       })
-      .superRefine((data, ctx) => {
+      .superRefine((fields, ctx) => {
+        // Every check below reads Min, Max and Step Size as numbers.
+        const data = {
+          ...fields,
+          min: Number(fields.min),
+          max: Number(fields.max),
+          stepSize: Number(fields.stepSize),
+        };
         const type = data.type;
         isAutoAnnotated = data.auto_annotate;
         isAnnoType = data.type;
+        // A numeric label's 0 is a value: only an empty field is missing.
+        const isMissing = (key) =>
+          type === "numeric" ? (fields[key] ?? "") === "" : !data[key];
 
         if (type === "text" && !data.placeholderText) {
           ctx.addIssue({
@@ -76,13 +76,13 @@ const getValidationSchema = () => {
           });
         }
 
-        if (type !== "categorical" && !data.min) {
+        if (type !== "categorical" && isMissing("min")) {
           ctx.addIssue({
             path: ["min"],
             message: "Min value is required",
           });
         }
-        if (type !== "categorical" && !data.max) {
+        if (type !== "categorical" && isMissing("max")) {
           ctx.addIssue({
             path: ["max"],
             message: "Max value is required",
@@ -96,7 +96,7 @@ const getValidationSchema = () => {
           });
         }
 
-        if (type === "numeric" && !data.stepSize) {
+        if (type === "numeric" && isMissing("stepSize")) {
           ctx.addIssue({
             path: ["stepSize"],
             message: "Step size is required",
@@ -108,35 +108,33 @@ const getValidationSchema = () => {
           const maxVal = data.max;
           const stepSize = data.stepSize;
 
-          if (data.min && (isNaN(data.min) || data.min <= 0)) {
+          // The same words as the other numeric label forms. A field's sign
+          // comes first; while it is wrong, the field is not compared.
+          if (!isMissing("min") && (isNaN(minVal) || minVal < 0)) {
             ctx.addIssue({
               path: ["min"],
-              message: `Min value must be a non-negative number`,
+              message: "Enter a value of 0 or more",
             });
           }
 
-          if (maxVal && isNaN(maxVal)) {
+          if (!isMissing("max") && (isNaN(maxVal) || maxVal <= 0)) {
             ctx.addIssue({
               path: ["max"],
-              message: `Max value must be a valid number`,
+              message: "Enter a value above 0",
             });
-          }
-
-          if (stepSize && (isNaN(stepSize) || stepSize <= 0)) {
-            ctx.addIssue({
-              path: ["stepSize"],
-              message: `Step size must be a positive number`,
-            });
-          }
-
-          if (maxVal <= minVal) {
+          } else if (maxVal <= minVal) {
             ctx.addIssue({
               path: ["max"],
               message: "Max value must be greater than Min",
             });
           }
 
-          if (stepSize <= 0 || stepSize > maxVal - minVal) {
+          if (!isMissing("stepSize") && (isNaN(stepSize) || stepSize <= 0)) {
+            ctx.addIssue({
+              path: ["stepSize"],
+              message: "Enter a value above 0",
+            });
+          } else if (stepSize <= 0 || stepSize > maxVal - minVal) {
             ctx.addIssue({
               path: ["stepSize"],
               message: `Step size must lie between 0 and (Max - Min)`,
@@ -490,7 +488,7 @@ const LabelModal = ({
                 onClose();
               }}
             >
-              <Iconify icon="eva:close-fill" color="text.secondary" />
+              <Iconify icon="solar:close-linear" color="text.secondary" />
             </IconButton>
           </ModalHeader>
           <ModalBody>
@@ -593,7 +591,7 @@ const LabelModal = ({
                       border: "1px solid gray",
                       borderColor: "divider",
                       padding: "10px 0px",
-                      borderRadius: "5px",
+                      borderRadius: "6px",
                     }}
                   >
                     <Box
@@ -654,7 +652,7 @@ const LabelModal = ({
                                   sx={{
                                     fontWeight:
                                       theme.typography.fontWeightMedium,
-                                    fontSize: "14px",
+                                    fontSize: "12px",
                                   }}
                                 >
                                   Input*
@@ -689,7 +687,7 @@ const LabelModal = ({
                                     justifyContent={"space-between"}
                                   >
                                     <Typography
-                                      fontSize={14}
+                                      fontSize={12}
                                       color="text.primary"
                                     >
                                       Variable_{idx + 1}
@@ -724,7 +722,7 @@ const LabelModal = ({
                                         }
                                       >
                                         <Iconify
-                                          icon="hugeicons:delete-01"
+                                          icon="solar:trash-bin-trash-linear"
                                           color="text.secondary"
                                         />
                                       </IconButton>
@@ -739,15 +737,13 @@ const LabelModal = ({
                               variant="contained"
                               sx={{
                                 display: "flex",
-                                py: "4px",
-                                px: "10px",
                                 gap: 0.2,
                               }}
                               onClick={() =>
                                 formHandle.addLabelInputAppend({ label: "" })
                               }
                             >
-                              <Iconify icon="mdi:plus" />
+                              <Iconify icon="solar:add-linear" />
                               <Typography
                                 fontSize={12}
                                 sx={{
@@ -764,7 +760,7 @@ const LabelModal = ({
 
                             <Typography
                               fontSize={12}
-                              color="red.500"
+                              color="status.danger.fg"
                               marginLeft="7px"
                               marginTop="5px"
                             >
@@ -785,7 +781,7 @@ const LabelModal = ({
                             color="text.primary"
                             sx={{
                               fontWeight: theme.typography.fontWeightMedium,
-                              fontSize: "14px",
+                              fontSize: "12px",
                             }}
                           >
                             Choices*
@@ -832,16 +828,13 @@ const LabelModal = ({
                             color="primary"
                             variant="contained"
                             onClick={handleSaveLabel}
-                            sx={{
-                              fontWeight: theme.typography.fontWeightMedium,
-                            }}
                           >
                             Add
                           </Button>
                         </Stack>
                         <Typography
                           fontSize={12}
-                          color="red.500"
+                          color="status.danger.fg"
                           marginLeft="7px"
                           marginTop="5px"
                         >
@@ -862,7 +855,7 @@ const LabelModal = ({
                                     fontWeight:
                                       theme.typography.fontWeightRegular,
                                   }}
-                                  fontSize={14}
+                                  fontSize={12}
                                 >
                                   {field?.label}
                                 </Typography>
@@ -873,7 +866,7 @@ const LabelModal = ({
                                   }
                                 >
                                   <Iconify
-                                    icon="hugeicons:delete-01"
+                                    icon="solar:trash-bin-trash-linear"
                                     color="text.secondary"
                                   />
                                 </IconButton>
@@ -922,7 +915,7 @@ const LabelModal = ({
                               helperText={""}
                               label={
                                 <Typography
-                                  fontSize={14}
+                                  fontSize={12}
                                   sx={{
                                     fontWeight:
                                       theme.typography.fontWeightMedium,
@@ -1007,7 +1000,7 @@ const LabelModal = ({
                   <Typography
                     color="text.primary"
                     sx={{
-                      fontSize: "14px",
+                      fontSize: "12px",
                       fontWeight: theme.typography.fontWeightBold,
                     }}
                   >
@@ -1031,7 +1024,7 @@ const LabelModal = ({
                         <Typography
                           color="text.primary"
                           sx={{
-                            fontSize: "14px",
+                            fontSize: "12px",
                             fontWeight: theme.typography.fontWeightRegular,
                           }}
                         >
@@ -1052,7 +1045,7 @@ const LabelModal = ({
                           <Typography
                             color="text.primary"
                             sx={{
-                              fontSize: "14px",
+                              fontSize: "12px",
                               fontWeight: theme.typography.fontWeightRegular,
                             }}
                           >
@@ -1110,7 +1103,7 @@ const LabelModal = ({
                                       sx={{
                                         px: "16px",
                                         py: "6px",
-                                        fontSize: "14px",
+                                        fontSize: "12px",
                                       }}
                                       fontWeight={400}
                                     >
@@ -1192,7 +1185,7 @@ const style = {
   description: {
     backgroundColor: "action.hover",
     overflow: "hidden",
-    borderRadius: "5px",
+    borderRadius: "6px",
     width: "100%",
     // border: "1px solid gray",
     // borderColor: grey["300"],

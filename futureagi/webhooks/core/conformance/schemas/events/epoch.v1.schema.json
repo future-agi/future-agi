@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:futureagi:webhooks:v1:epoch",
+  "type": "object",
+  "required": [
+    "id",
+    "type",
+    "api_version",
+    "timestamp",
+    "organization_id",
+    "workspace_id",
+    "data"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^evt_(test_)?[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "type": {
+      "enum": [
+        "epoch.completed",
+        "epoch.ready_for_review",
+        "epoch.failed"
+      ]
+    },
+    "api_version": {
+      "const": "v1"
+    },
+    "timestamp": {
+      "type": "string"
+    },
+    "organization_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "workspace_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "test": {
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "epoch",
+        "environment",
+        "agent",
+        "links"
+      ],
+      "properties": {
+        "epoch": {
+          "type": "object",
+          "required": [
+            "id",
+            "number",
+            "state",
+            "status_label",
+            "summary",
+            "has_winner",
+            "proposer_model",
+            "finished_at"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "number": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "state": {
+              "enum": [
+                "ready",
+                "out_of_budget",
+                "out_of_time",
+                "no_improvement",
+                "not_reproduced",
+                "too_few_cases",
+                "stopped",
+                "failed"
+              ]
+            },
+            "status_label": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "has_winner": {
+              "type": "boolean"
+            },
+            "proposer_model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "finished_at": {
+              "type": "string"
+            }
+          }
+        },
+        "environment": {
+          "type": "object",
+          "required": [
+            "id",
+            "name"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        },
+        "agent": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "links": {
+          "type": "object",
+          "required": [
+            "epoch"
+          ],
+          "properties": {
+            "epoch": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uri"
+            }
+          }
+        }
+      }
+    }
+  },
+  "additionalProperties": true
+}

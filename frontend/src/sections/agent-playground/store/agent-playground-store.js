@@ -1,5 +1,6 @@
 import { startTransition } from "react";
-import { create } from "zustand";
+import { create } from "src/utils/zustand";
+import { registerUserStoreReset } from "src/utils/auth/userStoreResets";
 import { devtools } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
 import { CURRENT_ENVIRONMENT } from "src/config-global";
@@ -11,6 +12,7 @@ import {
   PORT_DIRECTION,
 } from "../utils/constants";
 import { parseVersionResponse } from "../utils/versionPayloadUtils";
+import { getPromptResponseDataSchema } from "../utils/promptPortUtils";
 import _ from "lodash";
 import { useWorkflowRunStore } from "./workflow-run-store";
 
@@ -72,13 +74,25 @@ export const generateOutputLabel = (nodes) => {
   return `${prefix}${maxNum + 1}`;
 };
 
+const isFinitePosition = (position) =>
+  position !== null &&
+  typeof position === "object" &&
+  !Array.isArray(position) &&
+  typeof position.x === "number" &&
+  Number.isFinite(position.x) &&
+  typeof position.y === "number" &&
+  Number.isFinite(position.y);
+
 // Helper to calculate new node position
-const calculateNodePosition = (nodes) => {
-  if (nodes.length === 0) {
+export const calculateNodePosition = (nodes) => {
+  if (!Array.isArray(nodes) || nodes.length === 0) {
     return { x: 100, y: 0 };
   }
 
   const lastNode = nodes[nodes.length - 1];
+  if (!isFinitePosition(lastNode?.position)) {
+    return { x: 100, y: 0 };
+  }
 
   return {
     x: lastNode.position.x + NODE_X_OFFSET,
@@ -176,23 +190,55 @@ export const useAgentPlaygroundStore = create(
         callback: null,
         onCancel: null,
         message: null,
+        pending: [],
       },
       openDraftConfirmDialog: (callback, message = null, onCancel = null) =>
         set(
-          {
-            draftConfirmDialog: {
-              open: true,
-              callback,
-              onCancel,
-              message,
-            },
+          (state) => {
+            const current = state.draftConfirmDialog;
+            const entry = { callback, onCancel };
+            if (current.open) {
+              const existingPending =
+                current.pending?.length > 0
+                  ? current.pending
+                  : current.callback || current.onCancel
+                    ? [
+                        {
+                          callback: current.callback,
+                          onCancel: current.onCancel,
+                        },
+                      ]
+                    : [];
+              return {
+                draftConfirmDialog: {
+                  ...current,
+                  open: true,
+                  message: current.message ?? message,
+                  pending: [...existingPending, entry],
+                },
+              };
+            }
+            return {
+              draftConfirmDialog: {
+                open: true,
+                callback,
+                onCancel,
+                message,
+                pending: [entry],
+              },
+            };
           },
           false,
           "openDraftConfirmDialog",
         ),
       closeDraftConfirmDialog: () => {
         const { draftConfirmDialog } = get();
-        draftConfirmDialog.onCancel?.();
+        const entries =
+          draftConfirmDialog.pending?.length > 0
+            ? draftConfirmDialog.pending
+            : draftConfirmDialog.onCancel
+              ? [{ onCancel: draftConfirmDialog.onCancel }]
+              : [];
         set(
           {
             draftConfirmDialog: {
@@ -200,17 +246,30 @@ export const useAgentPlaygroundStore = create(
               callback: null,
               onCancel: null,
               message: null,
+              pending: [],
             },
           },
           false,
           "closeDraftConfirmDialog",
         );
+        let firstError;
+        for (const entry of entries) {
+          try {
+            entry.onCancel?.();
+          } catch (err) {
+            if (firstError === undefined) firstError = err;
+          }
+        }
+        if (firstError !== undefined) throw firstError;
       },
       confirmDraftDialog: () => {
         const { draftConfirmDialog } = get();
-        if (draftConfirmDialog.callback) {
-          draftConfirmDialog.callback();
-        }
+        const entries =
+          draftConfirmDialog.pending?.length > 0
+            ? draftConfirmDialog.pending
+            : draftConfirmDialog.callback
+              ? [{ callback: draftConfirmDialog.callback }]
+              : [];
         set(
           {
             draftConfirmDialog: {
@@ -218,11 +277,21 @@ export const useAgentPlaygroundStore = create(
               callback: null,
               onCancel: null,
               message: null,
+              pending: [],
             },
           },
           false,
           "confirmDraftDialog",
         );
+        let firstError;
+        for (const entry of entries) {
+          try {
+            entry.callback?.();
+          } catch (err) {
+            if (firstError === undefined) firstError = err;
+          }
+        }
+        if (firstError !== undefined) throw firstError;
       },
 
       // Tracks whether the NodeDrawer form has unsaved changes.
@@ -356,7 +425,7 @@ export const useAgentPlaygroundStore = create(
                 key: PORT_KEYS.RESPONSE,
                 display_name: generateOutputLabel(nodes),
                 direction: PORT_DIRECTION.OUTPUT,
-                data_schema: { type: "string" },
+                data_schema: getPromptResponseDataSchema(config),
                 required: true,
               },
             ];
@@ -364,7 +433,9 @@ export const useAgentPlaygroundStore = create(
         const newNode = {
           id: nodeId,
           type,
-          position: position || calculateNodePosition(nodes),
+          position: isFinitePosition(position)
+            ? position
+            : calculateNodePosition(nodes),
           data: {
             label,
             ...(ports && { ports }),
@@ -860,3 +931,5 @@ export const useAgentPlaygroundStoreShallow = (fun) =>
 export const resetAgentPlaygroundStore = () => {
   useAgentPlaygroundStore.getState().reset();
 };
+
+registerUserStoreReset("agent-playground", resetAgentPlaygroundStore);

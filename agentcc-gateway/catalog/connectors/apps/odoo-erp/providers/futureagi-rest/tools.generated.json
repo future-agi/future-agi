@@ -1,0 +1,741 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.odoo.com/documentation/18.0/developer/reference/external_api.html",
+    "sha256": "4a9187faceb4ce8404302fef55f15dd8a136cfd30b779ec4682fe69c399f1527"
+  },
+  "tools": [
+    {
+      "name": "list_odoo_acct_moves",
+      "title": "List Odoo ERP odoo acct moves",
+      "description": "Retrieve a paginated list of odoo acct moves from Odoo ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/account.move"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/posted/cancel"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum odoo acct moves per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_odoo_acct_move",
+      "title": "Get Odoo ERP odoo acct move",
+      "description": "Fetch full details for one Odoo ERP odoo acct move by odoo_acct_move_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/account.move/{odoo_acct_move_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/posted/cancel"
+          },
+          "odoo_acct_move_id": {
+            "type": "string",
+            "description": "Odoo ERP odoo acct move identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com",
+        "required": [
+          "odoo_acct_move_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_odoo_acct_moves",
+      "title": "Search Odoo ERP odoo acct moves",
+      "description": "Search and filter Odoo ERP odoo acct moves by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/account.move/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/posted/cancel"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for odoo acct moves"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_odoo_acct_move",
+      "title": "Create Odoo ERP odoo acct move",
+      "description": "Create a new odoo acct move record in Odoo ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/account.move"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/posted/cancel"
+          },
+          "move_type": {
+            "type": "string",
+            "description": "out_invoice/in_invoice/entry"
+          },
+          "partner_id": {
+            "type": "integer",
+            "description": "Odoo res.partner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com",
+        "required": [
+          "move_type",
+          "partner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_odoo_acct_move",
+      "title": "Update Odoo ERP odoo acct move",
+      "description": "Update fields on an existing Odoo ERP odoo acct move.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/account.move/{odoo_acct_move_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/posted/cancel"
+          },
+          "odoo_acct_move_id": {
+            "type": "string",
+            "description": "Odoo ERP odoo acct move identifier"
+          },
+          "move_type": {
+            "type": "string",
+            "description": "out_invoice/in_invoice/entry"
+          },
+          "partner_id": {
+            "type": "integer",
+            "description": "Odoo res.partner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com",
+        "required": [
+          "odoo_acct_move_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_odoo_purch_orders",
+      "title": "List Odoo ERP odoo purch orders",
+      "description": "Retrieve a paginated list of odoo purch orders from Odoo ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/purchase.order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/purchase/done"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum odoo purch orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_odoo_purch_order",
+      "title": "Get Odoo ERP odoo purch order",
+      "description": "Fetch full details for one Odoo ERP odoo purch order by odoo_purch_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/purchase.order/{odoo_purch_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/purchase/done"
+          },
+          "odoo_purch_order_id": {
+            "type": "string",
+            "description": "Odoo ERP odoo purch order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com",
+        "required": [
+          "odoo_purch_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_odoo_purch_order",
+      "title": "Create Odoo ERP odoo purch order",
+      "description": "Create a new odoo purch order record in Odoo ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/purchase.order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/purchase/done"
+          },
+          "partner_id": {
+            "type": "integer",
+            "description": "Supplier partner ID"
+          },
+          "order_line": {
+            "type": "array",
+            "description": "PO product lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com",
+        "required": [
+          "partner_id",
+          "order_line"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_odoo_purch_order",
+      "title": "Delete Odoo ERP odoo purch order",
+      "description": "Permanently delete a odoo purch order from Odoo ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/purchase.order/{odoo_purch_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "draft/purchase/done"
+          },
+          "odoo_purch_order_id": {
+            "type": "string",
+            "description": "Odoo ERP odoo purch order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com",
+        "required": [
+          "odoo_purch_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_odoo_partners",
+      "title": "List Odoo ERP odoo partners",
+      "description": "Retrieve a paginated list of odoo partners from Odoo ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/res.partner"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_company": {
+            "type": "boolean",
+            "description": "Filter company records"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum odoo partners per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_odoo_partner",
+      "title": "Get Odoo ERP odoo partner",
+      "description": "Fetch full details for one Odoo ERP odoo partner by odoo_partner_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/res.partner/{odoo_partner_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_company": {
+            "type": "boolean",
+            "description": "Filter company records"
+          },
+          "odoo_partner_id": {
+            "type": "string",
+            "description": "Odoo ERP odoo partner identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com",
+        "required": [
+          "odoo_partner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_odoo_partner",
+      "title": "Create Odoo ERP odoo partner",
+      "description": "Create a new odoo partner record in Odoo ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/res.partner"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_company": {
+            "type": "boolean",
+            "description": "Filter company records"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vendor or customer name"
+          },
+          "vat": {
+            "type": "string",
+            "description": "Tax VAT ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_odoo_partner",
+      "title": "Delete Odoo ERP odoo partner",
+      "description": "Permanently delete a odoo partner from Odoo ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/res.partner/{odoo_partner_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_company": {
+            "type": "boolean",
+            "description": "Filter company records"
+          },
+          "odoo_partner_id": {
+            "type": "string",
+            "description": "Odoo ERP odoo partner identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com",
+        "required": [
+          "odoo_partner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_odoo_analytic_accts",
+      "title": "List Odoo ERP odoo analytic accts",
+      "description": "Retrieve a paginated list of odoo analytic accts from Odoo ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/account.analytic.account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active accounts"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum odoo analytic accts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_odoo_analytic_acct",
+      "title": "Get Odoo ERP odoo analytic acct",
+      "description": "Fetch full details for one Odoo ERP odoo analytic acct by odoo_analytic_acct_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/account.analytic.account/{odoo_analytic_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active accounts"
+          },
+          "odoo_analytic_acct_id": {
+            "type": "string",
+            "description": "Odoo ERP odoo analytic acct identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com",
+        "required": [
+          "odoo_analytic_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_odoo_analytic_acct",
+      "title": "Create Odoo ERP odoo analytic acct",
+      "description": "Create a new odoo analytic acct record in Odoo ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/account.analytic.account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active accounts"
+          },
+          "name": {
+            "type": "string",
+            "description": "Analytic cost account"
+          },
+          "plan_id": {
+            "type": "integer",
+            "description": "Analytic plan ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com",
+        "required": [
+          "name",
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_odoo_analytic_acct",
+      "title": "Update Odoo ERP odoo analytic acct",
+      "description": "Update fields on an existing Odoo ERP odoo analytic acct.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/account.analytic.account/{odoo_analytic_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active accounts"
+          },
+          "odoo_analytic_acct_id": {
+            "type": "string",
+            "description": "Odoo ERP odoo analytic acct identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Analytic cost account"
+          },
+          "plan_id": {
+            "type": "integer",
+            "description": "Analytic plan ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com",
+        "required": [
+          "odoo_analytic_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_odoo_acct_move",
+      "title": "Post Odoo Journal Entry",
+      "description": "Confirm and post a draft Odoo invoice or accounting entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/account.move/{move_id}/action_post"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "move_id": {
+            "type": "string",
+            "description": "account.move ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com",
+        "required": [
+          "move_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reconcile_odoo_lines",
+      "title": "Reconcile Odoo Journal Items",
+      "description": "Match open payable/receivable journal items with bank statement lines.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/account.move.line/reconcile"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "line_ids": {
+            "type": "array",
+            "description": "Journal item integer IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.odoo.com",
+        "required": [
+          "line_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

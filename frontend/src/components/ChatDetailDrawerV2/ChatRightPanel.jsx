@@ -20,6 +20,7 @@ import { openFixWithFalcon } from "src/sections/falcon-ai/helpers/openFixWithFal
 import LoadingStateComponent from "src/components/CallLogsDetailDrawer/LoadingStateComponent";
 import ChatAnalyticsView from "./ChatAnalyticsView";
 import ChatDetailsBar from "./ChatDetailsBar";
+import { passedByEvalId } from "src/components/traceDetail/evalVerdict";
 
 const TABS = {
   ANALYTICS: "analytics",
@@ -88,22 +89,22 @@ const ChatRightPanel = ({
       {
         label: "Chat Analytics",
         value: TABS.ANALYTICS,
-        icon: "mdi:chart-line",
+        icon: "solar:graph-up-linear",
       },
       {
         label: "Evals",
         value: TABS.EVALUATIONS,
-        icon: "mdi:checkbox-marked-circle-outline",
+        icon: "solar:check-circle-linear",
       },
       {
         label: "Messages",
         value: TABS.MESSAGES,
-        icon: "mdi:message-text-outline",
+        icon: "solar:chat-round-line-linear",
       },
       {
         label: "Attributes",
         value: TABS.ATTRIBUTES,
-        icon: "mdi:code-json",
+        icon: "solar:code-linear",
       },
     ];
     // Hidden in the annotation workspace, where annotation happens in the
@@ -112,14 +113,14 @@ const ChatRightPanel = ({
       t.push({
         label: "Annotations",
         value: TABS.ANNOTATIONS,
-        icon: "mdi:pencil-outline",
+        icon: "solar:pen-linear",
       });
     }
     if (hasScenarioData) {
       t.push({
         label: "Scenario",
         value: TABS.SCENARIO,
-        icon: "mdi:script-text-outline",
+        icon: "solar:document-text-linear",
       });
     }
     return t;
@@ -135,11 +136,19 @@ const ChatRightPanel = ({
     return data?.eval_outputs || observationSpan?.evals_metrics || null;
   }, [isSimulate, data, observationSpan]);
 
+  const passedById = useMemo(
+    () => (isSimulate ? passedByEvalId(data?.evaluations) : {}),
+    [isSimulate, data],
+  );
+
   const normalizedEvals = useMemo(() => {
     if (!evalRows) return [];
-    const rows = Array.isArray(evalRows)
-      ? evalRows.map((e, i) => [e?.id || `eval-${i}`, e])
-      : Object.entries(evalRows);
+    // A sub-goal check is the scenario's, not an eval; simulate tags it.
+    const rows = (
+      Array.isArray(evalRows)
+        ? evalRows.map((e, i) => [e?.id || `eval-${i}`, e])
+        : Object.entries(evalRows)
+    ).filter(([, e]) => e?.kind !== "sub_goal");
 
     return rows.map(([id, e], i) => {
       const rawValue = e?.score ?? e?.output ?? e?.value;
@@ -164,6 +173,8 @@ const ChatRightPanel = ({
           scoreLabel =
             rawValue.length > 24 ? `${rawValue.slice(0, 24)}…` : rawValue;
         }
+      } else if (Array.isArray(rawValue) && rawValue.length > 0) {
+        scoreLabel = rawValue.map(String).join(", ");
       }
 
       return {
@@ -171,7 +182,9 @@ const ChatRightPanel = ({
         eval_name: e?.name || e?.metric || String(id),
         score,
         score_label: scoreLabel,
+        passed: passedById[String(e?.id ?? id)],
         explanation: e?.reason || e?.explanation,
+        removed: e?.removed === true,
         cell_id: e?.cell_id || e?.cellId,
         error_analysis:
           e?.error_analysis || e?.errorAnalysis || e?.error_details,
@@ -188,7 +201,7 @@ const ChatRightPanel = ({
         },
       };
     });
-  }, [evalRows]);
+  }, [evalRows, passedById]);
 
   const traceId = data?.trace_id || data?.id;
   const annotationSources = useMemo(() => {
@@ -259,13 +272,12 @@ const ChatRightPanel = ({
                 color="primary"
                 size="small"
                 disabled={data?.status !== TestRunExecutionStatus.COMPLETED}
-                startIcon={<Iconify icon="mdi:swap-horizontal" width={14} />}
+                startIcon={
+                  <Iconify icon="solar:transfer-horizontal-linear" width={14} />
+                }
                 onClick={() => onCompareBaseline(true)}
                 sx={{
                   whiteSpace: "nowrap",
-                  fontSize: 11,
-                  height: 26,
-                  textTransform: "none",
                 }}
               >
                 Compare with baseline
@@ -364,17 +376,11 @@ const ChatRightPanel = ({
                   <Button
                     size="small"
                     variant="outlined"
-                    startIcon={<Iconify icon="mingcute:add-line" width={14} />}
+                    startIcon={<Iconify icon="solar:add-linear" width={14} />}
                     onClick={() => onAction("annotate")}
                     sx={{
-                      textTransform: "none",
-                      fontSize: 12,
-                      fontWeight: 500,
                       borderColor: "divider",
                       color: "text.primary",
-                      borderRadius: "4px",
-                      px: 1.5,
-                      py: 0.25,
                     }}
                   >
                     Add Label

@@ -1,0 +1,732 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.filevine.io/",
+    "sha256": "f25a466501a4c6f899a503badb2a93ebaa9de9f840fce82db6b03bf052e71b68"
+  },
+  "tools": [
+    {
+      "name": "list_fv_projects",
+      "title": "List Filevine fv projects",
+      "description": "Retrieve a paginated list of fv projects from Filevine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phase_name": {
+            "type": "string",
+            "description": "Intake/Discovery/Trial/Closed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fv projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fv_project",
+      "title": "Get Filevine fv project",
+      "description": "Fetch full details for one Filevine fv project by fv_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/projects/{fv_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phase_name": {
+            "type": "string",
+            "description": "Intake/Discovery/Trial/Closed"
+          },
+          "fv_project_id": {
+            "type": "string",
+            "description": "Filevine fv project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io",
+        "required": [
+          "fv_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fv_projects",
+      "title": "Search Filevine fv projects",
+      "description": "Search and filter Filevine fv projects by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/projects/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phase_name": {
+            "type": "string",
+            "description": "Intake/Discovery/Trial/Closed"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fv projects"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fv_project",
+      "title": "Create Filevine fv project",
+      "description": "Create a new fv project record in Filevine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/core/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phase_name": {
+            "type": "string",
+            "description": "Intake/Discovery/Trial/Closed"
+          },
+          "project_name": {
+            "type": "string",
+            "description": "Litigation case title"
+          },
+          "project_type_id": {
+            "type": "integer",
+            "description": "Matter template ID"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Primary client contact ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io",
+        "required": [
+          "project_name",
+          "project_type_id",
+          "client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fv_project",
+      "title": "Update Filevine fv project",
+      "description": "Update fields on an existing Filevine fv project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/core/projects/{fv_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phase_name": {
+            "type": "string",
+            "description": "Intake/Discovery/Trial/Closed"
+          },
+          "fv_project_id": {
+            "type": "string",
+            "description": "Filevine fv project identifier"
+          },
+          "project_name": {
+            "type": "string",
+            "description": "Litigation case title"
+          },
+          "project_type_id": {
+            "type": "integer",
+            "description": "Matter template ID"
+          },
+          "client_id": {
+            "type": "integer",
+            "description": "Primary client contact ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io",
+        "required": [
+          "fv_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fv_notes",
+      "title": "List Filevine fv notes",
+      "description": "Retrieve a paginated list of fv notes from Filevine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fv notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fv_note",
+      "title": "Get Filevine fv note",
+      "description": "Fetch full details for one Filevine fv note by fv_note_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/notes/{fv_note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fv_note_id": {
+            "type": "string",
+            "description": "Filevine fv note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io",
+        "required": [
+          "fv_note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fv_note",
+      "title": "Create Filevine fv note",
+      "description": "Create a new fv note record in Filevine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/core/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Filevine project ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Case activity note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io",
+        "required": [
+          "project_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fv_note",
+      "title": "Delete Filevine fv note",
+      "description": "Permanently delete a fv note from Filevine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/core/notes/{fv_note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fv_note_id": {
+            "type": "string",
+            "description": "Filevine fv note identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io",
+        "required": [
+          "fv_note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fv_documents",
+      "title": "List Filevine fv documents",
+      "description": "Retrieve a paginated list of fv documents from Filevine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fv documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fv_document",
+      "title": "Get Filevine fv document",
+      "description": "Fetch full details for one Filevine fv document by fv_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/documents/{fv_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fv_document_id": {
+            "type": "string",
+            "description": "Filevine fv document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io",
+        "required": [
+          "fv_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fv_document",
+      "title": "Create Filevine fv document",
+      "description": "Create a new fv document record in Filevine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/core/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "filename": {
+            "type": "string",
+            "description": "Legal document filename"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io",
+        "required": [
+          "project_id",
+          "filename"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fv_document",
+      "title": "Delete Filevine fv document",
+      "description": "Permanently delete a fv document from Filevine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/core/documents/{fv_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fv_document_id": {
+            "type": "string",
+            "description": "Filevine fv document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io",
+        "required": [
+          "fv_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fv_deadlines",
+      "title": "List Filevine fv deadlines",
+      "description": "Retrieve a paginated list of fv deadlines from Filevine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "completed": {
+            "type": "boolean",
+            "description": "Filter open deadlines"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fv deadlines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fv_deadline",
+      "title": "Get Filevine fv deadline",
+      "description": "Fetch full details for one Filevine fv deadline by fv_deadline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/tasks/{fv_deadline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "completed": {
+            "type": "boolean",
+            "description": "Filter open deadlines"
+          },
+          "fv_deadline_id": {
+            "type": "string",
+            "description": "Filevine fv deadline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io",
+        "required": [
+          "fv_deadline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fv_deadline",
+      "title": "Create Filevine fv deadline",
+      "description": "Create a new fv deadline record in Filevine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/core/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "completed": {
+            "type": "boolean",
+            "description": "Filter open deadlines"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Statutory deadline title"
+          },
+          "target_date": {
+            "type": "string",
+            "description": "ISO date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io",
+        "required": [
+          "project_id",
+          "subject",
+          "target_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fv_deadline",
+      "title": "Update Filevine fv deadline",
+      "description": "Update fields on an existing Filevine fv deadline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/core/tasks/{fv_deadline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "completed": {
+            "type": "boolean",
+            "description": "Filter open deadlines"
+          },
+          "fv_deadline_id": {
+            "type": "string",
+            "description": "Filevine fv deadline identifier"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Statutory deadline title"
+          },
+          "target_date": {
+            "type": "string",
+            "description": "ISO date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io",
+        "required": [
+          "fv_deadline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "advance_fv_phase",
+      "title": "Advance Filevine Case Phase",
+      "description": "Move a litigation matter to the next procedural workflow phase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/core/projects/{project_id}/phase"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Filevine project ID"
+          },
+          "phase_id": {
+            "type": "integer",
+            "description": "Target phase ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io",
+        "required": [
+          "project_id",
+          "phase_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_fv_section_data",
+      "title": "Fetch Filevine Case Section",
+      "description": "Read custom litigation section fields such as depositions or settlements.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/projects/{project_id}/forms/{section_selector}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "section_selector": {
+            "type": "string",
+            "description": "Custom form selector"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.filevine.io",
+        "required": [
+          "project_id",
+          "section_selector"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

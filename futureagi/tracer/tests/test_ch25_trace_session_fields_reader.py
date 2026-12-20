@@ -144,7 +144,7 @@ class TestSessionFieldsReaderOnRehearsal:
     """Manufacture the post-step2 state on ch_rehearsal, assert the helper, restore."""
 
     @pytest.fixture()
-    def manufactured(self, django_db_blocker):
+    def manufactured(self, django_db_setup, django_db_blocker):
         """Stand up a STRADDLER (self-contained: old-id curated row + remap old→new
         + new-id curated row + a span) and a NET-NEW session (deterministic-id
         curated row, NO PG row, + a span), plus the PG overlay row the field

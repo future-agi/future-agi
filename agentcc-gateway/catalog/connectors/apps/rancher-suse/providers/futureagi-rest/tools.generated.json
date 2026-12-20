@@ -1,0 +1,703 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://ranchermanager.docs.rancher.com/api",
+    "sha256": "3a0e8f278f56e40659f4f52b63fad30bdec6b6aca482172d14fe35baf0f072c3"
+  },
+  "tools": [
+    {
+      "name": "list_ranch_clusters",
+      "title": "List SUSE Rancher ranch clusters",
+      "description": "Retrieve a paginated list of ranch clusters from SUSE Rancher.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ranch clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ranch_cluster",
+      "title": "Get SUSE Rancher ranch cluster",
+      "description": "Fetch full details for one SUSE Rancher ranch cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "SUSE Rancher ranch cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ranch_cluster",
+      "title": "Create SUSE Rancher ranch cluster",
+      "description": "Create a new ranch cluster record in SUSE Rancher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "rancherKubernetesEngineConfig": {
+            "type": "object",
+            "description": "RKE2/K3s config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ranch_cluster",
+      "title": "Update SUSE Rancher ranch cluster",
+      "description": "Update fields on an existing SUSE Rancher ranch cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "SUSE Rancher ranch cluster identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "rancherKubernetesEngineConfig": {
+            "type": "object",
+            "description": "RKE2/K3s config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ranch_cluster",
+      "title": "Delete SUSE Rancher ranch cluster",
+      "description": "Permanently delete a ranch cluster from SUSE Rancher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "SUSE Rancher ranch cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ranch_projects",
+      "title": "List SUSE Rancher ranch projects",
+      "description": "Retrieve a paginated list of ranch projects from SUSE Rancher.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ranch projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ranch_project",
+      "title": "Get SUSE Rancher ranch project",
+      "description": "Fetch full details for one SUSE Rancher ranch project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "SUSE Rancher ranch project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ranch_project",
+      "title": "Create SUSE Rancher ranch project",
+      "description": "Create a new ranch project record in SUSE Rancher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project namespace group"
+          },
+          "clusterId": {
+            "type": "string",
+            "description": "Parent cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io",
+        "required": [
+          "name",
+          "clusterId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ranch_project",
+      "title": "Update SUSE Rancher ranch project",
+      "description": "Update fields on an existing SUSE Rancher ranch project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "SUSE Rancher ranch project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project namespace group"
+          },
+          "clusterId": {
+            "type": "string",
+            "description": "Parent cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ranch_project",
+      "title": "Delete SUSE Rancher ranch project",
+      "description": "Permanently delete a ranch project from SUSE Rancher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "SUSE Rancher ranch project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ranch_catalogs",
+      "title": "List SUSE Rancher ranch catalogs",
+      "description": "Retrieve a paginated list of ranch catalogs from SUSE Rancher.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/catalogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ranch catalogs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ranch_catalog",
+      "title": "Get SUSE Rancher ranch catalog",
+      "description": "Fetch full details for one SUSE Rancher ranch catalog by catalog_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/catalogs/{catalog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "SUSE Rancher ranch catalog identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io",
+        "required": [
+          "catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ranch_catalog",
+      "title": "Create SUSE Rancher ranch catalog",
+      "description": "Create a new ranch catalog record in SUSE Rancher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/catalogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Helm catalog name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Chart repo URL"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Git branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io",
+        "required": [
+          "name",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ranch_catalog",
+      "title": "Delete SUSE Rancher ranch catalog",
+      "description": "Permanently delete a ranch catalog from SUSE Rancher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/catalogs/{catalog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "SUSE Rancher ranch catalog identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io",
+        "required": [
+          "catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ranch_tokens",
+      "title": "List SUSE Rancher ranch tokens",
+      "description": "Retrieve a paginated list of ranch tokens from SUSE Rancher.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ranch tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ranch_token",
+      "title": "Get SUSE Rancher ranch token",
+      "description": "Fetch full details for one SUSE Rancher ranch token by token_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/tokens/{token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token_id": {
+            "type": "string",
+            "description": "SUSE Rancher ranch token identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io",
+        "required": [
+          "token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ranch_token",
+      "title": "Create SUSE Rancher ranch token",
+      "description": "Create a new ranch token record in SUSE Rancher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "API token description"
+          },
+          "ttl": {
+            "type": "integer",
+            "description": "Token TTL ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io",
+        "required": [
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ranch_token",
+      "title": "Delete SUSE Rancher ranch token",
+      "description": "Permanently delete a ranch token from SUSE Rancher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/tokens/{token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token_id": {
+            "type": "string",
+            "description": "SUSE Rancher ranch token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io",
+        "required": [
+          "token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_ranch_kubeconfig",
+      "title": "Generate Rancher cluster kubeconfig",
+      "description": "Create a scoped kubeconfig YAML for a Rancher-managed Kubernetes cluster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/clusters/{cluster_id}/generateKubeconfig"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Rancher cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "backup_ranch_etcd",
+      "title": "Snapshot Rancher cluster etcd",
+      "description": "Trigger an immediate etcd snapshot backup on an RKE2/K3s cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/clusters/{cluster_id}/backupEtcd"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Rancher cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rancher.io",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

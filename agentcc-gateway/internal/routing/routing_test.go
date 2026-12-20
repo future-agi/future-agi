@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1737,7 +1738,6 @@ func TestRetryer_Backoff_CappedAtMaxDelay(t *testing.T) {
 	}
 }
 
-
 // 17. TestFailover_Execute_WithRetry — failover with retry: first provider fails
 // 500 twice (retry kicks in), then succeeds on a different provider.
 func TestFailover_Execute_WithRetry(t *testing.T) {
@@ -1804,11 +1804,12 @@ func TestFailover_Execute_WithRetry(t *testing.T) {
 
 func newTestCBConfig() config.CircuitBreakerConfig {
 	return config.CircuitBreakerConfig{
-		Enabled:          true,
-		FailureThreshold: 3,
-		SuccessThreshold: 2,
-		Cooldown:         10 * time.Millisecond,
-		OnStatusCodes:    []int{429, 500, 502, 503, 504},
+		Enabled:           true,
+		FailureThreshold:  3,
+		SuccessThreshold:  2,
+		HalfOpenMaxProbes: 1,
+		Cooldown:          10 * time.Millisecond,
+		OnStatusCodes:     []int{429, 500, 502, 503, 504},
 	}
 }
 
@@ -1831,7 +1832,7 @@ func TestCircuitBreaker_InitialState(t *testing.T) {
 // 2. TestCircuitBreaker_AllowClosed — Allow() returns true when closed
 func TestCircuitBreaker_AllowClosed(t *testing.T) {
 	cb := NewCircuitBreaker("provider-1", newTestCBConfig(), nil)
-	if !cb.Allow() {
+	if _, ok := cb.Allow(); !ok {
 		t.Fatal("Allow() = false when circuit is closed, want true")
 	}
 }
@@ -1843,14 +1844,14 @@ func TestCircuitBreaker_OpensAfterThreshold(t *testing.T) {
 
 	// Record failures below threshold — should stay closed.
 	for i := 0; i < cfg.FailureThreshold-1; i++ {
-		cb.RecordFailure(serverErr())
+		cb.RecordFailure(cb.generation, serverErr())
 		if cb.State() != StateClosed {
 			t.Fatalf("state after %d failures = %v, want %v", i+1, cb.State(), StateClosed)
 		}
 	}
 
 	// One more failure should trip the breaker open.
-	cb.RecordFailure(serverErr())
+	cb.RecordFailure(cb.generation, serverErr())
 	if cb.State() != StateOpen {
 		t.Fatalf("state after %d failures = %v, want %v", cfg.FailureThreshold, cb.State(), StateOpen)
 	}
@@ -1863,12 +1864,12 @@ func TestCircuitBreaker_AllowOpen(t *testing.T) {
 
 	// Trip the breaker.
 	for i := 0; i < cfg.FailureThreshold; i++ {
-		cb.RecordFailure(serverErr())
+		cb.RecordFailure(cb.generation, serverErr())
 	}
 	if cb.State() != StateOpen {
 		t.Fatalf("state = %v, want %v", cb.State(), StateOpen)
 	}
-	if cb.Allow() {
+	if _, ok := cb.Allow(); ok {
 		t.Fatal("Allow() = true when circuit is open, want false")
 	}
 }
@@ -1880,7 +1881,7 @@ func TestCircuitBreaker_HalfOpenAfterCooldown(t *testing.T) {
 
 	// Trip the breaker.
 	for i := 0; i < cfg.FailureThreshold; i++ {
-		cb.RecordFailure(serverErr())
+		cb.RecordFailure(cb.generation, serverErr())
 	}
 	if cb.State() != StateOpen {
 		t.Fatalf("state = %v, want %v", cb.State(), StateOpen)
@@ -1890,7 +1891,7 @@ func TestCircuitBreaker_HalfOpenAfterCooldown(t *testing.T) {
 	time.Sleep(cfg.Cooldown + 5*time.Millisecond)
 
 	// Allow() should transition to half-open and return true.
-	if !cb.Allow() {
+	if _, ok := cb.Allow(); !ok {
 		t.Fatal("Allow() = false after cooldown, want true")
 	}
 	if cb.State() != StateHalfOpen {
@@ -1905,7 +1906,7 @@ func TestCircuitBreaker_ClosesAfterSuccessThreshold(t *testing.T) {
 
 	// Trip the breaker.
 	for i := 0; i < cfg.FailureThreshold; i++ {
-		cb.RecordFailure(serverErr())
+		cb.RecordFailure(cb.generation, serverErr())
 	}
 
 	// Wait for cooldown, then call Allow() to move to half-open.
@@ -1917,14 +1918,14 @@ func TestCircuitBreaker_ClosesAfterSuccessThreshold(t *testing.T) {
 
 	// Record successes below threshold — should stay half-open.
 	for i := 0; i < cfg.SuccessThreshold-1; i++ {
-		cb.RecordSuccess()
+		cb.RecordSuccess(cb.generation)
 		if cb.State() != StateHalfOpen {
 			t.Fatalf("state after %d successes = %v, want %v", i+1, cb.State(), StateHalfOpen)
 		}
 	}
 
 	// One more success should close the circuit.
-	cb.RecordSuccess()
+	cb.RecordSuccess(cb.generation)
 	if cb.State() != StateClosed {
 		t.Fatalf("state after %d successes = %v, want %v", cfg.SuccessThreshold, cb.State(), StateClosed)
 	}
@@ -1937,7 +1938,7 @@ func TestCircuitBreaker_ReopensOnHalfOpenFailure(t *testing.T) {
 
 	// Trip the breaker.
 	for i := 0; i < cfg.FailureThreshold; i++ {
-		cb.RecordFailure(serverErr())
+		cb.RecordFailure(cb.generation, serverErr())
 	}
 
 	// Wait for cooldown, transition to half-open.
@@ -1948,7 +1949,7 @@ func TestCircuitBreaker_ReopensOnHalfOpenFailure(t *testing.T) {
 	}
 
 	// A single failure should re-open.
-	cb.RecordFailure(serverErr())
+	cb.RecordFailure(cb.generation, serverErr())
 	if cb.State() != StateOpen {
 		t.Fatalf("state after half-open failure = %v, want %v", cb.State(), StateOpen)
 	}
@@ -1961,18 +1962,18 @@ func TestCircuitBreaker_SuccessResetsClosed(t *testing.T) {
 
 	// Accumulate failures just below threshold.
 	for i := 0; i < cfg.FailureThreshold-1; i++ {
-		cb.RecordFailure(serverErr())
+		cb.RecordFailure(cb.generation, serverErr())
 	}
 
 	// A success should reset the failure counter.
-	cb.RecordSuccess()
+	cb.RecordSuccess(cb.generation)
 	if cb.State() != StateClosed {
 		t.Fatalf("state = %v, want %v", cb.State(), StateClosed)
 	}
 
 	// Now we should need FailureThreshold failures again to trip.
 	for i := 0; i < cfg.FailureThreshold-1; i++ {
-		cb.RecordFailure(serverErr())
+		cb.RecordFailure(cb.generation, serverErr())
 	}
 	if cb.State() != StateClosed {
 		t.Fatalf("state after %d failures (post-reset) = %v, want %v",
@@ -1980,7 +1981,7 @@ func TestCircuitBreaker_SuccessResetsClosed(t *testing.T) {
 	}
 
 	// One more failure should now trip it (total = FailureThreshold).
-	cb.RecordFailure(serverErr())
+	cb.RecordFailure(cb.generation, serverErr())
 	if cb.State() != StateOpen {
 		t.Fatalf("state after %d failures = %v, want %v",
 			cfg.FailureThreshold, cb.State(), StateOpen)
@@ -1994,12 +1995,12 @@ func TestCircuitBreaker_ClientErrorDoesNotCount(t *testing.T) {
 
 	// Record many 400 errors — should never trip the breaker.
 	for i := 0; i < cfg.FailureThreshold*3; i++ {
-		cb.RecordFailure(clientErr())
+		cb.RecordFailure(cb.generation, clientErr())
 	}
 	if cb.State() != StateClosed {
 		t.Fatalf("state = %v after client errors, want %v", cb.State(), StateClosed)
 	}
-	if !cb.Allow() {
+	if _, ok := cb.Allow(); !ok {
 		t.Fatal("Allow() = false after client errors, want true")
 	}
 }
@@ -2012,7 +2013,7 @@ func TestCircuitBreaker_NonAPIErrorCounts(t *testing.T) {
 	// Use a plain error (simulates network/timeout errors).
 	networkErr := errors.New("connection refused")
 	for i := 0; i < cfg.FailureThreshold; i++ {
-		cb.RecordFailure(networkErr)
+		cb.RecordFailure(cb.generation, networkErr)
 	}
 	if cb.State() != StateOpen {
 		t.Fatalf("state = %v after %d non-API errors, want %v",
@@ -2041,27 +2042,72 @@ func TestCircuitBreaker_StateChangeCallback(t *testing.T) {
 
 	// Trip the breaker: should fire (provider-1, false).
 	for i := 0; i < cfg.FailureThreshold; i++ {
-		cb.RecordFailure(serverErr())
+		cb.RecordFailure(cb.generation, serverErr())
 	}
 
-	// Wait for cooldown, transition to half-open, then close it.
+	// Wait for cooldown, which re-admits the provider: should fire (provider-1, true).
 	time.Sleep(cfg.Cooldown + 5*time.Millisecond)
 	cb.Allow() // half-open
 	for i := 0; i < cfg.SuccessThreshold; i++ {
-		cb.RecordSuccess()
+		cb.RecordSuccess(cb.generation)
 	}
-	// Should fire (provider-1, true).
+	// Closing should fire (provider-1, true) again.
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(changes) != 2 {
-		t.Fatalf("got %d state changes, want 2; changes: %+v", len(changes), changes)
+	want := []stateChange{{"provider-1", false}, {"provider-1", true}, {"provider-1", true}}
+	if len(changes) != len(want) {
+		t.Fatalf("got %d state changes, want %d; changes: %+v", len(changes), len(want), changes)
 	}
-	if changes[0].providerID != "provider-1" || changes[0].healthy != false {
-		t.Errorf("change[0] = %+v, want {provider-1, false}", changes[0])
+	for i, w := range want {
+		if changes[i] != w {
+			t.Errorf("change[%d] = %+v, want %+v", i, changes[i], w)
+		}
 	}
-	if changes[1].providerID != "provider-1" || changes[1].healthy != true {
-		t.Errorf("change[1] = %+v, want {provider-1, true}", changes[1])
+}
+
+// A provider whose circuit opened must come back into routing once the cooldown has passed.
+// While the circuit is open the router skips the provider, so if nothing re-admits it no request
+// ever reaches Allow to half-open the circuit, and the provider stays out until a restart.
+func TestFailover_CircuitBreakerReadmitsProviderAfterCooldown(t *testing.T) {
+	router := makeFailoverRouter(t, "gpt-4", "openai", "azure")
+	cbCfg := newTestCBConfig()
+	cbReg := NewCircuitBreakerRegistry(cbCfg, router.SetHealthy)
+	f := NewFailover(config.FailoverConfig{Enabled: true, MaxAttempts: 3}, router, nil, cbReg)
+
+	var openaiDown atomic.Bool
+	var openaiCalls atomic.Int64
+	openaiDown.Store(true)
+	call := func(_ context.Context, providerID, _ string) error {
+		if providerID == "openai" {
+			openaiCalls.Add(1)
+			if openaiDown.Load() {
+				return serverErr()
+			}
+		}
+		return nil
+	}
+
+	for i := 0; i < 20 && cbReg.Get("openai").State() != StateOpen; i++ {
+		f.Execute(context.Background(), "gpt-4", call)
+	}
+	if state := cbReg.Get("openai").State(); state != StateOpen {
+		t.Fatalf("openai circuit = %v after repeated failures, want open", state)
+	}
+
+	openaiDown.Store(false)
+	time.Sleep(cbCfg.Cooldown + 50*time.Millisecond)
+	before := openaiCalls.Load()
+	for i := 0; i < 10; i++ {
+		if _, err := f.Execute(context.Background(), "gpt-4", call); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+	}
+	if openaiCalls.Load() == before {
+		t.Fatal("openai received no requests after its cooldown, so its circuit can never close")
+	}
+	if state := cbReg.Get("openai").State(); state != StateClosed {
+		t.Errorf("openai circuit = %v after recovering, want closed", state)
 	}
 }
 
@@ -2176,7 +2222,7 @@ func TestCBRegistry_ConcurrentGet(t *testing.T) {
 // 1. TestModelFallbacks_GetChain — returns configured fallback chain
 func TestModelFallbacks_GetChain(t *testing.T) {
 	mf := NewModelFallbacks(map[string][]string{
-		"gpt-4o":         {"claude-sonnet-4-20250514", "gemini-2.0-pro"},
+		"gpt-4o":                   {"claude-sonnet-4-20250514", "gemini-2.0-pro"},
 		"claude-sonnet-4-20250514": {"gpt-4o"},
 	})
 
@@ -3155,7 +3201,7 @@ func TestHealthMonitor_WithCircuitBreaker(t *testing.T) {
 	// Trip the circuit breaker.
 	cb := cbReg.Get("openai")
 	for i := 0; i < cfg.FailureThreshold; i++ {
-		cb.RecordFailure(serverErr())
+		cb.RecordFailure(0, serverErr())
 	}
 
 	h = hm.GetHealth("openai")
@@ -3391,6 +3437,56 @@ func TestMirror_DisabledConfig(t *testing.T) {
 
 	if m != nil {
 		t.Error("disabled config should return nil mirror")
+	}
+}
+
+// With MaxConcurrent in-flight mirrors, an additional mirror must be dropped
+// rather than spawning an unbounded goroutine — otherwise high-rate shadow
+// traffic exhausts goroutines/connections.
+func TestMirror_ExecuteAsync_ConcurrencyLimit(t *testing.T) {
+	started := make(chan struct{}, 4)
+	release := make(chan struct{})
+	mockProvider := &mockMirrorProvider{
+		fn: func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+			started <- struct{}{}
+			<-release // hold the only slot until the test releases it
+			return &models.ChatCompletionResponse{ID: "resp"}, nil
+		},
+	}
+	cfg := config.MirrorConfig{
+		Enabled:       true,
+		MaxConcurrent: 1,
+		Rules: []config.MirrorRule{
+			{SourceModel: "gpt-4o", TargetProvider: "target", TargetModel: "tm", SampleRate: 1.0},
+		},
+	}
+	lookup := func(id string) (MirrorProvider, bool) {
+		if id == "target" {
+			return mockProvider, true
+		}
+		return nil, false
+	}
+	m := NewMirror(cfg, lookup)
+	req := &models.ChatCompletionRequest{Model: "gpt-4o"}
+
+	// First mirror acquires the single slot and blocks inside the provider.
+	m.ExecuteAsync(req, "openai", "gpt-4o", nil)
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first mirror call never started")
+	}
+
+	// Second mirror must be dropped while the slot is held — not queued.
+	m.ExecuteAsync(req, "openai", "gpt-4o", nil)
+
+	close(release) // let the first finish and free the slot
+
+	select {
+	case <-started:
+		t.Fatal("second mirror should have been dropped, but the provider was called")
+	case <-time.After(200 * time.Millisecond):
+		// No second invocation — correctly dropped.
 	}
 }
 

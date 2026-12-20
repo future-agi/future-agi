@@ -1,0 +1,602 @@
+import React from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+import { seriesColor } from "src/theme/data-colors";
+
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("src/utils/copyToClipboard", () => ({
+  copyToClipboard: vi.fn(async () => true),
+}));
+
+import { enqueueSnackbar } from "notistack";
+import { copyToClipboard } from "src/utils/copyToClipboard";
+import TopicAttention from "../TopicAttention";
+import { shortDay } from "../exploreModel";
+
+const theme = createTheme({ palette: palette("light"), typography });
+const measure = {
+  id: "resolution_rate",
+  label: "Resolution rate",
+  unit: "pct",
+  higher_is_better: true,
+};
+const DAY = 86400000;
+// Consecutive days from Nov 18, one value each.
+const days = (values, from = "2026-11-18") =>
+  values.map((value, i) => ({
+    date: new Date(Date.parse(from) + i * DAY).toISOString().slice(0, 10),
+    value,
+  }));
+
+// The server's hero: a drop after a release, with a goal to get back to.
+const refund = {
+  id: "refund",
+  name: "Refund status",
+  lens: "want",
+  live: true,
+  basic: false,
+  sessions: 12500,
+  measure: { value: 0.61, previous: 0.92, delta: 0.61 - 0.92 },
+  outcomes: { resolved: 7625, partial: 500, escalated: 1000, unresolved: 3375 },
+  chips: ["got_worse"],
+  kind: "regression",
+  chip: "got_worse",
+  action: { id: "simulate_fix", label: "Simulate fix" },
+  tooltip: "Resolution rate 92% to 61% this week.",
+  filteredNote: null,
+  headline: "Refund status dropped after v2.4",
+  goal: 0.9,
+  comparison: "Previous 7 days",
+  sparkline: days([1700, 1800, 1750, 1800, 1790, 1820, 1840]),
+  daily: days([
+    0.92, 0.91, 0.92, 0.92, 0.92, 0.92, 0.92, 0.62, 0.6, 0.61, 0.6, 0.61, 0.6,
+    0.61,
+  ]).map((p) => ({ ...p, sessions: 900 })),
+  marker: { date: "2026-11-25", label: "Prompt v2.4", release: true },
+};
+// A topic first seen this week.
+const cancel = {
+  id: "cancel",
+  name: "Cancel subscription",
+  lens: "want",
+  live: true,
+  basic: false,
+  sessions: 7200,
+  measure: { value: 0.29, previous: null, delta: null },
+  outcomes: { resolved: 2088, partial: 0, escalated: 0, unresolved: 5112 },
+  chips: ["new"],
+  kind: "new",
+  chip: "new",
+  action: { id: "open_topic", label: "Open topic" },
+  tooltip: "First seen Nov 25. 71% end unresolved.",
+  filteredNote: null,
+  headline: "Cancel subscription",
+  goal: null,
+  comparison: "Previous 7 days",
+  sparkline: days([0, 1100, 1180, 1200, 1210, 1230, 1240], "2026-11-25"),
+  daily: [],
+  marker: null,
+};
+// Users ask for something the agent has no tool for.
+const address = {
+  id: "address",
+  name: "Change delivery address",
+  lens: "want",
+  live: true,
+  basic: false,
+  sessions: 900,
+  measure: { value: 0.04, previous: 0.05, delta: 0.04 - 0.05 },
+  outcomes: { resolved: 36, partial: 30, escalated: 90, unresolved: 744 },
+  chips: ["no_tool"],
+  kind: "unmet",
+  chip: "no_tool",
+  action: { id: "copy_request", label: "Open topic" },
+  tooltip:
+    "Users ask for it, but the agent has no tool that can do it. 93% end badly.",
+  filteredNote: null,
+  headline: "Change delivery address",
+  goal: null,
+  comparison: "Previous 7 days",
+  sparkline: days([130, 128, 131, 127, 129, 125, 130], "2026-11-25"),
+  daily: [],
+  marker: null,
+};
+
+const handlers = () => ({
+  onOpen: vi.fn(),
+  onWhy: vi.fn(),
+  onFix: vi.fn(),
+  onMore: vi.fn(),
+});
+const renderCards = (props = {}) => {
+  const calls = handlers();
+  const { container } = render(
+    <ThemeProvider theme={theme}>
+      <TopicAttention
+        topics={[refund, cancel, address]}
+        ranked={[refund, cancel, address]}
+        measure={measure}
+        {...calls}
+        {...props}
+      />
+    </ThemeProvider>,
+  );
+  return { ...calls, container };
+};
+
+beforeEach(() => {
+  vi.mocked(copyToClipboard).mockClear();
+  vi.mocked(enqueueSnackbar).mockClear();
+});
+
+describe("Worth your attention on live Topics", () => {
+  it("waits for the server's cards instead of showing a guessed lead", () => {
+    renderCards({ ranked: null });
+    const region = screen.getByRole("region", { name: "Worth your attention" });
+    expect(
+      within(region).getByRole("progressbar", { name: "Loading what changed" }),
+    ).toBeInTheDocument();
+    expect(within(region).queryByRole("heading", { level: 3 })).toBeNull();
+    expect(screen.queryByText("Refund status")).toBeNull();
+    expect(screen.getByRole("button", { name: "More views" })).toBeVisible();
+  });
+
+  it("leads with the drop, its goal and one action that tests a fix", () => {
+    const { onWhy } = renderCards();
+    expect(
+      screen.getByRole("heading", {
+        level: 3,
+        name: "Refund status dropped after v2.4",
+      }),
+    ).toBeVisible();
+    // "61% ↓ 31 goal 90%": no "92% →" and no "pp" in the stat row.
+    expect(screen.getByText("61%")).toBeInTheDocument();
+    expect(screen.getByText("↓ 31")).toBeInTheDocument();
+    expect(screen.queryByText(/ pp$/)).toBeNull();
+    expect(screen.queryByText("92% →")).toBeNull();
+    expect(screen.getByText("goal 90%")).toBeInTheDocument();
+    // The dashed line is labelled, and the release sits on its marker.
+    expect(screen.getByText("Goal")).toBeInTheDocument();
+    expect(screen.queryByText(/Suggested goal ·/)).toBeNull();
+    expect(screen.getByText("Prompt v2.4")).toBeInTheDocument();
+    // The title already says it dropped.
+    expect(screen.queryByText("Got worse")).toBeNull();
+    expect(screen.getByRole("button", { name: "Simulate fix" })).toBeEnabled();
+    // No explanation is saved for this window, so the card starts one.
+    expect(screen.queryByRole("button", { name: /^Why it/ })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Explain this change" }),
+    );
+    expect(onWhy).toHaveBeenCalledWith(refund);
+  });
+
+  it("names the drop only when it opens an explanation saved for this window", () => {
+    const explained = { ...refund, why: { explanation_id: "e1" } };
+    const { onWhy } = renderCards({ ranked: [explained, cancel, address] });
+    fireEvent.click(screen.getByRole("button", { name: "Why it dropped" }));
+    expect(onWhy).toHaveBeenCalledWith(explained);
+  });
+
+  it("names a rise as the decline on a measure where lower is better", () => {
+    const worse = {
+      ...refund,
+      why: { explanation_id: "e1" },
+      measure: { value: 0.31, previous: 0.08, delta: 0.23 },
+    };
+    renderCards({
+      ranked: [worse, cancel, address],
+      measure: {
+        id: "ended_badly",
+        label: "Ended badly",
+        unit: "pct",
+        higher_is_better: false,
+      },
+    });
+    expect(
+      screen.getByRole("button", { name: "Why it rose" }),
+    ).toBeInTheDocument();
+  });
+
+  it("starts an explanation when filters are on, even with one saved", () => {
+    const filtered = {
+      ...refund,
+      why: { explanation_id: "e1" },
+      filtered: true,
+    };
+    renderCards({ ranked: [filtered, cancel, address] });
+    expect(screen.queryByRole("button", { name: /^Why it/ })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Explain this change" }),
+    ).toBeInTheDocument();
+  });
+
+  it("reads the page's filters, which a date-only filter turns on", () => {
+    // The server's note leaves a date filter out, so the row says unfiltered.
+    const saved = { ...refund, why: { explanation_id: "e1" } };
+    const { onWhy } = renderCards({
+      ranked: [saved, cancel, address],
+      filtered: true,
+    });
+    expect(screen.queryByRole("button", { name: /^Why it/ })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Explain this change" }),
+    );
+    expect(onWhy).toHaveBeenCalledWith(saved);
+  });
+
+  it("names the page's own unfiltered view over a row's note", () => {
+    const noted = { ...refund, why: { explanation_id: "e1" }, filtered: true };
+    renderCards({ ranked: [noted, cancel, address], filtered: false });
+    expect(
+      screen.getByRole("button", { name: "Why it dropped" }),
+    ).toBeInTheDocument();
+  });
+
+  it("names an improvement as one when it opens its saved explanation", () => {
+    const better = {
+      ...refund,
+      why: { explanation_id: "e1" },
+      measure: { value: 0.92, previous: 0.61, delta: 0.31 },
+    };
+    const { onWhy } = renderCards({ ranked: [better, cancel, address] });
+    expect(
+      screen.queryByRole("button", { name: "Explain this change" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Why it rose" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Why it improved" }));
+    expect(onWhy).toHaveBeenCalledWith(better);
+  });
+
+  it("names a fall as an improvement on a measure where lower is better", () => {
+    const fewer = {
+      ...refund,
+      why: { explanation_id: "e1" },
+      measure: { value: 0.08, previous: 0.31, delta: -0.23 },
+    };
+    const { onWhy } = renderCards({
+      ranked: [fewer, cancel, address],
+      measure: {
+        id: "ended_badly",
+        label: "Ended badly",
+        unit: "pct",
+        higher_is_better: false,
+      },
+    });
+    expect(screen.queryByRole("button", { name: "Why it dropped" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Why it improved" }));
+    expect(onWhy).toHaveBeenCalledWith(fewer);
+  });
+
+  it("names a fall as it went when the measure has no direction", () => {
+    const fell = { ...refund, why: { explanation_id: "e1" } };
+    renderCards({
+      ranked: [fell, cancel, address],
+      measure: {
+        id: "attr:wait_s",
+        label: "wait_s",
+        unit: "pct",
+        higher_is_better: null,
+      },
+    });
+    expect(
+      screen.getByRole("button", { name: "Why it dropped" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Why it improved" }),
+    ).toBeNull();
+  });
+
+  it("starts an explanation for a rise with none saved", () => {
+    const better = {
+      ...refund,
+      measure: { value: 0.92, previous: 0.61, delta: 0.31 },
+    };
+    const { onWhy } = renderCards({ ranked: [better, cancel, address] });
+    expect(screen.queryByRole("button", { name: /^Why it/ })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Explain this change" }),
+    );
+    expect(onWhy).toHaveBeenCalledWith(better);
+  });
+
+  it("shows a new topic's last day as a count over its daily bars", () => {
+    renderCards();
+    const card = screen.getByRole("button", {
+      name: "Open topic: Cancel subscription",
+    });
+    expect(within(card).getByText("1,240")).toBeInTheDocument();
+    expect(within(card).getByText("sessions on Dec 1")).toBeInTheDocument();
+    expect(within(card).getByText("New")).toBeInTheDocument();
+    // The bars start on the first day it was seen, in the series blue.
+    const bars = within(card).getByLabelText(
+      "Sessions a day: 1,100, 1,180, 1,200, 1,210, 1,230, 1,240",
+    );
+    expect(bars.firstChild).toHaveStyle({
+      backgroundColor: seriesColor(theme, 1),
+    });
+    expect(
+      screen.queryByRole("button", { name: "Cancel subscription actions" }),
+    ).toBeNull();
+  });
+
+  it("shows a missing tool as its resolution with a calm outcome bar", () => {
+    const { onOpen } = renderCards();
+    const card = screen.getByRole("button", {
+      name: "Open topic: Change delivery address",
+    });
+    expect(within(card).getByText("4%")).toBeInTheDocument();
+    expect(within(card).getByText("resolved")).toBeInTheDocument();
+    expect(within(card).getByText("No tool")).toBeInTheDocument();
+    expect(within(card).getByLabelText(/^Resolved 4%/)).toHaveAttribute(
+      "data-tone",
+      "calm",
+    );
+    fireEvent.click(card);
+    expect(onOpen).toHaveBeenCalledWith(address);
+  });
+
+  it("copies a feature request from the missing tool's ⋯ menu", async () => {
+    const { onOpen } = renderCards();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change delivery address actions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Copy feature request" }),
+    );
+    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(copyToClipboard).mock.calls[0][0]).toContain(
+      "Feature request: Change delivery address",
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Feature request copied", {
+        variant: "success",
+      }),
+    );
+    // The menu sits beside the card, so it never opens the topic.
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it.each(["new", "unmet", "cost", "mix_changed"])(
+    "offers no simulation when the lead's change is %s",
+    (kind) => {
+      renderCards({ ranked: [{ ...refund, kind }] });
+      expect(screen.queryByRole("button", { name: "Simulate fix" })).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Open topic" }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("falls back to the topics themselves when there are no server cards", () => {
+    renderCards({ ranked: [] });
+    expect(
+      screen.getByRole("region", { name: "Worth your attention" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 3 })).toHaveLength(1);
+  });
+
+  it("never promotes a topic with no sessions in scope", () => {
+    renderCards({
+      topics: [{ ...refund, sessions: 0 }, cancel, address],
+      ranked: [],
+    });
+    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent(
+      "Change delivery address",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Open topic: Refund status" }),
+    ).toBeNull();
+  });
+
+  it("says so when filters leave no sessions, rather than leading with 0", () => {
+    const empty = [refund, cancel, address].map((t) => ({
+      ...t,
+      sessions: 0,
+      filtered: true,
+    }));
+    renderCards({ topics: empty, ranked: [] });
+    expect(screen.queryByRole("heading", { level: 3 })).toBeNull();
+    expect(
+      screen.getByText("No sessions match these filters"),
+    ).toBeInTheDocument();
+  });
+
+  it("names the lead's measure, and shows only a change a row would show", () => {
+    const small = {
+      ...refund,
+      measure: { value: 0.61, previous: 0.652, delta: 0.61 - 0.652 },
+    };
+    const { container } = renderCards({ ranked: [small, cancel, address] });
+    expect(screen.getByText("resolution rate")).toBeInTheDocument();
+    // 4.2 points is under the table's 5: no chip, as on its row.
+    expect(screen.queryByText(/^[↑↓]/)).toBeNull();
+    // Nor does the line turn red for it.
+    const strokes = [...container.querySelectorAll("svg path")].map((path) =>
+      path.getAttribute("stroke"),
+    );
+    expect(strokes.length).toBeGreaterThan(0);
+    expect(strokes).not.toContain(theme.palette.error.main);
+  });
+
+  it("gives a money chip's own amount in its tooltip", async () => {
+    const cost = {
+      id: "cost_per_session",
+      label: "Cost per session",
+      unit: "usd",
+      higher_is_better: false,
+    };
+    const pricier = {
+      ...refund,
+      kind: "cost",
+      headline: "Refund status",
+      goal: null,
+      marker: null,
+      measure: { value: 0.05, previous: 0.038, delta: 0.012 },
+    };
+    renderCards({ measure: cost, ranked: [pricier, cancel, address] });
+    fireEvent.mouseOver(screen.getByText("↑ $0.012"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Up \$0\.012 from /,
+    );
+  });
+
+  it("labels the days the chart spans, days with no reading included", () => {
+    // Three days in the middle have no reading; the chart still spans 14.
+    const gaps = {
+      ...refund,
+      daily: refund.daily.map((point, i) =>
+        i >= 3 && i <= 5 ? { ...point, value: null } : point,
+      ),
+    };
+    renderCards({ ranked: [gaps, cancel, address] });
+    // Shown at rest, beside a goal.
+    expect(screen.getByText("14 days")).toBeInTheDocument();
+    expect(screen.queryByText(/11 days/)).toBeNull();
+  });
+
+  it("says which way a change went and what it is measured against", async () => {
+    renderCards();
+    fireEvent.mouseOver(screen.getByText("↓ 31"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Down 31 points from 92% (previous 7 days)",
+    );
+  });
+
+  it("opens the lead's story from its title words", async () => {
+    renderCards();
+    fireEvent.mouseOver(screen.getByText("Refund status dropped after v2.4"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Resolution rate 92% to 61% this week.",
+    );
+  });
+
+  it("reads the release's own day from its label", () => {
+    renderCards();
+    fireEvent.pointerMove(screen.getByText("Prompt v2.4"));
+    expect(screen.getByRole("slider")).toHaveAttribute(
+      "aria-valuetext",
+      "Nov 25 · 62%",
+    );
+  });
+
+  it("draws only the stretch below the goal in the alarm colour", () => {
+    // No release: the line turns red after its last reading at the goal.
+    const { container } = renderCards({
+      ranked: [{ ...refund, marker: null }, cancel, address],
+    });
+    const [before, after] = container.querySelectorAll("svg path");
+    expect(before).toHaveAttribute("stroke", seriesColor(theme, 0));
+    expect(after).toHaveAttribute("stroke", theme.palette.error.main);
+  });
+
+  it("counts in the project's own unit", async () => {
+    const runs = { one: "run", many: "runs" };
+    const cards = [refund, cancel, address].map((t) => ({ ...t, units: runs }));
+    renderCards({ topics: cards, ranked: cards });
+    const card = screen.getByRole("button", {
+      name: "Open topic: Cancel subscription",
+    });
+    expect(within(card).getByText("runs on Dec 1")).toBeInTheDocument();
+    expect(within(card).getByLabelText(/^Runs a day: /)).toBeInTheDocument();
+    // The missing tool's outcome bar and its feature request say runs too.
+    const missing = screen.getByRole("button", {
+      name: "Open topic: Change delivery address",
+    });
+    fireEvent.mouseOver(
+      within(missing).getByLabelText(/^Resolved 4%/).firstChild,
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Change delivery address · Resolved · 36 runs (4%)",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change delivery address actions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Copy feature request" }),
+    );
+    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(copyToClipboard).mock.calls[0][0]).toContain(
+      "900 runs in this period.",
+    );
+  });
+
+  it("leads a new topic's card with its last whole day, not today", () => {
+    const today = Date.parse(new Date().toISOString().slice(0, 10));
+    const from = new Date(today - 3 * DAY).toISOString().slice(0, 10);
+    const yesterday = new Date(today - DAY).toISOString().slice(0, 10);
+    const fresh = { ...cancel, sparkline: days([1100, 1180, 1240, 0], from) };
+    renderCards({ ranked: [refund, fresh, address] });
+    const card = screen.getByRole("button", {
+      name: "Open topic: Cancel subscription",
+    });
+    expect(within(card).getByText("1,240")).toBeInTheDocument();
+    expect(
+      within(card).getByText(`sessions on ${shortDay(yesterday)}`),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a missing tool under the selected measure", () => {
+    const ended = {
+      id: "ended_badly",
+      label: "Ended badly",
+      unit: "pct",
+      higher_is_better: false,
+    };
+    const unmet = {
+      ...address,
+      measure: { value: 0.93, previous: 0.92, delta: 0.93 - 0.92 },
+    };
+    renderCards({ measure: ended, ranked: [refund, cancel, unmet] });
+    const card = screen.getByRole("button", {
+      name: "Open topic: Change delivery address",
+    });
+    expect(within(card).getByText("93%")).toBeInTheDocument();
+    expect(within(card).getByText("ended badly")).toBeInTheDocument();
+    expect(within(card).queryByText("resolved")).toBeNull();
+    // One point is under the table's 5: no chip, as on its row.
+    expect(within(card).queryByText(/^↑/)).toBeNull();
+  });
+});
+
+describe("Worth your attention on a saved report", () => {
+  const report = {
+    id: "r",
+    name: "Refund status",
+    sessions: 220,
+    measure: { value: 0.61, previous: 0.92, delta: 0.61 - 0.92 },
+    outcomes: { resolved: 134, partial: 10, escalated: 20, unresolved: 56 },
+    chips: [],
+    daily: [],
+    sparkline: days([30, 32, 31, 29]),
+    comparison: "Previous report",
+  };
+  it("keeps the before value, the points and no goal", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <TopicAttention topics={[report]} measure={measure} {...handlers()} />
+      </ThemeProvider>,
+    );
+    expect(
+      screen.getByRole("heading", {
+        level: 3,
+        name: "Refund status · Resolution fell",
+      }),
+    ).toBeVisible();
+    expect(screen.getByText("92% →")).toBeInTheDocument();
+    expect(screen.getByText("↓ 31 pp")).toBeInTheDocument();
+    expect(screen.queryByText(/^goal /)).toBeNull();
+    expect(screen.queryByText("Goal")).toBeNull();
+    expect(screen.getByRole("button", { name: "Simulate fix" })).toBeEnabled();
+  });
+});

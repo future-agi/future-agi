@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: ipinfo
+version: 1.0.0
+name: IPinfo
+description: "IP address geolocation, ASN, privacy and network data from IPinfo."
+vendor:
+  name: IPinfo
+  domains: [ipinfo.io]
+eeCategory: research
+group: other
+categories: [research, ip-intelligence]
+tags: [ip, geolocation, asn]
+docsUrl: https://ipinfo.io/developers/mcp-server
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://ipinfo.io/developers/mcp-server
+    fetchedAt: 2026-11-21

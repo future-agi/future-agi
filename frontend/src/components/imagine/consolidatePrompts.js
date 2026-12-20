@@ -11,6 +11,14 @@
  * captures the full intent without needing multi-turn replay.
  */
 
+import {
+  isBoundWidget,
+  isLiveTraceWidget,
+  sanitizeBoundConfig,
+  sanitizeDataBinding,
+  sanitizeLiveTraceConfig,
+} from "./widgetOrigin";
+
 /**
  * Extract user messages from the Falcon conversation.
  */
@@ -48,10 +56,39 @@ function buildConsolidatedPrompt(userMessages, originalPrompt) {
 }
 
 /**
+ * A saved view is a reusable definition: drop what Falcon wrote for the trace
+ * it was built on (analysis text, the data a binding fills from the trace,
+ * and the trace and project it came from). Prompts, bindings and layout stay;
+ * each trace runs its own analysis and fills its own bindings.
+ */
+export function stripTraceContent(widgets) {
+  return (widgets || []).map(({ _source, ...widget }) => {
+    if (widget.dynamicAnalysis) {
+      const config = { ...(widget.config || {}) };
+      delete config.content;
+      const { dataBinding: _droppedBinding, ...rest } = widget;
+      return { ...rest, config };
+    }
+    if (isLiveTraceWidget(widget)) {
+      const { dataBinding: _droppedBinding, ...rest } = widget;
+      return { ...rest, config: sanitizeLiveTraceConfig(widget) };
+    }
+    if (isBoundWidget(widget)) {
+      return {
+        ...widget,
+        config: sanitizeBoundConfig(widget),
+        dataBinding: sanitizeDataBinding(widget),
+      };
+    }
+    return widget;
+  });
+}
+
+/**
  * Process widgets before saving — consolidate dynamicAnalysis prompts
  * using the conversation history.
  *
- * @param {Array} widgets - Current widget configs from the store
+ * @param {Array} widgets - Current widget configs of the Imagine tab
  * @param {Array} messages - Falcon conversation messages
  * @returns {Array} - Widgets with consolidated analysis prompts
  */

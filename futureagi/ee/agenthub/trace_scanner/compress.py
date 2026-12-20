@@ -24,9 +24,11 @@ def _get_span_kind(attrs: dict) -> str:
                 return str(value)
     return ""
 
+
 # ---------------------------------------------------------------------------
 # KEVINIFY — "Why waste time say lot word when few word do trick"
 # ---------------------------------------------------------------------------
+
 
 # nltk is imported lazily: import nltk eagerly pulls scipy + scikit-learn
 # (~80 MB RSS) into every API/worker process at startup, while only the trace
@@ -39,6 +41,7 @@ def _all_stops() -> frozenset[str]:
 
     ensure_nltk_data("stopwords")
     return frozenset(_nltk_stopwords.words("english")) | _EXTRA_STOPS
+
 
 _EXTRA_STOPS = {
     "please",
@@ -692,6 +695,24 @@ SCANNER_TRUNCATION_MARK = "⟨trace truncated by the scanner"
 # well inside the model's context.
 FIELD_RUNAWAY_BUDGET = 2_000_000
 
+# Known provider placeholder strings emitted when raw audio/payload recording is
+# disabled. Treated as absent content so the scanner judge never mistakes them
+# for actual user requests or agent responses.
+_PROVIDER_SENTINELS = frozenset({"rawrecordinguploaddisabled"})
+
+
+def is_provider_sentinel(value) -> bool:
+    """True when ``value`` is solely a known provider recording-disabled sentinel."""
+    if not isinstance(value, str):
+        return False
+    s = value.strip()
+    if not s:
+        return False
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in ('"', "'"):
+        s = s[1:-1].strip()
+    return s.lower() in _PROVIDER_SENTINELS
+
+
 _ENVELOPE_HINTS = ("choices", "candidates", "generations", "usage", "object", "created")
 
 
@@ -761,7 +782,8 @@ def _is_nontextual(d):
             if isinstance(head, (int, float)):
                 return True
             if isinstance(head, dict) and any(
-                isinstance(head.get(kk), list) and head.get(kk)
+                isinstance(head.get(kk), list)
+                and head.get(kk)
                 and isinstance(head[kk][0], (int, float))
                 for kk in ("embedding", "values", "vector", "scores")
             ):
@@ -779,6 +801,8 @@ def unwrap_output(raw):
     Anthropic (content[].text). Returns the raw string unchanged when it is
     already plain text or an unrecognised shape — never worse than the input.
     """
+    if is_provider_sentinel(raw):
+        return ""
     d = _v3_loads(raw)
     if d is None:
         return raw or ""
@@ -797,7 +821,7 @@ def unwrap_output(raw):
             # the completion dimension fires. 11 corpus roots are function-call-only.
             fc = x.get("function_call") or x.get("functionCall")
             if isinstance(fc, dict) and str(fc.get("arguments") or "").strip():
-                return f"[function_call {fc.get('name','')}] {fc['arguments']}"
+                return f"[function_call {fc.get('name', '')}] {fc['arguments']}"
             tcs = x.get("tool_calls")
             if isinstance(tcs, list) and tcs:
                 got = []
@@ -814,7 +838,9 @@ def unwrap_output(raw):
                     if not isinstance(fn, dict):
                         continue
                     if str(fn.get("arguments") or "").strip():
-                        got.append(f"[tool_call {fn.get('name','')}] {fn['arguments']}")
+                        got.append(
+                            f"[tool_call {fn.get('name', '')}] {fn['arguments']}"
+                        )
                 if got:
                     return "\n".join(got)
             if isinstance(x.get("content"), (list, dict)):
@@ -880,11 +906,23 @@ def build_trace_payload(trace_data, prefilter_result, retry_ids=()):
         a = span.get("span_attributes") or {}
         sid = span.get("span_id")
         is_flagged = sid in flagged
-        inp = _v3_plain(a.get("input.value", ""), FIELD_RUNAWAY_BUDGET)
-        out = _v3_plain(a.get("output.value", ""), FIELD_RUNAWAY_BUDGET)
+        raw_inp = a.get("input.value", "")
+        raw_out = a.get("output.value", "")
+        inp = (
+            ""
+            if is_provider_sentinel(raw_inp)
+            else _v3_plain(raw_inp, FIELD_RUNAWAY_BUDGET)
+        )
+        out = (
+            ""
+            if is_provider_sentinel(raw_out)
+            else _v3_plain(raw_out, FIELD_RUNAWAY_BUDGET)
+        )
         # A span with no content, no status and no flag adds nothing the flow
         # outline doesn't already carry.
-        if not (inp or out or span.get("status_code") not in (None, "Unset") or is_flagged):
+        if not (
+            inp or out or span.get("status_code") not in (None, "Unset") or is_flagged
+        ):
             continue
         entry = {
             "id": sid,

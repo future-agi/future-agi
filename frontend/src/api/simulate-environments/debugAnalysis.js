@@ -1,14 +1,17 @@
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { DEBUG_FAILURES_REFUSALS } from "src/sections/test-detail/debugFailuresRule";
+import { runResultsKey } from "./runEvals";
 
 /**
  * The Debug-failures data source.
  *
  * `POST …/debug-analysis/` queues one Omega job per call of a completed run.
  * The run's evals decide which goals broke on which calls; Omega explains how,
- * and grouping clusters its explanations into the ways each goal broke. Every
- * count arrives computed, so a card's number always matches its View link.
+ * and grouping clusters its explanations into the ways each goal broke. Goal
+ * counts arrive computed, so a card's number always matches its View link;
+ * one-off rows are grouped and counted client-side.
  */
 
 export const DEBUG_ANALYSIS_WORKING_STATES = ["pending", "running"];
@@ -38,16 +41,33 @@ export function mapDebugAnalysis(raw) {
   const status = raw?.status ?? "not_requested";
   const report = raw?.report ?? null;
   const summary = raw?.summary ?? null;
+  const cost = raw?.cost ?? null;
+  const scoringWarning = raw?.scoring_warning ?? null;
   return {
     status,
     isWorking: DEBUG_ANALYSIS_WORKING_STATES.includes(status),
     groupingPending: groupingIsLive(report),
     errorMessage: raw?.error_message ?? null,
+    cost: cost && {
+      status: cost.status,
+      credits: cost.credits ?? null,
+      creditsMax: cost.credits_max ?? null,
+      callsCount: cost.calls_count ?? 0,
+      alreadyRun: Boolean(cost.already_run),
+    },
+    scoringWarning: scoringWarning && {
+      kind: scoringWarning.kind,
+      affectedCallIds: scoringWarning.affected_call_ids ?? [],
+      affectedCallCount: scoringWarning.affected_call_count ?? 0,
+      affectedGoals: scoringWarning.affected_goals ?? [],
+      message: scoringWarning.message,
+      estimatedRegradeCredits: scoringWarning.estimated_regrade_credits ?? null,
+      regradeCallCount: scoringWarning.regrade_call_count ?? 0,
+    },
     summary: summary && {
       measuredCalls: summary.measured_call_count,
       brokenGoals: summary.broken_goal_count,
       brokenCalls: summary.broken_call_count,
-      oneOffs: summary.one_off_count,
     },
     goals: (raw?.goals ?? []).map((goal) => ({
       goal: goal.goal,
@@ -60,6 +80,9 @@ export function mapDebugAnalysis(raw) {
       unexplainedCallIds: goal.unexplained_call_ids ?? [],
     })),
     oneOffs: (raw?.one_offs ?? []).map(mapWay),
+    // Issues Omega saw on goals the run's evals passed: never counted as broken
+    // goals or one-offs, listed apart so a lenient eval is visible.
+    evalDisagreements: (raw?.eval_disagreements ?? []).map(mapWay),
   };
 }
 
@@ -88,13 +111,18 @@ export function withCallContext(analysis, calls = []) {
       ...way,
       title: label(way.title),
     })),
+    evalDisagreements: (analysis.evalDisagreements ?? []).map((way) => ({
+      ...way,
+      title: label(way.title),
+    })),
   };
 }
 
 /**
  * @param {?string} executionId
+ * @param {{ poll?: boolean }} [options]
  */
-export function useDebugAnalysis(executionId) {
+export function useDebugAnalysis(executionId, { poll = true } = {}) {
   const queryClient = useQueryClient();
   const queryKey = ["debug-analysis", executionId];
   const query = useQuery({
@@ -105,13 +133,16 @@ export function useDebugAnalysis(executionId) {
         .then((res) => res.data),
     enabled: !!executionId,
     // Findings arrive with the report; clusters land after grouping, so keep
-    // polling until both have settled.
+    // polling while the caller wants live updates until both have settled.
     refetchInterval: ({ state }) => {
+      if (!poll) return false;
       const data = state?.data;
       if (DEBUG_ANALYSIS_WORKING_STATES.includes(data?.status)) return 3000;
       return groupingIsLive(data?.report) ? 5000 : false;
     },
     refetchOnWindowFocus: false,
+    // Read-only background tooltip fetch fails open; DiagnosisPane renders loadError inline.
+    meta: { errorHandled: true },
   });
 
   const requestMutation = useMutation({
@@ -120,7 +151,18 @@ export function useDebugAnalysis(executionId) {
         // The route's contract is an explicit empty object, not a missing body.
         .post(endpoints.testExecutions.debugAnalysis(executionId), {})
         .then((res) => res.data),
+    // A read still on its way (a reopen re-enables the query) was sent before
+    // this request; if it landed after, it would overwrite the new status.
+    onMutate: () => queryClient.cancelQueries({ queryKey }),
     onSuccess: (data) => queryClient.setQueryData(queryKey, data),
+    // A refusal means the header's counts were stale; read them again.
+    onError: (error) => {
+      if (DEBUG_FAILURES_REFUSALS[error?.code]) {
+        queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) });
+      }
+    },
+    // The drawer shows every refusal and failure itself; no second, global toast.
+    meta: { errorHandled: true },
   });
 
   const analysis = useMemo(() => mapDebugAnalysis(query.data), [query.data]);
@@ -129,6 +171,7 @@ export function useDebugAnalysis(executionId) {
     analysis,
     isLoading: !!executionId && query.isPending,
     loadError: query.error,
+    refetch: query.refetch,
     request: requestMutation.mutate,
     isRequesting: requestMutation.isPending,
     requestError: requestMutation.error,
