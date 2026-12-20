@@ -141172,14 +141172,14 @@
         "/tracer/project/{id}/tags/": {
             "patch": {
                 "operationId": "tracer_project_update_tags",
-                "description": "Update tags for a project.",
+                "description": "Update tags for a project (full replacement or atomic add/remove ops).",
                 "parameters": [
                     {
                         "name": "data",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/Project"
+                            "$ref": "#/definitions/ProjectTagsUpdate"
                         }
                     }
                 ],
@@ -141187,7 +141187,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/Project"
+                            "$ref": "#/definitions/ProjectTagsUpdate"
                         }
                     },
                     "400": {
@@ -370976,6 +370976,36 @@
                 },
                 "result": {
                     "$ref": "#/definitions/ProjectDetailResult"
+                }
+            }
+        },
+        "ProjectTagsUpdate": {
+            "type": "object",
+            "properties": {
+                "tags": {
+                    "title": "Tags",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "add": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "remove": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
                 }
             }
         },

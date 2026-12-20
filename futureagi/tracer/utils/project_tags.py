@@ -16,6 +16,7 @@ INVALID_TAG_STRING = (
 NON_FINITE_TAG_NUMBER = "tags must only contain finite numbers"
 TAGS_TOO_DEEP = f"tags support at most {TAG_MAX_NESTING_DEPTH} nested levels"
 TAGS_TOO_DEEP_TO_STORE = "tags are nested too deeply to store"
+EXISTING_TAGS_NOT_LIST = "existing tags must be a list for add/remove operations"
 
 
 def _is_jsonb_incompatible_string(value):
@@ -69,3 +70,53 @@ def tag_validation_error(tags):
             elif isinstance(child, list | dict):
                 pending.append((child, depth + 1))
     return None
+
+
+def _tags_equal(left: object, right: object) -> bool:
+    """JSON-aware equality that does not conflate booleans with numbers (True != 1)."""
+    pending: list[tuple[object, object]] = [(left, right)]
+    while pending:
+        a, b = pending.pop()
+        if isinstance(a, bool) != isinstance(b, bool):
+            return False
+        if isinstance(a, list) and isinstance(b, list):
+            if len(a) != len(b):
+                return False
+            pending.extend(zip(a, b, strict=True))
+        elif isinstance(a, dict) and isinstance(b, dict):
+            if a.keys() != b.keys():
+                return False
+            pending.extend((a[k], b[k]) for k in a)
+        elif a != b:
+            return False
+    return True
+
+
+def _contains_tag(items: list[object], target: object) -> bool:
+    return any(_tags_equal(item, target) for item in items)
+
+
+def apply_project_tag_ops(
+    existing_tags: object,
+    *,
+    add: list[object] | None = None,
+    remove: list[object] | None = None,
+) -> list[object]:
+    """Apply incremental add/remove tag operations while preserving tag order.
+
+    Raises ``ValueError`` if ``existing_tags`` is neither ``None`` nor a ``list``.
+    Removes any entries matching ``remove``, then appends entries from ``add``
+    that are not already present (deduplicating repeated additions as well).
+    """
+    if existing_tags is None:
+        current: list[object] = []
+    elif isinstance(existing_tags, list):
+        current = list(existing_tags)
+    else:
+        raise ValueError(EXISTING_TAGS_NOT_LIST)
+    remove_items = list(remove) if remove else []
+    result = [tag for tag in current if not _contains_tag(remove_items, tag)]
+    for tag in add or []:
+        if not _contains_tag(result, tag):
+            result.append(tag)
+    return result
