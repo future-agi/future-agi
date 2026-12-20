@@ -109,7 +109,8 @@ def _extract_recording(log: dict, eval_attributes: dict):
     """Extract combined recording URL, preferring any pre-rehosted durable URL."""
     recording = log.get("recording")
     combined = recording.get("combined") if isinstance(recording, dict) else None
-    metadata = log.get("metadata") if isinstance(log.get("metadata"), dict) else {}
+    raw_metadata = log.get("metadata")
+    metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
     candidates = (
         combined,
         log.get("recording_url"),
