@@ -267,7 +267,12 @@ def missing_required_names(runtime: HarnessAgentVersionRuntime | None) -> list[s
         return []
     held = set(version_credential_names(runtime))
     return sorted(
-        set(filter_user_environment_names(getattr(runtime, "required_variable_names", None) or [])) - held
+        set(
+            filter_user_environment_names(
+                getattr(runtime, "required_variable_names", None) or []
+            )
+        )
+        - held
     )
 
 
@@ -6160,7 +6165,9 @@ def _write_preflight_pass(
     }
     mark = (runtime.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT)
     replacing_parent = (
-        getattr(runtime, "required_variable_names", None) is None or mark is True or mark is None
+        getattr(runtime, "required_variable_names", None) is None
+        or mark is True
+        or mark is None
     )
     if required_variable_names is not None:
         required, own_payload = merge_required_names(
@@ -6178,7 +6185,10 @@ def _write_preflight_pass(
         finished["required_variable_choices"] = merged_choices(
             runtime,
             required_variable_choices,
-            finished.get("required_variable_names", getattr(runtime, "required_variable_names", None)),
+            finished.get(
+                "required_variable_names",
+                getattr(runtime, "required_variable_names", None),
+            ),
             replace=replacing_parent,
         )
     rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id)
