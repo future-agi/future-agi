@@ -6863,7 +6863,9 @@ def test_relaunched_candidates_use_sequential_display_numbers_in_notes_and_refus
     fix_run = _fix_run(source_run)
     c1 = _candidate(fix_run, attempt=1)
     c2 = _candidate(fix_run, attempt=102)
-    c3 = _candidate(fix_run, attempt=104)
+    c3 = _candidate(
+        fix_run, attempt=104, tree=_tree({"agent.py": b"PROMPT = 'winner'\n"})
+    )
 
     AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
         state=AgentFixRun.State.READY
