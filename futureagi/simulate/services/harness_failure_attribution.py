@@ -710,17 +710,22 @@ def failure_seed_texts(failure: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def seed_known_causes() -> frozenset[str]:
+    """Return the closed union of causes that preempt world seed classification."""
+    from simulate.services.harness_build_diagnosis import _CAUSE_DIAGNOSES
+
+    return frozenset(
+        set(_CAUSE_DIAGNOSES) | set(_PLATFORM_CAUSE_MAP) | set(_GUEST_V1_CAUSE_MAP)
+    )
+
+
 def seed_preempted_by_cause(
     cause: str | None = None,
     guest: GuestFailureRecord | None = None,
 ) -> bool:
     """Return True when a known failure cause or guest reason takes precedence
     over world seed classification."""
-    from simulate.services.harness_build_diagnosis import _CAUSE_DIAGNOSES
-
-    known_causes = (
-        set(_CAUSE_DIAGNOSES) | set(_PLATFORM_CAUSE_MAP) | set(_GUEST_V1_CAUSE_MAP)
-    )
+    known_causes = seed_known_causes()
     if (cause or "").strip() in known_causes:
         return True
     if guest is not None:
@@ -1580,6 +1585,113 @@ def enrich_guest_from_failure_dict(
     return guest
 
 
+class _Unset:
+    pass
+
+
+_UNSET = _Unset()
+
+
+def _guest_from_failure_dict(
+    failure: Mapping[str, Any],
+    guest: GuestFailureRecord | None = None,
+) -> GuestFailureRecord | None:
+    """Resolve the effective guest record for ``failure``, honoring persisted
+    ``reason_code``, ``guest_cause``, ``cause``, and ``details.harness_failure``."""
+    raw_cause = str(failure.get("cause") or "").strip() or None
+    raw_guest_cause = str(failure.get("guest_cause") or "").strip() or None
+    effective_cause = (
+        raw_cause if raw_cause and raw_cause != "unknown" else raw_guest_cause
+    )
+    reason_code = str(failure.get("reason_code") or "").strip() or None
+
+    resolved = guest
+    if resolved is None:
+        if reason_code:
+            resolved = GuestFailureRecord(
+                cause=effective_cause or "unknown",
+                reason_code=reason_code,
+            )
+        elif effective_cause:
+            resolved = GuestFailureRecord(cause=effective_cause)
+    else:
+        resolved_cause = (
+            resolved.cause
+            if resolved.cause and resolved.cause != "unknown"
+            else (effective_cause or resolved.cause)
+        )
+        resolved_reason = resolved.reason_code or reason_code
+        if resolved_cause != resolved.cause or resolved_reason != resolved.reason_code:
+            resolved = GuestFailureRecord(
+                cause=resolved_cause,
+                reason_code=resolved_reason,
+                candidates=resolved.candidates,
+                evidence=resolved.evidence,
+                kit_version=resolved.kit_version,
+                kit_sha=resolved.kit_sha,
+                name=resolved.name,
+                language=resolved.language,
+                tools=resolved.tools,
+            )
+    return enrich_guest_from_failure_dict(resolved, failure)
+
+
+def seed_decision(
+    failure: Mapping[str, Any] | None,
+    guest: GuestFailureRecord | None = None,
+    *,
+    platform_cause: str | None = None,
+    preflight_reason: str | None = None,
+    exit_code: int | None = None,
+    harness_owned: bool = False,
+) -> dict[str, str] | None:
+    """Single decision point for world starting-data seed/import classification.
+
+    Applies all gates in one place so attribution, build diagnosis, and the hosted
+    harness gateway always agree: code gate, exit/preflight/platform-infra/harness
+    ownership guards, cause/guest preemption, provider-config precedence, and
+    ordered ``failure_seed_texts`` parsing.
+    """
+    if not isinstance(failure, Mapping) or not failure:
+        return None
+    if exit_code == 2:
+        return None
+
+    raw_code = str(failure.get("code") or "").strip() or None
+    if not is_authoring_validation_code(raw_code):
+        return None
+
+    raw_preflight = (
+        preflight_reason
+        if preflight_reason is not None
+        else (str(failure.get("preflight_reason") or "").strip() or None)
+    )
+    if raw_preflight:
+        return None
+    if platform_cause in _PLATFORM_INFRA_CAUSES:
+        return None
+    if harness_owned or harness_owned_failure(failure):
+        return None
+
+    raw_cause = str(failure.get("cause") or "").strip() or None
+    effective_guest = _guest_from_failure_dict(failure, guest)
+    if seed_preempted_by_cause(platform_cause, effective_guest):
+        return None
+    if seed_preempted_by_cause(raw_cause, None):
+        return None
+
+    raw_message = str(failure.get("message") or "")
+    log_tail = authoring_validation_log_tail(failure)
+    if provider_config_failure(raw_message, log_tail) is not None:
+        return None
+
+    return parse_world_seed_failure(
+        *failure_seed_texts(failure),
+        harness_failure=_harness_failure_dict(failure) or None,
+        code=raw_code,
+    )
+
+
 def attribute(
     *,
     exit_code: int | None,
@@ -1592,8 +1704,8 @@ def attribute(
     harness_owned: bool = False,
     agent_domain: bool = False,
     code: str | None = None,
-    harness_failure: Mapping[str, Any] | None = None,
-    seed_texts: Sequence[str] | None = None,
+    failure: Mapping[str, Any] | None = None,
+    seed_fields: Mapping[str, Any] | None | _Unset = _UNSET,
 ) -> FailureVerdict:
     """Compute a deterministic FailureVerdict following D1/D3 precedence.
     ``message`` (and optional ``log_tail``) is an authoring validation failure's
@@ -1624,45 +1736,31 @@ def attribute(
     # world seed failures, or customer dependency install failures) so Step 1b's
     # bare nonzero-exit guard does not swallow them when ALK exits 78 without a
     # structured guest record.
-    if seed_texts is not None:
-        ordered_seed_texts = tuple(text for text in seed_texts if text)
+    decided: Mapping[str, Any] | None
+    if isinstance(seed_fields, _Unset):
+        seed_failure: Mapping[str, Any] | None = (
+            failure
+            if failure is not None
+            else (
+                {"code": code, **({"message": message} if message else {})}
+                if code
+                else None
+            )
+        )
+        decided = seed_decision(
+            seed_failure,
+            guest,
+            platform_cause=platform_cause,
+            preflight_reason=preflight_reason,
+            exit_code=exit_code,
+            harness_owned=harness_owned,
+        )
     else:
-        hf_message = (
-            str(harness_failure.get("message") or "")
-            if isinstance(harness_failure, Mapping)
-            else ""
-        )
-        hf_detail = (
-            str(harness_failure.get("detail") or "")
-            if isinstance(harness_failure, Mapping)
-            else ""
-        )
-        ordered_seed_texts = tuple(
-            text
-            for text in (log_tail or "", hf_message, hf_detail, message or "")
-            if text
-        )
-    can_check_seed = (
-        exit_code != 2
-        and not harness_owned
-        and (
-            bool(ordered_seed_texts)
-            or (code or "") in _WORLD_SEED_FAILURE_CODES
-            or bool(harness_failure)
-        )
-        and not seed_preempted_by_cause(platform_cause, guest)
-    )
-    seed_fields = (
-        parse_world_seed_failure(
-            *ordered_seed_texts,
-            harness_failure=harness_failure,
-            code=code,
-        )
-        if can_check_seed
+        decided = seed_fields
+    seed_config: tuple[str, dict[str, Any]] | None = (
+        ("world_seed_failed", validate_public_fields(decided))
+        if decided is not None
         else None
-    )
-    seed_config = (
-        ("world_seed_failed", seed_fields) if seed_fields is not None else None
     )
     can_check_authoring_text = (
         exit_code != 2
@@ -2035,6 +2133,7 @@ def _verdict_from_failure_dict(
     safe_failure = strip_untrusted_public_keys(failure)
     raw_code = str(safe_failure.get("code") or "").strip() or None
     raw_cause = str(safe_failure.get("cause") or "").strip() or None
+    raw_guest_cause = str(safe_failure.get("guest_cause") or "").strip() or None
     raw_preflight = str(safe_failure.get("preflight_reason") or "").strip() or None
     raw_fields = safe_failure.get("fields")
     fields = raw_fields if isinstance(raw_fields, Mapping) else None
@@ -2045,8 +2144,13 @@ def _verdict_from_failure_dict(
     guest: GuestFailureRecord | None = None
     reason_code = str(safe_failure.get("reason_code") or "").strip() or None
     if reason_code:
+        effective_cause = (
+            raw_cause
+            if raw_cause and raw_cause != "unknown"
+            else (raw_guest_cause or "unknown")
+        )
         guest = GuestFailureRecord(
-            cause=raw_cause or "unknown",
+            cause=effective_cause,
             reason_code=reason_code,
         )
     elif raw_cause and raw_cause != "unknown":
@@ -2063,6 +2167,8 @@ def _verdict_from_failure_dict(
                 fields=fields,
             )
         guest = GuestFailureRecord(cause=raw_cause)
+    elif raw_guest_cause and raw_guest_cause != "unknown":
+        guest = GuestFailureRecord(cause=raw_guest_cause)
 
     platform_cause: str | None = None
     if raw_code in _PLATFORM_INFRA_CAUSES or (
@@ -2107,13 +2213,7 @@ def _verdict_from_failure_dict(
         ),
         harness_owned=is_harness_owned,
         agent_domain=is_agent_domain,
-        code=raw_code or None,
-        harness_failure=(
-            _harness_failure_dict(safe_failure) if is_authoring_validation else None
-        ),
-        seed_texts=(
-            failure_seed_texts(safe_failure) if is_authoring_validation else None
-        ),
+        failure=safe_failure,
     )
 
 

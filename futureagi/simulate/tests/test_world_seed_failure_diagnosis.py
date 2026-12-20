@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from django.test import override_settings
 
 from simulate.selectors.held_back import person_failure_message
@@ -20,6 +22,7 @@ from simulate.services.harness_failure_attribution import (
     attribute,
     parse_world_seed_failure,
     public_failure_for_dict,
+    seed_decision,
     seed_preempted_by_cause,
 )
 from simulate.services.hosted_harness_gateway import _apply_failure_attribution
@@ -551,3 +554,510 @@ def test_stray_slash_colon_output_does_not_mask_seed_failure():
     assert diag is not None
     assert diag["code"] == "world_seed_failed"
     assert "orders.placed_at" in diag["message"]
+
+
+_SEED_LINE = (
+    "ProcessRuntimeError: seed/seed_failed (world-db): "
+    "value_shape_mismatch at orders.placed_at "
+    "(reason=timestamp_value_invalid)"
+)
+_SEED_FIELDS = {
+    "table": "orders",
+    "column": "placed_at",
+    "seed_reason": "timestamp_value_invalid",
+}
+
+
+@pytest.mark.parametrize(
+    (
+        "case_id",
+        "failure",
+        "exit_code",
+        "guest",
+        "expected_seed",
+        "expected_fields",
+        "expected_public_code",
+    ),
+    [
+        (
+            "valid_process_logs_seed",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "message": "We couldn't run this agent version in its environment",
+                "details": {"process_logs": _SEED_LINE},
+            },
+            78,
+            None,
+            True,
+            _SEED_FIELDS,
+            "world_seed_failed",
+        ),
+        (
+            "valid_dict_process_logs_generic_import",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "message": "environment validation failed",
+                "details": {
+                    "process_logs": {
+                        "world-db": (
+                            "generic_world_import_failed: "
+                            "value_shape_mismatch at invoices.due_date "
+                            "(reason=date_value_invalid)"
+                        ),
+                    },
+                },
+            },
+            78,
+            None,
+            True,
+            {
+                "table": "invoices",
+                "column": "due_date",
+                "seed_reason": "date_value_invalid",
+            },
+            "world_seed_failed",
+        ),
+        (
+            "valid_raw_seed_failed_code",
+            {"code": "seed_failed"},
+            78,
+            None,
+            True,
+            {},
+            "world_seed_failed",
+        ),
+        (
+            "valid_harness_failure_seed_code",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "details": {
+                    "harness_failure": {
+                        "process": "world-db",
+                        "code": "seed_failed",
+                        "message": (
+                            "value_shape_mismatch at orders.placed_at "
+                            "(reason=timestamp_value_invalid)"
+                        ),
+                    },
+                },
+            },
+            78,
+            None,
+            True,
+            _SEED_FIELDS,
+            "world_seed_failed",
+        ),
+        (
+            "valid_repair_exhausted_does_not_preempt",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "details": {"process_logs": _SEED_LINE},
+            },
+            78,
+            GuestFailureRecord(cause="unknown", reason_code="repair_exhausted"),
+            True,
+            _SEED_FIELDS,
+            "world_seed_failed",
+        ),
+        (
+            "code_gate_authoring_failed_excluded",
+            {
+                "domain": "environment",
+                "stage": "generating_environment",
+                "code": "authoring_failed",
+                "message": "Authoring failed",
+                "details": {"process_logs": _SEED_LINE},
+            },
+            1,
+            None,
+            False,
+            {},
+            "internal_error",
+        ),
+        (
+            "code_gate_guest_crashed_excluded",
+            {
+                "domain": "infrastructure",
+                "stage": "running",
+                "code": "guest_crashed",
+                "message": "guest entrypoint exited 1",
+                "details": {"process_logs": _SEED_LINE},
+            },
+            1,
+            None,
+            False,
+            {},
+            "internal_error",
+        ),
+        (
+            "split_logs_other_terminal_then_seed",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "message": "validation failed",
+                "details": {
+                    "process_logs": (
+                        "ProcessRuntimeError: build/build_failed (agent): exit 1"
+                    ),
+                    "guest_log_tail": _SEED_LINE,
+                },
+            },
+            78,
+            None,
+            False,
+            {},
+            None,
+        ),
+        (
+            "split_logs_seed_then_ending_agent",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "message": "validation failed",
+                "details": {
+                    "process_logs": _SEED_LINE,
+                    "guest_log_tail": (
+                        "runtime validation: runtime: ProcessRuntimeError: "
+                        "agent/agent_exited_before_ready (agent): exited 1"
+                    ),
+                },
+            },
+            78,
+            None,
+            False,
+            {},
+            None,
+        ),
+        (
+            "provider_config_message_key_rejected_precedence",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "message": "Incorrect API key provided",
+                "details": {"process_logs": _SEED_LINE},
+            },
+            78,
+            None,
+            False,
+            {},
+            "credentials_rejected",
+        ),
+        (
+            "provider_config_capability_ambiguous_precedence",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "message": (
+                    "provider_import_public_capability_ambiguous: found [a.py, b.py]"
+                ),
+                "details": {"process_logs": _SEED_LINE},
+            },
+            78,
+            None,
+            False,
+            {},
+            "entrypoint_ambiguous",
+        ),
+        (
+            "provider_config_log_tail_endpoint_404_precedence",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "message": "validation failed",
+                "details": {
+                    "process_logs": _SEED_LINE,
+                    "guest_log_tail": (
+                        "RuntimeValidationError: RuntimeError: "
+                        "submitted command exited 1: "
+                        "stderr: OpenAIModelNotFoundError: "
+                        "Error code: 404 - Unknown endpoint: /chat/completions"
+                    ),
+                },
+            },
+            78,
+            None,
+            False,
+            {},
+            "provider_endpoint_invalid",
+        ),
+        (
+            "guest_reason_code_preempts_and_persists",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "details": {"process_logs": _SEED_LINE},
+            },
+            78,
+            GuestFailureRecord(cause="unknown", reason_code="tool_not_bound"),
+            False,
+            {},
+            "tool_not_bound",
+        ),
+        (
+            "guest_pi_reason_code_preempts_and_persists",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "details": {"process_logs": _SEED_LINE},
+            },
+            78,
+            GuestFailureRecord(cause="unknown", reason_code="build_cache_unavailable"),
+            False,
+            {},
+            "internal_error",
+        ),
+        (
+            "guest_v1_cause_outside_failure_causes_preempts_and_persists",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "details": {"process_logs": _SEED_LINE},
+            },
+            78,
+            GuestFailureRecord(cause="cua_endpoint_unreachable"),
+            False,
+            {},
+            "cua_endpoint_unreachable",
+        ),
+        (
+            "guest_v1_surface_mismatch_preempts_and_persists",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "details": {"process_logs": _SEED_LINE},
+            },
+            78,
+            GuestFailureRecord(cause="desktop_environment_required"),
+            False,
+            {},
+            "surface_mismatch",
+        ),
+        (
+            "harness_owned_process_preempts",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "details": {
+                    "harness_failure": {
+                        "process": "tool-proxy",
+                        "code": "spawn_failed",
+                    },
+                    "process_logs": _SEED_LINE,
+                },
+            },
+            78,
+            None,
+            False,
+            {},
+            "internal_error",
+        ),
+        (
+            "psql_schema_error_excluded",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "message": (
+                    "ProcessRuntimeError: seed/seed_failed (world-db): "
+                    "psql:source-schema.sql:57: ERROR: "
+                    'syntax error at or near "AUTOINCREMENT"'
+                ),
+            },
+            78,
+            None,
+            False,
+            {},
+            None,
+        ),
+        (
+            "canonical_seed_fingerprint_excluded",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "unknown",
+                "message": (
+                    "Hosted authoring runtime validation failed: "
+                    "seed/seed_failed (world-db): "
+                    "canonical World IR could not be compiled or applied: "
+                    "source_model_fingerprint_mismatch"
+                ),
+            },
+            78,
+            None,
+            False,
+            {},
+            "internal_error",
+        ),
+        (
+            "known_failure_cause_preempts",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "authoring_runtime_validation_failed",
+                "cause": "agent_exited_before_ready",
+                "details": {"process_logs": _SEED_LINE},
+            },
+            78,
+            GuestFailureRecord(cause="agent_exited_before_ready"),
+            False,
+            {},
+            "agent_crashed_on_start",
+        ),
+    ],
+)
+def test_seed_decision_parity_across_gateway_attribution_and_diagnosis(
+    case_id: str,
+    failure: dict[str, Any],
+    exit_code: int,
+    guest: GuestFailureRecord | None,
+    expected_seed: bool,
+    expected_fields: dict[str, str],
+    expected_public_code: str | None,
+):
+    attempt: Any = SimpleNamespace(
+        state="failed",
+        terminal_failure=copy.deepcopy(failure),
+        failure_attribution=None,
+        failure_signature=None,
+        incident_ref=None,
+    )
+
+    with override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=True):
+        verdict, _ = _apply_failure_attribution(
+            attempt, exit_code=exit_code, guest=guest
+        )
+
+    assert verdict is not None, case_id
+    assert (verdict.code == "world_seed_failed") is expected_seed, case_id
+    assert (
+        attempt.terminal_failure["public_code"] == "world_seed_failed"
+    ) is expected_seed, case_id
+    if expected_public_code is not None:
+        assert verdict.code == expected_public_code, case_id
+        assert attempt.terminal_failure["public_code"] == expected_public_code, case_id
+
+    pub_with_attempt = public_failure_for_dict(
+        attempt.terminal_failure, attempt=attempt
+    )
+    assert pub_with_attempt is not None, case_id
+    assert (pub_with_attempt["code"] == "world_seed_failed") is expected_seed, case_id
+
+    pub_standalone = public_failure_for_dict(attempt.terminal_failure)
+    assert pub_standalone is not None, case_id
+    assert (pub_standalone["code"] == "world_seed_failed") is expected_seed, case_id
+    if expected_public_code is not None:
+        assert pub_with_attempt["code"] == expected_public_code, case_id
+        assert pub_standalone["code"] == expected_public_code, case_id
+
+    diag = diagnose_build_failure(attempt.terminal_failure)
+    assert diag is not None, case_id
+    assert (diag["code"] == "world_seed_failed") is expected_seed, case_id
+    assert (diag["cause"] == "world_seed_failed") is expected_seed, case_id
+
+    decided = seed_decision(attempt.terminal_failure)
+    assert (decided is not None) is expected_seed, case_id
+    if expected_seed:
+        assert verdict.fields == expected_fields, case_id
+        assert decided == expected_fields, case_id
+
+
+def test_gateway_persists_preempting_guest_metadata_without_widening_cause():
+    v1_attempt: Any = SimpleNamespace(
+        state="failed",
+        terminal_failure={
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "details": {"process_logs": _SEED_LINE},
+        },
+        failure_attribution=None,
+        failure_signature=None,
+        incident_ref=None,
+    )
+    with override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=True):
+        verdict, _ = _apply_failure_attribution(
+            v1_attempt,
+            exit_code=78,
+            guest=GuestFailureRecord(cause="cua_endpoint_unreachable"),
+        )
+    assert verdict is not None
+    assert verdict.code == "cua_endpoint_unreachable"
+    assert v1_attempt.terminal_failure["cause"] == "unknown"
+    assert v1_attempt.terminal_failure["guest_cause"] == "cua_endpoint_unreachable"
+    diag = diagnose_build_failure(v1_attempt.terminal_failure)
+    assert diag is not None
+    assert diag["code"] != "world_seed_failed"
+
+    v2_attempt: Any = SimpleNamespace(
+        state="failed",
+        terminal_failure={
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "details": {"process_logs": _SEED_LINE},
+        },
+        failure_attribution=None,
+        failure_signature=None,
+        incident_ref=None,
+    )
+    with override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=True):
+        v2_verdict, _ = _apply_failure_attribution(
+            v2_attempt,
+            exit_code=78,
+            guest=GuestFailureRecord(cause="unknown", reason_code="tool_not_bound"),
+        )
+    assert v2_verdict is not None
+    assert v2_verdict.code == "tool_not_bound"
+    assert v2_attempt.terminal_failure["reason_code"] == "tool_not_bound"
+    v2_diag = diagnose_build_failure(v2_attempt.terminal_failure)
+    assert v2_diag is not None
+    assert v2_diag["code"] != "world_seed_failed"
+
+
+def test_attribute_has_no_legacy_joined_log_seed_fallback():
+    verdict = attribute(
+        exit_code=78,
+        platform_cause=None,
+        guest=None,
+        preflight_reason=None,
+        message="validation failed",
+        log_tail=_SEED_LINE,
+    )
+    assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+    assert verdict.code == "internal_error"
