@@ -42302,6 +42302,7 @@ export const ModelHubEvalTemplatesVersionsListResponse = zod.object({
         config_snapshot: zod.looseObject({}).optional(),
         created_by_name: zod.string().optional(),
         created_at: zod.string().optional(),
+        test_mapping: zod.looseObject({}).optional(),
       }),
     ),
     total: zod.number(),
@@ -42329,6 +42330,7 @@ export const ModelHubEvalTemplatesVersionsCreateCreateBody = zod.object({
   criteria: zod.string().optional(),
   model: zod.string().optional(),
   config_snapshot: zod.looseObject({}).optional(),
+  test_mapping: zod.looseObject({}).optional(),
 });
 
 export const ModelHubEvalTemplatesVersionsCreateCreateResponse = zod.object({
@@ -42337,6 +42339,7 @@ export const ModelHubEvalTemplatesVersionsCreateCreateResponse = zod.object({
     id: zod.guid(),
     version_number: zod.number(),
     is_default: zod.boolean(),
+    test_mapping: zod.looseObject({}).optional(),
   }),
 });
 
@@ -42360,6 +42363,7 @@ export const ModelHubEvalTemplatesVersionsRestoreCreateResponse = zod.object({
     id: zod.guid(),
     version_number: zod.number(),
     is_default: zod.boolean(),
+    test_mapping: zod.looseObject({}).optional(),
     restored_from: zod.number(),
   }),
 });
@@ -42383,6 +42387,7 @@ export const ModelHubEvalTemplatesVersionsSetDefaultUpdateResponse = zod.object(
       id: zod.guid(),
       version_number: zod.number(),
       is_default: zod.boolean(),
+      test_mapping: zod.looseObject({}).optional(),
     }),
   },
 );
