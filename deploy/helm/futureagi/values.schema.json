@@ -368,7 +368,7 @@
         },
         "apiSecretPepper": {
           "type": "string",
-          "description": "[FI_API_SECRET_PEPPER] server-side HMAC-SHA256 pepper (at least 32 characters) shared by Django and `fi-collector` to hash and verify `OrgApiKey` secrets. Empty: read from `existingSecret` (optional on upgrade) when that is set, else generated."
+          "description": "[FI_API_SECRET_PEPPER] server-side HMAC-SHA256 pepper (at least 32 characters) shared by Django and `fi-collector` to hash and verify `OrgApiKey` secrets; once API keys exist it must never change. Empty: read from `existingSecret` (optional on upgrade) when that is set, else generated once and read back with `lookup` on every upgrade. A render without cluster access (`helm template`, Argo CD, `--dry-run=client`) cannot read it back, so it refuses to render with neither this nor `existingSecret` set instead of generating a new pepper every time."
         },
         "apiSecretPeppersRetired": {
           "type": "string",

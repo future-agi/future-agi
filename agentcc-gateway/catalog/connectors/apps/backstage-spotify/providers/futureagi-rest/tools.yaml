@@ -1,0 +1,200 @@
+# Reviewed REST tool overlay for backstage-spotify/futureagi-rest (connector-gen/rest-overlay/v1).
+# Self-hosted connector: requires customer-supplied X-Backstage-URL base URL.
+# Mirrors tools.generated.json against https://backstage.io/docs/features/software-catalog/software-catalog-api/.
+schema: connector-gen/rest-overlay/v1
+server: https://backstage.your-company.com
+serverSource: https://backstage.io/docs/features/software-catalog/software-catalog-api/
+tools:
+- name: list_bs_entities
+  title: List Backstage bs entities
+  description: Retrieve a paginated list of bs entities from Backstage.
+  operation:
+    method: GET
+    path: /api/catalog/entities
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: get_bs_entity
+  title: Get Backstage bs entity
+  description: Fetch full details for one Backstage bs entity by entity_uid.
+  operation:
+    method: GET
+    path: /api/catalog/entities/{entity_uid}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: delete_bs_entity
+  title: Delete Backstage bs entity
+  description: Permanently delete a bs entity from Backstage.
+  operation:
+    method: DELETE
+    path: /api/catalog/entities/{entity_uid}
+  annotations:
+    readOnlyHint: false
+    destructiveHint: true
+    idempotentHint: false
+    openWorldHint: true
+  posture: deny
+- name: list_bs_locations
+  title: List Backstage bs locations
+  description: Retrieve a paginated list of bs locations from Backstage.
+  operation:
+    method: GET
+    path: /api/catalog/locations
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: get_bs_location
+  title: Get Backstage bs location
+  description: Fetch full details for one Backstage bs location by location_id.
+  operation:
+    method: GET
+    path: /api/catalog/locations/{location_id}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: create_bs_location
+  title: Create Backstage bs location
+  description: Create a new bs location record in Backstage.
+  operation:
+    method: POST
+    path: /api/catalog/locations
+  annotations:
+    readOnlyHint: false
+    destructiveHint: false
+    idempotentHint: false
+    openWorldHint: true
+  posture: ask
+- name: delete_bs_location
+  title: Delete Backstage bs location
+  description: Permanently delete a bs location from Backstage.
+  operation:
+    method: DELETE
+    path: /api/catalog/locations/{location_id}
+  annotations:
+    readOnlyHint: false
+    destructiveHint: true
+    idempotentHint: false
+    openWorldHint: true
+  posture: deny
+- name: list_bs_scaffolder_tasks
+  title: List Backstage bs scaffolder tasks
+  description: Retrieve a paginated list of bs scaffolder tasks from Backstage.
+  operation:
+    method: GET
+    path: /api/scaffolder/v2/tasks
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: get_bs_scaffolder_task
+  title: Get Backstage bs scaffolder task
+  description: Fetch full details for one Backstage bs scaffolder task by task_id.
+  operation:
+    method: GET
+    path: /api/scaffolder/v2/tasks/{task_id}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: create_bs_scaffolder_task
+  title: Create Backstage bs scaffolder task
+  description: Create a new bs scaffolder task record in Backstage.
+  operation:
+    method: POST
+    path: /api/scaffolder/v2/tasks
+  annotations:
+    readOnlyHint: false
+    destructiveHint: false
+    idempotentHint: false
+    openWorldHint: true
+  posture: ask
+- name: list_bs_techdocs
+  title: List Backstage bs techdocs
+  description: Retrieve a paginated list of bs techdocs from Backstage.
+  operation:
+    method: GET
+    path: /api/techdocs/metadata/entities
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: get_bs_techdoc
+  title: Get Backstage bs techdoc
+  description: Fetch full details for one Backstage bs techdoc by entity_ref.
+  operation:
+    method: GET
+    path: /api/techdocs/metadata/entities/{entity_ref}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: refresh_bs_entity
+  title: Refresh Backstage catalog entity
+  description: Trigger immediate YAML re-ingestion for a Backstage entity ref.
+  operation:
+    method: POST
+    path: /api/catalog/refresh
+  annotations:
+    readOnlyHint: false
+    destructiveHint: false
+    idempotentHint: false
+    openWorldHint: true
+  posture: ask
+- name: validate_bs_entity
+  title: Validate Backstage catalog-info YAML
+  description: Validate entity schema syntax and location registration in dry-run
+    mode.
+  operation:
+    method: POST
+    path: /api/catalog/validate-entity
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: query_bs_facets
+  title: Query Backstage catalog facets
+  description: Retrieve aggregated counts by component type, lifecycle, and owner.
+  operation:
+    method: GET
+    path: /api/catalog/entity-facets
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: cancel_bs_scaffolder
+  title: Cancel Backstage Scaffolder task
+  description: Abort an in-progress Backstage golden-path template scaffolding job.
+  operation:
+    method: POST
+    path: /api/scaffolder/v2/tasks/{task_id}/cancel
+  annotations:
+    readOnlyHint: false
+    destructiveHint: true
+    idempotentHint: false
+    openWorldHint: true
+  posture: deny
