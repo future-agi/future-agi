@@ -11,7 +11,6 @@ from django.db.models import (
     BooleanField,
     Case,
     ExpressionWrapper,
-    F,
     Q,
     QuerySet,
     TextField,
@@ -83,12 +82,25 @@ def stopped_skip_expression() -> Case:
     Twin: ``stopped_skip`` above and its callers in run_results_v3_scan.
     """
     return Case(
-        When(
-            Q(result_outcome="error")
-            & Q(call_metadata__harness_outcome_status__in=HARNESS_INCONCLUSIVE)
-            & Q(test_execution__status__in=RUN_STOPPED_STATUSES),
-            then=Value(True),
-        ),
+        When(_stopped_skip_q(), then=Value(True)),
+        default=Value(False),
+        output_field=BooleanField(),
+    )
+
+
+def _stopped_skip_q() -> Q:
+    return (
+        Q(result_outcome="error")
+        & Q(call_metadata__harness_outcome_status__in=HARNESS_INCONCLUSIVE)
+        & Q(test_execution__status__in=RUN_STOPPED_STATUSES)
+    )
+
+
+def unscored_error_expression() -> Case:
+    """True for an error trial the rollup keeps ``not_scored``: a hosted-environment
+    error (``result_environment_error``) or a skip in a stopped run."""
+    return Case(
+        When(Q(result_environment_error=True) | _stopped_skip_q(), then=Value(True)),
         default=Value(False),
         output_field=BooleanField(),
     )
@@ -448,14 +460,14 @@ def call_rollups(
 ) -> dict[str, ScenarioRollup]:
     """Each call's scenario rollup over all of that scenario's trials in
     ``queryset``, keyed by call id: a run's calls, read unfiltered."""
-    calls: dict[str, list[tuple[Any, Any, str, bool, bool]]] = defaultdict(list)
-    for call_id, ref, trial_index, outcome, env_error, stop_skip in (
+    calls: dict[str, list[tuple[Any, Any, str, bool]]] = defaultdict(list)
+    for call_id, ref, trial_index, outcome, env_error in (
         queryset.order_by("started_at", "id")
         .annotate(
             rollup_ref=scenario_ref(),
             rollup_trial=KT("call_metadata__harness_trial_index"),
-            rollup_env_error=F("result_environment_error"),
-            rollup_stopped_skip=stopped_skip_expression(),
+            # Hosted-environment errors and skips in a stopped run stay not scored.
+            rollup_env_error=unscored_error_expression(),
         )
         .values_list(
             "id",
@@ -463,24 +475,19 @@ def call_rollups(
             "rollup_trial",
             "result_outcome",
             "rollup_env_error",
-            "rollup_stopped_skip",
         )
         .iterator(chunk_size=2000)
     ):
-        calls[str(ref)].append(
-            (call_id, trial_index, outcome, bool(env_error), bool(stop_skip))
-        )
+        calls[str(ref)].append((call_id, trial_index, outcome, bool(env_error)))
     by_call: dict[str, ScenarioRollup] = {}
     for entries in calls.values():
         ordered = sorted(entries, key=lambda entry: trial_number(entry[1]))
         rollup = scenario_rollup(
-            scenario_trials((cid, idx, out) for cid, idx, out, _, _ in ordered),
+            scenario_trials((cid, idx, out) for cid, idx, out, _ in ordered),
             ended=ended,
             rollup_outcomes=[
-                rollup_trial_outcome(
-                    out, environment_error=env_err, stopped_skip=stop_skip
-                )
-                for _, _, out, env_err, stop_skip in ordered
+                rollup_trial_outcome(out, environment_error=env_err)
+                for _, _, out, env_err in ordered
             ],
         )
         for trial in rollup["trials"]:
@@ -630,8 +637,8 @@ def build_reliability(
             reliability_failure_code=KT(
                 "call_metadata__hosted_harness_receipt__failure__code"
             ),
-            reliability_env_error=F("result_environment_error"),
-            reliability_stopped_skip=stopped_skip_expression(),
+            # Hosted-environment errors and skips in a stopped run stay not scored.
+            reliability_env_error=unscored_error_expression(),
         )
         .values_list(
             "id",
@@ -642,7 +649,6 @@ def build_reliability(
             "reliability_comparable",
             "reliability_failure_code",
             "reliability_env_error",
-            "reliability_stopped_skip",
         )
         .iterator(chunk_size=2000)
     ):
@@ -655,18 +661,13 @@ def build_reliability(
             comparable,
             failure_code,
             env_error,
-            stop_skip,
         ) = row
         code = str(failure_code).strip() if failure_code else None
         key = str(scenario_key)
         labels[key] = str(scenario_label or key)
         calls[key].append((call_id, trial_index, outcome))
         rollup_outcomes_by_key[key].append(
-            rollup_trial_outcome(
-                outcome,
-                environment_error=bool(env_error),
-                stopped_skip=bool(stop_skip),
-            )
+            rollup_trial_outcome(outcome, environment_error=bool(env_error))
         )
         failure_codes.add(code)
         if comparable:

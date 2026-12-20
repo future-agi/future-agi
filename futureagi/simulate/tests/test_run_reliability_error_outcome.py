@@ -137,8 +137,9 @@ def test_scenario_rollup_preserves_trial_outcome_while_marking_scenario_failed()
 
 
 def test_cache_shapes_bumped_for_error_rollup_change():
-    assert SCENARIOS_SHAPE.startswith("scenarios:v6:")
-    assert RUN_VERDICTS_SHAPE.startswith("run-verdicts:v3:")
+    # v7/v4: skips in a stopped run roll up as not scored (after #13367's v6/v3).
+    assert SCENARIOS_SHAPE.startswith("scenarios:v7:")
+    assert RUN_VERDICTS_SHAPE.startswith("run-verdicts:v4:")
 
 
 def test_scenario_page_counts_non_hosted_errors_as_failed():
