@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
 
-import SelectAllBanner, {
+import SelectAllBanner from "../SelectAllBanner";
+import {
   getCurrentPageInfo,
   pageSelectedCount,
-} from "../SelectAllBanner";
+} from "../selectAllBannerHelpers";
 
 describe("pageSelectedCount", () => {
   it("ignores deselected IDs from other pages in inverted selectAll mode", () => {

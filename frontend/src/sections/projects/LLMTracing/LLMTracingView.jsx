@@ -213,10 +213,11 @@ import {
 } from "./GraphSection/graphFilterUtils";
 import { buildAddEvalsDraft } from "./buildAddEvalsDraft";
 import { getObservePaneTabLabel } from "./observePaneTabLabels";
-import SelectAllBanner, {
+import SelectAllBanner from "./SelectAllBanner";
+import {
   getCurrentPageInfo,
   pageSelectedCount,
-} from "./SelectAllBanner";
+} from "./selectAllBannerHelpers";
 import { getSelectionCountState } from "./listTotalMetadata";
 import { spanSourceIdsFromPhysicalRowIds } from "./spanPhysicalIdentity";
 import DeleteTracesDialog from "src/components/traceDetail/DeleteTracesDialog";
