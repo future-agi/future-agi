@@ -336,6 +336,9 @@ class ScheduledGuard:
                 require((config, profile, deployment) == (intent.expected_config_fingerprint,
                                                          self.prepared.profile_fingerprint,
                                                          self.prepared.deployment_fingerprint))
+                # The rest of validate rebuilds the plan from this installation's pins and compares it with the
+                # prepared plan, so hand back the pins this engine proved, exactly as the pin-only path does.
+                fresh.overlay_env(record['found_values'])
                 return fresh
             fresh.overlay_env(record['found_values'])
         config, profile, deployment = fingerprints(fresh)

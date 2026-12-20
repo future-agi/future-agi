@@ -2590,7 +2590,8 @@ class GeneratedSecretRolloutGuardTests(unittest.TestCase):
 
     def test_the_committed_model_must_equal_the_intents_prediction(self):
         self.assertIs(self.fresh_with('predicted'), self.fresh)
-        self.fresh.overlay_env.assert_not_called()
+        # Pins only, after the intent check: the generated secrets are not overlaid away.
+        self.fresh.overlay_env.assert_called_once_with({'FUTURE_AGI_VERSION': 'v1.53.0'})
         for config in ('source', 'other'):
             with self.subTest(config=config), self.assertRaises(self.orchestrator.GuardRefused):
                 self.fresh_with(config)
