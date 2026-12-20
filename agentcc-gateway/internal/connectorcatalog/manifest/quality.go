@@ -92,7 +92,11 @@ func isAllDigits(s string) bool {
 // REST providers:
 //  1. upstream.spec.url must point to a machine-readable spec path, not a bare
 //     docs site root or .html page.
-//  2. REST tool titles and descriptions must not contain template doubled words
+//  2. When loaded from a source catalog directory, an active REST provider must
+//     be backed by a tools.yaml overlay or a pinned spec under fixtures/spec/,
+//     and any provider declaring tools.generated must carry a tools.yaml overlay
+//     so its generated tool definitions can be regenerated from the pinned spec.
+//  3. REST tool titles and descriptions must not contain template doubled words
 //     (e.g. "List Abacum abacum datasets").
 func checkRestSpecQuality(p *Provider, tools []Tool) []error {
 	if p.Kind != KindREST || p.Lifecycle.Status == "sunset" || p.Lifecycle.Status == StatusTest {
@@ -103,6 +107,15 @@ func checkRestSpecQuality(p *Provider, tools []Tool) []error {
 		if IsLikelyHTMLDocsURL(p.Upstream.Spec.URL) {
 			errs = append(errs, fmt.Errorf("%s: upstream.spec.url %s points to a site root or HTML docs page rather than a machine-readable %s specification",
 				p.path, p.Upstream.Spec.URL, p.Upstream.Spec.Format))
+		}
+	}
+	if p.loadedFromDir {
+		if !p.hasToolsOverlay && !p.hasSpecFixture {
+			errs = append(errs, fmt.Errorf("%s: active REST provider has no tools.yaml overlay or fixtures/spec/ spec fixture backing its upstream.spec",
+				p.path))
+		} else if p.Tools.Generated != "" && !p.hasToolsOverlay {
+			errs = append(errs, fmt.Errorf("%s: active REST provider declares tools.generated (%s) without a tools.yaml overlay",
+				p.path, p.Tools.Generated))
 		}
 	}
 	for i, t := range tools {

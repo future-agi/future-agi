@@ -134,3 +134,28 @@ describe("waiting runs (P2)", () => {
     expect(waitingNote([B])).toBeNull();
   });
 });
+
+describe("SDK upload content-equivalent dataset versions", () => {
+  it("treats distinct version numbers with matching content_hash as sameVersion and likeForLike", () => {
+    const hash = "a".repeat(64);
+    const uploadV1 = run("#1", 0.8, {
+      dataset_version: { id: "ver-1", number: 1, content_hash: hash },
+    });
+    const uploadV2 = run("#2", 0.9, {
+      dataset_version: { id: "ver-2", number: 2, content_hash: hash },
+    });
+    const editedV3 = run("#3", 0.95, {
+      dataset_version: { id: "ver-3", number: 3, content_hash: "b".repeat(64) },
+    });
+
+    expect(coverageOf(uploadV2, uploadV1)).toMatchObject({
+      sameVersion: true,
+      full: true,
+      likeForLike: true,
+    });
+    expect(coverageOf(editedV3, uploadV1)).toMatchObject({
+      sameVersion: false,
+      likeForLike: false,
+    });
+  });
+});

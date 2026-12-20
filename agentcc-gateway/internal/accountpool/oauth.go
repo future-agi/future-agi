@@ -260,9 +260,10 @@ type OpenAICodexClaims struct {
 
 // OAuthCallbackResult is returned when a callback successfully exchanges a code for tokens.
 type OAuthCallbackResult struct {
-	Account  *AccountView `json:"account"`
-	Provider string       `json:"provider"`
-	State    string       `json:"state"`
+	Account     *AccountView        `json:"account"`
+	Provider    string              `json:"provider"`
+	State       string              `json:"state"`
+	Credentials *CredentialMaterial `json:"credentials,omitempty"`
 }
 
 type oauthPendingState struct {

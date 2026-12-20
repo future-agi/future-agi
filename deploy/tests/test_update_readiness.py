@@ -130,8 +130,21 @@ class AutomaticReadinessTests(unittest.TestCase):
         self.waiter = AutomaticReadiness(clock=self.clock, sleep=self.clock.sleep, interval=5)
         self.observe = lambda t: RuntimeSample('ready', '', '', 1000, {'a': (True, True, 0, 'start')})
 
+    SAMPLE_CAP = 100  # a 200 s deadline at a 5 s interval allows at most 40
+
     def wait(self, *, previous=False):
-        return self.waiter.wait(lambda: self.observe(self.clock.elapsed), policy=self.policy,
+        samples = []
+
+        def sample():
+            # A wait that no longer enforces one of its bounds loops without end on the fake clock;
+            # stop it here with a failure that names the state, not with a runner timeout.
+            samples.append(self.clock.elapsed)
+            if len(samples) > self.SAMPLE_CAP:
+                raise AssertionError(f"wait() was still sampling after {len(samples)} samples at "
+                                     f"{self.clock.elapsed} s on the fake clock: a bound is not enforced")
+            return self.observe(self.clock.elapsed)
+
+        return self.waiter.wait(sample, policy=self.policy,
             estimate=self.estimate, deadline=START + 200, previous=previous, expected_ids={'a'})
 
     def failure(self, reason):
@@ -223,6 +236,27 @@ class AutomaticReadinessTests(unittest.TestCase):
                                                   {'a': (True, False, 0, 'start')})
         self.failure('readiness_failed')
         self.assertEqual(self.clock.elapsed, 60)
+
+    def test_an_app_that_never_writes_its_status_still_fails_at_the_stall_bound(self):
+        # A missing status file is observed as phase 'starting' with nothing else changing.
+        self.observe = lambda t: self.sample_type('starting', '', 'fixed', 1000,
+                                                  {'a': (True, False, 0, 'start')})
+        self.failure('migration_stalled')
+        self.assertEqual(self.clock.elapsed, 15)
+
+    def test_an_app_that_never_writes_its_status_fails_at_startup_when_no_migration_is_planned(self):
+        from dataclasses import replace
+        self.estimate = replace(self.estimate, migration_seconds=0, migration_deadline_seconds=0)
+        self.observe = lambda t: self.sample_type('starting', '', 'fixed', 1000,
+                                                  {'a': (True, False, 0, 'start')})
+        self.failure('readiness_failed')
+        self.assertEqual(self.clock.elapsed, 60)
+
+    def test_a_restart_while_the_status_is_still_missing_fails_at_once(self):
+        self.observe = lambda t: self.sample_type('starting', '', 'fixed', 1000,
+                                                  {'a': (True, False, int(t >= 5), 'start')})
+        self.failure('readiness_failed')
+        self.assertEqual(self.clock.elapsed, 5)
 
     def test_source_start_reconciliation_has_no_migration_or_reextract_authority(self):
         self.observe = lambda t: self.sample_type('ready', '', '', 1000, {'a': (True, True, 3, 'start')})

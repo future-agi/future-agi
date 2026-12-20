@@ -305,7 +305,7 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                       </Typography>
                       <Button
                         size="small"
-                        variant="text"
+                        variant="outlined"
                         onClick={() => handleAddSkill(name)}
                         startIcon={<Icon icon="solar:add-linear" width={14} />}
                       >

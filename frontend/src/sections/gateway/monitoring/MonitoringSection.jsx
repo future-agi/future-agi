@@ -312,6 +312,7 @@ export default function MonitoringSection() {
       description="The last 24 hours at a glance; open a number for its trend in Analytics."
       actions={
         <Button
+          variant="outlined"
           onClick={refresh}
           disabled={overview.isFetching || health.isFetching}
         >
@@ -321,6 +322,7 @@ export default function MonitoringSection() {
     >
       <RequestLoggingOffBanner
         logging={gatewayConfig?.data?.logging}
+        storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
         sx={{ mb: 2 }}
       />
       <Typography
@@ -355,7 +357,11 @@ export default function MonitoringSection() {
         <Alert
           severity="warning"
           action={
-            <Button color="inherit" onClick={() => overview.refetch?.()}>
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={() => overview.refetch?.()}
+            >
               Try again
             </Button>
           }

@@ -41,15 +41,78 @@ const waitNounOfAllRuns = (runs) => {
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 
+/** Completion count `{done, total, rate}` separate from quality pass rate. */
+export function completionOf(run) {
+  const done = run?.progress?.done ?? run?.success_rate?.total;
+  const total = run?.progress?.total ?? run?.success_rate?.total;
+  if (!isNum(done) || !isNum(total) || total <= 0) return null;
+  return { done, total, rate: done / total };
+}
+
+function scoredMetricSuccess(run, metricKey = null) {
+  const aggs = run?.metrics?.aggregates;
+  if (!aggs || typeof aggs !== "object") return null;
+  const keys =
+    metricKey && aggs[metricKey]
+      ? [metricKey]
+      : Object.keys(aggs).filter((k) => !k.startsWith("ops:"));
+  for (const key of keys) {
+    const m = aggs[key];
+    if (!m || typeof m !== "object") continue;
+    const total = isNum(m.total) ? m.total : isNum(m.count) ? m.count : null;
+    if (isNum(m.passed) && isNum(total) && total > 0) {
+      return { passed: m.passed, total, rate: m.passed / total };
+    }
+    const rateVal = isNum(m.pass_rate)
+      ? m.pass_rate
+      : isNum(m.mean)
+        ? m.mean
+        : null;
+    if (isNum(rateVal) && rateVal >= 0 && rateVal <= 1) {
+      const denom = isNum(total) && total > 0 ? total : run?.success_rate?.total;
+      if (isNum(denom) && denom > 0) {
+        return {
+          passed: Math.round(rateVal * denom),
+          total: denom,
+          rate: rateVal,
+        };
+      }
+    }
+  }
+  return null;
+}
+
 /** `{passed, total, rate}` or null when the run has nothing scored yet. */
-export function successOf(run) {
+export function successOf(run, metricKey = null) {
+  if (metricKey) {
+    const byMetric = scoredMetricSuccess(run, metricKey);
+    if (byMetric) return byMetric;
+  }
   const s = run?.success_rate;
-  if (!s || !isNum(s.total) || s.total <= 0) return null;
-  return {
-    passed: s.passed ?? 0,
-    total: s.total,
-    rate: (s.passed ?? 0) / s.total,
-  };
+  const isExternal =
+    run?.task_kind === "external" ||
+    run?.source === "external" ||
+    run?.run_type === "external" ||
+    run?.origin === "external" ||
+    run?.is_external === true;
+  if (s && isNum(s.total) && s.total > 0) {
+    const baseRate = (s.passed ?? 0) / s.total;
+    // External/uploaded runs can report completion-only 100% in success_rate
+    // while scored quality metrics record failures. Prefer the scored metric
+    // when it disagrees with a 100% completion rate.
+    if (isExternal || baseRate === 1) {
+      const scored = scoredMetricSuccess(run);
+      if (scored && scored.rate < baseRate) {
+        return scored;
+      }
+    }
+    return {
+      passed: s.passed ?? 0,
+      total: s.total,
+      rate: baseRate,
+    };
+  }
+  return scoredMetricSuccess(run);
 }
 
 /**
@@ -177,7 +240,10 @@ const isActive = (run) => {
 export function coverageOf(run, baseline) {
   const v = run?.dataset_version?.number ?? null;
   const bv = baseline?.dataset_version?.number ?? null;
-  const sameVersion = v == null || bv == null || v === bv;
+  const runHash = run?.dataset_version?.content_hash || null;
+  const baseHash = baseline?.dataset_version?.content_hash || null;
+  const sameContent = Boolean(runHash && baseHash && runHash === baseHash);
+  const sameVersion = v == null || bv == null || v === bv || sameContent;
   const done = run?.progress?.total;
   const total = baseline?.progress?.total;
   const full = !isNum(done) || !isNum(total) || done >= total;

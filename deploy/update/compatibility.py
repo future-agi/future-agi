@@ -270,7 +270,8 @@ def topology_profile(mode: str, profiles: Any, *, has_code_executor: bool = Fals
                 ("fi-property-catalog-consumer", "fi_collector"),
                 ("postgres-schema-bootstrap", "backend"), ("clickhouse-native-bootstrap", "backend"),
                 ("clickhouse-cdc-bootstrap", "backend"), ("metrics-schema-bootstrap", "backend"),
-                ("peerdb-temporal-init", "backend"), ("peerdb-init", "backend")]
+                ("peerdb-temporal-init", "backend"), ("peerdb-init", "backend"),
+                ("post-rollout-reconcile", "backend")]
     if selected & {"workers", "all", "full"}:
         # Inherits queue-worker's profiles, unlike the always-on SQL and exact
         # aggregation workers, which explicitly clear profiles in Compose.

@@ -63,6 +63,7 @@ export default function WorkspaceHeader({
   trialsInPlan = false,
   rlTraining = false,
   rlBlockedReason = null,
+  onReviewChanges,
 }) {
   const { setTab } = useWorkspaceTab();
   const navigate = useNavigate();
@@ -196,6 +197,7 @@ export default function WorkspaceHeader({
           <EnvVersionPin
             env={env}
             onHistory={() => setTab("versions", { kind: "environment" })}
+            onReview={onReviewChanges}
           />
         </Stack>
         <Typography noWrap sx={{ typography: "s1", color: "text.subtitle" }}>
@@ -316,6 +318,7 @@ export default function WorkspaceHeader({
 }
 
 WorkspaceHeader.propTypes = {
+  onReviewChanges: PropTypes.func,
   env: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,

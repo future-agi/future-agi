@@ -53,6 +53,7 @@ import { formatDistanceToNow } from "date-fns";
 import CustomModelDropdownControl from "src/components/custom-model-dropdown/CustomModelDropdownControl";
 import { MODEL_TYPES } from "../../develop-detail/RunPrompt/common";
 import { useAuthContext } from "src/auth/hooks";
+import { useCapabilities } from "src/hooks/useCapabilities";
 import ProviderConnectionHealth from "./ProviderConnectionHealth.jsx";
 
 const EditAgentDetails = ({
@@ -230,12 +231,29 @@ const EditAgentDetails = ({
     }
   };
 
+  const {
+    data: capabilities,
+    isLoading: isLoadingCapabilities,
+    isError: isCapabilitiesError,
+  } = useCapabilities();
+  const voiceProviderImportEnabled =
+    !isLoadingCapabilities &&
+    !isCapabilitiesError &&
+    capabilities?.voice_provider_import_enabled === true;
+  const voiceProviderImportUnavailable =
+    !isSourceAgent && !isLoadingCapabilities && !voiceProviderImportEnabled;
+
   const canEnableObservability =
-    isSourceAgent || Boolean(apiKey && assistantId);
+    isSourceAgent ||
+    (voiceProviderImportEnabled && Boolean(apiKey && assistantId));
   const keysRequired = inbound === false;
   // "others" provider brings its own endpoint, so outbound has no
   // meaning (nothing to call). Lock the toggle to inbound.
   const outboundLocked = selectedProvider === "others";
+  // The form seeds an empty string, the API gives null, and a blank string is
+  // no provider either.
+  const hasProvider =
+    typeof selectedProvider === "string" && selectedProvider.trim() !== "";
 
   const { data: knowledgeBaseList } = useKnowledgeBaseList("", null);
 
@@ -256,10 +274,20 @@ const EditAgentDetails = ({
   useEffect(() => {
     // A code agent has no key or assistant id to wait for.
     if (isSourceAgent) return;
-    if (observabilityEnabled && (!apiKey || !assistantId)) {
+    if (
+      observabilityEnabled &&
+      (!apiKey || !assistantId || voiceProviderImportUnavailable)
+    ) {
       setValue("observabilityEnabled", false);
     }
-  }, [apiKey, assistantId, isSourceAgent, observabilityEnabled, setValue]);
+  }, [
+    apiKey,
+    assistantId,
+    isSourceAgent,
+    observabilityEnabled,
+    setValue,
+    voiceProviderImportUnavailable,
+  ]);
 
   return (
     <Box>
@@ -455,7 +483,7 @@ const EditAgentDetails = ({
                     onChange={(e) => {
                       trigger("assistantId");
                       const value = e.target.value;
-                      if (apiKey && value && selectedProvider) {
+                      if (apiKey && value && hasProvider) {
                         debouncedMutate({
                           api_key: apiKey,
                           assistant_id: value,
@@ -465,27 +493,30 @@ const EditAgentDetails = ({
                       }
                     }}
                   />
-                  <Button
-                    variant="outlined"
-                    color="primary"
-                    disabled={isPending}
-                    sx={{
-                      flexShrink: 0,
-                    }}
-                    startIcon={
-                      <SvgColor
-                        src="/assets/icons/ic_refresh.svg"
-                        sx={{
-                          animation: isPending
-                            ? `${spin} 1s linear infinite`
-                            : "none",
-                        }}
-                      />
-                    }
-                    onClick={handleSyncWithProvider}
-                  >
-                    Sync with provider
-                  </Button>
+                  {/* A repo or upload agent has no provider, so nothing to sync with. */}
+                  <ShowComponent condition={hasProvider}>
+                    <Button
+                      variant="outlined"
+                      color="primary"
+                      disabled={isPending}
+                      sx={{
+                        flexShrink: 0,
+                      }}
+                      startIcon={
+                        <SvgColor
+                          src="/assets/icons/ic_refresh.svg"
+                          sx={{
+                            animation: isPending
+                              ? `${spin} 1s linear infinite`
+                              : "none",
+                          }}
+                        />
+                      }
+                      onClick={handleSyncWithProvider}
+                    >
+                      Sync with provider
+                    </Button>
+                  </ShowComponent>
                 </Stack>
                 <ShowComponent condition={isPending}>
                   <Box
@@ -581,7 +612,7 @@ const EditAgentDetails = ({
                 onChange={(e) => {
                   trigger("apiKey");
                   const value = e.target.value;
-                  if (assistantId && value && selectedProvider) {
+                  if (assistantId && value && hasProvider) {
                     debouncedMutate({
                       api_key: value,
                       assistant_id: assistantId,
@@ -1075,7 +1106,13 @@ const EditAgentDetails = ({
         >
           <Stack>
             <CustomTooltip
-              title="You need to add api key and assistant id to enable observability"
+              title={
+                voiceProviderImportUnavailable
+                  ? isCapabilitiesError
+                    ? "Unable to verify whether provider-import observability is enabled on this deployment"
+                    : "Provider-import observability is unavailable on this deployment"
+                  : "You need to add api key and assistant id to enable observability"
+              }
               show={!canEnableObservability}
               size="small"
               arrow
@@ -1089,12 +1126,18 @@ const EditAgentDetails = ({
                 <FormCheckboxField
                   control={control}
                   fieldName="observabilityEnabled"
-                  label="Enable Observability"
+                  label={
+                    voiceProviderImportUnavailable
+                      ? "Enable Observability (Unavailable on this deployment)"
+                      : "Enable Observability"
+                  }
                   labelPlacement="end"
                   helperText={""}
                   defaultValue={true}
                   onChange={() => {
-                    if (!isSourceAgent) trigger(["apiKey", "assistantId"]);
+                    if (!isSourceAgent && voiceProviderImportEnabled) {
+                      trigger(["apiKey", "assistantId"]);
+                    }
                   }}
                   disabled={!canEnableObservability}
                 />
@@ -1106,7 +1149,11 @@ const EditAgentDetails = ({
               sx={{ marginLeft: 1 }}
               fontWeight="500"
             >
-              Enable if you want to monitor this agent
+              {voiceProviderImportUnavailable
+                ? isCapabilitiesError
+                  ? "Unable to verify whether provider-import observability is enabled on this deployment."
+                  : "Provider-import observability is unavailable on this deployment. Enable COLLECTOR_SERVICE_GRANTS_ENABLED=true in the backend environment to pull calls into Observe, or instrument your voice app directly with traceAI."
+                : "Enable if you want to monitor this agent"}
             </Typography>
             {!isSourceAgent && (
               <ProviderConnectionHealth agentDefinitionId={agentDefinitionId} />

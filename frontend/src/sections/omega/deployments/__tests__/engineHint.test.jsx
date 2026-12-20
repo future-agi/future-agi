@@ -221,3 +221,29 @@ describe("Agents tab: hosted agents when Deployments are off (OME-1654)", () => 
     });
   });
 });
+
+describe("Deployments Set up state when no engine is configured", () => {
+  it("labels the Deployments frame Set up and offers a Set up action for owners", async () => {
+    auth.role = "Owner";
+    const { api } = realApi(() => [503, ENGINE_REFUSAL]);
+    renderDeployments(<DeploymentsListPage />, { api });
+    const state = await screen.findByTestId("deployment-error-state");
+    const frame = screen.getByTestId("omega-tab-deployments");
+    expect(within(frame).getAllByText("Set up").length).toBeGreaterThanOrEqual(
+      2,
+    );
+    const setupCta = within(state).getByTestId("deploy-engine-setup");
+    expect(setupCta).toHaveTextContent("Set up");
+    expect(setupCta).toHaveAttribute("href", DEPLOY_ENGINE_GUIDE);
+  });
+
+  it("labels the Deployments frame Set up without exposing a setup link to members", async () => {
+    auth.role = "Member";
+    const { api } = realApi(() => [503, ENGINE_REFUSAL]);
+    renderDeployments(<DeploymentsListPage />, { api });
+    const state = await screen.findByTestId("deployment-error-state");
+    const frame = screen.getByTestId("omega-tab-deployments");
+    expect(within(frame).getByText("Set up")).toBeInTheDocument();
+    expect(within(state).queryByTestId("deploy-engine-setup")).toBeNull();
+  });
+});

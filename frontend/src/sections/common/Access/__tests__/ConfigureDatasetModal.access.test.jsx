@@ -208,4 +208,25 @@ describe("ConfigureDatasetModal dataset access controls", () => {
     expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
     expect(h.get).not.toHaveBeenCalled();
   });
+
+  it("keeps the fallback open gates when no develop endpoints are registered", async () => {
+    h.endpoints = { develop: {} };
+    renderModal();
+    expect(
+      await screen.findByText("Access controls unavailable"),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Update" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
+    expect(h.get).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the registered access endpoint rejects with a plain Error", async () => {
+    h.get.mockRejectedValue(new Error("unavailable"));
+    renderModal();
+    expect(
+      await screen.findByText("Access controls unavailable"),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+  });
 });

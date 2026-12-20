@@ -19,6 +19,7 @@ const MIGRATED_BATCH_2_DRAWERS = [
   "src/components/traceDetailDrawer/trace-detail-drawer.jsx",
   "src/sections/projects/SessionsView/ReplaySessions/ReplaySessions.jsx",
   "src/sections/projects/TracesDrawer/TracesDrawer.jsx",
+  "src/sections/prompt/NewPrompt/Menubar/LeftMenu.jsx",
   "src/sections/prompt/NewPrompt/Menubar/RightMenu.jsx",
   "src/sections/prompt/NewPrompt/TopMenuOptions/RunEvaluationsPrompt.jsx",
   "src/sections/prompt/PromptBox/InputPromptBoxV3.jsx",

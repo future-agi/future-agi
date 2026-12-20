@@ -25,7 +25,7 @@ export async function readAllTableRows(
   let scanned = 0;
   let total = null;
   for (let page = 0; ; page += 1) {
-    // eslint-disable-next-line no-await-in-loop
+    // eslint-disable-next-line no-await-in-loop -- pages must be fetched sequentially until cursor exhaustion
     const res = await get(url, {
       ...(signal && { signal }),
       params: {

@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 
 from accounts.models.audit_log import AuditLog
 from tfc.constants.levels import Level
+from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.utils.general_methods import GeneralMethods
 
 
@@ -37,6 +38,8 @@ class OrganizationAuditLogListAPIView(APIView):
             return self._gm.forbidden_response(
                 "Only organization owners and admins can view audit logs."
             )
+
+        check_ee_feature(EEFeature.AUDIT_LOGS, org_id=str(org.id))
 
         qs = (
             AuditLog.no_workspace_objects.filter(organization=org)

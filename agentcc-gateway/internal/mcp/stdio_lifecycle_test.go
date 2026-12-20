@@ -17,7 +17,9 @@ func TestClientClosesStdioAfterDiscoveryDeadline(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "received-tools-list")
 	c := NewClient(ClientConfig{TransportType: "stdio", Command: os.Args[0], Args: []string{"-test.run=^TestSlowDiscoveryFixture$", "--", marker}})
 	t.Cleanup(func() { c.Close() })
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	// The fixture never answers tools/list, so Connect always runs out this
+	// deadline; it must still cover the child's start and handshake.
+	ctx, cancel := context.WithTimeout(context.Background(), raceSlowdown*time.Second)
 	defer cancel()
 	err := c.Connect(ctx)
 	if _, statErr := os.Stat(marker); statErr != nil {

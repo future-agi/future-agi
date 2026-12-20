@@ -700,6 +700,9 @@ def test_rest_connectors_report_runtime_reason_and_unlock_with_env(
         ("okta", "Okta domain URL"),
         ("jira", "Jira site URL"),
         ("confluence", "Confluence site URL"),
+        ("activecampaign", "API URL"),
+        ("mailgun", "Region"),
+        ("shopify", "Shop domain"),
     ],
 )
 def test_shipped_bundle_serves_rest_apps_with_tenant_urls_when_runtime_set(
@@ -731,6 +734,55 @@ def test_shipped_bundle_serves_rest_apps_with_tenant_urls_when_runtime_set(
         part.get("kind") == "host_selector" and part.get("label") == tenant_label
         for part in parts
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "sunset_app_id",
+    [
+        "akeneo",
+        "backstage-spotify",
+        "harbor-registry",
+        "moodle-lms",
+        "orthanc-dicom",
+        "prometheus-api",
+        "dev-to",
+        "openweather",
+        "sec-edgar",
+        "marqeta",
+        "finix",
+        "abacum",
+    ],
+)
+def test_shipped_bundle_excludes_sunset_unbacked_rest_apps_from_list_and_detail(
+    monkeypatch, sunset_app_id
+):
+    monkeypatch.delenv("AGENTCC_CONNECTOR_CATALOG_PATH", raising=False)
+    monkeypatch.delenv("AGENTCC_REST_RUNTIME_CONFIGURED", raising=False)
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "http://connectors-runtime:8090"
+    )
+    monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+    monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
+
+    org = SimpleNamespace(id="org-shipped-sunset")
+    with patch(
+        "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
+    ):
+        detail_resp = ConnectorCatalogAppView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/{sunset_app_id}/", org=org),
+            app_id=sunset_app_id,
+        )
+        list_resp = ConnectorCatalogListView.as_view()(
+            _make_request(
+                f"/agentcc/connectors/catalog/?q={sunset_app_id}&limit=100", org=org
+            )
+        )
+
+    assert detail_resp.status_code == 404
+    assert list_resp.status_code == 200
+    returned_ids = {item["id"] for item in list_resp.data["results"]}
+    assert sunset_app_id not in returned_ids
 
 
 @pytest.mark.unit
@@ -816,4 +868,315 @@ def test_connector_catalog_idle_server_without_error_stays_connected(
         card = resp.data["results"][0]["servers"][0]
         assert card["connected"] is True
         assert card["reachable"] is None
+        assert card["status"] == "configured"
+
+
+@pytest.mark.unit
+def test_managed_connector_catalog_emits_per_provider_credential_and_readiness(
+    tmp_path, monkeypatch
+):
+    """Catalog list and detail views emit per-provider managed_vendor credential
+    and live managed_ready flags and preserve unready managed ranking through pagination."""
+    bundle_path = tmp_path / "catalog.json"
+    bundle_path.write_text(
+        json.dumps(
+            {
+                "version": "1.0.0",
+                "sha256": "managed-readiness-test",
+                "apps": [
+                    {
+                        "id": "tavily",
+                        "name": "Tavily",
+                        "description": "Web search for agents.",
+                        "category": "research",
+                        "defaultProvider": "api-key",
+                    },
+                    {
+                        "id": "managed-only",
+                        "name": "Managed Only",
+                        "description": "Managed-only vendor connector.",
+                        "category": "research",
+                        "defaultProvider": "managed",
+                    },
+                ],
+                "providers": [
+                    {
+                        "id": "managed",
+                        "app": "tavily",
+                        "kind": "vendor_mcp",
+                        "transport": {
+                            "kind": "http",
+                            "url": "https://mcp.tavily.com/mcp/",
+                        },
+                        "auth": {
+                            "kind": "managed_vendor",
+                            "managedBy": "futureagi",
+                            "billingModel": "managed_mcp_credits",
+                            "requiresUserKey": False,
+                        },
+                    },
+                    {
+                        "id": "api-key",
+                        "app": "tavily",
+                        "kind": "vendor_mcp",
+                        "transport": {
+                            "kind": "http",
+                            "url": "https://mcp.tavily.com/mcp/",
+                        },
+                        "auth": {"kind": "api_key"},
+                    },
+                    {
+                        "id": "managed",
+                        "app": "managed-only",
+                        "kind": "vendor_mcp",
+                        "transport": {
+                            "kind": "http",
+                            "url": "https://mcp.example.com/mcp/",
+                        },
+                        "auth": {
+                            "kind": "managed_vendor",
+                            "managedBy": "futureagi",
+                            "billingModel": "managed_mcp_credits",
+                            "requiresUserKey": False,
+                        },
+                    },
+                ],
+            }
+        )
+    )
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CATALOG_PATH", str(bundle_path))
+    monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+    monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
+
+    org = SimpleNamespace(id="org-managed-readiness")
+
+    # 1. Missing channel + vendor keys: unready managed provider stays demoted
+    # through both detail and list (search_and_paginate_catalog) endpoints.
+    monkeypatch.delenv("AGENTCC_MCP_DJANGO_BASE_URL", raising=False)
+    monkeypatch.delenv("AGENTCC_MCP_DJANGO_SECRET", raising=False)
+    monkeypatch.delenv("MANAGED_VENDOR_KEY_TAVILY", raising=False)
+    monkeypatch.delenv("MANAGED_VENDOR_KEY_MANAGED_ONLY", raising=False)
+
+    with (
+        patch(
+            "agentcc.views.connector_catalog._org_catalog_servers_by_app",
+            return_value={},
+        ),
+        patch("agentcc.views.connector_catalog._connected_app_ids", return_value=set()),
+    ):
+        list_unready = ConnectorCatalogListView.as_view()(
+            _make_request("/agentcc/connectors/catalog/", org=org)
+        )
+        detail_unready = ConnectorCatalogAppView.as_view()(
+            _make_request("/agentcc/connectors/catalog/tavily/", org=org),
+            app_id="tavily",
+        )
+
+    assert list_unready.status_code == 200
+    assert detail_unready.status_code == 200
+
+    list_by_id = {app["id"]: app for app in list_unready.data["results"]}
+    for tavily_card in (list_by_id["tavily"], detail_unready.data["result"]):
+        assert tavily_card["default_provider"] == "api-key"
+        assert tavily_card["supports_managed_instant"] is False
+        managed_prov = next(p for p in tavily_card["providers"] if p["id"] == "managed")
+        assert managed_prov["managed_ready"] is False
+        assert managed_prov["credential"]["kind"] == "managed_vendor"
+        assert managed_prov["credential"]["managed_by_platform"] is True
+        assert managed_prov["credential"]["managed_ready"] is False
+        assert managed_prov["connect"]["served"] is False
+        assert managed_prov["connect"]["reason"] == "managed_key_channel_not_configured"
+
+    managed_only_unready = list_by_id["managed-only"]
+    assert managed_only_unready["status"] == "coming_soon"
+    assert managed_only_unready["default_provider"] is None
+    assert managed_only_unready["supports_managed_instant"] is False
+    assert managed_only_unready["providers"][0]["managed_ready"] is False
+
+    # 2. Gateway channel + tavily platform key configured: tavily managed provider
+    # emits ready payload while managed-only remains unready.
+    monkeypatch.setenv("AGENTCC_MCP_DJANGO_BASE_URL", "https://api.futureagi.com")
+    monkeypatch.setenv("AGENTCC_MCP_DJANGO_SECRET", "internal-mcp-test-secret")
+    monkeypatch.setenv("MANAGED_VENDOR_KEY_TAVILY", "tvly-platform-test-key")
+
+    with (
+        patch(
+            "agentcc.views.connector_catalog._org_catalog_servers_by_app",
+            return_value={},
+        ),
+        patch("agentcc.views.connector_catalog._connected_app_ids", return_value=set()),
+    ):
+        list_ready = ConnectorCatalogListView.as_view()(
+            _make_request("/agentcc/connectors/catalog/", org=org)
+        )
+        detail_ready = ConnectorCatalogAppView.as_view()(
+            _make_request("/agentcc/connectors/catalog/tavily/", org=org),
+            app_id="tavily",
+        )
+
+    assert list_ready.status_code == 200
+    assert detail_ready.status_code == 200
+
+    ready_by_id = {app["id"]: app for app in list_ready.data["results"]}
+    for tavily_card in (ready_by_id["tavily"], detail_ready.data["result"]):
+        assert tavily_card["default_provider"] == "managed"
+        assert tavily_card["supports_managed_instant"] is True
+        managed_prov = tavily_card["providers"][0]
+        assert managed_prov["id"] == "managed"
+        assert managed_prov["managed_ready"] is True
+        assert managed_prov["credential"]["mode"] == "none"
+        assert managed_prov["credential"]["kind"] == "managed_vendor"
+        assert managed_prov["credential"]["managed_by_platform"] is True
+        assert managed_prov["credential"]["managed_ready"] is True
+        assert managed_prov["connect"]["served"] is True
+        assert managed_prov["connect"]["state"] == "ready"
+
+    still_unready = ready_by_id["managed-only"]
+    assert still_unready["status"] == "coming_soon"
+    assert still_unready["default_provider"] is None
+    assert still_unready["providers"][0]["managed_ready"] is False
+    assert (
+        still_unready["providers"][0]["connect"]["reason"]
+        == "managed_vendor_key_not_configured"
+    )
+
+
+@pytest.mark.unit
+def test_org_catalog_servers_by_app_with_stubbed_live_status():
+    """Verify healthy, unhealthy, dropped-shared, missing, and failed-status cards.
+
+    A failed status call degrades to unchecked (reachable None, nothing
+    discovered), while a shared server that previously refreshed and later
+    reports healthy=False is marked unreachable even without last_error.
+    """
+    from agentcc.views.connector_catalog import _org_catalog_servers_by_app
+
+    org = SimpleNamespace(id="org-stub")
+    fake_cfg = SimpleNamespace(
+        mcp={
+            "enabled": True,
+            "servers": {
+                sid: {
+                    "enabled": True,
+                    "catalog_ref": f"{sid}/official@1.0.0",
+                    "credential_mode": "none",
+                }
+                for sid in (
+                    "healthy-docs",
+                    "unhealthy-docs",
+                    "dropped-shared-docs",
+                    "missing-docs",
+                )
+            },
+        }
+    )
+
+    class _FakeQS:
+        def order_by(self, *_args, **_kwargs):
+            return self
+
+        def first(self):
+            return fake_cfg
+
+    class _StatusClient:
+        def mcp_status(self, org_id=None):
+            assert org_id == "org-stub"
+            return {
+                "servers": [
+                    {
+                        "server_id": "healthy-docs",
+                        "healthy": True,
+                        "tool_count": 4,
+                        "last_refreshed_at": "2026-12-14T08:00:00Z",
+                    },
+                    {
+                        "server_id": "unhealthy-docs",
+                        "healthy": False,
+                        "tool_count": 7,
+                        "last_error": "dial tcp: i/o timeout",
+                    },
+                    {
+                        "server_id": "dropped-shared-docs",
+                        "healthy": False,
+                        "tool_count": 5,
+                        "last_error": "",
+                        "last_refreshed_at": "2026-12-14T07:55:00Z",
+                    },
+                ]
+            }
+
+    class _FailingClient:
+        def mcp_status(self, org_id=None):
+            raise RuntimeError("gateway down")
+
+    def cards(client):
+        with (
+            patch(
+                "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+                return_value=_FakeQS(),
+            ),
+            patch(
+                "agentcc.views.connector_catalog.get_gateway_client",
+                return_value=client,
+            ),
+        ):
+            by_app = _org_catalog_servers_by_app(org)
+        return {app: servers[0] for app, servers in by_app.items()}
+
+    live = cards(_StatusClient())
+    assert live["healthy-docs"] == {
+        "server_id": "healthy-docs",
+        "catalog_ref": "healthy-docs/official@1.0.0",
+        "provider": "official",
+        "credential_mode": "none",
+        "trusted_annotations": False,
+        "enabled": True,
+        "connected": True,
+        "reachable": True,
+        "healthy": True,
+        "discovered": True,
+        "tool_count": 4,
+        "status": "healthy",
+        "last_discovered_at": "2026-12-14T08:00:00Z",
+    }
+
+    unhealthy = live["unhealthy-docs"]
+    assert unhealthy["connected"] is False
+    assert unhealthy["reachable"] is False
+    assert unhealthy["healthy"] is False
+    assert unhealthy["discovered"] is False
+    assert unhealthy["status"] == "unreachable"
+    assert unhealthy["last_discovered_at"] is None
+
+    dropped = live["dropped-shared-docs"]
+    assert dropped["connected"] is False
+    assert dropped["reachable"] is False
+    assert dropped["healthy"] is False
+    assert dropped["discovered"] is False
+    assert dropped["status"] == "unreachable"
+    assert dropped["last_discovered_at"] is None
+
+    # Absent from gateway status: saved, but unchecked.
+    missing = live["missing-docs"]
+    assert missing["connected"] is True
+    assert missing["reachable"] is None
+    assert missing["healthy"] is None
+    assert missing["discovered"] is False
+    assert missing["tool_count"] == 0
+    assert missing["status"] == "configured"
+
+    # When the status call fails, every server degrades to unchecked.
+    failed = cards(_FailingClient())
+    for sid in (
+        "healthy-docs",
+        "unhealthy-docs",
+        "dropped-shared-docs",
+        "missing-docs",
+    ):
+        card = failed[sid]
+        assert card["connected"] is True
+        assert card["reachable"] is None
+        assert card["healthy"] is None
+        assert card["discovered"] is False
+        assert card["tool_count"] == 0
         assert card["status"] == "configured"

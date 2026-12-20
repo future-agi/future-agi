@@ -110,6 +110,7 @@ def test_active_retention_days_by_org_respects_pending_shortenings():
         patch.object(
             dre.OrganizationRetentionPolicy.objects, "filter", return_value=fake_qs
         ),
+        patch.object(dre, "plan_entitlement_retention_days_by_org", return_value={}),
         patch.object(dre, "get_effective_retention_days", return_value=None),
     ):
         windows = dre.active_retention_days_by_org("eval_results", now=now)

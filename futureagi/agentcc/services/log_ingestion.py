@@ -11,20 +11,14 @@ from django.db import DataError, connection, models, transaction
 from django.utils import timezone
 
 from agentcc.models import AgentccAPIKey, AgentccRequestLog, AgentccSession
-from agentcc.services.key_metadata import RL_SESSION_METERING_PURPOSE
+from agentcc.services.key_metadata import (
+    KEY_BILLING_METADATA,
+    PLATFORM_FUNDED_BILLING,
+    RL_SESSION_METERING_PURPOSE,
+)
+from agentcc.services.notification_filters import entry_is_error as _entry_is_error
 
 logger = structlog.get_logger(__name__)
-
-
-CLIENT_CANCELLED_STATUS_CODE = 499
-
-
-def _entry_is_error(entry: dict) -> bool:
-    """Client cancellations (HTTP 499) are not upstream or gateway errors."""
-    status_code = int(entry.get("status_code", 0) or 0)
-    if status_code == CLIENT_CANCELLED_STATUS_CODE:
-        return False
-    return bool(entry.get("is_error", False)) or status_code >= 400
 
 
 # The codes the gateway sets on a request a budget refused.
@@ -84,8 +78,45 @@ def _event_types(entry):
     return events
 
 
-def _dispatch_webhook_events(org, logs):
+class _EntryKeys:
+    """The gateway key of each entry of one ingested batch, as (id, name).
+
+    The id is the gateway key id (the log's ``auth_key_id``), the identity the
+    gateway itself has when it evaluates an alert rule, so a filter's key
+    means the same in both runtimes. The names are read in one query, on
+    first use, and shared by the batch's webhooks and email alerts. A key the
+    platform does not know (a config-file key) has only its id.
+    """
+
+    def __init__(self, org, logs):
+        self._org = org
+        self._logs = logs
+        self._names = None
+
+    def _read(self):
+        key_ids = {
+            key_id
+            for entry in self._logs
+            if isinstance(entry, dict) and (key_id := _entry_key_id(entry))
+        }
+        if not key_ids:
+            return {}
+        return dict(
+            AgentccAPIKey.no_workspace_objects.filter(
+                organization=self._org, gateway_key_id__in=key_ids
+            ).values_list("gateway_key_id", "name")
+        )
+
+    def of(self, entry):
+        if self._names is None:
+            self._names = self._read()
+        key_id = _entry_key_id(entry) or ""
+        return key_id, self._names.get(key_id, "")
+
+
+def _dispatch_webhook_events(org, logs, keys=None):
     from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
+    from agentcc.services.notification_filters import matches, route_fields
 
     webhooks = list(
         AgentccWebhook.no_workspace_objects.filter(
@@ -105,12 +136,14 @@ def _dispatch_webhook_events(org, logs):
     if not webhooks_by_event:
         return
 
+    keys = keys or _EntryKeys(org, logs)
     events_to_create = []
     for entry in logs:
         if not isinstance(entry, dict):
             continue
 
         is_error = _entry_is_error(entry)
+        key = keys.of(entry)
 
         base_payload = {
             "request_id": entry.get("request_id", ""),
@@ -142,12 +175,21 @@ def _dispatch_webhook_events(org, logs):
 
         for event_type in _event_types(entry):
             for webhook in webhooks_by_event.get(event_type, []):
+                # A webhook hears only the keys, metadata and
+                # status classes its filters name, and its payload says whose
+                # request it was.
+                if not matches(webhook.filters, entry, event_type, key):
+                    continue
                 events_to_create.append(
                     AgentccWebhookEvent(
                         organization=org,
                         webhook=webhook,
                         event_type=event_type,
-                        payload={**base_payload, "event": event_type},
+                        payload={
+                            **base_payload,
+                            **route_fields(entry, webhook.filters, *key),
+                            "event": event_type,
+                        },
                         status=AgentccWebhookEvent.PENDING,
                     )
                 )
@@ -170,7 +212,7 @@ def _dispatch_webhook_events(org, logs):
             logger.exception("webhook_immediate_delivery_failed", org_id=str(org.id))
 
 
-def _send_email_alerts(org, logs):
+def _send_email_alerts(org, logs, keys=None):
     """Start an email for each active alert of the org whose events a log
     entry raises, at most once per the alert's cooldown.
 
@@ -193,13 +235,19 @@ def _send_email_alerts(org, logs):
         record_delivery_error,
         send_alert_email_activity,
     )
+    from agentcc.services.notification_filters import matches, route_fields
 
     now = datetime.now(UTC)
-    alerts = AgentccEmailAlert.no_workspace_objects.filter(
-        organization=org, is_active=True, deleted=False
+    alerts = list(
+        AgentccEmailAlert.no_workspace_objects.filter(
+            organization=org, is_active=True, deleted=False
+        )
     )
+    keys = keys or _EntryKeys(org, logs)
     for alert in alerts:
         wanted = set(alert.events or [])
+        # An alert emails only about the keys, metadata and status
+        # classes its filters name.
         fired = next(
             (
                 (event_type, entry)
@@ -207,6 +255,7 @@ def _send_email_alerts(org, logs):
                 if isinstance(entry, dict)
                 for event_type in _event_types(entry)
                 if event_type in wanted
+                and matches(alert.filters, entry, event_type, keys.of(entry))
             ),
             None,
         )
@@ -223,6 +272,7 @@ def _send_email_alerts(org, logs):
         )
         if not claimed:
             continue
+        routed = route_fields(entry, alert.filters, *keys.of(entry))
         try:
             send_alert_email_activity.apply_async(
                 args=(
@@ -235,6 +285,18 @@ def _send_email_alerts(org, logs):
                         "status_code": entry.get("status_code", ""),
                         "error_code": entry.get("error_code", ""),
                         "error_message": entry.get("error_message", ""),
+                        # Whose request it was, where known.
+                        **{
+                            field: routed[field]
+                            for field in (
+                                "api_key_id",
+                                "api_key_name",
+                                "application",
+                                "service",
+                                "status_class",
+                            )
+                            if routed[field]
+                        },
                     },
                 ),
                 dispatch_timeout_seconds=5,
@@ -266,6 +328,23 @@ def _parse_datetime(value):
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
     except (ValueError, AttributeError):
         return None
+
+
+def _entry_priced_at(entry):
+    """The entry's own UTC timestamp (else its start), the instant its catalogue
+    price is read at.
+
+    The gateway writes UTC, so a timestamp without an offset is read as UTC.
+    None (price at the clock) when the entry has neither as a usable time.
+    """
+    for value in (entry.get("timestamp"), entry.get("started_at")):
+        parsed = _parse_datetime(value) if value else None
+        if not isinstance(parsed, datetime):
+            continue
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+    return None
 
 
 def _truncate_json(value, max_size=MAX_BODY_SIZE):
@@ -345,28 +424,20 @@ def _compute_cost(entry):
     except (TypeError, ValueError):
         completion_tokens = 0
 
-    try:
-        input_characters = int(metadata.get("input_characters") or 0)
-    except (TypeError, ValueError):
-        input_characters = 0
-
-    try:
-        audio_seconds = float(metadata.get("audio_seconds") or 0)
-    except (TypeError, ValueError):
-        audio_seconds = 0.0
-
-    raw_images_generated = metadata.get("images_generated")
-    try:
-        images_generated = (
-            int(raw_images_generated) if raw_images_generated is not None else None
-        )
-    except (TypeError, ValueError):
-        images_generated = 0
-
-    quality = metadata.get("quality") or "standard"
-
-    from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+    from agentic_eval.core_evals.fi_utils.token_count_helper import (
+        calculate_total_cost,
+        optional_audio_seconds,
+        optional_usage_count,
+    )
     from agentic_eval.core_evals.run_prompt.model_pricing import get_model_info
+
+    priced_at = _entry_priced_at(entry)
+    input_characters = optional_usage_count(metadata.get("input_characters"))
+    output_characters = optional_usage_count(metadata.get("output_characters"))
+    audio_seconds = optional_audio_seconds(metadata.get("audio_seconds"))
+    images_generated = optional_usage_count(metadata.get("images_generated"))
+    num_images = optional_usage_count(metadata.get("num_images"))
+    quality = metadata.get("quality") or "standard"
 
     for model in [entry.get("resolved_model"), entry.get("model")]:
         if not model:
@@ -377,31 +448,50 @@ def _compute_cost(entry):
             model_info and model_info.get("mode") == "image_generation"
         )
 
-        if (
-            not prompt_tokens
-            and not completion_tokens
-            and not input_characters
-            and not audio_seconds
-            and not (images_generated or 0)
-            and not is_image_model
+        if not any(
+            (
+                prompt_tokens,
+                completion_tokens,
+                input_characters,
+                output_characters,
+                audio_seconds,
+                images_generated,
+                num_images,
+                is_image_model,
+            )
         ):
             continue
 
-        token_usage = {
+        token_usage: dict[str, int | float | str] = {
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
-            "input_characters": input_characters,
-            "audio_seconds": audio_seconds,
         }
+        # Only include optional unit fields when reported so token-only requests
+        # do not fabricate character or audio usage for fallback selection.
+        if input_characters is not None:
+            token_usage["input_characters"] = input_characters
+        if output_characters is not None:
+            token_usage["output_characters"] = output_characters
+        if audio_seconds is not None:
+            token_usage["audio_seconds"] = audio_seconds
+        if num_images is not None:
+            token_usage["num_images"] = num_images
 
-        if images_generated is not None or is_image_model:
+        if "images_generated" in metadata or is_image_model:
             token_usage["images_generated"] = (
-                images_generated if images_generated is not None else 1
+                images_generated
+                if images_generated is not None
+                else (
+                    0
+                    if "images_generated" in metadata
+                    and metadata.get("images_generated") is not None
+                    else 1
+                )
             )
             token_usage["quality"] = quality
 
         try:
-            result = calculate_total_cost(model, token_usage) or {}
+            result = calculate_total_cost(model, token_usage, at=priced_at) or {}
             # Do not store generic default fallback estimates (such as the
             # $15/1M character TTS default) as a known request cost; leave
             # unpriced requests at 0 so they stay marked unpriced.
@@ -426,10 +516,13 @@ def ingest_request_logs(logs):
         return 0
 
     tool_calls = []
+    mcp_usage_events = []
     request_logs = []
     for entry in logs:
         if isinstance(entry, dict) and entry.get("kind") == "tool_call":
             tool_calls.append(entry)
+        elif isinstance(entry, dict) and entry.get("kind") == "mcp_call":
+            mcp_usage_events.append(entry)
         else:
             request_logs.append(entry)
 
@@ -452,6 +545,11 @@ def ingest_request_logs(logs):
         from agentcc.services.mcp_tool_call_ingestion import ingest as ingest_tool_calls
 
         ingested += ingest_tool_calls(tool_calls)
+
+    if mcp_usage_events:
+        from agentcc.services.mcp_usage_ingestion import ingest_mcp_call_usage
+
+        ingested += ingest_mcp_call_usage(mcp_usage_events)
 
     return ingested
 
@@ -741,6 +839,25 @@ def _stored_payload_bytes(obj: AgentccRequestLog) -> int:
     )
 
 
+def _non_billed_platform_key_ids(key_ids) -> set[str]:
+    """Return gateway key ids whose traffic must not emit GATEWAY_REQUEST billing.
+
+    Includes both RL session metering keys (charged on the RL episode) and
+    org-bound platform gateway keys (already billed at the platform activity
+    level for Run prompt, eval judges, experiments, and Playground). Their
+    request logs, guardrails, and org budgets still apply normally.
+    """
+    ids = {key_id for key_id in key_ids if key_id}
+    if not ids:
+        return set()
+    platform_ids = set(
+        AgentccAPIKey.no_workspace_objects.filter(
+            gateway_key_id__in=ids, is_platform_key=True
+        ).values_list("gateway_key_id", flat=True)
+    )
+    return platform_ids | _rl_metering_key_ids(ids)
+
+
 def _rl_metering_key_ids(key_ids) -> set[str]:
     """Return gateway key ids bound to RL sessions as platform metering keys.
 
@@ -764,6 +881,17 @@ def _rl_metering_key_ids(key_ids) -> set[str]:
         )
         .values_list("gateway_key_id", flat=True)
     )
+
+
+_KEY_BILLING_LOG_METADATA = f"key_{KEY_BILLING_METADATA}"
+
+
+def _is_platform_funded_entry(entry: Any) -> bool:
+    """True when the gateway stamped ``key_billing=platform_funded`` from a key."""
+    metadata = entry.get("metadata") if isinstance(entry, dict) else None
+    if not isinstance(metadata, dict):
+        return False
+    return metadata.get(_KEY_BILLING_LOG_METADATA) == PLATFORM_FUNDED_BILLING
 
 
 def emit_gateway_log_bytes(
@@ -804,6 +932,10 @@ def _ingest_org_logs(org, logs):
             metadata = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
             if is_cache_hit and not metadata.get("cost_source"):
                 metadata["cost_source"] = "cache_hit"
+            # The gateway sends the refusal code top level; the daily cap
+            # reader counts refusals by metadata.error_code.
+            if entry.get("error_code") in BUDGET_ERROR_CODES:
+                metadata["error_code"] = entry["error_code"]
 
             obj = AgentccRequestLog(
                 organization=org,
@@ -868,23 +1000,26 @@ def _ingest_org_logs(org, logs):
         objects = [o for o in objects if o.id in saved_ids]
 
     if entries:
+        # One read of the batch's key names, shared by webhooks and alerts.
+        keys = _EntryKeys(org, entries)
         try:
-            _dispatch_webhook_events(org, entries)
+            _dispatch_webhook_events(org, entries, keys)
         except Exception:  # noqa: BLE001 - webhook delivery failure must not break ingestion
             logger.exception("webhook_dispatch_failed", org_id=str(org.id))
 
         try:
-            _send_email_alerts(org, entries)
+            _send_email_alerts(org, entries, keys)
         except Exception:  # noqa: BLE001 - email alert failure must not break ingestion
             logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
 
-    # An RL session's metering key is the platform's own simulator traffic,
-    # charged on the episode (OME-2660): never a gateway request or stored-log row it bills itself.
-    metering_keys = _rl_metering_key_ids(o.api_key_id for o in objects)
+    # RL metering keys, org platform BYOK keys, and gateway-stamped
+    # platform-funded keys are platform traffic: never billed as gateway
+    # requests or stored log bytes.
+    metering_keys = _non_billed_platform_key_ids(o.api_key_id for o in objects)
     billed_pairs = [
         (o, e)
         for o, e in zip(objects, entries, strict=True)
-        if o.api_key_id not in metering_keys
+        if o.api_key_id not in metering_keys and not _is_platform_funded_entry(e)
     ]
     billed_objects = [o for o, _ in billed_pairs]
     billed_entries = [e for _, e in billed_pairs]
@@ -937,9 +1072,14 @@ def _ingest_unstored_logs(org, logs):
         compute_cost=_compute_cost,
         key_id_of=lambda e: _entry_key_id(e) or "",
     )
-    metering_keys = _rl_metering_key_ids(_entry_key_id(e) or "" for e in entries)
+    metering_keys = _non_billed_platform_key_ids(
+        _entry_key_id(e) or "" for e in entries
+    )
     billed_entries = [
-        e for e in entries if (_entry_key_id(e) or "") not in metering_keys
+        e
+        for e in entries
+        if (_entry_key_id(e) or "") not in metering_keys
+        and not _is_platform_funded_entry(e)
     ]
     _meter_requests(
         org,

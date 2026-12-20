@@ -85,7 +85,7 @@ export default function ConnectedAccountsPage() {
   return (
     <GatewayPageFrame
       adminNotice
-      title="Connected Accounts"
+      title="Connected accounts"
       description={
         <>
           Connect your team&apos;s AI subscriptions via OAuth. Looking to add API
@@ -94,7 +94,7 @@ export default function ConnectedAccountsPage() {
             component={RouterLink}
             href={paths.dashboard.gateway.providers}
             underline="hover"
-            color="primary.main"
+            color="text.primary"
             fontWeight={600}
             data-testid="accounts-to-providers-link"
           >

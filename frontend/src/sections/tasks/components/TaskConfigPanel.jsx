@@ -623,9 +623,12 @@ const TaskConfigPanel = ({
                 {(mode === "create" || isDatasetSource) && (
                   <TaskSourceSelector
                     sourceType={sourceType}
-                    onSourceTypeChange={(next) =>
-                      setValue("sourceType", next, { shouldDirty: true })
-                    }
+                    onSourceTypeChange={(next) => {
+                      setValue("sourceType", next, { shouldDirty: true });
+                      if (next === "dataset") {
+                        setValue("project", "", { shouldDirty: true });
+                      }
+                    }}
                     datasetId={datasetId}
                     datasetName={datasetName}
                     datasetVersionId={datasetVersionId}

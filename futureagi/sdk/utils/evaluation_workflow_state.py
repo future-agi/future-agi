@@ -11,12 +11,16 @@ def workflow_state(evaluation_id: str) -> str:
     Only ABSENT (not found, or already closed) allows a row to be failed; any
     other lookup error is UNKNOWN so a Temporal outage never fails rows.
     """
+    from tfc.temporal.evaluations.client import _get_evaluation_workflow_id
+
+    return workflow_id_state(_get_evaluation_workflow_id(evaluation_id))
+
+
+def workflow_id_state(workflow_id: str) -> str:
+    """Return RUNNING / ABSENT / UNKNOWN for one workflow ID, matching ``workflow_state``."""
     from temporalio.service import RPCError, RPCStatusCode
 
     from tfc.temporal.common.client import _run_async_in_sync_context, get_client
-    from tfc.temporal.evaluations.client import _get_evaluation_workflow_id
-
-    workflow_id = _get_evaluation_workflow_id(evaluation_id)
 
     async def _describe() -> str:
         try:

@@ -20,6 +20,7 @@ export const paths = {
       verify: `${ROOTS.AUTH}/jwt/verify`,
       sso: `${ROOTS.AUTH}/jwt/sso-sml`,
       setup_org: `${ROOTS.AUTH}/jwt/setup-org`,
+      waitlist: `${ROOTS.AUTH}/jwt/waitlist`,
       org_removed: `${ROOTS.AUTH}/jwt/org-removed`,
       twoFactor: `${ROOTS.AUTH}/jwt/two-factor`,
       inviteAccepted: `${ROOTS.AUTH}/jwt/invite-accepted`,
@@ -36,6 +37,7 @@ export const paths = {
     },
     settings: {
       root: `${ROOTS.DASHBOARD}/settings/profile-settings`,
+      aiProviders: `${ROOTS.DASHBOARD}/settings/ai-providers`,
       manageteam: `${ROOTS.DASHBOARD}/settings/user-management`,
       integrations: `${ROOTS.DASHBOARD}/settings/integrations`,
       integrationDetail: (id) =>
@@ -44,7 +46,12 @@ export const paths = {
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations`,
       workspaceIntegrationDetail: (workspaceId, id) =>
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/${id}`,
+      webhookEndpoint: (id) =>
+        `${ROOTS.DASHBOARD}/settings/integrations/webhooks/${id}`,
+      workspaceWebhookEndpoint: (workspaceId, id) =>
+        `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/webhooks/${id}`,
       apiKeys: `${ROOTS.DASHBOARD}/settings/api_keys`,
+      keys: `${ROOTS.DASHBOARD}/settings/keys`,
       developer: `${ROOTS.DASHBOARD}/settings/developer`,
       mcpServer: `${ROOTS.DASHBOARD}/settings/mcp-server`,
       falconAIConnectors: `${ROOTS.DASHBOARD}/settings/connectors`,
@@ -70,6 +77,7 @@ export const paths = {
     docs: `${ROOTS.DASHBOARD}/docs`,
     sync: `${ROOTS.DASHBOARD}/sync`,
     develop: `${ROOTS.DASHBOARD}/develop`,
+    leaderboards: `${ROOTS.DASHBOARD}/develop/leaderboards`,
     prompt: `${ROOTS.DASHBOARD}/prompt`,
     skills: {
       root: `${ROOTS.DASHBOARD}/skills`,
@@ -83,6 +91,7 @@ export const paths = {
       reviews: `${ROOTS.DASHBOARD}/skills/reviews`,
       archived: `${ROOTS.DASHBOARD}/skills/archived`,
       allowance: `${ROOTS.DASHBOARD}/skills/allowance`,
+      webhooks: `${ROOTS.DASHBOARD}/skills/webhooks`,
       contextRollouts: `${ROOTS.DASHBOARD}/skills/contexts/rollouts`,
       contextRollout: (id) =>
         `${ROOTS.DASHBOARD}/skills/contexts/rollouts/${id}`,
@@ -214,7 +223,6 @@ export const paths = {
         versions: `${ROOTS.DASHBOARD}/gateway/policies/versions`,
         rollout: `${ROOTS.DASHBOARD}/gateway/policies/rollout`,
       },
-      connectors: `${ROOTS.DASHBOARD}/gateway/connectors`,
       mcp: `${ROOTS.DASHBOARD}/gateway/mcp`,
       experiments: `${ROOTS.DASHBOARD}/gateway/experiments`,
       settings: `${ROOTS.DASHBOARD}/gateway/settings`,

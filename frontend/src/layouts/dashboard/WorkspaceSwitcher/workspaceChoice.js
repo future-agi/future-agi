@@ -8,10 +8,12 @@ import {
 // Unlike the one-step context switch, a menu selection can be dismissed or
 // retried. Keep the request side-effect free so only an owned reply may land.
 export async function requestWorkspaceChoice(id, oldId, landing, signal) {
+  // Name the destination as the request's workspace, as switchWorkspace does,
+  // so a retired current workspace cannot refuse the switch away from it.
   const response = await axios.post(
     endpoints.workspaces.switch,
     { old_workspace_id: oldId, new_workspace_id: id },
-    { signal },
+    { headers: { "X-Workspace-Id": id }, signal },
   );
   const workspace = response?.data?.workspace;
   return {

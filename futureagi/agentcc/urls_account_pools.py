@@ -16,9 +16,21 @@ from agentcc.views.account_pools import (
     AccountPoolsOAuthStartView,
     AccountPoolsPolicyView,
     AccountPoolsTestView,
+    account_pools_internal_mirror,
+    account_pools_internal_state,
 )
 
 urlpatterns = [
+    re_path(
+        r"^account-pools/internal/state/?$",
+        account_pools_internal_state,
+        name="agentcc-account-pools-internal-state",
+    ),
+    re_path(
+        r"^account-pools/internal/mirror/?$",
+        account_pools_internal_mirror,
+        name="agentcc-account-pools-internal-mirror",
+    ),
     re_path(
         r"^account-pools/?$",
         AccountPoolsCollectionView.as_view(),

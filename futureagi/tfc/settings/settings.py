@@ -159,6 +159,17 @@ METRICS_RETENTION_DAYS_PROVIDER = (
     "tfc.capabilities.retention.current_trace_retention_days"
 )
 
+# ClickHouse trace retention (manage.py ch_trace_retention). 0 keeps all data
+# outside Cloud; data goes only after its window plus the grace.
+TRACE_RETENTION_DAYS = _bounded_env_int(
+    "TRACE_RETENTION_DAYS", 0, minimum=0, maximum=3650
+)
+TRACE_RETENTION_GRACE_DAYS = _bounded_env_int(
+    "TRACE_RETENTION_GRACE_DAYS", 90, minimum=0, maximum=365
+)
+# Empty on a single node; the cluster name ch25_apply_schema --cluster uses.
+TRACE_RETENTION_CH_CLUSTER = os.getenv("TRACE_RETENTION_CH_CLUSTER", "").strip()
+
 # Optional ClickHouse cluster whose entries intentionally expose each physical
 # replica as one read shard. Dashboard heavy reads use it only after validating
 # the identifier in the query builder; an empty value keeps the local-table
@@ -567,6 +578,8 @@ CLICKHOUSE = {
     "CH_PORT": os.getenv("CH_PORT", "8123"),
     "CH_USERNAME": os.getenv("CH_USERNAME", "default"),
     "CH_PASSWORD": os.getenv("CH_PASSWORD", ""),
+    "CH_AUTH_MODE": os.getenv("CH_AUTH_MODE", "password"),
+    "CH_TOKEN_FILE": os.getenv("CH_TOKEN_FILE", ""),
     "CH_DATABASE": os.getenv("CH_DATABASE", "futureagi"),
     # Phase 6: ClickHouse Analytics Backend
     "CH_ENABLED": os.getenv("CH_ENABLED", "false").lower() in ("true", "1", "yes"),
@@ -1005,6 +1018,17 @@ CELERY_IMPORTS = [
 TEMPORAL_TEST_EXECUTION_ENABLED = os.getenv(
     "TEMPORAL_TEST_EXECUTION_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
+# Stamp eval-only reruns with an owner id (e<ms><hex>) on CallExecution
+# metadata and child workflow ids so cancelled or superseded children cannot
+# overwrite results and stalled ANALYZING calls can be recovered. Off: legacy
+# numeric rerun ids are used. Read only where reruns are started (web). Turn
+# it on only once every web pod and Temporal worker (tasks_s, tasks_l,
+# tasks_xl) runs this release. Before rolling workers back past this release:
+# turn it off and wait for in-flight eval-only reruns to finish so no stamped
+# child runs on an older worker that neither fences nor clears the stamp.
+EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED = os.getenv(
+    "EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED", "false"
+).lower() in ("true", "1", "yes")
 # Seconds a .delay()/.apply_async() made inside an activity waits to start its
 # workflow when the caller sets no dispatch_timeout_seconds (0 = no limit).
 TEMPORAL_IN_ACTIVITY_DISPATCH_TIMEOUT_SECONDS = _admission_env_int(
@@ -1139,6 +1163,24 @@ DEPLOYMENT_TELEMETRY_SLACK_WEBHOOK = os.getenv(
     SLACK_WEBHOOK_CHANNEL,
 )
 ERROR_LOGS_WEBHOOK = os.getenv("ERROR_LOGS_WEBHOOK", "").strip()
+
+
+def _launch_waitlist_enabled() -> bool:
+    """Off unless explicitly on. A typo refuses to start instead of opening the gate."""
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv("LAUNCH_WAITLIST_ENABLED", "").strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"", "0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured("LAUNCH_WAITLIST_ENABLED must be true or false")
+
+
+# Launch waitlist (Future AGI Cloud only). Off: today's behaviour exactly.
+LAUNCH_WAITLIST_ENABLED = _launch_waitlist_enabled()
+# Secret: incoming webhook for #waitlist-priority. Empty: no alert is posted.
+WAITLIST_SLACK_WEBHOOK_URL = os.getenv("WAITLIST_SLACK_WEBHOOK_URL", "").strip()
 
 AIRBYTE_HEADERS = {
     "Content-Type": "application/json",
@@ -1346,6 +1388,10 @@ ERROR_FEED_ESCALATION_SOURCES = tuple(
     for value in os.getenv("ERROR_FEED_ESCALATION_SOURCES", "scanner").split(",")
     if value.strip()
 )
+# Internal Omega EE endpoint and shared service token for deployment ownership checks.
+OMEGA_EE_INTERNAL_URL = os.getenv("OMEGA_EE_INTERNAL_URL", "").strip()
+OMEGA_EE_INTERNAL_TOKEN = os.getenv("OMEGA_EE_INTERNAL_TOKEN", "").strip()
+OMEGA_OS_API_KEY = os.getenv("OMEGA_OS_API_KEY", "").strip()
 ERROR_FEED_OMEGA_DELAY_SECONDS = _env_int("ERROR_FEED_OMEGA_DELAY_SECONDS", 60)
 ERROR_FEED_OMEGA_LEASE_SECONDS = _env_int("ERROR_FEED_OMEGA_LEASE_SECONDS", 120)
 ERROR_FEED_OMEGA_PROJECT_CONCURRENCY = int(
@@ -1423,6 +1469,16 @@ GITHUB_APP_CLIENT_SECRET = os.getenv("GITHUB_APP_CLIENT_SECRET", "")
 GITHUB_APP_FALLBACK_INSTALLATION_ID = os.getenv(
     "GITHUB_APP_FALLBACK_INSTALLATION_ID", ""
 )
+HARNESS_GITHUB_SHARED_ANONYMOUS_ORG_HOURLY_LIMIT = _env_int(
+    "HARNESS_GITHUB_SHARED_ANONYMOUS_ORG_HOURLY_LIMIT", 24
+)
+HARNESS_GITHUB_SHARED_BACKGROUND_ORG_HOURLY_LIMIT = _env_int(
+    "HARNESS_GITHUB_SHARED_BACKGROUND_ORG_HOURLY_LIMIT", 12
+)
+HARNESS_GITHUB_SHARED_FALLBACK_ORG_HOURLY_LIMIT = _env_int(
+    "HARNESS_GITHUB_SHARED_FALLBACK_ORG_HOURLY_LIMIT", 500
+)
+HARNESS_GITHUB_ORG_HOURLY_LIMIT = _env_int("HARNESS_GITHUB_ORG_HOURLY_LIMIT", 500)
 ALK_HOSTED_SOURCE_MAX_BYTES = int(
     os.getenv("ALK_HOSTED_SOURCE_MAX_BYTES", str(256 * 1024 * 1024))
 )
@@ -1586,6 +1642,8 @@ ALK_E2B_TEMPLATE_CPU_UNITS = _env_int("ALK_E2B_TEMPLATE_CPU_UNITS", 4)
 ALK_E2B_TEMPLATE_MEMORY_MB = _env_int("ALK_E2B_TEMPLATE_MEMORY_MB", 8192)
 ALK_E2B_TEMPLATE_DISK_GB = _env_int("ALK_E2B_TEMPLATE_DISK_GB", 10)
 ALK_E2B_MAX_TTL_SECONDS = _env_int("ALK_E2B_MAX_TTL_SECONDS", 0)
+# Bounded renewable E2B lease window for hosted runs with active poll renewal.
+ALK_E2B_LEASE_TTL_SECONDS = _env_int("ALK_E2B_LEASE_TTL_SECONDS", 1800)
 # "Fix my agent": the improvement engine runs in its own E2B template, built on the hosted ALK
 # template (the svc-control user and /opt/alk-venv the E2B bootstrap expects).
 AGENT_FIX_E2B_TEMPLATE_REFERENCE = os.getenv("AGENT_FIX_E2B_TEMPLATE_REFERENCE", "")
@@ -2172,6 +2230,8 @@ HARNESS_PARALLEL_SNAPSHOT_DIGESTS = [
 LIVEKIT_URL = os.getenv("LIVEKIT_URL", "")
 LIVEKIT_API_KEY = os.getenv("LIVEKIT_API_KEY", "")
 LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET", "")
+LIVEKIT_NEXT_API_KEY = os.getenv("LIVEKIT_NEXT_API_KEY", "")
+LIVEKIT_NEXT_API_SECRET = os.getenv("LIVEKIT_NEXT_API_SECRET", "")
 
 # Fallback concurrency when a LiveKit agent's credentials don't specify one.
 # Kept low by default to protect LiveKit quota; override per-agent via the
@@ -2213,6 +2273,12 @@ STRIPE_WEBHOOK_SECRET = os.getenv(
 # Keep one resolved value so OSS and EE billing routes cannot select different
 # webhook secrets during a rolling/local mixed-version deployment.
 WEBHOOK_SECRET = STRIPE_WEBHOOK_SECRET
+
+from .stripe_billing import resolve_accept_live  # noqa: E402
+
+BILLING_LEDGER_ACCEPT_LIVE, BILLING_LEDGER_ACCEPT_LIVE_OWNER_GO = resolve_accept_live(
+    os.environ
+)
 
 BUSINESS_MONTHLY_STRIPE_PRICE_IDS_ALL = [
     x
@@ -2589,6 +2655,13 @@ PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
 )
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+AGENTCC_BILLING_REDIS_URL = os.getenv("AGENTCC_BILLING_REDIS_URL", "").strip()
+AGENTCC_BILLING_REDIS_REQUIRED = (
+    os.getenv("AGENTCC_BILLING_REDIS_REQUIRED", "false").lower() == "true"
+)
+AGENTCC_BILLING_REDIS_ALLOW_SHARED = (
+    os.getenv("AGENTCC_BILLING_REDIS_ALLOW_SHARED", "false").lower() == "true"
+)
 
 # Billing usage events go to the Redis stream usage:events, which only the
 # UsageConsumerWorkflow of Future AGI Cloud (ee.cloud) drains. Without it the
@@ -2674,8 +2747,8 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = int(
     os.getenv("DJANGO_DATA_UPLOAD_MAX_MEMORY_SIZE", str(10 * 1024 * 1024))
 )  # 10 MiB default
 FILE_UPLOAD_MAX_MEMORY_SIZE = int(
-    os.getenv("DJANGO_FILE_UPLOAD_MAX_MEMORY_SIZE", str(25 * 1024 * 1024))
-)  # 25 MiB default
+    os.getenv("DJANGO_FILE_UPLOAD_MAX_MEMORY_SIZE", str(10 * 1024 * 1024))
+)  # 10 MiB default
 # The agent folder upload (and the frontend's MAX_UPLOAD_FILES) allows 1000 files.
 DATA_UPLOAD_MAX_NUMBER_FILES = 1000
 # A folder upload sends one `paths` field per file plus `name`, so the field
@@ -2768,6 +2841,12 @@ def _clickhouse_v2_connection(env, legacy):
         ),
         "CH25_USER": _ch25_setting(env, "CH25_USER", legacy.get("CH_USERNAME")),
         "CH25_PASSWORD": _ch25_setting(env, "CH25_PASSWORD", legacy.get("CH_PASSWORD")),
+        "CH25_AUTH_MODE": _ch25_setting(
+            env, "CH25_AUTH_MODE", legacy.get("CH_AUTH_MODE", "password")
+        ),
+        "CH25_TOKEN_FILE": _ch25_setting(
+            env, "CH25_TOKEN_FILE", legacy.get("CH_TOKEN_FILE", "")
+        ),
         "CH25_DATABASE": _ch25_setting(env, "CH25_DATABASE", legacy.get("CH_DATABASE")),
     }
 

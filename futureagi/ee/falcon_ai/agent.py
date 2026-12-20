@@ -1,9 +1,11 @@
 import asyncio
+import hashlib
 import json
 import re
 import traceback
 import uuid
 from collections.abc import Callable, Coroutine
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing
 from typing import Any
 
@@ -39,6 +41,7 @@ from ee.falcon_ai.prompt_builder import REPLAYED_BLOCK_NOTICE, PromptBuilder
 from ee.falcon_ai.tool_scope import authenticated_tool_scope, workspace_access_allowed
 from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import ManagedServiceError
+from mcp_server.usage_helpers import redact_params
 
 logger = structlog.get_logger(__name__)
 
@@ -175,6 +178,13 @@ def _parse_tool_arguments(raw_arguments: object) -> dict[str, Any]:
             "Please resend the complete JSON object."
         )
     return parsed
+
+
+_FALCON_DB_TOOL_MAX_WORKERS = 16
+_FALCON_DB_TOOL_EXECUTOR = ThreadPoolExecutor(
+    max_workers=_FALCON_DB_TOOL_MAX_WORKERS,
+    thread_name_prefix="falcon-db-tool",
+)
 
 
 class AgentLoop:
@@ -525,12 +535,23 @@ class AgentLoop:
         self._confirmed_destructive_calls = set()
         if pending_confirmations:
             if _classify_confirmation_reply(user_message) == "confirm":
-                self._confirmed_destructive_calls = {
-                    (item["tool_name"], item["args_canonical"])
-                    for item in pending_confirmations
-                    if isinstance(item.get("tool_name"), str)
-                    and isinstance(item.get("args_canonical"), str)
-                }
+                confirmed: set[tuple[str, str]] = set()
+                for item in pending_confirmations:
+                    tool_name = item.get("tool_name")
+                    if not isinstance(tool_name, str):
+                        continue
+                    if isinstance(item.get("args_digest"), str):
+                        confirmed.add((tool_name, item["args_digest"]))
+                    elif isinstance(item.get("args_canonical"), str):
+                        confirmed.add(
+                            (
+                                tool_name,
+                                hashlib.sha256(
+                                    item["args_canonical"].encode("utf-8")
+                                ).hexdigest(),
+                            )
+                        )
+                self._confirmed_destructive_calls = confirmed
             await self._write_pending_destructive_confirmations([])
 
         # 0. Cluster-RCA delegation. When the cluster-rca skill is active on the
@@ -1176,6 +1197,8 @@ class AgentLoop:
                 )
                 exec_info["tool_description"] = tool_description
 
+                safe_params = redact_params(exec_info["args"])
+                exec_info["safe_params"] = safe_params
                 await send_callback(
                     {
                         "type": "tool_call_start",
@@ -1184,7 +1207,7 @@ class AgentLoop:
                             "call_id": exec_info["call_id"],
                             "tool_name": exec_info["tool_name"],
                             "tool_description": tool_description,
-                            "params": exec_info["args"],
+                            "params": safe_params,
                             "step": exec_info["step"],
                         },
                     }
@@ -1281,16 +1304,20 @@ class AgentLoop:
                 ):
                     continue
                 canonical_args = _canonical_tool_args(exec_info["args"])
-                call_key = (exec_info["tool_name"], canonical_args)
+                args_digest = hashlib.sha256(canonical_args.encode("utf-8")).hexdigest()
+                call_key = (exec_info["tool_name"], args_digest)
                 if call_key in self._confirmed_destructive_calls:
                     self._confirmed_destructive_calls.discard(call_key)
                     continue
                 exec_info["requires_confirmation"] = True
+                safe_params = exec_info.get(
+                    "safe_params", redact_params(exec_info["args"])
+                )
                 suspended_destructive_calls.append(
                     {
                         "tool_name": exec_info["tool_name"],
-                        "args": exec_info["args"],
-                        "args_canonical": canonical_args,
+                        "args": safe_params,
+                        "args_digest": args_digest,
                     }
                 )
 
@@ -1307,7 +1334,9 @@ class AgentLoop:
                                     "message_id": assistant_message_id,
                                     "call_id": exec_info["call_id"],
                                     "tool_name": exec_info["tool_name"],
-                                    "params": exec_info["args"],
+                                    "params": exec_info.get(
+                                        "safe_params", redact_params(exec_info["args"])
+                                    ),
                                     "step": exec_info["step"],
                                 },
                             }
@@ -1321,7 +1350,10 @@ class AgentLoop:
                     return exec_info["refused_access_change"], True
                 if exec_info.get("requires_confirmation"):
                     proposed_args = json.dumps(
-                        exec_info["args"] or {}, sort_keys=True, default=str
+                        exec_info.get("safe_params", redact_params(exec_info["args"]))
+                        or {},
+                        sort_keys=True,
+                        default=str,
                     )
                     return (
                         f"Confirmation required before executing destructive tool "
@@ -1494,7 +1526,9 @@ class AgentLoop:
                         "call_id": exec_info["call_id"],
                         "tool_name": exec_info["tool_name"],
                         "tool_description": exec_info["tool_description"],
-                        "params": exec_info["args"],
+                        "params": exec_info.get(
+                            "safe_params", redact_params(exec_info["args"])
+                        ),
                         "status": "error" if is_error else "completed",
                         "result_summary": result_summary,
                         "result_full": result_text[:2000],
@@ -1580,7 +1614,7 @@ class AgentLoop:
 
             if suspended_destructive_calls:
                 proposals = "\n".join(
-                    f"- `{item['tool_name']}` with parameters `{item['args_canonical']}`"
+                    f"- `{item['tool_name']}` with parameters `{_canonical_tool_args(item['args'])}`"
                     for item in suspended_destructive_calls
                 )
                 confirmation_prompt = (
@@ -2101,19 +2135,16 @@ class AgentLoop:
             with authenticated_tool_scope(dispatch_context):
                 return tool.run(params, dispatch_context)
         except Exception as e:
-            logger.error(
+            logger.exception(
                 "tool_execution_error",
                 tool=tool.name,
                 error=str(e),
-                exc_info=True,
+                error_type=type(e).__name__,
             )
-            return ToolResult.error(
-                f"Tool {tool.name} failed: {e}",
-                error_code="tool_execution_error",
-            )
+            # Same masking as a database tool: never return raw exception text.
+            return AgentLoop._sanitize_tool_exception(e)
 
-    @database_sync_to_async
-    def _execute_db_tool(self, tool, params):
+    def _run_db_tool_sync(self, tool, params):
         """Execute a tool synchronously (tools use Django ORM)."""
         from accounts.models.user import User
         from ee.falcon_ai.mcp_tools import MCPToolWrapper
@@ -2181,6 +2212,12 @@ class AgentLoop:
                 exc_info=True,
             )
             return AgentLoop._sanitize_tool_exception(e)
+
+    _execute_db_tool = database_sync_to_async(
+        _run_db_tool_sync,
+        thread_sensitive=False,
+        executor=_FALCON_DB_TOOL_EXECUTOR,
+    )
 
     # Preserve the synchronous `.func` accessor for callers that invoke the
     # underlying database-tool body directly inside a synchronous transaction.
