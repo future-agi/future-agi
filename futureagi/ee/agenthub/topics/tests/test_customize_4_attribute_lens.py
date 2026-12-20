@@ -110,6 +110,46 @@ def test_discovery_groups_an_attribute_lens_by_value_without_embedding(
     assert embed_model == ""
 
 
+def test_discovery_finds_one_topic_per_stored_value(monkeypatch):
+    """The first sort of a new attribute grouping: whatever the model
+    answered for it, each unit lands in the topic of its stored value."""
+    from ee.agenthub.topics.tests.test_discover import (
+        SESSION_IDS,
+        World,
+        _lens,
+        _run,
+    )
+
+    monkeypatch.setattr(discover, "_reader", lambda: None)
+    World(monkeypatch)
+    lens = {**LENS, "id": "plan", "labels": ["pro", "free"], "attribute": "plan"}
+    # Not the model's own pattern (it answers by case number modulo 3).
+    plans = {
+        sid: {"plan": "pro" if index % 2 else "free"}
+        for index, sid in enumerate(SESSION_IDS)
+    }
+    asked = []
+
+    def stored(project_id, unit, unit_ids, window=None):
+        asked.append(len(unit_ids))
+        return {unit_id: plans[unit_id] for unit_id in unit_ids}
+
+    monkeypatch.setattr(attribute_lens, "stored_attrs", stored)
+
+    result = _run(lenses=[lens], sample_size=40, keep=True)
+
+    topics = _lens(result, "plan")
+    assert sorted(t["name"] for t in topics) == ["free", "pro"]
+    for topic in topics:
+        assert {plans[sid]["plan"] for sid in topic["session_ids"]} == {topic["name"]}
+    assert sum(t["sessions"] for t in topics) == result["summarised"]
+    assert asked == [result["summarised"]]
+    # Sorted by label: no vectors, so no centroids, for this grouping.
+    assert result["vectors"]["plan"] == {}
+    some = next(iter(result["readings"]))
+    assert result["readings"][some]["lenses"]["plan"]["label"] == plans[some]["plan"]
+
+
 @pytest.mark.django_db
 def test_a_new_attribute_grouping_is_sorted_without_a_model():
     from tfc.temporal.topics import enable

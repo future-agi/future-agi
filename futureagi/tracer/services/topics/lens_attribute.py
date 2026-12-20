@@ -19,10 +19,10 @@ from collections import Counter, defaultdict
 
 from tracer.services.topics import split, store
 
-# The units a preview reads (the setup preview's sample).
+# The units a preview reads, and whose values name a new grouping's groups:
+# the newest the grouping's first sort reads too (``discover.SAMPLE_SIZE``),
+# so each group it keeps has units to make its topic from.
 SAMPLE = 500
-# The newest units whose values name a new grouping's groups.
-VALUES_SAMPLE = 2000
 # Groups a grouping keeps at most; the rest of its values go to Other.
 MAX_VALUES = 10
 # A group's name is at most this long (a list lens's label).
@@ -92,8 +92,9 @@ def _top(texts, limit: int = MAX_VALUES) -> list[str]:
 
 def values(project, *, unit: str, key: str, window) -> list[str]:
     """The groups a new grouping split by ``key`` makes: its most held
-    values among the newest VALUES_SAMPLE units read."""
-    rows = _newest(project, unit=unit, window=window, limit=VALUES_SAMPLE)
+    values among the newest SAMPLE units read, the groups its preview
+    showed."""
+    rows = _newest(project, unit=unit, window=window, limit=SAMPLE)
     return _top(value_text(attrs, key) for _, _, attrs in rows)
 
 
