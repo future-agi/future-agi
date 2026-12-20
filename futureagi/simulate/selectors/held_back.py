@@ -81,9 +81,13 @@ class HeldBack:
 
 def held_back(environment: HostedHarnessJob) -> HeldBack | None:
     """The environment's held-back cases, or ``None`` before any were chosen."""
-    stored = ((environment.payload or {}).get("metadata") or {}).get(
-        HELD_BACK_METADATA_KEY
-    )
+    payload = environment.payload
+    if not isinstance(payload, Mapping):
+        return None
+    metadata = payload.get("metadata")
+    if not isinstance(metadata, Mapping):
+        return None
+    stored = metadata.get(HELD_BACK_METADATA_KEY)
     if not isinstance(stored, Mapping):
         return None
     locked_version_id = stored.get("locked_version_id")

@@ -795,9 +795,9 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY"]
-    default = "`false`"
+    default = "`false` on self-hosted installs; `true` when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region"
     setups = ["S", "D", "H"]
-    text = "What a hosted sandbox launch does when its per-run gateway key (minted through `AGENTCC_ADMIN_TOKEN`, scoped to the run's models, spend-capped, revoked when the run ends) cannot be minted. Off, the launch still starts: normal builds, certify/prove validations and release runs fall back to the shared `AGENTCC_HARNESS_API_KEY`, and launches that place no calls use a per-run reading token. On (`true`, `1`, `yes` or `on`), the launch is refused with HTTP `503` (`sandbox_ephemeral_key_unavailable`, `sandbox_ephemeral_key_org_required` or `sandbox_ephemeral_key_issue_failed`), whether or not it places calls, and never falls back to `AGENTCC_HARNESS_API_KEY`. Turn it on for hosted or multi-tenant installs, where sandboxes run code you do not control. Set it on the backend and the simulation-runner worker. Before turning it on, set `AGENTCC_ADMIN_TOKEN` on both, make sure a platform organization resolves (`RL_METERING_PLATFORM_ORG_ID`, or an active stored gateway key matching `AGENTCC_HARNESS_API_KEY`), and leave `AGENTCC_SANDBOX_EPHEMERAL_KEYS` on (the default): with it off no per-run key is minted, so calling launches are refused."
+    text = "What a hosted sandbox launch does when its per-run gateway key (minted through `AGENTCC_ADMIN_TOKEN`, scoped to the run's models, spend-capped, revoked when the run ends) cannot be minted. Off, the launch still starts: normal builds, certify/prove validations and release runs fall back to the shared `AGENTCC_HARNESS_API_KEY`, and launches that place no calls use a per-run reading token. On (`true`, `1`, `yes` or `on`), the launch is refused with HTTP `503` (`sandbox_ephemeral_key_unavailable`, `sandbox_ephemeral_key_org_required` or `sandbox_ephemeral_key_issue_failed`), whether or not it places calls, and never falls back to `AGENTCC_HARNESS_API_KEY`. Unset or blank, it follows the deployment: on when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region, off on a self-hosted install, where no platform organization may resolve. Any other value wins in either direction, so `false` turns it off on Cloud. Turn it on for hosted or multi-tenant self-hosted installs, where sandboxes run code you do not control. Set it on the backend and the simulation-runner worker. Before turning it on, set `AGENTCC_ADMIN_TOKEN` on both, make sure a platform organization resolves (`RL_METERING_PLATFORM_ORG_ID`, or an active stored gateway key matching `AGENTCC_HARNESS_API_KEY`), and leave `AGENTCC_SANDBOX_EPHEMERAL_KEYS` on (the default): with it off no per-run key is minted, so calling launches are refused."
 
     [[part.section.row]]
     keys = ["SIMULATOR_LLM_PROVIDER", "SIMULATOR_LLM_MODEL"]
@@ -1138,6 +1138,12 @@ Distributed's `backend` read them too.
     default = "empty"
     setups = ["S", "D", "H"]
     text = "LiveKit project the simulator joins. Must own the SIP trunk below. The API also hands it to phone runs in hosted sandboxes, which is why Standalone's `app` reads it."
+
+    [[part.section.row]]
+    keys = ["LIVEKIT_NEXT_API_KEY", "LIVEKIT_NEXT_API_SECRET"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Optional secondary LiveKit API key and secret accepted alongside `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` when verifying inbound LiveKit webhooks during key rotation."
 
     [[part.section.row]]
     keys = ["INTERNAL_API_SECRET"]
@@ -2653,12 +2659,6 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`false`; Helm: `agentccGateway.allowPrivateProviderURLs`"
     setups = ["S", "D", "H"]
     text = "`true` lets org providers use base URLs on private networks (RFC 1918 addresses, Docker service names): a local Ollama or vLLM, see [INSTALLATION.md](repo:INSTALLATION.md#local-models-ollama-vllm). Read by the gateway and the API; a gateway or API from before this setting ignores it and refuses every private address. Loopback, link-local and cloud metadata addresses stay refused. Anyone who can add a provider can then reach every service on that network, ClickHouse included (its `default` user has no password while `CH_PASSWORD` is empty, as on installs made before the installer generated one), so turn it on only when they are all trusted."
-
-    [[part.section.row]]
-    keys = ["AGENTCC_CODEX_SUBSCRIPTION_ENABLED"]
-    default = "`false`"
-    setups = ["S", "D"]
-    text = "`true` lets the gateway start ChatGPT/Codex OAuth sign-in, exchange codes, and select personal Codex accounts (requires an OAuth client ID configured via `AGENTCC_OPENAI_CODEX_CLIENT_ID` or workspace settings). Off by default, keeping Codex sign-in hidden and pool routing closed; Codex accounts are strictly personal and never shared workspace-wide."
 
     [[part.section.row]]
     keys = ["AGENTCC_HOSTED_MCP_QUALIFICATION", "AGENTCC_HOSTED_TOOLS_QUALIFICATION", "AGENTCC_DEPLOYMENT_ENVIRONMENT"]

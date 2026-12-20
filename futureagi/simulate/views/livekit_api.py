@@ -1503,15 +1503,28 @@ class LiveKitWebhookView(AsyncAPIView):
         TokenVerifier, WebhookReceiver = _lk_api.TokenVerifier, _lk_api.WebhookReceiver
 
         try:
-            verifier = TokenVerifier(
-                api_key=settings.LIVEKIT_API_KEY,
-                api_secret=settings.LIVEKIT_API_SECRET,
-            )
-            receiver = WebhookReceiver(verifier)
-            event = receiver.receive(
-                body=request.body.decode("utf-8"),
-                auth_token=token,
-            )
+            body_text = request.body.decode("utf-8")
+            key_pairs = _livekit_webhook_key_pairs()
+            if not key_pairs:
+                raise ValueError("No LiveKit webhook credentials configured")
+            event = None
+            last_exc: Exception | None = None
+            for api_key, api_secret in key_pairs:
+                try:
+                    verifier = TokenVerifier(
+                        api_key=api_key,
+                        api_secret=api_secret,
+                    )
+                    receiver = WebhookReceiver(verifier)
+                    event = receiver.receive(
+                        body=body_text,
+                        auth_token=token,
+                    )
+                    break
+                except Exception as exc:  # noqa: BLE001 - try next configured key pair
+                    last_exc = exc
+            if event is None:
+                raise last_exc or ValueError("Webhook verification failed")
         except Exception as exc:  # noqa: BLE001 - any failure is a 401, class logged
             logger.warning(
                 "livekit_webhook_verification_failed",
@@ -1545,6 +1558,20 @@ class LiveKitWebhookView(AsyncAPIView):
             await _handle_egress_ended(event)
 
         return Response({"ok": True})
+
+
+def _livekit_webhook_key_pairs() -> list[tuple[str, str]]:
+    """Return configured (api_key, api_secret) pairs for LiveKit webhook verification."""
+    pairs: list[tuple[str, str]] = []
+    for key_attr, secret_attr in (
+        ("LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+        ("LIVEKIT_NEXT_API_KEY", "LIVEKIT_NEXT_API_SECRET"),
+    ):
+        api_key = getattr(settings, key_attr, "") or ""
+        api_secret = getattr(settings, secret_attr, "") or ""
+        if api_key and api_secret and (api_key, api_secret) not in pairs:
+            pairs.append((api_key, api_secret))
+    return pairs
 
 
 def _extract_call_id(room_name: str) -> str | None:

@@ -526,6 +526,19 @@ def first_signup(
                 "is_active": True,
             },
         )
+        from accounts.models.workspace import WorkspaceMembership
+        from accounts.services.default_workspace import get_or_create_default_workspace
+
+        default_ws, _ = get_or_create_default_workspace(organization, created_by=user)
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=user,
+            workspace=default_ws,
+            defaults={
+                "role": "workspace_admin",
+                "level": Level.WORKSPACE_ADMIN,
+                "is_active": True,
+            },
+        )
 
         # Create billing subscription (Free plan default).
         # Skip when ee is absent — no subscription model.
