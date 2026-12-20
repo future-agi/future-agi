@@ -102,6 +102,7 @@ from model_hub.serializers.annotation_queues import (
     QueueDiscussionResponseSerializer,
     QueueExportAnnotationsResponseSerializer,
     QueueExportFieldsResponseSerializer,
+    QueueExportDownloadQuerySerializer,
     QueueExportJobResponseSerializer,
     QueueExportQuerySerializer,
     QueueExportScheduledResponseSerializer,
@@ -4426,7 +4427,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         )
         return Response(serializer.data, status=status.HTTP_202_ACCEPTED)
 
-    @swagger_auto_schema(
+    @validated_request(
         responses={200: QueueExportJobResponseSerializer, **ERROR_RESPONSES}
     )
     @action(
@@ -4483,12 +4484,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         )
         return Response(serializer.data)
 
-    @swagger_auto_schema(
-        manual_parameters=[
-            openapi.Parameter(
-                "token", openapi.IN_QUERY, type=openapi.TYPE_STRING, required=True
-            )
-        ],
+    @validated_request(
+        query_serializer=QueueExportDownloadQuerySerializer,
         responses={
             200: openapi.Response(
                 "Export file", openapi.Schema(type=openapi.TYPE_FILE)
@@ -4530,7 +4527,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         except (AnnotationExportJob.DoesNotExist, ValidationError, ValueError):
             return self._gm.not_found("Export job not found.")
         if not export_is_available(job) or not valid_download_token(
-            job, request.query_params.get("token", "")
+            job, request.validated_query_data.get("token", "")
         ):
             return self._gm.not_found("Export download is unavailable or expired.")
         try:

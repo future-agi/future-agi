@@ -1119,6 +1119,13 @@ class QueueExportQuerySerializer(StrictInputSerializer):
     status = serializers.CharField(required=False, allow_blank=True)
 
 
+class QueueExportDownloadQuerySerializer(StrictInputSerializer):
+    # The short-lived signed token from the export job's file_url. Its value is
+    # checked by the view after queue access, so a bad one is a 404 like any
+    # other unavailable export.
+    token = serializers.CharField(required=True, allow_blank=True)
+
+
 def _validate_queue_source_lookup_id(source_type, source_id):
     """Validate source_id format before ORM lookup (UUID except observation_span)."""
     text = str(source_id).strip() if source_id is not None else ""
