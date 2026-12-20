@@ -46,7 +46,7 @@ class _FakeStorageClient:
 def test_organization_pre_delete_receiver_registered_on_app_ready():
     """Verify the pre_delete receiver is live from app loading without importing erasure."""
     assert pre_delete.has_listeners(Organization)
-    dispatch_uids = {lookup_key[0] for lookup_key, _ in pre_delete.receivers}
+    dispatch_uids = {lookup_key[0] for lookup_key, *_ in pre_delete.receivers}
     assert "simulate_erase_organization_environment_storage" in dispatch_uids
 
 
