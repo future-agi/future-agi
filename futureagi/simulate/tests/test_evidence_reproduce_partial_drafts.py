@@ -31,14 +31,16 @@ def _make_import(lock, *, stopped: bool = False) -> EvidenceImport:
 def _add_case(
     evidence_import: EvidenceImport,
     *,
-    source_key: str,
+    source_id: str,
+    position: int,
     status: str,
     scenario_key: str = "",
     proposal_object_key: str = "",
 ) -> EvidenceImportCase:
     return EvidenceImportCase.no_workspace_objects.create(
         evidence_import=evidence_import,
-        source_key=source_key,
+        source_id=source_id,
+        position=position,
         status=status,
         scenario_key=scenario_key,
         proposal_object_key=proposal_object_key,
@@ -65,14 +67,16 @@ def test_maybe_start_reproduce_runs_for_stopped_import_with_pending_cases(
     imp = _make_import(lock, stopped=True)
     drafted = _add_case(
         imp,
-        source_key="case-drafted",
+        source_id="case-drafted",
+        position=0,
         status=EvidenceImportCase.Status.DRAFTED,
         scenario_key="sc-1",
         proposal_object_key="proposals/sc-1.json",
     )
     _add_case(
         imp,
-        source_key="case-pending",
+        source_id="case-pending",
+        position=1,
         status=EvidenceImportCase.Status.PENDING,
     )
 
@@ -91,14 +95,16 @@ def test_maybe_start_reproduce_waits_while_cases_are_queued(lock, monkeypatch):
     imp = _make_import(lock, stopped=False)
     _add_case(
         imp,
-        source_key="case-drafted",
+        source_id="case-drafted",
+        position=0,
         status=EvidenceImportCase.Status.DRAFTED,
         scenario_key="sc-1",
         proposal_object_key="proposals/sc-1.json",
     )
     _add_case(
         imp,
-        source_key="case-queued",
+        source_id="case-queued",
+        position=1,
         status=EvidenceImportCase.Status.QUEUED,
     )
 
@@ -119,14 +125,16 @@ def test_sweep_triggers_reproduce_for_stopped_import_with_pending_cases(
     imp = _make_import(lock, stopped=True)
     _add_case(
         imp,
-        source_key="case-drafted",
+        source_id="case-drafted",
+        position=0,
         status=EvidenceImportCase.Status.DRAFTED,
         scenario_key="sc-1",
         proposal_object_key="proposals/sc-1.json",
     )
     _add_case(
         imp,
-        source_key="case-pending",
+        source_id="case-pending",
+        position=1,
         status=EvidenceImportCase.Status.PENDING,
     )
 
