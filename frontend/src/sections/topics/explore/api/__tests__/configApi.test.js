@@ -130,6 +130,21 @@ describe("isConfigSorting", () => {
     ).toBe(false);
     expect(isConfigSorting({ status: "backfilling" })).toBe(true);
   });
+
+  // Turned off or paused, a re-sort never finishes: its open progress must
+  // not keep the settings polling every few seconds.
+  it("stops polling a re-sort once Topics is off or paused", () => {
+    const sorting = { done: 49, total: 512, pct: 0.1 };
+    for (const status of ["off", "paused_credits", "previewing"]) {
+      expect(
+        isConfigSorting({
+          status,
+          lenses: [{ id: "want", sorting: null }],
+          coverage: { sorting },
+        }),
+      ).toBe(false);
+    }
+  });
 });
 
 describe("unitWords", () => {

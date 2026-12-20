@@ -63,8 +63,11 @@ export function isConfigSorting(config) {
   if (config.status === "backfilling") return true;
   // A re-sort after an edit (a split, an add) shows its progress on the
   // toolbar from coverage.sorting: it is read again while it runs, or the
-  // toolbar keeps its first "Sorting 0%" as the rows fill in.
-  if (config.coverage?.sorting != null) return true;
+  // toolbar keeps its first "Sorting 0%" as the rows fill in. A re-sort
+  // only moves while Topics is live: turned off or paused, the open sort
+  // never finishes, so it is not read again.
+  if (config.status === "live" && config.coverage?.sorting != null)
+    return true;
   return (config.lenses ?? []).some((lens) => lens?.sorting != null);
 }
 

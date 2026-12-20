@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -156,10 +156,13 @@ export default function NewGroupingDrawer({
   onClose,
 }) {
   const units = unitWords(config);
-  // The first pick is chosen when the drawer opens; its preview runs only
-  // once asked for (a preview reads a sample).
+  // The first pick on screen is chosen when the drawer opens; its preview
+  // runs only once asked for (a preview reads a sample).
   const first = GROUPING_PICKS[0];
   const [pick, setPick] = useState(first.id);
+  // You chose a pick, previewed or wrote your own: the selection is yours
+  // and stays, even if the data then leaves that pick out.
+  const [touched, setTouched] = useState(false);
   const [own, setOwn] = useState(false);
   const [question, setQuestion] = useState(first.question);
   const [name, setName] = useState(first.name);
@@ -180,7 +183,21 @@ export default function NewGroupingDrawer({
   const preview = useSetupPreview(previewId);
   const pricing = useLiveRead("pricing", { project_id: projectId });
   const split = useLiveRead("suggestions", { project_id: projectId });
-  const picks = [...groupingPicks(split.data), ...attributePicks(split.data)];
+  const picks = [
+    ...groupingPicks(split.data, touched ? pick : null),
+    ...attributePicks(split.data),
+  ];
+  // The data can leave out the opening pick (it makes a single group):
+  // open on the first pick still on screen instead, so the selection is
+  // always one you can see.
+  const firstShown = picks[0] ?? null;
+  const pickShown = picks.some((item) => item.id === pick);
+  useEffect(() => {
+    if (touched || !split.data || pickShown) return;
+    setPick(firstShown?.id ?? null);
+    setQuestion(firstShown?.question ?? "");
+    setName(firstShown?.name ?? "");
+  }, [touched, split.data, pickShown, firstShown]);
   const asked = question.trim();
   const listEmpty = mode === "list" && !chips.length;
   const ready = Boolean(asked) && !listEmpty;
@@ -198,6 +215,7 @@ export default function NewGroupingDrawer({
     const list = next.chips ?? chips;
     const labels = m === "list" ? list : [];
     if (!q || (m === "list" && !labels.length)) return;
+    setTouched(true);
     setPreviewError("");
     setExamples(null);
     setStale(false);
@@ -217,6 +235,7 @@ export default function NewGroupingDrawer({
     }
   };
   const choose = (item) => {
+    setTouched(true);
     setPick(item.id);
     setOwn(false);
     setQuestion(item.question);
@@ -496,7 +515,10 @@ export default function NewGroupingDrawer({
               size="small"
               color="inherit"
               startIcon={<Iconify icon="solar:pen-linear" width={14} />}
-              onClick={() => setOwn(true)}
+              onClick={() => {
+                setTouched(true);
+                setOwn(true);
+              }}
               sx={{ mt: 1 }}
             >
               Write your own

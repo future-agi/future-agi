@@ -42,9 +42,10 @@ export const questionKey = (question) =>
  * project's own data says so (the suggestions read's `groupings`): the
  * languages users wrote in, or what a preview of the same question found.
  * A pick the data shows makes a single group is left out: one group
- * cannot split anything.
+ * cannot split anything. The pick you chose (`keep`) stays, so it never
+ * leaves the screen while it is selected.
  */
-export function groupingPicks(result) {
+export function groupingPicks(result, keep = null) {
   const found = result?.groupings ?? [];
   return GROUPING_PICKS.flatMap((pick) => {
     const match = found.find(
@@ -53,9 +54,9 @@ export function groupingPicks(result) {
         (item?.question && item.question === questionKey(pick.question)),
     );
     const n = match?.groups;
-    if (n === 1) return [];
+    if (n === 1 && pick.id !== keep) return [];
     if (!Number.isFinite(n) || n < 1) return [pick];
-    const groups = `${n} groups`;
+    const groups = `${n} ${n === 1 ? "group" : "groups"}`;
     return [
       {
         ...pick,

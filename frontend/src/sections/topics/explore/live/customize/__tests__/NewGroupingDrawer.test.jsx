@@ -414,6 +414,80 @@ describe("lensModel", () => {
     );
   });
 
+  // A preview of Product area found one group, so the data leaves that
+  // pick out: the drawer opens on the first pick still on screen, never on
+  // a hidden one with its question filled in.
+  it("opens on the first pick on screen when the data leaves one out", async () => {
+    h.pricing = {
+      data: {
+        groupings: [
+          {
+            key: "",
+            question: "which product area is it about",
+            groups: 1,
+            source: "preview",
+          },
+        ],
+      },
+    };
+    setup();
+    expect(screen.queryByRole("button", { name: /Product area/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Language/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(h.start).toHaveBeenCalledTimes(1));
+    expect(h.start.mock.calls[0][0]).toMatchObject({
+      name: "Language",
+      question: "Which language does the user write in?",
+    });
+  });
+
+  // The pick you chose stays on screen and selected when its own preview
+  // then finds a single group.
+  it("keeps the pick you chose when the data then leaves it out", async () => {
+    h.pricing = { data: { groupings: [] } };
+    const drawer = (
+      <ThemeProvider theme={theme}>
+        <NewGroupingDrawer
+          projectId="p1"
+          config={CONFIG}
+          onCreated={() => {}}
+          onClose={() => {}}
+        />
+      </ThemeProvider>
+    );
+    const { rerender } = render(drawer);
+    fireEvent.click(screen.getByRole("button", { name: /Product area/ }));
+    await waitFor(() => expect(h.start).toHaveBeenCalledTimes(1));
+    h.pricing = {
+      data: {
+        groupings: [
+          {
+            key: "",
+            question: "which product area is it about",
+            groups: 1,
+            source: "preview",
+          },
+        ],
+      },
+    };
+    rerender(drawer);
+    const area = screen.getByRole("button", { name: /Product area/ });
+    expect(area).toHaveAttribute("aria-pressed", "true");
+    expect(area).toHaveTextContent("· 1 group");
+    const kept = groupingPicks(
+      { groupings: [{ key: "language", groups: 1 }] },
+      "language",
+    );
+    expect(kept.map((pick) => pick.id)).toEqual([
+      "area",
+      "language",
+      "urgency",
+    ]);
+  });
+
   it("offers the project's own attributes as picks, with their values", () => {
     const picks = attributePicks({
       suggested: [
