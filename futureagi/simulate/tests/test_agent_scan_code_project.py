@@ -19,7 +19,7 @@ def _base_found_agent(**overrides):
         "subfolder": "",
         "entry": "main.py",
         "entry_options": [],
-        "framework": {"name": "langgraph", "version": "0.2.0", "label": "LangGraph"},
+        "framework": {"name": "langgraph", "version": "0.2.0", "label": None},
         "confidence": "high",
         "evidence": ["main.py"],
         "env_names": ["OPENAI_API_KEY"],
