@@ -334,7 +334,8 @@ def list_spans_in_traces(
 _RCA_TRACE_SCOPE_CTE = "WITH rca_traces AS (SELECT arrayJoin(%(tids)s) AS rca_trace_id)"
 # trace_id is a String column; a bare predicate keeps its bloom index usable.
 _RCA_TRACE_SCOPE = "trace_id IN (SELECT rca_trace_id FROM rca_traces)"
-_RCA_ROW_SCOPE = f"project_id = %(pid)s AND is_deleted = 0 AND {_RCA_TRACE_SCOPE}"
+_RCA_PROJECT_SCOPE = "project_id = %(pid)s"
+_RCA_ROW_SCOPE = f"{_RCA_PROJECT_SCOPE} AND is_deleted = 0 AND {_RCA_TRACE_SCOPE}"
 
 
 def _rca_logical_text_preds(project_id: str) -> list[str] | None:
@@ -360,7 +361,7 @@ def _rca_logical_text_preds(project_id: str) -> list[str] | None:
         pred = trajectory_sql.logical_text_predicate(
             side,
             lambda expression: f"positionCaseInsensitive({expression}, %(q)s) > 0",
-            project_sql="project_id = %(pid)s",
+            project_sql=_RCA_PROJECT_SCOPE,
             span_scope_sql=_RCA_TRACE_SCOPE,
             row_scope_sql=_RCA_ROW_SCOPE,
         )
@@ -431,8 +432,12 @@ def _rca_dev_text_preds(include_traj: bool) -> tuple[str, str]:
     from tracer.services.clickhouse.v2 import trajectory_sql
 
     return (
-        trajectory_sql.inline_scope_guard_sql(trajectory_sql.INPUT_SIDE, preds[0]),
-        trajectory_sql.inline_scope_guard_sql(trajectory_sql.OUTPUT_SIDE, preds[1]),
+        trajectory_sql.inline_scope_guard_sql(
+            trajectory_sql.INPUT_SIDE, preds[0], project_sql=_RCA_PROJECT_SCOPE
+        ),
+        trajectory_sql.inline_scope_guard_sql(
+            trajectory_sql.OUTPUT_SIDE, preds[1], project_sql=_RCA_PROJECT_SCOPE
+        ),
     )
 
 

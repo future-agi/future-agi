@@ -33,6 +33,19 @@ class GuardRefused(Blocked):
         super().__init__(self.reason_code.value)
 
 
+class PrerequisiteRefused(GuardRefused):
+    """A refusal that also says which setup prerequisite failed.
+
+    The reason code stays the public one. `prerequisite` is fixed text written
+    at the raise site, never exception text, paths or env values, so setup can
+    print it on the terminal.
+    """
+
+    def __init__(self, reason_code: ReasonCode, prerequisite: str):
+        super().__init__(reason_code)
+        self.prerequisite = prerequisite
+
+
 class StageConfigurationChanged(GuardRefused):
     """Manual stage only. Keep all host paths and config values out of the guard."""
 
@@ -311,6 +324,9 @@ class ScheduledGuard:
             pepper_found = getattr(engine, '_pending_pepper_found', None)
             if pepper_found:
                 overlay.update(pepper_found)
+            executor_token_found = getattr(engine, '_pending_executor_token_found', None)
+            if executor_token_found:
+                overlay.update(executor_token_found)
             fresh.overlay_env(overlay)
         config, profile, deployment = fingerprints(fresh)
         require((config, profile, deployment) == (self.prepared.config_fingerprint,

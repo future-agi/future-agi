@@ -233,6 +233,12 @@ VERSION_SNAPSHOT_FIELDS: tuple[SnapshotField, ...] = (
     ),
 )
 
+_NULLABLE_SNAPSHOT_FIELDS: frozenset[str] = frozenset(
+    snap.name
+    for snap in VERSION_SNAPSHOT_FIELDS
+    if getattr(EvalTemplate._meta.get_field(snap.name), "null", False)
+)
+
 SNAPSHOT_FIELD_BY_NAME: dict[str, SnapshotField] = {
     snap.name: snap for snap in VERSION_SNAPSHOT_FIELDS
 }
@@ -303,16 +309,26 @@ def apply_version_to_template(template, version) -> list[str]:
     ``criteria`` are always overwritten; ``model`` and each
     ``VERSION_SNAPSHOT_FIELDS`` entry prefer the version's snapshot column
     and fall back to validated mirrored values in ``config_snapshot`` when
-    empty or NULL. Returns the list of changed field names for
-    ``template.save(update_fields=...)``.
+    empty or NULL. When ``build_from_version_enabled()`` is true and neither
+    the column nor ``config_snapshot`` carries a value, empty ``model``
+    (``""``) and ``None`` on nullable ``VERSION_SNAPSHOT_FIELDS`` columns
+    overwrite the template as the version's own values, while non-nullable
+    snapshot columns (``error_localizer_enabled``, ``eval_tags``) continue
+    skipping missing values. When ``build_from_version_enabled()`` is false,
+    still-missing fields keep the template's current values. Returns the
+    list of changed field names for ``template.save(update_fields=...)``.
     """
+    from evaluations.engine.version_switch import build_from_version_enabled
+
+    empty_counts_as_own = build_from_version_enabled()
+
     fields_to_update = ["config", "criteria", "updated_at"]
     template.config = getattr(version, "config_snapshot", None) or {}
     template.criteria = getattr(version, "criteria", None) or ""
 
     version_model = resolve_version_model(version)
-    if version_model:
-        template.model = version_model
+    if version_model or empty_counts_as_own:
+        template.model = version_model or ""
         fields_to_update.append("model")
 
     # Realign eval_type column with restored config so detail view (column)
@@ -338,7 +354,9 @@ def apply_version_to_template(template, version) -> list[str]:
     for snap in VERSION_SNAPSHOT_FIELDS:
         value = _resolve_snapshot_field_or_missing(version, snap)
         if value is _MISSING:
-            continue
+            if not (empty_counts_as_own and snap.name in _NULLABLE_SNAPSHOT_FIELDS):
+                continue
+            value = None
         setattr(template, snap.name, value)
         fields_to_update.append(snap.name)
 

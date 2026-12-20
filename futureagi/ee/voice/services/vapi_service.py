@@ -31,6 +31,7 @@ from ee.voice.exceptions import (
     VapiPermanentCallDataFetchError,
 )
 from ee.voice.semantics import FAGICallData, RecordingPayload
+from ee.voice.services.livekit.pricing import priced_at as _priced_at
 from ee.voice.services.types.voice import (
     CallResult,
     CostBreakdown,
@@ -1993,7 +1994,11 @@ class VapiService(VoiceServiceBlueprint):
             )
             raw_payload = call_data.raw_log.get(ProviderChoices.VAPI.value, {})
             cost_breakdown, total_cost = self._build_customer_cost_breakdown(
-                raw_payload.get("costs", []) if isinstance(raw_payload, dict) else []
+                raw_payload.get("costs", []) if isinstance(raw_payload, dict) else [],
+                at=_priced_at(
+                    getattr(call_data, "started_at", None),
+                    getattr(call_data, "created_at", None),
+                ),
             )
             return CustomerMetrics(
                 system_metrics=normalized_metrics,
@@ -2011,7 +2016,10 @@ class VapiService(VoiceServiceBlueprint):
         perf = (provider_data.get("artifact") or {}).get("performanceMetrics")
         system_metrics = self._build_customer_system_metrics(perf)
         cost_breakdown, total_cost = self._build_customer_cost_breakdown(
-            provider_data.get("costs", [])
+            provider_data.get("costs", []),
+            at=_priced_at(
+                provider_data.get("startedAt"), provider_data.get("createdAt")
+            ),
         )
         return CustomerMetrics(
             system_metrics=system_metrics,
@@ -2224,14 +2232,18 @@ class VapiService(VoiceServiceBlueprint):
         return {k: v for k, v in system_metrics.items() if v is not None}
 
     def _build_customer_cost_breakdown(
-        self, cost_entries: list[dict[str, Any]] | None
+        self,
+        cost_entries: list[dict[str, Any]] | None,
+        *,
+        at: datetime | None = None,
     ) -> tuple[dict[str, dict[str, Any]], float]:
         """Build normalized cost breakdown from VAPI cost entries.
 
         When VAPI returns cost=0 for a component but includes usage data
         (tokens, minutes, characters) and model info, we compute the cost
         ourselves using litellm (for LLM) and LiveKit pricing rates (for
-        STT/TTS) as a fallback.
+        STT/TTS) as a fallback. Model tokens are priced at ``at``, the
+        call's start (the clock when None).
         """
         if not isinstance(cost_entries, list):
             return {}, 0.0
@@ -2299,7 +2311,7 @@ class VapiService(VoiceServiceBlueprint):
         # but includes usage data. Uses litellm for LLM and LiveKit pricing
         # rates for STT/TTS as reasonable cross-provider estimates.
         # -----------------------------------------------------------------
-        self._compute_fallback_costs(aggregated, cost_entries)
+        self._compute_fallback_costs(aggregated, cost_entries, at=at)
 
         # Recalculate total from (possibly updated) component costs
         total_cost = 0.0
@@ -2313,6 +2325,8 @@ class VapiService(VoiceServiceBlueprint):
     def _compute_fallback_costs(
         aggregated: dict[str, dict[str, Any]],
         cost_entries: list[dict[str, Any]],
+        *,
+        at: datetime | None = None,
     ) -> None:
         """Compute costs from usage data when VAPI returns cost=0.
 
@@ -2362,6 +2376,7 @@ class VapiService(VoiceServiceBlueprint):
                     prompt_tokens=int(prompt_tokens),
                     completion_tokens=int(completion_tokens),
                     model=model_names.get("llm", ""),
+                    at=at,
                 )
                 llm_bucket["cost"] = float(computed)
 

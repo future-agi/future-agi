@@ -8,6 +8,7 @@ import AddPoolAccountDialog from "../AddPoolAccountDialog";
 import {
   OAUTH_SUBSCRIPTION_PROVIDERS,
   OFFICIAL_16_PROVIDERS,
+  VENDOR_CLI_SUBSCRIPTION_TOKEN_COMMANDS,
   isSupportedOmegaCliLoginCommand,
 } from "../providerBrands";
 
@@ -71,33 +72,8 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     expect(screen.queryByTestId("pool-api-key-input")).toBeNull();
   });
 
-  it("expands Terminal / CLI section with omega login command and submits CLI OAuth token", async () => {
-    renderDialog({ initialProvider: "anthropic" });
-    fireEvent.click(screen.getByTestId("toggle-cli-connect-btn"));
-    expect(screen.getByTestId("pool-cli-command")).toHaveTextContent(
-      "omega login claude",
-    );
-
-    fireEvent.change(screen.getByTestId("pool-oauth-access-token-input"), {
-      target: { value: "oa_setup_token_secret_123" },
-    });
-    fireEvent.click(screen.getByTestId("pool-submit-cli-token-btn"));
-
-    await waitFor(() => {
-      expect(mockPost).toHaveBeenCalledWith(
-        "/agentcc/account-pools",
-        expect.objectContaining({
-          provider: "anthropic",
-          auth_type: "oauth",
-          oauth_access_token: "oa_setup_token_secret_123",
-        }),
-        expect.any(Object),
-      );
-    });
-  });
-
-  it("hides Connect via Terminal / CLI when a provider has no supported CLI subscription handoff (OME-1519)", () => {
-    for (const providerId of ["openai", "google", "github", "devin", "meta", "custom"]) {
+  it("hides Connect via Terminal / CLI when a provider has no supported CLI subscription handoff", () => {
+    for (const providerId of ["anthropic", "openai", "google", "github", "devin", "meta", "custom"]) {
       const view = renderDialog({ initialProvider: providerId });
       expect(screen.queryByTestId("toggle-cli-connect-btn")).toBeNull();
       expect(screen.queryByTestId("pool-cli-command")).toBeNull();
@@ -105,7 +81,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     }
   });
 
-  it("ensures every defined cliCommand across providerBrands maps to a supported Omega CLI vendor and flag set (OME-1519)", () => {
+  it("ensures every defined cliCommand across providerBrands maps to a supported Omega CLI vendor and flag set", () => {
     const allProviders = [
       ...OFFICIAL_16_PROVIDERS,
       ...OAUTH_SUBSCRIPTION_PROVIDERS,
@@ -127,6 +103,24 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     expect(isSupportedOmegaCliLoginCommand("claude setup-token")).toBe(true);
     expect(isSupportedOmegaCliLoginCommand("claude setup-token --gateway https://gw.example")).toBe(false);
     expect(isSupportedOmegaCliLoginCommand("claude login")).toBe(false);
+  });
+
+  it("only shows pool CLI commands that print a subscription token to paste", () => {
+    // The pool dialog reads OAUTH_SUBSCRIPTION_PROVIDERS. Any command it shows
+    // must print a subscription token, so `omega login claude` (Anthropic
+    // Console API key) and `omega login codex` (API-key login) are rejected.
+    for (const provider of OAUTH_SUBSCRIPTION_PROVIDERS) {
+      if (provider.cliCommand != null) {
+        expect(
+          VENDOR_CLI_SUBSCRIPTION_TOKEN_COMMANDS,
+          `${provider.id}: ${provider.cliCommand}`,
+        ).toContain(provider.cliCommand);
+      }
+    }
+    expect(VENDOR_CLI_SUBSCRIPTION_TOKEN_COMMANDS).not.toContain("omega login claude");
+    expect(VENDOR_CLI_SUBSCRIPTION_TOKEN_COMMANDS).not.toContain("omega login codex");
+    const claude = OAUTH_SUBSCRIPTION_PROVIDERS.find((p) => p.id === "anthropic");
+    expect(claude.cliCommand).toBeUndefined();
   });
 
   it("saves Custom OAuth Client via /agentcc/account-pools/oauth/client-config and resets on provider switch", async () => {

@@ -103,7 +103,10 @@ describe("useKpis", () => {
       ),
     );
     expect(summary.result.current.rows[0].scores).toMatchObject({ task_completion: 0.75 });
-    expect(axios.get).toHaveBeenCalledWith(endpoints.testExecutions.kpis("ex-1"));
+    expect(axios.get).toHaveBeenCalledWith(
+      endpoints.testExecutions.kpis("ex-1"),
+      { signal: expect.any(AbortSignal) },
+    );
 
     // The summary's own observer resolved its freshness from the factory,
     // not a call-site override — the third field `kpisQueryOptions` exists

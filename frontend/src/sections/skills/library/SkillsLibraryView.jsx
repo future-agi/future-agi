@@ -47,6 +47,7 @@ import {
   FILTER_CATEGORY_LABELS,
   FRONTMATTER_KEY_FIELD,
   PANEL_PARAMS,
+  REGRESSION_LEFT_OFF_COPY,
   agentLabel,
   chipRemovalParams,
   clearedFilterParams,
@@ -55,11 +56,13 @@ import {
   filterFields,
   filterParams,
   filterRequest,
+  filterSearchParams,
   filtersToRows,
   hasFilters,
   noResultsCopy,
   readFilters,
   readSavedFilters,
+  regressionLeftOff,
   removeSavedFilters,
   rowsToContent,
   rowsToParams,
@@ -337,15 +340,18 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
 
   // Writes one user action to the URL in a single update. The router does not
   // queue functional updates, so a second call in the same event would lose
-  // the first call's changes.
+  // the first call's changes. A list (tag, label) repeats its key once per
+  // value, tag=a&tag=b; an empty one removes the key.
   const changeParams = (changes, resetPage = true) => {
     setParams(
       (previous) => {
         const next = new URLSearchParams(previous);
         if (resetPage) next.delete("page");
         Object.entries(changes).forEach(([key, value]) => {
-          if (value === "" || value == null) next.delete(key);
-          else next.set(key, String(value));
+          next.delete(key);
+          if (Array.isArray(value))
+            value.forEach((one) => next.append(key, String(one)));
+          else if (value !== "" && value != null) next.set(key, String(value));
         });
         return next;
       },
@@ -381,6 +387,9 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
   // The file-text phrase from the Filter panel's File text row, once it is
   // long enough to send. It stays in memory and is never written to the URL.
   const [filePhrase, setFilePhrase] = useState("");
+  // Whether the panel's last change asked for Last production change beside
+  // labels that leave it off (regressionLeftOff), so a note says so.
+  const [regressionDropped, setRegressionDropped] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   // The Filter pill itself, which takes the focus after Save.
   const filterTriggerRef = useRef(null);
@@ -434,7 +443,7 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
   const savedSnapshot = savedView
     ? JSON.stringify([
         filterParams(
-          readFilters(new URLSearchParams(savedView.params), { traces }),
+          readFilters(filterSearchParams(savedView.params), { traces }),
         ),
         savedView.phrase,
       ])
@@ -463,7 +472,7 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
     // Values that could never apply, even with skill traces on, stay out of
     // the URL, so a stale entry neither leaves dead params nor resets the page.
     const saved = filterParams(
-      readFilters(new URLSearchParams(stored), { traces: true }),
+      readFilters(filterSearchParams(stored), { traces: true }),
     );
     if (!Object.keys(saved).length) return;
     setSavedView({ params: saved, phrase: "" });
@@ -580,7 +589,7 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
   const agentName =
     listedAgentName ||
     (knownAgent?.id === filters.agentId ? knownAgent.name : "");
-  // The Tag row suggests the tags on this page and the URL's own tag; any
+  // The Tag row suggests the tags on this page and the URL's own tags; any
   // other tag can be typed into its value list. Joined into one string so
   // the suggestions change only when the tags do.
   const pageTags = catalogueRows
@@ -588,14 +597,14 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
     .join("\n");
   const tags = useMemo(
     () => [
-      ...new Set([filters.tag, ...pageTags.split("\n")].filter(Boolean)),
+      ...new Set([...filters.tag, ...pageTags.split("\n")].filter(Boolean)),
     ],
     [filters.tag, pageTags],
   );
-  // The panel offers the URL's own frontmatter key, label and agent even when
-  // they are not listed, so a shared link always has a row to show them.
+  // The panel offers the URL's own frontmatter key, labels and agent even
+  // when they are not listed, so a shared link always has a row to show them.
   const urlKey = filters.frontmatter?.key ?? "";
-  const urlLabel = filters.label;
+  const urlLabels = filters.label;
   // Only a first load shows as loading; a later read keeps the list on
   // screen, as Tracing's value lists do.
   const agentsLoading = Boolean(
@@ -608,7 +617,7 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
       filterFields({
         traces,
         frontmatterKey: urlKey,
-        label: urlLabel,
+        label: urlLabels,
         tags,
         agents,
         agentId: filters.agentId,
@@ -623,7 +632,7 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
     [
       traces,
       urlKey,
-      urlLabel,
+      urlLabels,
       tags,
       agents,
       filters.agentId,
@@ -668,12 +677,14 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
   // phrase while the build allows file search. Rows that leave no filter
   // param (the panel's Clear all among them) forget the saved filters too,
   // as Tracing's empty panel apply does; otherwise the next visit would bring
-  // back what was just cleared.
+  // back what was just cleared. A Last production change row that the labels
+  // beside it leave off is said so under the toolbar, not dropped silently.
   const applyPanel = (nextRows) => {
     const nextParams = rowsToParams(nextRows, { traces });
     if (PANEL_PARAMS.every((name) => nextParams[name] == null))
       removeSavedFilters(savedKey);
     changeParams(nextParams);
+    setRegressionDropped(regressionLeftOff(nextRows, { traces }));
     if (fileSearch) setFilePhrase(rowsToContent(nextRows));
   };
   // The empty state's Clear filters empties everything: the box, the filters,
@@ -681,6 +692,7 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
   // may be what left the list empty while the chips row is hidden.
   const clearSearchAndFilters = () => {
     setFilePhrase("");
+    setRegressionDropped(false);
     lastSearch.current = "";
     setTerm("");
     removeSavedFilters(savedKey);
@@ -703,6 +715,7 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
   const clearChips = () => {
     setPanelAnchor(null);
     setFilePhrase("");
+    setRegressionDropped(false);
     removeSavedFilters(savedKey);
     changeParams(clearedFilterParams());
   };
@@ -721,11 +734,13 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
     filterTriggerRef.current?.focus();
     enqueueSnackbar("Filters saved", { variant: "success" });
   };
-  // Removing any chip starts again from page 1.
+  // Removing any chip starts again from page 1, and ends the note about the
+  // panel's last change.
   const removeChip = (index) => {
     const key = chips[index]?.key;
     if (!key) return;
     setPanelAnchor(null);
+    setRegressionDropped(false);
     if (key === "content") setFilePhrase("");
     changeParams(chipRemovalParams(key));
   };
@@ -984,7 +999,8 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
             {/* Tracing's Filter pill and panel: Ask AI, then Basic | Query,
                 with the property picker's category sidebar. Each field, and
                 the frontmatter keys together, take one row or one token at a
-                time. A typed frontmatter key gets a row of its own, as
+                time; the Tag and Label rows take several values, any of which
+                matches. A typed frontmatter key gets a row of its own, as
                 Tracing's exact attribute does. A chip or "+" anchors the
                 panel to itself. Ask AI turns a sentence into these rows from
                 the panel's own fields and the values loaded here (this
@@ -1027,6 +1043,18 @@ function ScopedLibrary({ canWrite = false, savedKey = null }) {
               onChipClick={(_index, anchorEl) => openPanelAt(anchorEl)}
             />
           </Box>
+        )}
+        {/* The panel's last change asked for Last production change beside
+            labels that leave it off, so the list is not what it asked for. */}
+        {!firstRun && traces && regressionDropped && (
+          <Typography
+            role="status"
+            variant="s3"
+            color="text.secondary"
+            sx={{ mb: 1 }}
+          >
+            {REGRESSION_LEFT_OFF_COPY}
+          </Typography>
         )}
         {/* Above the results, since it can be what explains an empty list. */}
         {!waiting && !failed && skippedFiles > 0 && (

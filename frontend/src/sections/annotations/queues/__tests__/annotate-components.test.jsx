@@ -6,6 +6,7 @@
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { createTheme } from "@mui/material/styles";
 import {
+  fireEvent,
   render,
   screen,
   userEvent,
@@ -2454,7 +2455,6 @@ describe("AnnotationComparisonPanel", () => {
   });
 
   it("keeps request actions reachable when targeted feedback drafts grow", async () => {
-    const user = userEvent.setup();
     const manyLabels = Array.from({ length: 6 }, (_, index) => ({
       id: `ql-many-${index + 1}`,
       label_id: `label-many-${index + 1}`,
@@ -2487,33 +2487,35 @@ describe("AnnotationComparisonPanel", () => {
     );
 
     for (const label of manyLabels) {
-      await user.click(
+      fireEvent.click(
         screen.getByRole("button", {
           name: new RegExp(`feedback for ${label.name} / narda`, "i"),
         }),
       );
-      await user.type(
+      fireEvent.change(
         screen.getByLabelText(`Feedback for ${label.name} / Narda`),
-        `adjust ${label.name}`,
+        { target: { value: `adjust ${label.name}` } },
       );
     }
 
-    const actionBar = screen.getByTestId("review-action-bar");
-    const summary = screen.getByTestId("review-feedback-draft-summary");
-    const draftList = screen.getByTestId("review-feedback-draft-list");
+    await waitFor(() => {
+      const actionBar = screen.getByTestId("review-action-bar");
+      const summary = screen.getByTestId("review-feedback-draft-summary");
+      const draftList = screen.getByTestId("review-feedback-draft-list");
 
-    expect(actionBar).toContainElement(summary);
-    expect(actionBar).toContainElement(draftList);
-    expect(draftList).toHaveAttribute("data-scroll-locked", "true");
-    expect(
-      within(summary).getByText(`${manyLabels.length} targeted`),
-    ).toBeInTheDocument();
-    expect(
-      within(actionBar).getByRole("button", { name: /request changes/i }),
-    ).toBeEnabled();
-    expect(
-      within(actionBar).getByRole("button", { name: /approve/i }),
-    ).toBeDisabled();
+      expect(actionBar).toContainElement(summary);
+      expect(actionBar).toContainElement(draftList);
+      expect(draftList).toHaveAttribute("data-scroll-locked", "true");
+      expect(
+        within(summary).getByText(`${manyLabels.length} targeted`),
+      ).toBeInTheDocument();
+      expect(
+        within(actionBar).getByRole("button", { name: /request changes/i }),
+      ).toBeEnabled();
+      expect(
+        within(actionBar).getByRole("button", { name: /approve/i }),
+      ).toBeDisabled();
+    });
   });
 
   it("does not offer targeted feedback for annotators without a submitted score", () => {

@@ -3,14 +3,14 @@ import { useMemo, useState } from "react";
 import {
   Alert,
   Box,
-  Button,
   IconButton,
+  Link,
   Stack,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import SideDrawer from "../components/SideDrawer";
-import { BTN_SX, T12, T13, T14 } from "../buildDrawer/drawerStyles";
+import { T12, T13, T14 } from "../buildDrawer/drawerStyles";
 import { readyEnvironmentFrom } from "../buildDrawer/readyEnvironments";
 import ReadyEnvironmentPanel from "../buildDrawer/starts/ReadyEnvironmentPanel";
 import { StartCard } from "../buildDrawer/starts/startBits";
@@ -21,6 +21,13 @@ import SupportTag from "./SupportTag";
 import { formatCardMetaLine, formatSplitLabel } from "./catalogueParams";
 
 const ENTRY_DRAWER_WIDTH = { xs: "100vw", md: 760 };
+
+const LINK_OUT_SX = {
+  ...T13,
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 0.5,
+};
 
 const HEADER_SX = {
   px: 2.5,
@@ -263,23 +270,16 @@ export default function CatalogueEntryDrawer({
                           .join(" · ")}
                       </span>
                       {entry.source_url && (
-                        <Button
-                          component="a"
+                        <Link
                           href={entry.source_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          size="small"
-                          color="inherit"
-                          endIcon={
-                            <Iconify
-                              icon="solar:arrow-right-up-linear"
-                              width={13}
-                            />
-                          }
-                          sx={{ ...BTN_SX, px: 0.75 }}
+                          underline="always"
+                          sx={LINK_OUT_SX}
                         >
                           View on source
-                        </Button>
+                          <Iconify icon="solar:arrow-right-up-linear" width={13} />
+                        </Link>
                       )}
                     </Stack>
                   </DetailRow>
@@ -334,24 +334,16 @@ export default function CatalogueEntryDrawer({
                   useFlexGap
                 >
                   {entry.source_url && (
-                    <Button
-                      component="a"
+                    <Link
                       href={entry.source_url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      size="small"
-                      variant="outlined"
-                      color="inherit"
-                      endIcon={
-                        <Iconify
-                          icon="solar:arrow-right-up-linear"
-                          width={13}
-                        />
-                      }
-                      sx={{ ...BTN_SX, borderColor: "divider" }}
+                      underline="always"
+                      sx={LINK_OUT_SX}
                     >
                       View on source
-                    </Button>
+                      <Iconify icon="solar:arrow-right-up-linear" width={13} />
+                    </Link>
                   )}
                   <InterestAction
                     entryKey={entry.entry_key}

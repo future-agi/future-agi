@@ -4,6 +4,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCapabilities } from "src/hooks/useCapabilities";
 
 import { isDeploymentsOff } from "../deployments/lib/engineHint";
+import {
+  SANDBOXES_UNAVAILABLE,
+  isSandboxesOff,
+} from "../sandboxes/lib/offerCopy";
+import { isRouteRefusedByGateway } from "../sandboxes/lib/routeCapabilities";
 import { isOmegaConsoleEnabled } from "./flags";
 
 import {
@@ -41,6 +46,61 @@ function hasDeploymentsEngineMissing(queryClient, workspaceId) {
   );
 }
 
+function isSandboxesDeploymentOffData(data) {
+  if (!data || typeof data !== "object") {
+    return false;
+  }
+  if (data.facts?.marker === "deployment-off") {
+    return true;
+  }
+  const refusal = data.caps?.createRefusal;
+  return (
+    refusal?.code === SANDBOXES_UNAVAILABLE &&
+    (!refusal.field || refusal.field === "deployment")
+  );
+}
+
+function sandboxesQueryNeedsSetup(query) {
+  if (!query) {
+    return null;
+  }
+  const { status, error, data } = query.state;
+  if (status === "error") {
+    if (isSandboxesOff(error) || isRouteRefusedByGateway(error)) {
+      return true;
+    }
+    return isSandboxesDeploymentOffData(data);
+  }
+  if (status === "success") {
+    return isSandboxesDeploymentOffData(data);
+  }
+  return null;
+}
+
+function hasSandboxesSetupMissing(queryClient, workspaceId) {
+  if (workspaceId === null || workspaceId === undefined || workspaceId === "") {
+    return false;
+  }
+  const cache = queryClient.getQueryCache();
+  const listResult = sandboxesQueryNeedsSetup(
+    cache.find({
+      queryKey: ["omega-sandboxes", workspaceId, "list"],
+      exact: true,
+    }),
+  );
+  if (listResult !== null) {
+    return listResult;
+  }
+  return (
+    sandboxesQueryNeedsSetup(
+      cache.find({
+        queryKey: ["omega-sandboxes", workspaceId, "settings"],
+        exact: true,
+      }),
+    ) === true
+  );
+}
+
 /**
  * Product admission and hosted-withheld sidebar information share one cached
  * /api/capabilities/ observation. The informational rows never change
@@ -52,7 +112,7 @@ export function useOmegaProducts({ workspaceId = null } = {}) {
     staleTime: isOmegaConsoleEnabled() ? ROLLOUT_STALE_MS : Infinity,
   });
   const queryClient = useQueryClient();
-  const subscribeDeployments = useCallback(
+  const subscribeQueryCache = useCallback(
     (onStoreChange) => queryClient.getQueryCache().subscribe(onStoreChange),
     [queryClient],
   );
@@ -61,8 +121,17 @@ export function useOmegaProducts({ workspaceId = null } = {}) {
     [queryClient, workspaceId],
   );
   const deploymentsEngineMissing = useSyncExternalStore(
-    subscribeDeployments,
+    subscribeQueryCache,
     getDeploymentsMissing,
+    () => false,
+  );
+  const getSandboxesMissing = useCallback(
+    () => hasSandboxesSetupMissing(queryClient, workspaceId),
+    [queryClient, workspaceId],
+  );
+  const sandboxesSetupMissing = useSyncExternalStore(
+    subscribeQueryCache,
+    getSandboxesMissing,
     () => false,
   );
   return useMemo(() => {
@@ -101,10 +170,16 @@ export function useOmegaProducts({ workspaceId = null } = {}) {
         isNotAdmitted(data?.features?.[capabilityIdFor(product)]),
       needsSetup: (product) =>
         isSelfHosted &&
-        product === OMEGA_PRODUCT.DEPLOYMENTS &&
-        deploymentsEngineMissing,
+        ((product === OMEGA_PRODUCT.DEPLOYMENTS && deploymentsEngineMissing) ||
+          (product === OMEGA_PRODUCT.SANDBOXES && sandboxesSetupMissing)),
     };
-  }, [data, isLoading, isError, deploymentsEngineMissing]);
+  }, [
+    data,
+    isLoading,
+    isError,
+    deploymentsEngineMissing,
+    sandboxesSetupMissing,
+  ]);
 }
 
 export function useOmegaProductStatus(product) {

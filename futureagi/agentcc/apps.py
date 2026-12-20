@@ -10,4 +10,7 @@ class AgentccConfig(AppConfig):
     label = "prism"
 
     def ready(self) -> None:
-        from agentcc import mcp_vendor_signals  # noqa: F401
+        from agentcc import (
+            deployment_grant_signals,  # noqa: F401
+            mcp_vendor_signals,  # noqa: F401
+        )

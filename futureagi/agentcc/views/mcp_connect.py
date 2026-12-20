@@ -21,7 +21,9 @@ organization's one account on a shared server whose credential kind is
 oauth (CN24): an Owner or Admin only.
 """
 
+import html
 import logging
+import re
 from urllib.parse import unquote, urlencode, urlsplit, urlunsplit
 
 from django.conf import settings
@@ -334,6 +336,97 @@ class MCPDisconnectView(_ConnectView):
         )
 
 
+_END_USER_REASONS = {
+    "invalid_state": "This sign-in link was already used or is not valid.",
+    "expired": "This sign-in link has expired.",
+    "browser_mismatch": "This sign-in was started in another browser.",
+    "denied": "You declined access, so nothing was connected.",
+    "issuer_mismatch": "The sign-in came back from a different server.",
+    "invalid_response": "The server's answer was incomplete.",
+    "server_changed": "The server changed while you were signing in.",
+    "exchange_failed": "The server did not issue a token.",
+    "client_changed": "The sign-in settings changed while you were signing in.",
+    "confirm_required": "The app has not confirmed this connection yet.",
+    "microsoft_coming_soon": microsoft.MESSAGE,
+}
+
+
+_RETRY_PATH = re.compile(r"/agentcc/hosted-connect/[\w-]+/[\w-]+/continue/")
+
+
+def _end_user_callback_page(result, status):
+    """The page after an organization's end user signs in at the vendor. It
+    names the organization they came from and the vendor, never the console:
+    they have no Future AGI account. A return button appears for the URL the
+    organization's backend chose when it minted the link."""
+    from agentcc.views.hosted_connect import (  # noqa: PLC0415
+        _end_page,
+        _ident,
+        _nobr,
+        _nw,
+    )
+
+    org = _nobr(html.escape(result.end_user_org))
+    server = html.escape(result.end_user_server)
+    vendor = _nw(server) if server else "your account"
+    if result.ok:
+        ident = _ident(org, server, result.end_user_icon)
+        heading = f"{org} is connected to {vendor}" if server else f"{org} is connected"
+        account = getattr(result, "end_user_account", "") or ""
+        text = (
+            f"<p>Connected as <strong>{html.escape(account)}</strong>.</p>"
+            if account
+            else ""
+        )
+        owned = f"your {vendor} account" if server else "your account"
+        text += (
+            f"<p>{org} can now use {owned}. To disconnect later, go to "
+            f"{org or 'the app'}.</p>"
+        )
+        return _end_page(
+            heading,
+            text,
+            app=org,
+            return_to=result.return_to,
+            closing=False,
+            status=status,
+            ident=ident,
+            state="ok",
+            after='<p class="muted">You can close this tab.</p>',
+        )
+    ident = _ident(org, server, result.end_user_icon, off=True)
+    reason = _END_USER_REASONS.get(result.reason, "The sign-in did not complete.")
+    declined = result.reason == "denied"
+    retry = (getattr(result, "end_user_retry", "") or "") if declined else ""
+    if not _RETRY_PATH.fullmatch(retry):
+        retry = ""
+    if declined:
+        account = f"your {vendor} account" if server else "your account"
+        text = f"<p>You chose not to let {org} access {account}.</p>"
+        if not retry:
+            text += (
+                f'<p class="muted">To connect later, go back to {org} and choose '
+                "Connect.</p>"
+            )
+    else:
+        text = (
+            f"<p>{html.escape(reason)}</p>"
+            f'<p class="muted">Go back to {org} and start again.</p>'
+        )
+    return _end_page(
+        "Not connected",
+        text,
+        app=org,
+        return_to=result.return_to,
+        action=html.escape(retry, quote=True),
+        action_label="Try again",
+        action_secondary=True,
+        status=status,
+        ident=ident,
+        state="neutral" if declined else "error",
+    )
+
+
 def _console_callback_copy(result):
     app = result.app_name or "this app"
     if result.stored and result.reason in {"gateway_unreachable", "cleanup_pending"}:
@@ -405,6 +498,11 @@ def connect_callback(request):
     except connect.ConnectRefused as refused:
         result = connect.CompleteResult(False, refused.code)
         status = refused.status
+    if result.end_user_org:
+        response = _end_user_callback_page(result, status)
+        if result.cookie_name:
+            response.delete_cookie(result.cookie_name, path="/", samesite="Lax")
+        return response
     heading, detail, icon, outcome = _console_callback_copy(result)
     body = render_to_string(
         "agentcc/mcp_connect_callback.html",

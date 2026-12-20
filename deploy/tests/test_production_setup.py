@@ -42,6 +42,7 @@ APPLICATION_SECRETS = (
 
 
 RETAINED_PEPPER_LINE = f'FI_API_SECRET_PEPPER="{"p" * 64}"\n'.encode()
+RETAINED_EXECUTOR_TOKEN_LINE = f'CODE_EXECUTOR_API_TOKEN="{"t" * 64}"\n'.encode()
 PUBLISHED_PEPPER = "local-dev-only-api-secret-pepper-replace-me"
 PLACEHOLDER_PEPPER = "CHANGEME-api-secret-pepper"
 OLDER_PEPPER = "an-older-operator-pepper-0123456789abcdef"
@@ -702,7 +703,7 @@ else:
 
     def test_existing_configuration_is_never_overwritten_or_secrets_regenerated(self):
         original = self.write_config(
-            b"# operator-owned retained credentials\n" + RETAINED_PEPPER_LINE
+            b"# operator-owned retained credentials\n" + RETAINED_PEPPER_LINE + RETAINED_EXECUTOR_TOKEN_LINE
         )
         result = self.run_setup("--skip-up", stdin="yes\n")
         self.assertEqual(result.returncode, 0)
@@ -776,7 +777,7 @@ else:
 
     def test_invalid_retained_config_is_not_silently_repaired(self):
         original = self.write_config(
-            b"# missing required credentials\n" + RETAINED_PEPPER_LINE
+            b"# missing required credentials\n" + RETAINED_PEPPER_LINE + RETAINED_EXECUTOR_TOKEN_LINE
         )
         result = self.run_setup("--non-interactive", "--skip-up", SETUP_TEST_INVALID_CONFIG="1")
         self.assertNotEqual(result.returncode, 0)
@@ -788,7 +789,7 @@ else:
         original = self.write_config(
             b"# installed catalog credentials must come from this file\n"
             + RETAINED_PEPPER_LINE
-            + RETAINED_PEPPER_LINE
+            + RETAINED_EXECUTOR_TOKEN_LINE
         )
         result = self.run_setup("--non-interactive", "--skip-up", SETUP_TEST_FILE_CREDENTIALS_ONLY="1")
         self.assertEqual(result.returncode, 0)
@@ -882,7 +883,7 @@ else:
         for index, (label, original, expected_retired) in enumerate(cases, start=1):
             with self.subTest(case=label):
                 # Owner-only, with the admin token the Compose helper requires.
-                self.write_config(original)
+                self.write_config(original + RETAINED_EXECUTOR_TOKEN_LINE)
                 result = self.run_setup("--non-interactive", "--skip-up")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 expected_pepper = format(index, "x").rjust(64, "a")
@@ -898,6 +899,61 @@ else:
                 again = self.run_setup("--non-interactive", "--skip-up")
                 self.assertEqual(again.returncode, 0, again.stderr)
                 self.assertEqual(self.config.read_bytes(), after)
+
+    def test_fresh_setup_replaces_weak_or_short_ambient_pepper_and_is_idempotent(self):
+        import re
+
+        cases = (
+            ("published", PUBLISHED_PEPPER),
+            ("placeholder", PLACEHOLDER_PEPPER),
+            ("short", "too-short-pepper"),
+            ("31_chars", "x" * 31),
+        )
+        for label, ambient in cases:
+            with self.subTest(case=label):
+                if self.config.exists():
+                    self.config.unlink()
+                result = self.run_setup(
+                    "--non-interactive", "--skip-up", FI_API_SECRET_PEPPER=ambient
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                text = self.config.read_text(encoding="utf-8")
+                match = re.search(
+                    r'^FI_API_SECRET_PEPPER=["\x27]?([0-9a-f]{64})["\x27]?$',
+                    text,
+                    re.MULTILINE,
+                )
+                self.assertIsNotNone(
+                    match, "64-hex FI_API_SECRET_PEPPER was not generated"
+                )
+                assert match is not None
+                generated = match.group(1)
+                self.assertNotEqual(generated, ambient)
+                self.assertGreaterEqual(len(generated), 32)
+                self.assertNotIn(generated, result.stdout + result.stderr)
+                self.assert_compose_credentials({"FI_API_SECRET_PEPPER": generated})
+                # Re-running setup keeps the generated pepper byte-identical.
+                after = self.config.read_bytes()
+                again = self.run_setup(
+                    "--non-interactive", "--skip-up", FI_API_SECRET_PEPPER=ambient
+                )
+                self.assertEqual(again.returncode, 0, again.stderr)
+                self.assertEqual(self.config.read_bytes(), after)
+
+    def test_existing_config_rotation_ignores_short_ambient_pepper(self):
+        self.write_config(b"SECRET_KEY=retained\n" + RETAINED_EXECUTOR_TOKEN_LINE)
+        result = self.run_setup(
+            "--non-interactive", "--skip-up", FI_API_SECRET_PEPPER="short-ambient"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected_pepper = format(1, "x").rjust(64, "a")
+        self.assert_compose_credentials(
+            {
+                "SECRET_KEY": "retained",
+                "FI_API_SECRET_PEPPER": expected_pepper,
+                "FI_API_SECRET_PEPPERS_RETIRED": PUBLISHED_PEPPER,
+            }
+        )
 
 
 if __name__ == "__main__":

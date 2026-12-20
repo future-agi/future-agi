@@ -15,6 +15,10 @@ import { validateContractedRequestConfig } from "src/api/contracts/openapi-contr
 import { useRequestVolume } from "../hooks/useRequestLogs";
 
 const api = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock("../../shell/page-status", async (importOriginal) => ({
+  ...(await importOriginal()),
+  isGatewayControlHidden: () => false,
+}));
 vi.mock("src/utils/axios", () => ({
   default: { get: (...args) => api.get(...args) },
   endpoints: {

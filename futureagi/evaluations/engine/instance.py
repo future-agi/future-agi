@@ -205,7 +205,13 @@ def resolve_pass_threshold(
     runtime_config: dict | None = None,
     resolved_version=None,
 ) -> float:
-    """Priority: runtime_config[run_config][pass_threshold] > runtime_config[pass_threshold] > resolved_version.pass_threshold > eval_template.pass_threshold > 0.5."""
+    """Priority: runtime_config[run_config][pass_threshold] > runtime_config[pass_threshold] > resolved_version.pass_threshold (or config_snapshot fallback) > eval_template.pass_threshold > 0.5.
+
+    When building from saved versions is enabled and a non-composite template
+    has a resolved version whose pass_threshold (and config_snapshot fallback)
+    is None, stop at the version and return 0.5 instead of falling through to
+    eval_template.pass_threshold.
+    """
     if isinstance(runtime_config, dict):
         run_config = runtime_config.get("run_config") or {}
         if (
@@ -217,9 +223,21 @@ def resolve_pass_threshold(
             return float(runtime_config["pass_threshold"])
 
     if resolved_version is not None:
-        version_threshold = getattr(resolved_version, "pass_threshold", None)
+        from model_hub.services.eval_template_as_of import (
+            COMPOSITE,
+            resolve_version_snapshot_field,
+        )
+
+        version_threshold = resolve_version_snapshot_field(
+            resolved_version, "pass_threshold"
+        )
         if version_threshold is not None:
             return float(version_threshold)
+        from evaluations.engine.version_switch import build_from_version_enabled
+
+        if build_from_version_enabled():
+            if getattr(eval_template, "template_type", None) != COMPOSITE:
+                return 0.5
 
     template_threshold = getattr(eval_template, "pass_threshold", None)
     if template_threshold is not None:
@@ -1170,6 +1188,10 @@ def create_eval_instance(
         kb_id=kb_id,
         is_futureagi=is_futureagi,
     )
+    has_authorized_org = isinstance(config, dict) and "organization_id" in config
+    has_authorized_ws = isinstance(config, dict) and "workspace_id" in config
+    authorized_org_id = config.get("organization_id") if has_authorized_org else None
+    authorized_ws_id = config.get("workspace_id") if has_authorized_ws else None
 
     if pinned_run:
         # A pinned version's prompt overrides; its model was chosen above.
@@ -1228,7 +1250,12 @@ def create_eval_instance(
         and not has_function_params_schema(_template_config)
         and eval_type_id_check != "CustomCodeEval"
     ):
-        config = _template_config.get("config")
+        raw_func_config = _template_config.get("config")
+        config = (
+            dict(raw_func_config)
+            if isinstance(raw_func_config, dict)
+            else raw_func_config
+        )
 
     # Add knowledge base if provided
     if kb_id and config:
@@ -1262,8 +1289,17 @@ def create_eval_instance(
         config.pop("user_id", None)
     elif config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):
         # A user id in a stored or request-supplied configuration never names
-        # the member an evaluator acts as.
+        # the member an evaluator acts as, and a template's function_eval config
+        # must not replace the run's authorized organization or workspace.
         config.pop("user_id", None)
+        if has_authorized_org:
+            config["organization_id"] = authorized_org_id
+        else:
+            config.pop("organization_id", None)
+        if has_authorized_ws:
+            config["workspace_id"] = authorized_ws_id
+        else:
+            config.pop("workspace_id", None)
         if eval_type_id == "AgentEvaluator" and actor_user_id is not None:
             config["user_id"] = str(actor_user_id)
 

@@ -31,7 +31,12 @@ import {
   uploadTitleFor,
 } from "src/sections/agent-playground/connect/uploadKind";
 import usePanelBuild from "../../hooks/usePanelBuild";
-import { buildDraftKey, readBuildDraft, saveBuildDraft } from "../buildDraft";
+import {
+  buildDraftKey,
+  readBuildDraft,
+  saveBuildDraft,
+  splitEnvDraftValues,
+} from "../buildDraft";
 import { DEFAULT_SCENARIOS } from "../../panels/scenarioCountRules";
 import { T12 } from "../drawerStyles";
 import CodeEnvValues from "./CodeEnvValues";
@@ -145,7 +150,18 @@ const formFor = (picked) => {
 };
 
 const restoredForm = (saved) =>
-  saved?.form ? { ...formFor(saved.picked), ...saved.form, values: {} } : null;
+  saved?.form
+    ? {
+        ...formFor(saved.picked),
+        ...saved.form,
+        values: splitEnvDraftValues(saved.form.values).plainValues,
+      }
+    : null;
+
+const restoredDroppedSecrets = (saved) =>
+  Array.isArray(saved?.droppedSecrets)
+    ? saved.droppedSecrets.filter((n) => typeof n === "string" && n.trim())
+    : [];
 
 export default function ConnectCodeForm({
   kind,
@@ -160,6 +176,9 @@ export default function ConnectCodeForm({
   const [saved] = useState(() => readBuildDraft(formKey));
   const [picked, setPicked] = useState(saved?.picked || null);
   const [form, setForm] = useState(() => restoredForm(saved));
+  const [droppedSecrets, setDroppedSecrets] = useState(() =>
+    restoredDroppedSecrets(saved),
+  );
   const [flowKind, setFlowKind] = useState(null);
   const [preflightRequired, setPreflightRequired] = useState([]);
   const [preflightFeedback, setPreflightFeedback] = useState({
@@ -189,9 +208,22 @@ export default function ConnectCodeForm({
       saveBuildDraft(formKey, {});
       return;
     }
-    const { values: _values, ...kept } = form;
-    saveBuildDraft(formKey, { picked, form: kept });
-  }, [formKey, picked, form]);
+    const { values, ...kept } = form;
+    const { plainValues, filledSecretNames } = splitEnvDraftValues(values);
+    const reenterSecrets = [
+      ...new Set([
+        ...filledSecretNames,
+        ...droppedSecrets.filter(
+          (name) => !String(values?.[name] ?? "").trim(),
+        ),
+      ]),
+    ];
+    saveBuildDraft(formKey, {
+      picked,
+      form: { ...kept, values: plainValues },
+      droppedSecrets: reenterSecrets,
+    });
+  }, [formKey, picked, form, droppedSecrets]);
 
   const { resetPreflight } = build;
   useEffect(() => {
@@ -200,6 +232,7 @@ export default function ConnectCodeForm({
       resetPreflight();
       setPicked(null);
       setForm(null);
+      setDroppedSecrets([]);
     });
     return () => onBackStep(layerAt, null);
   }, [picked, onBackStep, layerAt, resetPreflight]);
@@ -234,6 +267,7 @@ export default function ConnectCodeForm({
           });
           setPicked(next);
           setForm(formFor(next));
+          setDroppedSecrets([]);
         }}
       />
     );
@@ -400,7 +434,13 @@ export default function ConnectCodeForm({
           choiceGroups={preflightChoices}
           requiredChoices={scanChoices}
           values={form.values}
-          onValues={set("values")}
+          onValues={(nextValues) => {
+            set("values")(nextValues);
+            setDroppedSecrets((prev) =>
+              prev.filter((name) => !String(nextValues?.[name] ?? "").trim()),
+            );
+          }}
+          reenterNames={droppedSecrets}
           extra={form.extra}
           onExtra={set("extra")}
           egress={form.egress}

@@ -227,4 +227,354 @@ describe("Agent infrastructure sidebar group", () => {
       ?.items.find((item) => item.title === "Deployments");
     expect(deploymentsNull?.info).toBeUndefined();
   });
+
+  it("omits Sandboxes on OSS when Sandboxes is not admitted while other Omega products are listed", () => {
+    const sections = navFor({
+      display_mode: "oss",
+      metrics_enabled: true,
+      features: {
+        omega_studio_tab: admitted,
+        omega_deployments: admitted,
+        omega_sandboxes: notAdmitted,
+        omega_hub: admitted,
+      },
+    });
+
+    const group = sections.find((s) => s.subheader === "Agent infrastructure");
+    expect(group?.items.map((item) => [item.title, item.path])).toEqual([
+      ["Studio", "/dashboard/studio"],
+      ["Deployments", "/dashboard/deployments"],
+      ["Hub", "/dashboard/hub"],
+    ]);
+  });
+
+  it("labels Sandboxes Set up on OSS when the active workspace reports deployment-off in list data", () => {
+    const capabilities = {
+      display_mode: "oss",
+      metrics_enabled: true,
+      features: {
+        omega_studio_tab: admitted,
+        omega_deployments: admitted,
+        omega_sandboxes: admitted,
+        omega_hub: admitted,
+      },
+    };
+
+    const sectionsFromRefusal = navFor(capabilities, (qc) => {
+      qc.setQueryData(["omega-sandboxes", "ws-1", "list"], {
+        sandboxes: [],
+        caps: {
+          createRefusal: {
+            field: "deployment",
+            code: "sandboxes_unavailable",
+            reason: "Sandboxes are not enabled on this deployment.",
+          },
+        },
+      });
+    });
+
+    const groupA = sectionsFromRefusal.find(
+      (s) => s.subheader === "Agent infrastructure",
+    );
+    const sandboxesA = groupA?.items.find((item) => item.title === "Sandboxes");
+    expect(sandboxesA?.path).toBe("/dashboard/sandboxes");
+    expect(sandboxesA?.info?.props?.children).toBe("Set up");
+    expect(
+      groupA?.items.find((item) => item.title === "Studio")?.info,
+    ).toBeUndefined();
+
+    cleanup();
+    queryClient?.clear();
+
+    const sectionsFromFacts = navFor(capabilities, (qc) => {
+      qc.setQueryData(["omega-sandboxes", "ws-1", "list"], {
+        sandboxes: [],
+        facts: { marker: "deployment-off" },
+      });
+    });
+
+    const sandboxesB = sectionsFromFacts
+      .find((s) => s.subheader === "Agent infrastructure")
+      ?.items.find((item) => item.title === "Sandboxes");
+    expect(sandboxesB?.path).toBe("/dashboard/sandboxes");
+    expect(sandboxesB?.info?.props?.children).toBe("Set up");
+  });
+
+  it("labels Sandboxes Set up on OSS when the active workspace list fails with sandboxes_unavailable or gateway refusal", () => {
+    const capabilities = {
+      display_mode: "oss",
+      metrics_enabled: true,
+      features: {
+        omega_studio_tab: admitted,
+        omega_deployments: admitted,
+        omega_sandboxes: admitted,
+        omega_hub: admitted,
+      },
+    };
+
+    const sectionsUnavailable = navFor(capabilities, (qc) => {
+      const query = qc
+        .getQueryCache()
+        .build(qc, { queryKey: ["omega-sandboxes", "ws-1", "list"] });
+      query.setState({
+        status: "error",
+        error: new OmegaError({
+          state: "unavailable",
+          status: 503,
+          code: "sandboxes_unavailable",
+        }),
+      });
+    });
+
+    const sandboxesUnavailable = sectionsUnavailable
+      .find((s) => s.subheader === "Agent infrastructure")
+      ?.items.find((item) => item.title === "Sandboxes");
+    expect(sandboxesUnavailable?.path).toBe("/dashboard/sandboxes");
+    expect(sandboxesUnavailable?.info?.props?.children).toBe("Set up");
+
+    cleanup();
+    queryClient?.clear();
+
+    const sectionsGatewayRefused = navFor(capabilities, (qc) => {
+      const query = qc
+        .getQueryCache()
+        .build(qc, { queryKey: ["omega-sandboxes", "ws-1", "list"] });
+      query.setState({
+        status: "error",
+        error: new OmegaError({
+          state: "refused",
+          status: 403,
+          code: "route_not_in_manifest",
+        }),
+      });
+    });
+
+    const sandboxesRefused = sectionsGatewayRefused
+      .find((s) => s.subheader === "Agent infrastructure")
+      ?.items.find((item) => item.title === "Sandboxes");
+    expect(sandboxesRefused?.path).toBe("/dashboard/sandboxes");
+    expect(sandboxesRefused?.info?.props?.children).toBe("Set up");
+  });
+
+  it("keeps Sandboxes normal on OSS when usable, on workspace size/template refusals, or on transient host outages", () => {
+    const capabilities = {
+      display_mode: "oss",
+      metrics_enabled: true,
+      features: {
+        omega_studio_tab: admitted,
+        omega_deployments: admitted,
+        omega_sandboxes: admitted,
+        omega_hub: admitted,
+      },
+    };
+
+    const healthySections = navFor(capabilities, (qc) => {
+      qc.setQueryData(["omega-sandboxes", "ws-1", "list"], {
+        sandboxes: [{ id: "sbx_1", state: "active" }],
+        caps: { sizes: [{ id: "small", available: true }] },
+      });
+    });
+    const healthySandboxes = healthySections
+      .find((s) => s.subheader === "Agent infrastructure")
+      ?.items.find((item) => item.title === "Sandboxes");
+    expect(healthySandboxes?.path).toBe("/dashboard/sandboxes");
+    expect(healthySandboxes?.info).toBeUndefined();
+
+    cleanup();
+    queryClient?.clear();
+
+    const workspaceRefusalSections = navFor(capabilities, (qc) => {
+      qc.setQueryData(["omega-sandboxes", "ws-1", "list"], {
+        sandboxes: [],
+        caps: {
+          createRefusal: {
+            field: "size",
+            code: "sandboxes_unavailable",
+            reason: "No offered size can run on this deployment.",
+          },
+        },
+      });
+    });
+    expect(
+      workspaceRefusalSections
+        .find((s) => s.subheader === "Agent infrastructure")
+        ?.items.find((item) => item.title === "Sandboxes")?.info,
+    ).toBeUndefined();
+
+    cleanup();
+    queryClient?.clear();
+
+    const transientOutageSections = navFor(capabilities, (qc) => {
+      const query = qc
+        .getQueryCache()
+        .build(qc, { queryKey: ["omega-sandboxes", "ws-1", "list"] });
+      query.setState({
+        status: "error",
+        error: new OmegaError({
+          state: "unavailable",
+          status: 503,
+          code: "sandboxes_unavailable",
+          reason: "sandbox_host_unreachable",
+        }),
+      });
+    });
+    expect(
+      transientOutageSections
+        .find((s) => s.subheader === "Agent infrastructure")
+        ?.items.find((item) => item.title === "Sandboxes")?.info,
+    ).toBeUndefined();
+  });
+
+  it("scopes Sandboxes Set up badge strictly to the active workspace and reads settings fallback", () => {
+    const capabilities = {
+      display_mode: "oss",
+      metrics_enabled: true,
+      features: {
+        omega_studio_tab: admitted,
+        omega_deployments: admitted,
+        omega_sandboxes: admitted,
+        omega_hub: admitted,
+      },
+    };
+    const seedWorkspaces = (qc) => {
+      qc.setQueryData(["omega-sandboxes", "ws-a", "list"], {
+        sandboxes: [],
+        caps: {
+          createRefusal: {
+            field: "deployment",
+            code: "sandboxes_unavailable",
+          },
+        },
+      });
+      qc.setQueryData(["omega-sandboxes", "ws-b", "list"], {
+        sandboxes: [],
+        caps: { sizes: [{ id: "small", available: true }] },
+      });
+      qc.setQueryData(["omega-sandboxes", "ws-d", "settings"], {
+        caps: {
+          createRefusal: {
+            field: "deployment",
+            code: "sandboxes_unavailable",
+          },
+        },
+      });
+    };
+
+    activeWorkspaceId = "ws-a";
+    const sandboxesA = navFor(capabilities, seedWorkspaces)
+      .find((s) => s.subheader === "Agent infrastructure")
+      ?.items.find((item) => item.title === "Sandboxes");
+    expect(sandboxesA?.info?.props?.children).toBe("Set up");
+
+    cleanup();
+    queryClient?.clear();
+    activeWorkspaceId = "ws-b";
+    const sandboxesB = navFor(capabilities, seedWorkspaces)
+      .find((s) => s.subheader === "Agent infrastructure")
+      ?.items.find((item) => item.title === "Sandboxes");
+    expect(sandboxesB?.info).toBeUndefined();
+
+    cleanup();
+    queryClient?.clear();
+    activeWorkspaceId = "ws-c";
+    const sandboxesC = navFor(capabilities, seedWorkspaces)
+      .find((s) => s.subheader === "Agent infrastructure")
+      ?.items.find((item) => item.title === "Sandboxes");
+    expect(sandboxesC?.info).toBeUndefined();
+
+    cleanup();
+    queryClient?.clear();
+    activeWorkspaceId = null;
+    const sandboxesNull = navFor(capabilities, seedWorkspaces)
+      .find((s) => s.subheader === "Agent infrastructure")
+      ?.items.find((item) => item.title === "Sandboxes");
+    expect(sandboxesNull?.info).toBeUndefined();
+
+    cleanup();
+    queryClient?.clear();
+    activeWorkspaceId = "ws-d";
+    const sandboxesD = navFor(capabilities, seedWorkspaces)
+      .find((s) => s.subheader === "Agent infrastructure")
+      ?.items.find((item) => item.title === "Sandboxes");
+    expect(sandboxesD?.info?.props?.children).toBe("Set up");
+  });
+
+  it("shows the normal Sandboxes row for admitted cloud and enterprise deployments, and withheld row when hosted-withheld", () => {
+    const cloudAdmitted = navFor(
+      {
+        display_mode: "cloud",
+        metrics_enabled: true,
+        features: {
+          omega_studio_tab: admitted,
+          omega_deployments: admitted,
+          omega_sandboxes: admitted,
+          omega_hub: admitted,
+        },
+      },
+      (qc) => {
+        qc.setQueryData(["omega-sandboxes", "ws-1", "list"], {
+          sandboxes: [],
+          caps: {
+            createRefusal: {
+              field: "deployment",
+              code: "sandboxes_unavailable",
+            },
+          },
+        });
+      },
+    );
+    const cloudSandboxes = cloudAdmitted
+      .find((s) => s.subheader === "Agent infrastructure")
+      ?.items.find((item) => item.title === "Sandboxes");
+    expect(cloudSandboxes?.path).toBe("/dashboard/sandboxes");
+    expect(cloudSandboxes?.info).toBeUndefined();
+
+    cleanup();
+    queryClient?.clear();
+
+    const enterpriseAdmitted = navFor(
+      {
+        display_mode: "enterprise",
+        metrics_enabled: true,
+        features: {
+          omega_studio_tab: admitted,
+          omega_deployments: admitted,
+          omega_sandboxes: admitted,
+          omega_hub: admitted,
+        },
+      },
+      (qc) => {
+        qc.setQueryData(["omega-sandboxes", "ws-1", "list"], {
+          sandboxes: [{ id: "sbx_1", state: "active" }],
+          caps: { sizes: [{ id: "small", available: true }] },
+        });
+      },
+    );
+    const enterpriseSandboxes = enterpriseAdmitted
+      .find((s) => s.subheader === "Agent infrastructure")
+      ?.items.find((item) => item.title === "Sandboxes");
+    expect(enterpriseSandboxes?.path).toBe("/dashboard/sandboxes");
+    expect(enterpriseSandboxes?.info).toBeUndefined();
+
+    cleanup();
+    queryClient?.clear();
+
+    const cloudWithheld = navFor({
+      display_mode: "cloud",
+      metrics_enabled: true,
+      features: {
+        omega_studio_tab: admitted,
+        omega_deployments: notAdmitted,
+        omega_sandboxes: notAdmitted,
+        omega_part_hosted_sandboxes: notAdmitted,
+        omega_hub: admitted,
+      },
+    });
+    const withheldSandboxes = cloudWithheld
+      .find((s) => s.subheader === "Agent infrastructure")
+      ?.items.find((item) => item.title === "Sandboxes");
+    expect(withheldSandboxes?.inert).toBe(true);
+    expect(withheldSandboxes?.path).toBeUndefined();
+    expect(withheldSandboxes?.info).toBe("Not available in this deployment");
+  });
 });
