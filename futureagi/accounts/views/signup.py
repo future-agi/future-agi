@@ -867,7 +867,7 @@ def user_signup(request):
             }
         )
 
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - request boundary; any failure is a 400
         # Exception type only, no traceback or message: database errors (for
         # example a unique-constraint error from first_signup) can carry the
         # submitted email address in their text.
