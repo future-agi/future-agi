@@ -4,16 +4,19 @@ import LanguageDetector from "i18next-browser-languagedetector";
 
 import { localStorageGetItem } from "src/utils/storage-available";
 
-import { defaultLang } from "./config-lang";
+import { defaultLang, resolveSupportedLang } from "./config-lang";
 import translationEn from "./langs/en.json";
+import translationEs from "./langs/es.json";
 import translationFr from "./langs/fr.json";
+import translationPt from "./langs/pt.json";
 import translationVi from "./langs/vi.json";
 import translationCn from "./langs/cn.json";
 import translationAr from "./langs/ar.json";
 
 // ----------------------------------------------------------------------
 
-const lng = localStorageGetItem("i18nextLng", defaultLang.value);
+const storedLng = localStorageGetItem("i18nextLng", defaultLang.value);
+const lng = resolveSupportedLang(storedLng).value;
 
 i18n
   .use(LanguageDetector)
@@ -21,13 +24,15 @@ i18n
   .init({
     resources: {
       en: { translations: translationEn },
+      es: { translations: translationEs },
       fr: { translations: translationFr },
+      pt: { translations: translationPt },
       vi: { translations: translationVi },
       cn: { translations: translationCn },
       ar: { translations: translationAr },
     },
     lng,
-    fallbackLng: lng,
+    fallbackLng: defaultLang.value,
     debug: false,
     ns: ["translations"],
     defaultNS: "translations",

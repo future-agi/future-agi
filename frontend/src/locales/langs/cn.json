@@ -50,5 +50,20 @@
   "upgrade_to_pro": "升级到专业版",
   "demo": {
     "title": "Chinese"
+  },
+  "auth": {
+    "language": "语言",
+    "loginSubtitle": "欢迎回来，请登录以继续。",
+    "registerTitle": "创建您的账户",
+    "emailLabel": "电子邮箱",
+    "passwordLabel": "密码",
+    "forgotPassword": "忘记密码？",
+    "createAccount": "创建账户",
+    "createAnAccount": "创建账户",
+    "alreadyHaveAccount": "已有账户？",
+    "continueWithGoogle": "使用 Google 继续",
+    "continueWithGithub": "使用 GitHub 继续",
+    "continueWithSso": "使用 SSO/SAML 继续",
+    "signInWithPasskey": "使用通行密钥登录"
   }
 }

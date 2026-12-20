@@ -73,6 +73,7 @@ import {
   stripDenialParams,
 } from "./social-signup";
 import RecaptchaAlert from "./recaptcha-alert";
+import { useTranslate } from "src/locales/use-locales";
 
 // ----------------------------------------------------------------------
 
@@ -82,6 +83,7 @@ const NO_ACCOUNT =
 const INVALID = "Enter a valid Email and password combination";
 
 export default function JwtLoginView() {
+  const { t } = useTranslate();
   const { login } = useAuthContext();
   const postLoginPath = usePostLoginPath();
   const router = useRouter();
@@ -688,7 +690,11 @@ export default function JwtLoginView() {
     <>
       <div>
         <h1 className="sg-title">Log in to Future AGI</h1>
-        <div className="sg-sub">Welcome back. Log in to continue.</div>
+        <div className="sg-sub">
+          {t("auth.loginSubtitle", {
+            defaultValue: "Welcome back. Log in to continue.",
+          })}
+        </div>
       </div>
       <RegionSelect />
       {renderProviders}
@@ -789,7 +795,7 @@ export default function JwtLoginView() {
       )}
       <RHFField
         name="email"
-        label="Email address"
+        label={t("auth.emailLabel", { defaultValue: "Email address" })}
         placeholder="you@company.com"
         autoComplete="email"
         error={
@@ -808,7 +814,7 @@ export default function JwtLoginView() {
       />
       <RHFField
         name="password"
-        label="Password"
+        label={t("auth.passwordLabel", { defaultValue: "Password" })}
         placeholder="Enter your password"
         autoComplete="current-password"
         eye
@@ -823,7 +829,7 @@ export default function JwtLoginView() {
               });
             }}
           >
-            Forgot password?
+            {t("auth.forgotPassword", { defaultValue: "Forgot password?" })}
           </a>
         }
       />
@@ -840,7 +846,7 @@ export default function JwtLoginView() {
           <p className="sg-foot">
             New to Future AGI?{" "}
             <LinkBtn to={paths.auth.jwt.register + search}>
-              Create an account
+              {t("auth.createAnAccount", { defaultValue: "Create an account" })}
             </LinkBtn>
           </p>
         ))}

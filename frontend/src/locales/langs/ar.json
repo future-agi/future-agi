@@ -50,5 +50,20 @@
   "upgrade_to_pro": "الترقية إلى Pro",
   "demo": {
     "title": "Arabic"
+  },
+  "auth": {
+    "language": "اللغة",
+    "loginSubtitle": "مرحبًا بعودتك. سجّل الدخول للمتابعة.",
+    "registerTitle": "إنشاء حسابك",
+    "emailLabel": "البريد الإلكتروني",
+    "passwordLabel": "كلمة المرور",
+    "forgotPassword": "هل نسيت كلمة المرور؟",
+    "createAccount": "إنشاء حساب",
+    "createAnAccount": "إنشاء حساب",
+    "alreadyHaveAccount": "لديك حساب بالفعل؟",
+    "continueWithGoogle": "المتابعة باستخدام Google",
+    "continueWithGithub": "المتابعة باستخدام GitHub",
+    "continueWithSso": "المتابعة باستخدام SSO/SAML",
+    "signInWithPasskey": "تسجيل الدخول باستخدام Passkey"
   }
 }

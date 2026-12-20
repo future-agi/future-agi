@@ -1,0 +1,17 @@
+{
+  "auth": {
+    "language": "Idioma",
+    "loginSubtitle": "Bienvenido de nuevo. Inicia sesión para continuar.",
+    "registerTitle": "Crea tu cuenta",
+    "emailLabel": "Correo electrónico",
+    "passwordLabel": "Contraseña",
+    "forgotPassword": "¿Olvidaste tu contraseña?",
+    "createAccount": "Crear cuenta",
+    "createAnAccount": "Crear una cuenta",
+    "alreadyHaveAccount": "¿Ya tienes una cuenta?",
+    "continueWithGoogle": "Continuar con Google",
+    "continueWithGithub": "Continuar con GitHub",
+    "continueWithSso": "Continuar con SSO/SAML",
+    "signInWithPasskey": "Iniciar sesión con Passkey"
+  }
+}

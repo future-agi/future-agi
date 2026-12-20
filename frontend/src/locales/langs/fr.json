@@ -50,5 +50,20 @@
   "upgrade_to_pro": "Passer à la version Pro",
   "demo": {
     "title": "France"
+  },
+  "auth": {
+    "language": "Langue",
+    "loginSubtitle": "Bon retour. Connectez-vous pour continuer.",
+    "registerTitle": "Créez votre compte",
+    "emailLabel": "Adresse e-mail",
+    "passwordLabel": "Mot de passe",
+    "forgotPassword": "Mot de passe oublié ?",
+    "createAccount": "Créer un compte",
+    "createAnAccount": "Créer un compte",
+    "alreadyHaveAccount": "Vous avez déjà un compte ?",
+    "continueWithGoogle": "Continuer avec Google",
+    "continueWithGithub": "Continuer avec GitHub",
+    "continueWithSso": "Continuer avec SSO/SAML",
+    "signInWithPasskey": "Se connecter avec Passkey"
   }
 }

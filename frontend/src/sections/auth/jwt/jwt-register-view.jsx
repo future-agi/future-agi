@@ -59,6 +59,7 @@ import {
   signInSearch,
 } from "./social-signup";
 import RecaptchaAlert from "./recaptcha-alert";
+import { useTranslate } from "src/locales/use-locales";
 
 // Why a sign-up submit did not go through. Sent with no email, name or
 // server text.
@@ -170,6 +171,7 @@ const readMarketplaceDenial = () => {
 };
 
 export default function JwtRegisterView() {
+  const { t } = useTranslate();
   const { register, login, marketplaceRegister } = useAuthContext();
   const [marketplaceDenial] = useState(readMarketplaceDenial);
   const [errorMsg, setErrorMsg] = useState(marketplaceDenial?.message || "");
@@ -579,7 +581,9 @@ export default function JwtRegisterView() {
   const renderForm = (
     <>
       <div>
-        <h1 className="sg-title">Create your account</h1>
+        <h1 className="sg-title">
+          {t("auth.registerTitle", { defaultValue: "Create your account" })}
+        </h1>
         <div className="sg-sub">
           {isOSS
             ? "Create an account on this server."
@@ -645,7 +649,7 @@ export default function JwtRegisterView() {
       />
       <RHFField
         name="email"
-        label="Email address"
+        label={t("auth.emailLabel", { defaultValue: "Email address" })}
         placeholder="you@company.com"
         autoComplete="email"
         help={
@@ -720,7 +724,7 @@ export default function JwtRegisterView() {
         busy={loading}
         busyLabel="Creating account"
       >
-        Create account
+        {t("auth.createAccount", { defaultValue: "Create account" })}
       </Button>
       {/* The sign-in link leaves a Google Marketplace onboarding token
           behind, so leaving this page for it is never silent. */}
@@ -728,7 +732,9 @@ export default function JwtRegisterView() {
         <p className="sg-foot">{MARKETPLACE_SIGN_IN_NOTICE}</p>
       )}
       <p className="sg-foot">
-        Already have an account?{" "}
+        {t("auth.alreadyHaveAccount", {
+          defaultValue: "Already have an account?",
+        })}{" "}
         <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
           Log in
         </LinkBtn>

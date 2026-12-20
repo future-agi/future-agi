@@ -50,5 +50,20 @@
   "upgrade_to_pro": "Nâng cấp lên phiên bản Pro",
   "demo": {
     "title": "Vietnamese"
+  },
+  "auth": {
+    "language": "Ngôn ngữ",
+    "loginSubtitle": "Chào mừng trở lại. Đăng nhập để tiếp tục.",
+    "registerTitle": "Tạo tài khoản của bạn",
+    "emailLabel": "Địa chỉ email",
+    "passwordLabel": "Mật khẩu",
+    "forgotPassword": "Quên mật khẩu?",
+    "createAccount": "Tạo tài khoản",
+    "createAnAccount": "Tạo tài khoản",
+    "alreadyHaveAccount": "Đã có tài khoản?",
+    "continueWithGoogle": "Tiếp tục với Google",
+    "continueWithGithub": "Tiếp tục với GitHub",
+    "continueWithSso": "Tiếp tục với SSO/SAML",
+    "signInWithPasskey": "Đăng nhập bằng Passkey"
   }
 }

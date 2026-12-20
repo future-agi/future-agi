@@ -5,15 +5,18 @@ import { localStorageGetItem } from "src/utils/storage-available";
 
 import { useSettingsContext } from "src/components/settings";
 
-import { allLangs, defaultLang } from "./config-lang";
+import "./i18n";
+import { allLangs, resolveSupportedLang } from "./config-lang";
 
 // ----------------------------------------------------------------------
 
 export function useLocales() {
+  const { i18n } = useTranslation();
   const langStorage = localStorageGetItem("i18nextLng");
 
-  const currentLang =
-    allLangs.find((lang) => lang.value === langStorage) || defaultLang;
+  const currentLang = resolveSupportedLang(
+    i18n?.resolvedLanguage || i18n?.language || langStorage,
+  );
 
   return {
     allLangs,
@@ -30,8 +33,14 @@ export function useTranslate() {
 
   const onChangeLang = useCallback(
     (newlang) => {
-      i18n.changeLanguage(newlang);
-      settings.onChangeDirectionByLang(newlang);
+      const resolved = resolveSupportedLang(newlang).value;
+      try {
+        window.localStorage.setItem("i18nextLng", resolved);
+      } catch {
+        // Ignore storage restrictions in private browsing or test sandboxes.
+      }
+      i18n.changeLanguage(resolved);
+      settings?.onChangeDirectionByLang?.(resolved);
     },
     [i18n, settings],
   );

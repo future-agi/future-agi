@@ -50,5 +50,20 @@
   "upgrade_to_pro": "Upgrade to Pro",
   "demo": {
     "title": "English"
+  },
+  "auth": {
+    "language": "Language",
+    "loginSubtitle": "Welcome back. Log in to continue.",
+    "registerTitle": "Create your account",
+    "emailLabel": "Email address",
+    "passwordLabel": "Password",
+    "forgotPassword": "Forgot password?",
+    "createAccount": "Create account",
+    "createAnAccount": "Create an account",
+    "alreadyHaveAccount": "Already have an account?",
+    "continueWithGoogle": "Continue with Google",
+    "continueWithGithub": "Continue with GitHub",
+    "continueWithSso": "Continue with SSO/SAML",
+    "signInWithPasskey": "Sign in with Passkey"
   }
 }
