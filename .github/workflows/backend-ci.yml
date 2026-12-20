@@ -2185,9 +2185,9 @@ jobs:
     # EE checkout, environment secrets or connection to an external database.
     name: Owned CH25 session suites
     # plan: this run's verified lock wheels (en-core-web-sm, hdbscan).
-    needs: [changes, plan]
+    needs: [changes, plan, queue-pool]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 40
     permissions:
       contents: read
@@ -2219,12 +2219,14 @@ jobs:
 
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
-          enable-cache: true
+          enable-cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
           prune-cache: false
           cache-suffix: no-torch-v2
           cache-dependency-glob: futureagi/uv.lock
 
       - uses: ./.github/actions/backend-test-packages
+        with:
+          cache-key-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'mq-bs-' || '' }}
 
       - name: Check session runner refusals and JUnit acceptance without services
         run: |
