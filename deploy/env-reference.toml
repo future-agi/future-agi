@@ -1206,6 +1206,18 @@ Distributed's `backend` read them too.
     text = "E.164 caller id provisioned on that trunk."
 
     [[part.section.row]]
+    keys = ["TELEPHONY_PROVIDER"]
+    default = "`twilio`"
+    setups = ["D", "H"]
+    text = "Phone carrier for hosted phone simulations: `twilio` or `telnyx`. `twilio` uses `LIVEKIT_OUTBOUND_TRUNK_ID`, `PSTN_CALLER_NUMBER` and the default lease pool. `telnyx` uses only the `_TELNYX` settings below and the Telnyx lease pool, and never falls back to the Twilio values. Any other value fails hosted phone runs at build time; web and chat runs ignore it."
+
+    [[part.section.row]]
+    keys = ["LIVEKIT_OUTBOUND_TRUNK_ID_TELNYX", "PSTN_CALLER_NUMBER_TELNYX"]
+    default = "empty"
+    setups = ["D", "H"]
+    text = "Outbound SIP trunk and E.164 caller id on the Telnyx carrier, read when `TELEPHONY_PROVIDER` is `telnyx`. A missing value fails the run's build rather than dialing over the Twilio trunk. The caller id also counts as a simulator number, like `PSTN_CALLER_NUMBER`."
+
+    [[part.section.row]]
     keys = ["SIP_OUTBOUND_TRUNK_ID", "SIP_OUTBOUND_FROM_NUMBER"]
     default = "empty"
     setups = ["S", "D", "H"]
@@ -1240,6 +1252,12 @@ Distributed's `backend` read them too.
     default = "the lease script's own per-container default"
     setups = ["D", "H"]
     text = "Where that script records leases; point every runner at one shared location. Read by the lease script, not by the platform."
+
+    [[part.section.row]]
+    keys = ["SIM_SLOT_LEASE_STORE_TELNYX"]
+    default = "the lease script's own default, next to its default store"
+    setups = ["D", "H"]
+    text = "Where that script records Telnyx pool leases when `TELEPHONY_PROVIDER` is `telnyx`, kept apart from the default pool. The runner passes it to the script; carrier credentials stay in the script's own configuration and are never passed by the runner."
 
     [[part.section.row]]
     keys = ["HOSTED_RUNNER_ENABLED"]
@@ -1372,10 +1390,24 @@ sends and when (nothing when it is off), and how to see what your install sent:
 '''
 
     [[part.section.row]]
+    keys = ["FUTURE_AGI_ANALYTICS"]
+    default = { "S D" = "unset", H = "`false`; `true` with `config.telemetry=true` unless `global.airgap` is on" }
+    setups = ["S", "D", "H"]
+    text = '`true` turns telemetry on (`1`, `yes` and `on` also work); it is the only way to opt in. Unset, empty or any other value keeps telemetry off. An off switch still wins: `FUTURE_AGI_TELEMETRY_DISABLED=true`, or `DO_NOT_TRACK` set to anything other than `0`, keeps it off even when this is `true`, so on Docker Compose set `FUTURE_AGI_TELEMETRY_DISABLED=false` in `.env` with it (`./bin/install --no-telemetry` writes `true` there). Turning it on does not share any email address; that is `FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS`. Helm sets it from `config.telemetry`.'
+    tag = "telemetry"
+
+    [[part.section.row]]
     keys = ["FUTURE_AGI_TELEMETRY_DISABLED"]
     default = "`true`"
     setups = ["S", "D", "H"]
     text = '`true` keeps telemetry off (`1`, `yes` and `on` also work): nothing is sent, not even a registration, so no email addresses, heartbeats or journey events, and buffered telemetry is deleted. Telemetry is opt-in via `FUTURE_AGI_ANALYTICS=true`; setting `FUTURE_AGI_TELEMETRY_DISABLED=false` alone does not opt in. `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes `true` explicitly. Helm: `config.telemetry=false`. The telemetry opt-outs do not cover licensing: using a managed model (Turing, Falcon AI or Protect) sends the instance id and version, plus a hash of the license key when one is set, for license activation, and an install with an Enterprise license key sends a daily license heartbeat with its instance id, license id, version, deployment type and usage counts unless `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`.'
+    tag = "telemetry"
+
+    [[part.section.row]]
+    keys = ["DO_NOT_TRACK"]
+    default = "unset"
+    setups = ["S", "D", "H"]
+    text = 'Any value other than `0` keeps telemetry off, even with `FUTURE_AGI_ANALYTICS=true`: nothing is sent, not even a registration. Unset, empty or `0` leaves the choice to `FUTURE_AGI_ANALYTICS` and `FUTURE_AGI_TELEMETRY_DISABLED`. Set it in `.env`; on Helm, in `config.extraEnv`.'
     tag = "telemetry"
 
     [[part.section.row]]
@@ -2814,7 +2846,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["SIMULATOR_PHONE_NUMBERS"]
     default = "Future AGI's simulator caller numbers"
     setups = ["S", "D", "H"]
-    text = "List only dedicated voice simulator numbers, separated by commas. This list replaces the built-in list, and provider-call redaction keeps exact matches in phone fields. A voice call your observed agent's provider reports is recognised as simulated when one of its numbers is in this list, or is `PSTN_CALLER_NUMBER` or `SIP_OUTBOUND_FROM_NUMBER`: the customer number for Vapi, the from or to number for Retell, Bland and Twilio. That check ignores spaces, dashes, dots and parentheses on both sides. The simulated-call filters of the Voice list and chart select calls in ClickHouse by the number as the provider reports it: there a call with no simulation mark matches only when that number equals a list entry as written or with those characters removed. In Exclude mode the Voice list then checks each call it is about to return with both numbers normalized and drops those that match, so it can also leave out an unmarked call whose number differs from a list entry only in formatting."
+    text = "List only dedicated voice simulator numbers, separated by commas. This list replaces the built-in list, and provider-call redaction keeps exact matches in phone fields. A voice call your observed agent's provider reports is recognised as simulated when one of its numbers is in this list, or is `PSTN_CALLER_NUMBER`, `PSTN_CALLER_NUMBER_TELNYX` or `SIP_OUTBOUND_FROM_NUMBER`: the customer number for Vapi, the from or to number for Retell, Bland and Twilio. That check ignores spaces, dashes, dots and parentheses on both sides. The simulated-call filters of the Voice list and chart select calls in ClickHouse by the number as the provider reports it: there a call with no simulation mark matches only when that number equals a list entry as written or with those characters removed. In Exclude mode the Voice list then checks each call it is about to return with both numbers normalized and drops those that match, so it can also leave out an unmarked call whose number differs from a list entry only in formatting."
 
     [[part.section.row]]
     keys = ["SIM_COLLECTOR_OTLP_ENDPOINT"]

@@ -2354,6 +2354,9 @@ class TestExecutionDebugAnalysisResponseSerializer(serializers.Serializer):
     summary = DebugAnalysisSummarySerializer(allow_null=True)
     goals = DebugAnalysisGoalSerializer(many=True)
     one_offs = DebugAnalysisWaySerializer(many=True)
+    # Unrecovered issues Omega saw on goals the run's evals passed. Never counted
+    # as broken goals or one-offs; the eval still decides what broke.
+    eval_disagreements = DebugAnalysisWaySerializer(many=True)
     scoring_warning = DebugAnalysisScoringWarningSerializer(allow_null=True)
 
 

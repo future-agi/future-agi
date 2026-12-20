@@ -589,6 +589,7 @@ except ImportError:
     ConversationMetricsCalculator = None
     PhoneNumberService = None
     decide_processing_skip = None
+from simulate.services.eval_rate_limit_retry import run_with_rate_limit_retry
 from simulate.services.evaluation_denials import record_evaluation_denial
 from simulate.temporal.activities.xl import (
     PATH_MISSING,
@@ -6647,22 +6648,46 @@ class TestExecutor:
             payer = top_up_payer(
                 (call_execution.eval_outputs or {}).get(str(eval_config.id))
             )
-            eval_result = run_eval_func(
-                config=config,
-                mappings=updated_mapping,
-                template=eval_template,
-                org=organization,
-                model=eval_config.model,
-                kb_id=resolve_eval_config_kb_id(eval_config),
-                error_localizer=eval_config.error_localizer and not check_run,
-                workspace=call_execution.test_execution.run_test.workspace,
-                source=source,
-                call_context=_call_context,
-                on_billed=partial(
-                    accrue_run_eval_cost,
-                    call_execution.test_execution_id,
-                    **({"top_up_for": payer} if payer else {}),
+            retry_reset = getattr(self, "_eval_expected_reset", None)
+
+            def _still_this_attempt() -> bool:
+                # A rerun reset while waiting owns the slot now; this attempt
+                # stops and its refusal write is dropped by the reset check.
+                from simulate.services.scoring_status import (
+                    _attempt_matches_locked,
+                    mark_eval_progress,
+                )
+
+                if retry_reset is not None and not _attempt_matches_locked(
+                    call_execution.id, retry_reset
+                ):
+                    return False
+                if isinstance(call_execution, CallExecution):
+                    mark_eval_progress(call_execution, expected_reset=retry_reset)
+                return True
+
+            eval_result = run_with_rate_limit_retry(
+                partial(
+                    run_eval_func,
+                    config=config,
+                    mappings=updated_mapping,
+                    template=eval_template,
+                    org=organization,
+                    model=eval_config.model,
+                    kb_id=resolve_eval_config_kb_id(eval_config),
+                    error_localizer=eval_config.error_localizer and not check_run,
+                    workspace=call_execution.test_execution.run_test.workspace,
+                    source=source,
+                    call_context=_call_context,
+                    on_billed=partial(
+                        accrue_run_eval_cost,
+                        call_execution.test_execution_id,
+                        **({"top_up_for": payer} if payer else {}),
+                    ),
                 ),
+                before_retry=_still_this_attempt,
+                call_execution_id=str(call_execution.id),
+                eval_config_id=str(eval_config.id),
             )
 
             if isinstance(eval_result, str):
