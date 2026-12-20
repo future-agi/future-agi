@@ -270,6 +270,13 @@ vi.mock(
 
 const createPagedGridApi = (prefix) => ({
   isDestroyed: () => false,
+  sizeColumnsToFit: vi.fn(),
+  deselectAll: vi.fn(),
+  refreshServerSide: vi.fn(),
+  resetColumnState: vi.fn(),
+  applyColumnState: vi.fn(),
+  addEventListener: vi.fn(),
+  removeEventListener: vi.fn(),
   getDisplayedRowCount: () => 26,
   paginationGetCurrentPage: () => 0,
   paginationGetPageSize: () => 25,
@@ -281,15 +288,15 @@ const renderView = () => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const element = (
+  const buildElement = () => (
     <QueryClientProvider client={queryClient}>
       <React.Suspense fallback={null}>
         <LLMTracingView />
       </React.Suspense>
     </QueryClientProvider>
   );
-  const result = render(element);
-  return { ...result, rerenderView: () => result.rerender(element) };
+  const result = render(buildElement());
+  return { ...result, rerenderView: () => result.rerender(buildElement()) };
 };
 
 describe("LLMTracingView SelectAllBanner page-slice props", () => {
