@@ -9,6 +9,9 @@ import {
 import { useSettingsContext } from "src/components/settings/context";
 
 import { createContrast } from "../options/contrast";
+import { palette } from "../palette";
+import { shadows } from "../shadows";
+import { customShadows } from "../custom-shadows";
 import { typography } from "./typography";
 import { componentsOverrides } from "./overrides";
 
@@ -32,16 +35,21 @@ export const STOCK_SPACING = 8;
 const stockThemes = new WeakMap();
 
 function buildStockTheme(outer, themeContrast) {
+  // Under the app theme, reuse its colours and shadows. Under a bare theme
+  // (tests, isolated renders) build them, since the overrides read
+  // customShadows and the design-system palette keys.
+  const mode = outer.palette?.mode === "dark" ? "dark" : "light";
+  const appTheme = Boolean(outer.customShadows);
   const stock = createTheme({
-    palette: outer.palette,
-    customShadows: outer.customShadows,
+    palette: appTheme ? outer.palette : palette(mode),
+    customShadows: appTheme ? outer.customShadows : customShadows(mode),
     direction: outer.direction,
-    shadows: outer.shadows,
+    shadows: appTheme ? outer.shadows : shadows(mode),
     shape: outer.shape,
     spacing: STOCK_SPACING,
     typography,
   });
-  const contrast = createContrast(themeContrast, outer.palette.mode);
+  const contrast = createContrast(themeContrast, mode);
   stock.stockDensity = true;
   stock.components = merge(componentsOverrides(stock), contrast.components);
   return stock;
