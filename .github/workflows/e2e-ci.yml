@@ -144,14 +144,16 @@ jobs:
     # read-only token: forks=false only when the same fork check as queue-pool
     # proves every queued pull request comes from this repository (its
     # pool=blacksmith answer). It runs on every merge group here, whatever
-    # BACKEND_QUEUE_RUNNER says, and picks no runner. Any other answer (a fork
-    # member, an error, a timeout, a target branch without the script) is
-    # forks=true, and a skipped, failed or lost job leaves no output: the
-    # image builds read forks == 'false' only, so all of those build cold
-    # without logging in. Only the four image-building jobs need it. It runs
-    # beside changes and lock-wheels, which they wait for too, so it delays
-    # them only if it outlasts both (at most its 5-minute timeout). No
-    # verdict reads its result. !cancelled() first, as for queue-pool.
+    # BACKEND_QUEUE_RUNNER says. Any other answer (a fork member, an error, a
+    # timeout, a target branch without the script) is forks=true, and a skipped,
+    # failed or lost job leaves no output: the image builds read forks ==
+    # 'false' only (so they build cold without logging in), and skills-journeys
+    # reads it for allow_blacksmith (so fork or unresolvable merge groups stay
+    # on ubuntu-24.04). Only the four image-building jobs and skills-journeys
+    # wait for it. It runs beside changes, skill-packages and lock-wheels, so
+    # it delays them only if it outlasts all of them (at most its 5-minute
+    # timeout). No verdict reads its result. !cancelled() first, as for
+    # queue-pool.
     name: Queue fork check
     if: ${{ !cancelled() && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' }}
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
@@ -692,8 +694,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-        # Registered journeys each take a whole runner (hosted by default, Blacksmith
-        # only on the SKILLS_JOURNEY_RUNNER override). A pull request or queue
+        # Registered journeys each take a whole runner (hosted by default; Blacksmith
+        # only on SKILLS_JOURNEY_RUNNER when merge-group fork verification passes). A pull request or queue
         # group runs the ones its diff can affect; dev pushes, nightly and dispatches
         # run all seven, and so does any change to what all of them share. Fork PRs
         # run none (their dev push covers them).
@@ -2985,8 +2987,9 @@ jobs:
           fi
 
   skills-journeys:
-    needs: [changes, skill-packages]
-    # Its needs read queue-pool, which is usually skipped: name their results.
+    needs: [changes, skill-packages, queue-forks]
+    # Its needs read queue-pool and queue-forks, which are skipped off merge
+    # groups: name changes/skill-packages results without naming queue-forks.
     if: >-
       ${{ !cancelled() && needs.changes.result == 'success' && needs.skill-packages.result == 'success'
       && needs.skill-packages.outputs.application_result == 'success'
@@ -3002,6 +3005,7 @@ jobs:
       pair_sha256: ${{ needs.skill-packages.outputs.pair_sha256 }}
       application_sha256: ${{ needs.skill-packages.outputs.application_sha256 }}
       journeys: ${{ needs.changes.outputs.journeys }}
+      allow_blacksmith: ${{ github.event_name != 'merge_group' || needs.queue-forks.outputs.forks == 'false' }}
 
   # One verdict for every Skills job: each passed (the registered journeys only
   # when this run selected any), and every required case has a receipt from this

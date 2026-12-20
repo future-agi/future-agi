@@ -75,6 +75,9 @@ func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot
 	writeMetric(w, "fi_collector_start_time_seconds", "gauge",
 		"Start time of the collector process since the Unix epoch, in seconds.",
 		strconv.FormatInt(start.Unix(), 10))
+	writeMetric(w, "fi_collector_quota_checks_failed_open_total", "counter",
+		"Quota checks admitted without enforcing usage caps because the Redis usage counter store did not answer, since the process started.",
+		strconv.FormatUint(auth.QuotaChecksFailedOpen(), 10))
 	writeMetric(w, "fi_collector_session_id_non_scalar_total", "counter",
 		"Span session.id values that were a list or a map and were read as no session since the process started.",
 		strconv.FormatUint(normalization.NonScalarSessionIDs(), 10))

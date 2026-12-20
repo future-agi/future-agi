@@ -14,8 +14,24 @@ from channels.db import database_sync_to_async
 
 
 async def resolve_socket_organization(scope, user):
-    """Return the organization allowed by this socket's credential."""
+    """Return the organization allowed by this socket's credential.
 
+    A launch-waitlisted organization resolves to None, so every caller's
+    existing "no organization" refusal applies.
+    """
+    from accounts.waitlist.gate import org_is_gated, waitlist_env_enabled
+
+    org_id = await _socket_organization_id(scope, user)
+    if (
+        org_id is not None
+        and waitlist_env_enabled()
+        and await database_sync_to_async(org_is_gated)(org_id)
+    ):
+        return None
+    return org_id
+
+
+async def _socket_organization_id(scope, user):
     requested: UUID | None = None
     try:
         values = parse_qs(
@@ -118,3 +134,9 @@ def epoch_updates_group(organization_id) -> str:
     """Return the Channels group name carrying Epoch updates for ``organization_id``."""
 
     return f"epoch_updates_{organization_id}"
+
+
+def epoch_updates_environment_group(organization_id, environment_id) -> str:
+    """Return the Channels group name carrying Epoch updates for one environment."""
+
+    return f"epoch_updates_{organization_id}_env_{environment_id}"

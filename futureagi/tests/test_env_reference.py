@@ -224,6 +224,22 @@ def test_optional_admin_token_documents_its_deployment_modes() -> None:
     assert set(row["setups"]) == {"S", "D", "H"}
 
 
+def test_ephemeral_sandbox_key_requirement_is_documented() -> None:
+    [row] = [
+        row
+        for row in env_reference.rows(reference())
+        if "AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY" in row["keys"]
+    ]
+    assert row["default"].startswith("`false` on self-hosted installs")
+    cloud_default = "`true` when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region"
+    assert cloud_default in row["default"]
+    assert set(row["setups"]) == {"S", "D", "H"}
+    assert "503" in row["text"]
+    assert "sandbox_ephemeral_key_unavailable" in row["text"]
+    assert "`false` turns it off on Cloud" in row["text"]
+    assert "AGENTCC_HARNESS_API_KEY" in row["text"]
+
+
 def test_admin_token_reference_covers_configuration_and_retirement() -> None:
     row = next(
         row

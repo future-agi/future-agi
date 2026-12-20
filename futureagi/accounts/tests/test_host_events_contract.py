@@ -404,3 +404,64 @@ class TestInterpret:
             (3, other_org),
             (4, None),
         ]
+
+
+class TestSharedSecretKeyring:
+    def test_load_shared_secret_reads_json_keyring_and_enforces_privacy(self, tmp_path):
+        import json as _json
+
+        from accounts.host_events.config import load_shared_secret
+
+        keyring = tmp_path / "host-events-secrets.json"
+        secret_val = "s" * 48
+        keyring.write_text(
+            _json.dumps(
+                {
+                    "schemaVersion": "omega-host-events-secrets/v1",
+                    "keys": [
+                        {"keyId": "selfhost-1", "secret": secret_val},
+                        {"keyId": "selfhost-2", "secret": "t" * 48},
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        keyring.chmod(0o600)
+
+        assert load_shared_secret(
+            {
+                "OMEGA_HOST_EVENTS_SECRETS_FILE": str(keyring),
+                "OMEGA_HOST_EVENTS_KEY_ID": "selfhost-1",
+            }
+        ) == ("selfhost-1", secret_val.encode("utf-8"))
+
+        # Falls back to OMEGA_GATEWAY_HOST_EVENTS_KEY_ID when OMEGA_HOST_EVENTS_KEY_ID is unset.
+        assert load_shared_secret(
+            {
+                "OMEGA_HOST_EVENTS_SECRETS_FILE": str(keyring),
+                "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID": "selfhost-2",
+            }
+        ) == ("selfhost-2", ("t" * 48).encode("utf-8"))
+
+        # Unknown key id fails closed.
+        assert (
+            load_shared_secret(
+                {
+                    "OMEGA_HOST_EVENTS_SECRETS_FILE": str(keyring),
+                    "OMEGA_HOST_EVENTS_KEY_ID": "missing-key",
+                }
+            )
+            is None
+        )
+
+        # World-readable keyring is refused.
+        keyring.chmod(0o644)
+        assert (
+            load_shared_secret(
+                {
+                    "OMEGA_HOST_EVENTS_SECRETS_FILE": str(keyring),
+                    "OMEGA_HOST_EVENTS_KEY_ID": "selfhost-1",
+                }
+            )
+            is None
+        )

@@ -34,6 +34,7 @@ from simulate.services.harness_agent_versions import (
     POLICY_FOLLOW,
     POLICY_KEY,
     POLICY_PINNED,
+    becomes_production,
     bound_environments,
     create_agent_version,
     discard_agent_version,
@@ -56,6 +57,7 @@ from simulate.services.harness_agent_versions import (
     uploaded_fingerprint,
     values_made_by_environment,
     version_credential_names,
+    version_of,
     version_provider_keys,
 )
 from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
@@ -917,6 +919,7 @@ def credentials_version(
     secret_values: Mapping[str, str],
     remove_names: Iterable[str] = (),
     secret_files: Iterable[Any] = (),
+    source_version_id: UUID | None = None,
     user: Any = None,
 ) -> AgentVersion:
     """The agent's values with these set and these removed, as its next version. A
@@ -928,7 +931,11 @@ def credentials_version(
             "An environment manages this agent; change its values from there",
             status_code=409,
         )
-    parent = _parent(definition)
+    parent = (
+        _parent(definition)
+        if source_version_id is None
+        else version_of(definition.id, source_version_id)
+    )
     values_made_by_environment(secret_values, generated_value_names(parent.id))
     _refuse_rejected_values(parent, secret_values, remove_names)
     runtime = _runtime(parent)
@@ -1026,6 +1033,19 @@ def _configured_payload(
     )
 
 
+def _has_runtime_version(definition: AgentDefinition) -> bool:
+    """Return True when any non-deleted version of ``definition`` already carries
+    an active (non-failed, non-discarded) runtime side row."""
+    return (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version__agent_definition=definition,
+            agent_version__deleted=False,
+        )
+        .exclude(preflight_status__in=(Status.FAILED, Status.DISCARDED))
+        .exists()
+    )
+
+
 def manual_version(
     definition: AgentDefinition,
     *,
@@ -1034,7 +1054,8 @@ def manual_version(
     user: Any = None,
 ) -> AgentVersion:
     """A version from an edited prompt or settings, or the parent when they are the
-    ones it already has."""
+    ones it already has (except when a legacy configured agent has no active runtime
+    version yet, in which case an unchanged save backfills one draft)."""
     from simulate.services.harness_agent_changes import edit_agent_config
 
     parent = _parent(definition)
@@ -1084,7 +1105,7 @@ def manual_version(
         settings=settings,
         settings_field="settings",
     )
-    if not edit.changed and runtime is not None:
+    if not edit.changed and (runtime is not None or _has_runtime_version(definition)):
         return parent
     changes: dict[str, Any] = {}
     if runtime is None:
@@ -1416,6 +1437,7 @@ def change_version(
     *,
     kind: str,
     user: Any = None,
+    source_version_id: UUID | None = None,
     archive_artifact_id: UUID | None = None,
     secret_values: Mapping[str, str] | None = None,
     remove_names: Iterable[str] = (),
@@ -1448,6 +1470,7 @@ def change_version(
             secret_values=secret_values or {},
             remove_names=remove_names,
             secret_files=secret_files,
+            source_version_id=source_version_id,
             user=user,
         )
     elif kind == KIND_MANUAL:
@@ -1514,8 +1537,9 @@ def version_values(version: AgentVersion) -> dict[str, Any]:
 def followers_to_rebuild(version: AgentVersion) -> int:
     """How many built environments following production keep their values although
     ``version`` becomes production: nothing is prepared for it there and preparing
-    is turned off, so each moves only when it is rebuilt. A number: the agent's
-    environments may be in workspaces the caller does not see."""
+    is turned off, so each moves only when it is rebuilt. 0 where activating
+    ``version`` leaves production where it is. A number: the agent's environments
+    may be in workspaces the caller does not see."""
     from simulate.services.harness_versioning.assembly import (
         bundle_ready,
         certify_enabled,
@@ -1523,7 +1547,7 @@ def followers_to_rebuild(version: AgentVersion) -> int:
     from simulate.services.hosted_harness import replays_default_pair
 
     runtime = _runtime(version)
-    if runtime is None or certify_enabled():
+    if runtime is None or certify_enabled() or not becomes_production(version, runtime):
         return 0
     left = 0
     for environment in bound_environments(version.agent_definition_id):

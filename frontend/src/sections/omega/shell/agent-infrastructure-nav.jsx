@@ -18,7 +18,8 @@ const BUILD_SUBHEADER = "BUILD";
 export const NOT_AVAILABLE_IN_DEPLOYMENT = "Not available in this deployment";
 
 // Compact label for a self-hosted product that is admitted but still needs
-// host-side setup (e.g. Deployments with no deployment engine configured).
+// host-side setup (e.g. Deployments with no deployment engine or Sandboxes
+// with no sandbox host configured).
 export const SETUP_REQUIRED_LABEL = "Set up";
 
 function setupNavBadge() {

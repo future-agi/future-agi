@@ -628,3 +628,25 @@ class CallExecutionReferenceTests(unittest.TestCase):
         ):
             self.seed(driver)
         self.assertEqual(driver.calls, [])
+
+    def test_call_source_inventory_separates_v1_67_0_and_post_0171_fields(self):
+        shapes = reference.CALL_EXECUTION_INVENTORY["CallExecution"]
+        self.assertNotIn("surface_measurement_status", shapes["v1.66.0"])
+        self.assertIn("surface_measurement_status", shapes["v1.68.0"])
+        self.assertIn(
+            "inventory_shape(model,INVENTORY['CallExecution'],'call_execution')",
+            reference.CALL_PREPARE,
+        )
+
+
+class ExecutionInventoryTests(unittest.TestCase):
+    def test_every_seedable_release_and_dev_is_a_reviewed_shape(self):
+        from deploy.tests.reference_inventory_sources import inventory_mismatches
+
+        for inventory in (
+            reference.TEST_EXECUTION_INVENTORY,
+            reference.CALL_EXECUTION_INVENTORY,
+        ):
+            models = {name: ("simulate", name) for name in inventory}
+            problems = inventory_mismatches(inventory, models)
+            self.assertFalse(problems, "\n".join(problems))

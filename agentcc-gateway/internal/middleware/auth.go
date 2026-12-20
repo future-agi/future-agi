@@ -298,7 +298,9 @@ func presentedKeys(r *http.Request) []string {
 func refuseScope(w http.ResponseWriter, r *http.Request, scopes KeyScopes, keyID string, sc keyscope.Scope) {
 	scopes.Refusals.Report(keyscope.Refusal{KeyID: keyID, Code: keyscope.CodeScopeDenied,
 		Method: r.Method, Path: httppath.Canonical(r.URL.Path)})
-	models.WriteError(w, keyscope.ErrScopeDenied(sc, r.Method, httppath.Canonical(r.URL.Path)))
+	apiErr := keyscope.ErrScopeDenied(sc, r.Method, httppath.Canonical(r.URL.Path))
+	models.WriteError(w, apiErr)
+	notifyGateRefusal(w, r, apiErr)
 }
 
 type keyIdentityContextKey struct{}

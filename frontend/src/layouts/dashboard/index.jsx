@@ -10,6 +10,7 @@ import {
   DialogContent,
   DialogContentText,
   DialogTitle,
+  IconButton,
   Typography,
 } from "@mui/material";
 import { LocalizationProvider } from "src/locales";
@@ -34,6 +35,7 @@ import NavVertical from "./nav-vertical";
 import NavHorizontal from "./nav-horizontal";
 import { relaxesMinWidth } from "./narrow-routes";
 import GatewayNavigationFocus from "src/sections/gateway/shell/GatewayNavigationFocus";
+import FalconIcon from "src/components/falcon-icon";
 import FalconAIFab from "src/sections/falcon-ai/components/FalconAIFab";
 import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
 import CreateWorkspaceModal from "./WorkspaceSwitcher/CreateWorkspaceModal";
@@ -103,6 +105,7 @@ export default function DashboardLayout({ children }) {
   const pathname = usePathname();
   const falconOpen = useFalconStore((s) => s.isSidebarOpen);
   const closeFalcon = useFalconStore((s) => s.closeSidebar);
+  const toggleFalcon = useFalconStore((s) => s.toggleSidebar);
   const [falconMounted, setFalconMounted] = useState(false);
   useEffect(() => {
     if (falconOpen) setFalconMounted(true);
@@ -210,12 +213,36 @@ export default function DashboardLayout({ children }) {
     <LocalizationProvider>
       <GatewayNavigationFocus pathname={pathname}>
         <SkipLink />
-        {/* Below md the sidebar is a drawer with the product switcher beside the menu button. */}
+        {/* Below md the sidebar is a drawer with the product switcher beside the menu button.
+            On phone widths (< sm) where FalconAIFab is hidden so it never overlaps footer
+            actions, the Chat launcher moves into the header's end slot. */}
         {!lgUp && (
           <OmegaMobileBar
             onOpenNav={nav.onTrue}
             navOpen={nav.value}
             navControls="dashboard-navigation"
+            end={
+              falconAllowed &&
+              !onHub &&
+              !inSkills &&
+              !pathname.startsWith("/dashboard/falcon-ai") &&
+              !falconOpen ? (
+                <IconButton
+                  data-testid="falcon-mobile-header-btn"
+                  aria-label="Chat"
+                  size="small"
+                  onClick={() => toggleFalcon?.()}
+                  sx={{
+                    display: { xs: "inline-flex", sm: "none" },
+                    bgcolor: "primary.main",
+                    color: "primary.contrastText",
+                    "&:hover": { bgcolor: "primary.dark" },
+                  }}
+                >
+                  <FalconIcon size={18} />
+                </IconButton>
+              ) : null
+            }
           />
         )}
         <TwoFactorBanner />

@@ -1352,6 +1352,7 @@ class ObservabilityService:
             The API key if valid, None if missing or mismatched (logs a warning)
         """
         if not agent or getattr(agent, "deleted", False) is True:
+            provider.__dict__["_last_key_validation_error"] = "missing_api_key"
             logger.warning(
                 "missing_api_key_for_provider",
                 provider_name=provider_name,
@@ -1359,17 +1360,20 @@ class ObservabilityService:
             return None
         api_key: object = getattr(agent, "api_key", None)
         if not isinstance(api_key, str) or not api_key.strip():
+            provider.__dict__["_last_key_validation_error"] = "missing_api_key"
             logger.warning(
                 "missing_api_key_for_provider",
                 provider_name=provider_name,
             )
             return None
         if not _api_key_matches_provider(agent, provider):
+            provider.__dict__["_last_key_validation_error"] = "provider_mismatch"
             logger.warning(
                 "provider_mismatch_for_api_key",
                 provider_name=provider_name,
             )
             return None
+        provider.__dict__["_last_key_validation_error"] = None
         return api_key
 
     @staticmethod

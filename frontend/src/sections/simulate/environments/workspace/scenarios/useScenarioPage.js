@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 
 import { useHarnessScenarios } from "src/api/simulate-environments/scenariosHooks";
 import { selectableRowIds } from "./scenarios.constants";
@@ -46,6 +46,12 @@ export default function useScenarioPage({
     filters,
   });
   const data = query.data;
+  // keepPreviousData keeps a page change on screen; a new search, filter,
+  // suite or grouping has no rows yet, so the views show the loading spinner instead.
+  const listKey = JSON.stringify([search, filters, groupBy, ordering]);
+  const settledKey = useRef(null);
+  if (data && !query.isPlaceholderData) settledKey.current = listKey;
+  const switching = query.isPlaceholderData && settledKey.current !== listKey;
 
   const rows = useMemo(() => data?.rows ?? [], [data]);
   const groups = useMemo(() => data?.groups ?? [], [data]);
@@ -113,6 +119,7 @@ export default function useScenarioPage({
     pageCount,
     limit: pageSize,
     loading: query.isPending,
+    switching,
     isError: query.isError,
     refetch: query.refetch,
     error: query.error,
