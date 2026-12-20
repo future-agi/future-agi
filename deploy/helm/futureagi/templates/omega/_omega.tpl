@@ -389,10 +389,13 @@ non-loopback upstreams, signatures checked, limits in Redis. */}}
 {{ include "futureagi.secretEnv" (dict "name" "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL" "secret" $g.rateLimitRedis.existingSecret "key" $g.rateLimitRedis.key) }}
 {{- end }}
 {{- $revRedis := $g.authRevocationRedis | default dict }}
+{{- $stackRevRedisUrl := include "futureagi.redis.url" (dict "root" $root "db" 0) }}
+{{- $allowInsecureCloudRedis := has (get $overrides "OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD" | default "" | toString | trim | lower) (list "on" "true" "1") }}
+{{- $useStackRevRedis := and (not (hasKey $overrides "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL")) (not $revRedis.existingSecret) (or (hasPrefix "rediss://" $stackRevRedisUrl) $allowInsecureCloudRedis) }}
 {{- if not (hasKey $overrides "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL") }}
 {{- if $revRedis.existingSecret }}
 {{ include "futureagi.secretEnv" (dict "name" "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL" "secret" $revRedis.existingSecret "key" ($revRedis.key | default "url")) }}
-{{- else if eq (include "futureagi.redis.auth" $root) "true" }}
+{{- else if and $useStackRevRedis (eq (include "futureagi.redis.auth" $root) "true") }}
 {{ include "futureagi.redis.passwordEnv" (dict "root" $root "name" "REDIS_PASSWORD") }}
 {{- end }}
 {{- end }}
@@ -436,8 +439,8 @@ non-loopback upstreams, signatures checked, limits in Redis. */}}
 {{- $_ := set $plain "OMEGA_GATEWAY_OTLP_CREDENTIALS_FILE" (include "futureagi.omega.gateway.otlpPath" $root) -}}
 {{- end -}}
 {{- end -}}
-{{- if and (not (hasKey $overrides "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL")) (not $revRedis.existingSecret) -}}
-{{- $_ := set $plain "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL" (include "futureagi.redis.url" (dict "root" $root "db" 0)) -}}
+{{- if $useStackRevRedis -}}
+{{- $_ := set $plain "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL" $stackRevRedisUrl -}}
 {{- end -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "omega-gateway") | fromYaml) (omit $overrides "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL" "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL") -}}
 {{- if hasKey $overrides "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL" -}}

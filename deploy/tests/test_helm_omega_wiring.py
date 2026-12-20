@@ -599,7 +599,7 @@ class TestHelmOmegaValuesSchema(unittest.TestCase):
             str(CHART / "ci" / "omega.yaml"),
         ]
 
-        # Default (external Redis without password): falls back to the stack Redis DB 0 URL.
+        # Default (external non-TLS Redis without insecure override): left unset so cloud-mode gateway boots with pooling off.
         default_docs = _load_docs(_helm_template(*base_args).stdout)
         gw = next(
             d
@@ -608,11 +608,47 @@ class TestHelmOmegaValuesSchema(unittest.TestCase):
             and d["metadata"]["name"] == "futureagi-omega-gateway"
         )
         genv = _env_map(gw["spec"]["template"]["spec"]["containers"][0])
+        self.assertNotIn("OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL", genv)
+        self.assertNotIn("REDIS_PASSWORD", genv)
+
+        # Non-TLS external Redis with OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on: falls back to stack Redis DB 0 URL.
+        insecure_docs = _load_docs(
+            _helm_template(
+                *base_args,
+                "--set",
+                "omega.gateway.extraEnv.OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on",
+            ).stdout
+        )
+        igw = next(
+            d
+            for d in insecure_docs
+            if d["kind"] == "Deployment"
+            and d["metadata"]["name"] == "futureagi-omega-gateway"
+        )
+        ienv = _env_map(igw["spec"]["template"]["spec"]["containers"][0])
         self.assertEqual(
-            genv["OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"]["value"],
+            ienv["OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"]["value"],
             "redis://redis.example.internal:6379/0",
         )
-        self.assertNotIn("REDIS_PASSWORD", genv)
+        self.assertNotIn("REDIS_PASSWORD", ienv)
+
+        # Non-TLS external Redis with password secret and no insecure flag: does not inject REDIS_PASSWORD either.
+        non_tls_pw_docs = _load_docs(
+            _helm_template(
+                *base_args,
+                "--set",
+                "redis.existingSecret=stack-redis-secret",
+            ).stdout
+        )
+        ntgw = next(
+            d
+            for d in non_tls_pw_docs
+            if d["kind"] == "Deployment"
+            and d["metadata"]["name"] == "futureagi-omega-gateway"
+        )
+        ntenv = _env_map(ntgw["spec"]["template"]["spec"]["containers"][0])
+        self.assertNotIn("OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL", ntenv)
+        self.assertNotIn("REDIS_PASSWORD", ntenv)
 
         # Default (external Redis with TLS + password secret): injects REDIS_PASSWORD and rediss:// URL.
         tls_docs = _load_docs(
