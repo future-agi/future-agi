@@ -287,10 +287,10 @@ const ExistingDatasetModal = ({
   useEffect(() => {
     if (!open) return;
     if (dataset) {
-      refetchCurrentDatasetColumns();
+      refetchCurrentDatasetColumns?.();
     }
     if (selectedValue && dataType) {
-      refetchSelectedDatasetColumns();
+      refetchSelectedDatasetColumns?.();
     }
   }, [
     open,
@@ -407,7 +407,7 @@ const ExistingDatasetModal = ({
         },
       });
       setNewColumnsData((pre) => [...pre, createdColumn]);
-      refetchCurrentDatasetColumns();
+      refetchCurrentDatasetColumns?.();
       enqueueSnackbar("Successfully Created New Column", {
         variant: "success",
       });
