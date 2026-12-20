@@ -100,10 +100,18 @@ def _floor(value, bucket):
 
 
 def _zero_filled(points, start, end, step, now) -> list[dict]:
-    """``points`` with a zero point for each empty bucket that has started."""
+    """``points`` with a zero point for each empty bucket between the first
+    and the last bucket that read rows: a stop in traffic between them shows.
+    The buckets before the first rows and after the latest ones are not
+    filled: rows not ingested yet (or a project not sending yet) are no
+    evidence the number fell to zero, so the series ends at its latest row.
+    With no rows at all, each bucket that has started is zero."""
     seen = {point["t"] for point in points}
     t, filled = start, list(points)
-    while t < end and t <= now:
+    last = min(end - step, now)
+    if seen:
+        t, last = max(t, min(seen)), min(last, max(seen))
+    while t <= last:
         if t not in seen:
             filled.append({"t": t, "value": 0.0, "n": 0})
         t += step

@@ -477,6 +477,35 @@ def test_cost_and_span_count_count_empty_hours_as_zero():
     assert build("error_rate") == [(0 * HOUR, 5.0, 5), (2 * HOUR, 7.0, 7)]
 
 
+def test_cost_and_span_count_end_at_their_latest_rows():
+    """Hours before the first rows and after the latest ones are not zero:
+    rows not ingested yet (or a project not sending yet) are no evidence the
+    count or the cost fell, so a series that stops does not read a drop to
+    zero. With no rows at all, every hour that started is zero."""
+    naive = T0.replace(tzinfo=None)
+    rows = [
+        {"t": naive + 2 * HOUR, "value": 5.0, "units": 5},
+        {"t": naive + 4 * HOUR, "value": 7.0, "units": 7},
+    ]
+    project = SimpleNamespace(id="p1")
+    metric = {"type": "system_metric", "id": "span_count"}
+    # Eight hours in the window, every one started.
+    now = T0 + 9 * HOUR
+
+    def build(found):
+        result = series.build(
+            project, metric, T0, T0 + 8 * HOUR, "hour", run=lambda *_: found, now=now
+        )
+        return [(p["t"] - T0, p["value"], p["n"]) for p in result["points"]]
+
+    assert build(rows) == [
+        (2 * HOUR, 5.0, 5),
+        (3 * HOUR, 0.0, 0),
+        (4 * HOUR, 7.0, 7),
+    ]
+    assert build([]) == [(hour * HOUR, 0.0, 0) for hour in range(8)]
+
+
 def test_viewers_can_call_both_read_only_posts():
     assert WhySeriesView.workspace_write_exempt is True
     assert WhyChangePointsView.workspace_write_exempt is True

@@ -144,7 +144,11 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
 
     onset = {"t": (now - timedelta(days=2)).isoformat(), "delta": -31.0}
     moved = {"onset": onset, "segments": [{"mean": 92.0}, {"mean": 61.0}]}
-    earlier = {**moved, "onset": {**onset, "t": (now - timedelta(days=9)).isoformat()}}
+
+    def started(days_ago):
+        t = (now - timedelta(days=days_ago)).isoformat()
+        return {**moved, "onset": {**onset, "t": t}}
+
     saved("agent", moved)
     # The same drop explained again: one number, counted once.
     saved("agent", moved)
@@ -153,8 +157,8 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
     saved("noise", {**moved, "is_noise": True})
     # A topic with no readings in its filters.
     saved(None, None)
-    # Moved before this week: saved history.
-    saved("agent", earlier)
+    # Moved before the two weeks the list's line names: saved history.
+    saved("agent", started(16))
     saved("agent", moved, status="failed")
     # A run around a release shipped at 23:59 and one that found the break
     # at the next midnight read the same drop: one number.
@@ -162,6 +166,14 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
     for t in (day - timedelta(minutes=1), day):
         shipped = {**moved, "onset": {**onset, "t": t.isoformat()}}
         saved("agent", shipped, measure="latency_p95")
+    # Nine days ago is inside the line's two weeks: it moved a number, as
+    # the line and the list's Moved group count it.
+    saved("agent", started(9), measure="cost")
+    # One drop that one run found a day later than another is one move; the
+    # same number moving again three days before is another.
+    saved("agent", started(5), measure="span_count")
+    saved("agent", started(4), measure="span_count")
+    saved("agent", started(8), measure="span_count")
     window = {"start": (now - timedelta(days=14)).isoformat(), "end": now.isoformat()}
     response = editor.get(
         "/tracer/why/changes-summary/",
@@ -169,8 +181,15 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
     )
     assert response.status_code == 200, response.content
     result = response.json()["result"]
-    assert result["moved"] == 3
-    assert result["tooltip"] == "0 changes detected · 3 moved your numbers"
+    assert result["moved"] == 6
+    assert result["tooltip"] == "0 changes detected · 6 moved your numbers"
+    # A window that starts later counts only the moves inside it.
+    week = {"start": (now - timedelta(days=7)).isoformat(), "end": now.isoformat()}
+    response = editor.get(
+        "/tracer/why/changes-summary/",
+        {"project_id": str(observe_project.pk), **week},
+    )
+    assert response.json()["result"]["moved"] == 4
 
 
 def test_a_number_opens_its_strongest_saved_answer_not_its_newest():

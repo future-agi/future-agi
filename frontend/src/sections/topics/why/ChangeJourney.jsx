@@ -341,7 +341,12 @@ export default function ChangeJourney({
   const first = saved?.transitions?.[0];
   const updated = explanation.recovery_evidence?.transitions?.[0];
   const second = updated || saved?.transitions?.[1];
-  const steps = [first, second].filter((s) => s?.before && s?.after);
+  // A return read from buckets that held no rows (n 0) is no evidence the
+  // number came back: an older snapshot read hours past its latest data as
+  // zero. Only the change itself is kept then.
+  const steps = [first, second].filter(
+    (s, i) => s?.before && s?.after && (i === 0 || s.after.n !== 0),
+  );
   if (!steps.length) return null;
   const selected = steps[choice] ? choice : 0;
   const step = steps[selected];

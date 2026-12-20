@@ -729,7 +729,9 @@ def _with_recorded(found: dict, earlier: dict) -> dict:
 
 
 def _fits(event: dict, onset: datetime, bucket: str) -> bool:
-    at: datetime = lanes.utc(event["at"])
+    # A change folded with the release that shipped it fits from when the
+    # release landed (around that release, it is the change at the split).
+    at: datetime = explain.shipped_at(event)
     return onset - explain.FIT_BEFORE <= at < explain.bucket_end(onset, bucket)
 
 

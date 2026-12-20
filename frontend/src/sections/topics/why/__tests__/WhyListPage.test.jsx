@@ -499,16 +499,17 @@ describe("The list of change explanations", () => {
     );
   });
 
-  it("keeps what moved before this week under Saved history, still linked", async () => {
+  it("keeps what moved before the line's two weeks under Saved history, still linked", async () => {
     const old = row({ id: "old", window: NOV_18 });
     listed([old]);
-    // Read over days that end this week, but the number moved before it.
+    // Read over days that end this week, but the number moved before the
+    // two weeks the count line names (Nov 18 – Dec 1).
     server.details = {
       old: snapshot(old, {
         series: MOVED_SERIES([2, 2, 7, 7]),
         change: {
           ...moved(2, 5),
-          onset: { t: "2026-11-20T00:00:00+00:00", delta: 5, direction: "up" },
+          onset: { t: "2026-11-16T00:00:00+00:00", delta: 5, direction: "up" },
         },
         sources: [],
       }),
@@ -524,6 +525,33 @@ describe("The list of change explanations", () => {
     await waitFor(() =>
       expect(screen.getByTestId("why-list-count")).toHaveTextContent(
         /^0 changes · .* · 0 moved your numbers$/,
+      ),
+    );
+  });
+
+  it("counts a number that moved ten days ago under Moved your numbers, as the line does", async () => {
+    const earlier = row({ id: "earlier", window: NOV_18 });
+    listed([earlier]);
+    // Before the last seven days, inside the two weeks the line names.
+    server.details = {
+      earlier: snapshot(earlier, {
+        series: MOVED_SERIES([2, 2, 7, 7]),
+        change: {
+          ...moved(2, 5),
+          onset: { t: "2026-11-21T00:00:00+00:00", delta: 5, direction: "up" },
+        },
+        sources: [],
+      }),
+    };
+    renderPage();
+    const [card] = await screen.findAllByTestId("why-list-row");
+    expect(
+      within(groupOf("Moved your numbers")).getByTestId("why-list-row"),
+    ).toBe(card);
+    expect(screen.queryByRole("region", { name: HISTORY })).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByTestId("why-list-count")).toHaveTextContent(
+        /^\d+ changes? · .* · 1 moved your numbers$/,
       ),
     );
   });
@@ -593,14 +621,14 @@ describe("The list of change explanations", () => {
   });
 
   it("says a noise verdict on the card only where no group title says it", async () => {
-    // Saved over days that ended before this week.
+    // Saved over days that ended before the two weeks the line names.
     const oldNoise = row({
       id: "n",
       family: "noise",
       headline: "Not a real change",
       window: {
-        start: "2026-11-06T00:00:00+00:00",
-        end: "2026-11-20T00:00:00+00:00",
+        start: "2026-11-02T00:00:00+00:00",
+        end: "2026-11-16T00:00:00+00:00",
       },
     });
     listed([...ROWS, oldNoise]);

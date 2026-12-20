@@ -137,6 +137,8 @@ describe("groupExplanations", () => {
       ["newest", onset("newest", "2026-12-11T23:59:00+00:00")],
       ["saved", onset("saved", "2026-12-12T00:00:00+00:00")],
       ["older", onset("older", "2026-12-12T02:00:00+00:00")],
+      // The same drop, found a day later by another run.
+      ["next-day", onset("next-day", "2026-12-13T00:00:00+00:00")],
       ["other-day", onset("other-day", "2026-12-15T05:00:00+00:00")],
     ]);
     const groups = groupExplanations(
@@ -144,19 +146,43 @@ describe("groupExplanations", () => {
         ran("newest"),
         ran("saved", { saved_at: "2026-12-18T11:00:00+00:00" }),
         ran("older"),
+        ran("next-day"),
         ran("other-day"),
         row({ id: "elsewhere" }),
       ],
       null,
       snapshots,
     );
-    // The three runs of the Dec 12 drop show once, as the saved one; a move
-    // on another day and another number keep their own cards.
+    // The four runs of the Dec 12 drop show once, as the saved one; a move
+    // two or more days later and another number keep their own cards.
     expect(ids(groups[GROUP.MOVED])).toEqual([
       "saved",
       "other-day",
       "elsewhere",
     ]);
+  });
+
+  it("joins one number's runs whose moves are a day apart, newest first", () => {
+    const at = (id, t) =>
+      explanation({
+        id,
+        result: {
+          change: {
+            ...explanation().result.change,
+            onset: { ...explanation().result.change.onset, t },
+          },
+        },
+      });
+    const groups = groupExplanations(
+      [row({ id: "dec14" }), row({ id: "dec13" }), row({ id: "dec10" })],
+      null,
+      new Map([
+        ["dec14", at("dec14", "2026-12-14T00:00:00+00:00")],
+        ["dec13", at("dec13", "2026-12-13T00:00:00+00:00")],
+        ["dec10", at("dec10", "2026-12-10T00:00:00+00:00")],
+      ]),
+    );
+    expect(ids(groups[GROUP.MOVED])).toEqual(["dec14", "dec10"]);
   });
 
   it("names the group of working and failed runs for both", () => {
