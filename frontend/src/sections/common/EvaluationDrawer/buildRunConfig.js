@@ -26,7 +26,10 @@ export function buildRunConfig(evalConfig, { isComposite, base = {} }) {
     if (evalConfig.tools) runConfig.tools = evalConfig.tools;
     if (evalConfig.pass_threshold !== undefined)
       runConfig.pass_threshold = evalConfig.pass_threshold;
-    if (evalConfig.choice_scores && Object.keys(evalConfig.choice_scores).length)
+    if (
+      evalConfig.choice_scores &&
+      Object.keys(evalConfig.choice_scores).length
+    )
       runConfig.choice_scores = evalConfig.choice_scores;
     if (evalConfig.multi_choice !== undefined)
       runConfig.multi_choice = !!evalConfig.multi_choice;
