@@ -1489,6 +1489,10 @@ class RunTestExecutionView(APIView):
         Creates TestExecution record and starts TestExecutionWorkflow.
         The workflow handles all orchestration (setup, call creation, execution).
         """
+        from simulate.services.alk_simulate_ingestion import (
+            NATIVE_TEMPORAL_RESULT_SINK,
+            with_result_sink,
+        )
         from simulate.services.harness_usage import (
             NATIVE_RUN_BUDGET_KEY,
             is_cloud_billing_active,
@@ -1515,9 +1519,10 @@ class RunTestExecutionView(APIView):
             else:
                 simulator_agent = run_test.simulator_agent
 
-            exec_metadata: dict = {
-                GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
-            }
+            exec_metadata: dict = with_result_sink(
+                {GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test)},
+                NATIVE_TEMPORAL_RESULT_SINK,
+            )
             if track_run_budget and (
                 max_credits is not None or is_cloud_billing_active()
             ):
@@ -1550,11 +1555,6 @@ class RunTestExecutionView(APIView):
                 scenario_ids=scenario_ids,
                 simulator_id=str(simulator_id) if simulator_id else None,
             )
-
-            TestExecution.objects.filter(
-                id=test_execution.id,
-                status=TestExecution.ExecutionStatus.PENDING,
-            ).update(picked_up_by_executor=True)
 
             logger.info(
                 f"Started Temporal workflow {workflow_id} for test execution {test_execution.id}"

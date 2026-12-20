@@ -485,7 +485,116 @@ class TestStrandedLaunchAndSweepLivePg16:
         assert execution.error_reason == REASON_TEST_EXEC_NOT_SCHEDULED
         assert execution.completed_at is not None
 
-    def test_native_launch_marks_picked_up_and_sweep_clears_flag_when_workflow_lost(
+    def test_pending_native_launch_is_swept_while_sdk_pending_runs_stay_untouched(
+        self,
+    ):
+        from simulate.services.alk_simulate_ingestion import (
+            NATIVE_TEMPORAL_RESULT_SINK,
+            SDK_RESULT_SINK,
+            is_sdk_owned_execution,
+            with_result_sink,
+        )
+
+        run_test = self._make_run_test()
+        view = RunTestExecutionView()
+
+        with patch(
+            "simulate.temporal.client.start_test_execution_workflow",
+            return_value="wf-native-pending-1",
+        ):
+            pre_setup_result = view._execute_with_temporal(
+                run_test=run_test,
+                scenario_ids=[str(uuid.uuid4())],
+                simulator_id=None,
+            )
+        with patch(
+            "simulate.temporal.client.start_test_execution_workflow",
+            return_value="wf-native-pending-2",
+        ):
+            post_setup_result = view._execute_with_temporal(
+                run_test=run_test,
+                scenario_ids=[str(uuid.uuid4())],
+                simulator_id=None,
+            )
+
+        assert pre_setup_result["success"] is True
+        assert post_setup_result["success"] is True
+
+        native_pre_setup = TestExecution.no_workspace_objects.get(
+            id=pre_setup_result["execution_id"]
+        )
+        assert native_pre_setup.status == TestExecution.ExecutionStatus.PENDING
+        assert native_pre_setup.picked_up_by_executor is False
+        assert (
+            native_pre_setup.execution_metadata["result_sink"]
+            == NATIVE_TEMPORAL_RESULT_SINK
+        )
+        assert is_sdk_owned_execution(native_pre_setup) is False
+
+        # Native run picked up by setup_test_execution while still PENDING with 0 calls.
+        native_post_setup = TestExecution.no_workspace_objects.get(
+            id=post_setup_result["execution_id"]
+        )
+        TestExecution.no_workspace_objects.filter(id=native_post_setup.id).update(
+            picked_up_by_executor=True,
+        )
+        native_post_setup.refresh_from_db()
+        assert is_sdk_owned_execution(native_post_setup) is False
+
+        # Explicit SDK-owned PENDING run and legacy pre-allocation SDK PENDING run.
+        sdk_explicit = TestExecution.objects.create(
+            run_test=run_test,
+            status=TestExecution.ExecutionStatus.PENDING,
+            picked_up_by_executor=True,
+            total_calls=0,
+            execution_metadata=with_result_sink({}, SDK_RESULT_SINK),
+        )
+        sdk_legacy = TestExecution.objects.create(
+            run_test=run_test,
+            status=TestExecution.ExecutionStatus.PENDING,
+            picked_up_by_executor=True,
+            total_calls=0,
+            execution_metadata={},
+        )
+        assert is_sdk_owned_execution(sdk_explicit) is True
+        assert is_sdk_owned_execution(sdk_legacy) is True
+
+        stale_time = timezone.now() - timedelta(minutes=20)
+        TestExecution.no_workspace_objects.filter(
+            id__in=[
+                native_pre_setup.id,
+                native_post_setup.id,
+                sdk_explicit.id,
+                sdk_legacy.id,
+            ]
+        ).update(
+            created_at=stale_time,
+            started_at=stale_time,
+            updated_at=stale_time,
+        )
+
+        with patch(
+            "simulate.services.stranded_runs_sweep.test_execution_workflow_running",
+            return_value=False,
+        ):
+            counts = sweep_stranded_test_executions()
+
+        assert counts["failed"] >= 2
+        for native_exec in (native_pre_setup, native_post_setup):
+            native_exec.refresh_from_db()
+            assert native_exec.status == TestExecution.ExecutionStatus.FAILED
+            assert native_exec.picked_up_by_executor is False
+            assert native_exec.error_reason == REASON_TEST_EXEC_NOT_SCHEDULED
+            assert native_exec.completed_at is not None
+
+        for sdk_exec in (sdk_explicit, sdk_legacy):
+            sdk_exec.refresh_from_db()
+            assert sdk_exec.status == TestExecution.ExecutionStatus.PENDING
+            assert sdk_exec.picked_up_by_executor is True
+            assert sdk_exec.error_reason is None
+            assert sdk_exec.completed_at is None
+
+    def test_native_running_sweep_clears_picked_up_flag_when_workflow_lost(
         self,
     ):
         run_test = self._make_run_test()
@@ -493,7 +602,7 @@ class TestStrandedLaunchAndSweepLivePg16:
 
         with patch(
             "simulate.temporal.client.start_test_execution_workflow",
-            return_value="wf-native-1",
+            return_value="wf-native-running-1",
         ):
             result = view._execute_with_temporal(
                 run_test=run_test,
@@ -503,11 +612,12 @@ class TestStrandedLaunchAndSweepLivePg16:
 
         assert result["success"] is True
         execution = TestExecution.no_workspace_objects.get(id=result["execution_id"])
-        assert execution.picked_up_by_executor is True
+        assert execution.picked_up_by_executor is False
 
         stale_time = timezone.now() - timedelta(minutes=20)
         TestExecution.no_workspace_objects.filter(id=execution.id).update(
             status=TestExecution.ExecutionStatus.RUNNING,
+            picked_up_by_executor=True,
             created_at=stale_time,
             started_at=stale_time,
             updated_at=stale_time,
