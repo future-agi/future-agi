@@ -1799,8 +1799,7 @@ def _verdict_from_failure_dict(
     is_harness_owned = harness_owned_failure(safe_failure)
     is_agent_domain = agent_domain_failure(safe_failure)
     is_authoring_validation = (
-        raw_code == AUTHORING_VALIDATION_FAILED
-        or raw_code in _WORLD_SEED_FAILURE_CODES
+        raw_code == AUTHORING_VALIDATION_FAILED or raw_code in _WORLD_SEED_FAILURE_CODES
     )
 
     guest: GuestFailureRecord | None = None
