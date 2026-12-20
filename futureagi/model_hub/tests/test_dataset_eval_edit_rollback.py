@@ -152,7 +152,7 @@ def source_template(db, organization, workspace):
         config={
             "eval_type_id": "llm",
             "required_keys": ["output", "expected"],
-            "rule_prompt": "Compare {{output}} against {{expected}}",
+            "rule_prompt": "Compare output against expected",
         },
     )
 
@@ -178,7 +178,7 @@ def foreign_template(db, organization, workspace):
 
 def _initial_config():
     return {
-        "config": {"rule_prompt": "Compare {{output}} against {{expected}}"},
+        "config": {"rule_prompt": "Compare output against expected"},
         "mapping": {
             "output": "Output Column",
             "expected": "Expected Column",
@@ -238,7 +238,7 @@ class TestDatasetEvalEditRollbackPaths:
                 "model": "gpt-4o-mini",
                 "config": {
                     "config": {
-                        "rule_prompt": "Updated {{output}} against {{expected}}"
+                        "rule_prompt": "Updated criteria"
                     },
                     "mapping": {"output": "Alternate Output"},
                 },
@@ -247,7 +247,8 @@ class TestDatasetEvalEditRollbackPaths:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "Missing required mapping keys" in str(response.data)
+        assert "missing required key" in str(response.data).lower()
+        assert "expected" in str(response.data).lower()
 
         eval_metric.refresh_from_db()
         assert eval_metric.template_id == source_template.id
@@ -277,7 +278,7 @@ class TestDatasetEvalEditRollbackPaths:
                 "model": "gpt-4o-mini",
                 "config": {
                     "config": {
-                        "rule_prompt": "Updated {{output}} against {{expected}}"
+                        "rule_prompt": "Updated criteria"
                     },
                     "mapping": {"output": "Alternate Output"},
                 },
@@ -286,7 +287,8 @@ class TestDatasetEvalEditRollbackPaths:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "Missing required mapping keys" in str(response.data)
+        assert "missing required key" in str(response.data).lower()
+        assert "expected" in str(response.data).lower()
 
         eval_metric.refresh_from_db()
         assert eval_metric.template_id == source_template.id
@@ -314,7 +316,7 @@ class TestDatasetEvalEditRollbackPaths:
                 "pinned_version_id": str(uuid.uuid4()),
                 "config": {
                     "config": {
-                        "rule_prompt": "Updated {{output}} against {{expected}}"
+                        "rule_prompt": "Updated criteria"
                     },
                     "mapping": {
                         "output": "Alternate Output",
@@ -373,7 +375,7 @@ class TestDatasetEvalEditRollbackPaths:
                 "pinned_version_id": str(foreign_version.id),
                 "config": {
                     "config": {
-                        "rule_prompt": "Updated {{output}} against {{expected}}"
+                        "rule_prompt": "Updated criteria"
                     },
                     "mapping": {
                         "output": "Alternate Output",
