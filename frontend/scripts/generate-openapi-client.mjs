@@ -2947,14 +2947,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
         `TracerTraceListTracesOfSessionResponse.${field} nullable`,
       );
     }
-    zod = assertReplaceInNamedBlock(
-      zod,
-      "export const TracerTraceListTracesOfSessionResponse = zod.object({",
-      '"tags": zod.array(zod.string()).optional(),',
-      '"tags": zod.array(zod.string().nullable()).nullish(),',
-      "TracerTraceListTracesOfSessionResponse.tags nullable",
-    );
-    for (const field of ["input", "output"]) {
+    for (const field of ["tags", "input", "output"]) {
       zod = assertReplaceRegexInNamedBlock(
         zod,
         "export const TracerTraceListTracesOfSessionResponse = zod.object({",
