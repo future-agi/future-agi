@@ -198,6 +198,29 @@ describe("the topic filter over Sessions", () => {
     );
   });
 
+  it("says the list stops at its newest 10,000", () => {
+    act(() =>
+      setTopicFilterMeta("sessions", {
+        total_rows: 10000,
+        topic_filter: {
+          topic_id: TID,
+          lens: "want",
+          name: "Refund status",
+          matched: 12480,
+          share: 0.07,
+          total_sorted: 184230,
+          truncated: true,
+          sorting: false,
+          unit_label: { one: "session", many: "sessions" },
+        },
+      }),
+    );
+    mount();
+    expect(screen.getByTestId("topic-filter-count")).toHaveTextContent(
+      "12,480 sessions · 7% · showing newest 10,000",
+    );
+  });
+
   it("says how many traces Trace shows, and words its cap as sessions", async () => {
     act(() =>
       setTopicFilterMeta("traces", {

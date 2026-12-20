@@ -318,6 +318,27 @@ it("links to no topic from a topic measure over all topics", () => {
   expect(screen.getByRole("button", { name: "Open fix plan" })).toBeVisible();
 });
 
+it("links no topic page from a grouping's number over all its topics", async () => {
+  const { enqueueSnackbar } = await import("notistack");
+  const explanation = {
+    id: "e6",
+    project_id: "p1",
+    request: {
+      metric: { type: "topic_measure", id: "resolution_rate", lens: "want" },
+      window: range,
+    },
+    result: MOVED,
+  };
+  mount(<TopicEvidence explanation={explanation} />);
+  // No "Inside this topic", and no link to /topics/want/undefined.
+  expect(screen.queryByRole("region", { name: "Topic evidence" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Open fix plan" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open fix plan" }));
+  expect(vi.mocked(enqueueSnackbar).mock.calls.at(-1)[0]).toBe(
+    "This number covers every topic. Pick a topic in Topics to open its fix plan.",
+  );
+});
+
 it("offers a topic's normal ups and downs nothing to fix or export", () => {
   mount(
     <TopicEvidence

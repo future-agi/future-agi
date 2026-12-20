@@ -61,6 +61,7 @@ from tracer.models.monitor import UserAlertMonitor
 from tracer.models.topics import Topic, TopicConfig, TopicStatus
 from tracer.serializers.topics import BUILTIN_LENSES
 from tracer.services.topics import pg_memory
+from tracer.services.topics.alerts import ALERT_ORDER
 from tracer.services.topics.alerts import status_of as alert_status
 from tracer.utils.skill_files_read import (
     RESERVED_KEY_MESSAGE,
@@ -1522,10 +1523,20 @@ def _alert(ctx):
     )
     if not monitors:
         return None
-    chosen = next(
-        (m for m in monitors if (m.filters or {}).get("measure") == ctx.measure_id),
-        monitors[0],
-    )
+
+    # The default alert saves two monitors, a drop below N% and a growth in
+    # a day, both under the page's measure: the measure line one leads, so
+    # the chart draws "Alert below N%" and the alert view its goal mark,
+    # whichever was saved last (newest first breaks ties).
+    def rank(monitor):
+        filters = monitor.filters or {}
+        kind = filters.get("kind")
+        return (
+            filters.get("measure") != ctx.measure_id,
+            ALERT_ORDER.index(kind) if kind in ALERT_ORDER else len(ALERT_ORDER),
+        )
+
+    chosen = min(monitors, key=rank)
     filters = chosen.filters or {}
     return {
         "id": str(chosen.id),

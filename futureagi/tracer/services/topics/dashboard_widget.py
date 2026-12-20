@@ -10,6 +10,7 @@ same as on the Topics page. Nothing is copied into the dashboard.
 
 from __future__ import annotations
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Max
 
@@ -33,15 +34,34 @@ EXPLORE_TITLES = {
 }
 
 
-def widget_name(view: str, project=None) -> str:
-    """The widget's title: the view's name, with its project's."""
+def widget_name(view: str, project=None, topic_name: str | None = None) -> str:
+    """The widget's title: the view's name, with its project's, and its
+    topic's when it was added from a topic page ("support-agent · Refund
+    status · What moved this week")."""
     if view == "org_overview":
         return "All projects this week"
     if view == "map":
         name = "Conversation map"
     else:
         name = EXPLORE_TITLES.get(view.split(":", 1)[-1], "Topics")
+    if topic_name:
+        name = f"{topic_name} · {name}"
     return f"{project.name} · {name}" if project is not None else name
+
+
+def _topic_name(project, params: dict) -> str | None:
+    """The name of the project's topic a view was added from, if any."""
+    from tracer.models.topics import Topic
+
+    topic_id = params.get("topic_id")
+    if project is None or not topic_id:
+        return None
+    try:
+        topic = Topic.objects.filter(project=project, id=topic_id).first()
+    except (ValueError, TypeError, ValidationError):
+        return None
+    name = str(getattr(topic, "name", "") or "").strip()
+    return name or None
 
 
 def add_view(*, workspace, user, view: str, project=None, params=None) -> dict:
@@ -70,7 +90,7 @@ def add_view(*, workspace, user, view: str, project=None, params=None) -> dict:
         )["last"]
         widget = DashboardWidget.objects.create(
             dashboard=dashboard,
-            name=widget_name(view, project),
+            name=widget_name(view, project, _topic_name(project, params)),
             position=(last + 1) if last is not None else 0,
             width=WIDTH,
             height=HEIGHT,

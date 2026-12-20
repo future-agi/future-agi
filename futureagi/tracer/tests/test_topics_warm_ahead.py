@@ -138,3 +138,77 @@ def test_the_maps_are_read_ahead_once_per_turn(
     assert not warm.maps_due(live_project, config)
     assert warm.warm_ahead(live_project, config, now) == 0
     assert warmed == [live_project.pk]
+
+
+# ── Topic pages ─────────────────────────────────────────────────────────────
+def test_a_topic_page_read_lately_is_read_ahead_for_the_hour(live_project, monkeypatch):
+    from tracer.services.topics import detail_warm, topic_detail
+
+    refunds = topic(live_project, "Refund status")
+    now = datetime(2026, 12, 19, 10, 52, tzinfo=UTC)
+    this_hour, next_hour = org_overview.hour_windows(now)
+
+    def read(window=this_hour, unit_ids=None):
+        detail_warm.note_read(
+            live_project,
+            refunds,
+            window=window,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=unit_ids,
+        )
+
+    # A filtered read, or one over another window, is not remembered.
+    read(unit_ids={"u1"})
+    read(window=(this_hour[0] + timedelta(hours=1), this_hour[1]))
+    assert detail_warm.seen(live_project) == []
+    assert not warm.details_due(live_project)
+
+    read()
+    (entry,) = detail_warm.seen(live_project)
+    assert entry["topic"] == str(refunds.id)
+    assert warm.details_due(live_project)
+
+    calls = []
+    monkeypatch.setattr(
+        topic_detail,
+        "detail",
+        lambda project, topic, **kwargs: calls.append((topic.id, kwargs)) or {},
+    )
+    # This hour's window and, within 10 minutes of the hour, the next one's.
+    assert detail_warm.warm(live_project, now) == 2
+    assert [kwargs["window"] for _, kwargs in calls] == [this_hour, next_hour]
+    for topic_id, kwargs in calls:
+        assert topic_id == refunds.id
+        assert kwargs["compare"] == "prev7"
+        assert kwargs["measure_id"] == "resolution_rate"
+        assert kwargs["unit_ids"] is None
+
+
+def test_topic_pages_are_read_ahead_once_per_turn(live_project, monkeypatch):
+    from tracer.services.topics import detail_warm
+
+    refunds = topic(live_project, "Refund status")
+    now = datetime(2026, 12, 19, 10, 20, tzinfo=UTC)
+    (window,) = org_overview.hour_windows(now)
+    config = TopicConfig.objects.get(project=live_project)
+    # No topic page read lately: nothing to read ahead.
+    assert not warm.details_due(live_project)
+    detail_warm.note_read(
+        live_project,
+        refunds,
+        window=window,
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+    )
+    warmed = []
+    monkeypatch.setattr(
+        detail_warm, "warm", lambda project, now: warmed.append(project.pk) or 1
+    )
+    assert warm.due(live_project, config)
+    assert warm.warm_ahead(live_project, config, now) == 1
+    # Within EVERY_S nothing is read again.
+    assert not warm.details_due(live_project)
+    assert warm.warm_ahead(live_project, config, now) == 0
+    assert warmed == [live_project.pk]

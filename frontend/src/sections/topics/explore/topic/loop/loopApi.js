@@ -125,14 +125,71 @@ export const deleteDataset = (id) =>
     data: { dataset_ids: [id] },
   });
 
+// A run still answering: not done, cancelled or failed.
+const ENDED_RUNS = new Set(["done", "cancelled", "failed"]);
+const LIVE_PREFIX = "Instant eval (live) · ";
+
 /**
- * Undo for Create eval: the live task stops answering and is deleted (a
- * running task is paused first, as the server asks).
+ * Undo for Create eval, after the task: the run Create eval started on the
+ * topic's sessions now ("Answers now") is cancelled while it still answers,
+ * so it frees the organization's run slot. It is found by the live task's
+ * question. A run that can't be read or cancelled is left as it is.
+ */
+export async function cancelEvalRuns(projectId, task) {
+  const name = String(task?.name ?? "");
+  if (!name.startsWith(LIVE_PREFIX)) return 0;
+  const question = name.slice(LIVE_PREFIX.length);
+  try {
+    const { data } = await axios.get(endpoints.project.instantEvalRuns(), {
+      // The list searches run names (its prefix and the question) by at
+      // most 200 characters.
+      params: {
+        project_id: projectId,
+        search: question.slice(0, 200),
+        page_size: 20,
+      },
+    });
+    const runs = (data?.result?.runs ?? []).filter(
+      (run) =>
+        run?.task_id &&
+        !ENDED_RUNS.has(run.status) &&
+        (run.questions ?? []).some((asked) =>
+          String(asked ?? "").startsWith(question),
+        ),
+    );
+    await Promise.all(
+      runs.map((run) =>
+        axios.post(endpoints.project.instantEvalControl(), {
+          project_id: projectId,
+          eval_task_id: run.task_id,
+          action: "cancel",
+        }),
+      ),
+    );
+    return runs.length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Undo for Create eval: the live task stops answering and is deleted. A
+ * running task is paused first, as the server asks; a pending one has not
+ * started, so the server deletes it as it is (and refuses to pause it). One
+ * that started since the page read it is paused, then deleted.
  */
 export async function deleteEvalTask(task) {
-  if (task.status === "running" || task.status === "pending")
-    await axios.post(endpoints.project.pauseEvalTask(task.id), {});
-  await axios.post(endpoints.project.markEvalsDeleted(), {
-    eval_task_ids: [task.id],
-  });
+  const pause = () => axios.post(endpoints.project.pauseEvalTask(task.id), {});
+  const remove = () =>
+    axios.post(endpoints.project.markEvalsDeleted(), {
+      eval_task_ids: [task.id],
+    });
+  if (task.status === "running") await pause();
+  try {
+    await remove();
+  } catch (failure) {
+    if (task.status === "running") throw failure;
+    await pause();
+    await remove();
+  }
 }

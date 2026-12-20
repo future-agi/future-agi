@@ -18,6 +18,7 @@ const DIMENSIONS = {
 };
 const PICK_TOPIC =
   "This number covers every topic. Pick a topic in Topics to open its fix plan.";
+const isText = (value) => typeof value === "string" && value.trim() !== "";
 
 export default function TopicEvidence({ explanation }) {
   const canRun = useCanStartRuns();
@@ -37,10 +38,11 @@ export default function TopicEvidence({ explanation }) {
   const metric = explanation.request?.metric;
   // A number over every topic has no one fix plan: the button says to pick
   // a topic first (whypage.js:848-852). This page's Scope is fixed for a
-  // project's number, so the topic is picked in Topics. A topic measure
-  // with no topic (All topics of a grouping) is such a number too: it has
-  // no topic to open.
-  if (metric?.type !== "topic_measure" || !metric.topic_id) {
+  // project's number, so the topic is picked in Topics. A grouping's
+  // number over all its topics ("Why did Resolution rate drop?" across
+  // What users want) names no topic either: no link to a topic page.
+  const oneTopic = metric?.type === "topic_measure" && isText(metric.topic_id);
+  if (!oneTopic) {
     // Normal ups and downs, or no number read, has nothing to fix: the
     // design gives noise no action but its alert.
     if (!canRun || !changeOf(explanation.result)) return null;

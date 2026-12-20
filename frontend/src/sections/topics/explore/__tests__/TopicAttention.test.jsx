@@ -843,15 +843,51 @@ describe("a side card's action and the row it marks", () => {
     ).toBeNull();
   });
 
-  // Simulate fix stays the action until Simulate has tried the fix: the
-  // topic's simulate step says when no environment can replay the cases
-  // yet (the cards offered Fix plan in its place before).
-  it("keeps Simulate fix on a live lead until a run tried the fix", () => {
+  // Simulate fix stays the action until Simulate has tried the fix, where
+  // an environment can replay the cases.
+  it("keeps Simulate fix on a live lead until a run tried the fix", async () => {
     const onFixPlan = vi.fn();
     const { onFix } = renderCards({ onFixPlan });
-    fireEvent.click(screen.getByRole("button", { name: "Simulate fix" }));
+    const button = screen.getByRole("button", { name: "Simulate fix" });
+    fireEvent.mouseOver(button);
+    // One run count, as the topic's Simulate fix step has.
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Replays up to 50 sessions in Simulate",
+    );
+    fireEvent.click(button);
     expect(onFix).toHaveBeenCalledWith(refund);
     expect(screen.queryByRole("button", { name: "Fix plan" })).toBeNull();
+  });
+
+  // The design hides Simulate fix without an agent to run against: where no
+  // environment can replay the cases, the cards offer the fix plan.
+  it("offers the fix plan, not Simulate fix, where no environment can replay the cases", async () => {
+    const onFixPlan = vi.fn();
+    renderCards({
+      ranked: [cancel, refund, address],
+      onFixPlan,
+      simulateReady: false,
+    });
+    expect(
+      screen.queryByRole("button", { name: "Simulate fix: Refund status" }),
+    ).toBeNull();
+    const plan = screen.getByRole("button", {
+      name: "Fix plan: Refund status",
+    });
+    fireEvent.mouseOver(plan);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "No environment can replay its sessions yet",
+    );
+    fireEvent.click(plan);
+    expect(onFixPlan).toHaveBeenCalledWith(refund);
+  });
+
+  it("puts the fix plan on a live lead where nothing can be simulated", () => {
+    const onFixPlan = vi.fn();
+    renderCards({ onFixPlan, simulateReady: false });
+    expect(screen.queryByRole("button", { name: "Simulate fix" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fix plan" }));
+    expect(onFixPlan).toHaveBeenCalledWith(refund);
   });
 
   it("offers no fix on a side card when the page cannot write", () => {

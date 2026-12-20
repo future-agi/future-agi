@@ -886,10 +886,27 @@ export function useLiveSplits(projectId, { enabled = true } = {}) {
   return query.data || {};
 }
 
-/** Stop a live task answering new rows. Its answers so far are kept. */
+// The server refuses to pause a task that has not started yet: "Cannot
+// pause eval task with status 'pending'".
+const notStarted = (failure) =>
+  failure?.response?.status === 400 &&
+  /status '?pending'?/i.test(JSON.stringify(failure?.response?.data ?? ""));
+
+/**
+ * Stop a live task answering new rows. Its answers so far are kept (they
+ * are the run's). A task stopped before it started has answered nothing
+ * and cannot be paused, so it is removed instead.
+ */
 export async function stopLiveTask(taskId) {
-  // A body is required: a bodyless POST is dropped on the way out.
-  await axios.post(endpoints.project.pauseEvalTask(taskId), {});
+  try {
+    // A body is required: a bodyless POST is dropped on the way out.
+    await axios.post(endpoints.project.pauseEvalTask(taskId), {});
+  } catch (failure) {
+    if (!notStarted(failure)) throw failure;
+    await axios.post(endpoints.project.markEvalsDeleted(), {
+      eval_task_ids: [taskId],
+    });
+  }
 }
 
 /** Start a stopped live task answering new rows again. */

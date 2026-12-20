@@ -1,6 +1,7 @@
 import { metric, shortDay } from "../exploreModel";
 import { MEASURES } from "../measures";
 import { chartMarks, releaseStep } from "../live/evalLinesModel";
+import { sliceAttrLabel } from "../topicSessionsLink";
 
 // The live topic page's rules, apart from its components: the order its
 // sections tell the topic's story in, the words of its No errors chip and
@@ -114,6 +115,16 @@ export function chartPeriod(cell, against, release = null) {
   };
 }
 
+// The release the chart head's caption credits: the first release this
+// topic is clearly worse on, under its own name (its label). A change
+// marked as expected is drawn as a break but never credited for the move.
+export function captionRelease(marker) {
+  const found = (marker?.cohorts ?? [])
+    .slice(1)
+    .find((group) => group?.release && !group.expected);
+  return found ?? null;
+}
+
 // The chart's one-word legend for its line: the project's word for
 // resolved on the resolution rate, else the measure's first word.
 export function lineWord(measureId, label, labels) {
@@ -170,6 +181,26 @@ export function alertMeasureLabel(measureId) {
 export function alertWhen(alert, label, units = "sessions") {
   const word = WORDS[alert?.kind];
   return word ? word(label, alert.threshold, units) : "";
+}
+
+// The kinds that draw a line on the measure, before the volume ones.
+const LEAD_ORDER = ["measure_below", "measure_above", "volume_below"];
+
+/**
+ * The alert the view leads with when a topic has several: the default
+ * alert saves a drop below N% and a growth in a day, and the measure one
+ * gives the bullet its "alert at N%" mark, whichever was saved last. An
+ * alert on the page's measure comes before one on another measure.
+ */
+export function leadAlert(alerts, measure = null) {
+  const list = (alerts ?? []).filter((a) => a && a.kind !== "new_topic");
+  if (!list.length) return alerts?.[0];
+  const rank = (a) => {
+    const at = LEAD_ORDER.indexOf(a.kind);
+    const other = measure && a.measure && a.measure !== measure ? 1 : 0;
+    return other * 10 + (at < 0 ? LEAD_ORDER.length : at);
+  };
+  return list.reduce((best, a) => (rank(a) < rank(best) ? a : best));
 }
 
 /** "On · hourly": the status and how often it is checked. */
@@ -258,15 +289,35 @@ export function evalsSince(lead, releases, evalChanged = null) {
   return step?.mark?.name || null;
 }
 
+// A topic attribute the grid can cross: text, with a few values.
+const PAIR_VALUES_MAX = 12;
+
+const pairAttribute = (item) =>
+  typeof item?.key === "string" &&
+  item.value_type === "string" &&
+  item.distinct >= 2 &&
+  item.distinct <= PAIR_VALUES_MAX
+    ? {
+        key: item.key,
+        type: "attribute",
+        value_type: "string",
+        label: sliceAttrLabel(item.key),
+      }
+    : null;
+
 /**
  * The two attributes "One group, or two together?" crosses: the Which
- * groups cards' first, then the ones Split by suggests for the topic, each
- * key once. Fewer than two draws no grid.
+ * groups cards' first, then the ones Split by suggests for the topic, then
+ * the topic's own text attributes of a few values each (most held first),
+ * each key once. A falls-short topic often has one Which groups card and
+ * no other suggestion, so the last fills its second axis. Fewer than two
+ * draws no grid.
  */
-export function pairAxes(axes, suggested) {
+export function pairAxes(axes, suggested, attributes) {
   const out = [];
   const seen = new Set();
-  for (const item of [...(axes ?? []), ...(suggested ?? [])]) {
+  const held = (attributes ?? []).map(pairAttribute).filter(Boolean);
+  for (const item of [...(axes ?? []), ...(suggested ?? []), ...held]) {
     const key = item?.key;
     if (!key || seen.has(key)) continue;
     seen.add(key);

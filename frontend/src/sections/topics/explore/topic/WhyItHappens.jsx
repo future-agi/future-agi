@@ -14,6 +14,12 @@ import { panel, titleStyle } from "../TopicAttention";
 
 const MAX_QUOTES = 2;
 
+// "Likely cause: Prompt v2.4", not "… · Likely": the label already says
+// how sure, so the confidence word that repeats it is left off here (the
+// hero's tooltip keeps it).
+const verdictLine = (line) =>
+  String(line || "").replace(/^(Likely cause: .+) · Likely$/, "$1");
+
 export default function WhyItHappens({
   rootCause,
   why,
@@ -21,7 +27,7 @@ export default function WhyItHappens({
   whyState,
   onOpenExample,
 }) {
-  const verdict = whyHref ? causeTip(why) : "";
+  const verdict = whyHref ? verdictLine(causeTip(why)) : "";
   const text = String(rootCause?.text || "").trim();
   const lead = verdict || text;
   const evidence = Array.isArray(rootCause?.evidence) ? rootCause.evidence : [];

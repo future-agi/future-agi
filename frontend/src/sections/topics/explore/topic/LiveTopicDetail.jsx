@@ -94,6 +94,7 @@ import TopicAlertView from "./TopicAlertView";
 import TopicTrackDrawer from "./TopicTrackDrawer";
 import {
   askCheck,
+  captionRelease,
   chartPeriod,
   lineWord,
   silentTip,
@@ -274,6 +275,8 @@ function releaseMarker(markers, series, opener = () => null) {
       // A recorded release: its label names its day, not when a sample
       // first saw it.
       release: true,
+      // Drawn as a break, never credited for the move in the caption.
+      ...(expected ? { expected: true } : {}),
       ...(onOpen ? { onOpen } : {}),
     });
   });
@@ -634,6 +637,7 @@ function ScopedTopic({
   const denied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   // The steps Close the loop shows, so the Fix plan button counts the same.
   const loopSteps = useLoopSteps({
+    projectId,
     route: data?.route ?? null,
     unit: data?.unit || undefined,
     askDenied: denied,
@@ -1379,7 +1383,7 @@ function ScopedTopic({
           <DetailChart
             series={dailyResolution}
             marker={marker}
-            period={chartPeriod(value, against, marker?.cohorts?.[1])}
+            period={chartPeriod(value, against, captionRelease(marker))}
             title={`${value?.label || "Resolution rate"} over time`}
             lineName={lineWord(measure, value?.label, data.outcome_labels)}
             threshold={alertLine}
@@ -1422,6 +1426,7 @@ function ScopedTopic({
         countGoal={data.count_goal ?? null}
         route={data.route ?? null}
         errors={Number.isFinite(data.errors) ? data.errors : null}
+        errorsLink={cohort ? null : sliceLink({ errors: true })}
         silent={data.story === "silent" || Boolean(topic.silent_failure)}
         alert={data.alert}
         askDenied={denied}

@@ -61,6 +61,8 @@ import {
 } from "../exploreModel";
 import { topicsKeys } from "../api/topicsKeys";
 import { evalsSince } from "../topic/topicPageModel";
+import { simulateTip } from "../topic/loop/loopModel";
+import { useSimulateReady } from "../topic/loop/useLoopSteps";
 import { useLiveRead } from "./liveApi";
 import {
   chartMarks,
@@ -1760,12 +1762,31 @@ function FixAction({ item, open, ask }) {
     return ask && item.topic_id ? (
       <AskTopicButton item={item} ask={ask} className="row-action" />
     ) : null;
-  // Simulate fix opens the topic's simulate step, as the design's does;
-  // where no environment can replay the cases yet, that step says so and
-  // shows what to set up.
+  // Where no environment can replay the cases yet, the topic's fix plan
+  // stands in for Simulate fix (the topic's card leaves the step out).
+  if (id === "simulate_fix" && item.simulate_waits)
+    return (
+      <Tooltip
+        title="No environment can replay these sessions yet: opens the topic's fix plan"
+        arrow
+        describeChild
+      >
+        <Button
+          size="small"
+          color="inherit"
+          className="row-action"
+          onClick={() => open(item, "fix")}
+          aria-label={`Fix plan: ${item.name}`}
+          sx={sx}
+        >
+          Fix plan
+        </Button>
+      </Tooltip>
+    );
+  // Simulate fix opens the topic's simulate step, as the design's does.
   if (id === "simulate_fix")
     return (
-      <Tooltip title="Replays 200 sessions in Simulate" arrow describeChild>
+      <Tooltip title={simulateTip()} arrow describeChild>
         <Button
           size="small"
           color="inherit"
@@ -3605,6 +3626,11 @@ export default function LiveInsights({
   );
   const data = query.data;
   const extra = data?.extra ?? {};
+  // Fix first's Simulate fix waits for an environment that can replay the
+  // cases; until then a row offers the topic's fix plan.
+  const simulateReady = useSimulateReady(scope.project_id, {
+    enabled: view === "fixfirst",
+  });
   // A Fix first row's feature request names its period as the cards do
   // ("this week" over 7 days).
   const periodDays = Math.round(
@@ -3612,7 +3638,17 @@ export default function LiveInsights({
   );
   const rows = (data?.items ?? [])
     .filter((item) => item.topic_id || item.kind === "others")
-    .map((item) => (view !== "fixfirst" ? item : { ...item, periodDays }));
+    .map((item) =>
+      view !== "fixfirst"
+        ? item
+        : {
+            ...item,
+            periodDays,
+            ...(!simulateReady && item.action?.id === "simulate_fix"
+              ? { simulate_waits: true }
+              : {}),
+          },
+    );
   const lens = scope.lens === "short" ? "short" : "want";
   const open = (item, action) => onOpen({ ...item, lens }, action);
   // A topic row's "Ask these sessions" (Fix first, Silent failures).

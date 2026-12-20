@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   createDataset: vi.fn(),
   deleteDataset: vi.fn(),
   deleteTask: vi.fn(),
+  cancelRuns: vi.fn(),
   estimate: vi.fn(),
   start: vi.fn(),
   find: vi.fn(),
@@ -59,6 +60,7 @@ vi.mock("../loopApi", async (importOriginal) => ({
   createTopicDataset: (...args) => h.createDataset(...args),
   deleteDataset: (...args) => h.deleteDataset(...args),
   deleteEvalTask: (...args) => h.deleteTask(...args),
+  cancelEvalRuns: (...args) => h.cancelRuns(...args),
 }));
 vi.mock("../../closeLoopApi", () => ({
   evalPlan: (estimate) =>
@@ -217,6 +219,7 @@ beforeEach(() => {
   h.createDataset.mockResolvedValue("d1");
   h.deleteDataset.mockResolvedValue(undefined);
   h.deleteTask.mockResolvedValue(undefined);
+  h.cancelRuns.mockResolvedValue(0);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -241,34 +244,40 @@ describe("Close the loop's head", () => {
     ]);
   });
 
-  // The design's four steps stay where no environment can replay the cases
-  // yet: Simulate fix's drawer says so, and its hand-off shows what to set
-  // up (it was hidden, and its buttons then ended on a note).
-  it("keeps Simulate fix where no environment can replay the cases yet", async () => {
+  // The design hides Simulate fix without an agent to run against
+  // (INTEGRATION-PLAN: "steps are hidden when their prerequisites are
+  // missing"), so the card can reach N/N done.
+  it("hides Simulate fix where no environment can replay the cases", () => {
     h.linked.mockReturnValue({
       data: [{ id: "env-1", status: "building" }],
       isSuccess: true,
     });
     mount();
-    expect(within(card()).getByText("Simulate fix")).toBeVisible();
-    expect(within(card()).getByText("0/4 done")).toBeVisible();
+    expect(within(card()).queryByText("Simulate fix")).toBeNull();
+    expect(within(card()).getByText("0/3 done")).toBeVisible();
+    expect(screen.queryByTestId("close-loop-no-environment")).toBeNull();
+    // Nor is Simulate's result read for a step that is not there.
+    const reads = h.liveRead.mock.calls.filter(
+      ([kind]) => kind === "simulations",
+    );
+    expect(reads.some(([, , enabled]) => enabled)).toBe(false);
+  });
+
+  it("says what Simulate fix needs when a button asked for it", async () => {
+    h.linked.mockReturnValue({ data: [], isSuccess: true });
+    mount({}, "/topic?action=simulate");
+    expect(screen.getByTestId("close-loop-no-environment")).toHaveTextContent(
+      "Simulate fix needs an environment that can replay this topic's sessions",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.mouseOver(
       screen.getByRole("img", { name: "About the fix plan" }),
     );
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /Four steps in any order/,
+      /Three steps in any order/,
     );
-  });
-
-  it("opens Simulate fix when a button asked for it, saying no environment can take the cases yet", async () => {
-    h.linked.mockReturnValue({ data: [], isSuccess: true });
-    mount({}, "/topic?action=simulate");
-    const panel = await drawer("Simulate fix");
-    expect(within(panel).getByTestId("goal-bullet")).toBeVisible();
-    expect(within(panel).getByTestId("simulate-no-environment")).toBeVisible();
-    expect(
-      within(panel).getByRole("button", { name: "Choose environment" }),
-    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Open Simulate" }));
+    expect(where()).toBe("/dashboard/simulate/environments");
   });
 
   it("gives the goal's reason and opens Watch after release from it", async () => {
@@ -438,6 +447,19 @@ describe("Error Feed and the silent failure", () => {
     expect(where()).toBe("/dashboard/error-feed");
   });
 
+  it("opens the topic's sessions that logged an error from the count", async () => {
+    const link = "/sessions?topic=short%3At1%3Berrors%3Dyes";
+    mount({ lens: "short", errors: 1250, errorsLink: link });
+    const count = screen.getByTestId("close-loop-errors-link");
+    expect(count).toHaveTextContent("1,250 with errors");
+    fireEvent.mouseOver(count);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Open the 1,250 sessions of this topic that logged an error in Sessions",
+    );
+    fireEvent.click(count);
+    expect(where()).toBe(link);
+  });
+
   it("explains the silent failure when nothing logged an error", () => {
     mount({ lens: "short", errors: 0 });
     expect(screen.queryByTestId("close-loop-errors")).toBeNull();
@@ -587,6 +609,13 @@ describe("Create eval", () => {
         expect.objectContaining({ id: TASK }),
       ),
     );
+    // The run it started on the topic's sessions is cancelled too.
+    await waitFor(() =>
+      expect(h.cancelRuns).toHaveBeenCalledWith(
+        "p1",
+        expect.objectContaining({ id: TASK }),
+      ),
+    );
   });
 
   it("opens from Explore by address, outlined for a moment", async () => {
@@ -659,6 +688,19 @@ describe("Build dataset", () => {
       within(view).getByRole("button", { name: "Open in Datasets" }),
     );
     expect(where()).toBe("/dashboard/develop/d1?tab=data");
+  });
+
+  it("says a dataset with no rows yet is still building", async () => {
+    h.dataset = {
+      data: { id: "d1", name: DATASET, number_of_datapoints: 0 },
+      isLoading: false,
+    };
+    mount();
+    fireEvent.click(tile("Build dataset"));
+    const view = await drawer(`Dataset “${DATASET}”`);
+    expect(view).toHaveTextContent(
+      "Building… the rows appear when it finishes",
+    );
   });
 
   it("undoes the dataset", async () => {

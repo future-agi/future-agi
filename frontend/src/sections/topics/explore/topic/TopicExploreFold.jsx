@@ -41,7 +41,11 @@ function PairGrid({ scope, topicId, measure, axes, units }) {
     },
     axes.length < 2,
   );
-  const gridAxes = pairAxes(axes, suggested.data?.suggested);
+  const gridAxes = pairAxes(
+    axes,
+    suggested.data?.suggested,
+    suggested.data?.attributes,
+  );
   if (gridAxes.length < 2) return null;
   return (
     <TopicPairGrid

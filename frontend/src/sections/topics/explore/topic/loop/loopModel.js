@@ -33,16 +33,15 @@ export const STEP_IDS = Object.freeze({
 export const STEP_ACTIONS = new Set(["eval", "route", "dataset", "simulate"]);
 
 /**
- * The design's four steps in order: Cheaper model replaces Create eval on a
- * route. Simulate fix is always one of them; where no environment can
- * replay the cases yet, its drawer says so and its hand-off shows what to
- * set up.
+ * The steps in order: Cheaper model replaces Create eval on a route, and
+ * Simulate fix shows only where an environment can replay the cases (the
+ * design hides it without an agent to run against).
  */
-export function stepOrder({ route }) {
+export function stepOrder({ route, simulate = true }) {
   return [
     route ? STEP_IDS.route : STEP_IDS.eval,
     STEP_IDS.dataset,
-    STEP_IDS.simulate,
+    ...(simulate ? [STEP_IDS.simulate] : []),
     STEP_IDS.watch,
   ];
 }
@@ -209,9 +208,18 @@ export const evalPrefix = (name) =>
   `Did the agent get this right for “${name}”? Answer Yes if the session is not about it.`;
 const PASSES = " It passes when: ";
 
-/** "Passes when", prefilled from the topic's reported fix. */
-export const defaultPassesWhen = (topic) =>
-  String(topic?.root_cause?.fix ?? "").trim() || "The request is resolved.";
+/**
+ * "Passes when", prefilled from the topic's reported fix. Without one, a
+ * falls-short topic names its own failure (the topic is the problem the
+ * agent fell short with); a request topic asks that it is resolved.
+ */
+export function defaultPassesWhen(topic, lens) {
+  const fix = String(topic?.root_cause?.fix ?? "").trim();
+  if (fix) return fix;
+  const name = String(topic?.name ?? "").trim();
+  if (lens === "short" && name) return `The session does not show “${name}”.`;
+  return "The request is resolved.";
+}
 
 // The longest "Passes when" a link may seed, in characters.
 const SEEDED_MAX = 300;
@@ -328,6 +336,13 @@ export function pickCases({ failing = [], passing = [] }) {
 
 // The cases a hand-off carries, as Simulate's Add scenarios takes them.
 export const SIMULATE_CAP = 50;
+
+/**
+ * Every Simulate fix button's tooltip, with the step's own run count:
+ * "Replays up to 50 sessions in Simulate".
+ */
+export const simulateTip = (units) =>
+  `Replays up to ${formatCount(SIMULATE_CAP)} ${units?.many || "sessions"} in Simulate`;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const FAILED = new Set([
   "escalated",

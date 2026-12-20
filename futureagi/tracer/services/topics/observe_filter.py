@@ -18,9 +18,11 @@ leaves the list as it is, with no ``topic_filter`` in the response.
 
 The parameter may carry a slice of the topic after it, as Explore's views
 open one: ``;outcome=unresolved`` (how the unit ended), ``;signal=reasked``
-(a behaviour users showed) or ``;attr.prompt_version=v2.4`` (a group of one
-attribute). The list then holds the topic's units in that slice, and the
-meta names it (``topic_filter.slice``) for the page's chips.
+(a behaviour users showed), ``;attr.prompt_version=v2.4`` (a group of one
+attribute) or ``;errors=yes`` (units that logged an error, as Close the
+loop's "N with errors" counts them). The list then holds the topic's units
+in that slice, and the meta names it (``topic_filter.slice``) for the
+page's chips.
 """
 
 from __future__ import annotations
@@ -60,12 +62,16 @@ ATTR_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$")
 SLICE_VALUE_CHARS = 64
 OUTCOME_BUCKETS = ("resolved", "partial", "escalated", "unresolved", "unclear")
 SIGNALS = ("reasked", "corrected", "left_mid", "asked_human")
+# ``;errors=yes``: the topic's units that logged an error.
+ERRORS_KEY = "errors"
+ERRORS_VALUE = "yes"
 
 
 def parse_topic_slice(param) -> dict:
     """The slice after the topic in ``<lens>:<topic_uuid>;outcome=…;signal=…;
-    attr.<key>=…``: {"outcome": bucket, "signal": behaviour, "attrs": {key:
-    value}}, each only when given and well formed; {} for none."""
+    errors=yes;attr.<key>=…``: {"outcome": bucket, "signal": behaviour,
+    "errors": True, "attrs": {key: value}}, each only when given and well
+    formed; {} for none."""
     _, *parts = str(param or "").split(SLICE_SEPARATOR)
     found: dict = {}
     for part in parts:
@@ -77,6 +83,8 @@ def parse_topic_slice(param) -> dict:
             found["outcome"] = value
         elif key == "signal" and value in SIGNALS:
             found["signal"] = value
+        elif key == ERRORS_KEY and value == ERRORS_VALUE:
+            found["errors"] = True
         elif key.startswith(ATTR_PREFIX):
             name = key[len(ATTR_PREFIX) :]
             # A key whose values are never read back (skill file-read
@@ -282,6 +290,10 @@ def _narrowed(assignments, narrowing: dict):
         query &= Q(fact__outcome__in=outcomes)
     if narrowing.get("signal"):
         query &= signal_q("fact__", narrowing["signal"])
+    if narrowing.get("errors"):
+        # The topic page's own rule for "N with errors" (a failed step or an
+        # error count), so the list holds as many as the line says.
+        query &= Q(fact__failure_present=True) | Q(fact__metrics__error_count__gt=0)
     assignments = assignments.filter(query)
     for index, (key, value) in enumerate((narrowing.get("attrs") or {}).items()):
         # The value as text, as Who is hit hardest groups it (a number or a

@@ -34,6 +34,7 @@ vi.mock("../../topic/loop/LiveCloseLoop", () => ({
 }));
 // The steps the plan shows, which the page's Fix plan button counts.
 vi.mock("../../topic/loop/useLoopSteps", () => ({
+  useSimulateReady: () => true,
   useLoopSteps: () => ({ steps: ["eval", "dataset", "watch"] }),
 }));
 vi.mock("../../topic/CloseLoop", () => ({ CLOSE_LOOP_ID: "fix-plan" }));

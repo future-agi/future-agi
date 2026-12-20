@@ -1,7 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Box, Button, Link, Stack, Tooltip, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Link,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { useErrorFeedStore } from "src/pages/dashboard/error-feed/store";
@@ -14,6 +22,7 @@ import RouteStep from "./RouteStep";
 import SimulateStep from "./SimulateStep";
 import WatchStep from "./WatchStep";
 import { useLiveRead } from "../../live/liveApi";
+import { topicListName } from "../../topicSessionsLink";
 import { useTopicDataset, useTopicEvalTask } from "./loopApi";
 import {
   COUNT_KIND,
@@ -65,6 +74,7 @@ export default function LiveCloseLoop({
   countGoal = null,
   route = null,
   errors = null,
+  errorsLink = null,
   silent = false,
   alert = null,
   basic = false,
@@ -80,12 +90,13 @@ export default function LiveCloseLoop({
   );
   const [flash, setFlash] = useState(null);
   const loop = useLoopSteps({
+    projectId,
     route,
     unit,
     askDenied,
     canAsk: Boolean(onAsk),
   });
-  const { steps, evalSaves, evalShown, canRun } = loop;
+  const { steps, environments, simulate, evalSaves, evalShown, canRun } = loop;
   // Check in Ask (step 1 on a project that counts runs) and Cheaper model
   // hand off: neither is numbered nor counted.
   const tracked = steps.filter(
@@ -98,7 +109,7 @@ export default function LiveCloseLoop({
   const simulations = useLiveRead(
     "simulations",
     { project_id: projectId, lens },
-    canRun && !basic,
+    canRun && !basic && simulate,
   );
   const simulation =
     (simulations.data?.results ?? []).find(
@@ -190,6 +201,7 @@ export default function LiveCloseLoop({
   };
   const watchable = !filtered;
   const showErrors = lens === "short" && errors > 0;
+  const listName = topicListName(unit);
   const showSilent =
     !showErrors && (silent || (lens === "short" && errors === 0));
 
@@ -389,6 +401,29 @@ export default function LiveCloseLoop({
           <React.Fragment key={id}>{stepOf(id)}</React.Fragment>
         ))}
       </Box>
+      {/* Simulate fix was asked for (the explainer's Test in Simulate)
+          where nothing can replay the cases: say what to set up. */}
+      {params.get("action") === "simulate" &&
+        environments.isSuccess &&
+        !simulate && (
+          <Alert
+            severity="info"
+            data-testid="close-loop-no-environment"
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() =>
+                  navigate(paths.dashboard.simulate.environments.root)
+                }
+              >
+                Open Simulate
+              </Button>
+            }
+          >
+            {`Simulate fix needs an environment that can replay this topic's ${units.many}, and this project has none yet. Build one in Simulate › Environments.`}
+          </Alert>
+        )}
       {showErrors && (
         <Stack
           direction="row"
@@ -406,12 +441,33 @@ export default function LiveCloseLoop({
             color="text.secondary"
             sx={{ flex: 1, fontVariantNumeric: "tabular-nums" }}
           >
-            {formatCount(errors)} with errors
+            {errorsLink ? (
+              <Tooltip
+                arrow
+                describeChild
+                title={`Open the ${formatCount(errors)} ${units.many} of this topic that logged an error in ${listName}`}
+              >
+                <Link
+                  component="button"
+                  type="button"
+                  variant="s1"
+                  color="text.primary"
+                  underline="hover"
+                  onClick={() => navigate(errorsLink)}
+                  data-testid="close-loop-errors-link"
+                  sx={{ verticalAlign: "baseline" }}
+                >
+                  {formatCount(errors)} with errors
+                </Link>
+              </Tooltip>
+            ) : (
+              `${formatCount(errors)} with errors`
+            )}
           </Typography>
           <Tooltip
             arrow
             describeChild
-            title="Error Feed for this project, grouped by stack trace"
+            title="Error Feed for the whole project, grouped by stack trace. It has no topic filter."
           >
             <Button
               size="small"
@@ -459,6 +515,8 @@ LiveCloseLoop.propTypes = {
   countGoal: PropTypes.object,
   route: PropTypes.object,
   errors: PropTypes.number,
+  // The topic's sessions that logged an error, in Sessions (or Trace).
+  errorsLink: PropTypes.string,
   silent: PropTypes.bool,
   alert: PropTypes.object,
   basic: PropTypes.bool,

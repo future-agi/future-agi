@@ -543,22 +543,46 @@ def _cross(project, unit, window, ids, x, y) -> _Crossing:
     return crossing
 
 
+def _fact_rows(c: _Crossing, measure_id: str) -> dict[str, list[dict]]:
+    """The topic's facts in the window, by canonical unit id, with only the
+    fields the measure reads (``measures.reduce_python``): one read for
+    every cell, instead of one read per cell that sends the topic's ids
+    each time."""
+    fields = ["unit_id", "outcome", "metrics", "failure_present", "signals"]
+    fields += ["feeling", "sentiment"]
+    parsed = measures.parse_id(measure_id)
+    if parsed.startswith(measures.EVAL_PREFIX):
+        fields.append("evals")
+    if parsed.startswith(measures.ATTR_PREFIX) or parsed == "thumbs_down_rate":
+        fields.append("attrs")
+    rows: dict[str, list[dict]] = defaultdict(list)
+    facts = store.facts(c.project, unit=c.unit, window=c.window, unit_ids=set(c.ids))
+    for row in facts.order_by().values(*fields):
+        rows[store.canonical_unit_id(row["unit_id"])].append(row)
+    return rows
+
+
 def _measure_body(c: _Crossing, measure_id: str, hib: bool, rate: bool):
-    facts_qs = None
-    if c.ids:
-        facts_qs = store.facts(
-            c.project, unit=c.unit, window=c.window, unit_ids=set(c.ids)
-        )
+    # Its own name: the closure below must not see the crossing's rows,
+    # which are unpacked under ``rows`` further down.
+    by_unit = _fact_rows(c, measure_id) if c.ids else {}
 
     def value_of(unit_ids):
-        if facts_qs is None or not unit_ids:
+        if not by_unit or not unit_ids:
             return None
-        members = facts_qs.filter(unit_id__in=list(unit_ids))
-        return _r4(measures.value(measure_id, members))
+        members = [
+            row
+            for uid in unit_ids
+            for row in by_unit.get(store.canonical_unit_id(uid), ())
+        ]
+        if not members:
+            return None
+        return _r4(measures.reduce_python(measure_id, members))
 
     topic_value = None
-    if facts_qs is not None:
-        topic_value = _r4(measures.value(measure_id, facts_qs))
+    if by_unit:
+        everything = [row for found in by_unit.values() for row in found]
+        topic_value = _r4(measures.reduce_python(measure_id, everything))
     xb, yb, groups, rows, cols, ids = c.xb, c.yb, c.groups, c.rows, c.cols, c.ids
     cells = []
     for bx in xb:

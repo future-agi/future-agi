@@ -209,6 +209,40 @@ def test_a_project_view_names_its_project(auth_client, observe_project):
     assert widget.dashboard.workspace_id == observe_project.workspace_id
 
 
+def test_a_topic_pages_view_names_its_topic(auth_client, observe_project):
+    from tracer.models.dashboard import DashboardWidget
+    from tracer.tests._topics import topic
+
+    refunds = topic(observe_project, "Refund status")
+    response = auth_client.post(
+        WIDGET,
+        {
+            "project_id": str(observe_project.id),
+            "view": "explore:moved",
+            "params": {"lens": "want", "topic_id": str(refunds.id)},
+        },
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    widget = DashboardWidget.objects.get(id=response.json()["result"]["widget_id"])
+    assert widget.name == (
+        f"{observe_project.name} · Refund status · What moved this week"
+    )
+    # A topic id that is not one of the project's names nothing more.
+    other = auth_client.post(
+        WIDGET,
+        {
+            "project_id": str(observe_project.id),
+            "view": "explore:moved",
+            "params": {"topic_id": "not-a-topic"},
+        },
+        format="json",
+    )
+    assert other.status_code == status.HTTP_200_OK, other.content
+    named = DashboardWidget.objects.get(id=other.json()["result"]["widget_id"])
+    assert named.name == f"{observe_project.name} · What moved this week"
+
+
 def test_a_project_view_needs_its_project(auth_client):
     response = auth_client.post(WIDGET, {"view": "map"}, format="json")
     assert response.status_code == status.HTTP_400_BAD_REQUEST
