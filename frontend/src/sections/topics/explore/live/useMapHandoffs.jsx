@@ -190,7 +190,7 @@ export function useMapHandoffs({
       ? rowsGridLink(
           projectId,
           unit.key,
-          points.map((p) => ({ id: p.id, time: p.day ?? "" })),
+          points.map((p) => ({ id: p.id, time: p.date ?? p.day ?? "" })),
         )
       : null;
 

@@ -60,6 +60,12 @@ export const wholeLobe = (topic) => topic.lobes?.find((lobe) => lobe.whole);
 // demo's Refund part is 0.66 of its group: one ring; a UK part 0.84: dots.)
 export const SCATTERED_RING = 0.75;
 
+// A small part (under a tenth of its group) whose ring would be half its
+// group's halo or wider is ringed dot by dot too: a ring that size round
+// so few reads as the group's own outline.
+export const SMALL_PART = 0.1;
+export const SMALL_PART_RING = 0.5;
+
 // Where a group's failing parts sit on screen: each ring on the median of
 // its dots, as a halo is, wide enough for four in five of them.
 export function lobeRings(group) {
@@ -81,11 +87,16 @@ export function lobeRings(group) {
     // on the map's own radii where the server sends them, so the camera
     // never flips it; else on the radii drawn.
     const world = Number(lobe.radius) / Number(group.topic.worldRadius);
+    const share = Number(lobe.size) / Number(group.topic.size);
+    const wide = Number.isFinite(share) && share > 0 && share < SMALL_PART;
+    const reach = (ratio) =>
+      Number.isFinite(world) && world > 0
+        ? world >= ratio
+        : group.radius > 0 && r >= ratio * group.radius;
     const scattered =
       Boolean(lobe.scattered) ||
-      (Number.isFinite(world) && world > 0
-        ? world >= SCATTERED_RING
-        : group.radius > 0 && r >= SCATTERED_RING * group.radius);
+      reach(SCATTERED_RING) ||
+      (wide && reach(SMALL_PART_RING));
     if (scattered)
       rings.push({
         lobe,
@@ -130,6 +141,33 @@ export function withoutIslands(groups, decided) {
     if (group === other && joined.length)
       return [{ ...group, points: [...(group.points ?? []), ...joined] }];
     return [group];
+  });
+}
+
+/**
+ * The suggestions added as topics on this map (`added`: island id → the
+ * new topic's id), drawn at once as the design's just-added group: a solid
+ * violet ring and a "Sorting" callout on the island's own dots, opening its
+ * topic, not the suggestion, until the next read draws it so
+ * (map.js:953,1231).
+ */
+export function withAdded(groups, added) {
+  if (!added?.size) return groups;
+  return groups.map((group) => {
+    const { topic } = group;
+    if (topic.kind !== "emerging" || !added.has(topic.id)) return group;
+    const flags = { ...(topic.flags ?? {}), new: true, sorting: true };
+    return {
+      ...group,
+      topic: {
+        ...topic,
+        kind: "added",
+        topic_id: added.get(topic.id) ?? topic.topic_id ?? null,
+        emerging: null,
+        chips: [],
+        flags,
+      },
+    };
   });
 }
 

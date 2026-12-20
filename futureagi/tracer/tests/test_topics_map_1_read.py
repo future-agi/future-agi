@@ -877,18 +877,41 @@ def test_the_maps_days_are_named_by_the_date_that_holds_most_of_them(hour, first
     assert len(set(days)) == 14
 
 
-def test_since_is_named_as_the_maps_days_are():
+def test_since_is_the_date_a_group_was_first_seen_on():
+    # A read ending at 10:00 runs its days from 10:00. A group first seen
+    # at 03:00 on Dec 12 is still "since Dec 12", as its topic page and its
+    # Per day bars say, not the date its day of the 14 starts on.
     end = datetime(2026, 12, 17, 10, tzinfo=UTC)
     day0 = end - timedelta(days=14)
-    days = [(day0 + timedelta(days=i)).date().isoformat() for i in range(14)]
+    days = map_read.day_names(day0)
     night = datetime(2026, 12, 12, 3, tzinfo=UTC)
     noon = datetime(2026, 12, 12, 11, tzinfo=UTC)
     before = datetime(2026, 11, 2, tzinfo=UTC)
-    # Dec 12 at 03:00 falls in the day that runs from Dec 11 at 10:00, as
-    # its dots do.
-    assert map_read.since_label(night, day0, days) == "Dec 11"
+    assert map_read.since_label(night, day0, days) == "Dec 12"
     assert map_read.since_label(noon, day0, days) == "Dec 12"
     assert map_read.since_label(before, day0, days) == "Nov 2"
+
+
+def test_a_suggestions_first_seen_is_its_own_date_after_midnight():
+    # The read ends at 02:00, so its last day runs 02:00 to 02:00. A
+    # suggestion first seen at 00:28 on Dec 15 keeps Dec 15, the date of its
+    # first Per day count.
+    end = datetime(2026, 12, 20, 2, tzinfo=UTC)
+    day0 = end - timedelta(days=14)
+    days = map_read.day_names(day0)
+    item = types.SimpleNamespace(
+        first_seen=datetime(2026, 12, 15, 0, 28, tzinfo=UTC), daily=[]
+    )
+    assert map_read._seen_day(item, day0, days) == "2026-12-15"
+    assert map_read._island_since(item, day0, days) == "Dec 15"
+
+
+def test_a_dots_date_is_its_units_own():
+    assert map_read._date_of(datetime(2026, 12, 15, 0, 28, tzinfo=UTC)) == (
+        "2026-12-15"
+    )
+    assert map_read._date_of("2026-12-13T01:40:00Z") == "2026-12-13"
+    assert map_read._date_of(None) is None
 
 
 def test_groups_side_by_side_never_share_a_colour():
@@ -974,6 +997,40 @@ def test_story_attributes_come_from_the_failing_parts():
     assert keys == ["prompt_version", "repo_language", "country"]
     assert values == {"prompt_version": "v2.4", "repo_language": "Go"}
     assert map_read._stories([], None) == ([], {})
+    # One failing part's attribute, then the attributes with a clearly
+    # worse value fill Colour by's suggestions, up to three.
+    keys, _ = map_read._stories(
+        clusters[:1], ["prompt_version", "channel", "model", "country"]
+    )
+    assert keys == ["prompt_version", "channel", "model"]
+
+
+def test_every_attribute_with_a_clearly_worse_value_is_suggested():
+    points = []
+    for i in range(120):
+        version = "v2.4" if i < 60 else "v2.3"
+        channel = "email" if i % 3 == 0 else "chat"
+        bad = (version == "v2.4" and i % 4 != 0) or (channel == "email" and i % 2)
+        points.append(
+            {
+                "outcome": "unresolved" if bad else "resolved",
+                "attrs": {
+                    "prompt_version": version,
+                    "channel": channel,
+                    "plan": "business" if i % 2 else "free",
+                },
+            }
+        )
+    keys = map_read._attr_keys(points)
+
+    ranked = map_read._gap_keys(points, keys)
+
+    # v2.4 fails 58 points more often; email 25 points more often than chat.
+    assert ranked[0] == "prompt_version"
+    assert "channel" in ranked
+    assert map_read._widest_gap(points, "channel") == pytest.approx(0.25)
+    assert map_read._story_key(points, keys) == "prompt_version"
+    assert map_read._widest_gap(points, "missing") == 0.0
 
 
 @pytest.mark.django_db
@@ -1097,6 +1154,73 @@ def test_a_suggestion_just_added_draws_as_a_sorting_island(live_project, no_map_
     )
     assert clusters["other"]["size"] == 6
     assert not any(c["kind"] == "emerging" for c in result["clusters"])
+
+
+@pytest.mark.django_db
+def test_an_added_suggestion_draws_the_units_it_took_while_sorting(
+    live_project, no_map_lobes
+):
+    # Adding a suggestion moves the units it was found in into the new
+    # topic at once. While the last 30 days sort in, those are its dots:
+    # it is drawn with a solid ring and "Sorting", never as an empty topic.
+    from tracer.models.topics import TopicReviewItem
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Refund status")
+    layout(live_project, "want")
+    group(live_project, "want", refunds, 10, prefix="r")
+    item = TopicReviewItem.objects.create(
+        project=live_project,
+        lens="want",
+        proposed_name="Gift cards",
+        sessions=4,
+        first_seen=NOW - timedelta(days=2),
+        daily=[2, 2],
+        quotes=[],
+        centroid=[0.0, 1.0, 0.0],
+        embed_model="hash-v1",
+        state="accepted",
+    )
+    added = topic(
+        live_project,
+        "Gift cards",
+        status="active",
+        origin="review",
+        origin_ref={"review_id": str(item.id)},
+        first_seen_at=item.first_seen,
+        sort_progress={"done": 0, "total": None, "started_at": NOW.isoformat()},
+    )
+    group(
+        live_project,
+        "want",
+        added,
+        4,
+        prefix="took",
+        centre=(-5.0, 0.0),
+        embeddings={"want": [0.0, 1.0, 0.0]},
+    )
+    group(
+        live_project,
+        "want",
+        None,
+        6,
+        prefix="far",
+        centre=(5.0, -5.0),
+        embeddings={"want": [0.0, 0.0, 1.0]},
+    )
+
+    result = model_for(live_project)
+
+    clusters = {c["id"]: c for c in result["clusters"]}
+    gift = clusters[str(added.id)]
+    assert gift["kind"] == "added"
+    assert gift["flags"]["sorting"] is True
+    assert gift["size"] == 4 and gift["dots"] == 4
+    drawn = {p["id"] for p in result["points"] if p["cluster_id"] == str(added.id)}
+    assert drawn == {f"took-{i:03d}" for i in range(4)}
+    assert all(p["date"] for p in result["points"])
+    # Other keeps its own six units.
+    assert clusters["other"]["size"] == 6
 
 
 @pytest.mark.django_db

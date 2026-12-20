@@ -183,6 +183,7 @@ export default function SuggestionPanel({
   onOpenTopic,
   onMerged,
   onDecided,
+  onAdded,
 }) {
   const decision = useReviewDecision();
   const review = useTopicReview(projectId, "want");
@@ -237,6 +238,8 @@ export default function SuggestionPanel({
   const add = async () => {
     const done = await decide("accept");
     if (!done) return;
+    // map.js:1966-1971: the island turns into the new topic, sorting in.
+    onAdded?.(topic.id, done.topic_id ?? null);
     // Suggestions are new topics of What users want.
     const added = { id: done.topic_id, name: topic.name, lens: "want" };
     enqueueSnackbar(`Added “${topic.name}” to ${grouping} · sorting 30 days`, {
@@ -464,4 +467,6 @@ SuggestionPanel.propTypes = {
   onMerged: PropTypes.func,
   // (island id, decided): merged or ignored here (true), or undone (false).
   onDecided: PropTypes.func,
+  // (island id, new topic id): added as a topic here.
+  onAdded: PropTypes.func,
 };

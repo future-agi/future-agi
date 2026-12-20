@@ -401,6 +401,9 @@ export function semanticCloud(
       y: p.y,
       z: p.z,
       day,
+      // Its own date, as its card names it: its day of the 14 runs from
+      // the read's hour, so it can hold the end of the date before.
+      date: p.date || day,
       // Placed by its neighbours since the nightly layout: drawn hollow.
       placed: Boolean(p.placed),
       lobeId: p.lobe_id ?? null,

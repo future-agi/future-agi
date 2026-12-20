@@ -241,7 +241,7 @@ export default function MapTranscript({
             <Chip
               size="small"
               variant="outlined"
-              label={formatDay(point.day)}
+              label={formatDay(point.date ?? point.day)}
             />
           )}
           {attrs.map(([key, value]) => (

@@ -164,6 +164,37 @@ export default function MapScrubber({
     onPlay(false);
     onWindow(clamp(next, 0, n - length), length);
   };
+  // A press on the week's days (on the bracket or above or below it, the
+  // whole height of the track) grabs the week: it moves by the distance
+  // dragged, never jumping its end to the pointer. A press on any other day
+  // is a click on that day.
+  const grab = (event) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    const day = dayAt(event.clientX);
+    if (day < start || day >= start + length) return;
+    onPlay(false);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    drag.current = { x: event.clientX, start, moved: false };
+  };
+  const pull = (event) => {
+    const held = drag.current;
+    if (!held || held.done) return;
+    const box = track.current.getBoundingClientRect();
+    const step = Math.round(
+      ((event.clientX - held.x) / Math.max(1, box.width)) * n,
+    );
+    if (step) held.moved = true;
+    const next = clamp(held.start + step, 0, n - length);
+    if (next !== start) onWindow(next, length);
+  };
+  const release = () => {
+    if (!drag.current) return;
+    // The click that ends the press reads it, then it is let go.
+    drag.current.done = true;
+    setTimeout(() => {
+      drag.current = null;
+    }, 0);
+  };
   const frame = {
     px: 1.5,
     py: small ? 0.5 : 0.75,
@@ -204,8 +235,13 @@ export default function MapScrubber({
           event.preventDefault();
           move(start + step);
         }}
+        onPointerDown={grab}
+        onPointerMove={pull}
+        onPointerUp={release}
+        onPointerCancel={release}
         onClick={(event) => {
-          if (drag.current?.moved) return;
+          // A press on the week itself moves it only by dragging.
+          if (drag.current) return;
           move(dayAt(event.clientX) - length + 1);
         }}
         sx={{
@@ -320,28 +356,6 @@ export default function MapScrubber({
         <Tooltip title="Drag to move the week" arrow>
           <Box
             aria-hidden="true"
-            onPointerDown={(event) => {
-              event.stopPropagation();
-              onPlay(false);
-              event.currentTarget.setPointerCapture?.(event.pointerId);
-              drag.current = { x: event.clientX, start, moved: false };
-            }}
-            onPointerMove={(event) => {
-              const held = drag.current;
-              if (!held) return;
-              const box = track.current.getBoundingClientRect();
-              const step = Math.round(
-                ((event.clientX - held.x) / Math.max(1, box.width)) * n,
-              );
-              if (step) held.moved = true;
-              const next = clamp(held.start + step, 0, n - length);
-              if (next !== start) onWindow(next, length);
-            }}
-            onPointerUp={() => {
-              setTimeout(() => {
-                drag.current = null;
-              }, 0);
-            }}
             sx={{
               position: "absolute",
               top: 3,
