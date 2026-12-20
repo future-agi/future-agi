@@ -2422,6 +2422,191 @@ def _custom_model_pricing(organization_id, workspace, model) -> dict | None:
     return custom_pricing
 
 
+# Repo-owned archive of per-token rates for retired/older model IDs that
+# upstream litellm releases may drop from its bundled price map. Checked only
+# as a fallback when litellm.model_cost has no entry for the model.
+_ARCHIVED_MODEL_COST: dict[str, dict[str, Any]] = {
+    "claude-3-5-haiku-20241022": {
+        "input_cost_per_token": 0.0000008,
+        "output_cost_per_token": 0.000004,
+        "litellm_provider": "anthropic",
+    },
+    "claude-3-5-haiku-latest": {
+        "input_cost_per_token": 0.000001,
+        "output_cost_per_token": 0.000005,
+        "litellm_provider": "anthropic",
+    },
+    "claude-3-5-sonnet-20240620": {
+        "input_cost_per_token": 0.000003,
+        "output_cost_per_token": 0.000015,
+        "litellm_provider": "anthropic",
+    },
+    "claude-3-5-sonnet-20241022": {
+        "input_cost_per_token": 0.000003,
+        "output_cost_per_token": 0.000015,
+        "litellm_provider": "anthropic",
+    },
+    "claude-3-5-sonnet-latest": {
+        "input_cost_per_token": 0.000003,
+        "output_cost_per_token": 0.000015,
+        "litellm_provider": "anthropic",
+    },
+    "claude-3-opus-20240229": {
+        "input_cost_per_token": 0.000015,
+        "output_cost_per_token": 0.000075,
+        "litellm_provider": "anthropic",
+    },
+    "claude-3-sonnet-20240229": {
+        "input_cost_per_token": 0.000003,
+        "output_cost_per_token": 0.000015,
+        "litellm_provider": "anthropic",
+    },
+    "claude-3-haiku-20240307": {
+        "input_cost_per_token": 0.00000025,
+        "output_cost_per_token": 0.00000125,
+        "litellm_provider": "anthropic",
+    },
+    "claude-2.1": {
+        "input_cost_per_token": 0.000008,
+        "output_cost_per_token": 0.000024,
+        "litellm_provider": "anthropic",
+    },
+    "claude-2.0": {
+        "input_cost_per_token": 0.000008,
+        "output_cost_per_token": 0.000024,
+        "litellm_provider": "anthropic",
+    },
+    "claude-instant-1.2": {
+        "input_cost_per_token": 0.0000008,
+        "output_cost_per_token": 0.0000024,
+        "litellm_provider": "anthropic",
+    },
+    "gpt-4-0314": {
+        "input_cost_per_token": 0.00003,
+        "output_cost_per_token": 0.00006,
+        "litellm_provider": "openai",
+    },
+    "gpt-4-0613": {
+        "input_cost_per_token": 0.00003,
+        "output_cost_per_token": 0.00006,
+        "litellm_provider": "openai",
+    },
+    "gpt-4-32k": {
+        "input_cost_per_token": 0.00006,
+        "output_cost_per_token": 0.00012,
+        "litellm_provider": "openai",
+    },
+    "gpt-4-32k-0314": {
+        "input_cost_per_token": 0.00006,
+        "output_cost_per_token": 0.00012,
+        "litellm_provider": "openai",
+    },
+    "gpt-4-32k-0613": {
+        "input_cost_per_token": 0.00006,
+        "output_cost_per_token": 0.00012,
+        "litellm_provider": "openai",
+    },
+    "gpt-4-vision-preview": {
+        "input_cost_per_token": 0.00001,
+        "output_cost_per_token": 0.00003,
+        "litellm_provider": "openai",
+    },
+    "gpt-4-1106-preview": {
+        "input_cost_per_token": 0.00001,
+        "output_cost_per_token": 0.00003,
+        "litellm_provider": "openai",
+    },
+    "gpt-4-0125-preview": {
+        "input_cost_per_token": 0.00001,
+        "output_cost_per_token": 0.00003,
+        "litellm_provider": "openai",
+    },
+    "gpt-3.5-turbo-0301": {
+        "input_cost_per_token": 0.0000015,
+        "output_cost_per_token": 0.000002,
+        "litellm_provider": "openai",
+    },
+    "gpt-3.5-turbo-0613": {
+        "input_cost_per_token": 0.0000015,
+        "output_cost_per_token": 0.000002,
+        "litellm_provider": "openai",
+    },
+    "gpt-3.5-turbo-16k": {
+        "input_cost_per_token": 0.000003,
+        "output_cost_per_token": 0.000004,
+        "litellm_provider": "openai",
+    },
+    "gpt-3.5-turbo-16k-0613": {
+        "input_cost_per_token": 0.000003,
+        "output_cost_per_token": 0.000004,
+        "litellm_provider": "openai",
+    },
+    "gpt-3.5-turbo-1106": {
+        "input_cost_per_token": 0.000001,
+        "output_cost_per_token": 0.000002,
+        "litellm_provider": "openai",
+    },
+    "gemini-1.0-pro": {
+        "input_cost_per_token": 0.0000005,
+        "output_cost_per_token": 0.0000015,
+        "litellm_provider": "vertex_ai-language-models",
+    },
+    "gemini-1.0-pro-001": {
+        "input_cost_per_token": 0.0000005,
+        "output_cost_per_token": 0.0000015,
+        "litellm_provider": "vertex_ai-language-models",
+    },
+    "gemini-1.5-pro-001": {
+        "input_cost_per_token": 0.00000125,
+        "output_cost_per_token": 0.000005,
+        "input_cost_per_token_above_128k_tokens": 0.0000025,
+        "output_cost_per_token_above_128k_tokens": 0.00001,
+        "litellm_provider": "vertex_ai-language-models",
+    },
+    "gemini-1.5-flash-001": {
+        "input_cost_per_token": 0.000000075,
+        "output_cost_per_token": 0.0000003,
+        "input_cost_per_token_above_128k_tokens": 0.000001,
+        "output_cost_per_token_above_128k_tokens": 0.0000006,
+        "litellm_provider": "vertex_ai-language-models",
+    },
+    "gemini/gemini-1.5-pro-001": {
+        "input_cost_per_token": 0.0000035,
+        "output_cost_per_token": 0.0000105,
+        "input_cost_per_token_above_128k_tokens": 0.000007,
+        "output_cost_per_token_above_128k_tokens": 0.000021,
+        "litellm_provider": "gemini",
+    },
+    "gemini/gemini-1.5-flash-001": {
+        "input_cost_per_token": 0.000000075,
+        "output_cost_per_token": 0.0000003,
+        "input_cost_per_token_above_128k_tokens": 0.00000015,
+        "output_cost_per_token_above_128k_tokens": 0.0000006,
+        "litellm_provider": "gemini",
+    },
+    "o1-preview": {
+        "input_cost_per_token": 0.000015,
+        "output_cost_per_token": 0.00006,
+        "litellm_provider": "openai",
+    },
+    "o1-preview-2024-09-12": {
+        "input_cost_per_token": 0.000015,
+        "output_cost_per_token": 0.00006,
+        "litellm_provider": "openai",
+    },
+    "o1-mini": {
+        "input_cost_per_token": 0.0000011,
+        "output_cost_per_token": 0.0000044,
+        "litellm_provider": "openai",
+    },
+    "o1-mini-2024-09-12": {
+        "input_cost_per_token": 0.000003,
+        "output_cost_per_token": 0.000012,
+        "litellm_provider": "openai",
+    },
+}
+
+
 def _catalogue_key(model: str) -> str | None:
     """The exact catalogue key, else the name with its Claude version dashed."""
     if model_cost.get(model):
@@ -2433,14 +2618,54 @@ def _catalogue_key(model: str) -> str | None:
 
 
 def _provider_prefixed_key(model: str) -> str | None:
-    """The bare Claude key of a "provider/model" name, if it is that provider's."""
-    if "claude-" not in model:
+    """The bare catalogue key of a "provider/model" name, if it is that provider's."""
+    if "/" not in model:
         return None
     provider, _, bare = claude_price_key(model).partition("/")
     entry = model_cost.get(bare) if provider and bare else None
     if isinstance(entry, dict) and entry.get("litellm_provider") == provider:
         return bare
     return None
+
+
+_ARCHIVED_ABOVE_128K_THRESHOLD = 128_000
+
+
+def _archived_model_rates(
+    model: str, *, prompt_tokens: int = 0
+) -> dict[str, float] | None:
+    """Archived per-token rates for a retired model absent from litellm.model_cost."""
+    entry = _ARCHIVED_MODEL_COST.get(model)
+    if entry is None:
+        normalized = claude_price_key(model)
+        entry = _ARCHIVED_MODEL_COST.get(normalized)
+        if entry is None and "/" in model:
+            for candidate_key in (model, normalized):
+                provider, _, bare = candidate_key.partition("/")
+                candidate = (
+                    _ARCHIVED_MODEL_COST.get(bare) if provider and bare else None
+                )
+                if (
+                    isinstance(candidate, dict)
+                    and candidate.get("litellm_provider") == provider
+                ):
+                    entry = candidate
+                    break
+    if entry is None:
+        return None
+    input_rate = float(entry["input_cost_per_token"])
+    output_rate = float(entry["output_cost_per_token"])
+    if prompt_tokens > _ARCHIVED_ABOVE_128K_THRESHOLD:
+        above_input = entry.get("input_cost_per_token_above_128k_tokens")
+        if above_input:
+            input_rate = float(above_input)
+        above_output = entry.get("output_cost_per_token_above_128k_tokens")
+        if above_output:
+            output_rate = float(above_output)
+    return {
+        "input_cost_per_token": input_rate,
+        "output_cost_per_token": output_rate,
+    }
 
 
 def calculate_cost_from_tokens(
@@ -2484,7 +2709,10 @@ def calculate_cost_from_tokens(
     if custom_pricing is not None:
         # The UI quotes prices per million. Preserve legacy units outside Observe
         # only for names the catalogue does not price.
-        catalogued = isinstance(model, str) and _catalogue_key(model) is not None
+        catalogued = isinstance(model, str) and (
+            _catalogue_key(model) is not None
+            or _provider_prefixed_key(model) is not None
+        )
         unit = 1_000_000 if project_type == "observe" or catalogued else 1_000
         total = prompt_tokens * (custom_pricing["input_cost"] / unit) + (
             completion_tokens * (custom_pricing["output_cost"] / unit)
@@ -2495,7 +2723,14 @@ def calculate_cost_from_tokens(
         return unavailable
     price_key = _catalogue_key(model) or _provider_prefixed_key(model)
     if price_key is None:
-        return unavailable
+        archived = _archived_model_rates(model, prompt_tokens=prompt_tokens)
+        if archived is None:
+            return unavailable
+        total = (
+            prompt_tokens * archived["input_cost_per_token"]
+            + completion_tokens * archived["output_cost_per_token"]
+        )
+        return total if math.isfinite(total) and total >= 0 else unavailable
     rates = scheduled_rates(price_key, at)
     if rates is not None:
         input_cost = prompt_tokens * rates["input_cost_per_token"]
