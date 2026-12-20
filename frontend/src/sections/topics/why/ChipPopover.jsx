@@ -149,9 +149,10 @@ MiniTimeline.propTypes = {
   event: PropTypes.object,
 };
 
-// The other side of a comparison, named for the lane.
+// The other side of a comparison, named for the lane as the design names
+// the bars: "Earlier versions" beside a prompt version.
 const OTHERS = {
-  prompt: "Other versions",
+  prompt: "Earlier versions",
   model: "Other models",
   agent: "Earlier releases",
 };

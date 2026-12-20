@@ -22,6 +22,7 @@ import ForkChart, {
   counterfactualLevel,
   evalBreaks,
   forkChartModel,
+  groupLevelOf,
   heldRateSeries,
   labelInk,
   markedNoteCrowded,
@@ -33,7 +34,7 @@ import ForkChart, {
   withCounterfactual,
   withReference,
 } from "../ForkChart";
-import { countWords, formatValue } from "../whyApi";
+import { countWords, formatValue, mixLevelDigits } from "../whyApi";
 import { PROMPT_EVENT, explanation } from "./whyFixtures";
 
 // The fixture's series runs Nov 23 to Nov 26 (72 hours); the onset is 46
@@ -545,6 +546,24 @@ describe("ForkChart", () => {
     expect(screen.getByTestId("why-fork-readout")).toBeInTheDocument();
   });
 
+  it("names a release's other side by the releases before it", () => {
+    // As its paired bars' tooltip does ("Earlier releases"), not "The rest".
+    const base = explanation().result;
+    const result = {
+      ...base,
+      events: base.events.map((event) =>
+        event.id === PROMPT_EVENT
+          ? { ...event, kind: "agent", label: "Agent 1.9" }
+          : event,
+      ),
+    };
+    const model = forkChartModel(result, { bucket: "hour" });
+    expect(model.forkLines.map((line) => [line.role, line.name])).toEqual([
+      ["with", "Agent 1.9"],
+      ["without", "Earlier releases"],
+    ]);
+  });
+
   it.each(["light", "dark"])(
     "labels each level at the plot's end in %s, the legend gone",
     (mode) => {
@@ -558,7 +577,7 @@ describe("ForkChart", () => {
         within(label).getByTestId("why-fork-end-value").textContent,
       ];
       expect(labels.map(read)).toEqual([
-        ["without", "Other versions", "91%"],
+        ["without", "Earlier versions", "91%"],
         ["with", "Prompt v2.4", "55%"],
       ]);
       const [without, withLine] = labels;
@@ -633,7 +652,7 @@ describe("ForkChart", () => {
     expect(screen.queryByTestId("why-fork-end-label")).toBeNull();
     const legend = screen.getByTestId("why-fork-legend");
     expect(within(legend).getByText("Prompt v2.4")).toBeInTheDocument();
-    expect(within(legend).getByText("Other versions")).toBeInTheDocument();
+    expect(within(legend).getByText("Earlier versions")).toBeInTheDocument();
   });
 
   it("makes room right of the plot only when there are levels to label", () => {
@@ -714,7 +733,7 @@ describe("ForkChart", () => {
     fireEvent.mouseOver(within(label).getByTestId("why-fork-end-name"));
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent(
-      "Other versions 90% ± 1.5 points · Compared days' average · Project before: 92%",
+      "Earlier versions 90% ± 1.5 points · Compared days' average · Project before: 92%",
     );
     expect(tip).not.toHaveTextContent(/→|moved/);
   });
@@ -775,7 +794,7 @@ describe("ForkChart", () => {
     fireEvent.mouseOver(within(label).getByTestId("why-fork-end-name"));
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent(
-      "Other versions also fell, 92% → 80%: something both groups share moved, which is the part not explained. Not checked: refund_lookup slower, Nov 25, not checked.",
+      "Earlier versions also fell, 92% → 80%: something both groups share moved, which is the part not explained. Not checked: refund_lookup slower, Nov 25, not checked.",
     );
   });
 
@@ -829,7 +848,7 @@ describe("ForkChart", () => {
     fireEvent.mouseOver(within(label).getByTestId("why-fork-end-name"));
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent(
-      "Other versions 1,230 ± 20 ms · Compared days' average · Project before: 1,200 ms",
+      "Earlier versions 1,230 ± 20 ms · Compared days' average · Project before: 1,200 ms",
     );
     expect(wordsIn(tip)).toBeLessThanOrEqual(12);
   });
@@ -1492,14 +1511,14 @@ describe("Each version's days", () => {
       ]),
     ).toEqual([
       ["with", "Prompt v2.4", 55, 56, at(25), at(26) + DAY],
-      ["without", "Other versions", 91, 90, at(25), at(26) + DAY],
+      ["without", "Earlier versions", 91, 90, at(25), at(26) + DAY],
     ]);
     expect(model.series.map((line) => line.name)).toEqual([
       "This change range",
-      "Other versions range",
+      "Earlier versions range",
       "Overall",
       "This change",
-      "Other versions",
+      "Earlier versions",
     ]);
     expect(
       model.cohorts.map((cohort) => [
@@ -1519,7 +1538,7 @@ describe("Each version's days", () => {
       ],
       [
         "without",
-        "Other versions",
+        "Earlier versions",
         [
           [at(25), 92],
           [at(26), 90],
@@ -1535,7 +1554,7 @@ describe("Each version's days", () => {
     expect(labels(at(25) + 2 * HOUR)).toEqual([
       ["Overall", "64%"],
       ["Prompt v2.4", "60%"],
-      ["Other versions", "92%"],
+      ["Earlier versions", "92%"],
       // The day's traces with the change: 100 of 120.
       ["Share on the new setting", "83%"],
     ]);
@@ -1578,7 +1597,7 @@ describe("Each version's days", () => {
     expect(rows.map((row) => [row.label, row.text])).toEqual([
       ["Overall", "61%"],
       ["Prompt v2.4 (day)", "56%"],
-      ["Other versions (day)", "90%"],
+      ["Earlier versions (day)", "90%"],
     ]);
     expect(readoutAt(model, at(24), "%").rows.map((row) => row.key)).toEqual([
       "overall",
@@ -1718,7 +1737,7 @@ describe("Each version's days", () => {
     const names = series.map((line) => line.name);
     // The other versions' line is solid, as the overall line it continues.
     expect(options.stroke.dashArray).toEqual(series.map(() => 0));
-    const read = ["Overall", "This change", "Other versions"];
+    const read = ["Overall", "This change", "Earlier versions"];
     expect(options.tooltip.enabledOnSeries).toEqual(
       read.map((name) => names.indexOf(name)),
     );
@@ -1761,7 +1780,7 @@ describe("Each version's days", () => {
     expect(rows[1]).toHaveTextContent("Prompt v2.456%");
     expect(screen.getByRole("slider")).toHaveAttribute(
       "aria-valuetext",
-      "Nov 26, After, Overall 61%, Prompt v2.4 56%, Other versions 90%, Share on the new setting 83%",
+      "Nov 26, After, Overall 61%, Prompt v2.4 56%, Earlier versions 90%, Share on the new setting 83%",
     );
   });
 
@@ -1769,7 +1788,7 @@ describe("Each version's days", () => {
     renderDaily(explanation().result);
     const { options, series } = state.apex.at(-1);
     const names = series.map((line) => line.name);
-    expect(options.stroke.dashArray[names.indexOf("Other versions")]).toBe(4);
+    expect(options.stroke.dashArray[names.indexOf("Earlier versions")]).toBe(4);
     expect(options.stroke.dashArray[names.indexOf("This change")]).toBe(0);
     expect(options.tooltip.enabledOnSeries).toEqual([names.indexOf("Overall")]);
   });
@@ -1781,7 +1800,7 @@ describe("Each version's days", () => {
     const labels = screen.getAllByTestId("why-fork-end-label");
     expect(labels.map((element) => element.dataset.role)).toEqual(["with"]);
     const legend = screen.getByTestId("why-fork-legend");
-    expect(within(legend).getByText("Other versions")).toBeInTheDocument();
+    expect(within(legend).getByText("Earlier versions")).toBeInTheDocument();
     expect(within(legend).getByText("91%")).toBeInTheDocument();
     expect(within(legend).queryByText("Prompt v2.4")).toBeNull();
   });
@@ -1793,7 +1812,7 @@ describe("Each version's days", () => {
     // The readout names each group as its end label does.
     expect(model.cohorts.map((cohort) => cohort.name)).toEqual([
       hostile,
-      "Other versions",
+      "Earlier versions",
     ]);
     const { container } = renderDaily(result);
     measure();
@@ -2069,10 +2088,12 @@ describe("A users verdict's what-if", () => {
   it("draws it dashed from the onset to the end, labelled Same requests", () => {
     const model = hourly(mixed());
     expect(model.forkLines).toEqual([]);
+    // A 31-point move is written in whole points across its page.
     expect(model.counterfactual).toEqual({
       value: 73.2,
       from: ONSET,
       to: model.to,
+      digits: 0,
     });
     expect(chartLabel(model)).toContain("had last week's kinds of requests");
     renderChart(mixed());
@@ -2126,6 +2147,50 @@ describe("A users verdict's what-if", () => {
     const level = counterfactualLevel({ value: 73.2, from: 1, to: 2 }, "%");
     expect(level).toMatchObject({ role: "counterfactual", ci: null, to: 2 });
     expect(level.tip).toMatch(/^73.*% if requests matched last week$/);
+  });
+
+  // A rate that moved under 10 points (75.2% → 70.1%), as the demo's mix
+  // story did: its waterfall writes tenths, and so does its what-if.
+  const small = () => {
+    const base = mixed();
+    const [first, second] = base.change.segments;
+    return {
+      ...base,
+      change: {
+        ...base.change,
+        onset: { ...base.change.onset, delta: -5.1 },
+        segments: [
+          { ...first, mean: 75.2 },
+          { ...second, mean: 70.1 },
+        ],
+      },
+    };
+  };
+
+  it("writes it at the tenth its waterfall writes a small move with", () => {
+    const model = hourly(small());
+    expect(model.counterfactual.digits).toBe(1);
+    expect(mixLevelDigits(small())).toBe(1);
+    expect(mixLevelDigits(mixed())).toBe(0);
+    expect(mixLevelDigits({ series: { unit: "ms" } })).toBeNull();
+    expect(readoutAt(model, at(26), "%").rows).toContainEqual({
+      key: "counterfactual",
+      label: "If requests matched last week",
+      text: "73.2%",
+    });
+    const level = counterfactualLevel(model.counterfactual, "%");
+    expect(level.tip).toBe("73.2% if requests matched last week");
+    renderChart(small());
+    measure();
+    const label = screen
+      .getAllByTestId("why-fork-end-label")
+      .find((element) => element.dataset.role === "counterfactual");
+    expect(within(label).getByTestId("why-fork-end-value")).toHaveTextContent(
+      "73.2%",
+    );
+    // A whole level stays whole ("73%", not "73.0%").
+    const whole = { ...model.counterfactual, value: 73 };
+    expect(counterfactualLevel(whole, "%").tip).toMatch(/^73% /);
   });
 });
 
@@ -2200,6 +2265,43 @@ describe("A group comparison's reference line", () => {
     );
   });
 
+  it("labels the group asked about at its level, beside the other group's", () => {
+    const model = hourly(grouped());
+    expect(model.groupLevel).toEqual({
+      value: 77,
+      name: "Spanish",
+      from: model.from,
+      to: model.to,
+    });
+    // With no real gap between them, both lines are still named.
+    const flat = grouped();
+    flat.change = { ...flat.change, is_noise: true };
+    expect(hourly(flat).groupLevel).toMatchObject({ name: "Spanish" });
+    renderChart(grouped());
+    measure();
+    const labels = screen.getAllByTestId("why-fork-end-label");
+    expect(labels.map((label) => label.dataset.role).sort()).toEqual([
+      "overall",
+      "reference",
+    ]);
+    const own = labels.find((label) => label.dataset.role === "overall");
+    expect(within(own).getByTestId("why-fork-end-name")).toHaveTextContent(
+      "Spanish",
+    );
+    expect(within(own).getByTestId("why-fork-end-value")).toHaveTextContent(
+      "77%",
+    );
+    const level = groupLevelOf(model.groupLevel, "%");
+    expect(level).toMatchObject({ role: "overall", ci: null, to: model.to });
+    expect(level.tip).toBe("Spanish 77% · the group asked about, same days");
+    // In the main ink, as the design labels the number's own line.
+    const theme = themeFor("light");
+    expect(labelInk(theme, "overall", true)).toEqual({
+      color: theme.palette.text.primary,
+      weight: 600,
+    });
+  });
+
   it("never reads Before or After, and names its line by the group asked about", () => {
     const model = hourly(grouped());
     // The window's first point is not a change: no onset, no side.
@@ -2236,6 +2338,7 @@ describe("A group comparison's reference line", () => {
     expect(hourly(explanation().result).reference).toBeNull();
     expect(hourly(grouped({ label: " ", level: 90 })).reference).toBeNull();
     expect(hourly(explanation().result).overallName).toBe("Overall");
+    expect(hourly(explanation().result).groupLevel).toBeNull();
     const plain = [{ role: "overall", data: [] }];
     expect(withReference(plain, { reference: null })).toBe(plain);
     const level = referenceLevel(

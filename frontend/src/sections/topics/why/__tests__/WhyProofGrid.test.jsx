@@ -36,7 +36,7 @@ import {
   modelTableOf,
   ruledOutRows,
 } from "../whyApi";
-import InteractionGrid from "../InteractionGrid";
+import InteractionGrid, { GRID_COLUMNS } from "../InteractionGrid";
 import ModelTable from "../ModelTable";
 import WhyPage from "../WhyPage";
 import {
@@ -365,6 +365,12 @@ describe("The grid by prompt version and model", () => {
     // The column holds the model's own name on one line, not
     // "claude-haiku-" then "5-5".
     expect(model).toHaveStyle({ minWidth: "16ch" });
+    // Its column grows to hold that width, so the name never runs into
+    // the next column's header ("Other models"); jsdom lays nothing out,
+    // so the template is what is checked here.
+    expect(GRID_COLUMNS).toBe(
+      "minmax(0, 120px) repeat(2, minmax(76px, min-content))",
+    );
   });
 
   // The prompt change's own groups split by model: v2.4 against the rest,
@@ -372,7 +378,7 @@ describe("The grid by prompt version and model", () => {
   const byModel = (rows) => ({
     by: "model",
     withName: "Prompt v2.4",
-    withoutName: "Other versions",
+    withoutName: "Earlier versions",
     rows: rows.map(([name, a, b]) => ({
       key: name,
       name,
@@ -561,7 +567,7 @@ describe("The grid by prompt version and model", () => {
     expect(grid).toMatchObject({
       by: "model",
       withName: "Prompt v2.4",
-      withoutName: "Other versions",
+      withoutName: "Earlier versions",
     });
     expect(grid.rows.map((row) => row.name)).toEqual([
       "openai/gpt-5.1-mini",

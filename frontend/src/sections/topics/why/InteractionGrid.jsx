@@ -24,6 +24,14 @@ const TITLE = "by prompt version and model, same days";
 const tipFor = (noun) =>
   `Both groups on the same days, split by up to the two most common prompt versions or models they ran on. ${noun[0].toUpperCase()}${noun.slice(1)} on any other are in the overall comparison only. A dash: too few ${noun}.`;
 
+// The row names, then the two value columns. A value column is at least
+// 76px and grows to its header's narrowest whole width, so a long model
+// name ("anthropic/" over "claude-haiku-5-5") never runs into the next
+// column's header.
+// eslint-disable-next-line react-refresh/only-export-components
+export const GRID_COLUMNS =
+  "minmax(0, 120px) repeat(2, minmax(76px, min-content))";
+
 // The design system's focus ring.
 const focusRing = {
   "&:focus-visible": {
@@ -114,12 +122,19 @@ GridCell.propTypes = {
   noun: PropTypes.string.isRequired,
 };
 
+// A column's header; one that wraps to two lines keeps its last line on
+// the cells.
 function Head({ children, role, align = "right" }) {
   return (
     <Typography
       variant="s3"
       role={role}
-      sx={{ color: "text.tertiary", textAlign: align, minWidth: 0 }}
+      sx={{
+        color: "text.tertiary",
+        textAlign: align,
+        minWidth: 0,
+        alignSelf: "end",
+      }}
     >
       {children}
     </Typography>
@@ -172,7 +187,7 @@ export default function InteractionGrid({
         aria-labelledby={titleId}
         sx={{
           display: "grid",
-          gridTemplateColumns: "minmax(0, 120px) repeat(2, 76px)",
+          gridTemplateColumns: GRID_COLUMNS,
           gap: 0.5,
           alignItems: "center",
           maxWidth: 1,

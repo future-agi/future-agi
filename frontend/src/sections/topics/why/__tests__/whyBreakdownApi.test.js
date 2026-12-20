@@ -1362,6 +1362,16 @@ describe("ruledOutRows", () => {
       "On the same days: 60% with it, 61% for other models.",
     );
     expect(notItReason(base, "no-such-change", "model")).toBeNull();
+    // A release is held against the releases before it, as its bars'
+    // tooltip names them, not "the rest".
+    expect(notItReason(base, MODEL_EVENT, "agent")).toBe(
+      "On the same days: 60% with it, 61% for earlier releases. It does not show the drop.",
+    );
+    // A prompt version is held against the earlier versions, as the tool
+    // proof and the design name them.
+    expect(notItReason(base, MODEL_EVENT, "prompt")).toBe(
+      "On the same days: 60% with it, 61% for earlier versions. It does not show the drop.",
+    );
   });
 
   it("writes a rate's two sides in whole percent on every page", () => {

@@ -177,7 +177,7 @@ ToolSpeedProof.propTypes = {
     change: PropTypes.string,
     held: PropTypes.shape({
       label: PropTypes.string.isRequired,
-      /** The group and the measure: "Other versions, resolution rate". */
+      /** The group and the measure: "Earlier versions, resolution rate". */
       caption: PropTypes.string,
       text: PropTypes.string.isRequired,
       points: PropTypes.array,

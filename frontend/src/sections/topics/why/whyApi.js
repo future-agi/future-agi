@@ -1522,7 +1522,11 @@ export function shortQuestionOf(explanation) {
   if (groups && change) {
     return `Why is ${label} ${change.delta < 0 ? "lower" : "higher"} on ${groups.a}?`;
   }
-  if (groups && result?.change) return `Is ${label} different on ${groups.a}?`;
+  // No real gap: the question names both groups, as one alone would not
+  // say what it was held against.
+  if (groups && result?.change) {
+    return `Is ${label} different on ${groups.a} and ${groups.b}?`;
+  }
   if (change) return `Why did ${label} ${change.delta < 0 ? "drop" : "rise"}?`;
   // The change point ran and found nothing that moved.
   if (result?.change) return `Did ${label} change?`;
@@ -2052,6 +2056,19 @@ const STEP_KINDS = ["step", "joint"];
 // The decimals a rate split by kind of request is written with, as its
 // title writes a move under 10 points.
 const MIX_DECIMALS = 1;
+
+/**
+ * The decimals a rate split by kind of request writes its levels with, so
+ * the what-if ("Same requests 73.2%") reads as its waterfall does ("75.2%
+ * → 70.1%"): one, or none when the rate moved 10 points or more and the
+ * page writes whole points. Null for any other unit, which keeps its own.
+ */
+export function mixLevelDigits(result) {
+  if (unitOf(result) !== "%") return null;
+  const change = changeOf(result);
+  const whole = change ? wholePoints(change.before, change.after, "%") : null;
+  return whole !== null ? 0 : MIX_DECIMALS;
+}
 const LEAD_STATES = [STATE.NOT_TESTED, STATE.AFTER];
 const isRow = (row) => Boolean(row) && typeof row === "object";
 const listOf = (value) => (Array.isArray(value) ? value : []);
@@ -2595,8 +2612,15 @@ function ownMeasuresMoved(rows) {
     });
 }
 
-// The side of a comparison without the change, named for its lane.
-const OTHER_GROUP = { prompt: "Other versions", model: "Other models" };
+// The side of a comparison without the change, named for its lane as the
+// design names it in the grid and the fork chart: a prompt version's are
+// the earlier versions, a release's the releases before it, as its bars'
+// tooltip and the tool proof (HELD_BY) name them.
+const OTHER_GROUP = {
+  prompt: "Earlier versions",
+  model: "Other models",
+  agent: "Earlier releases",
+};
 // A grid splits by the lane the change is not on: its by-lane → the
 // change's lane.
 const GRID_OTHER_LANE = { prompt: "model", model: "prompt" };
@@ -3333,7 +3357,7 @@ export function compactNames(lane, label) {
 
 /**
  * Why a compared change is not it, from its same-days comparison: "On the
- * same days: 0.8% with it, 1.2% for other versions. It does not show the
+ * same days: 0.8% with it, 1.2% for earlier versions. It does not show the
  * rise." null without a comparison that has both groups.
  */
 export function notItReason(result, eventId, lane) {
@@ -3431,8 +3455,9 @@ const TOOL_HELD_WHILE = {
   latency: "while the tool was slower",
   errors: "while tool errors rose",
 };
-// The group without the leading change, named for its lane.
-const HELD_BY = { prompt: "Other versions", model: "Other models" };
+// The group without the leading change, named for its lane as the design
+// and the run's own reason name it ("Earlier versions held at 91%").
+const HELD_BY = { prompt: "Earlier versions", model: "Other models" };
 
 // A tool's latency: "640 ms", or from a second up "3.1 s".
 function toolMs(ms) {
@@ -3490,8 +3515,8 @@ function controlPoints(result, leadId) {
  * run saved for them after the step (its reason when it saved none),
  * `points` their observed hours ([] when the run kept none) and `range` the
  * size of the change explained. With the explained `measure` ("Resolution
- * rate"), `held.caption` names it after the group ("Other versions,
- * resolution rate") and `held.reason` is the design's sentence: "Other
+ * rate"), `held.caption` names it after the group ("Earlier versions,
+ * resolution rate") and `held.reason` is the design's sentence: "Earlier
  * versions held at 91% while the tool was slower, so the slower tool is not
  * what dropped resolution rate." null for any other change, or with neither
  * hours to draw nor a before and after.
