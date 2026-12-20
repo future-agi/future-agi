@@ -1007,3 +1007,21 @@ def test_fifty_item_plan(principal):
     with pytest.raises(SkillsHubError) as error:
         preview(principal, {"a/SKILL.md": skill_md("one-too-many")})
     assert error.value.code == "context_rate_limited" and error.value.status == 429
+
+
+def test_langfuse_lock_is_metadata_in_retained_upload(principal):
+    text = skill_md("example")
+    plan = preview(
+        principal,
+        {
+            "example/SKILL.md": text,
+            "langfuse-skills.lock": '{"lockVersion":1,"skills":[{"path":"example","name":"example","selector":{"version":3},"version":3}]}',
+            "unrelated.md": "Still unassigned.",
+        },
+    )
+    (item,) = plan.inventory["items"]
+    assert item["digest"] == manifest_digest([{"path": "SKILL.md", "content": text}])
+    assert "matched (v3)" in item["checks"]["items"][-1]["message"]
+    assert [finding["path"] for finding in plan.inventory["rejected"]] == [
+        "unrelated.md"
+    ]

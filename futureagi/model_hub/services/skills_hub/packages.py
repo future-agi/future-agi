@@ -18,7 +18,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from model_hub.services.skills_hub import limits
+from model_hub.services.skills_hub import langfuse_lock, limits
 from model_hub.services.skills_hub.checks import (
     parse_frontmatter,
     path_directory_collisions,
@@ -307,6 +307,7 @@ def _bundles(
             _reject(rejected, path, "ignored_nested")
         else:
             roots.append(root)
+    locks = langfuse_lock.install_locks(files, roots, omissions or [])
     bundles = []
     for root in roots:
         prefix = root + "/" if root else ""
@@ -334,6 +335,11 @@ def _bundles(
         checks["summary"]["errors"] += len(omitted)
         frontmatter, _, _ = parse_frontmatter(files[prefix + "SKILL.md"])
         name = (frontmatter or {}).get("name")
+        if note := langfuse_lock.lock_note(locks, root, name):
+            checks["items"].append(
+                {"code": "langfuse_lock", "severity": "info", "message": note}
+            )
+            checks["summary"]["infos"] += 1
         if (
             not isinstance(name, str)
             or len(name) > limits.MAX_NAME

@@ -57,7 +57,7 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
       'edit in Monaco to trigger a synthetic secret warning, remove it and wait for autosave',
       'publish v1 with production, rename a reference and repair its link, then publish v2 without promotion',
       'compare v1 and v2, restore v1 as distinct v3, explicitly move production and inspect history',
-      'preview a valid-plus-invalid ZIP and import only the valid skill',
+      'preview Langfuse lock notes in a valid-plus-invalid ZIP and import only the valid skill',
       'copy and execute the validated localhost install command in an owned temporary project',
       'reconstruct the immutable release and a separate greater-than-100-KiB UTF-8 fixture through real MCP',
       'inspect fetch usage and the populated library in light and dark themes',
@@ -68,7 +68,7 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
       'v1 and v2 remain distinct immutable snapshots, publication sends the saved revision, and production stays on v1 after v2',
       'compare returns the exact added, removed, modified and unchanged path sets shown in the UI',
       'restore creates distinct v3 with the v1 digest; explicit CAS promotion records exactly the expected history and rejects a stale move',
-      'ZIP preview disables the invalid bundle and imports only the valid identity',
+      'ZIP preview reports one matched and one missing lock entry, disables the invalid bundle and imports only the valid identity',
       'installed bytes and lock identity plus real MCP reconstruction equal the immutable manifest, including the long UTF-8 fixture',
       'API, download and MCP fetch accounting increases for the minted skill without claiming execution',
     ],
@@ -315,6 +315,10 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
       await page.getByRole('button', { name: 'Import', exact: true }).click();
       const dialog = page.getByRole('dialog');
       const archive = await uploadSkillsArchive(dialog.locator('input[type=file]:not([webkitdirectory])'), {
+        'langfuse-skills.lock': JSON.stringify({
+          lockVersion: 1,
+          skills: [{ path: importedName, name: importedName, selector: { label: 'production' }, version: 3 }],
+        }),
         [`${importedName}/SKILL.md`]: `---\nname: ${importedName}\ndescription: Use when a synthetic import exercise needs a reviewed support policy.\n---\n# Synthetic policy\nAsk a human to review exceptions.\n`,
         [`${invalidName}/SKILL.md`]: `---\nname: ${invalidName}\n---\n# Missing description\n`,
       });
@@ -326,6 +330,12 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
       const preview = (await response.json()).result;
       expect(preview.bundles.map((bundle: { name: string; status: string }) => [bundle.name, bundle.status]).sort())
         .toEqual([[importedName, 'new'], [invalidName, 'invalid']].sort());
+      for (const [skill, note] of [[importedName, 'matched (v3)'], [invalidName, 'entry missing']]) {
+        const bundle = preview.bundles.find((item: { name: string }) => item.name === skill);
+        expect(bundle.checks.items).toContainEqual(expect.objectContaining({ code: 'langfuse_lock', message: expect.stringContaining(note) }));
+        const row = dialog.getByRole('row').filter({ has: page.getByRole('checkbox', { name: `Select ${skill}`, exact: true }) });
+        await expect(row).toContainText(note, { timeout: UI_READY });
+      }
       await expect(dialog.getByRole('checkbox', { name: `Select ${invalidName}`, exact: true })).toBeDisabled({ timeout: UI_READY });
       await expect(dialog.getByRole('checkbox', { name: `Select ${importedName}`, exact: true })).toBeChecked({ timeout: UI_READY });
     }, { timeout: UI_READY });

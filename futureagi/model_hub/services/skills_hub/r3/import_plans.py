@@ -30,6 +30,7 @@ from model_hub.services.skills_hub.checks import (
 )
 from model_hub.services.skills_hub.drafts import _validate_payload
 from model_hub.services.skills_hub.errors import SkillsHubError
+from model_hub.services.skills_hub.langfuse_lock import is_install_lock
 from model_hub.services.skills_hub.limits import (
     MAX_IMPORT_SKILLS,
     MAX_LOOSE_FILES,
@@ -430,7 +431,12 @@ def _upload_items(
             rejected,
             filename=group["filename"],
         )
-        rejected.extend(unassigned_members(group["files"], bundles))
+        roots = [bundle["root"] for bundle in bundles]
+        rejected.extend(
+            finding
+            for finding in unassigned_members(group["files"], bundles)
+            if not is_install_lock(finding["path"], roots)
+        )
         for finding in rejected[start:]:
             finding["source"] = group["source"]
         items.extend(
