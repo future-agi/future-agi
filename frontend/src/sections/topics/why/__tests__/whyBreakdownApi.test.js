@@ -621,6 +621,22 @@ describe("causeRows", () => {
     expect(causeRows(explanation().result)).toEqual([]);
   });
 
+  it("carries a topic step's own explanation from the waterfall", () => {
+    const linked = {
+      ...step("Refund status", -2, null, "traffic"),
+      topic_id: "t-refund",
+      explanation_id: "e-refund",
+    };
+    const plain = step("Talk to a human", 0.5, null, "traffic");
+    const rows = causeRows(
+      resultWith({ waterfall: waterfall(75, 73.5, [linked, plain], 0) }),
+    );
+    expect(rows.map((row) => [row.label, row.explanationId])).toEqual([
+      ["Refund status", "e-refund"],
+      ["Talk to a human", null],
+    ]);
+  });
+
   it("gives the cause the other measures its comparison kept", () => {
     const { comparisons } = explanation().result;
     const [row] = causeRows(
