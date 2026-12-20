@@ -137,6 +137,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # collector scrape in Redis (SET traj:canary:collectors with a TTL),
         # and it posts alerts to Slack.
         "trajectory_canary_report",
+        # Launch waitlist: deploy reconcile after migrate, and the operator switch.
+        "waitlist",
+        "waitlist_reconcile",
     }
 )
 # Developer tools that only the explicit local mode (./bin/dev manage) may run:
@@ -318,14 +321,15 @@ def _is_uuid(value: str) -> bool:
 
 
 def _seal_org_api_keys_read_only(options: list[str]) -> bool:
-    """Permit read-only ``seal_org_api_keys --status`` / ``--dry-run`` inspections."""
-    if not any(tok in {"--status", "--dry-run"} for tok in options):
+    """Permit read-only ``seal_org_api_keys --status`` / ``--dry-run`` / ``--check`` inspections."""
+    read_only_flags = {"--status", "--dry-run", "--check"}
+    if not any(tok in read_only_flags for tok in options):
         return False
     index = 0
     while index < len(options):
         token = options[index]
         following = options[index + 1] if index + 1 < len(options) else ""
-        if token in {"--status", "--dry-run"}:
+        if token in read_only_flags:
             index += 1
         elif (
             token in {"--database", "--batch-size"}

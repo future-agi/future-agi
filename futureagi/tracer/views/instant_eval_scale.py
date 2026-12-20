@@ -1254,7 +1254,9 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             # row lock serializes them, and the count is taken again under it.
             from accounts.models.organization import Organization
 
-            Organization.objects.select_for_update().filter(id=org.id).first()
+            Organization.objects.select_for_update(no_key=True).filter(
+                id=org.id
+            ).first()
             active = _active_runs(org)
             if len(active) >= max_active():
                 return _busy_response(self._gm, active)

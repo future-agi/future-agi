@@ -145,6 +145,8 @@ class BranchDeviationAnalyzer:
         org_id: str | None,
         call_execution: CallExecution,
         cost_before: float,
+        *,
+        input_fingerprint: str | None = None,
     ) -> None:
         if not org_id:
             return
@@ -165,14 +167,24 @@ class BranchDeviationAnalyzer:
         try:
             actual_cost = max(0.0, self._llm_total_cost() - cost_before)
             credits = BillingConfig.get().calculate_ai_credits(actual_cost)
+            call_id = str(getattr(call_execution, "id", "") or "")
+            event_id_kwargs: dict[str, Any] = {}
+            if call_id and input_fingerprint:
+                event_id_kwargs["event_id"] = str(
+                    uuid.uuid5(
+                        uuid.NAMESPACE_URL,
+                        f"simulate:branch_analysis:{call_id}:{input_fingerprint}",
+                    )
+                )
             emit(
                 UsageEvent(
+                    **event_id_kwargs,
                     org_id=org_id,
                     event_type=BillingEventType.SYNTHETIC_DATA_GENERATION,
                     amount=credits,
                     properties={
                         "source": "simulate_branch_analysis",
-                        "source_id": str(getattr(call_execution, "id", "")),
+                        "source_id": call_id,
                         "raw_cost_usd": str(actual_cost),
                         **llm_usage_properties(self._sda),
                     },
@@ -978,7 +990,15 @@ class BranchDeviationAnalyzer:
             response = llm._get_completion_content(
                 messages=[{"role": "user", "content": prompt}]
             )
-            self._record_ai_credit_usage(org_id, call_execution, cost_before)
+            input_fingerprint = self.compute_input_fingerprint(
+                scenario_graph, transcripts
+            )
+            self._record_ai_credit_usage(
+                org_id,
+                call_execution,
+                cost_before,
+                input_fingerprint=input_fingerprint,
+            )
 
             # Parse LLM response
             analysis_result = self._parse_llm_response(response, branches)

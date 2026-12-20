@@ -3048,12 +3048,7 @@ class ExperimentStatsV2View(APIView):
                     "experiment_datasets__columns",
                     "user_eval_template_ids",
                 )
-                .get(
-                    id=experiment_id,
-                    dataset__organization=organization,
-                    dataset__deleted=False,
-                    deleted=False,
-                )
+                .get(id=experiment_id)
             )
 
             snapshot_dataset = experiment.snapshot_dataset
@@ -3426,11 +3421,7 @@ class ExperimentEvaluationStatsView(APIView):
                     "user_eval_template_ids",
                 )
                 .select_related("dataset")
-                .get(
-                    id=experiment_id,
-                    dataset__organization=organization,
-                    deleted=False,
-                )
+                .get(id=experiment_id)
             )
             evaluation_model = experiment.user_eval_template_ids.select_related(
                 "template"

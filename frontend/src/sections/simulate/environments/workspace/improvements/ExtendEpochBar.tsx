@@ -112,6 +112,8 @@ export default function ExtendEpochBar({
     });
   };
 
+  const continueButtonVariant = hasWinner ? "outlined" : "contained";
+
   return (
     <Box
       data-testid="extend-epoch-bar"
@@ -162,7 +164,7 @@ export default function ExtendEpochBar({
           <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
             <Button
               size="small"
-              variant={hasWinner ? "outlined" : "contained"}
+              variant={continueButtonVariant}
               color="primary"
               disabled={!canRun || cont.isPending}
               startIcon={<Iconify icon="solar:play-linear" width={16} />}

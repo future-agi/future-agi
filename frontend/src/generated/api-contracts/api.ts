@@ -403,6 +403,9 @@ import type {
   BulkAnnotationResponseApi,
   BulkCreateScoresApi,
   BulkCreateScoresResponseApi,
+  BulkDeletePromptEvalConfigsRequestApi,
+  BulkDeleteUserEvalsRequestApi,
+  BulkDeleteUserEvalsResponseApi,
   BulkDestroyAnnotationsRequestApi,
   BulkDestroyAnnotationsResponseApi,
   BulkExportCreateApi,
@@ -1846,6 +1849,7 @@ import type {
   ProjectIdListResponseApi,
   ProjectListResponseApi,
   ProjectNameUpdateApi,
+  ProjectTagsUpdateApi,
   ProjectUserGraphDataRequestApi,
   ProjectUserGraphDataResponseApi,
   ProjectUserMetricsRequestApi,
@@ -3166,6 +3170,8 @@ import type {
   ViewerReadOnlyErrorApi,
   WaitlistDecisionApi,
   WaitlistListApi,
+  WaitlistPostRequestApi,
+  WaitlistStateResponseApi,
   WalletBalanceResponseApi,
   WebAuthnCredentialApi,
   WebSocketTicketRequestApi,
@@ -10228,6 +10234,155 @@ export const accountsUserRoleUpdateCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(userRoleUpdateApi),
+    },
+  );
+};
+
+export type accountsWaitlistListResponse200 = {
+  data: WaitlistStateResponseApi;
+  status: 200;
+};
+
+export type accountsWaitlistListResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsWaitlistListResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsWaitlistListResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsWaitlistListResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsWaitlistListResponse429 = {
+  data: AccountsErrorResponseApi;
+  status: 429;
+};
+
+export type accountsWaitlistListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 429>;
+};
+
+export type accountsWaitlistListResponseSuccess =
+  accountsWaitlistListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsWaitlistListResponseError = (
+  | accountsWaitlistListResponse400
+  | accountsWaitlistListResponse401
+  | accountsWaitlistListResponse403
+  | accountsWaitlistListResponse404
+  | accountsWaitlistListResponse429
+  | accountsWaitlistListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsWaitlistListResponse =
+  | accountsWaitlistListResponseSuccess
+  | accountsWaitlistListResponseError;
+
+export const getAccountsWaitlistListUrl = () => {
+  return `/accounts/waitlist/`;
+};
+
+/**
+ * The caller's waitlist screen state.
+ */
+export const accountsWaitlistList = async (
+  options?: RequestInit,
+): Promise<accountsWaitlistListResponse> => {
+  return apiMutator<accountsWaitlistListResponse>(
+    getAccountsWaitlistListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type accountsWaitlistPostCreateResponse200 = {
+  data: WaitlistStateResponseApi;
+  status: 200;
+};
+
+export type accountsWaitlistPostCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsWaitlistPostCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsWaitlistPostCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsWaitlistPostCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsWaitlistPostCreateResponse429 = {
+  data: AccountsErrorResponseApi;
+  status: 429;
+};
+
+export type accountsWaitlistPostCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 429>;
+};
+
+export type accountsWaitlistPostCreateResponseSuccess =
+  accountsWaitlistPostCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsWaitlistPostCreateResponseError = (
+  | accountsWaitlistPostCreateResponse400
+  | accountsWaitlistPostCreateResponse401
+  | accountsWaitlistPostCreateResponse403
+  | accountsWaitlistPostCreateResponse404
+  | accountsWaitlistPostCreateResponse429
+  | accountsWaitlistPostCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsWaitlistPostCreateResponse =
+  | accountsWaitlistPostCreateResponseSuccess
+  | accountsWaitlistPostCreateResponseError;
+
+export const getAccountsWaitlistPostCreateUrl = () => {
+  return `/accounts/waitlist/post/`;
+};
+
+/**
+ * Share a post on X to move up to priority review. The link is never fetched.
+ */
+export const accountsWaitlistPostCreate = async (
+  waitlistPostRequestApi: WaitlistPostRequestApi,
+  options?: RequestInit,
+): Promise<accountsWaitlistPostCreateResponse> => {
+  return apiMutator<accountsWaitlistPostCreateResponse>(
+    getAccountsWaitlistPostCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(waitlistPostRequestApi),
     },
   );
 };
@@ -55937,6 +56092,164 @@ export const modelHubDevelopsAddUserEvalCreate = async (
   );
 };
 
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponse200 = {
+  data: BulkDeleteUserEvalsResponseApi;
+  status: 200;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponseSuccess =
+  modelHubDevelopsBulkDeleteUserEvalsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponseError = (
+  | modelHubDevelopsBulkDeleteUserEvalsCreateResponse400
+  | modelHubDevelopsBulkDeleteUserEvalsCreateResponse403
+  | modelHubDevelopsBulkDeleteUserEvalsCreateResponse404
+  | modelHubDevelopsBulkDeleteUserEvalsCreateResponse409
+  | modelHubDevelopsBulkDeleteUserEvalsCreateResponse500
+  | modelHubDevelopsBulkDeleteUserEvalsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponse =
+  | modelHubDevelopsBulkDeleteUserEvalsCreateResponseSuccess
+  | modelHubDevelopsBulkDeleteUserEvalsCreateResponseError;
+
+export const getModelHubDevelopsBulkDeleteUserEvalsCreateUrl = (
+  datasetId: string,
+) => {
+  return `/model-hub/develops/${datasetId}/bulk_delete_user_evals/`;
+};
+
+/**
+ * Bulk soft-delete user evaluations in a single transaction.
+ */
+export const modelHubDevelopsBulkDeleteUserEvalsCreate = async (
+  datasetId: string,
+  bulkDeleteUserEvalsRequestApi: BulkDeleteUserEvalsRequestApi,
+  options?: RequestInit,
+): Promise<modelHubDevelopsBulkDeleteUserEvalsCreateResponse> => {
+  return apiMutator<modelHubDevelopsBulkDeleteUserEvalsCreateResponse>(
+    getModelHubDevelopsBulkDeleteUserEvalsCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(bulkDeleteUserEvalsRequestApi),
+    },
+  );
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponse200 = {
+  data: BulkDeleteUserEvalsResponseApi;
+  status: 200;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponseSuccess =
+  modelHubDevelopsBulkDeleteUserEvalsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponseError = (
+  | modelHubDevelopsBulkDeleteUserEvalsDeleteResponse400
+  | modelHubDevelopsBulkDeleteUserEvalsDeleteResponse403
+  | modelHubDevelopsBulkDeleteUserEvalsDeleteResponse404
+  | modelHubDevelopsBulkDeleteUserEvalsDeleteResponse409
+  | modelHubDevelopsBulkDeleteUserEvalsDeleteResponse500
+  | modelHubDevelopsBulkDeleteUserEvalsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponse =
+  | modelHubDevelopsBulkDeleteUserEvalsDeleteResponseSuccess
+  | modelHubDevelopsBulkDeleteUserEvalsDeleteResponseError;
+
+export const getModelHubDevelopsBulkDeleteUserEvalsDeleteUrl = (
+  datasetId: string,
+) => {
+  return `/model-hub/develops/${datasetId}/bulk_delete_user_evals/`;
+};
+
+/**
+ * Bulk soft-delete user evaluations in a single transaction.
+ */
+export const modelHubDevelopsBulkDeleteUserEvalsDelete = async (
+  datasetId: string,
+  bulkDeleteUserEvalsRequestApi: BulkDeleteUserEvalsRequestApi,
+  options?: RequestInit,
+): Promise<modelHubDevelopsBulkDeleteUserEvalsDeleteResponse> => {
+  return apiMutator<modelHubDevelopsBulkDeleteUserEvalsDeleteResponse>(
+    getModelHubDevelopsBulkDeleteUserEvalsDeleteUrl(datasetId),
+    {
+      ...options,
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(bulkDeleteUserEvalsRequestApi),
+    },
+  );
+};
+
 export type modelHubDevelopsColumnRunsStatusListResponse200 = {
   data: DatasetColumnRunsStatusResponseApi;
   status: 200;
@@ -76894,6 +77207,180 @@ export const modelHubPromptTemplatesGetAllVariables = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse200 =
+  {
+    data: BulkDeleteUserEvalsResponseApi;
+    status: 200;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse400 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 400;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse403 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 403;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse404 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 404;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse409 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 409;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse500 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 500;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponseSuccess =
+  modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponseError =
+  (
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse400
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse403
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse404
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse409
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse500
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse =
+  | modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponseSuccess
+  | modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponseError;
+
+export const getModelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateUrl = (
+  id: string,
+) => {
+  return `/model-hub/prompt-templates/${id}/bulk-delete-evaluation-configs/`;
+};
+
+/**
+ * Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction.
+ */
+export const modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreate = async (
+  id: string,
+  bulkDeletePromptEvalConfigsRequestApi: BulkDeletePromptEvalConfigsRequestApi,
+  options?: RequestInit,
+): Promise<modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse> => {
+  return apiMutator<modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse>(
+    getModelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(bulkDeletePromptEvalConfigsRequestApi),
+    },
+  );
+};
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse200 =
+  {
+    data: BulkDeleteUserEvalsResponseApi;
+    status: 200;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse400 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 400;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse403 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 403;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse404 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 404;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse409 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 409;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse500 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 500;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponseSuccess =
+  modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponseError =
+  (
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse400
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse403
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse404
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse409
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse500
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse =
+  | modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponseSuccess
+  | modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponseError;
+
+export const getModelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteUrl = (
+  id: string,
+) => {
+  return `/model-hub/prompt-templates/${id}/bulk-delete-evaluation-configs/`;
+};
+
+/**
+ * Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction.
+ */
+export const modelHubPromptTemplatesBulkDeleteEvaluationConfigsDelete = async (
+  id: string,
+  bulkDeletePromptEvalConfigsRequestApi: BulkDeletePromptEvalConfigsRequestApi,
+  options?: RequestInit,
+): Promise<modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse> => {
+  return apiMutator<modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse>(
+    getModelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteUrl(id),
+    {
+      ...options,
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(bulkDeletePromptEvalConfigsRequestApi),
     },
   );
 };
@@ -113908,7 +114395,7 @@ export const simulateApiAgentFixEngineReport = async (
 };
 
 export type simulateApiAgentFixEngineSourceResponse200 = {
-  data: void;
+  data: Blob;
   status: 200;
 };
 
@@ -113953,23 +114440,30 @@ export const simulateApiAgentFixEngineSource = async (
 };
 
 export type simulateApiAgentFixEngineSubmittedResponse200 = {
-  data: void;
+  data: Blob;
   status: 200;
+};
+
+export type simulateApiAgentFixEngineSubmittedResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
 };
 
 export type simulateApiAgentFixEngineSubmittedResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
 };
 
 export type simulateApiAgentFixEngineSubmittedResponseSuccess =
   simulateApiAgentFixEngineSubmittedResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiAgentFixEngineSubmittedResponseError =
-  simulateApiAgentFixEngineSubmittedResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateApiAgentFixEngineSubmittedResponseError = (
+  | simulateApiAgentFixEngineSubmittedResponse404
+  | simulateApiAgentFixEngineSubmittedResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type simulateApiAgentFixEngineSubmittedResponse =
   | simulateApiAgentFixEngineSubmittedResponseSuccess
@@ -153227,19 +153721,32 @@ export type tracerObservationSpanRetrieveLoadingResponse200 = {
   status: 200;
 };
 
+export type tracerObservationSpanRetrieveLoadingResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerObservationSpanRetrieveLoadingResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
 export type tracerObservationSpanRetrieveLoadingResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404>;
 };
 
 export type tracerObservationSpanRetrieveLoadingResponseSuccess =
   tracerObservationSpanRetrieveLoadingResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type tracerObservationSpanRetrieveLoadingResponseError =
-  tracerObservationSpanRetrieveLoadingResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerObservationSpanRetrieveLoadingResponseError = (
+  | tracerObservationSpanRetrieveLoadingResponse400
+  | tracerObservationSpanRetrieveLoadingResponse404
+  | tracerObservationSpanRetrieveLoadingResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type tracerObservationSpanRetrieveLoadingResponse =
   | tracerObservationSpanRetrieveLoadingResponseSuccess
@@ -156332,7 +156839,7 @@ export const tracerProjectDelete = async (
 };
 
 export type tracerProjectUpdateTagsResponse200 = {
-  data: ProjectApi;
+  data: ProjectTagsUpdateApi;
   status: 200;
 };
 
@@ -156378,11 +156885,11 @@ export const getTracerProjectUpdateTagsUrl = (id: string) => {
 };
 
 /**
- * Update tags for a project.
+ * Update tags for a project (full replacement or atomic add/remove ops).
  */
 export const tracerProjectUpdateTags = async (
   id: string,
-  projectApi: NonReadonly<ProjectApi>,
+  projectTagsUpdateApi: ProjectTagsUpdateApi,
   options?: RequestInit,
 ): Promise<tracerProjectUpdateTagsResponse> => {
   return apiMutator<tracerProjectUpdateTagsResponse>(
@@ -156391,7 +156898,7 @@ export const tracerProjectUpdateTags = async (
       ...options,
       method: "PATCH",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(projectApi),
+      body: JSON.stringify(projectTagsUpdateApi),
     },
   );
 };

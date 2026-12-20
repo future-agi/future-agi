@@ -270,7 +270,8 @@ for (const evalBackground of [false, true]) {
   test(`managed mock accepts only the optional E2E webhook secret (background=${evalBackground})`, async () => {
     const optionalEnvironments: Record<string, string>[] = [{}, { AGENTCC_WEBHOOK_SECRET: '' },
       { AGENTCC_WEBHOOK_SECRET: 'e2e-agentcc-webhook-secret' },
-      { AGENTCC_LOG_FLUSH_INTERVAL: '250ms', AGENTCC_OTLP_FLUSH_INTERVAL: '250ms' }];
+      { AGENTCC_LOG_FLUSH_INTERVAL: '250ms', AGENTCC_OTLP_FLUSH_INTERVAL: '250ms' },
+      { AGENTCC_CODEX_SUBSCRIPTION_ENABLED: 'false' }];
     for (const service of ['backend', 'worker', 'agentcc-gateway', 'mock-llm']) {
       for (const optional of optionalEnvironments) {
         validateMockEnvironment(service, { ...backgroundEnvironment, ...optional }, evalBackground);
@@ -291,6 +292,7 @@ for (const evalBackground of [false, true]) {
     ['lookalike gateway key', { AGENTCC_WEBHOOK_SECRET_EXTRA: 'e2e-agentcc-webhook-secret' }],
     ['non-e2e log flush interval', { AGENTCC_LOG_FLUSH_INTERVAL: '999s' }],
     ['non-e2e otlp flush interval', { AGENTCC_OTLP_FLUSH_INTERVAL: '999s' }],
+    ['enabled codex subscription', { AGENTCC_CODEX_SUBSCRIPTION_ENABLED: 'true' }],
     ['external gateway', { AGENTCC_INTERNAL_URL: 'https://gateway.invalid' }],
     ['provider credential', { OPENAI_API_KEY: 'private-provider-key' }],
   ] as [string, Record<string, string>][]) {

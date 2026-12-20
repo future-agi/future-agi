@@ -154,7 +154,22 @@ case "$role" in
     ;;
   serve)
     port="${1:-80}"
-    mkdir -p /www/health
+    mkdir -p /www/health /usr/local/bin
+    cat <<'PYEOF' > /usr/local/bin/python
+#!/bin/sh
+if [ "${1:-}" = "manage.py" ] && [ "${2:-}" = "seal_org_api_keys" ]; then
+  if [ -n "${FAKE_SEAL_CHECK_FAIL:-}" ] || [ -f /data/fail-seal-check ]; then
+    echo '{"legacy_plaintext":1}' >&2
+    exit 1
+  fi
+  echo '{"total":0,"sealed":0,"legacy_plaintext":0,"undecryptable":0,"missing_hash":0,"rehash_needed":0,"missing_hint":0,"needs_hash_or_hint":0}'
+  exit 0
+fi
+echo "fake python: unexpected arguments: $*" >&2
+exit 127
+PYEOF
+    chmod +x /usr/local/bin/python
+    ln -sf /usr/local/bin/python /bin/python
     echo "$COMPONENT $VERSION $MODE" > /www/version.txt
     echo "<html><body>$COMPONENT $VERSION</body></html>" > /www/index.html
     if [ "$MODE" != unhealthy ]; then

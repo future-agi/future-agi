@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "akeneo"
-version: "1.0.1"
+version: "1.0.2"
 name: "Akeneo PIM"
 description: "Product Information Management (PIM) centralizing omnichannel product attributes and locales."
 vendor:
@@ -21,8 +21,7 @@ tags:
 docsUrl: "https://api.akeneo.com/api-reference-index.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-17"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://api.akeneo.com/api-reference-index.html"
