@@ -64,19 +64,21 @@ export function rollbackRecorded(markers, release) {
  * "Restore Agent 1.8": the verdict's one action when an agent release
  * caused a change for the worse and its marker names the release before
  * it. `{ id, label, tip, release }`, or null. The button says "Restore",
- * as the design shortens "Roll back to …"; its tooltip says where the
- * rollback is made and the level the sessions without the release held.
+ * as the design shortens "Roll back to …"; its tooltip starts with the
+ * button's words, as the prompt Restore's does, then gives the level the
+ * sessions without the release held and where the rollback is made.
  */
 export function rollbackReleaseAction(result, { worse = null } = {}) {
   if (result?.verdict?.kind !== "cause" || worse !== true) return null;
   const release = rollbackRelease(result);
   if (!release) return null;
   const without = comparisonFor(result, result.cause_event_id)?.withoutValue;
+  const label = `Restore ${release.previous}`;
   return {
     id: ROLLBACK_RELEASE,
-    label: `Restore ${release.previous}`,
+    label,
     tip: [
-      `Roll back to ${release.previous}`,
+      label,
       isNumber(without)
         ? `back near ${formatValue(without, unitOf(result))}`
         : "",

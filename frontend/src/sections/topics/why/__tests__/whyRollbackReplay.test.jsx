@@ -19,6 +19,7 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("src/components/snackbar", () => ({ enqueueSnackbar: vi.fn() }));
 
 import axios from "src/utils/axios";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { enqueueSnackbar } from "src/components/snackbar";
 import VerdictAction from "../VerdictAction";
 import {
@@ -69,23 +70,29 @@ function releaseExplanation(meta = RELEASE_META) {
 const causeAt = (saved) =>
   saved.result.events.find((event) => event.id === PROMPT_EVENT).at;
 
-function renderAction(action, saved = releaseExplanation()) {
+function renderAction(
+  action,
+  saved = releaseExplanation(),
+  { role = "Member" } = {},
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const onClicked = vi.fn();
   render(
     <ThemeProvider theme={theme}>
-      <QueryClientProvider client={client}>
-        <MemoryRouter>
-          <VerdictAction
-            action={action}
-            explanation={saved}
-            projectId="p1"
-            onClicked={onClicked}
-          />
-        </MemoryRouter>
-      </QueryClientProvider>
+      <AuthContext.Provider value={{ authenticated: true, role }}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <VerdictAction
+              action={action}
+              explanation={saved}
+              projectId="p1"
+              onClicked={onClicked}
+            />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </AuthContext.Provider>
     </ThemeProvider>,
   );
   return { onClicked };
@@ -107,7 +114,8 @@ describe("rollbackReleaseAction", () => {
     expect(action).toEqual({
       id: ROLLBACK_RELEASE,
       label: "Restore Agent 1.8",
-      tip: "Roll back to Agent 1.8 · back near 91% · Made where the agent is deployed",
+      // As the design and the prompt Restore: the button's words first.
+      tip: "Restore Agent 1.8 · back near 91% · Made where the agent is deployed",
       release: {
         current: "Agent 1.9",
         previous: "Agent 1.8",
@@ -268,6 +276,34 @@ describe("Restore for an agent release", () => {
       await within(panel).findByTestId("why-rollback-error"),
     ).toBeInTheDocument();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("lets a Viewer read the drawer but not record, and says why", async () => {
+    renderAction(action(), releaseExplanation(), { role: "Viewer" });
+    fireEvent.click(screen.getByTestId("why-verdict-action"));
+    const panel = screen.getByRole("dialog", { name: "Restore Agent 1.8" });
+    // What rolling back should do still shows.
+    expect(within(panel).getByTestId("why-rollback-row")).toHaveTextContent(
+      "61% → ~91%",
+    );
+    expect(
+      within(panel).getByTestId("why-rollback-where"),
+    ).not.toHaveTextContent("record it here");
+    const record = within(panel).getByRole("button", {
+      name: "Record rollback",
+    });
+    expect(record).toBeDisabled();
+    const reason = "Viewers can read this but can't record the rollback.";
+    expect(
+      within(panel).getByTestId("why-rollback-viewer-reason"),
+    ).toHaveTextContent(reason);
+    // The disabled button's holder takes focus, so its reason shows from
+    // the keyboard too.
+    expect(record.parentElement).toHaveAttribute("tabindex", "0");
+    fireEvent.mouseOver(record.parentElement);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
+    fireEvent.click(record);
+    expect(axios.post).not.toHaveBeenCalled();
   });
 
   it("reads Rollback recorded once a rollback marker is recorded", async () => {

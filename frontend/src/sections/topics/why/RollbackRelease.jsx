@@ -14,6 +14,7 @@ import Iconify from "src/components/iconify";
 import SideDrawer from "src/components/side-drawer";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
 import WhyDelta from "./WhyDelta";
 import { rollbackMarker, rollbackRecorded } from "./releaseRollback";
 import { restoreElsewhere, restoreRow } from "./restorePlan";
@@ -28,6 +29,10 @@ import { recordMarker, useWhyMarkers, whyKeys } from "./whyApi";
 // knows it was recorded, not that the rollback is live.
 
 const LANDS = "Made where the agent is deployed";
+// Recording the rollback writes a release marker, which the server refuses
+// Viewers, as the release drawer says for the same write.
+const VIEWER_CANT_RECORD =
+  "Viewers can read this but can't record the rollback.";
 
 function Row({ name, children, testId, secondary = false }) {
   return (
@@ -67,6 +72,7 @@ export function RollbackReleaseDrawer({
 }) {
   const titleId = useId();
   const queryClient = useQueryClient();
+  const canEdit = useCanStartRuns();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { previous } = action.release;
@@ -80,7 +86,7 @@ export function RollbackReleaseDrawer({
   };
 
   const record = async () => {
-    if (busy || !projectId) return;
+    if (busy || !projectId || !canEdit) return;
     setBusy(true);
     setError("");
     try {
@@ -187,12 +193,23 @@ export function RollbackReleaseDrawer({
           </Stack>
         )}
         <Alert severity="info" data-testid="why-rollback-where">
-          {`Roll back to ${previous} where the agent is deployed; this page can't change it. Once it is out, record it here: the charts and new explanations then show the rollback.`}
+          {canEdit
+            ? `Roll back to ${previous} where the agent is deployed; this page can't change it. Once it is out, record it here: the charts and new explanations then show the rollback.`
+            : `Roll back to ${previous} where the agent is deployed; this page can't change it.`}
         </Alert>
         {error && (
           <Alert severity="error" data-testid="why-rollback-error">
             {error}
           </Alert>
+        )}
+        {!canEdit && (
+          <Typography
+            variant="s3"
+            sx={{ color: "text.secondary" }}
+            data-testid="why-rollback-viewer-reason"
+          >
+            {VIEWER_CANT_RECORD}
+          </Typography>
         )}
         <Stack
           direction="row"
@@ -203,14 +220,19 @@ export function RollbackReleaseDrawer({
           <Button color="inherit" disabled={busy} onClick={close}>
             Cancel
           </Button>
-          <Button
-            variant="contained"
-            color="primary"
-            disabled={busy || !projectId}
-            onClick={record}
-          >
-            {busy ? "Recording…" : "Record rollback"}
-          </Button>
+          <Tooltip title={canEdit ? "" : VIEWER_CANT_RECORD} describeChild>
+            {/* Focusable, so the reason shows from the keyboard too. */}
+            <Box component="span" tabIndex={canEdit ? undefined : 0}>
+              <Button
+                variant="contained"
+                color="primary"
+                disabled={busy || !projectId || !canEdit}
+                onClick={record}
+              >
+                {busy ? "Recording…" : "Record rollback"}
+              </Button>
+            </Box>
+          </Tooltip>
         </Stack>
       </Stack>
     </SideDrawer>
