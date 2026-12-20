@@ -29,6 +29,13 @@ bound = dataset_fixtures.bound
 JUDGE = "model_hub.views.utils.evals.run_eval_func"
 
 
+@pytest.fixture(autouse=True)
+def _build_from_saved_versions(settings):
+    # Dev runs a binding's model pin only with build-from-version on, the
+    # rollout these jury tests cover; the switch-off path keeps its own tests.
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = 1
+
+
 def composite_v1(child):
     """The V1 snapshot composite creation saved before juries were versioned."""
     return {

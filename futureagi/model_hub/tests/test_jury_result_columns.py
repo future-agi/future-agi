@@ -16,6 +16,13 @@ jury = composite_jury_tests.jury
 bound = dataset_fixtures.bound
 
 
+@pytest.fixture(autouse=True)
+def _build_from_saved_versions(settings):
+    # Dev runs a binding's model pin only with build-from-version on, the
+    # rollout these jury tests cover; the switch-off path keeps its own tests.
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = 1
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize("saved_aggregation", [True, False])
 @pytest.mark.parametrize("selection", ["pin", "binding"])

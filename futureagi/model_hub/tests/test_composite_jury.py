@@ -15,6 +15,13 @@ from model_hub.serializers.composite_jury import JuryReportResponseSerializer
 from tfc.middleware.workspace_context import clear_workspace_context
 
 
+@pytest.fixture(autouse=True)
+def _build_from_saved_versions(settings):
+    # Dev runs a binding's model pin only with build-from-version on, the
+    # rollout these jury tests cover; the switch-off path keeps its own tests.
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = 1
+
+
 @pytest.fixture
 def jury(db, organization, workspace, user):
     parent = EvalTemplate.no_workspace_objects.create(
