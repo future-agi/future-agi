@@ -1427,9 +1427,7 @@ describe("All changes", () => {
     );
     within(dialog)
       .getAllByTestId("why-all-changes-role")
-      .forEach((role) =>
-        expect(role).not.toHaveClass("MuiTypography-noWrap"),
-      );
+      .forEach((role) => expect(role).not.toHaveClass("MuiTypography-noWrap"));
   });
 
   it("links each change an explanation measured, two in one lane too", async () => {
