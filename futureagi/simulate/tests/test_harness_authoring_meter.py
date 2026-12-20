@@ -1,6 +1,7 @@
 """Authenticated gateway evidence, independent of the hosted filesystem."""
 
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -442,24 +443,18 @@ def test_chat_lease_in_an_unmetered_attempt_keeps_its_ledger_bill(
     assert str(attempt.id) not in metered_ids
 
 
-def test_metered_chat_turn_is_charged_once_through_redelivery_and_retry(
-    bound, monkeypatch, django_capture_on_commit_callbacks
-):
-    """A chat turn run under a metered lease key is charged only by the gateway.
+def _metered_chat_turn(bound, request_id):
+    """A post-build chat turn on a lease bound to its own metered key.
 
-    Its ending is delivered while billing fails transiently (which queues the durable
-    retry), then redelivered, then the queued retry and a retry queued without the
-    lease both run. None of them may bill the guest's ledger for the same turn.
+    Returns what the tests drive: the conversation, its command and capability, the
+    lease scope, the key, the ending the guest reports and a sender that delivers that
+    same turn_completed event (same event id) each time it is called.
     """
-    from django.db import OperationalError
-
-    from simulate.models import HostedHarnessBuilderTurnUsage
     from simulate.services.hosted_harness import canonical_digest
     from simulate.services.hosted_harness_conversation import (
         enqueue_message,
         issue_conversation_capability,
     )
-    from simulate.tasks import hosted_harness_usage as usage_tasks
     from simulate.tests.test_hosted_harness_conversation import (
         _TURN_USAGE,
         BASE,
@@ -467,15 +462,15 @@ def test_metered_chat_turn_is_charged_once_through_redelivery_and_retry(
         _headers,
     )
 
-    attempt, _, values, events, _ = bound
+    attempt, _, values, _, _ = bound
     job = attempt.job
     conversation, command, _ = enqueue_message(
-        job, content="Check it against the agent", client_request_id="metered-turn-1"
+        job, content="Check it against the agent", client_request_id=request_id
     )
     capability = issue_conversation_capability(
         conversation,
         endpoint_base_url="https://platform.example",
-        provider_ref="metered-chat",
+        provider_ref=f"chat-{request_id}",
         attempt=None,
         ttl_seconds=600,
     )
@@ -484,19 +479,6 @@ def test_metered_chat_turn_is_charged_once_through_redelivery_and_retry(
     meter.bind_authoring_key(job, values, lease=lease)
     key = HarnessAuthoringKey.no_workspace_objects.get(scope=scope)
     assert key.billable and meter.scope_is_metered(scope)
-
-    # The gateway measures the turn's one model request: the only charge.
-    with django_capture_on_commit_callbacks(execute=True):
-        assert post(entry(key, request_id="metered-turn-request")).status_code == 200
-    assert len(events) == 1 and events[0].amount > 0
-    gateway_event = events[0].event_id
-
-    queued = []
-    monkeypatch.setattr(
-        usage_tasks.bill_hosted_harness_builder_turn,
-        "apply_async",
-        lambda args, **options: queued.append(list(args)),
-    )
     ending = {
         "command_message_id": str(command.id),
         "outcome": "success",
@@ -504,7 +486,7 @@ def test_metered_chat_turn_is_charged_once_through_redelivery_and_retry(
     }
     event = {
         "schema_version": "futureagi.harness-conversation-event.v1",
-        "event_id": f"ce-metered-turn-{uuid4()}",
+        "event_id": f"ce-{request_id}-{uuid4()}",
         "conversation_id": str(conversation.id),
         "sequence": 2,
         "kind": "turn_completed",
@@ -530,10 +512,96 @@ def test_metered_chat_turn_is_charged_once_through_redelivery_and_retry(
         )
         assert response.status_code == 200, response.content
 
-    with django_capture_on_commit_callbacks(execute=True):
-        _deliver(conversation, capability, 1, "turn_started", {})
+    _deliver(conversation, capability, 1, "turn_started", {})
+    return SimpleNamespace(
+        job=job,
+        conversation=conversation,
+        command=command,
+        scope=scope,
+        key=key,
+        ending=ending,
+        deliver_turn_completed=deliver_turn_completed,
+    )
 
-    # First delivery: billing fails transiently and queues the durable retry.
+
+def _assert_only_the_gateway_charged(turn, events, gateway_event):
+    """Exactly one debit, the gateway's, and one gateway record for the lease key."""
+    from simulate.models import HostedHarnessBuilderTurnUsage
+
+    assert [e.event_id for e in events] == [gateway_event]
+    [request] = HarnessAuthoringRequest.no_workspace_objects.filter(key=turn.key)
+    assert request.request_id == "metered-turn-request"
+    # The turn keeps a row that records it as not billed from the guest's ledger.
+    [row] = HostedHarnessBuilderTurnUsage.no_workspace_objects.filter(
+        command_message_id=turn.command.id
+    )
+    assert row.report is None
+    assert harness_usage.builder_turn_credit_totals([turn.job.id]) == {}
+
+
+def test_metered_chat_turn_redelivered_and_retried_is_charged_once(
+    bound, django_capture_on_commit_callbacks
+):
+    """A chat turn run under a metered lease key is charged only by the gateway.
+
+    The guest redelivers its ending (a retry after a lost response), and the durable
+    billing retry runs both as queued now (with the lease) and as queued by an older
+    release (without it). None of them may bill the same turn from the guest's ledger.
+    """
+    from simulate.tasks import hosted_harness_usage as usage_tasks
+
+    _, _, _, events, _ = bound
+    with django_capture_on_commit_callbacks(execute=True):
+        turn = _metered_chat_turn(bound, "metered-redelivery")
+    # The gateway measures the turn's one model request.
+    with django_capture_on_commit_callbacks(execute=True):
+        response = post(entry(turn.key, request_id="metered-turn-request"))
+        assert response.status_code == 200
+    assert len(events) == 1 and events[0].amount > 0
+    gateway_event = events[0].event_id
+
+    with django_capture_on_commit_callbacks(execute=True):
+        turn.deliver_turn_completed()
+    with django_capture_on_commit_callbacks(execute=True):
+        turn.deliver_turn_completed()
+    conversation_id = str(turn.conversation.id)
+    with django_capture_on_commit_callbacks(execute=True):
+        usage_tasks.bill_hosted_harness_builder_turn._original_func(
+            conversation_id, turn.ending, turn.scope
+        )
+    with django_capture_on_commit_callbacks(execute=True):
+        usage_tasks.bill_hosted_harness_builder_turn._original_func(
+            conversation_id, turn.ending
+        )
+    with django_capture_on_commit_callbacks(execute=True):
+        turn.deliver_turn_completed()
+
+    _assert_only_the_gateway_charged(turn, events, gateway_event)
+
+
+def test_metered_chat_turn_after_transient_billing_error_is_charged_once(
+    bound, monkeypatch, django_capture_on_commit_callbacks
+):
+    """A transient error queues the durable retry with the lease that ran the turn."""
+    from django.db import OperationalError
+
+    from simulate.models import HostedHarnessBuilderTurnUsage
+    from simulate.tasks import hosted_harness_usage as usage_tasks
+
+    _, _, _, events, _ = bound
+    with django_capture_on_commit_callbacks(execute=True):
+        turn = _metered_chat_turn(bound, "metered-transient")
+    with django_capture_on_commit_callbacks(execute=True):
+        response = post(entry(turn.key, request_id="metered-turn-request"))
+        assert response.status_code == 200
+    gateway_event = events[0].event_id
+
+    queued = []
+    monkeypatch.setattr(
+        usage_tasks.bill_hosted_harness_builder_turn,
+        "apply_async",
+        lambda args, **options: queued.append(list(args)),
+    )
     manager = HostedHarnessBuilderTurnUsage.no_workspace_objects
     original_get_or_create = manager.get_or_create
     monkeypatch.setattr(
@@ -542,36 +610,22 @@ def test_metered_chat_turn_is_charged_once_through_redelivery_and_retry(
         lambda *a, **kw: (_ for _ in ()).throw(OperationalError("db blip")),
     )
     with django_capture_on_commit_callbacks(execute=True):
-        deliver_turn_completed()
-    assert queued == [[str(conversation.id), ending, scope]]
+        turn.deliver_turn_completed()
+    assert queued == [[str(turn.conversation.id), turn.ending, turn.scope]]
     monkeypatch.setattr(manager, "get_or_create", original_get_or_create)
 
-    # Redelivery of the same ending, then the queued retry, then a retry queued by an
-    # older release without the lease.
-    with django_capture_on_commit_callbacks(execute=True):
-        deliver_turn_completed()
     with django_capture_on_commit_callbacks(execute=True):
         usage_tasks.bill_hosted_harness_builder_turn._original_func(*queued[0])
     with django_capture_on_commit_callbacks(execute=True):
-        usage_tasks.bill_hosted_harness_builder_turn._original_func(
-            str(conversation.id), ending
-        )
-    with django_capture_on_commit_callbacks(execute=True):
-        deliver_turn_completed()
+        turn.deliver_turn_completed()
 
-    # Exactly one debit: the gateway's. The turn's row records it as not ledger-billed.
-    assert [e.event_id for e in events] == [gateway_event]
-    [request] = HarnessAuthoringRequest.no_workspace_objects.filter(key=key)
-    assert request.request_id == "metered-turn-request"
-    [turn] = manager.filter(command_message_id=command.id)
-    assert turn.report is None
-    assert harness_usage.builder_turn_credit_totals([job.id]) == {}
+    _assert_only_the_gateway_charged(turn, events, gateway_event)
 
 
 def test_unmetered_chat_turn_redelivered_after_retry_is_billed_once(
     bound, django_capture_on_commit_callbacks
 ):
-    """Control: a lease with no scoped key still bills the turn from its ledger, once."""
+    """Control: a lease with no scoped key bills its turn from the ledger, once."""
     from simulate.services.hosted_harness_conversation import (
         enqueue_message,
         issue_conversation_capability,
