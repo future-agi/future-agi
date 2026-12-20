@@ -340,6 +340,9 @@ describe("AgentLogsPane & turn markers wiring", () => {
       screen.getByText("world w1 · Its own logs stay in Vapi."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/sbx-42/)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Copy debug details" }),
+    ).toBeInTheDocument();
     expect(screen.getByTestId("log-excerpt")).toBeInTheDocument();
   });
 

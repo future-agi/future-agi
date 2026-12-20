@@ -36,13 +36,21 @@ vi.mock("src/utils/axios", async (importOriginal) => {
 });
 
 // The real hooks over the fake API unless a test pins what they return.
-const hooks = vi.hoisted(() => ({ fixRun: null, stop: null }));
+const hooks = vi.hoisted(() => ({ fixRun: null, stop: null, fixLog: null }));
 vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
     useFixRun: (id) => hooks.fixRun ?? actual.useFixRun(id),
     useStopFixRun: (id) => hooks.stop ?? actual.useStopFixRun(id),
+  };
+});
+vi.mock("src/api/simulate-environments/sandboxLogs", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useFixRunSandboxLogs: (id, opts) =>
+      hooks.fixLog ?? actual.useFixRunSandboxLogs(id, opts),
   };
 });
 
@@ -87,6 +95,7 @@ describe("FixRunPage", () => {
     resetFixRunFixtures();
     hooks.fixRun = null;
     hooks.stop = null;
+    hooks.fixLog = null;
     saved.download.mockClear();
     saved.copy.mockClear();
   });
@@ -451,5 +460,32 @@ describe("FixRunPage", () => {
     expect(await screen.findByTestId("epoch-proposer-model")).toHaveTextContent(
       "Proposer: openai/gpt-6.1-sol",
     );
+  });
+
+  it("keeps raw sandbox ID out of the Epoch logs drawer subtitle", async () => {
+    hooks.fixLog = {
+      data: {
+        available: true,
+        sandbox: { id: "sbx-epoch-42" },
+        steps: [],
+      },
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+      isFetching: false,
+      download: vi.fn(),
+      hasMore: false,
+      loadMore: vi.fn(),
+      loadingMore: false,
+    };
+    const user = userEvent.setup();
+    renderPage("fix-search");
+    await user.click(await screen.findByRole("button", { name: "Logs" }));
+
+    expect(await screen.findByText("Improvement engine")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Copy debug details" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/sbx-epoch-42/)).not.toBeInTheDocument();
   });
 });

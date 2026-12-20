@@ -115,7 +115,7 @@ StatusDot.propTypes = {
   live: PropTypes.bool,
 };
 
-function CopyDebugDetailsButton({ id }) {
+export function CopyDebugDetailsButton({ id }) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef(null);
 

@@ -3097,7 +3097,7 @@ def build_scan_sandbox_logs(
                         _make_entry(
                             entry_id="scan-start",
                             message=(
-                                f"Sandbox {sandbox_id} started"
+                                "Sandbox started"
                                 if sandbox_id
                                 else "Scan sandbox started"
                             ),
@@ -3417,7 +3417,7 @@ def build_version_preflight_sandbox_logs(
                             _make_entry(
                                 entry_id="pf-start",
                                 message=(
-                                    f"Sandbox {sandbox_id} started"
+                                    "Sandbox started"
                                     if sandbox_id
                                     else "Preflight sandbox started"
                                 ),
@@ -3831,7 +3831,7 @@ def build_epoch_sandbox_logs(
                         _make_entry(
                             entry_id="ep-start",
                             message=(
-                                f"Sandbox {sandbox_id} started (attempt {shown_attempt})"
+                                f"Sandbox started (attempt {shown_attempt})"
                                 if sandbox_id
                                 else "Epoch sandbox started"
                             ),
