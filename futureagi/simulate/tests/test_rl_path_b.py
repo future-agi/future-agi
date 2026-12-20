@@ -610,7 +610,7 @@ def test_each_grading_names_its_reward_definition_and_provenance(
         "grading"
     ]
 
-    assert grading["reward_definition"] == "futureagi.reward.v2"
+    assert grading["reward_definition"] == "futureagi.reward.v3"
     assert grading["status"] == "passed"
     assert grading["observations"] == {"sub_goals": {}}
     assert grading["provenance"] == {
@@ -795,7 +795,7 @@ def test_a_receipt_scored_under_either_known_reward_definition_earns_its_reward(
     # so a receipt ALK stamped v1 before it rolled forward keeps its reward.
     assert rl_runs.reward("passed", 1, "futureagi.reward.v1") == (1.0, None)
     assert rl_runs.reward("failed", 1, "futureagi.reward.v2") == (0.0, None)
-    assert rl_runs.REWARD_DEFINITION == "futureagi.reward.v2"
+    assert rl_runs.REWARD_DEFINITION == "futureagi.reward.v3"
 
 
 def test_a_receipt_scored_under_another_reward_definition_earns_no_reward(
