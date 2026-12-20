@@ -89,6 +89,7 @@ conditions, including effective helper fallbacks, not the ESO writer census. */}
 {{- $_ := set $readers "omega.gateway.jwks.existingSecret" $o.gateway.jwks.existingSecret -}}
 {{- $_ := set $readers "omega.gateway.upstreamCa.existingSecret" $o.gateway.upstreamCa.existingSecret -}}
 {{- $_ := set $readers "omega.gateway.rateLimitRedis.existingSecret" $o.gateway.rateLimitRedis.existingSecret -}}
+{{- $_ := set $readers "omega.gateway.authRevocationRedis.existingSecret" (($o.gateway.authRevocationRedis | default dict).existingSecret | default "") -}}
 {{- if $o.gateway.otlp.tracesUrl -}}
 {{- $_ := set $readers "omega.gateway.otlp.credentials.existingSecret" $o.gateway.otlp.credentials.existingSecret -}}
 {{- end -}}

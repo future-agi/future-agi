@@ -59,13 +59,18 @@ func configureConnectorTriggerControlPlane(d *wiringDeps) error {
 	}
 
 	deliveryBaseURL := connectorTriggerDeliveryBaseURL(d.cfg)
+	deliverySigningSecret := ""
+	if candidate := strings.TrimSpace(d.cfg.MCP.Django.InternalTokenSecret); len(candidate) >= config.MinMCPStateKeyBytes {
+		deliverySigningSecret = candidate
+	}
 	index := redisstate.NewConnectorTriggerStore(d.redis, redisKeyPrefix(d.cfg))
 	cp, err := connectortriggers.NewControlPlane(connectortriggers.ControlPlaneOptions{
-		Tenants:         d.tenantStore,
-		Catalog:         manifestCat,
-		Index:           index,
-		StateKeys:       d.cfg.MCP.StateKeys,
-		DeliveryBaseURL: deliveryBaseURL,
+		Tenants:               d.tenantStore,
+		Catalog:               manifestCat,
+		Index:                 index,
+		StateKeys:             d.cfg.MCP.StateKeys,
+		DeliveryBaseURL:       deliveryBaseURL,
+		DeliverySigningSecret: deliverySigningSecret,
 		AdminTokens: func() []string {
 			if d.cfg == nil {
 				return nil

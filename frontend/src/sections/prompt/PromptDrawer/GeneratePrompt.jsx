@@ -127,13 +127,23 @@ const GeneratePrompt = (props) => {
           improvementRequirements: inputs.prompt,
         },
       );
-      setOutput(res.data.result.prompt);
-      setOriginalPrompts((prev) => ({
-        ...prev,
-        [conversation.length]: inputs.prompt,
-      }));
-      setInputs((prev) => ({ ...prev, prompt: "" }));
-      setIsApplyButtonEnabled(true);
+      const nextPrompt = res?.data?.result?.prompt;
+      if (
+        typeof nextPrompt === "string" &&
+        nextPrompt.trim() &&
+        nextPrompt !== "Generating..."
+      ) {
+        setOutput(nextPrompt);
+        setOriginalPrompts((prev) => ({
+          ...prev,
+          [conversation.length]: inputs.prompt,
+        }));
+        setInputs((prev) => ({ ...prev, prompt: "" }));
+        setIsApplyButtonEnabled(true);
+      } else {
+        setOutput("");
+        setIsApplyButtonEnabled(false);
+      }
     } catch (error) {
       logger.error("Error generating prompt:", error);
       setOutput("");
@@ -168,14 +178,24 @@ const GeneratePrompt = (props) => {
           statement: inputs.prompt,
         },
       );
-      setOutput(res.data.result.prompt);
-      setIsApplyButtonEnabled(true);
-      setOriginalPrompts((prev) => ({
-        ...prev,
-        [conversation.length]: inputs.prompt,
-      }));
-      // setInputs((prev) => ({ ...prev, prompt: "" }));
-      setFollowup(true);
+      const nextPrompt = res?.data?.result?.prompt;
+      if (
+        typeof nextPrompt === "string" &&
+        nextPrompt.trim() &&
+        nextPrompt !== "Generating..."
+      ) {
+        setOutput(nextPrompt);
+        setIsApplyButtonEnabled(true);
+        setOriginalPrompts((prev) => ({
+          ...prev,
+          [conversation.length]: inputs.prompt,
+        }));
+        // setInputs((prev) => ({ ...prev, prompt: "" }));
+        setFollowup(true);
+      } else {
+        setOutput("");
+        setIsApplyButtonEnabled(false);
+      }
     } catch (error) {
       logger.error("Error generating prompt:", error);
       setOutput("");
@@ -245,9 +265,19 @@ const GeneratePrompt = (props) => {
           improvementRequirements: followUpPrompt,
         },
       );
-      setOutput(res.data.result.prompt);
-      setInputs((prev) => ({ ...prev, prompt: "" }));
-      setIsApplyButtonEnabled(true);
+      const nextPrompt = res?.data?.result?.prompt;
+      if (
+        typeof nextPrompt === "string" &&
+        nextPrompt.trim() &&
+        nextPrompt !== "Generating..."
+      ) {
+        setOutput(nextPrompt);
+        setInputs((prev) => ({ ...prev, prompt: "" }));
+        setIsApplyButtonEnabled(true);
+      } else {
+        setOutput("");
+        setIsApplyButtonEnabled(false);
+      }
     } catch (error) {
       logger.error("Error updating prompt:", error);
       setOutput("");

@@ -445,7 +445,7 @@ def release_prompts(template_ids, *, publish: bool = True) -> list[PromptTemplat
 
 def assign_labels_to_version(
     template_version_id, label_ids, user, workspace, *, actor=None, actor_kind=None
-):
+) -> list[LabelChange]:
     """Authorize the live canonical parent before any writer side effect.
 
     ``workspace`` is the explicitly selected request/service workspace, not an
@@ -566,7 +566,7 @@ def assign_labels_to_version(
                 else PromptLabelEventActorKind.USER
             )
             with acting_as(effective_actor, actor_kind=effective_kind):
-                assign_labels(template_version, labels)
+                return assign_labels(template_version, labels)
         except DeletedTarget:
             deny()
 

@@ -580,7 +580,7 @@ func TestSecurityP03_And_P11_WorkspacePoolRBACPriorityModelsAndStrategy(t *testi
 
 	// 1. Non-admin CANNOT create workspace_pool account (explicit or defaulted).
 	if _, err := mgr.CreateAccount(member, CreateAccountRequest{
-		Provider:         "openai",
+		Provider:         "azure",
 		Label:            "Hijack Pool",
 		AuthType:         AuthTypeOAuth2,
 		Scope:            ScopeWorkspacePool,
@@ -590,7 +590,7 @@ func TestSecurityP03_And_P11_WorkspacePoolRBACPriorityModelsAndStrategy(t *testi
 		t.Fatalf("non-admin create workspace_pool: got %v, want ErrForbidden", err)
 	}
 	if _, err := mgr.CreateAccount(member, CreateAccountRequest{
-		Provider:         "openai",
+		Provider:         "azure",
 		Label:            "Default Scope Hijack",
 		AuthType:         AuthTypeOAuth2,
 		OAuthAccessToken: "test-fixture-hijack-1111",
@@ -644,7 +644,7 @@ func TestSecurityP03_And_P11_WorkspacePoolRBACPriorityModelsAndStrategy(t *testi
 	// 5. Non-admin CAN create & manage their own personal account, CANNOT promote it to workspace_pool,
 	//    CANNOT set negative priority, and CANNOT mutate workspace defaultStrategy (P1-1).
 	personal, err := mgr.CreateAccount(member, CreateAccountRequest{
-		Provider:         "openai",
+		Provider:         "azure",
 		Label:            "Bob Personal",
 		AuthType:         AuthTypeOAuth2,
 		Scope:            ScopePersonal,
@@ -680,7 +680,7 @@ func TestSecurityP03_And_P11_WorkspacePoolRBACPriorityModelsAndStrategy(t *testi
 
 	// 6. Demoted admin CANNOT mutate workspace_pool account they previously created.
 	wsAcct, err := mgr.CreateAccount(admin, CreateAccountRequest{
-		Provider:         "openai",
+		Provider:         "azure",
 		Label:            "Admin Shared",
 		AuthType:         AuthTypeOAuth2,
 		Scope:            ScopeWorkspacePool,

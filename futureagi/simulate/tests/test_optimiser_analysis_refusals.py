@@ -322,9 +322,9 @@ def test_a_cancelled_runs_finished_calls_are_analysed(
     ]
     assert {scenario["call_execution_id"] for scenario in scenarios} == {
         str(call_id)
-        for call_id in execution.calls.filter(status=COMPLETED).values_list(
-            "id", flat=True
-        )
+        for call_id in execution.calls.filter(
+            status__in=(COMPLETED, FAILED)
+        ).values_list("id", flat=True)
     }
 
 
