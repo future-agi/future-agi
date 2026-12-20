@@ -1916,10 +1916,19 @@ def story_attrs(project_key: str, index: int, short_key: str, attrs: dict) -> di
 # nova-3-medical, which mishears Spanish names and dates. So nearly every
 # misheard Spanish call ran it, and Spanish calls still on nova-3 are
 # misheard about as rarely as English ones: the model's mix explains the gap
-# between the two languages. ``(project, attribute, old model, new model,
-# the falls-short it causes, share of those Spanish calls on the new model,
-# share of the other Spanish calls on it)``.
-STT_STORY = ("voice", "model", "nova-3", "nova-3-medical", "misheard", 0.97, 0.83)
+# between the two languages. Its own attribute, not ``model``, which names
+# the LLM a cheaper route would swap. ``(project, attribute, old model, new
+# model, the falls-short it causes, share of those Spanish calls on the new
+# model, share of the other Spanish calls on it)``.
+STT_STORY = (
+    "voice",
+    "stt_model",
+    "nova-3",
+    "nova-3-medical",
+    "misheard",
+    0.97,
+    0.83,
+)
 
 
 def stt_share(project_key: str, index: int) -> float:

@@ -54,6 +54,8 @@ MIN_BUCKETS = 5
 LANE_KEYS = (
     ("prompt_version", "prompt", "Prompt"),
     ("model", "model", "Model"),
+    # A voice agent's speech-to-text model, on the Model & provider lane.
+    ("stt_model", "model", "Speech-to-text model"),
     ("service_version", "agent", "Release"),
 )
 # A value of a lane is shared by the groups once each has this many sessions
