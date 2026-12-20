@@ -1135,7 +1135,9 @@ def test_authtoken_bulk_delete_uses_fast_delete_and_notifies_once_per_user():
 
     assert deleted_count == 5
     mock_revalidate.assert_called_once_with(user.pk)
-    delete_sqls = [q["sql"] for q in queries if q["sql"].lstrip().upper().startswith("DELETE")]
+    delete_sqls = [
+        q["sql"] for q in queries if q["sql"].lstrip().upper().startswith("DELETE")
+    ]
     assert len(delete_sqls) == 1
 
 

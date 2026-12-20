@@ -75,4 +75,3 @@ def close_sockets_when_token_turned_off(sender, instance, created, **kwargs):
     if not _touches(kwargs.get("update_fields"), "is_active", "deleted"):
         return
     revalidate_user_sockets(instance.user_id)
-
