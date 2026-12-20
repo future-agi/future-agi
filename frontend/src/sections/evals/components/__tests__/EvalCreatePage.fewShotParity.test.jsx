@@ -192,7 +192,7 @@ describe("EvalCreatePage few-shot and ground-truth parity across Agents and LLM-
     );
   });
 
-  it("persists selected few_shot_examples when saving a draft Agent eval", async () => {
+  it("persists selected few_shot_examples when autosaving a draft Agent eval", async () => {
     render(<EvalCreatePage />);
 
     expect(await screen.findByTestId("few-shot-selector")).toBeInTheDocument();
@@ -201,11 +201,11 @@ describe("EvalCreatePage few-shot and ground-truth parity across Agents and LLM-
       mocks.fewShotProps.onChange([{ id: "ds-1", name: "Ground Truth" }]);
     });
 
-    const saveDraftBtn = screen.getByRole("button", { name: /save draft/i });
-    fireEvent.click(saveDraftBtn);
-
-    await waitFor(() => expect(mocks.axiosPost).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.axiosPost).toHaveBeenCalled(), {
+      timeout: 2500,
+    });
     const [, payload] = mocks.axiosPost.mock.calls[0];
+    expect(payload.is_draft).toBe(true);
     expect(payload.eval_type).toBe("agent");
     expect(payload.few_shot_examples).toEqual([
       { id: "ds-1", name: "Ground Truth" },
