@@ -142,15 +142,7 @@ function gridWindow(topics) {
  * v2.4" (the release only on its own day), the measure that day ("Resolution
  * rate 93%", or "no reading"), and the units that day ("1,770 sessions").
  */
-function dayReadout({
-  day,
-  release,
-  value,
-  before,
-  sessions,
-  measure,
-  units,
-}) {
+function dayReadout({ day, release, value, before, sessions, measure, units }) {
   const named = release?.expected
     ? `${release.name} (${EXPECTED_WORDS})`
     : release?.name;
