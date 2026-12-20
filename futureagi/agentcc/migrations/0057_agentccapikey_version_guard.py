@@ -34,7 +34,7 @@ UPDATE_SAFETY = {
         "backfill needs no reverse."
     ),
     "reviewer": "nik13",
-    "review": "https://github.com/future-agi/future-agi/pull/13695#discussion_r4994169657",
+    "review": "https://github.com/future-agi/future-agi/pull/13695#discussion_r4994967236",
     "large_volume_rehearsal": True,
 }
 
