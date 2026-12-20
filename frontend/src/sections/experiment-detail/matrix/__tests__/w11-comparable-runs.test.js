@@ -313,3 +313,24 @@ describe("the neutral line for runs that don't all line up", () => {
     ).toBeNull();
   });
 });
+
+describe("differsWords with content-equivalent SDK upload versions", () => {
+  it("does not report a dataset version mismatch when content_hash matches", () => {
+    const hash = "c".repeat(64);
+    const v1 = {
+      run_id: "r1",
+      label: "#1",
+      trials: 1,
+      dataset_version: { id: "v1", number: 1, content_hash: hash },
+    };
+    const v2 = {
+      run_id: "r2",
+      label: "#2",
+      trials: 2,
+      dataset_version: { id: "v2", number: 2, content_hash: hash },
+    };
+    const line = differsWords(v2, v1, "baseline #1");
+    expect(line).not.toMatch(/dataset v2/);
+    expect(line).toMatch(/2 trials/);
+  });
+});
