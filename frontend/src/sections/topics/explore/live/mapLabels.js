@@ -88,6 +88,17 @@ function segmentHits(line, rect) {
   return false;
 }
 
+// Whether two leader lines ([x1, y1, x2, y2]) cross.
+export function leadersCross(a, b) {
+  // Which side of line `l` the point (x, y) is on: -1, 0 or 1.
+  const side = (l, x, y) =>
+    Math.sign((l[2] - l[0]) * (y - l[1]) - (l[3] - l[1]) * (x - l[0]));
+  return (
+    side(a, b[0], b[1]) * side(a, b[2], b[3]) < 0 &&
+    side(b, a[0], a[1]) * side(b, a[2], a[3]) < 0
+  );
+}
+
 /** A label's width from its text, at the map's label sizes. */
 export function labelWidth(name, extra = "") {
   return Math.round(
@@ -187,7 +198,10 @@ export function placeLabels(
           ty,
         ];
         if (placed.some((p) => segmentHits(line, p))) continue;
-        return { rect: spot, lead: loose || gap > 10 ? line : null };
+        const lead = loose || gap > 10 ? line : null;
+        // A leader never crosses another (QA: Loyalty's over Cancel's).
+        if (lead && leads.some((other) => leadersCross(other, lead))) continue;
+        return { rect: spot, lead };
       }
     }
     return null;

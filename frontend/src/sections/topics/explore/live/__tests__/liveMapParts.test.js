@@ -24,7 +24,7 @@ import {
   pointValue,
   storyValue,
 } from "../mapScale";
-import { placeLabels } from "../mapLabels";
+import { leadersCross, placeLabels } from "../mapLabels";
 import { capNewHalos } from "../mapDisplay";
 import {
   DOUBLE_CLICK_MS,
@@ -382,6 +382,13 @@ describe("labels and marks", () => {
     );
     expect(under.length).toBeLessThanOrEqual(2);
     expect(label.lead).toHaveLength(4);
+  });
+
+  // QA: Loyalty's callout leader crossed Cancel subscription's.
+  it("never lets two leader lines cross", () => {
+    expect(leadersCross([0, 0, 10, 10], [0, 10, 10, 0])).toBe(true);
+    expect(leadersCross([0, 0, 10, 0], [0, 5, 10, 5])).toBe(false);
+    expect(leadersCross([0, 0, 4, 4], [6, 6, 10, 0])).toBe(false);
   });
 
   it("keeps the Explore card to its six biggest groups and its callouts", () => {
