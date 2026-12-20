@@ -2888,6 +2888,12 @@ export const AgentPlaygroundGraphsListResponse = zod.object({
       name: zod.string().min(1).optional().describe("Display name"),
       description: zod.string().min(1).optional(),
       is_template: zod.boolean().optional(),
+      max_concurrent_nodes: zod
+        .number()
+        .optional()
+        .describe(
+          "Maximum number of this agent's nodes that may run at the same time.",
+        ),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
       created_by: zod
@@ -2919,9 +2925,16 @@ export const AgentPlaygroundGraphsListResponse = zod.object({
  */
 export const agentPlaygroundGraphsCreateBodyNameMax = 255;
 
+export const agentPlaygroundGraphsCreateBodyMaxConcurrentNodesMax = 2147483647;
+
 export const AgentPlaygroundGraphsCreateBody = zod.object({
   name: zod.string().min(1).max(agentPlaygroundGraphsCreateBodyNameMax),
   description: zod.string().optional(),
+  max_concurrent_nodes: zod
+    .number()
+    .min(1)
+    .max(agentPlaygroundGraphsCreateBodyMaxConcurrentNodesMax)
+    .optional(),
 });
 
 /**
@@ -3002,6 +3015,8 @@ export const AgentPlaygroundGraphsDatasetExecuteParams = zod.object({
 
 export const agentPlaygroundGraphsDatasetExecuteBodyTaskQueueDefault = `tasks_l`;
 
+export const agentPlaygroundGraphsDatasetExecuteBodyMaxConcurrentNodesMax = 2147483647;
+
 export const AgentPlaygroundGraphsDatasetExecuteBody = zod.object({
   row_ids: zod
     .array(zod.guid())
@@ -3013,6 +3028,14 @@ export const AgentPlaygroundGraphsDatasetExecuteBody = zod.object({
     .string()
     .min(1)
     .default(agentPlaygroundGraphsDatasetExecuteBodyTaskQueueDefault),
+  max_concurrent_nodes: zod
+    .number()
+    .min(1)
+    .max(agentPlaygroundGraphsDatasetExecuteBodyMaxConcurrentNodesMax)
+    .optional()
+    .describe(
+      "Optional override for how many nodes may run at the same time. If omitted, the agent's stored value is used (default 10).",
+    ),
 });
 
 /**
@@ -3134,6 +3157,12 @@ export const AgentPlaygroundGraphsReadResponse = zod.object({
   name: zod.string().min(1).optional().describe("Display name"),
   description: zod.string().min(1).optional(),
   is_template: zod.boolean().optional(),
+  max_concurrent_nodes: zod
+    .number()
+    .optional()
+    .describe(
+      "Maximum number of this agent's nodes that may run at the same time.",
+    ),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
   active_version: zod.string().optional(),
@@ -3148,6 +3177,8 @@ export const AgentPlaygroundGraphsUpdateParams = zod.object({
 
 export const agentPlaygroundGraphsUpdateBodyNameMax = 255;
 
+export const agentPlaygroundGraphsUpdateBodyMaxConcurrentNodesMax = 2147483647;
+
 export const AgentPlaygroundGraphsUpdateBody = zod.object({
   name: zod
     .string()
@@ -3155,9 +3186,16 @@ export const AgentPlaygroundGraphsUpdateBody = zod.object({
     .max(agentPlaygroundGraphsUpdateBodyNameMax)
     .optional(),
   description: zod.string().optional(),
+  max_concurrent_nodes: zod
+    .number()
+    .min(1)
+    .max(agentPlaygroundGraphsUpdateBodyMaxConcurrentNodesMax)
+    .optional(),
 });
 
 export const agentPlaygroundGraphsUpdateResponseNameMax = 255;
+
+export const agentPlaygroundGraphsUpdateResponseMaxConcurrentNodesMax = 2147483647;
 
 export const AgentPlaygroundGraphsUpdateResponse = zod.object({
   name: zod
@@ -3166,6 +3204,11 @@ export const AgentPlaygroundGraphsUpdateResponse = zod.object({
     .max(agentPlaygroundGraphsUpdateResponseNameMax)
     .optional(),
   description: zod.string().optional(),
+  max_concurrent_nodes: zod
+    .number()
+    .min(1)
+    .max(agentPlaygroundGraphsUpdateResponseMaxConcurrentNodesMax)
+    .optional(),
 });
 
 /**
@@ -3177,6 +3220,8 @@ export const AgentPlaygroundGraphsPartialUpdateParams = zod.object({
 
 export const agentPlaygroundGraphsPartialUpdateBodyNameMax = 255;
 
+export const agentPlaygroundGraphsPartialUpdateBodyMaxConcurrentNodesMax = 2147483647;
+
 export const AgentPlaygroundGraphsPartialUpdateBody = zod.object({
   name: zod
     .string()
@@ -3184,9 +3229,16 @@ export const AgentPlaygroundGraphsPartialUpdateBody = zod.object({
     .max(agentPlaygroundGraphsPartialUpdateBodyNameMax)
     .optional(),
   description: zod.string().optional(),
+  max_concurrent_nodes: zod
+    .number()
+    .min(1)
+    .max(agentPlaygroundGraphsPartialUpdateBodyMaxConcurrentNodesMax)
+    .optional(),
 });
 
 export const agentPlaygroundGraphsPartialUpdateResponseNameMax = 255;
+
+export const agentPlaygroundGraphsPartialUpdateResponseMaxConcurrentNodesMax = 2147483647;
 
 export const AgentPlaygroundGraphsPartialUpdateResponse = zod.object({
   name: zod
@@ -3195,6 +3247,11 @@ export const AgentPlaygroundGraphsPartialUpdateResponse = zod.object({
     .max(agentPlaygroundGraphsPartialUpdateResponseNameMax)
     .optional(),
   description: zod.string().optional(),
+  max_concurrent_nodes: zod
+    .number()
+    .min(1)
+    .max(agentPlaygroundGraphsPartialUpdateResponseMaxConcurrentNodesMax)
+    .optional(),
 });
 
 /**
@@ -3217,6 +3274,12 @@ export const AgentPlaygroundGraphsReferenceableGraphsResponse = zod.object({
   name: zod.string().min(1).optional().describe("Display name"),
   description: zod.string().min(1).optional(),
   is_template: zod.boolean().optional(),
+  max_concurrent_nodes: zod
+    .number()
+    .optional()
+    .describe(
+      "Maximum number of this agent's nodes that may run at the same time.",
+    ),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
   created_by: zod
@@ -3269,6 +3332,12 @@ export const AgentPlaygroundGraphsVersionsReadResponse = zod.object({
       name: zod.string().min(1).optional().describe("Display name"),
       description: zod.string().min(1).optional(),
       is_template: zod.boolean().optional(),
+      max_concurrent_nodes: zod
+        .number()
+        .optional()
+        .describe(
+          "Maximum number of this agent's nodes that may run at the same time.",
+        ),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
       created_by: zod
@@ -3336,6 +3405,12 @@ export const AgentPlaygroundGraphsVersionsUpdateResponse = zod.object({
   name: zod.string().min(1).optional().describe("Display name"),
   description: zod.string().min(1).optional(),
   is_template: zod.boolean().optional(),
+  max_concurrent_nodes: zod
+    .number()
+    .optional()
+    .describe(
+      "Maximum number of this agent's nodes that may run at the same time.",
+    ),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
   created_by: zod
@@ -3384,6 +3459,12 @@ export const AgentPlaygroundGraphsVersionsPartialUpdateResponse = zod.object({
   name: zod.string().min(1).optional().describe("Display name"),
   description: zod.string().min(1).optional(),
   is_template: zod.boolean().optional(),
+  max_concurrent_nodes: zod
+    .number()
+    .optional()
+    .describe(
+      "Maximum number of this agent's nodes that may run at the same time.",
+    ),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
   created_by: zod
@@ -7486,6 +7567,33 @@ export const AgentccCustomPropertiesDeleteParams = zod.object({
   id: zod
     .guid()
     .describe("A UUID string identifying this agentcc custom property schema."),
+});
+
+export const AgentccDecisionsModelsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    object: zod.string().min(1),
+    data: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        object: zod.string().min(1),
+        provider: zod
+          .string()
+          .min(1)
+          .describe(
+            "Provider key/name used by the gateway, not a database UUID.",
+          ),
+        format: zod.string().min(1),
+        pricing: zod
+          .object({
+            input_per_mtok: zod.number(),
+            output_per_mtok: zod.number(),
+          })
+          .optional()
+          .describe("Absent when the gateway has no price for the model."),
+      }),
+    ),
+  }),
 });
 
 /**
@@ -14570,6 +14678,59 @@ export const AgentccRequestLogsSessionDetailResponse = zod.object({
       created_at: zod.iso.datetime({ offset: true }).optional(),
     }),
   ),
+});
+
+/**
+ * Requests, errors and refusals per time bucket, under the list's own filters.
+ */
+export const agentccRequestLogsVolumeQueryTzMax = 64;
+
+export const AgentccRequestLogsVolumeQueryParams = zod.object({
+  start: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Window start; 24 hours before end by default."),
+  end: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Window end; now by default."),
+  granularity: zod
+    .enum(["minute", "hour", "day", "week", "month"])
+    .optional()
+    .describe("Bucket size; hour by default."),
+  tz: zod
+    .string()
+    .min(1)
+    .max(agentccRequestLogsVolumeQueryTzMax)
+    .optional()
+    .describe("IANA zone day buckets start in (the viewer's); UTC by default."),
+});
+
+export const AgentccRequestLogsVolumeResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    granularity: zod.string().min(1),
+    time_zone: zod
+      .string()
+      .min(1)
+      .describe("The zone day buckets start in: the tz asked for, or UTC."),
+    series: zod.array(
+      zod.object({
+        bucket: zod.iso.datetime({ offset: true }),
+        request_count: zod.number(),
+        error_count: zod
+          .number()
+          .describe(
+            "Errors in the bucket. A request the gateway refused is in refused_count, not here.",
+          ),
+        refused_count: zod
+          .number()
+          .describe(
+            "Requests the gateway refused (error_category denied, budget or rate_limit): their own bucket, never an error.",
+          ),
+      }),
+    ),
+  }),
 });
 
 export const AgentccRequestLogsReadParams = zod.object({
@@ -96611,6 +96772,8 @@ export const simulateApiCallExecutionsListQuerySearchDefault = ``;
 export const simulateApiCallExecutionsListQueryStatusDefault = ``;
 export const simulateApiCallExecutionsListQueryPageDefault = 1;
 
+export const simulateApiCallExecutionsListQueryLimitMax = 5000;
+
 export const SimulateApiCallExecutionsListQueryParams = zod.object({
   search: zod.string().default(simulateApiCallExecutionsListQuerySearchDefault),
   status: zod.string().default(simulateApiCallExecutionsListQueryStatusDefault),
@@ -96619,7 +96782,11 @@ export const SimulateApiCallExecutionsListQueryParams = zod.object({
     .number()
     .min(1)
     .default(simulateApiCallExecutionsListQueryPageDefault),
-  limit: zod.number().min(1).optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(simulateApiCallExecutionsListQueryLimitMax)
+    .optional(),
 });
 
 export const simulateApiCallExecutionsListResponsePhoneNumberMax = 20;
@@ -138339,12 +138506,17 @@ Query Parameters:
  */
 export const simulateApiTestExecutionsListQuerySearchDefault = ``;
 export const simulateApiTestExecutionsListQueryStatusDefault = ``;
+export const simulateApiTestExecutionsListQueryLimitMax = 5000;
 
 export const SimulateApiTestExecutionsListQueryParams = zod.object({
   search: zod.string().default(simulateApiTestExecutionsListQuerySearchDefault),
   status: zod.string().default(simulateApiTestExecutionsListQueryStatusDefault),
   page: zod.number().min(1).optional(),
-  limit: zod.number().min(1).optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(simulateApiTestExecutionsListQueryLimitMax)
+    .optional(),
 });
 
 export const simulateApiTestExecutionsListResponseTotalScenariosMin =
@@ -143285,12 +143457,14 @@ export const SimulateRunTestsStatusListResponse = zod.object({
 export const simulateScenariosListQuerySearchDefault = ``;
 export const simulateScenariosListQueryPageDefault = 1;
 
+export const simulateScenariosListQueryLimitMax = 5000;
+
 export const SimulateScenariosListQueryParams = zod.object({
   search: zod.string().default(simulateScenariosListQuerySearchDefault),
   agent_definition_id: zod.guid().optional(),
   agent_type: zod.string().min(1).optional(),
   page: zod.number().min(1).default(simulateScenariosListQueryPageDefault),
-  limit: zod.number().min(1).optional(),
+  limit: zod.number().min(1).max(simulateScenariosListQueryLimitMax).optional(),
 });
 
 export const simulateScenariosListResponseResultsItemNameMax = 255;
@@ -143415,7 +143589,7 @@ export const simulateScenariosCreateCreateBodyVoiceProviderMax = 100;
 export const simulateScenariosCreateCreateBodyVoiceNameDefault = `marissa`;
 export const simulateScenariosCreateCreateBodyVoiceNameMax = 100;
 
-export const simulateScenariosCreateCreateBodyModelDefault = `gpt-4`;
+export const simulateScenariosCreateCreateBodyModelDefault = `gpt-4o`;
 export const simulateScenariosCreateCreateBodyModelMax = 100;
 
 export const simulateScenariosCreateCreateBodyLlmTemperatureDefault = 0.7;
@@ -143537,6 +143711,8 @@ export const SimulateScenariosCreateCreateBody = zod.object({
 export const simulateScenariosGetColumnsListQuerySearchDefault = ``;
 export const simulateScenariosGetColumnsListQueryPageDefault = 1;
 
+export const simulateScenariosGetColumnsListQueryLimitMax = 5000;
+
 export const SimulateScenariosGetColumnsListQueryParams = zod.object({
   search: zod
     .string()
@@ -143547,7 +143723,11 @@ export const SimulateScenariosGetColumnsListQueryParams = zod.object({
     .number()
     .min(1)
     .default(simulateScenariosGetColumnsListQueryPageDefault),
-  limit: zod.number().min(1).optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(simulateScenariosGetColumnsListQueryLimitMax)
+    .optional(),
 });
 
 export const simulateScenariosGetColumnsListResponseResultsItemNameMax = 255;
@@ -144483,6 +144663,7 @@ export const simulateTestExecutionsReadQueryGroupKeysDefault = `[]`;
 export const simulateTestExecutionsReadQueryPageDefault = 1;
 
 export const simulateTestExecutionsReadQueryLimitDefault = 30;
+export const simulateTestExecutionsReadQueryLimitMax = 5000;
 
 export const SimulateTestExecutionsReadQueryParams = zod.object({
   search: zod.string().default(simulateTestExecutionsReadQuerySearchDefault),
@@ -144502,6 +144683,7 @@ export const SimulateTestExecutionsReadQueryParams = zod.object({
   limit: zod
     .number()
     .min(1)
+    .max(simulateTestExecutionsReadQueryLimitMax)
     .default(simulateTestExecutionsReadQueryLimitDefault),
 });
 
