@@ -5,6 +5,10 @@ import userEvent from "@testing-library/user-event";
 import { renderMcp } from "../../mcp/testing/renderMcp";
 import AccessControl from "../components/AccessControl";
 
+vi.mock("../../shell/page-status", async (importOriginal) => ({
+  ...(await importOriginal()),
+  isGatewayControlHidden: () => false,
+}));
 vi.mock("src/utils/axios", () => ({
   default: {
     get: vi.fn(async (url) => ({

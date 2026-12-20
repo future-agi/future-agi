@@ -1,3 +1,4 @@
+/* eslint-disable react/prop-types */
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -86,7 +87,7 @@ vi.mock("../RunReadingProgress", () => ({
 // The ask panel keeps the run it first mounted for, as the real one keeps its thread: if the
 // view lets it stay mounted when the report's run changes, it still names the old run.
 vi.mock("../RunAskPanel", () => ({
-  default: ({ run }) => {
+  default: function MockRunAskPanel({ run }) {
     const [mountedFor] = useState(run.id);
     return <div>{`ask panel mounted for ${mountedFor}`}</div>;
   },

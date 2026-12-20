@@ -980,7 +980,7 @@ Under `/simulate/api/`, organization-scoped like the other harness routes.
  "comparability": {"baseline_run_id", "baseline_trials": 3, "comparable": false, "differing": ["simulator"]},
  "coverage": {"runnable": 7, "suite_scenarios": 7, "base_scenarios": 8,
               "unscorable": ["intake-forms-fallback-to-email"], "extension_tools": []},
- "use_cases": [{"use_case", "scenarios": 3, "trials": 3, "pass_1": 0.78, "pass_k": 0.67}],
+ "use_cases": [{"use_case", "scenarios": 3, "trials": 3, "pass_1": 0.78, "pass_k": 0.67, "pass_k_excluded": 0}],
  "scenarios": [{"scenario_key", "name", "use_case", "origin": "base",
                 "trials": ["passed", "failed", "passed"], "pass_1": 0.67, "passed_all": false}],
  "environment_faults": 1}

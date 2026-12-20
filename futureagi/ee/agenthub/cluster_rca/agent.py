@@ -107,6 +107,7 @@ from tracer.services.clickhouse.span_attribute_lookups import (
     list_attributes_for_trace,
     scoped_trace_ids,
 )
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
 
 # Type alias for the streaming-events callback the caller can pass in.
@@ -2210,6 +2211,9 @@ class ClusterAnalysisAgent:
                 "attr.* group_by is not valid with metric=scan_issue_count "
                 "(attributes live on spans, not scan issues).",
             )
+        if reserved_value_key(attr_key):
+            # The values under skill file-read evidence keys are never served.
+            return tool_error(ERROR_CODE_INVALID_ARGS, RESERVED_KEY_MESSAGE)
 
         distinct_traces = metric == "trace_count"
         rows = aggregate_attribute_over_traces(

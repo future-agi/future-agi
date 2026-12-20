@@ -18,7 +18,7 @@ from django.db.models import Q
 from django.http import Http404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import viewsets
+from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
@@ -122,6 +122,11 @@ from model_hub.utils.custom_model_credentials import (
 from model_hub.utils.llm_providers import is_model_in_catalog
 from model_hub.utils.model_provider_update import (
     one_time_model_providers_update,
+)
+from model_hub.utils.prompt_config import (
+    canonical_template_format,
+    edit_run_prompt_config,
+    resolve_prompt_template_format,
 )
 from model_hub.utils.prompt_sandbox import (
     DEFAULT_MAX_JINJA_RENDER_CHARS,
@@ -577,7 +582,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     # Saves in one organization take turns on its row, so a
                     # second save for the same provider and scope finds the
                     # key the first one wrote and updates it.
-                    Organization.objects.select_for_update().get(
+                    Organization.objects.select_for_update(no_key=True).get(
                         pk=scope["organization"].pk
                     )
                     api_key = ApiKey.no_workspace_objects.filter(**lookup).first()
@@ -924,6 +929,10 @@ def render_template(
     if template_format in (None, ""):
         template_format = DEFAULT_TEMPLATE_FORMAT
 
+    # The "jinja" spelling renders exactly like "jinja2" (#5948); unknown
+    # spellings pass through so the final branch keeps raising for them.
+    template_format = canonical_template_format(template_format)
+
     if template_format == TEMPLATE_FORMAT_FSTRING:
         from tfc.utils.named_field_template import render_named_fields
 
@@ -1059,7 +1068,8 @@ def populate_placeholders(
                         elif (
                             is_valid
                             and isinstance(parsed_json, list)
-                            and template_format in ("jinja", "jinja2")
+                            and canonical_template_format(template_format)
+                            == TEMPLATE_FORMAT_JINJA2
                             and _is_list_literal(cell_value)
                         ):
                             # Only parse lists for Jinja mode ({% for %} iteration).
@@ -1570,6 +1580,8 @@ class LitellmAPIView(CreateAPIView):
                 output_format=validated_data.get("output_format"),
                 run_prompt_config=validated_data.get("run_prompt_config"),
                 workspace_id=dataset.workspace.id if dataset.workspace else None,
+                dataset_id=str(dataset.id) if dataset else None,
+                source="run_prompt",
             )
 
             response, value_info = run_prompt.litellm_response()
@@ -2011,8 +2023,8 @@ class RunPrompts:
                     row_id=row.id,
                     col_id=column.id,
                     model_name=self.run_prompt_model.model,
-                    template_format=(self.run_prompt_model.run_prompt_config or {}).get(
-                        "template_format"
+                    template_format=resolve_prompt_template_format(
+                        self.run_prompt_model.run_prompt_config
                     ),
                 )
                 messages = remove_empty_text_from_messages(messages)
@@ -2050,6 +2062,13 @@ class RunPrompts:
                         and self.run_prompt_model.dataset.workspace
                         else None
                     ),
+                    dataset_id=(
+                        str(self.run_prompt_model.dataset.id)
+                        if self.run_prompt_model and self.run_prompt_model.dataset
+                        else None
+                    ),
+                    run_id=str(self.run_prompt_id) if self.run_prompt_id else None,
+                    source="run_prompt",
                 )
                 is_llm_error = True
                 logger.info(
@@ -2340,6 +2359,17 @@ class RunPrompts:
             cell.save()
 
 
+class AddRunPromptColumnResultSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    column_id = serializers.UUIDField()
+    run_prompt_id = serializers.UUIDField()
+
+
+class AddRunPromptColumnResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AddRunPromptColumnResultSerializer()
+
+
 class AddRunPromptColumnView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -2347,10 +2377,11 @@ class AddRunPromptColumnView(APIView):
     @validated_request(
         request_serializer=AddRunPromptSerializer,
         responses={
-            200: DevelopDatasetMessageResponseSerializer,
+            200: AddRunPromptColumnResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
+        serializer_context=lambda request: {"request": request},
     )
     def post(self, request, *args, **kwargs):
         from django.db import transaction
@@ -2444,6 +2475,7 @@ class AddRunPromptColumnView(APIView):
                     run_prompter.tools.set(tools)
 
                 run_prompter_id = str(run_prompter.id)
+                column_id = str(column.id)
 
             # After transaction commits, trigger workflow and update status
             from model_hub.tasks.run_prompt import process_prompts_single
@@ -2476,7 +2508,13 @@ class AddRunPromptColumnView(APIView):
                     "Failed to start run prompt workflow"
                 )
 
-            return self._gm.success_response("Run prompt column added successfully")
+            return self._gm.success_response(
+                {
+                    "message": "Run prompt column added successfully",
+                    "column_id": column_id,
+                    "run_prompt_id": run_prompter_id,
+                }
+            )
 
         except Exception as e:
             traceback.print_exc()
@@ -2496,6 +2534,7 @@ class PreviewRunPromptColumnView(APIView):
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
+        serializer_context=lambda request: {"request": request},
     )
     def post(self, request, *args, **kwargs):
         try:
@@ -2669,6 +2708,7 @@ class EditRunPromptColumnView(APIView):
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
+        serializer_context=lambda request: {"request": request},
     )
     def post(self, request, *args, **kwargs):
         from django.db import transaction
@@ -2779,8 +2819,15 @@ class EditRunPromptColumnView(APIView):
                     StatusType.RUNNING.value
                 )  # Set to RUNNING immediately
 
-                run_prompter.run_prompt_config = config.get(
-                    "run_prompt_config", run_prompter.run_prompt_config
+                # The edit form always sends the whole run_prompt_config it
+                # renders and removes keys by leaving them out, so the patch
+                # stands alone: only a saved template_format (issue #5948)
+                # carries over when the patch omits it. A patch that includes
+                # "template_format": null clears it, and an empty dict is an
+                # explicit clear.
+                run_prompter.run_prompt_config = edit_run_prompt_config(
+                    run_prompter.run_prompt_config,
+                    config.get("run_prompt_config"),
                 )
 
                 run_prompter.tools.set(tools)

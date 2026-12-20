@@ -21,7 +21,7 @@ needs the gateway.
 
 **When you need it.** Only when you run Omega EE (a separate deployment, not
 in this repository) and want to use it through this install. The whole path is in
-[Omega gateway (optional)](../../INSTALLATION.md#omega-gateway-optional) in
+[Omega gateway (optional)](../../INSTALLATION.md#sandboxes-on-omega-ee-optional) in
 INSTALLATION.md: Omega EE, the signing key pair, the backend's session
 exchange, product admission, the commands to start this gateway (Node.js 22 or
 newer, from the checkout root

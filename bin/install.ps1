@@ -1154,6 +1154,7 @@ function Save-ReadinessDiagnostics {
       'property-catalog-topic-init',
       'property-catalog-clickhouse-bootstrap',
       'metrics-schema-bootstrap',
+      'post-rollout-reconcile',
       'fi-collector',
       'fi-property-catalog-consumer',
       'backend'

@@ -674,6 +674,11 @@ class EvalTemplateVersionManager(models.Manager):
                     is_default=False
                 )
 
+            from model_hub.services.jury_versions import snapshot_jury
+
+            config_snapshot = snapshot_jury(
+                eval_template, config_snapshot, created_source == "restore"
+            )
             version = self.create(
                 eval_template=eval_template,
                 version_number=next_version,

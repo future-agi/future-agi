@@ -111,6 +111,7 @@ def test_async_evaluation_activity_hides_marker_in_row_result_and_logs(monkeypat
     from model_hub.models.evaluation import Evaluation, StatusChoices
     from sdk.utils import evaluations as sdk_evals
     from tfc.temporal.evaluations import activities
+    from tfc.temporal.evaluations import activities as eval_activities
 
     _skip_connection_cleanup(monkeypatch, activities)
     eval_id = str(uuid.uuid4())
@@ -129,6 +130,7 @@ def test_async_evaluation_activity_hides_marker_in_row_result_and_logs(monkeypat
         save=MagicMock(),
     )
 
+    monkeypatch.setattr(eval_activities, "close_old_connections", lambda: None)
     monkeypatch.setattr(
         Evaluation.objects,
         "select_related",
@@ -608,6 +610,7 @@ def test_user_evaluation_task_handlers_sanitize_logs(monkeypatch):
         _get_all_column_ids_being_used=lambda: [],
         experiment=SimpleNamespace(id=uuid.uuid4()),
     )
+    monkeypatch.setattr(user_evaluation, "close_old_connections", lambda: None)
     monkeypatch.setattr(
         user_evaluation.evaluation_tracker,
         "is_running",

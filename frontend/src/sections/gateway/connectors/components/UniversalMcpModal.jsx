@@ -13,6 +13,7 @@ import Radio from "@mui/material/Radio";
 import RadioGroup from "@mui/material/RadioGroup";
 import Select from "@mui/material/Select";
 import Tab from "@mui/material/Tab";
+import TextField from "@mui/material/TextField";
 import { CustomTabs } from "src/components/tabs/tabs";
 import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
@@ -21,10 +22,13 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 
 import { GATEWAY_MONO } from "../../utils/fonts";
+import { isPlaceholderGatewayUrl } from "../../mcp/connect/clientInstalls";
 import {
   buildMcpEndpointUrl,
   buildUniversalClientSnippet,
+  omegaOAuthEndpoints,
   resolveEffectiveMcpEndpoint,
+  validOmegaClientId,
 } from "./universalMcpExposure";
 
 const CLIENT_TABS = [
@@ -50,6 +54,8 @@ export default function UniversalMcpModal({
   mcpConfigLoading = false,
   mcpConfigError = false,
   clientOAuthEnabled = undefined,
+  oauthMetadata = null,
+  oauthMetadataLoading = false,
   gatewayKeys = [],
   connectedApps = [],
   virtualServersEnabled = true,
@@ -57,12 +63,14 @@ export default function UniversalMcpModal({
 }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
-  const [authMode, setAuthMode] = useState("token");
-  const [visibility, setVisibility] = useState("all");
+  const [authMode, setAuthMode] = useState(() =>
+    clientOAuthEnabled === true ? "oauth" : "token",
+  );
   const [clientTab, setClientTab] = useState("claude-code");
   const [selectedKeyId, setSelectedKeyId] = useState("");
   const [selectedVirtualSlug, setSelectedVirtualSlug] = useState("");
   const [copiedKey, setCopiedKey] = useState(null);
+  const [omegaClientId, setOmegaClientId] = useState("");
 
   const hasExposureProps =
     mcpConfig !== undefined || mcpConfigLoading || mcpConfigError;
@@ -94,6 +102,9 @@ export default function UniversalMcpModal({
     [baseUrl, activeVirtualSlug],
   );
 
+  const urlIsPlaceholder =
+    Boolean(baseUrl?.isPlaceholder) || isPlaceholderGatewayUrl(mcpUrl);
+
   const inventoryTools = personalTools + workspaceTools;
 
   const inventorySummary = useMemo(() => {
@@ -103,10 +114,9 @@ export default function UniversalMcpModal({
     return `Connected inventory: ${personalCount} Personal + ${workspaceCount} Workspace apps · ${toolsText}`;
   }, [personalCount, workspaceCount, inventoryTools, hasUnknownInventoryTools]);
 
-  const legacyExposedTools =
-    visibility === "workspace"
-      ? workspaceTools
-      : personalTools + workspaceTools;
+  // Without gateway config the dialog can only report the connected
+  // inventory. Access is set by the gateway key, so there is no scope choice.
+  const legacyExposedTools = personalTools + workspaceTools;
 
   const exposedTools = hasExposureProps
     ? hasGatewayConfig
@@ -116,10 +126,9 @@ export default function UniversalMcpModal({
 
   const exposureSummary = useMemo(() => {
     if (!hasExposureProps) {
-      const toolsText = `${legacyExposedTools.toLocaleString()} ${legacyExposedTools === 1 ? "tool" : "tools"}`;
-      if (visibility === "workspace") {
-        return `Exposes ${workspaceCount} Workspace ${workspaceCount === 1 ? "app" : "apps"} · ${toolsText}`;
-      }
+      const toolsText = hasUnknownInventoryTools
+        ? "unknown tools"
+        : `${legacyExposedTools.toLocaleString()} ${legacyExposedTools === 1 ? "tool" : "tools"}`;
       return `Exposes ${personalCount} Personal + ${workspaceCount} Workspace apps · ${toolsText}`;
     }
     if (!hasGatewayConfig) {
@@ -157,7 +166,7 @@ export default function UniversalMcpModal({
     resolvedEndpoint,
     exposedTools,
     legacyExposedTools,
-    visibility,
+    hasUnknownInventoryTools,
     personalCount,
     workspaceCount,
   ]);
@@ -174,10 +183,27 @@ export default function UniversalMcpModal({
         clientId: clientTab,
         mcpUrl,
         authMode: effectiveAuthMode,
-        visibility: hasExposureProps ? undefined : visibility,
+        oauth: {
+          metadata: oauthMetadata,
+          clientId: omegaClientId,
+          loading: oauthMetadataLoading,
+        },
       }),
-    [clientTab, mcpUrl, effectiveAuthMode, hasExposureProps, visibility],
+    [
+      clientTab,
+      mcpUrl,
+      effectiveAuthMode,
+      oauthMetadata,
+      omegaClientId,
+      oauthMetadataLoading,
+    ],
   );
+  const showOmegaClientId =
+    clientTab === "omega-cli" &&
+    effectiveAuthMode === "oauth" &&
+    Boolean(omegaOAuthEndpoints({ metadata: oauthMetadata }));
+  const omegaClientIdInvalid =
+    omegaClientId.trim() !== "" && !validOmegaClientId(omegaClientId);
 
   const copyText = async (key, text) => {
     try {
@@ -389,6 +415,7 @@ export default function UniversalMcpModal({
               size="small"
               variant="outlined"
               data-testid="copy-universal-mcp-url-btn"
+              disabled={urlIsPlaceholder}
               startIcon={
                 <Iconify
                   icon={
@@ -405,6 +432,16 @@ export default function UniversalMcpModal({
               {copiedKey === "url" ? "Copied" : "Copy URL"}
             </Button>
           </Box>
+
+          {urlIsPlaceholder && (
+            <Alert
+              severity="info"
+              data-testid="universal-mcp-placeholder-notice"
+            >
+              The gateway URL is not configured yet. Set a reachable gateway
+              address before copying this endpoint or client snippet.
+            </Alert>
+          )}
 
           {hasGatewayConfig && (
             <Box
@@ -441,7 +478,7 @@ export default function UniversalMcpModal({
                   {(gatewayKeys || [])
                     .filter((item) => item && item.status !== "revoked")
                     .map((item) => {
-                      const keyId = item.gatewayKeyId;
+                      const keyId = item.gatewayKeyId || item.id;
                       if (!keyId) return null;
                       const label = item.name
                         ? `${item.name}${item.keyPrefix ? ` (${item.keyPrefix})` : ""}`
@@ -568,7 +605,9 @@ export default function UniversalMcpModal({
                 : []),
               {
                 id: "token",
-                title: "API Key / Scoped Token",
+                title: showOAuthOption
+                  ? "API Key / Scoped Token"
+                  : "API Key / Scoped Token (Recommended)",
                 icon: "solar:key-minimalistic-linear",
                 description:
                   "Authenticate with a scoped Future AGI gateway key via Authorization: Bearer header.",
@@ -651,43 +690,7 @@ export default function UniversalMcpModal({
           </RadioGroup>
         </Box>
 
-        {/* 3. Connection Visibility Scope Toggle */}
-        {!hasExposureProps && (
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            <Typography typography="s2" fontWeight={600} color="text.primary">
-              Connection visibility scope
-            </Typography>
-            <RadioGroup
-              row
-              aria-label="Universal MCP connection visibility"
-              value={visibility}
-              onChange={(event) => setVisibility(event.target.value)}
-              sx={{ columnGap: 2, rowGap: 0.5 }}
-            >
-              {[
-                {
-                  id: "all",
-                  label: `My Personal + Workspace apps (${personalCount + workspaceCount})`,
-                },
-                {
-                  id: "workspace",
-                  label: `Workspace apps only (${workspaceCount})`,
-                },
-              ].map((opt) => (
-                <FormControlLabel
-                  key={opt.id}
-                  value={opt.id}
-                  data-testid={`universal-mcp-scope-${opt.id}`}
-                  control={<Radio size="small" />}
-                  label={opt.label}
-                  sx={{ m: 0, fontVariantNumeric: "tabular-nums" }}
-                />
-              ))}
-            </RadioGroup>
-          </Box>
-        )}
-
-        {/* 4. 1-Click Copy Client Config Tabs */}
+        {/* 3. 1-Click Copy Client Config Tabs */}
         <Box
           sx={{
             borderRadius: 1.5,
@@ -733,6 +736,7 @@ export default function UniversalMcpModal({
               size="small"
               variant="text"
               data-testid="copy-universal-mcp-snippet-btn"
+              disabled={urlIsPlaceholder}
               startIcon={
                 <Iconify
                   icon={
@@ -750,6 +754,24 @@ export default function UniversalMcpModal({
             </Button>
           </Box>
 
+          {showOmegaClientId && (
+            <Box sx={{ px: 1.75, pt: 1.5 }}>
+              <TextField
+                size="small"
+                fullWidth
+                label="OAuth client ID"
+                value={omegaClientId}
+                onChange={(event) => setOmegaClientId(event.target.value)}
+                error={omegaClientIdInvalid}
+                helperText={
+                  omegaClientIdInvalid
+                    ? "Client IDs cannot contain spaces, quotes, !, $, ` or \\."
+                    : "The client ID registered with this gateway's OAuth server for Omega CLI."
+                }
+                inputProps={{ "data-testid": "universal-mcp-omega-client-id" }}
+              />
+            </Box>
+          )}
           <Box
             component="pre"
             data-testid="universal-mcp-snippet"
@@ -779,7 +801,7 @@ UniversalMcpModal.propTypes = {
   onClose: PropTypes.func.isRequired,
   baseUrl: PropTypes.oneOfType([
     PropTypes.string,
-    PropTypes.shape({ url: PropTypes.string }),
+    PropTypes.shape({ url: PropTypes.string, isPlaceholder: PropTypes.bool }),
   ]),
   personalCount: PropTypes.number,
   workspaceCount: PropTypes.number,
@@ -793,6 +815,12 @@ UniversalMcpModal.propTypes = {
   mcpConfigLoading: PropTypes.bool,
   mcpConfigError: PropTypes.bool,
   clientOAuthEnabled: PropTypes.bool,
+  oauthMetadata: PropTypes.shape({
+    authorization_endpoint: PropTypes.string,
+    token_endpoint: PropTypes.string,
+    registration_endpoint: PropTypes.string,
+  }),
+  oauthMetadataLoading: PropTypes.bool,
   gatewayKeys: PropTypes.arrayOf(PropTypes.object),
   connectedApps: PropTypes.arrayOf(PropTypes.object),
   virtualServersEnabled: PropTypes.bool,

@@ -52,20 +52,24 @@ const SecretField = ({
         InputProps={{
           readOnly: true,
           endAdornment: (
-            <InputAdornment position="end">
+            <InputAdornment position="end" sx={{ gap: 1 }}>
               <Button
+                variant="outlined"
                 size="small"
                 onClick={() => onChange("")}
                 disabled={disabled}
+                sx={{ py: 0 }}
               >
                 Replace
               </Button>
               {removable && (
                 <Button
+                  variant="outlined"
                   size="small"
                   color="error"
                   onClick={() => onChange(null)}
                   disabled={disabled}
+                  sx={{ py: 0 }}
                 >
                   Remove
                 </Button>

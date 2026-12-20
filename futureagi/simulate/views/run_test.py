@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 
 import structlog
 from django.conf import settings as django_settings
+from django.core.cache import cache
 from django.db import DatabaseError, OperationalError, connection, models, transaction
 from django.db.models import (
     Avg,
@@ -30,9 +31,10 @@ from django.db.models import (
     Q,
     Subquery,
     Sum,
+    TextField,
     Window,
 )
-from django.db.models.functions import Coalesce, RowNumber
+from django.db.models.functions import Cast, Coalesce, RowNumber
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -178,7 +180,6 @@ from simulate.serializers.test_execution import (
     TestExecutionStatusSerializer,
 )
 from simulate.services.agent_definition import resolve_api_key_for_version
-from simulate.services.alk_simulate_ingestion import _HARNESS_EVAL_NAMESPACE
 from simulate.services.call_provider import (
     call_agent_provider_expression,
     execution_agent_provider,
@@ -263,6 +264,7 @@ from simulate.utils.agent_optimiser import (
     dispatch_optimiser_run,
     get_latest_optimiser_result,
     get_or_create_optimiser_for_test_execution,
+    populate_optimiser_run_input,
 )
 from simulate.utils.baseline import resolve_baseline_id
 from simulate.utils.eval_summary import (
@@ -1184,7 +1186,11 @@ class RunTestDetailView(APIView):
             )
 
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             refusal = _environment_owned_refusal(self.gm, run_test)
@@ -1486,12 +1492,20 @@ class RunTestExecutionView(APIView):
         Creates TestExecution record and starts TestExecutionWorkflow.
         The workflow handles all orchestration (setup, call creation, execution).
         """
+        from simulate.services.alk_simulate_ingestion import (
+            NATIVE_TEMPORAL_RESULT_SINK,
+            with_result_sink,
+        )
         from simulate.services.harness_usage import (
             NATIVE_RUN_BUDGET_KEY,
             is_cloud_billing_active,
         )
+        from simulate.services.stranded_runs_sweep import (
+            REASON_TEST_EXEC_NOT_SCHEDULED,
+        )
         from simulate.temporal.client import start_test_execution_workflow
 
+        test_execution = None
         try:
             # Get simulator agent if provided
             simulator_agent = None
@@ -1508,9 +1522,10 @@ class RunTestExecutionView(APIView):
             else:
                 simulator_agent = run_test.simulator_agent
 
-            exec_metadata: dict = {
-                GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
-            }
+            exec_metadata: dict = with_result_sink(
+                {GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test)},
+                NATIVE_TEMPORAL_RESULT_SINK,
+            )
             if track_run_budget and (
                 max_credits is not None or is_cloud_billing_active()
             ):
@@ -1560,6 +1575,18 @@ class RunTestExecutionView(APIView):
 
         except Exception as e:
             logger.exception(f"Failed to start Temporal workflow: {str(e)}")
+            if test_execution is not None:
+                now = timezone.now()
+                TestExecution.objects.filter(
+                    id=test_execution.id,
+                    status=TestExecution.ExecutionStatus.PENDING,
+                ).update(
+                    status=TestExecution.ExecutionStatus.FAILED,
+                    picked_up_by_executor=False,
+                    error_reason=REASON_TEST_EXEC_NOT_SCHEDULED,
+                    completed_at=now,
+                    updated_at=now,
+                )
             return {
                 "success": False,
                 "error": f"Failed to start test execution: {str(e)}",
@@ -1616,8 +1643,12 @@ class RunTestExecutionView(APIView):
             precreate_alk_sim_call_executions,
             with_result_sink,
         )
+        from simulate.services.stranded_runs_sweep import (
+            REASON_TEST_EXEC_NOT_SCHEDULED,
+        )
         from simulate.temporal.client import start_simulation_runner_workflow
 
+        test_execution = None
         try:
             simulator_agent = None
             if simulator_id:
@@ -1677,6 +1708,18 @@ class RunTestExecutionView(APIView):
             }
         except Exception as e:
             logger.exception(f"Failed to start hosted runner workflow: {str(e)}")
+            if test_execution is not None:
+                now = timezone.now()
+                TestExecution.objects.filter(
+                    id=test_execution.id,
+                    status=TestExecution.ExecutionStatus.PENDING,
+                ).update(
+                    status=TestExecution.ExecutionStatus.FAILED,
+                    picked_up_by_executor=False,
+                    error_reason=REASON_TEST_EXEC_NOT_SCHEDULED,
+                    completed_at=now,
+                    updated_at=now,
+                )
             return {
                 "success": False,
                 "error": f"Failed to start hosted test execution: {str(e)}",
@@ -3602,6 +3645,8 @@ class TestExecutionDetailView(APIView):
 
             return Response(response_data, status=status.HTTP_200_OK)
 
+        except Http404:
+            return _gm.not_found("Test execution not found")
         except RecordingVerdictUnavailable:
             return _recording_verdict_unavailable_response()
         except Exception as e:
@@ -4987,6 +5032,7 @@ class TestExecutionBulkDeleteView(APIView):
 
             run_test = get_object_or_404(
                 RunTest,
+                run_test_workspace_filter(request),
                 id=run_test_id,
                 organization=user_organization,
                 deleted=False,
@@ -5177,7 +5223,11 @@ class RunTestDeleteView(APIView):
 
             # Get the run test
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             # Check if run test has any running test executions
@@ -5635,7 +5685,11 @@ class AddEvalConfigView(APIView):
 
             # Get the run test and verify it belongs to the user's organization
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             evaluations_config = request.validated_data["evaluations_config"]
@@ -5971,26 +6025,10 @@ class GetEvalConfigStructureView(APIView):
 
 
 def _is_harness_owned_eval_config(eval_config: SimulateEvalConfig) -> bool:
-    """Whether ``eval_config`` is a harness-filled result column on a harness run.
+    """Whether ``eval_config`` is a harness-filled result column on a harness run."""
+    from simulate.services.eval_config_edit import is_harness_owned_eval_config
 
-    User-created eval configs on hosted runs (such as agent evals configured for
-    Ask) may also leave ``mapping`` empty, so an empty mapping alone is not
-    sufficient: a harness-owned column either carries the deterministic harness
-    UUID5 primary key or has at least one ``source="harness"`` verdict recorded
-    under its ID on this run test.
-    """
-    if has_own_mapping(eval_config):
-        return False
-    expected_id = uuid.uuid5(
-        _HARNESS_EVAL_NAMESPACE,
-        f"{eval_config.run_test_id}:{eval_config.eval_template_id}:{eval_config.name}",
-    )
-    if eval_config.id == expected_id:
-        return True
-    return CallExecution.objects.filter(
-        test_execution__run_test_id=eval_config.run_test_id,
-        eval_outputs__contains={str(eval_config.id): {"source": "harness"}},
-    ).exists()
+    return is_harness_owned_eval_config(eval_config)
 
 
 class UpdateEvalConfigView(APIView):
@@ -6039,7 +6077,11 @@ class UpdateEvalConfigView(APIView):
 
             # Get the run test and verify it belongs to the user's organization
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             # Get the eval config and verify it belongs to the run test
@@ -6190,12 +6232,43 @@ class UpdateEvalConfigView(APIView):
                 status=status.HTTP_200_OK,
             )
 
+        except Http404:
+            return self._gm.not_found("Run test or evaluation config not found")
         except Exception as e:
             logger.exception(f"Error in updating the evaluation config: {str(e)}")
             traceback.print_exc()
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_UPDATE_EVALUATION_AND_PROCESS")
             )
+
+
+_COVERED_SCENARIO_COUNT_CACHE_TTL_SECONDS = 300
+_COVERED_SCENARIO_COUNT_CACHE_PREFIX = "simulate:covered_scenario_count:v1"
+
+
+def _covered_scenario_count_cache_key(
+    run_test_id: Any,
+    *,
+    execution_count: int,
+    max_id: Any,
+    max_created_at: Any,
+    max_updated_at: Any,
+    total_scenarios_sum: int = 0,
+) -> str:
+    created_ts = (
+        max_created_at.isoformat()
+        if hasattr(max_created_at, "isoformat")
+        else str(max_created_at or "")
+    )
+    updated_ts = (
+        max_updated_at.isoformat()
+        if hasattr(max_updated_at, "isoformat")
+        else str(max_updated_at or "")
+    )
+    return (
+        f"{_COVERED_SCENARIO_COUNT_CACHE_PREFIX}:"
+        f"{run_test_id}:{execution_count}:{max_id or ''}:{created_ts}:{updated_ts}:{total_scenarios_sum}"
+    )
 
 
 def _covered_scenario_count(run_test) -> int:
@@ -6206,15 +6279,54 @@ def _covered_scenario_count(run_test) -> int:
     so they would count as a single scenario. Runs without keys are native
     runs, where each entry in ``scenario_ids`` is a scenario of its own.
     """
-    covered: set[str] = set()
-    rows = (
-        user_executions()
-        .filter(run_test=run_test)
-        .values_list("scenario_ids", "execution_metadata__selected_scenario_keys")
+    qs = user_executions().filter(run_test=run_test)
+    watermark = qs.aggregate(
+        execution_count=Count("id"),
+        max_id=Max(Cast("id", TextField())),
+        max_created_at=Max("created_at"),
+        max_updated_at=Max("updated_at"),
+        total_scenarios_sum=Coalesce(Sum("total_scenarios"), 0),
     )
+    execution_count = int(watermark.get("execution_count") or 0)
+    if execution_count == 0:
+        return 0
+
+    run_test_id = getattr(run_test, "id", run_test)
+    cache_key = _covered_scenario_count_cache_key(
+        run_test_id,
+        execution_count=execution_count,
+        max_id=watermark.get("max_id"),
+        max_created_at=watermark.get("max_created_at"),
+        max_updated_at=watermark.get("max_updated_at"),
+        total_scenarios_sum=int(watermark.get("total_scenarios_sum") or 0),
+    )
+    try:
+        cached = cache.get(cache_key)
+    except Exception:  # noqa: BLE001 - cache lookup must fail open to DB computation
+        structlog.get_logger(__name__).warning(
+            "covered_scenario_count_cache_get_failed",
+            run_test_id=str(run_test_id),
+            exc_info=True,
+        )
+        cached = None
+    if isinstance(cached, int) and not isinstance(cached, bool):
+        return cached
+
+    covered: set[str] = set()
+    rows = qs.values_list("scenario_ids", "execution_metadata__selected_scenario_keys")
     for scenario_ids, keys in rows:
         covered.update(str(item) for item in (keys or scenario_ids or []))
-    return len(covered)
+    count = len(covered)
+
+    try:
+        cache.set(cache_key, count, timeout=_COVERED_SCENARIO_COUNT_CACHE_TTL_SECONDS)
+    except Exception:  # noqa: BLE001 - cache write failure must not break runs polling
+        structlog.get_logger(__name__).warning(
+            "covered_scenario_count_cache_set_failed",
+            run_test_id=str(run_test_id),
+            exc_info=True,
+        )
+    return count
 
 
 def _version_labels(labels: dict[str, Any], execution_id: Any) -> dict[str, Any]:
@@ -6246,7 +6358,6 @@ def _execution_summaries(request, run_test, status_filter: str) -> Response:
             "id",
             "status",
             "created_at",
-            "execution_metadata",
             "agent_version__version_name",
         )
         .order_by("-created_at")
@@ -7502,9 +7613,11 @@ class TestExecutionOptimiserAnalysisRefreshView(APIView):
 
                 optimiser = get_or_create_optimiser_for_test_execution(test_execution)
 
-                run = create_optimiser_run_for_test_execution(test_execution, optimiser)
+                run = create_optimiser_run_for_test_execution(
+                    test_execution, optimiser, prepare_input=False
+                )
 
-            if run:
+            if run and populate_optimiser_run_input(run, test_execution.id):
                 dispatch_optimiser_run(run, test_execution.id)
                 logger.info(
                     f"Created optimiser analysis run {run.id} for test execution {test_execution_id}"
@@ -7589,11 +7702,22 @@ def _create_rerun_call_execution(call_execution):
     """Create new CreateCallExecution for rerun"""
 
     # Get the original call data from metadata
+    from simulate.services.call_metadata_prompts import resolve_call_metadata_prompt
+
     call_metadata = call_execution.call_metadata or {}
-    phone_number = call_execution.phone_number
-    system_prompt = call_metadata.get("dynamic_prompt") or call_metadata.get(
-        "base_prompt", ""
+    exec_meta = (
+        getattr(call_execution.test_execution, "execution_metadata", None)
+        if call_execution.test_execution_id
+        else None
     )
+    phone_number = call_execution.phone_number
+    resolved_base_prompt = resolve_call_metadata_prompt(
+        call_metadata, "base_prompt", execution_metadata=exec_meta
+    )
+    resolved_dynamic_prompt = resolve_call_metadata_prompt(
+        call_metadata, "dynamic_prompt", execution_metadata=exec_meta
+    )
+    system_prompt = resolved_dynamic_prompt or resolved_base_prompt or ""
     voice_settings = call_metadata.get("voice_settings", {})
 
     metadata = {
@@ -7606,8 +7730,8 @@ def _create_rerun_call_execution(call_execution):
         "row_id": str(call_execution.row_id) if call_execution.row_id else None,
         "row_data": call_metadata.get("row_data", {}),
         "dataset_id": call_metadata.get("dataset_id"),
-        "base_prompt": call_metadata.get("base_prompt"),
-        "dynamic_prompt": call_metadata.get("dynamic_prompt"),
+        "base_prompt": resolved_base_prompt,
+        "dynamic_prompt": resolved_dynamic_prompt,
         "call_direction": call_metadata.get("call_direction", "inbound"),
         "user_assistant_id": call_metadata.get("user_assistant_id"),
         "user_phone_number": call_metadata.get("user_phone_number"),
@@ -9703,6 +9827,8 @@ class RunNewEvalsOnTestExecutionView(APIView):
             if eval_configs.count() != len(eval_config_ids):
                 return self._gm.bad_request(eval_config_not_found)
 
+            from simulate.services.hosted_harness import HostedHarnessError
+
             try:
                 call_execution_count = regrade_run_evals(
                     run_test,
@@ -9733,6 +9859,8 @@ class RunNewEvalsOnTestExecutionView(APIView):
                     status.HTTP_409_CONFLICT,
                     "Grading is already running on this run.",
                 )
+            except HostedHarnessError as exc:
+                return Response(exc.as_dict(), status=exc.status_code)
             except RegradeDispatchFailed as dispatch_failed:
                 # The runs and calls are back as they were, so the page can
                 # offer a retry instead of an error.

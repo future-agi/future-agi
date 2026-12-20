@@ -263,7 +263,7 @@ export function useProviderConfigurationHealth(providerId) {
   });
 }
 
-export function useAgentRuns(agentId, { limit = 5 } = {}) {
+export function useAgentRuns(agentId, { limit = 5, enabled = true } = {}) {
   return useQuery({
     queryKey: ["agents", "runs", agentId, limit],
     queryFn: async () =>
@@ -275,7 +275,7 @@ export function useAgentRuns(agentId, { limit = 5 } = {}) {
         ).data,
       ),
     select: (d) => (d?.results ?? []).map(toRun),
-    enabled: !!agentId,
+    enabled: Boolean(agentId && enabled && endpoints.agentDefinitions?.runs),
   });
 }
 
@@ -888,6 +888,42 @@ export function useCodeCompare(agentId, versionId, against) {
       ),
     enabled: !!agentId && !!versionId && !!against,
     staleTime: Infinity,
+  });
+}
+
+export function useVersionDiff(agentId, baseVersionId, targetVersionId) {
+  return useQuery({
+    queryKey: [
+      "agents",
+      "version-diff",
+      agentId,
+      baseVersionId,
+      targetVersionId,
+    ],
+    queryFn: async () => {
+      const versionDiffUrl = endpoints.agentDefinitions?.versionDiff;
+      if (typeof versionDiffUrl !== "function") {
+        throw new Error("Version diff endpoint is unavailable.");
+      }
+      return unwrap(
+        (
+          await axios.get(versionDiffUrl(agentId), {
+            params: {
+              base_version_id: baseVersionId,
+              target_version_id: targetVersionId,
+            },
+          })
+        ).data,
+      );
+    },
+    enabled: Boolean(
+      agentId &&
+        baseVersionId &&
+        targetVersionId &&
+        baseVersionId !== targetVersionId,
+    ),
+    staleTime: 60_000,
+    meta: { errorHandled: true },
   });
 }
 

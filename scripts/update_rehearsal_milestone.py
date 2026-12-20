@@ -1,12 +1,12 @@
-"""Bounded, nonqualifying milestones: cold A snapshot, then guarded real B start.
+"""Standalone update rehearsal milestones and six-suite qualification dispatch.
 
-This is deliberately NOT the six-suite executor or a release-admission bypass.
-No release manifest/signature/qualification is invented. The source observation's
-manifest_sha256 names the labeled, local source descriptor below; the backup
-expectation names the milestone intent, NOT a candidate release. Neither can be
-used for automatic admission. Only run_quiesced's real BackupProof is emitted.
-Runtime mutations are restricted to a new owned native Actions fixture. Local
---dry-run is daemon-free. Do not import or execute historical archive contents.
+BOUNDED_MILESTONES are non-qualifying stage checks (cold A snapshot, guarded
+real B start, failure/interruption restore, backup integrity) that never emit
+qualification evidence or bypass release admission. MILESTONES also includes
+'qualification', which dispatches to scripts.update_rehearsal_qualification to
+plan and execute all six qualification suites against an exact digest-pinned
+native amd64 source/target pair. Local --dry-run is daemon-free. Do not import
+or execute historical archive contents.
 """
 from __future__ import annotations
 
@@ -72,7 +72,25 @@ def label(*, milestone='source_snapshot', **values):
                 eligible=False, completed_rows=0, **values)
 
 
-def plan(boot_timeout=4200, through='source_snapshot'):
+def plan(
+    boot_timeout=4200,
+    through='source_snapshot',
+    *,
+    source_ref=None,
+    target_ref=None,
+    platform=PLATFORM,
+):
+    if through == 'qualification':
+        from scripts.update_rehearsal_qualification import qualification_plan
+
+        return qualification_plan(
+            SimpleNamespace(
+                source_ref=source_ref,
+                target_ref=target_ref,
+                platform=platform,
+                boot_timeout=boot_timeout,
+            )
+        )
     producer().need(through in BOUNDED_MILESTONES, 'unknown bounded milestone')
     if through in BOUNDED_MILESTONES[2:]:
         result = plan(boot_timeout, 'target_readiness')
@@ -878,15 +896,47 @@ class TargetMilestone(SnapshotMilestone):
                 row['HostConfig']['ReadonlyRootfs'] and row['HostConfig']['NetworkMode']=='none' and
                 row['HostConfig']['RestartPolicy']['Name']=='no' and
                 not any(m['Type']!='tmpfs' for m in row['Mounts']), 'unsafe target loader')
-            result = self.runner([*self.installation.docker,'start','-a','-i',cid],
-                input=p.canonical_json(self.loader_input()),
-                cwd=str(self.root),env=env,capture_output=True,timeout=180)
+            from deploy.update.processes import ProcessError, ReasonCode, stderr_class
+            from scripts.update_rehearsal_shipping import loader_failure_from
+
+            def closed_fields(stderr, returncode, state, error_class):
+                # Closed values only: the exit code (the container's own when it
+                # is not zero, else the CLI's, which holds a docker start error
+                # or a signal), the OOM flag, a stderr class and the program's
+                # own marker line. Never the container's text. A value that was
+                # not observed (state is None when the container could not be
+                # inspected; error_class is None when none was classified) is
+                # None, and the projection leaves it out.
+                container_exit = state.get('ExitCode') if isinstance(state, dict) else None
+                exit_code = container_exit if type(container_exit) is int and container_exit != 0 else returncode
+                oom = bool(state.get('OOMKilled')) if isinstance(state, dict) else None
+                return loader_failure_from(stderr, exit_code=exit_code, oom_killed=oom, stderr_class=error_class)
+            try:
+                result = self.runner([*self.installation.docker,'start','-a','-i',cid],
+                    input=p.canonical_json(self.loader_input()),
+                    cwd=str(self.root),env=env,capture_output=True,timeout=180)
+            except ProcessError as error:
+                # The child closed its input early: its stderr text is gone, but
+                # its exit status, OOM flag and stderr class are closed values.
+                if error.reason_code != ReasonCode.PROCESS_FAILED:
+                    raise
+                try:
+                    state = self._json('inspect',cid)[0]['State']
+                except Exception:
+                    # A daemon that cannot inspect must not hide the original
+                    # refusal: the error's own exit status and class still hold.
+                    state = None
+                error.loader_failure = closed_fields(b'', error.returncode, state, error.stderr_class)
+                raise
             row = self._json('inspect',cid)[0]
-            if result.returncode or row['State'].get('OOMKilled'):
+            if not (result.returncode==0 and not row['State']['Running'] and
+                    row['State']['ExitCode']==0 and not row['State'].get('OOMKilled')):
                 self._record_product_failure('offline_target_loader', result)
-            p.need(result.returncode==0 and not row['State']['Running'] and
-                   row['State']['ExitCode']==0 and not row['State'].get('OOMKilled'),
-                   'target loader failed')
+                error = p.RehearsalError('target loader failed')
+                error.fixed_assertion_detail = 'target loader failed'
+                error.loader_failure = closed_fields(result.stderr, result.returncode, row['State'],
+                                                     stderr_class(result.stderr))
+                raise error
             return decode_product_output(result.stdout)
         finally:
             # Reconcile this random name even if create timed out. Never adopt
@@ -1733,6 +1783,7 @@ def run(args):
             failure['interruption_boundary'] = boundary
             driver._diagnostic_data['interruption_boundary'] = boundary
         if 'refusal_site' in diagnosed: failure['refusal_site'] = diagnosed['refusal_site']
+        if 'loader_failure' in diagnosed: failure['loader_failure'] = diagnosed['loader_failure']
         # Only fixed producer assertions, never raw product/subprocess errors.
         if isinstance(exc,p.RehearsalError): failure['detail'] = str(exc)[:512]
     finally:

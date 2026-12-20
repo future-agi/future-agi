@@ -21,6 +21,7 @@ from accounts.models.workspace import Workspace
 # back from this module — a cycle that surfaces under settings where the
 # ClickHouse client warms up at startup. Keep it lazy.
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
 from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.api_call_log import record_eval_call_error
@@ -33,11 +34,14 @@ from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_input_validation import is_empty_value
 from model_hub.utils.eval_mapping import require_mapping_paths
 from sdk.utils.helpers import (
+    _ROUTABLE_TURING_MODELS,
+    _ROUTED_TURING_LARGE_MODELS,
     _emit_jev_usage,
     _get_api_call_type,
     _get_billing_event_type,
+    _reconcile_turing_api_call_type,
 )
-from tfc.constants.api_calls import APICallStatusChoices
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.middleware.workspace_context import restores_workspace_context
 from tfc.routers import force_primary, primary_required
 from tfc.temporal import temporal_activity
@@ -2336,6 +2340,29 @@ def _eval_config_output(custom_eval_config, eval_template=None):
         return "score"
 
 
+def _enforce_tracer_routed_usage_limit(
+    organization, api_call_type: str, *, api_call_log_row=None
+) -> None:
+    """Enforce usage limits when audio/PDF inputs route a Turing call to Large."""
+    if organization is None:
+        return
+    try:
+        from ee.usage.services.metering import check_usage
+    except ImportError:
+        return
+    usage_check = check_usage(str(organization.id), api_call_type)
+    if not usage_check.allowed:
+        if api_call_log_row is not None:
+            api_call_log_row.status = APICallStatusChoices.ERROR.value
+            if hasattr(api_call_log_row, "save"):
+                api_call_log_row.save(update_fields=["status"])
+        try:
+            from ee.usage.exceptions import UsageLimitExceeded
+        except ImportError:
+            raise ValueError(usage_check.reason or "Usage limit exceeded") from None
+        raise UsageLimitExceeded(usage_check)
+
+
 def _emit_eval_billing(
     org_id: str,
     api_call_type,
@@ -2401,10 +2428,34 @@ def _emit_eval_billing(
         _token_usage = result.token_usage or {}
         credits = billing_config.calculate_ai_credits(_actual_cost)
 
+        evaluator = getattr(result, "evaluator", None)
+        raw_model_used = getattr(result, "model_used", None)
+        raw_effective = getattr(evaluator, "_effective_model", None)
+        api_call_type = _reconcile_turing_api_call_type(
+            api_call_type,
+            model,
+            evaluator=evaluator,
+            model_used=raw_model_used,
+            api_call_log_row=api_call_log_row,
+        )
+        routed_model = model
+        if model in _ROUTABLE_TURING_MODELS:
+            if (
+                isinstance(raw_model_used, str)
+                and raw_model_used in _ROUTED_TURING_LARGE_MODELS
+            ):
+                routed_model = raw_model_used
+            elif (
+                isinstance(raw_effective, str)
+                and raw_effective in _ROUTED_TURING_LARGE_MODELS
+            ):
+                routed_model = raw_effective
+            elif api_call_type == APICallTypeChoices.TURING_LARGE_EVALUATOR.value:
+                routed_model = "turing_large"
         _props = {
             "source": "tracer" if not feedback_id else "feedback",
             "source_id": source_id,
-            "model": model or "",
+            "model": routed_model or "",
             "workspace_id": ws_id or "",
             "log_id": str(api_call_log_row.log_id) if api_call_log_row else "",
             "target_type": target_type,
@@ -2421,8 +2472,9 @@ def _emit_eval_billing(
                 org_id=org_id,
                 event_type=_get_billing_event_type(
                     api_call_type,
-                    getattr(result, "model_used", None),
+                    raw_model_used,
                     model,
+                    evaluator=evaluator,
                 ),
                 amount=credits,
                 properties=_props,
@@ -3171,7 +3223,15 @@ def _execute_evaluation(
         run_model,
         template=run_template,
         runtime_config=custom_eval_config.config,
+        mappings=run_params,
     )
+    if (
+        api_call_type == APICallTypeChoices.TURING_LARGE_EVALUATOR.value
+        and run_model in _ROUTABLE_TURING_MODELS
+    ):
+        _enforce_tracer_routed_usage_limit(
+            observation_span.project.organization, api_call_type
+        )
 
     api_call_log_row = None
     if log_and_deduct_cost_for_api_request is not None:
@@ -3187,6 +3247,20 @@ def _execute_evaluation(
             raise ValueError("API call not allowed : Error validating the api call.")
         if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
             raise ValueError("API call not allowed : ", api_call_log_row.status)
+        logged_call_type = getattr(
+            getattr(api_call_log_row, "api_call_type", None), "name", None
+        )
+        if (
+            isinstance(logged_call_type, str)
+            and logged_call_type
+            and logged_call_type != api_call_type
+        ):
+            api_call_type = logged_call_type
+            _enforce_tracer_routed_usage_limit(
+                observation_span.project.organization,
+                api_call_type,
+                api_call_log_row=api_call_log_row,
+            )
 
     _inputs_built = False
     try:
@@ -3297,7 +3371,10 @@ def _execute_evaluation(
         deferred = None if _inputs_built else _deferred_input_error(e)
         if deferred is None:
             _report_eval_failure(e)
-        error_message = _run_failure_text(e)
+        sandbox_cause = code_sandbox_cause(e)
+        error_message = (
+            sandbox_cause["reason"] if sandbox_cause else _run_failure_text(e)
+        )
         record_eval_call_error(api_call_log_row, e, error_message)
         if deferred is not None:
             raise deferred from e
@@ -3306,6 +3383,7 @@ def _execute_evaluation(
             "observation_span": observation_span,
             "output_metadata": {
                 "error": error_message,
+                **({"error_code": sandbox_cause["code"]} if sandbox_cause else {}),
                 "custom_eval_config_name": custom_eval_config.name,
                 "eval_template_name": eval_model.name,
                 **_denial_metadata(e),
@@ -3896,6 +3974,28 @@ def evaluate_observation_span_observe(
         return False
 
 
+def _save_eval_status(observation_span, eval_status) -> None:
+    """Save the span's ``eval_status`` and mirror the change to ClickHouse
+    ``spans`` after commit (span_writer). Only the status is written, so a
+    span deleted or edited while its evals ran keeps that change. A span read
+    from ClickHouse is not saved to Postgres (eval_loader), so its stored row
+    does not change and is not sent again."""
+    from tracer.services.clickhouse.v2 import span_writer
+
+    mirror = span_writer.span_dual_write_enabled()
+    before = span_writer.stored_span_rows([observation_span.id]) if mirror else []
+    observation_span.eval_status = eval_status
+    observation_span.save(update_fields=["eval_status", "updated_at"])
+    if mirror:
+        # The status never moves the span's key, so a pre-image that could
+        # not be read only makes the row count as changed.
+        rows = span_writer.changed_span_rows(
+            span_writer.stored_span_rows([observation_span.id]) or [], before or []
+        )
+        if rows:
+            transaction.on_commit(lambda: span_writer.mirror_spans_to_clickhouse(rows))
+
+
 @temporal_activity(
     # Same rationale as the two activities above — tag-triggered rerun
     # also benefits from idempotent retries.
@@ -3934,8 +4034,7 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
             return
         if not _span_trace_belongs_to_span_org(observation_span):
             _log_span_trace_outside_organization(observation_span)
-            observation_span.eval_status = StatusType.FAILED.value
-            observation_span.save()
+            _save_eval_status(observation_span, StatusType.FAILED.value)
             return
 
         if isinstance(eval_tags, str):
@@ -4004,16 +4103,14 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
 
         # TODO(tech-debt): Setting eval_status on the span is lossy — it collapses
         # N eval results into one flag. Should be derived from EvalLogger rows instead.
-        observation_span.eval_status = StatusType.COMPLETED.value
-        observation_span.save()
+        _save_eval_status(observation_span, StatusType.COMPLETED.value)
     except Exception as e:
         _log_failure_class("eval_observation_span_runner_failed", e)
         if observation_span is None:
             # The span did not load, so there is nothing to mark failed. Raise
             # the load error so the activity retries it.
             raise
-        observation_span.eval_status = StatusType.FAILED.value
-        observation_span.save()
+        _save_eval_status(observation_span, StatusType.FAILED.value)
 
 
 def score_evals(evals: list):
@@ -4718,6 +4815,17 @@ def _ordered_trace_spans(trace: Trace) -> list:
                 "start_time", "id"
             )
         )
+    limits = _session_mapping_limits.get()
+    span_budget = _session_mapping_span_budget.get()
+    if limits is not None and span_budget is not None:
+        max_spans = limits[1]
+        span_budget[0] += len(spans)
+        if span_budget[0] > max_spans:
+            raise SessionMappingLimitExceeded(
+                "spans",
+                limit=max_spans,
+                observed=span_budget[0],
+            )
     _prime_span_attributes_gate(spans, trace=trace)
     if memo is not None:
         memo[memo_key] = spans
@@ -4873,9 +4981,54 @@ def _resolve_trace_path(trace: Trace, path: str):
 # ``per_trace_root_span_start_times`` + a ``get_trace`` per trace each time.
 # Default None = no active scope → always recompute (behaviour outside the
 # wrapper is unchanged).
+# Reusable per-request caps for eval playground / session mapping reads so
+# wide sessions cannot trigger unbounded ClickHouse/PG trace and span fan-out.
+SESSION_MAPPING_MAX_TRACES: int = 200
+SESSION_MAPPING_MAX_SPANS: int = 2000
+
+
+class SessionMappingLimitExceeded(ValueError):
+    """Raised when a session mapping exceeds per-request trace or span caps."""
+
+    def __init__(self, resource: str, *, limit: int, observed: int) -> None:
+        self.resource = resource
+        self.limit = limit
+        self.observed = observed
+        super().__init__(
+            f"Session mapping exceeds the maximum of {limit} {resource} per request "
+            f"(found {observed})."
+        )
+
+
 _session_traces_memo: ContextVar[dict | None] = ContextVar(
     "eval_session_traces_memo", default=None
 )
+_session_mapping_limits: ContextVar[tuple[int, int] | None] = ContextVar(
+    "eval_session_mapping_limits", default=None
+)
+_session_mapping_span_budget: ContextVar[list[int] | None] = ContextVar(
+    "eval_session_mapping_span_budget", default=None
+)
+
+
+@contextmanager
+def session_mapping_limits(
+    *,
+    max_traces: int = SESSION_MAPPING_MAX_TRACES,
+    max_spans: int = SESSION_MAPPING_MAX_SPANS,
+):
+    """Bound traces and cumulative spans read during interactive session mapping.
+
+    Background session evaluation tasks run without this context so large
+    sessions continue to evaluate normally.
+    """
+    limits_token = _session_mapping_limits.set((max_traces, max_spans))
+    budget_token = _session_mapping_span_budget.set([0])
+    try:
+        yield
+    finally:
+        _session_mapping_span_budget.reset(budget_token)
+        _session_mapping_limits.reset(limits_token)
 
 
 def _session_traces_ch(trace_session) -> list:
@@ -4915,6 +5068,14 @@ def _session_traces_ch(trace_session) -> list:
         raise EvalTelemetryReadError(
             "Evaluation session traces could not be loaded from ClickHouse."
         ) from e
+
+    limits = _session_mapping_limits.get()
+    if limits is not None and len(_trace_ids) > limits[0]:
+        raise SessionMappingLimitExceeded(
+            "traces",
+            limit=limits[0],
+            observed=len(_trace_ids),
+        )
 
     try:
         with get_reader() as reader:
@@ -5020,6 +5181,14 @@ def _resolve_session_path(trace_session: TraceSession, path: str):
                     _trace_ids = reader.session_trace_ids(
                         str(_project_id), str(_session_id)
                     )
+
+            limits = _session_mapping_limits.get()
+            if limits is not None and len(_trace_ids) > limits[0]:
+                raise SessionMappingLimitExceeded(
+                    "traces",
+                    limit=limits[0],
+                    observed=len(_trace_ids),
+                )
 
             root_start = (
                 # Earliest-root-span ordering stays a PG correlated Subquery; the
@@ -5578,7 +5747,13 @@ def _execute_evaluation_for_trace(
         run_model,
         template=run_template,
         runtime_config=custom_eval_config.config,
+        mappings=run_params,
     )
+    if (
+        api_call_type == APICallTypeChoices.TURING_LARGE_EVALUATOR.value
+        and run_model in _ROUTABLE_TURING_MODELS
+    ):
+        _enforce_tracer_routed_usage_limit(trace.project.organization, api_call_type)
     api_call_log_row = None
     if log_and_deduct_cost_for_api_request is not None:
         api_call_log_row = log_and_deduct_cost_for_api_request(
@@ -5593,6 +5768,20 @@ def _execute_evaluation_for_trace(
             raise ValueError("API call not allowed : Error validating the api call.")
         if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
             raise ValueError("API call not allowed : ", api_call_log_row.status)
+        logged_call_type = getattr(
+            getattr(api_call_log_row, "api_call_type", None), "name", None
+        )
+        if (
+            isinstance(logged_call_type, str)
+            and logged_call_type
+            and logged_call_type != api_call_type
+        ):
+            api_call_type = logged_call_type
+            _enforce_tracer_routed_usage_limit(
+                trace.project.organization,
+                api_call_type,
+                api_call_log_row=api_call_log_row,
+            )
 
     # --- Set workspace context for tools that need org-scoping ---
     # See _execute_evaluation_for_session for rationale; same applies here.
@@ -5710,7 +5899,10 @@ def _execute_evaluation_for_trace(
         deferred = None if _inputs_built else _deferred_input_error(e)
         if deferred is None:
             _report_eval_failure(e)
-        error_message = _run_failure_text(e)
+        sandbox_cause = code_sandbox_cause(e)
+        error_message = (
+            sandbox_cause["reason"] if sandbox_cause else _run_failure_text(e)
+        )
         record_eval_call_error(api_call_log_row, e, error_message)
         if deferred is not None:
             raise deferred from e
@@ -5721,6 +5913,7 @@ def _execute_evaluation_for_trace(
             "trace_session": None,
             "output_metadata": {
                 "error": error_message,
+                **({"error_code": sandbox_cause["code"]} if sandbox_cause else {}),
                 "custom_eval_config_name": custom_eval_config.name,
                 "eval_template_name": eval_template.name,
                 **_denial_metadata(e),
@@ -5843,7 +6036,15 @@ def _execute_evaluation_for_session(
         run_model,
         template=run_template,
         runtime_config=custom_eval_config.config,
+        mappings=run_params,
     )
+    if (
+        api_call_type == APICallTypeChoices.TURING_LARGE_EVALUATOR.value
+        and run_model in _ROUTABLE_TURING_MODELS
+    ):
+        _enforce_tracer_routed_usage_limit(
+            trace_session.project.organization, api_call_type
+        )
     api_call_log_row = None
     if log_and_deduct_cost_for_api_request is not None:
         api_call_log_row = log_and_deduct_cost_for_api_request(
@@ -5858,6 +6059,20 @@ def _execute_evaluation_for_session(
             raise ValueError("API call not allowed : Error validating the api call.")
         if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
             raise ValueError("API call not allowed : ", api_call_log_row.status)
+        logged_call_type = getattr(
+            getattr(api_call_log_row, "api_call_type", None), "name", None
+        )
+        if (
+            isinstance(logged_call_type, str)
+            and logged_call_type
+            and logged_call_type != api_call_type
+        ):
+            api_call_type = logged_call_type
+            _enforce_tracer_routed_usage_limit(
+                trace_session.project.organization,
+                api_call_type,
+                api_call_log_row=api_call_log_row,
+            )
 
     # --- Set workspace context for tools that need org-scoping ---
     # The explore_trace tool's live DB actions (list_trace_spans, span_detail)
@@ -5984,7 +6199,10 @@ def _execute_evaluation_for_session(
         deferred = None if _inputs_built else _deferred_input_error(e)
         if deferred is None:
             _report_eval_failure(e)
-        error_message = _run_failure_text(e)
+        sandbox_cause = code_sandbox_cause(e)
+        error_message = (
+            sandbox_cause["reason"] if sandbox_cause else _run_failure_text(e)
+        )
         record_eval_call_error(api_call_log_row, e, error_message)
         if deferred is not None:
             raise deferred from e
@@ -5996,6 +6214,7 @@ def _execute_evaluation_for_session(
             "trace_session_id": str(trace_session.id),
             "output_metadata": {
                 "error": error_message,
+                **({"error_code": sandbox_cause["code"]} if sandbox_cause else {}),
                 "custom_eval_config_name": custom_eval_config.name,
                 "eval_template_name": eval_template.name,
                 **_denial_metadata(e),

@@ -21,6 +21,7 @@ _SELF_HOSTED_APPS = (
     ("backstage-spotify", "X-Backstage-URL", "https://backstage.acme-qa.test"),
     ("orthanc-dicom", "X-Orthanc-URL", "https://orthanc.acme-qa.test"),
     ("moodle-lms", "X-Moodle-URL", "https://moodle.acme-qa.test"),
+    ("akeneo", "X-Akeneo-URL", "https://akeneo.acme-qa.test"),
 )
 
 
@@ -263,3 +264,114 @@ def test_catalog_api_keeps_self_managed_apps_connectable_with_their_url_field(
         assert url_part["kind"] == "host_selector"
         assert url_part["hostMatch"] == "self_hosted", app_id
         assert url_part["source"] == "customer"
+
+
+_TEMPLATE_SUNSET_APPS = (
+    "akeneo",
+    "backstage-spotify",
+    "harbor-registry",
+    "moodle-lms",
+    "orthanc-dicom",
+    "prometheus-api",
+)
+
+
+def test_six_template_rest_apps_are_sunset_and_not_active_in_catalog(monkeypatch):
+    import gzip
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    monkeypatch.delenv("AGENTCC_CONNECTOR_CATALOG_PATH", raising=False)
+    monkeypatch.delenv("AGENTCC_REST_RUNTIME_CONFIGURED", raising=False)
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "http://connectors-runtime:8090"
+    )
+    monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+    monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
+
+    raw_bundle = json.loads(
+        gzip.decompress(catalog_views._DEFAULT_GZ_BUNDLE_PATH.read_bytes())
+    )
+    apps_by_id = {app["id"]: app for app in raw_bundle.get("apps", [])}
+    for app_id in _TEMPLATE_SUNSET_APPS:
+        assert app_id in apps_by_id, f"missing {app_id} in shipped catalog bundle"
+        assert apps_by_id[app_id].get("lifecycle", {}).get("status") == "sunset", (
+            app_id,
+            apps_by_id[app_id].get("lifecycle"),
+        )
+
+    factory = APIRequestFactory()
+    org = SimpleNamespace(id="org-template-sunset-regression")
+    user = SimpleNamespace(
+        is_authenticated=True,
+        id="user-template-sunset",
+        get_membership_level=lambda _org: 10,
+        can_access_organization=lambda _org: True,
+    )
+
+    with patch(
+        "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
+    ):
+        for app_id in _TEMPLATE_SUNSET_APPS:
+            req = factory.get(f"/agentcc/connectors/catalog/{app_id}/")
+            force_authenticate(req, user=user)
+            req.organization = org
+            resp = catalog_views.ConnectorCatalogAppView.as_view()(req, app_id=app_id)
+            assert resp.status_code == 404, (app_id, resp.status_code, resp.data)
+
+        for app_id in _TEMPLATE_SUNSET_APPS:
+            list_req = factory.get("/agentcc/connectors/catalog/", {"q": app_id})
+            force_authenticate(list_req, user=user)
+            list_req.organization = org
+            list_resp = catalog_views.ConnectorCatalogListView.as_view()(list_req)
+            assert list_resp.status_code == 200, (
+                app_id,
+                list_resp.status_code,
+                list_resp.data,
+            )
+            active_ids = {item["id"] for item in list_resp.data["results"]}
+            assert app_id not in active_ids, (
+                f"sunset template app {app_id} leaked into active catalog"
+            )
+
+        # Non-template connectors remain active.
+        for active_app_id in ("github", "slack", "stripe"):
+            req = factory.get(f"/agentcc/connectors/catalog/{active_app_id}/")
+            force_authenticate(req, user=user)
+            req.organization = org
+            resp = catalog_views.ConnectorCatalogAppView.as_view()(
+                req, app_id=active_app_id
+            )
+            assert resp.status_code == 200, (active_app_id, resp.status_code, resp.data)
+
+
+def test_self_hosted_selector_blocks_shared_project_hosts():
+    for bad_url in (
+        "https://ci.jenkins.io",
+        "https://meta.discourse.org",
+        "https://dev.coder.com",
+        "https://codeberg.org",
+        "https://try.access.worldpay.com",
+        "https://ci.woodpecker-ci.org",
+        "https://gerrit-review.googlesource.com",
+    ):
+        reason = mcp_credential_placement.host_selector_problem(
+            bad_url,
+            (),
+            (),
+            self_hosted=True,
+        )
+        assert reason is not None, f"expected refusal for {bad_url}"
+
+    assert (
+        mcp_credential_placement.host_selector_problem(
+            "https://ci.acme-corp.test",
+            (),
+            (),
+            self_hosted=True,
+        )
+        is None
+    )

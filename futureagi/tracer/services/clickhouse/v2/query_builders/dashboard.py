@@ -47,6 +47,12 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
     _append_v2_settings,
     rewrite_v1_sql_to_v2,
 )
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_joinable
+from tracer.services.clickhouse.v2.saved_tags_overlay import saved_tags_select_sql
+from tracer.services.clickhouse.v2.saved_tags_writer import (
+    ENTITY_SPAN,
+    ENTITY_TRACE,
+)
 
 # Tables whose columns must NOT be rewritten (they keep `_peerdb_is_deleted`).
 _LEGACY_TABLE_RE = re.compile(
@@ -719,6 +725,149 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                 packed.append((column, f"dashboard_candidate_source.{column}"))
         return tuple(packed)
 
+    def _saved_tags_joined(self) -> bool:
+        """Whether dashboard tag queries overlay ``saved_tags``.
+
+        Decided once per builder so every subquery emitted for the dashboard
+        agrees. Off unless ``FI_SAVED_TAGS_ENABLED`` is on and the table
+        exists.
+        """
+        try:
+            return self._saved_tags_join
+        except AttributeError:
+            self._saved_tags_join: bool = saved_tags_joinable()
+            return self._saved_tags_join
+
+    def _query_references_tag(
+        self,
+        metric_name: str | None,
+        per_metric_filters: list[dict] | None,
+    ) -> bool:
+        if (metric_name or "").lower() == "tag":
+            return True
+        for bd in self.breakdowns:
+            if not isinstance(bd, dict):
+                continue
+            bd_type = bd.get("metric_type") or bd.get("type") or "system_metric"
+            bd_name = (
+                bd.get("metric_name") or bd.get("name") or bd.get("id", "")
+            ).lower()
+            if bd_type == "system_metric" and bd_name == "tag":
+                return True
+        for item in self.global_filters + (per_metric_filters or []):
+            if not isinstance(item, dict):
+                continue
+            if item.get("source", "traces") not in ("traces", ""):
+                continue
+            f_type = item.get("metric_type") or item.get("type", "")
+            f_name = (
+                item.get("metric_name") or item.get("name") or item.get("id", "")
+            ).lower()
+            if f_type == "system_metric" and f_name == "tag":
+                return True
+        return False
+
+    @staticmethod
+    def _tag_names_array_sql(raw_tags_expr: str) -> str:
+        """Extract non-empty tag names from a JSON array of strings or objects."""
+        return (
+            "arrayFilter("
+            "tag_name -> tag_name != '', "
+            "arrayMap("
+            "tag_item -> if("
+            "toString(JSONType(tag_item)) = 'Object', "
+            "JSONExtractString(tag_item, 'name'), "
+            "JSONExtractString(tag_item)"
+            "), "
+            f"JSONExtractArrayRaw({raw_tags_expr})"
+            "))"
+        )
+
+    def _wrap_spans_source_with_saved_tags(
+        self,
+        base_source: str,
+        alias: str,
+    ) -> str:
+        """Overlay saved span and trace tags onto ``base_source.tags``.
+
+        A live saved span row replaces the span's ingested tags (including an
+        explicit ``[]`` that clears them). Live saved trace tags for the
+        span's trace are merged in and deduplicated so dashboard tag
+        breakdowns and filters match both span-level and trace-level saved
+        tags (string or ``{"name", "color"}`` object entries).
+        """
+        saved_scope = "project_id IN %(project_ids)s" if self.project_ids else "0 = 1"
+        saved_span_sql = saved_tags_select_sql(
+            project_predicate=saved_scope,
+            entity_type_sql=f"'{ENTITY_SPAN}'",
+        )
+        saved_trace_sql = saved_tags_select_sql(
+            project_predicate=saved_scope,
+            entity_type_sql=f"'{ENTITY_TRACE}'",
+        )
+        stripped = base_source.strip()
+        suffix = f" AS {alias}"
+        if stripped in {"spans", f"spans{suffix}"}:
+            inner_from = (
+                "(\n"
+                "                        SELECT *\n"
+                "                        FROM spans\n"
+                "                        PREWHERE project_id IN %(project_ids)s\n"
+                "                            AND start_time >= %(start_date)s\n"
+                "                            AND start_time < %(end_date)s\n"
+                "                    ) AS base_sp"
+            )
+        elif stripped.endswith(suffix):
+            inner_from = f"{stripped[: -len(suffix)]} AS base_sp"
+        else:
+            inner_from = f"({stripped}) AS base_sp"
+
+        effective_span_tags = (
+            "if(ifNull(sv_span.entity_id, '') != '', "
+            "ifNull(sv_span.latest_tags, '[]'), base_sp.tags)"
+        )
+        effective_trace_tags = (
+            "if(ifNull(sv_trace.entity_id, '') != '', "
+            "ifNull(sv_trace.latest_tags, '[]'), '[]')"
+        )
+        span_names_sql = self._tag_names_array_sql(effective_span_tags)
+        trace_names_sql = self._tag_names_array_sql(effective_trace_tags)
+        return f"""(
+                    SELECT
+                        base_sp.project_id AS project_id,
+                        base_sp.* EXCEPT (project_id, tags),
+                        toJSONString(
+                            arrayDistinct(
+                                arrayConcat({span_names_sql}, {trace_names_sql})
+                            )
+                        ) AS tags
+                    FROM {inner_from}
+                    LEFT ANY JOIN (
+                        {saved_span_sql}
+                    ) AS sv_span
+                      ON base_sp.project_id = sv_span.project_id
+                     AND base_sp.id = sv_span.entity_id
+                    LEFT ANY JOIN (
+                        {saved_trace_sql}
+                    ) AS sv_trace
+                      ON base_sp.project_id = sv_trace.project_id
+                     AND toString(base_sp.trace_id) = sv_trace.entity_id
+                ) AS {alias}"""
+
+    def _maybe_wrap_spans_source_with_saved_tags(
+        self,
+        base_source: str,
+        alias: str,
+        *,
+        metric_name: str | None = None,
+        per_metric_filters: list[dict] | None = None,
+    ) -> str:
+        if self._saved_tags_joined() and self._query_references_tag(
+            metric_name, per_metric_filters
+        ):
+            return self._wrap_spans_source_with_saved_tags(base_source, alias)
+        return base_source
+
     def _spans_source(
         self,
         metric_name: str | None,
@@ -726,33 +875,42 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         alias: str,
         params: dict[str, object] | None = None,
     ) -> str:
+        use_saved_tags = self._saved_tags_joined() and self._query_references_tag(
+            metric_name, per_metric_filters
+        )
         if not self._latest_state_spans_required:
-            return super()._spans_source(
+            base_source = super()._spans_source(
                 metric_name,
                 per_metric_filters,
                 alias,
                 params=params,
+            )
+            return (
+                self._wrap_spans_source_with_saved_tags(base_source, alias)
+                if use_saved_tags
+                else base_source
             )
 
         # ID-remapped user/session dimensions need the dedicated resolved
         # source. Keep that exact path unchanged until it has an equivalent
         # immutable-identity proof.
         if not self._query_references_id(metric_name, per_metric_filters):
-            candidate_source = self._exact_filter_replay_source(
-                per_metric_filters,
-                alias,
-                params,
-                root_only=metric_name == "latency",
-                metric_name=metric_name,
-            )
-            if candidate_source is not None:
-                return candidate_source
+            if not use_saved_tags:
+                candidate_source = self._exact_filter_replay_source(
+                    per_metric_filters,
+                    alias,
+                    params,
+                    root_only=metric_name == "latency",
+                    metric_name=metric_name,
+                )
+                if candidate_source is not None:
+                    return candidate_source
             if params is not None:
                 # Exact start_time is mutable within its replacement-key hour.
                 # Even FINAL can prune a corrected version when the outer range
                 # reaches the storage scan. Fence that time through a singleton
                 # ARRAY JOIN, retaining column pruning and one row per winner.
-                return f"""(
+                base_source = f"""(
                     SELECT finalized.* REPLACE(
                         arrayJoin([finalized.start_time]) AS start_time
                     )
@@ -763,11 +921,21 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                         AND toStartOfHour(finalized.start_time) < toStartOfHour(
                             toDateTime64(%(end_date)s, 6, 'UTC')) + INTERVAL 1 HOUR
                 ) AS {alias}"""
-        return super()._spans_source(
+                return (
+                    self._wrap_spans_source_with_saved_tags(base_source, alias)
+                    if use_saved_tags
+                    else base_source
+                )
+        base_source = super()._spans_source(
             metric_name,
             per_metric_filters,
             alias,
             params=params,
+        )
+        return (
+            self._wrap_spans_source_with_saved_tags(base_source, alias)
+            if use_saved_tags
+            else base_source
         )
 
     def _annotation_filter_spans_source(
