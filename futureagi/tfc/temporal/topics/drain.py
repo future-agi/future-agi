@@ -344,8 +344,22 @@ def run_warm_explore(input: dict) -> dict:
     ahead_due = _ahead_due(project, config)
     if not (explore_due or ahead_due) or not topics_allowed(project.organization):
         return {"warmed": 0}
+    import time
+
     now = _now()
+    started = time.monotonic()
     warmed = hurt_snapshot.warm_project(project, config, now) if explore_due else 0
+    if explore_due:
+        # The landing's other Explore views, in what is left of the same
+        # deadline; kept as the views' own answers, not counted here.
+        from tracer.services.topics.explore import ahead
+
+        ahead.warm(
+            project,
+            config,
+            now,
+            deadline=started + hurt_snapshot.WARM_DEADLINE_S,
+        )
     if ahead_due:
         from tracer.services.topics import warm
 

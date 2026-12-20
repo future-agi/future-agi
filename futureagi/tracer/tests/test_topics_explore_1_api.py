@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 import types
 from datetime import UTC, datetime, timedelta
 
@@ -498,4 +499,99 @@ def test_the_bridge_hides_hurt_and_cannot_draw_moved(
         "A report sample has no earlier week to compare."
     )
     assert hurt.calls == []
+    assert moved.calls == []
+
+
+# ─── Kept answers and the sweep's reads ahead ────────────────────────────────
+def test_a_reopen_is_served_from_the_kept_answer(
+    auth_client, observe_project, monkeypatch
+):
+    """A live answer is kept per request and data stamp: the same read again
+    is served before the hub filters are resolved; an edit to the topics
+    gives a new stamp, so it is read again."""
+    live(observe_project)
+    fixfirst = fake_view(monkeypatch, "fixfirst")
+    scope = fake_scope(monkeypatch, found=["u1", "u2"])
+    query = {
+        "filters": json.dumps([ERRORED]),
+        "start": "2026-12-13T05:00:00Z",
+        "end": "2026-12-20T05:00:00Z",
+    }
+
+    first = read(auth_client, observe_project, "fixfirst", **query)
+    again = read(auth_client, observe_project, "fixfirst", **query)
+
+    assert first.status_code == again.status_code == status.HTTP_200_OK
+    assert again.json()["result"] == first.json()["result"]
+    assert len(fixfirst.calls) == 1
+    assert len(scope.calls) == 1
+    # Another window is another read.
+    other = {**query, "end": "2026-12-20T06:00:00Z"}
+    assert read(auth_client, observe_project, "fixfirst", **other).status_code == 200
+    assert len(fixfirst.calls) == 2
+    # A new topic changes the stamp.
+    topic(observe_project, "Refund status")
+    read(auth_client, observe_project, "fixfirst", **query)
+    assert len(fixfirst.calls) == 3
+
+
+def test_an_undrawn_answer_is_never_kept(auth_client, observe_project, monkeypatch):
+    live(observe_project)
+    evals = fake_view(monkeypatch, "evals", {"state": "cannot_draw", "items": []})
+    read(auth_client, observe_project, "evals")
+    read(auth_client, observe_project, "evals")
+    assert len(evals.calls) == 2
+
+
+def test_the_sweeps_reads_ahead_serve_the_landings_first_open(
+    auth_client, observe_project, monkeypatch
+):
+    """The sweep reads each view as the landing opens it, over the window
+    that ends on the next whole hour; the landing's first open of the hour
+    is then served without reading the rows."""
+    from tracer.services.topics.explore import ahead, hurt_snapshot
+
+    config = live(observe_project)
+    views = {
+        name: fake_view(monkeypatch, name)
+        for name in ("moved", "fixfirst", "silent", "evals", "spend", "hurt")
+    }
+    now = timezone.now()
+    kept = ahead.warm(observe_project, config, now, deadline=time.monotonic() + 600)
+    assert kept >= len(ahead.VIEWS)
+    start, end = hurt_snapshot.windows_ahead(now, 7)[0]
+    landing = {
+        "lens": "want",
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "compare": "prev7",
+    }
+    reads_before = {name: len(view.calls) for name, view in views.items()}
+    measure = views["moved"].calls[0]["measure_id"]
+    for name, extra in (
+        ("moved", {"measure": measure}),
+        ("fixfirst", {}),
+        ("silent", {"signal": "reasked"}),
+        ("evals", {}),
+        ("spend", {}),
+        ("hurt", {"measure": measure, "grid": "1"}),
+    ):
+        response = read(auth_client, observe_project, name, **landing, **extra)
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert response.json()["result"]["items"] == [
+            {"topic_id": "t1", "sessions": 4}
+        ]
+    assert {name: len(view.calls) for name, view in views.items()} == reads_before
+    # A second warm reads nothing again.
+    again = ahead.warm(observe_project, config, now, deadline=time.monotonic() + 600)
+    assert again == 0
+
+
+def test_the_reads_ahead_stop_short_of_the_deadline(observe_project, monkeypatch):
+    from tracer.services.topics.explore import ahead
+
+    config = live(observe_project)
+    moved = fake_view(monkeypatch, "moved")
+    soon = time.monotonic() + ahead.MIN_LEFT_S - 1
+    assert ahead.warm(observe_project, config, timezone.now(), deadline=soon) == 0
     assert moved.calls == []

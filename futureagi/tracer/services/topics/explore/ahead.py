@@ -1,0 +1,152 @@
+"""The Topics landing's Explore views worked out ahead by the topic sweep,
+beside Who is hit hardest's copies (``hurt_snapshot``).
+
+A first open of What moved, What to fix first, Struggles with no error,
+Evals vs users, Where the money goes or Who is hit hardest's pair grid
+reads the rows for seconds. The landing's window ends on the next whole
+hour, so the sweep reads each view as the landing opens it (live, Past 7D,
+no hub filters, no topic, compare with the previous 7 days, each lens's
+default measure) over the hour's windows (``hurt_snapshot.windows_ahead``),
+and keeps each answer under the same key the Explore view reads
+(``explore.result_key``). A first open in the hour is then served from it.
+
+Only an answer that is not kept yet is read. One warm shares the deadline
+its caller gives it: no read starts with less than MIN_LEFT_S left, and the
+next warm reads what this one did not. One read's failure never stops the
+others. Not an Explore view: it stays out of ``explore.VIEWS``.
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import datetime
+
+import structlog
+
+from tracer.services.topics import explore
+
+logger = structlog.get_logger(__name__)
+
+# The views read ahead, cheapest to miss last; "hurt_grid" is Who is hit
+# hardest's "Show all pairs" (its ranked rows are hurt_snapshot's).
+VIEWS = ("moved", "fixfirst", "silent", "evals", "spend", "hurt_grid")
+# What the landing opens each view with.
+COMPARE = "prev7"
+SIGNAL = "reasked"
+DAYS = 7
+# A read with less than this left is not started.
+MIN_LEFT_S = 20
+# The views the landing sends its measure to; the others read the view's
+# own default.
+MEASURED = ("moved", "hurt")
+
+
+def landing_read(view_id: str, *, lens: str, unit: str) -> tuple[str, dict]:
+    """(view, params) as the Explore view builds them for the landing's own
+    read of ``view_id``."""
+    view = "hurt" if view_id == "hurt_grid" else view_id
+    return view, {
+        "run_id": None,
+        "run": None,
+        "signal": SIGNAL if view == "silent" else None,
+        "eval_id": None,
+        "attributes": None,
+        "split": None,
+        "grid": view_id == "hurt_grid",
+        "filters": [],
+        "rows_lens": explore.rows_lens(lens),
+        "unit": unit,
+    }
+
+
+def measure_for(view: str, lens: str, default_measure: str) -> str:
+    """The measure the Explore view reads the landing's request with."""
+    if view in MEASURED:
+        return default_measure
+    return "ended_badly" if lens == "short" else "resolution_rate"
+
+
+def lenses(config) -> list[str]:
+    """The landing's lenses, What users want first; basic mode has no feel
+    lens."""
+    from tracer.services.topics.explore import hurt_snapshot
+
+    basic = getattr(config, "reading_mode", "") == hurt_snapshot.BASIC_MODE
+    found = [
+        lens
+        for lens in hurt_snapshot._lens_ids(config)
+        if not (basic and lens == hurt_snapshot.FEEL_LENS)
+    ]
+    return sorted(found, key=lambda lens: lens != "want")
+
+
+def warm(project, config, now: datetime, *, deadline: float) -> int:
+    """Reads the landing's Explore views ahead and keeps them; how many
+    answers were kept. ``deadline`` is a ``time.monotonic()`` value. Never
+    raises."""
+    from tracer.services.topics.explore import hurt_snapshot
+
+    basic = getattr(config, "reading_mode", "") == hurt_snapshot.BASIC_MODE
+    unit = getattr(config, "unit", None) or "sessions"
+    kept = 0
+    try:
+        wanted = lenses(config)
+        windows = hurt_snapshot.windows_ahead(now, DAYS)
+    except Exception:  # noqa: BLE001 - the warm is only skipped
+        logger.exception("topics_explore_ahead_failed", project_id=str(project.pk))
+        return 0
+    for window in windows:
+        for lens in wanted:
+            default = hurt_snapshot._default_measure(project, lens, basic)
+            for view_id in VIEWS:
+                if deadline - time.monotonic() < MIN_LEFT_S:
+                    logger.info(
+                        "topics_explore_ahead_out_of_time",
+                        project_id=str(project.pk),
+                        kept=kept,
+                    )
+                    return kept
+                kept += _read_one(project, view_id, lens, window, default, unit)
+    return kept
+
+
+def _read_one(project, view_id, lens, window, default, unit) -> int:
+    """Reads one view ahead unless its answer is already kept; 1 when it was
+    kept now."""
+    view, params = landing_read(view_id, lens=lens, unit=unit)
+    measure_id = measure_for(view, lens, default)
+    try:
+        key = explore.result_key(
+            view,
+            project,
+            lens=lens,
+            window=window,
+            compare=COMPARE,
+            measure_id=measure_id,
+            topic_id=None,
+            params=params,
+        )
+        if key is None or explore.kept(key) is not None:
+            return 0
+        out = explore.run(
+            view,
+            project,
+            lens=lens,
+            window=window,
+            compare=COMPARE,
+            measure_id=measure_id,
+            unit_ids=None,
+            topic_id=None,
+            params=params,
+            source=explore.SOURCE_LIVE,
+            keep_as=key,
+        )
+    except Exception:  # noqa: BLE001 - that read stays on request
+        logger.exception(
+            "topics_explore_ahead_failed",
+            project_id=str(project.pk),
+            view=view_id,
+            lens=lens,
+        )
+        return 0
+    return 1 if explore.storable(out) else 0
