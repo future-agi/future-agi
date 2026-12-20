@@ -24,6 +24,7 @@ from django.db.models import Avg, Count, Q, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from minio.error import S3Error
+from urllib3.response import BaseHTTPResponse
 
 from simulate.constants.hosted_harness import (
     EGRESS_BLOCKED,
@@ -570,13 +571,14 @@ def _bounded_ingestion_transaction(
         raise
 
 
-def _get_artifact_object(object_key: str, client: Any = None) -> Any:
+def _get_artifact_object(object_key: str, client: Any = None) -> BaseHTTPResponse:
     """Open a stored artifact: private prefixes from the private bucket (with the
     upload-bucket fallback), everything else from the upload bucket."""
     storage = client if client is not None else get_storage_client()
     if object_key.startswith(PRIVATE_PREFIXES):
         return get_private_object(object_key, client=storage)
-    return storage.get_object(UPLOAD_BUCKET_NAME, object_key)
+    response: BaseHTTPResponse = storage.get_object(UPLOAD_BUCKET_NAME, object_key)
+    return response
 
 
 def _put_artifact_object(
