@@ -20,6 +20,7 @@ import {
   toolAccess,
   toolRuns,
 } from "../catalog-model";
+import { isGatewayControlHidden } from "../../shell/page-status";
 import ServedToolsPanel from "../../mcp/servers/ServedToolsPanel";
 import {
   CONNECTOR_HELD_ACCESS,
@@ -183,7 +184,10 @@ function useAdvancedFacts({ gatewayId, server, canManage }) {
     : virtualServers
       ? server?.virtual_server?.slug
       : null;
-  const served = canManage && Boolean(gatewayId && server?.virtual_server);
+  const served =
+    canManage &&
+    !isGatewayControlHidden("mcpServedTools") &&
+    Boolean(gatewayId && server?.virtual_server);
   return {
     virtualServers,
     virtualServersOn: features.virtualServers === true,

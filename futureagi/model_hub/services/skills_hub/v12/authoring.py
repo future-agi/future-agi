@@ -282,7 +282,9 @@ def create_context(
 ) -> dict:
     require_private_principal(principal=principal)
     require_scope_access(principal=principal, write=True)
-    Workspace.no_workspace_objects.select_for_update().get(
+    # NO KEY UPDATE: serializes context creation without blocking the foreign
+    # key checks other transactions run on this workspace at COMMIT.
+    Workspace.no_workspace_objects.select_for_update(no_key=True).get(
         pk=principal.scope.workspace_id, organization_id=principal.scope.organization_id
     )
     request = {"name": name, "description": description, "tags": tags, "files": files}

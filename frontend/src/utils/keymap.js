@@ -87,20 +87,12 @@ export const GROUP_TITLES = Object.freeze({
 export const KEYMAP = [
   // ------------------------------------------------------------ global
   // The command palette opens from Search commands at the top of the side
-  // navigation, or with Cmd/Ctrl+K or Cmd/Ctrl+Shift+P.
+  // navigation, or with Cmd/Ctrl+Shift+P or Cmd/Ctrl+Shift+K.
   {
     action: "palette",
-    keys: ["mod+shift+p"],
-    display: ["⌘⇧P"],
+    keys: ["mod+shift+p", "mod+shift+k"],
+    display: ["⌘⇧P", "⌘⇧K"],
     description: "Command palette: go to, search, run a command",
-    group: "navigate",
-    surfaces: { global: true },
-  },
-  {
-    action: "paletteK",
-    keys: ["mod+k"],
-    display: ["⌘K"],
-    description: "Command palette",
     group: "navigate",
     surfaces: { global: true },
   },
@@ -977,8 +969,17 @@ export function browserKeepsKey(key, userAgent = currentUserAgent()) {
   );
 }
 
-// An entry's keys are shown only where at least one of them reaches the page.
+// Keep display caps aligned with the keys that reach the page when each key
+// has its own cap. Older entries sometimes group several equivalent keys into
+// one cap, so preserve their existing all-or-none display behaviour.
 const keysWorkHere = (entry) => entry.keys.some((key) => !browserKeepsKey(key));
+const workingCaps = (entry) => {
+  if (entry.keys.length !== entry.display.length)
+    return keysWorkHere(entry) ? entry.display : [];
+  return entry.keys
+    .map((key, index) => (browserKeepsKey(key) ? null : entry.display[index]))
+    .filter(Boolean);
+};
 
 const CAP_MODIFIERS = { "⌘": "Ctrl+", "⌥": "Alt+", "⇧": "Shift+" };
 
@@ -1026,7 +1027,7 @@ export function capForKey(key) {
 export function keyLabel(action, { all = false } = {}) {
   const entry = BY_ACTION[action];
   if (!entry || !keysWorkHere(entry)) return "";
-  const caps = entry.display.map(localise);
+  const caps = workingCaps(entry).map(localise);
   return all ? caps.join(" / ") : caps[0];
 }
 
@@ -1068,7 +1069,7 @@ export function ariaKeyShortcuts(action) {
 export function shortcutRows(surface) {
   return KEYMAP.filter((e) => liveOn(e, surface)).map((e) => ({
     action: e.action,
-    caps: keysWorkHere(e) ? e.display.map(localise) : [],
+    caps: workingCaps(e).map(localise),
     description:
       typeof e.surfaces[surface] === "string"
         ? e.surfaces[surface]

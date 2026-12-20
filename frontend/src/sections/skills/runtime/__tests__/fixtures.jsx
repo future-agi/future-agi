@@ -128,6 +128,52 @@ export const MOVE = {
   primaryAction: 'review_failed',
 };
 
+// The skill move's `attribution` as the server sends it
+// (runtime_api._multi_skill_attribution), before runtime.js camelCases it.
+// An unchanged co-loaded skill comes first here on purpose: the card must
+// still list the changed one first.
+export const ATTRIBUTION_WIRE = {
+  available: true,
+  before: { traces: 300, multi_skill_traces: 60 },
+  after: { traces: 212, multi_skill_traces: 50 },
+  co_loaded: [
+    { skill_id: 'skill-c', name: 'escalation-tone', before_versions: [2], after_versions: [2], before_traces: 20, after_traces: 18, changed: false },
+    { skill_id: 'skill-b', name: 'tone', before_versions: [1], after_versions: [2], before_traces: 40, after_traces: 32, changed: true },
+  ],
+  unrecognized: { before: 0, after: 0 },
+  only_this_skill: {
+    agents: 5,
+    metrics: [
+      { metric: 'traces', before: 240, after: 180, delta: -0.25, low_sample: false, before_traces: 240, after_traces: 180, before_count: null, after_count: null, before_denominator: 240, after_denominator: 180 },
+      { metric: 'failed_requests', before: 0.0125, after: 0.025, delta: 0.0125, low_sample: false, before_traces: 240, after_traces: 180, before_count: 3, after_count: 5, before_denominator: 240, after_denominator: 180 },
+    ],
+    links: {
+      before: { traces: link('p1', V3), failed_requests: link('p1', V3, [item('skill.root_status', 'error')]) },
+      after: { traces: link('p1', V4), failed_requests: link('p1', V4, [item('skill.root_status', 'error')]) },
+    },
+  },
+};
+
+// The same attribution after runtime.js camelCasing; `links` keep the wire form.
+export const ATTRIBUTION = {
+  available: true,
+  before: { traces: 300, multiSkillTraces: 60 },
+  after: { traces: 212, multiSkillTraces: 50 },
+  coLoaded: [
+    { skillId: 'skill-c', name: 'escalation-tone', beforeVersions: [2], afterVersions: [2], beforeTraces: 20, afterTraces: 18, changed: false },
+    { skillId: 'skill-b', name: 'tone', beforeVersions: [1], afterVersions: [2], beforeTraces: 40, afterTraces: 32, changed: true },
+  ],
+  unrecognized: { before: 0, after: 0 },
+  onlyThisSkill: {
+    agents: 5,
+    metrics: [
+      { metric: 'traces', before: 240, after: 180, delta: -0.25, lowSample: false, beforeTraces: 240, afterTraces: 180, beforeCount: null, afterCount: null, beforeDenominator: 240, afterDenominator: 180 },
+      { metric: 'failed_requests', before: 0.0125, after: 0.025, delta: 0.0125, lowSample: false, beforeTraces: 240, afterTraces: 180, beforeCount: 3, afterCount: 5, beforeDenominator: 240, afterDenominator: 180 },
+    ],
+    links: ATTRIBUTION_WIRE.only_this_skill.links,
+  },
+};
+
 export const success = (data, extra = {}) => ({ data, isPending: false, isError: false, isSuccess: true, fetchStatus: 'idle', error: null, refetch: () => Promise.resolve(), ...extra });
 export const pending = () => ({ data: undefined, isPending: true, isError: false, isSuccess: false, fetchStatus: 'fetching', error: null, refetch: () => Promise.resolve() });
 export const failure = (code, status = 503) => ({ data: undefined, isPending: false, isError: true, isSuccess: false, fetchStatus: 'idle', error: { response: { status, data: { code } } }, refetch: () => Promise.resolve() });

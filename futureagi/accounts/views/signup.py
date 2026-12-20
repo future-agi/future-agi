@@ -779,7 +779,11 @@ def user_signup(request):
         sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
 
         try:
-            user = first_signup(sanitized_data)
+            # Off OSS the password is emailed, never set here, so only the
+            # inbox owner can sign in: the address counts as verified.
+            user = first_signup(
+                sanitized_data, self_serve=True, email_verified=not is_oss()
+            )
         except Exception:
             # No account was created, so this signup does not count.
             _refund_signup_slots(reserved_slots)
@@ -2174,7 +2178,10 @@ def _account_has_deletion_dependents(target: User) -> bool:
 def _delete_organization_user(
     actor_id: str, user_id: str, organization: Organization
 ) -> tuple[str | None, list[dict[str, str]]]:
-    from accounts.services.gateway_key_refs import list_member_created_gateway_keys
+    from accounts.services.gateway_key_refs import (
+        revoke_member_gateway_keys_in_atomic,
+        revoke_member_mcp_oauth_grants,
+    )
 
     try:
         actor_uuid = uuid.UUID(str(actor_id))
@@ -2210,10 +2217,15 @@ def _delete_organization_user(
     if error:
         return error, []
 
-    # Gateway keys are organization-owned and intentionally survive member
-    # deletion with AgentccAPIKey.user cleared via SET_NULL (not revoked on
-    # commit). Capture them before target.delete() so the response reports them.
-    created_gateway_keys = list_member_created_gateway_keys(organization, target.pk)
+    # Lock and revoke all active gateway keys owned by target before
+    # target.delete() clears AgentccAPIKey.user via SET_NULL, and report the
+    # keys revoked in this organization in the response.
+    created_gateway_keys = revoke_member_gateway_keys_in_atomic(
+        None,
+        target.pk,
+        report_organization=organization,
+    )
+    revoke_member_mcp_oauth_grants(target.pk)
 
     # Account deletion includes keys in every workspace, whether held directly
     # by the user or minted on their authority.

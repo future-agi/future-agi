@@ -12,7 +12,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   Box,
   Button,
-  IconButton,
   InputAdornment,
   InputBase,
   Stack,
@@ -294,9 +293,9 @@ export default function CommandPalette({ host = "app" }) {
   const inputRef = useRef(null);
   const listRef = useRef(null);
 
-  // Palette shortcuts: Cmd/Ctrl+Shift+P (matchesAction "palette") and
-  // Cmd/Ctrl+Shift+K. Plain Cmd/Ctrl+K belongs to FalconAIFab so both never
-  // double-fire. Capture phase, for every focused element.
+  // Palette shortcuts: Cmd/Ctrl+Shift+P and Cmd/Ctrl+Shift+K. Plain
+  // Cmd/Ctrl+K is reserved for Falcon AI when that feature is available.
+  // Capture phase, for every focused element.
   useEffect(() => {
     const onKey = (e) => {
       if (activePaletteHost() !== hostId) return;
@@ -626,20 +625,11 @@ export default function CommandPalette({ host = "app" }) {
             </InputAdornment>
           }
           endAdornment={
-            touch ? (
-              <IconButton
-                size="large"
-                aria-label="Close command palette"
-                onClick={close}
-                sx={{ mr: 1 }}
-              >
-                <Iconify icon="solar:close-linear" width={20} />
-              </IconButton>
-            ) : (
-              <KeyCap sx={{ mr: 2, typography: "s3", height: 20 }}>Esc</KeyCap>
+            touch ? null : (
+              <KeyCap sx={{ mr: 1, typography: "s3", height: 20 }}>Esc</KeyCap>
             )
           }
-          sx={{ height: 52, typography: "m3" }}
+          sx={{ height: 52, typography: "m3", pr: 6 }}
         />
       </Box>
       {runMessage && (

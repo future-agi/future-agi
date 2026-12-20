@@ -67,6 +67,7 @@ export const SCENARIOS_COPY = {
   filterTitle: "Filter by use case",
   clearLabel: "Clear",
   rowHeight: "Row height",
+  rowHeightTableOnly: "Row height applies to Table view.",
   groupByLabel: "Group by",
   displayLabel: "Display",
   viewLabel: "View",

@@ -31,7 +31,15 @@ from .processes import ProcessSupervisor
 from .public_status import build_status, restoration_projection, retry_busy, stamp
 from .receipt import StateBusy, StateDir
 from .runner_state import Observation, StaleGeneration, StoreBusy, StoreError, TargetIdentity
-from .schedule import Clock, check_due, next_open, occurrence, start_gate, validate_clock
+from .schedule import (
+    Clock,
+    check_due,
+    cron_tick_start,
+    next_open,
+    occurrence,
+    start_gate,
+    validate_clock,
+)
 from .settings import SettingsError, load_settings
 from .status import observe_status
 from .trust import Verification, Verifier
@@ -471,9 +479,10 @@ class HostRunner:
         self._capture_publication()  # Fence slow forward checks against later reports.
         if self.publisher is not None and self.ticket is None and not self.reporting_failed:
             return TickResult(disposition='busy')
-        state = self._save(last_tick_at=self._now())
-        due = check_due(self._now(), state.next_check_at, state.retry_not_before)
-        action_due = self._action_due(state, self._now())
+        tick_started_at = self._now()
+        state = self._save(last_tick_at=tick_started_at)
+        due = check_due(tick_started_at, state.next_check_at, state.retry_not_before)
+        action_due = self._action_due(state, tick_started_at)
         if not due and not action_due:
             if state.failed_target_latch is not None and self.policy.mode == 'apply':
                 return TickResult(3, 'blocked', (ReasonCode.FAILED_TARGET_LATCHED,))
@@ -502,7 +511,12 @@ class HostRunner:
             if not due:
                 require(self.target == state.cached_candidate_identity, ReasonCode.IMMUTABLE_RELEASE_CHANGED)
             if due:
-                self.store.record_check_success(self.policy, now, self.target)
+                self.store.record_check_success(
+                    self.policy,
+                    now,
+                    self.target,
+                    scheduled_from=cron_tick_start(tick_started_at),
+                )
             else:
                 self._save(last_successful_check_at=now, retry_count=0, retry_not_before=None,
                            cached_candidate_identity=self.target)

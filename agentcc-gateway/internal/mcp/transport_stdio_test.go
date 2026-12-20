@@ -702,24 +702,29 @@ func TestStdioStdinWriteDeadline(t *testing.T) {
 		_, err := tr.Send(ctx, &Message{JSONRPC: "2.0", ID: json.RawMessage(id), Method: MethodToolsCall, Params: params})
 		return err
 	}
-	if err := call("1", 5*time.Second, nil, "stop_reading"); err != nil {
+	if err := call("1", raceSlowdown*5*time.Second, nil, "stop_reading"); err != nil { // waits for the child's start
 		t.Fatalf("stop_reading: %v", err)
 	}
 
+	// Send marshals the 4 MiB message inside this context, about 0.2 s under
+	// -race and 0.4-0.7 s on a loaded runner. A context that ends before the
+	// first byte is written leaves the framing intact and the transport
+	// rightly healthy, so the context scales with the race build.
+	budget := raceSlowdown * 300 * time.Millisecond
 	done := make(chan error, 1)
 	start := time.Now()
 	go func() {
-		done <- call("2", 300*time.Millisecond, map[string]interface{}{"text": strings.Repeat("z", 4<<20)}, "echo")
+		done <- call("2", budget, map[string]interface{}{"text": strings.Repeat("z", 4<<20)}, "echo")
 	}()
 	select {
 	case err := <-done:
 		if err == nil {
 			t.Fatal("a 4 MiB write to a child that reads nothing succeeded")
 		}
-		if took := time.Since(start); took > 2*time.Second {
-			t.Errorf("the write returned after %s, past its 300 ms context", took)
+		if took := time.Since(start); took > raceSlowdown*2*time.Second {
+			t.Errorf("the write returned after %s, past its %s context", took, budget)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(raceSlowdown * 10 * time.Second):
 		t.Fatal("the write to a child that stopped reading stdin blocked past its context")
 	}
 	if tr.Healthy() || tr.Err() == nil {

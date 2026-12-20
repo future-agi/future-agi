@@ -274,6 +274,14 @@ run_migrations() {
         exit 1
     fi
     echo "Migrations completed successfully"
+    # Releases the launch waitlist when this deploy turned its env switch off.
+    if ! python manage.py waitlist_reconcile; then
+        if [ "$SERVICE_TYPE" = "bootstrap" ]; then
+            echo "ERROR: Waitlist reconcile failed; bootstrap is incomplete"
+            exit 1
+        fi
+        echo "WARNING: Waitlist reconcile failed (non-fatal), continuing startup..."
+    fi
 }
 
 # Function to create cache table if it doesn't exist
@@ -663,7 +671,7 @@ case "$SERVICE_TYPE" in
             echo "Starting development Celery beat scheduler..."
             # Development: use watchfiles (Rust-based, works better in Docker)
             watchfiles --filter python \
-                "celery -A tfc beat --loglevel=INFO" \
+                "celery -A tfc beat --loglevel=INFO --schedule=logs/celerybeat-schedule" \
                 ./tfc ./accounts ./analytics ./model_hub ./sockets ./tracer ./usage ./utils ./simulate ./agent_playground
         fi
         ;;

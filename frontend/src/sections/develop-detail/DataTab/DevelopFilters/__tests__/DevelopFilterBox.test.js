@@ -35,6 +35,7 @@ import {
   buildProperties,
   DatasetColumnValuePicker,
   panelFilterToStore,
+  removeStoreFilterAt,
   singleValueChip,
   storeFilterToPanel,
   unwrapScalarValue,
@@ -441,5 +442,49 @@ describe("IT-R5 G5 P1: a typed value commits whole and reads `is`", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onChange).toHaveBeenLastCalledWith("enterprise");
     expect(onChange).not.toHaveBeenCalledWith("e");
+  });
+});
+
+describe("removeStoreFilterAt", () => {
+  const activeEvalFilter = {
+    id: "f-1",
+    columnId: "gui_step_count",
+    filterConfig: {
+      filterType: "categorical",
+      filterOp: "equals",
+      filterValue: "Passed",
+    },
+    _meta: { parentProperty: "" },
+  };
+  const secondFilter = {
+    id: "f-2",
+    columnId: "status",
+    filterConfig: {
+      filterType: "text",
+      filterOp: "equals",
+      filterValue: "OK",
+    },
+    _meta: { parentProperty: "" },
+  };
+
+  it("leaves one clean empty default row when removing the last active filter", () => {
+    const next = removeStoreFilterAt([activeEvalFilter], 0, () => "empty-1");
+    expect(next).toEqual([
+      {
+        id: "empty-1",
+        columnId: "",
+        filterConfig: {
+          filterType: "text",
+          filterOp: "equals",
+          filterValue: "",
+        },
+        _meta: { parentProperty: "" },
+      },
+    ]);
+  });
+
+  it("keeps remaining filters intact when removing one of several", () => {
+    const next = removeStoreFilterAt([activeEvalFilter, secondFilter], 0);
+    expect(next).toEqual([secondFilter]);
   });
 });

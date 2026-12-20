@@ -35,6 +35,12 @@ HARNESS_INCONCLUSIVE = ("inconclusive", "unknown", "skipped")
 HARNESS_PASSED = ("passed", "pass", "success", "successful")
 # No pass or fail: sub-goals not applicable or inconclusive, ungraded benchmark trial, and no eval decided.
 HARNESS_NO_SCORE = ("no_score", "ungraded")
+WITHHELD_UNMEASURED_HARNESS_STATUSES = (
+    *HARNESS_PASSED,
+    *HARNESS_NO_SCORE,
+    "inconclusive",
+    "unknown",
+)
 QUEUED_CALL_STATUSES = ("pending", "queued")
 IN_PROGRESS_CALL_STATUSES = ("ongoing", "analyzing")
 ERRORED_CALL_STATUSES = ("failed", "cancelled")
@@ -90,8 +96,14 @@ def resolve_eval_scoring_spec(config: SimulateEvalConfig) -> EvalScoringSpec:
     choice_scores = {}
     if isinstance(choices, dict):
         for label, value in choices.items():
-            if isinstance(value, bool | int | float) and math.isfinite(float(value)):
-                choice_scores[str(label).strip().lower()] = float(value)
+            if not isinstance(value, bool | int | float):
+                continue
+            try:
+                numeric = float(value)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(numeric):
+                choice_scores[str(label).strip().lower()] = numeric
     configured_threshold = _binding_setting(
         config, "pass_threshold", getattr(template, "pass_threshold", None)
     )

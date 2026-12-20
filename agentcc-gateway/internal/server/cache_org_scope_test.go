@@ -91,7 +91,7 @@ func createCacheScopeServer(t *testing.T, upstreamURL string) *Server {
 
 	tenantStore := tenant.NewStore()
 	for _, org := range []string{cacheScopeOrgA, cacheScopeOrgB} {
-		tenantStore.Set(org, &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}})
+		tenantStore.Set(org, &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: true}}})
 	}
 
 	cachePlugin := cacheplugin.NewFromStore(cache.NewStore(1000), 5*time.Minute)

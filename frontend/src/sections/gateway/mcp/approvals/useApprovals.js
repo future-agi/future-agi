@@ -16,10 +16,17 @@ export function approvalRoutesReady() {
   );
 }
 
+export function isApprovalRouteMissing(error) {
+  const status = error?.statusCode ?? error?.response?.status;
+  return status === 404 || status === 501;
+}
+
 // How often the list asks again: every 2 seconds while a new request's call
 // is still on its way from the gateway (the server says so for at most 30
-// seconds after the request), else every 5 seconds.
+// seconds after the request), else every 5 seconds. Stop polling when the
+// endpoint is not served (404/501).
 export function approvalsRefetchInterval(query) {
+  if (isApprovalRouteMissing(query?.state?.error)) return false;
   const rows = query?.state?.data;
   return Array.isArray(rows) &&
     rows.some((row) => row?.call?.reason === "awaiting_record")

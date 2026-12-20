@@ -265,6 +265,24 @@ def create_image_dataset(organization_id, user_id):
         raise
 
 
+def _seed_demo_run(experiment, user_id):
+    """Best effort: a failed run seed must not lose the demo dataset itself."""
+    from accounts.demo_experiment_run import seed_demo_experiment_run
+
+    user = User.objects.filter(id=user_id).first()
+    if user is None:
+        logger.warning(
+            "demo_run_seed_skipped_no_user", experiment_id=str(experiment.id)
+        )
+        return None
+    try:
+        with transaction.atomic():
+            return seed_demo_experiment_run(experiment, user)
+    except Exception:
+        logger.exception("demo_run_seed_failed", experiment_id=str(experiment.id))
+        return None
+
+
 def upload_demo_dataset(organization_id, user_id):
     try:
         organization = Organization.objects.get(id=organization_id)
@@ -1054,6 +1072,10 @@ Include a brief note explaining how your answer connects to the context.
                             logger.exception(
                                 f"Error creating experiment cell for row {i}, column {old_exp_col_id}: {exp_cell_exc}"
                             )
+            # --- Record the demo experiment as a tracked run ---
+            # Runs catalogues and leaderboards read ExperimentRun rows only;
+            # the legacy experiment rows above stay for the Experiments tab.
+            _seed_demo_run(experiment, user_id)
             create_image_dataset(organization_id, user_id)
         else:
             logger.error(
@@ -2485,6 +2507,7 @@ def create_observation_spans(
         "prompt_tokens": None,
         "completion_tokens": None,
         "total_tokens": None,
+        "latency_ms": 809,
         "response_time": 809,
         "metadata": {},
         "eval_status": StatusType.COMPLETED.value,
@@ -4445,17 +4468,38 @@ def create_observation_spans(
     trace_start = trace_end - timedelta(milliseconds=main_latency_ms)
     main_span_kwargs["start_time"] = trace_start
     main_span_kwargs["end_time"] = trace_end
-    child_cursor = trace_start
+    span_bounds = {main_span_kwargs["id"]: (trace_start, trace_end)}
+    parent_cursors = {main_span_kwargs["id"]: trace_start}
     for obs_span_kwarg in spans_to_create[1:]:
-        dur_ms = int(
-            obs_span_kwarg.get("latency_ms") or obs_span_kwarg.get("response_time") or 0
+        dur_ms = max(
+            int(
+                obs_span_kwarg.get("latency_ms")
+                or obs_span_kwarg.get("response_time")
+                or 0
+            ),
+            0,
         )
-        span_start = min(child_cursor, trace_end)
-        span_end = min(span_start + timedelta(milliseconds=max(dur_ms, 0)), trace_end)
+        parent_id = obs_span_kwarg.get("parent_span_id")
+        parent_start, parent_end = span_bounds.get(parent_id, (trace_start, trace_end))
+        cursor = parent_cursors.get(parent_id, parent_start)
+        dur = timedelta(milliseconds=dur_ms)
+        if cursor + dur <= parent_end:
+            span_start = cursor
+            span_end = cursor + dur
+            parent_cursors[parent_id] = span_end
+        else:
+            # Concurrent sibling spans that overlap inside their parent: anchor
+            # inside [parent_start, parent_end] while preserving exact dur_ms.
+            span_start = max(parent_start, parent_end - dur)
+            span_end = span_start + dur
+            parent_cursors[parent_id] = min(span_end, parent_end)
         obs_span_kwarg["start_time"] = span_start
         obs_span_kwarg["end_time"] = span_end
-        if dur_ms > 0:
-            child_cursor = min(span_end, trace_end)
+        obs_span_kwarg["latency_ms"] = dur_ms
+        span_id = obs_span_kwarg.get("id")
+        if span_id is not None:
+            span_bounds[span_id] = (span_start, span_end)
+            parent_cursors.setdefault(span_id, span_start)
 
     if project.trace_type == "experiment":
         for obs_span_kwarg in spans_to_create:
