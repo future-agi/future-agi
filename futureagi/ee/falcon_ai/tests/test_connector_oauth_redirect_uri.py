@@ -296,7 +296,6 @@ def test_static_owner_client_id_is_not_re_registered_on_redirect_uri_change(
     assert params["redirect_uri"] == [https_uri]
 
 
-
 @pytest.mark.django_db
 def test_failed_re_registration_keeps_the_client_grant_and_verified_state(
     user, workspace

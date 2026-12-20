@@ -482,7 +482,6 @@ def test_a_first_sign_in_keeps_the_saved_client(
     check(stored.oauth_server_metadata == METADATA, "the metadata was not cached")
 
 
-
 def test_a_new_client_id_drops_the_registered_redirect_marker(
     self_hosted, names, connects, user, workspace
 ):
