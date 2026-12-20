@@ -256880,34 +256880,34 @@
                     "x-nullable": true
                 },
                 "request_id": {
-                  "title": "Request id",
-                  "type": "string",
-                  "minLength": 1
+                    "title": "Request id",
+                    "type": "string",
+                    "minLength": 1
                 },
                 "status": {
-                  "title": "Status",
-                  "type": "string",
-                  "minLength": 1
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
                 },
                 "subject_id": {
-                  "title": "Subject id",
-                  "type": "string",
-                  "minLength": 1
+                    "title": "Subject id",
+                    "type": "string",
+                    "minLength": 1
                 },
                 "subject_kind": {
-                  "title": "Subject kind",
-                  "type": "string",
-                  "minLength": 1
+                    "title": "Subject kind",
+                    "type": "string",
+                    "minLength": 1
                 },
                 "name": {
-                  "title": "Name",
-                  "type": "string",
-                  "minLength": 1
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
                 },
                 "author_id": {
-                  "title": "Author id",
-                  "type": "string",
-                  "minLength": 1
+                    "title": "Author id",
+                    "type": "string",
+                    "minLength": 1
                 }
             },
             "additionalProperties": false
@@ -372268,8 +372268,8 @@
                 },
                 "req_data_config": {
                     "title": "Req data config",
+                    "description": "Omit to use the active_users system metric. If provided, include id and type.",
                     "type": "object",
-                    "default": {},
                     "properties": {
                         "id": {
                             "type": "string"
