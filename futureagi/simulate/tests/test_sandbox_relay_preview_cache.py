@@ -7,6 +7,7 @@ import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -445,9 +446,11 @@ class _OkResp:
 
 
 def _refused() -> requests.ConnectionError:
-    reason = urllib3.exceptions.NewConnectionError(None, "connection refused")
+    # Neither exception needs a real pool or connection object to be classified.
+    no_conn = cast(Any, None)
+    reason = urllib3.exceptions.NewConnectionError(no_conn, "connection refused")
     return requests.ConnectionError(
-        urllib3.exceptions.MaxRetryError(None, "https://sbx.e2b.example", reason)
+        urllib3.exceptions.MaxRetryError(no_conn, "https://sbx.e2b.example", reason)
     )
 
 
