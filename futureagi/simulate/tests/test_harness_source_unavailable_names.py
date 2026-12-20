@@ -99,8 +99,7 @@ def test_multiple_unreadable_uploads_report_every_file() -> None:
     payload = exc_info.value.as_dict()
     assert payload["error"] == "source_content_unavailable"
     assert (
-        payload["message"]
-        == "We couldn't read refund-policy.pdf, terms.docx. "
+        payload["message"] == "We couldn't read refund-policy.pdf, terms.docx. "
         "Remove them or upload them again."
     )
     assert payload["details"]["unreadable_files"] == [
