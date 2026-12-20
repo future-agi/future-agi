@@ -12,7 +12,6 @@ def main():
     django.setup()
     from django.db import transaction
     from django.utils import timezone
-
     from model_hub.models.evals_metric import EvalTemplate
     from tracer.models.custom_eval_config import CustomEvalConfig
     from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType

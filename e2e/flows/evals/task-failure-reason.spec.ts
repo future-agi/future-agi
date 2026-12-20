@@ -5,10 +5,10 @@ import { seedFailedEvalTask } from '../../lib/simulate-seed';
 const REASON = 'Evaluation task row selection exceeded its read budget. Narrow the time range and retry.';
 const UI_READY = 60_000;
 
-test('EVAL-E2E-022: read a failed task’s selector diagnosis and clear it with Resume', {
+test('EVAL-E2E-083: read a failed task’s selector diagnosis and clear it with Resume', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'EVAL-E2E-022', area: 'evals',
+    id: 'EVAL-E2E-083', area: 'evals',
     userGoal: 'See why a task failed before evaluating any rows and resume it without a stale diagnosis.',
     steps: ['hover over the seeded task’s Failed badge', 'open its Logs and read the same reason in the alert',
       'click Resume and see the alert disappear from the refreshed Logs'],
