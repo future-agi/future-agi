@@ -83,8 +83,10 @@ def test_skills_registry_count_and_default_group():
                 "preview/" if preview else ""
             )
             assert tool.annotations["idempotentHint"]
-            assert tool.request["parameters"].get("header", []) == (
-                [] if preview else ["Idempotency-Key"]
+            # The Idempotency-Key header is the stable idempotency_key argument.
+            assert "header" not in tool.request["parameters"]
+            assert tool.request["parameters"].get("headers", {}) == (
+                {} if preview else {"idempotency_key": "Idempotency-Key"}
             )
             assert set(tool.input_schema["required"]) == (
                 {"resource_id", "kind", "candidate_version_id", "label"}
@@ -93,7 +95,7 @@ def test_skills_registry_count_and_default_group():
                     "packet",
                     "expected_fingerprint",
                     "recipient_ids",
-                    "Idempotency-Key",
+                    "idempotency_key",
                 }
             )
         else:
@@ -1537,7 +1539,7 @@ def test_skill_release_request_through_executor(
     assert preview.input_schema["properties"]["evidence"]["maxItems"] == 20
     packet_schema = submit.input_schema["definitions"]["SkillsContextReleasePacket"]
     assert packet_schema["properties"]["evidence"]["maxItems"] == 20
-    assert submit.input_schema["properties"]["Idempotency-Key"]["format"] == "uuid"
+    assert submit.input_schema["properties"]["idempotency_key"]["type"] == "string"
     run = text_run(
         SkillPrincipal(
             SkillScope(organization.pk, workspace.pk), user.pk, None, "human"
@@ -1564,8 +1566,8 @@ def test_skill_release_request_through_executor(
         "recipient_ids": [str(release_reviewer.pk)],
     }
     rejected(submit, body, 400)
-    rejected(submit, {**body, "Idempotency-Key": "invalid"}, 400)
-    body["Idempotency-Key"] = str(uuid4())
+    rejected(submit, {**body, "idempotency_key": "invalid"}, 400)
+    body["idempotency_key"] = str(uuid4())
     rejected(submit, {**body, "recipient_ids": []}, 400)
     rejected(submit, {**body, "recipient_ids": [str(user.pk)]}, 400)
     rejected(submit, {**body, "revision": -1}, 400)
@@ -1623,14 +1625,14 @@ def test_skill_release_request_through_executor(
         submit, update, 409, code="idempotency_conflict"
     )  # Same key, different body.
     revised = executor.execute_sync(
-        submit, {**update, "Idempotency-Key": str(uuid4())}, context
+        submit, {**update, "idempotency_key": str(uuid4())}, context
     )
     assert revised == {**receipt, "revision": 2}
     request.refresh_from_db()
     assert request.status == "pending"
     assert request.hub_skill_recipients.get().recipient_id == replacement.pk
     rejected(
-        submit, {**update, "Idempotency-Key": str(uuid4())}, 409, code="review_conflict"
+        submit, {**update, "idempotency_key": str(uuid4())}, 409, code="review_conflict"
     )
     assert skill.labels.get(name="production").version.number == 1
     assert skill.label_events.count() == 1
@@ -1648,7 +1650,7 @@ def test_skill_release_request_through_executor(
         context,
     )
     rejected(
-        submit, {**body, "Idempotency-Key": str(uuid4())}, 409, code="release_conflict"
+        submit, {**body, "idempotency_key": str(uuid4())}, 409, code="release_conflict"
     )
     assert requests.count() == 1
 
@@ -1683,7 +1685,7 @@ async def test_skill_release_request_over_mcp(protocol_client, release_reviewer)
                 "packet": preview["packet"],
                 "expected_fingerprint": preview["fingerprint"],
                 "recipient_ids": [str(release_reviewer.pk)],
-                "Idempotency-Key": str(uuid4()),
+                "idempotency_key": str(uuid4()),
             },
         )
         assert receipt["status"] == "pending"

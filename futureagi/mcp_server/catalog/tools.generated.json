@@ -25130,7 +25130,7 @@
     },
     {
       "name": "submit_skill_release_request",
-      "description": "Send a protected label move for review without approving it or moving the label. Use a signed-in user or user-bound key with write access. Pass the unchanged packet from preview_skill_release_request, its fingerprint as expected_fingerprint, recipient_ids (1 to 20 distinct eligible reviewer UUIDs excluding yourself) and a new Idempotency-Key UUID. Reuse the key only for identical retries. Omit request_id and revision for a new request or supply both the request ID and current revision to revise it. Revising replaces recipients and resets review to pending. Submitting can supersede your stale requests for this candidate and label. Returns id, revision and status. If the release state changed, preview and review again before submitting.",
+      "description": "Send a protected label move for review without approving it or moving the label. Use a signed-in user or user-bound key with write access. Pass the unchanged packet from preview_skill_release_request, its fingerprint as expected_fingerprint, recipient_ids (1 to 20 distinct eligible reviewer UUIDs excluding yourself) and a new idempotency_key UUID (sent as the Idempotency-Key header). Reuse the key only for identical retries. Omit request_id and revision for a new request or supply both the request ID and current revision to revise it. Revising replaces recipients and resets review to pending. Submitting can supersede your stale requests for this candidate and label. Returns id, revision and status. If the release state changed, preview and review again before submitting.",
       "group": "skills",
       "inputSchema": {
         "type": "object",
@@ -25171,9 +25171,11 @@
             "default": 0,
             "minimum": 0
           },
-          "Idempotency-Key": {
+          "idempotency_key": {
             "type": "string",
-            "format": "uuid"
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Any unique value; reuse it to repeat this call safely."
           }
         },
         "additionalProperties": false,
@@ -25181,7 +25183,7 @@
           "packet",
           "expected_fingerprint",
           "recipient_ids",
-          "Idempotency-Key"
+          "idempotency_key"
         ],
         "definitions": {
           "SkillsContextEvidenceConfiguration": {
@@ -25816,9 +25818,9 @@
             "request_id",
             "revision"
           ],
-          "header": [
-            "Idempotency-Key"
-          ]
+          "headers": {
+            "idempotency_key": "Idempotency-Key"
+          }
         }
       },
       "response": {
