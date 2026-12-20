@@ -861,13 +861,8 @@ export function buildWidgetCursorAttributeOptions(
     .filter(
       (option) =>
         isWidgetCatalogOptionAllowed(option, pickerMode, {
+          selectedMetricSources: ["traces"],
           ...context,
-          selectedMetricSources:
-            context.selectedMetricSources?.length > 0
-              ? context.selectedMetricSources
-              : pickerMode === "filter"
-                ? ["traces"]
-                : [],
         }) && isWidgetPickerOptionInCategory(option, context.pickerCategory),
     );
 }
