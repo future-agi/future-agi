@@ -20,12 +20,13 @@ pytestmark = pytest.mark.unit
 
 # The launcher's acceptance rule for this dictionary, held here so a result it would
 # refuse (and launch unmarked) fails before release.
-LAUNCHER_NAME_RULE = re.compile(r"^(OTEL_|FI_SIMULATION_|FI_BASE_URL$)[A-Z0-9_]*$")
+LAUNCHER_NAME_RULE = re.compile(r"^(OTEL_|FI_SIMULATION_|FI_TRACES_URL$)[A-Z0-9_]*$")
 NEVER_WRITTEN = {
     "OTEL_EXPORTER_OTLP_HEADERS",
     "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
     "FI_API_KEY",
     "FI_SECRET_KEY",
+    "FI_BASE_URL",
     "FI_PROJECT_NAME",
     "OTEL_EXPORTER_OTLP_ENDPOINT",
     "OTEL_EXPORTER_OTLP_PROTOCOL",
@@ -187,7 +188,7 @@ def test_exact_value_and_order():
         "OTEL_RESOURCE_ATTRIBUTES": with_project,
         "FI_SIMULATION_EXPORT": "our_keys",
         "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "https://collector.example/v1/traces",
-        "FI_BASE_URL": "https://collector.example",
+        "FI_TRACES_URL": "https://collector.example",
     }
     assert environment(
         project_name="Support Bot",

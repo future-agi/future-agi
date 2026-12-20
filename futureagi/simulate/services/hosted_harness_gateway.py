@@ -5133,7 +5133,7 @@ _OTEL_EXPORT_NAMES = frozenset(
     {"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"}
 )
 # Customer Future AGI URLs or credentials conflict with traceAI export because
-# simulation_mark.customer_code_environment sets FI_BASE_URL to the collector host.
+# simulation_mark.customer_code_environment sets FI_TRACES_URL to the collector host.
 _TRACEAI_CUSTOMER_FI_EXACT = frozenset(
     {"FI_BASE_URL", "FI_TRACES_URL", "FI_API_KEY", "FI_SECRET_KEY"}
 )
@@ -5155,7 +5155,7 @@ _QUIET_EXPORT_REASONS = frozenset(
         "not_instrumented",
     }
 )
-_MARK_NAME = re.compile(r"(OTEL_|FI_SIMULATION_|FI_BASE_URL$)[A-Z0-9_]*")
+_MARK_NAME = re.compile(r"(OTEL_|FI_SIMULATION_|FI_TRACES_URL$)[A-Z0-9_]*")
 # Credentials ride as sandbox secrets; a document that named them would put them in job.json.
 _MARK_FORBIDDEN_NAMES = frozenset(
     {
