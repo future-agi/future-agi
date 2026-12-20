@@ -2088,6 +2088,93 @@ def test_pathb_attempt_log_reports_truncated_when_the_reader_cuts_lines(
     assert res.json()["truncated"] is True
 
 
+def _entry_messages(logs: dict) -> list[str]:
+    return [str(e.get("message") or "") for s in logs["steps"] for e in s["entries"]]
+
+
+def test_pathb_live_job_log_default_window_reports_the_whole_run(lock):
+    from simulate.services.sandbox_logs import (
+        SandboxLogFilters,
+        build_job_sandbox_logs,
+    )
+
+    run, execs, attempt = _two_trial_pathb_run(lock)
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        state=HostedHarnessJob.State.RUNNING
+    )
+    run.refresh_from_db()
+    key = execs[0].execution_key
+    _pathb_event(
+        attempt, 1, {"message": "early boom", "level": "error", "trial_key": key}
+    )
+    for seq in range(2, 7):
+        _pathb_event(
+            attempt, seq, {"message": f"line {seq}", "level": "info", "trial_key": key}
+        )
+
+    logs = build_job_sandbox_logs(run, filters=SandboxLogFilters(limit=2))
+
+    assert logs["live"] is True
+    assert logs["returned_entries"] == 2
+    assert logs["total_entries"] >= 6
+    assert logs["truncated"] is True
+    assert logs["next_cursor"] == 2
+    assert logs["error_count"] >= 1
+
+    tail = build_job_sandbox_logs(run, filters=SandboxLogFilters(limit=2, tail=True))
+
+    assert "line 6" in " ".join(_entry_messages(tail))
+    assert tail["returned_entries"] == 2
+    assert tail["truncated"] is True
+
+
+def test_pathb_trial_log_keeps_target_trial_when_a_sibling_floods_newer_events(lock):
+    from simulate.services.sandbox_logs import (
+        SandboxLogFilters,
+        build_trial_sandbox_logs,
+    )
+
+    _run, execs, attempt = _two_trial_pathb_run(lock)
+    target, sibling = execs
+    for seq in range(1, 4):
+        _pathb_event(
+            attempt,
+            seq,
+            {
+                "message": f"target {seq}",
+                "level": "info",
+                "trial_key": target.execution_key,
+            },
+        )
+    for seq in range(4, 10):
+        _pathb_event(
+            attempt,
+            seq,
+            {
+                "message": f"sibling {seq}",
+                "level": "info",
+                "trial_key": sibling.execution_key,
+            },
+        )
+    call = CallExecution.objects.get(id=target.call_execution_id)
+
+    tail = build_trial_sandbox_logs(call, filters=SandboxLogFilters(limit=2, tail=True))
+    tail_text = " ".join(_entry_messages(tail))
+    assert tail["available"] is True
+    assert "target 3" in tail_text
+    assert "sibling" not in tail_text
+    assert tail["truncated"] is True
+
+    forward = build_trial_sandbox_logs(
+        call, filters=SandboxLogFilters(limit=2, after_sequence=0)
+    )
+    forward_text = " ".join(_entry_messages(forward))
+    assert forward["available"] is True
+    assert "target 1" in forward_text
+    assert "sibling" not in forward_text
+    assert forward["truncated"] is True
+
+
 def test_pathb_call_error_alone_gives_has_log_and_one_error_line(lock, user, workspace):
     client = _user_client(workspace, user)
     base = f"/simulate/api/rl-ui/{lock.environment.id}"
