@@ -4,7 +4,12 @@ import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 import SideDrawer from "src/components/side-drawer";
 import { useTopicAlerts } from "../api/alertsApi";
 import { metric } from "../exploreModel";
-import { alertMeasureLabel, alertStatus, alertWhen } from "./topicPageModel";
+import {
+  alertMeasureLabel,
+  alertStatus,
+  alertWhen,
+  leadAlert,
+} from "./topicPageModel";
 
 // The topic's alert, read-only, opened from its "Alert on" chip: a bullet
 // chart of the measure now against the alert's line, then Topic, When,
@@ -76,7 +81,7 @@ export default function TopicAlertView({
 }) {
   const query = useTopicAlerts(projectId, topic.id);
   const alerts = query.data?.alerts ?? [];
-  const lead = alerts.find((a) => a.kind !== "new_topic") ?? alerts[0];
+  const lead = leadAlert(alerts, measure);
   const line =
     lead?.kind === "measure_below" || lead?.kind === "measure_above"
       ? lead.threshold

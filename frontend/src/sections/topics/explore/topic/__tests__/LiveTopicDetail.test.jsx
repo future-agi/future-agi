@@ -25,7 +25,9 @@ import { liveTopicPath } from "../../live/liveModel";
 import LiveTopicDetail from "../LiveTopicDetail";
 import {
   brokeReason,
+  captionRelease,
   chartPeriod,
+  leadAlert,
   silentChipTip,
   silentTip,
   storyOrder,
@@ -120,6 +122,7 @@ vi.mock("../loop/LiveCloseLoop", () => ({
 }));
 // Three steps, as where Ask is denied and Create eval is left out.
 vi.mock("../loop/useLoopSteps", () => ({
+  useSimulateReady: () => true,
   useLoopSteps: () => ({ steps: ["eval", "dataset", "watch"] }),
 }));
 vi.mock("../CloseLoop", () => ({ CLOSE_LOOP_ID: "fix-plan" }));
@@ -2026,6 +2029,59 @@ describe("live topic chart", () => {
     ]);
     // A mark opens no explanation of its own.
     expect(cohorts[1].onOpen).toBeUndefined();
+    // Nor is the move credited to it: the head's caption names no release.
+    const { tip } = h.chart.mock.calls.at(-1)[0].period;
+    expect(tip).not.toContain("after Tone v4");
+    expect(tip).not.toContain("marked as expected");
+  });
+
+  it("credits the release, under its own name, past a change marked as expected", () => {
+    expect(
+      captionRelease({
+        cohorts: [
+          { date: "2026-11-20", label: "Before" },
+          {
+            date: "2026-11-22",
+            label: "Tone v4 · marked as expected",
+            name: "Tone v4",
+            release: true,
+            expected: true,
+          },
+          {
+            date: "2026-11-24",
+            label: "Prompt v2.4",
+            name: "Prompt v2.4",
+            release: true,
+          },
+        ],
+      }),
+    ).toMatchObject({ date: "2026-11-24", label: "Prompt v2.4" });
+    expect(
+      captionRelease({
+        cohorts: [
+          { date: "2026-11-20", label: "Before" },
+          { date: "2026-11-22", label: "x", release: true, expected: true },
+        ],
+      }),
+    ).toBeNull();
+    expect(captionRelease(null)).toBeNull();
+  });
+
+  it("leads the alert view with the measure alert of a two-condition alert", () => {
+    const jump = { id: "j", kind: "volume_jump", threshold: 50 };
+    const below = {
+      id: "b",
+      kind: "measure_below",
+      measure: "resolution_rate",
+      threshold: 0.5,
+    };
+    // Newest first: the growth alert was saved last.
+    expect(leadAlert([jump, below], "resolution_rate")).toBe(below);
+    expect(leadAlert([jump], "resolution_rate")).toBe(jump);
+    // One on the page's measure comes before one on another.
+    const other = { ...below, id: "o", measure: "ended_badly" };
+    expect(leadAlert([other, below], "resolution_rate")).toBe(below);
+    expect(leadAlert([], "resolution_rate")).toBeUndefined();
   });
 
   it("orders the sections by the topic's story", () => {
@@ -2916,6 +2972,27 @@ describe("live topic why it happens", () => {
       }),
     );
     expect(search().get("example")).toBe("u2");
+  });
+
+  it("says how sure once: 'Likely cause: Prompt v2.4', not '· Likely'", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          why: {
+            explanation_id: "e1",
+            clickable: true,
+            cause: "Prompt v2.4",
+            confidence: "likely",
+          },
+          root_cause: CAUSE,
+        },
+      }),
+    });
+    mount();
+    const why = screen.getByRole("region", { name: "Why it happens" });
+    expect(within(why).getByTestId("why-lead")).toHaveTextContent(
+      /^Likely cause: Prompt v2\.4$/,
+    );
   });
 
   it("states the reported cause when no explanation is saved", () => {

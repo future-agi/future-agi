@@ -114,6 +114,17 @@ export function chartPeriod(cell, against, release = null) {
   };
 }
 
+// The release the chart head's caption credits: the first release this
+// topic is clearly worse on, under its own name. A change marked as
+// expected is drawn as a break but never credited for the move.
+export function captionRelease(marker) {
+  const found = (marker?.cohorts ?? [])
+    .slice(1)
+    .find((group) => group?.release && !group.expected);
+  if (!found) return null;
+  return { ...found, label: found.name || found.label };
+}
+
 // The chart's one-word legend for its line: the project's word for
 // resolved on the resolution rate, else the measure's first word.
 export function lineWord(measureId, label, labels) {
@@ -170,6 +181,26 @@ export function alertMeasureLabel(measureId) {
 export function alertWhen(alert, label, units = "sessions") {
   const word = WORDS[alert?.kind];
   return word ? word(label, alert.threshold, units) : "";
+}
+
+// The kinds that draw a line on the measure, before the volume ones.
+const LEAD_ORDER = ["measure_below", "measure_above", "volume_below"];
+
+/**
+ * The alert the view leads with when a topic has several: the default
+ * alert saves a drop below N% and a growth in a day, and the measure one
+ * gives the bullet its "alert at N%" mark, whichever was saved last. An
+ * alert on the page's measure comes before one on another measure.
+ */
+export function leadAlert(alerts, measure = null) {
+  const list = (alerts ?? []).filter((a) => a && a.kind !== "new_topic");
+  if (!list.length) return alerts?.[0];
+  const rank = (a) => {
+    const at = LEAD_ORDER.indexOf(a.kind);
+    const other = measure && a.measure && a.measure !== measure ? 1 : 0;
+    return other * 10 + (at < 0 ? LEAD_ORDER.length : at);
+  };
+  return list.reduce((best, a) => (rank(a) < rank(best) ? a : best));
 }
 
 /** "On · hourly": the status and how often it is checked. */

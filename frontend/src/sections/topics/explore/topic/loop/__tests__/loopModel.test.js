@@ -80,6 +80,12 @@ describe("Close the loop's words and numbers", () => {
       "simulate",
       "watch",
     ]);
+    // No environment to replay the cases: no Simulate fix.
+    expect(stepOrder({ route: null, simulate: false })).toEqual([
+      "eval",
+      "dataset",
+      "watch",
+    ]);
   });
 
   it("says why a dataset was refused in the server's words, never permissions", () => {

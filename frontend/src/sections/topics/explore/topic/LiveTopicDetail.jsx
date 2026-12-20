@@ -94,6 +94,7 @@ import TopicAlertView from "./TopicAlertView";
 import TopicTrackDrawer from "./TopicTrackDrawer";
 import {
   askCheck,
+  captionRelease,
   chartPeriod,
   lineWord,
   silentTip,
@@ -271,9 +272,12 @@ function releaseMarker(markers, series, opener = () => null) {
     releases.push({
       date: day,
       label: expected ? expectedLabel(item.name) : item.name || "Release",
+      // The release's own name, for the chart head's caption.
+      name: item.name || "Release",
       // A recorded release: its label names its day, not when a sample
       // first saw it.
       release: true,
+      ...(expected ? { expected: true } : {}),
       ...(onOpen ? { onOpen } : {}),
     });
   });
@@ -634,6 +638,7 @@ function ScopedTopic({
   const denied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   // The steps Close the loop shows, so the Fix plan button counts the same.
   const loopSteps = useLoopSteps({
+    projectId,
     route: data?.route ?? null,
     unit: data?.unit || undefined,
     askDenied: denied,
@@ -1379,7 +1384,7 @@ function ScopedTopic({
           <DetailChart
             series={dailyResolution}
             marker={marker}
-            period={chartPeriod(value, against, marker?.cohorts?.[1])}
+            period={chartPeriod(value, against, captionRelease(marker))}
             title={`${value?.label || "Resolution rate"} over time`}
             lineName={lineWord(measure, value?.label, data.outcome_labels)}
             threshold={alertLine}

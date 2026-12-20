@@ -1366,6 +1366,38 @@ def test_the_alert_says_whether_it_is_on_muted_or_off(observe_project, config):
     assert read(observe_project, refunds)["alert"]["status"] == "disabled"
 
 
+def test_the_measure_line_leads_when_the_default_alert_saves_two(
+    observe_project, config
+):
+    """The default alert saves a drop below N% and a growth in a day, both
+    under the page's measure; the drop leads whichever was saved last, so
+    the chart can draw its "Alert below N%" line."""
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 3)
+
+    def save(kind, threshold):
+        return alerts.save_alert(
+            observe_project,
+            organization=observe_project.organization,
+            workspace=observe_project.workspace,
+            user=None,
+            topic=refunds,
+            lens="want",
+            kind=kind,
+            measure="resolution_rate",
+            threshold=threshold,
+            emails=["owner@example.com"],
+        )
+
+    below = save("measure_below", 0.5)
+    save("volume_jump", 0.5)
+
+    alert = read(observe_project, refunds)["alert"]
+    assert alert["id"] == str(below.id)
+    assert alert["kind"] == "measure_below"
+    assert alert["threshold"] == pytest.approx(0.5)
+
+
 def test_the_chart_draws_the_changes_marked_as_expected(observe_project, config):
     """A change marked as expected is a break on every chart of the
     project: the topic page lists it with its explainer name, beside the
