@@ -5845,9 +5845,7 @@ def test_sandbox_create_forwards_typed_credentials_as_environment_values(user):
 
     assert response.status_code == 202, response.content
     forwarded = submit.call_args.args[0]
-    assert forwarded["environment_values"] == {
-        "OPENAI_API_KEY": "sk-sandbox-test-key"
-    }
+    assert forwarded["environment_values"] == {"OPENAI_API_KEY": "sk-sandbox-test-key"}
     assert "OPENAI_API_KEY" not in forwarded["secret_refs"]
     assert forwarded["secret_refs"] == {
         "MOUNTED_CERT": {
