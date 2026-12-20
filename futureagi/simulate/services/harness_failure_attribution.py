@@ -254,6 +254,10 @@ COPY: Mapping[str, str] = {
         "Rebuild it with the Browser or Desktop surface that matches how your "
         "agent works."
     ),
+    "world_seed_failed": (
+        "The world's starting data couldn't be loaded. "
+        "Fix the starting data and rebuild."
+    ),
     "internal_error": "",
 }
 
@@ -292,6 +296,7 @@ _CODE_TITLES: Mapping[str, str] = {
     "cua_endpoint_timeout": "Your CUA endpoint needs a change",
     "cua_endpoint_protocol_error": "Your CUA endpoint needs a change",
     "surface_mismatch": "Choose a different surface",
+    "world_seed_failed": "The world's starting data couldn't be loaded",
 }
 
 # Truly platform-observed infrastructure failure codes / causes (Precedence 1 -> PI, platform).
@@ -623,6 +628,91 @@ def _harness_process(name: str) -> bool:
     from simulate.services.harness_versioning.validation import _OWNED_PROCESSES
 
     return name in _OWNED_PROCESSES or name in _HARNESS_OWNED_PROCESSES
+
+
+_WORLD_SEED_FAILURE_CODES: frozenset[str] = frozenset(
+    {"seed_failed", "generic_world_import_failed"}
+)
+_WORLD_SEED_FAILURE_RE = re.compile(r"\b(?:seed_failed|generic_world_import_failed)\b")
+_SQL_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_SEED_TARGET_AT_RE = re.compile(
+    r"\bat\s+(?:[A-Za-z_][A-Za-z0-9_]*\.)?"
+    r"([A-Za-z_][A-Za-z0-9_]{0,63})\.([A-Za-z_][A-Za-z0-9_]{0,63})\b"
+)
+_SEED_TABLE_KV_RE = re.compile(r"\btable[=:]\s*([A-Za-z_][A-Za-z0-9_]{0,63})\b")
+_SEED_COLUMN_KV_RE = re.compile(r"\bcolumn[=:]\s*([A-Za-z_][A-Za-z0-9_]{0,63})\b")
+_SEED_REASON_RE = re.compile(r"\breason=([a-z][a-z0-9_]{0,63})\b")
+_SEED_REASON_PHRASES: Mapping[str, str] = {
+    "timestamp_value_invalid": "has a value that isn't a timestamp",
+    "date_value_invalid": "has a value that isn't a valid date",
+    "integer_value_invalid": "has a value that isn't an integer",
+    "number_value_invalid": "has a value that isn't a number",
+    "boolean_value_invalid": "has a value that isn't a boolean",
+    "json_value_invalid": "has a value that isn't valid JSON",
+    "uuid_value_invalid": "has a value that isn't a valid UUID",
+    "null_not_allowed": "is missing a required value",
+    "foreign_key_missing": "references a row that doesn't exist",
+    "duplicate_key": "has a duplicate value",
+    "value_shape_mismatch": "has a value that doesn't match the expected column type",
+}
+
+
+def _is_valid_sql_identifier(value: Any) -> bool:
+    return isinstance(value, str) and bool(_SQL_IDENTIFIER_RE.match(value))
+
+
+def _flatten_log_value(val: Any) -> str:
+    if isinstance(val, str):
+        return val
+    if isinstance(val, Mapping):
+        return "\n".join(str(v) for v in val.values() if isinstance(v, str) and v)
+    return ""
+
+
+def parse_world_seed_failure(
+    *texts: str,
+    harness_failure: Mapping[str, Any] | None = None,
+    code: str | None = None,
+) -> dict[str, str] | None:
+    """Detect world seed/import failures and extract closed fields."""
+    hf_code = (
+        str(harness_failure.get("code") or "").strip()
+        if isinstance(harness_failure, Mapping)
+        else ""
+    )
+    combined = "\n".join(t for t in texts if t)
+    matched = (
+        (code or "") in _WORLD_SEED_FAILURE_CODES
+        or hf_code in _WORLD_SEED_FAILURE_CODES
+        or bool(combined and _WORLD_SEED_FAILURE_RE.search(combined))
+    )
+    if not matched:
+        return None
+
+    fields: dict[str, str] = {}
+    target_match = _SEED_TARGET_AT_RE.search(combined)
+    if target_match is not None:
+        table, column = target_match.group(1), target_match.group(2)
+        if _is_valid_sql_identifier(table) and _is_valid_sql_identifier(column):
+            fields["table"] = table
+            fields["column"] = column
+    else:
+        table_match = _SEED_TABLE_KV_RE.search(combined)
+        col_match = _SEED_COLUMN_KV_RE.search(combined)
+        if table_match is not None and col_match is not None:
+            table, column = table_match.group(1), col_match.group(1)
+            if _is_valid_sql_identifier(table) and _is_valid_sql_identifier(column):
+                fields["table"] = table
+                fields["column"] = column
+
+    reason_match = _SEED_REASON_RE.search(combined)
+    if reason_match is not None:
+        reason_token = reason_match.group(1)
+        if reason_token in _SEED_REASON_PHRASES:
+            fields["seed_reason"] = reason_token
+    elif "value_shape_mismatch" in combined:
+        fields["seed_reason"] = "value_shape_mismatch"
+    return fields
 
 
 def _escaped_block(rest: str) -> str:
@@ -979,6 +1069,14 @@ def validate_public_fields(raw: Mapping[str, Any] | None) -> dict[str, Any]:
                 valid_tools.append(_tool_entry_to_dict(entry))
         if valid_tools:
             cleaned["tools"] = valid_tools
+    table = raw.get("table")
+    column = raw.get("column")
+    if _is_valid_sql_identifier(table) and _is_valid_sql_identifier(column):
+        cleaned["table"] = table
+        cleaned["column"] = column
+    seed_reason = raw.get("seed_reason")
+    if isinstance(seed_reason, str) and seed_reason in _SEED_REASON_PHRASES:
+        cleaned["seed_reason"] = seed_reason
     return cleaned
 
 
@@ -1314,9 +1412,21 @@ def attribute(
     # Pre-check customer-fixable authoring validation errors (provider config or
     # customer dependency install failures) so Step 1b's bare nonzero-exit guard
     # does not swallow them when ALK exits 78 without a structured guest record.
+    seed_fields = (
+        parse_world_seed_failure(message or "", log_tail or "")
+        if exit_code != 2
+        and not harness_owned
+        and (message or log_tail)
+        and (guest is None or guest.reason_code in (None, "repair_exhausted"))
+        else None
+    )
+    seed_config = (
+        ("world_seed_failed", seed_fields) if seed_fields is not None else None
+    )
     authoring_config = (
         (
             provider_config_failure(message or "", log_tail)
+            or seed_config
             or (
                 ("dependency_install_failed", {})
                 if agent_build_failure(message or "", log_tail)
@@ -1549,6 +1659,28 @@ def render_code_sentence(
         if path and line is not None:
             return COPY[code].format(path=path, line=line)
         return "A secret-looking value is committed in the repository. Remove it and rotate the key."
+    if code == "world_seed_failed":
+        table = safe_fields.get("table")
+        column = safe_fields.get("column")
+        reason_key = safe_fields.get("seed_reason")
+        reason_phrase = (
+            _SEED_REASON_PHRASES.get(reason_key)
+            if isinstance(reason_key, str)
+            else None
+        )
+        if table and column and reason_phrase:
+            return (
+                f"The world's starting data couldn't be loaded: "
+                f"{table}.{column} {reason_phrase}. "
+                f"Fix the starting data and rebuild."
+            )
+        if table and column:
+            return (
+                f"The world's starting data couldn't be loaded: "
+                f"{table}.{column} has an invalid value. "
+                f"Fix the starting data and rebuild."
+            )
+        return COPY[code]
     return COPY.get(code, "")
 
 
@@ -1666,7 +1798,10 @@ def _verdict_from_failure_dict(
     details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
     is_harness_owned = harness_owned_failure(safe_failure)
     is_agent_domain = agent_domain_failure(safe_failure)
-    is_authoring_validation = raw_code == AUTHORING_VALIDATION_FAILED
+    is_authoring_validation = (
+        raw_code == AUTHORING_VALIDATION_FAILED
+        or raw_code in _WORLD_SEED_FAILURE_CODES
+    )
 
     guest: GuestFailureRecord | None = None
     reason_code = str(safe_failure.get("reason_code") or "").strip() or None
@@ -1727,7 +1862,16 @@ def _verdict_from_failure_dict(
             str(safe_failure.get("message") or "") if is_authoring_validation else None
         ),
         log_tail=(
-            str(details.get("guest_log_tail") or "")
+            "\n".join(
+                part
+                for part in (
+                    _flatten_log_value(details.get("process_logs")),
+                    _flatten_log_value(details.get("guest_log_tail")),
+                    str(_harness_failure_dict(safe_failure).get("code") or ""),
+                    str(_harness_failure_dict(safe_failure).get("message") or ""),
+                )
+                if part
+            )
             if is_authoring_validation
             else None
         ),

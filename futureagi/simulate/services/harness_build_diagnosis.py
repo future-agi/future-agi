@@ -307,8 +307,15 @@ def diagnose_build_failure(
     harness_failure: Mapping[str, Any] = (
         raw_harness if isinstance(raw_harness, Mapping) else {}
     )
+    raw_process_logs = details.get("process_logs")
+    if isinstance(raw_process_logs, Mapping):
+        process_logs_text = "\n".join(
+            v for v in raw_process_logs.values() if isinstance(v, str) and v
+        )
+    else:
+        process_logs_text = str(raw_process_logs or "")
     raw_sources = [
-        str(details.get("process_logs") or ""),
+        process_logs_text,
         str(harness_failure.get("message") or ""),
         str(harness_failure.get("detail") or ""),
         raw_message,
@@ -421,6 +428,48 @@ def diagnose_build_failure(
             "evidence_excerpt": None,
             "cause": cause or None,
             "code": code,
+        }
+
+    from simulate.services.harness_failure_attribution import (
+        parse_world_seed_failure,
+        render_code_sentence,
+    )
+
+    combined_seed_text = "\n".join(s for s in raw_sources if s)
+    has_psql_error = bool(re.search(r"psql:.*ERROR:\s+.*", combined_seed_text))
+    seed_fields = (
+        None
+        if has_psql_error
+        else parse_world_seed_failure(
+            *raw_sources,
+            harness_failure=harness_failure,
+            code=code,
+        )
+    )
+    if seed_fields is not None:
+        seed_excerpt = None
+        for src in raw_sources:
+            for line in src.splitlines():
+                stripped = line.strip()
+                if stripped and (
+                    "seed_failed" in stripped
+                    or "generic_world_import_failed" in stripped
+                ):
+                    seed_excerpt = _sanitize_excerpt(stripped, secrets)[:400]
+                    break
+            if seed_excerpt:
+                break
+        return {
+            "owner": "environment",
+            "title": "The world's starting data couldn't be loaded",
+            "message": render_code_sentence("world_seed_failed", seed_fields),
+            "action_hint": (
+                "Update the starting data for this environment so all values match "
+                "the expected column types, then rebuild."
+            ),
+            "evidence_excerpt": seed_excerpt,
+            "cause": "world_seed_failed",
+            "code": "world_seed_failed",
         }
 
     if cause in _CAUSE_DIAGNOSES:
