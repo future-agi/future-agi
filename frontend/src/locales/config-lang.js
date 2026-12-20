@@ -22,7 +22,7 @@ export const allLangs = [
     label: "Español",
     value: "es",
     adapterLocale: esESAdapter,
-    icon: "flagpack:es",
+    icon: "solar:global-linear",
   },
   {
     label: "Français",
@@ -34,7 +34,7 @@ export const allLangs = [
     label: "Português",
     value: "pt",
     adapterLocale: ptBRAdapter,
-    icon: "flagpack:br",
+    icon: "solar:global-linear",
   },
   {
     label: "中文",

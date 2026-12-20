@@ -85,6 +85,8 @@ export default function AuthClassicLayout({ children }) {
           top: 16,
           right: 16,
           zIndex: 10,
+          bgcolor: "background.paper",
+          borderRadius: 0.75,
         }}
       >
         <LanguagePopover />

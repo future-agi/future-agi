@@ -50,16 +50,8 @@ export default function LanguagePopover() {
             sx={{ borderRadius: 0.5 }}
           />
         }
-        endIcon={<Iconify icon="eva:chevron-down-fill" width={16} />}
-        sx={{
-          bgcolor: "background.paper",
-          borderColor: "divider",
-          color: "text.primary",
-          typography: "s2",
-          px: 1.25,
-          py: 0.5,
-          minWidth: 0,
-        }}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+        sx={{ minWidth: 0 }}
       >
         {currentLang.label}
       </Button>
@@ -75,7 +67,6 @@ export default function LanguagePopover() {
             sx: {
               minWidth: 160,
               mt: 0.5,
-              bgcolor: "background.paper",
               border: "1px solid",
               borderColor: "divider",
             },
