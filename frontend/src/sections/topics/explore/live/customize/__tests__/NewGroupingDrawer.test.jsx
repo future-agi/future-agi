@@ -448,7 +448,8 @@ describe("lensModel", () => {
   // then finds a single group.
   it("keeps the pick you chose when the data then leaves it out", async () => {
     h.pricing = { data: { groupings: [] } };
-    const drawer = (
+    // A new element each time, so the rerender reads the new data.
+    const drawer = () => (
       <ThemeProvider theme={theme}>
         <NewGroupingDrawer
           projectId="p1"
@@ -458,7 +459,7 @@ describe("lensModel", () => {
         />
       </ThemeProvider>
     );
-    const { rerender } = render(drawer);
+    const { rerender } = render(drawer());
     fireEvent.click(screen.getByRole("button", { name: /Product area/ }));
     await waitFor(() => expect(h.start).toHaveBeenCalledTimes(1));
     h.pricing = {
@@ -473,7 +474,7 @@ describe("lensModel", () => {
         ],
       },
     };
-    rerender(drawer);
+    rerender(drawer());
     const area = screen.getByRole("button", { name: /Product area/ });
     expect(area).toHaveAttribute("aria-pressed", "true");
     expect(area).toHaveTextContent("· 1 group");

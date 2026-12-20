@@ -83,6 +83,12 @@ ORG_VALUE_FIELDS = frozenset(column for column, _, _, listed in ORG_FIELDS if li
 ORG_VALUES_PER_FIELD = 100
 # The server's cap on the one statement E22 runs.
 ORG_READ_CAP_MS = 8000
+# E22 reads at most this many of the caller's Observe projects (by name).
+ORG_FIELDS_MAX_PROJECTS = 100
+# How long E22's fields are kept: its window moves by the hour, so a copy
+# serves the hour's reads and the next hour's, read ahead in the hour's last
+# minutes (``org_overview.warm_filter_fields``).
+ORG_FIELDS_CACHE_S = 4200
 
 # One statement for every project: each field's values per project, counted
 # in traces (top 50 per field). It reads the span rows as stored, without
@@ -93,13 +99,16 @@ ORG_READ_CAP_MS = 8000
 # rows. The cost: until ClickHouse merges them, a span whose value changed
 # between versions lists both values, and a deleted span's earlier row
 # still lists its values (the demo week has neither: 1,786,855 rows, as
-# many spans). The panel lists values to pick; the counts are a guide.
+# many spans). The panel lists values to pick; the counts are a guide, so
+# traces are counted with uniq, not uniqExact: on the demo week (5.4M rows
+# read, 2 threads) the same 25 values, counts within 0.4%, in 0.85 s and
+# 44 MiB where uniqExact took 1.3 s and 194 MiB.
 _ORG_VALUES_SQL = """
 SELECT
     toString(project_id) AS project_id,
     kv.1 AS field,
     kv.2 AS v,
-    uniqExact(trace_id) AS n
+    uniq(trace_id) AS n
 FROM spans
 ARRAY JOIN [
     ('name', if(parent_span_id IS NULL OR parent_span_id = '',
@@ -614,6 +623,22 @@ def _read_org_system_values(project_ids: list[str], window: Window) -> list[dict
             raise ScopeUnavailable("Filter fields took too long to read.") from exc
         raise
     return list(result.data or [])
+
+
+def org_filter_fields_key(organization_id, project_ids, start, end) -> str:
+    """Where E22's fields for these projects over the window are kept: the
+    view and the read ahead share it. Hour precision (UTC), as the page's
+    window moves by the hour."""
+    raw = json.dumps(
+        [
+            str(organization_id or ""),
+            sorted(str(pid) for pid in project_ids),
+            _utc(start).isoformat()[:13],
+            _utc(end).isoformat()[:13],
+        ]
+    )
+    digest = hashlib.sha1(raw.encode("utf-8"), usedforsecurity=False).hexdigest()
+    return "topics:org-filter-fields:" + digest
 
 
 def org_filter_fields(project_ids: list[str], window: Window) -> list[dict]:

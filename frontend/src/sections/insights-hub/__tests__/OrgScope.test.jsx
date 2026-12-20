@@ -126,6 +126,17 @@ describe("the All projects Filter", () => {
     await screen.findByRole("dialog", { name: "Filter all projects" });
     expect(state.panels.at(-1).matchCount).toEqual(count);
   });
+
+  // A read that ran out of time is not asked again at once: on a loaded
+  // server the same read would only add to the load.
+  it("does not ask again for fields that ran out of time", async () => {
+    state.get.mockReset().mockRejectedValue({ response: { status: 503 } });
+    render(<Harness onApply={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await screen.findByRole("dialog", { name: "Filter all projects" });
+    await waitFor(() => expect(state.panels.at(-1).catalogError).toBe(true));
+    expect(state.get).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("orgFilterProperties", () => {

@@ -84,6 +84,25 @@ def test_all_projects_read_lately_is_read_ahead_for_the_hour(live_project, monke
     assert computed == []
 
 
+def test_all_projects_filter_fields_are_read_ahead_with_it(live_project, monkeypatch):
+    now = datetime(2026, 12, 19, 10, 20, tzinfo=UTC)
+    config = TopicConfig.objects.get(project=live_project)
+    org_overview.note_read([live_project], "prev7", [])
+    asked = []
+    monkeypatch.setattr(
+        org_overview, "warm", lambda organization_id, now: asked.append("page") or 1
+    )
+    monkeypatch.setattr(
+        org_overview,
+        "warm_filter_fields",
+        lambda organization_id, now: asked.append("fields") or 1,
+    )
+    assert warm.warm_ahead(live_project, config, now) == 2
+    assert asked == ["page", "fields"]
+    # Within EVERY_S neither is read again.
+    assert warm.warm_ahead(live_project, config, now) == 0
+
+
 def test_a_project_set_that_changed_is_read_on_request(live_project):
     now = datetime(2026, 12, 19, 10, 20, tzinfo=UTC)
     (window,) = org_overview.hour_windows(now)

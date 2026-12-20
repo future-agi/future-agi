@@ -8,7 +8,9 @@ import { errorStatus } from "src/sections/topics/explore/api/configApi";
 // more of the projects send in the window, each with its values merged
 // across them and how many traces carry each.
 
-const NOT_RETRIED = new Set([400, 402, 403, 404, 409, 429]);
+// A 503 is a read that ran out of time: asking again at once only loads the
+// server with the same read.
+const NOT_RETRIED = new Set([400, 402, 403, 404, 409, 429, 503]);
 const retry = (failures, error) =>
   !NOT_RETRIED.has(errorStatus(error)) && failures < 1;
 
