@@ -759,6 +759,8 @@ def detect_input_type(input_item: Any) -> dict:
                     return "audio"
                 elif mime_type.startswith("image/"):
                     return "image"
+                elif mime_type.startswith("application/pdf"):
+                    return "pdf"
                 return "text"
 
             elif isinstance(item, str) and is_uuid(item):
@@ -855,6 +857,8 @@ def detect_input_type(input_item: Any) -> dict:
                         return "audio"
                     elif mime_type.startswith("image/"):
                         return "image"
+                    elif mime_type.startswith("application/pdf"):
+                        return "pdf"
                     return "text"
                 elif "." in item:
                     file_ext = os.path.splitext(item)[1].lower()
