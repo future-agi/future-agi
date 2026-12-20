@@ -208,9 +208,18 @@ export const evalPrefix = (name) =>
   `Did the agent get this right for “${name}”? Answer Yes if the session is not about it.`;
 const PASSES = " It passes when: ";
 
-/** "Passes when", prefilled from the topic's reported fix. */
-export const defaultPassesWhen = (topic) =>
-  String(topic?.root_cause?.fix ?? "").trim() || "The request is resolved.";
+/**
+ * "Passes when", prefilled from the topic's reported fix. Without one, a
+ * falls-short topic names its own failure (the topic is the problem the
+ * agent fell short with); a request topic asks that it is resolved.
+ */
+export function defaultPassesWhen(topic, lens) {
+  const fix = String(topic?.root_cause?.fix ?? "").trim();
+  if (fix) return fix;
+  const name = String(topic?.name ?? "").trim();
+  if (lens === "short" && name) return `The session does not show “${name}”.`;
+  return "The request is resolved.";
+}
 
 // The longest "Passes when" a link may seed, in characters.
 const SEEDED_MAX = 300;

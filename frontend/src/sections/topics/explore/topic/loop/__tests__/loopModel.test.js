@@ -165,6 +165,12 @@ describe("Close the loop's words and numbers", () => {
       "Fix it.",
     );
     expect(defaultPassesWhen({})).toBe("The request is resolved.");
+    // A falls-short topic with no reported fix names its own failure.
+    const failure = { name: "Said it was done but the tool failed" };
+    expect(defaultPassesWhen(failure, "short")).toBe(
+      "The session does not show “Said it was done but the tool failed”.",
+    );
+    expect(defaultPassesWhen(failure, "want")).toBe("The request is resolved.");
   });
 
   // An explanation's Create eval seeds Passes when with the changed line.
