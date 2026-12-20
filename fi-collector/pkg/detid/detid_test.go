@@ -197,12 +197,19 @@ const noneToken = "\x00NONE\x00"
 // futureagi venv Python when installed and falls back to system python3 so the
 // differential check runs in CI without installing Django dependencies.
 func TestParityAgainstPython(t *testing.T) {
+	parityRequired := os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") != "" || os.Getenv("FI_DETID_PARITY_REQUIRED") == "1"
 	modulePath := findDeterministicIDModule(t)
 	if modulePath == "" {
+		if parityRequired {
+			t.Fatalf("futureagi deterministic_id.py not found in CI/required mode; differential Go==Python parity cannot be skipped")
+		}
 		t.Skip("futureagi deterministic_id.py not found — skipping differential parity (golden anchors still enforce the contract)")
 	}
 	py := findPython(t)
 	if py == "" {
+		if parityRequired {
+			t.Fatalf("python3 interpreter not found in CI/required mode; differential Go==Python parity cannot be skipped")
+		}
 		t.Skip("python3 interpreter not found — skipping differential parity (golden anchors still enforce the contract)")
 	}
 
@@ -330,7 +337,6 @@ func runPython(t *testing.T, py, modulePath, stdin string) string {
 	t.Helper()
 	cmd := exec.Command(py, "-c", pyParityScript, modulePath)
 	cmd.Stdin = strings.NewReader(stdin)
-	cmd.Env = append(os.Environ(), "CH25_DATABASE=ch_rehearsal")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("python parity helper failed: %v\n--- output ---\n%s", err, string(out))
