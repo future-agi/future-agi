@@ -1672,6 +1672,7 @@ def test_a_soft_deleted_scenario_keeps_its_split_row_when_readded(
         environment,
         [doc for doc in docs if doc["scenario_key"] != test_key],
         prune=True,
+        strict_keys=True,
     )
     pruned = HostedHarnessScenario.all_objects.get(id=original_scenario.id)
     assert pruned.deleted is True
@@ -1682,7 +1683,7 @@ def test_a_soft_deleted_scenario_keeps_its_split_row_when_readded(
     assert split_while_pruned.id == original_split.id
     assert split_while_pruned.split == "test"
 
-    index_scenarios(environment, docs, prune=True)
+    index_scenarios(environment, docs, prune=True, strict_keys=True)
     readded = HostedHarnessScenario.no_workspace_objects.get(
         job=environment, scenario_key=test_key
     )
