@@ -2382,6 +2382,8 @@ export interface GraphListApi {
   /** @minLength 1 */
   readonly description?: string;
   readonly is_template?: boolean;
+  /** Maximum number of this agent's nodes that may run at the same time. */
+  readonly max_concurrent_nodes?: number;
   readonly created_at?: string;
   readonly updated_at?: string;
   created_by?: UserBriefApi;
@@ -2398,6 +2400,11 @@ export interface GraphCreateApi {
    */
   name: string;
   description?: string;
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  max_concurrent_nodes?: number;
 }
 
 export interface TraceToGraphRequestApi {
@@ -2424,6 +2431,12 @@ export interface ExecuteRequestApi {
   row_ids?: string[];
   /** @minLength 1 */
   task_queue?: string;
+  /**
+   * Optional override for how many nodes may run at the same time. If omitted, the agent's stored value is used (default 10).
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  max_concurrent_nodes?: number;
 }
 
 export type GraphExecutionListApiStatus =
@@ -2517,6 +2530,8 @@ export interface GraphDetailApi {
   /** @minLength 1 */
   readonly description?: string;
   readonly is_template?: boolean;
+  /** Maximum number of this agent's nodes that may run at the same time. */
+  readonly max_concurrent_nodes?: number;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly active_version?: string;
@@ -2529,6 +2544,11 @@ export interface GraphUpdateApi {
    */
   name?: string;
   description?: string;
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  max_concurrent_nodes?: number;
 }
 
 export interface CreateNodeConnectionApi {
@@ -4391,6 +4411,40 @@ export interface AgentccCustomPropertySchemaApi {
   default_value?: AgentccCustomPropertySchemaApiDefaultValue;
   readonly created_at?: string;
   readonly updated_at?: string;
+}
+
+/**
+ * Absent when the gateway has no price for the model.
+ */
+export interface AgentccDecisionModelPricingApi {
+  input_per_mtok: number;
+  output_per_mtok: number;
+}
+
+export interface AgentccDecisionModelApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  object: string;
+  /**
+   * Provider key/name used by the gateway, not a database UUID.
+   * @minLength 1
+   */
+  provider: string;
+  /** @minLength 1 */
+  format: string;
+  pricing?: AgentccDecisionModelPricingApi;
+}
+
+export interface AgentccDecisionModelListApi {
+  /** @minLength 1 */
+  object: string;
+  data: AgentccDecisionModelApi[];
+}
+
+export interface AgentccDecisionModelListResponseApi {
+  status: boolean;
+  result: AgentccDecisionModelListApi;
 }
 
 export type AgentccEmailAlertApiRecipients = { [key: string]: unknown };
@@ -8462,6 +8516,31 @@ export interface AgentccRequestLogMetadataValuesApi {
 export interface AgentccRequestLogMetadataValuesResponseApi {
   status: boolean;
   result: AgentccRequestLogMetadataValuesApi;
+}
+
+export interface AgentccRequestVolumePointApi {
+  bucket: string;
+  request_count: number;
+  /** Errors in the bucket. A request the gateway refused is in refused_count, not here. */
+  error_count: number;
+  /** Requests the gateway refused (error_category denied, budget or rate_limit): their own bucket, never an error. */
+  refused_count: number;
+}
+
+export interface AgentccRequestVolumeApi {
+  /** @minLength 1 */
+  granularity: string;
+  /**
+   * The zone day buckets start in: the tz asked for, or UTC.
+   * @minLength 1
+   */
+  time_zone: string;
+  series: AgentccRequestVolumePointApi[];
+}
+
+export interface AgentccRequestVolumeResponseApi {
+  status: boolean;
+  result: AgentccRequestVolumeApi;
 }
 
 export type AgentccRequestLogDetailApiMetadata = { [key: string]: unknown };
@@ -93434,6 +93513,38 @@ export type AgentccRequestLogsSessionDetail200 = {
   previous?: string;
   results: AgentccRequestLogApi[];
 };
+
+export type AgentccRequestLogsVolumeParams = {
+  /**
+   * Window start; 24 hours before end by default.
+   */
+  start?: string;
+  /**
+   * Window end; now by default.
+   */
+  end?: string;
+  /**
+   * Bucket size; hour by default.
+   */
+  granularity?: AgentccRequestLogsVolumeGranularity;
+  /**
+   * IANA zone day buckets start in (the viewer's); UTC by default.
+   * @minLength 1
+   * @maxLength 64
+   */
+  tz?: string;
+};
+
+export type AgentccRequestLogsVolumeGranularity =
+  (typeof AgentccRequestLogsVolumeGranularity)[keyof typeof AgentccRequestLogsVolumeGranularity];
+
+export const AgentccRequestLogsVolumeGranularity = {
+  minute: "minute",
+  hour: "hour",
+  day: "day",
+  week: "week",
+  month: "month",
+} as const;
 
 export type AgentccRoutingPoliciesListParams = {
   /**
