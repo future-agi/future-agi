@@ -3513,8 +3513,8 @@ function controlPoints(result, leadId) {
  * run saved for them after the step (its reason when it saved none),
  * `points` their observed hours ([] when the run kept none) and `range` the
  * size of the change explained. With the explained `measure` ("Resolution
- * rate"), `held.caption` names it after the group ("Other versions,
- * resolution rate") and `held.reason` is the design's sentence: "Other
+ * rate"), `held.caption` names it after the group ("Earlier versions,
+ * resolution rate") and `held.reason` is the design's sentence: "Earlier
  * versions held at 91% while the tool was slower, so the slower tool is not
  * what dropped resolution rate." null for any other change, or with neither
  * hours to draw nor a before and after.
