@@ -40,7 +40,6 @@ import {
   labelOfMark,
   labelsOfQuestion,
   leftUnreadRow,
-  NOT_READ,
   markOfRow,
   outcomeOfCall,
   readsLabelOfKinds,
@@ -405,9 +404,9 @@ export default function TrialAnswersView({
                     <Box
                       component="button"
                       type="button"
-                      disabled={one.mark === NOT_READ || leftUnreadRow(one.row)}
+                      disabled={one.mark === SKIPPED_ANSWER || leftUnreadRow(one.row)}
                       onClick={() => {
-                        if (one.mark === NOT_READ || leftUnreadRow(one.row)) return;
+                        if (one.mark === SKIPPED_ANSWER || leftUnreadRow(one.row)) return;
                         onOpenCall?.(one.id);
                       }}
                       aria-label={`${g.name}, ${label || "waiting"}`}
@@ -422,7 +421,7 @@ export default function TrialAnswersView({
                         borderColor: "status.danger.solid",
                         borderRadius: "2px",
                         cursor:
-                          one.mark === NOT_READ || leftUnreadRow(one.row)
+                          one.mark === SKIPPED_ANSWER || leftUnreadRow(one.row)
                             ? "default"
                             : "pointer",
                         bgcolor: one.mark ? colorOf(one.mark) : "action.hover",
@@ -616,7 +615,7 @@ export default function TrialAnswersView({
                 {rows.slice(0, rowsShown).map((one) => {
                   const label = one.mark ? labelOfMark(one.mark) : null;
                   const isNotRead =
-                    one.mark === NOT_READ || leftUnreadRow(one.row);
+                    one.mark === SKIPPED_ANSWER || leftUnreadRow(one.row);
                   const why =
                     one.row.reason ||
                     (isNotRead
