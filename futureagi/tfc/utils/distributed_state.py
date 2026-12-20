@@ -543,7 +543,11 @@ class DistributedEvaluationTracker(DistributedStateManager):
             return False
 
     def get_cancel_request(
-        self, eval_id: int | str, run_token: str | None = None, *, strict: bool = False
+        self,
+        eval_id: int | str | uuid.UUID,
+        run_token: str | None = None,
+        *,
+        strict: bool = False,
     ) -> dict | None:
         """Read a cancellation only when it applies to this run."""
         info = self.get(f"cancel:{eval_id}", strict=strict)
@@ -554,7 +558,9 @@ class DistributedEvaluationTracker(DistributedStateManager):
             return None
         return info
 
-    def should_cancel(self, eval_id: int | str, run_token: str | None = None) -> bool:
+    def should_cancel(
+        self, eval_id: int | str | uuid.UUID, run_token: str | None = None
+    ) -> bool:
         """Whether an untargeted cancellation or one for this run exists."""
         return self.get_cancel_request(eval_id, run_token) is not None
 
