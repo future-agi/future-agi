@@ -339,6 +339,8 @@ func TestPostgresResolveProjectsPrefersObserveForDuplicateName(t *testing.T) {
 // cached, is looked up again and the resource reaches it.
 func TestPostgresStampFindsExperimentCreatedAfterObserveLookup(t *testing.T) {
 	v := newVersionAuth(t)
+	now := time.Now()
+	v.a.clock = func() time.Time { return now }
 	insertProject := func(projectType string) string {
 		id := uuid.NewString()
 		v.f.exec(`INSERT INTO tracer_project (id, name, organization_id, workspace_id, model_type, trace_type, source, tags, created_at, updated_at, deleted)
@@ -367,6 +369,7 @@ func TestPostgresStampFindsExperimentCreatedAfterObserveLookup(t *testing.T) {
 	}
 
 	exp, version := insertProject(ProjectTypeExperiment), uuid.NewString()
+	now = now.Add(noExperimentProjectTTL + time.Second)
 	attrs := stampOne(t, v.a, v.key, v.result, "p", func(m pcommon.Map) {
 		m.PutStr("project_type", ProjectTypeExperiment)
 		m.PutStr("project_version_id", version)
