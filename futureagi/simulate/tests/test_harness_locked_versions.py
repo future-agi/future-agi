@@ -1661,7 +1661,7 @@ def test_a_soft_deleted_scenario_keeps_its_split_row_when_readded(
         job=environment, scenario_key=test_key
     )
     original_split = HarnessTaskSplit.no_workspace_objects.get(
-        environment=environment, scenario_id=original_scenario.id
+        scenario_id=original_scenario.id
     )
 
     docs = [
@@ -1677,7 +1677,7 @@ def test_a_soft_deleted_scenario_keeps_its_split_row_when_readded(
     assert pruned.deleted is True
     assert pruned.deleted_at is not None
     split_while_pruned = HarnessTaskSplit.no_workspace_objects.get(
-        environment=environment, scenario_id=original_scenario.id
+        scenario_id=original_scenario.id
     )
     assert split_while_pruned.id == original_split.id
     assert split_while_pruned.split == "test"
@@ -1689,7 +1689,7 @@ def test_a_soft_deleted_scenario_keeps_its_split_row_when_readded(
     assert readded.id == original_scenario.id
     assert readded.deleted is False
     split_after_readd = HarnessTaskSplit.no_workspace_objects.get(
-        environment=environment, scenario_id=original_scenario.id
+        scenario_id=original_scenario.id
     )
     assert split_after_readd.id == original_split.id
     assert split_after_readd.split == "test"
