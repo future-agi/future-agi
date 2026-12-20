@@ -120,7 +120,7 @@ env:
   AGENTIC_EVAL_SPLITS: "2"
   # pytest.ini's addopts -m, which a command-line -m replaces. Each shard
   # adds its suite's term (futureagi/.ci/test_backend_ci_output.py pins this).
-  PYTEST_MARKERS: "not live_llm and not e2e and not vapi and not phone and not benchmark and not stress and not multiworker and not attachment_load"
+  PYTEST_MARKERS: "not live_llm and not e2e and not vapi and not phone and not benchmark and not stress and not multiworker and not attachment_load and not chat_load"
 
 jobs:
   queue-pool:
@@ -582,6 +582,7 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
         run: |
           base=$(bash ../scripts/update-safety-base.sh)
           git rev-parse --verify "${base}^{commit}"

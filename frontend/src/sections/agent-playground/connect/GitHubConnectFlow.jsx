@@ -80,6 +80,8 @@ import {
   draftHasProgress,
   preflightMissingFileNames,
   preflightMissingNames,
+  mergeEnvSources,
+  preflightEnvSources,
   preflightRejectedNames,
   preflightChoiceGroups,
   preflightRequiredNames,
@@ -1267,6 +1269,11 @@ export default function GitHubConnectFlow({
           requiredEnvNames={requiredEnvNames}
           missingEnvNames={missingEnvNames}
           rejectedEnvNames={rejectedEnvNames}
+          envSources={mergeEnvSources(
+            picked?.envSources,
+            picked?.env_sources,
+            preflightEnvSources(checkResult),
+          )}
           choiceGroups={preflightChoiceGroups(checkResult)}
           requiredChoices={scanRequiredEnvChoices}
           values={credentials.values}

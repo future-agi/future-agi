@@ -768,7 +768,13 @@ class TestVerifyRepeatedTrials:
         verdict = fix_run.candidates.get().verdict
         assert fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
         assert verdict["held_back_pass_rate"] is None
-        assert [tier["name"] for tier in verdict["tiers"]] == ["target", "must-pass"]
+        assert [tier["name"] for tier in verdict["tiers"]] == [
+            "target",
+            "must-pass",
+            "repeats",
+            "ceilings",
+            "model-lock",
+        ]
         assert verdict["tiers"][0]["status"] == "failed"
 
     def test_a_held_back_case_the_candidate_breaks_fails_the_held_back_check(
@@ -1122,7 +1128,14 @@ class TestVerifyHttpAndChainAggregation:
             assert recheck.stage == "recheck_verify"
             assert prepare_recheck_candidate(str(recheck.id)) is False
 
-        assert layer.group_send.await_count == 1
+        # Dual-emit sends one logical stage_changed broadcast to both the
+        # environment-scoped group and the legacy org-wide group.
+        assert layer.group_send.await_count == 2
+        groups = {call.args[0] for call in layer.group_send.call_args_list}
+        assert groups == {
+            f"epoch_updates_{recheck.organization_id}_env_{recheck.environment_id}",
+            f"epoch_updates_{recheck.organization_id}",
+        }
         payload = layer.group_send.call_args.args[1]["payload"]
         assert payload["data"]["event"] == "stage_changed"
         assert payload["data"]["stage"] == "recheck_verify"

@@ -32,6 +32,8 @@ from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import MD5
 from django.utils import timezone
 
+from tracer.utils.skill_files_read import nonspan_attributes, reserved_value_key
+
 logger = structlog.get_logger(__name__)
 
 SPP_STEPS = (1, 2, 5, 10, 12, 15, 20, 25, 30, 40, 50, 60, 75, 90, 100, 120, 150)
@@ -551,6 +553,8 @@ def _attr_keys(this_points: list[dict]) -> list[str]:
             if len(values[key]) <= ATTR_VALUES[1]:
                 values[key].add(str(value))
     low, high = ATTR_VALUES
+    # Keys whose stored values are never read back (skill file-read evidence
+    # and its containers) are never picked.
     keys = [
         key
         for key, count in presence.items()
@@ -558,6 +562,7 @@ def _attr_keys(this_points: list[dict]) -> list[str]:
         and low <= len(values[key]) <= high
         and key != "user_id"
         and not key.endswith("_id")
+        and not reserved_value_key(key)
     ]
     keys.sort(key=lambda key: (-presence[key], key))
     return keys[:ATTR_KEYS_MAX]
@@ -922,7 +927,8 @@ def _build(
             "feeling": row.get("fact__feeling") or "",
             "day": _day_index(row["started_at"], day0),
             "placed": bool(position["placed"]),
-            "attrs": dict(row.get("fact__attrs") or {}),
+            # Without skill file-read evidence (nonspan_attributes).
+            "attrs": dict(nonspan_attributes(row.get("fact__attrs") or {})),
             "summary": (row.get("fact__summary") or "")[:SUMMARY_CHARS],
             "sessions": round(size / dots, 1),
             "lobe_id": None,

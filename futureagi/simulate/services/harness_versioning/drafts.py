@@ -707,6 +707,7 @@ def record_draft(
     message_id: str = "",
     checked: set[str] | None = None,
     used_files: list[UsedFile] | None = None,
+    keep_equal: bool = False,
 ) -> DraftWrite | None:
     """Write an edited authoring tree into the environment's drafts.
 
@@ -846,7 +847,11 @@ def record_draft(
             if piece not in wanted:
                 continue
             default = getattr(locked, f"{piece}_version")
-            if default.hash == hashes[piece] and default.hash_kind == HashKind.TREE_V1:
+            if (
+                not keep_equal
+                and default.hash == hashes[piece]
+                and default.hash_kind == HashKind.TREE_V1
+            ):
                 if fresh:
                     discard_version(draft, user=user, discarded_by=origin)
                     discarded.add(piece)
@@ -1028,6 +1033,7 @@ def write_suite_edit(
     *,
     user: Any,
     restored_files: Mapping[str, bytes] | None = None,
+    keep_equal: bool = False,
 ) -> DraftWrite | None:
     """A Scenarios-tab edit, written into the suite draft on top of the unsaved changes.
 
@@ -1092,6 +1098,7 @@ def write_suite_edit(
             expected=refs,
             # Validated against the actor list: an actor edit landing meanwhile refuses this one.
             checked=set(DRAFT_PIECES),
+            keep_equal=keep_equal,
         )
     except HostedHarnessError as exc:
         if exc.code != "draft_changed":
@@ -1708,13 +1715,21 @@ def drop_archived(locked: HostedHarnessJob, draft: Any, *, user: Any) -> Any:
         if scenario_token(one.get("scenario_key")) not in archived
     ]
     try:
-        write_suite_edit(locked, kept, user=user)
+        write_suite_edit(locked, kept, user=user, keep_equal=True)
     except AuthoringArchiveKept as exc:
         raise _archive_kept_refused() from exc
     rewritten = open_drafts(locked, {"suite"})["suite"]
-    # This internal edit must keep the changes recorded by apply_review.
+    # This internal edit keeps review changes for surviving items and drops archived ones.
     if "review_changes" in (draft.documents or {}):
-        rewritten.documents["review_changes"] = draft.documents["review_changes"]
+        rewritten.documents["review_changes"] = [
+            one
+            for one in (draft.documents["review_changes"] or [])
+            if not (
+                isinstance(one, dict)
+                and one.get("kind") == "scenario"
+                and scenario_token(one.get("key")) in archived
+            )
+        ]
         rewritten.save(update_fields=["documents", "updated_at"])
     return rewritten
 

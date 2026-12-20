@@ -240,13 +240,8 @@ class EmbeddingManager:
         try:
             if self.db_client:
                 self.db_client.close()
-            # Close all database connections properly
-            from django.db import connections
-
-            for conn in connections.all():
-                conn.close()
-        except Exception as e:
-            logger.exception(f"Error closing RAG: {e}")
+        except Exception:
+            logger.exception("embedding_manager_close_failed")
 
     def get_feedback_count(self, eval_id: str, organization_id: str = None, workspace_id: str = None) -> int:
         """Return the number of non-deleted feedback rows for a given eval_id."""

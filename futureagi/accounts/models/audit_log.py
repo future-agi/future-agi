@@ -35,6 +35,8 @@ class AuditAction:
     API_KEY_ENABLED = "api_key.enabled"
     API_KEY_DISABLED = "api_key.disabled"
     API_KEY_REVOKED = "api_key.revoked"
+    SYSTEM_KEY_READ = "api_key.system_read"
+    SYSTEM_KEY_ROTATED = "api_key.system_rotated"
     GATEWAY_KEY_CREATED = "gateway_api_key.created"
     GATEWAY_KEY_UPDATED = "gateway_api_key.updated"
     GATEWAY_KEY_REVOKED = "gateway_api_key.revoked"

@@ -86,6 +86,12 @@ class Command(BaseCommand):
             "versions.",
         )
         parser.add_argument(
+            "--number-unnumbered",
+            action="store_true",
+            help="With --releases, number legacy unnumbered scenario rows in suite "
+            "order before landing release-backed versions.",
+        )
+        parser.add_argument(
             "--json", action="store_true", help="Print the result as JSON."
         )
         parser.add_argument(
@@ -101,6 +107,8 @@ class Command(BaseCommand):
                 raise CommandError(f"--job takes environment job ids: {exc}") from exc
         if options["releases"] and options["check"]:
             raise CommandError("--releases has no --check")
+        if options["number_unnumbered"] and not options["releases"]:
+            raise CommandError("--number-unnumbered requires --releases")
         output = self._open_output(options.get("output"))
         try:
             if options["releases"]:
@@ -158,7 +166,11 @@ class Command(BaseCommand):
             )
 
     def _releases(self, job_ids, options, output) -> None:
-        results = list(backfill_release_versions(job_ids))
+        results = list(
+            backfill_release_versions(
+                job_ids, number_unnumbered=bool(options.get("number_unnumbered"))
+            )
+        )
         outcomes = Counter(result.outcome for result in results)
         self._emit(
             {

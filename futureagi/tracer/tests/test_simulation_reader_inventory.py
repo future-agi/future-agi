@@ -862,6 +862,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why="weekly retention job: deletes rows soft-deleted long ago; no view",
         ),
     },
+    "ee.usage.migration_preconditions": {
+        "DEDUPE_DEFAULTS_SQL": filed(
+            NO_SPAN_TABLE,
+            why="pre-migration dedupe of plan-default entitlements before usage 0043",
+            table="usage_planentitlement",
+        ),
+    },
     "ee.usage.migrations.0015_backfill_plan_and_wallet_credits": {
         "migrate_wallet_to_credits": filed(
             NO_SPAN_TABLE,
@@ -1965,6 +1972,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "DashboardQueryBuilderV2._eval_root_rows": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._exact_filter_replay_source": _DASHBOARD_V2_SOURCE,
         "DashboardQueryBuilderV2._spans_source": _DASHBOARD_V2_SOURCE,
+        "DashboardQueryBuilderV2._wrap_spans_source_with_saved_tags": filed(
+            PROJECT_SET,
+            why=(
+                "saved_tags overlay for dashboard tag queries, scoped to the "
+                "dashboard's project ids"
+            ),
+        ),
         "DashboardQueryBuilderV2.build_raw_metric_group_query": filed(
             NOT_A_USER_READ,
             why="dead code: no file names it",
@@ -3546,6 +3560,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.views.trace": {
+        "_bookmark_reused_id_probe.<locals>.probe": filed(
+            PROJECT_SET,
+            why=(
+                "probes spans for bookmarked trace ids that also appear in "
+                "another project in the request's scoped project set, using "
+                "project_ids taken from the trace list's project manager"
+            ),
+        ),
         "_has_voice_conversation_roots": filed(
             PROJECT_SET,
             why=(

@@ -15,8 +15,13 @@ CHART = REPO / "deploy" / "helm" / "futureagi"
 UPGRADING = CHART / "UPGRADING.md"
 
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
+# chart refuses to render without one ("API key pepper" in the chart README).
+RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+
+
 def _render(*args: str) -> list[dict[str, Any]]:
-    cmd = ["helm", "template", "futureagi", str(CHART), *args]
+    cmd = ["helm", "template", "futureagi", str(CHART), *RENDER_ONLY_PEPPER, *args]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
     return [doc for doc in yaml.safe_load_all(proc.stdout) if doc]
 
@@ -92,11 +97,17 @@ class HelmPostUpgradeHookTests(unittest.TestCase):
                 self.assertIs(pod_spec.get("automountServiceAccountToken"), False)
 
                 container = pod_spec["containers"][0]
+                self.assertEqual(container.get("command"), ["sh", "-eu", "-c"])
+                args = container.get("args") or []
+                self.assertEqual(len(args), 1)
+                script_lines = [line.strip() for line in args[0].splitlines() if line.strip()]
                 self.assertEqual(
-                    container.get("command"),
-                    ["python", "manage.py", "reconcile_oss_upgrade_data"],
+                    script_lines,
+                    [
+                        "python manage.py reconcile_oss_upgrade_data --phase post-rollout",
+                        "python manage.py seal_org_api_keys --status --check",
+                    ],
                 )
-                self.assertEqual(container.get("args"), ["--phase", "post-rollout"])
 
                 env = {e["name"]: e.get("value") for e in container.get("env", [])}
                 self.assertEqual(env.get("SERVICE_TYPE"), "bootstrap")

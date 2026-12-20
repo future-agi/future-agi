@@ -3536,8 +3536,19 @@ class FullLabelRerun(unittest.TestCase):
             return calls, summary + result.stdout
 
     def runs(self, status="completed", **extra):
-        old = {"id": 1, "head_sha": "b" * 40, "created_at": "2026-12-07T09:00:00Z"}
-        new = {"id": 2, "head_sha": self.HEAD, "created_at": "2026-12-07T08:00:00Z"}
+        own = {"full_name": "o/r"}
+        old = {
+            "id": 1,
+            "head_sha": "b" * 40,
+            "created_at": "2026-12-07T09:00:00Z",
+            "head_repository": own,
+        }
+        new = {
+            "id": 2,
+            "head_sha": self.HEAD,
+            "created_at": "2026-12-07T08:00:00Z",
+            "head_repository": own,
+        }
         return [
             {**old, "status": status},
             {**new, "status": status, "run_attempt": 1, **extra},
@@ -3585,6 +3596,26 @@ class FullLabelRerun(unittest.TestCase):
         self.assertEqual(calls, ["POST repos/o/r/actions/runs/2/rerun"])
         self.assertIn("Re-ran Backend CI run 2", summary)
 
+    def test_a_fork_run_on_the_same_head_is_never_re_run(self):
+        fork = {
+            "id": 3,
+            "head_sha": self.HEAD,
+            "created_at": "2026-12-07T10:00:00Z",
+            "status": "completed",
+            "run_attempt": 1,
+            "head_repository": {"full_name": "fork/r"},
+        }
+        calls, summary = self.label_script(
+            {
+                "head": self.HEAD,
+                "runs": [*self.runs(), fork],
+                "plan": ["completed/skipped"],
+            }
+        )
+        # The fork's run is newer, but only this repository's run is re-run.
+        self.assertEqual(calls, ["POST repos/o/r/actions/runs/2/rerun"])
+        self.assertIn("Re-ran Backend CI run 2", summary)
+
     def test_a_run_that_selected_the_suite_is_left_alone(self):
         # Full means its Metrics legs: a "metrics shard N" job exists.
         for status in ("in_progress", "completed"):
@@ -3605,9 +3636,11 @@ class FullLabelRerun(unittest.TestCase):
         # as the batch train reads them (devflow_train.metrics_gap).
         runs = [
             {"id": 2, "head_sha": self.HEAD, "created_at": "2026-12-07T09:00:00Z",
-             "run_started_at": "2026-12-07T09:00:00Z", "status": "completed", "run_attempt": 1},
+             "run_started_at": "2026-12-07T09:00:00Z", "status": "completed", "run_attempt": 1,
+             "head_repository": {"full_name": "o/r"}},
             {"id": 3, "head_sha": self.HEAD, "created_at": "2026-12-07T08:00:00Z",
-             "run_started_at": "2026-12-07T10:00:00Z", "status": "completed", "run_attempt": 2},
+             "run_started_at": "2026-12-07T10:00:00Z", "status": "completed", "run_attempt": 2,
+             "head_repository": {"full_name": "o/r"}},
         ]
         calls, _ = self.label_script(
             {"head": self.HEAD, "runs": runs, "plan": ["completed/skipped"]}

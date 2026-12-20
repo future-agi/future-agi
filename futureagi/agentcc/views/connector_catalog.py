@@ -317,11 +317,17 @@ def _org_catalog_servers_by_app(
                 if discovered and isinstance(refreshed_at, str) and refreshed_at:
                     last_discovered_at = refreshed_at
                 status = "healthy" if enabled else "disabled"
-            elif raw_error:
-                # Only a reported error means unreachable. The gateway also
-                # serves healthy=false with no error for a server it has not
-                # connected yet, and for every per_user server until a member
-                # uses it; those stay "configured" and count as connected.
+            elif raw_error or (
+                raw_healthy is False
+                and bool(refreshed_at)
+                and str(cfg.get("credential_mode") or "").strip().lower() != "per_user"
+            ):
+                # A reported error always means unreachable. A non-per_user
+                # server that previously completed a refresh (last_refreshed_at
+                # set) and later dropped to healthy=false is also unreachable
+                # rather than silently staying configured/connected. Idle
+                # per_user servers and never-refreshed shared servers with no
+                # last_error stay "configured" and count as connected.
                 healthy = False
                 reachable = False
                 discovered = False

@@ -237,6 +237,7 @@ function useFixRunsList({
 
   const { connected } = useEpochSocket({
     enabled: Boolean(allowed && enabled && (hasLive || pageVisible)),
+    environmentId: envId || null,
     onEvent: (msg) => {
       if (msg?.type === "reconnected") {
         queryClient.invalidateQueries({ queryKey: key });
@@ -335,7 +336,10 @@ function useFixRunsList({
 
 export function useFixRun(fixId) {
   const queryClient = useQueryClient();
-  const [socketWanted, setSocketWanted] = useState(false);
+  const [socketTarget, setSocketTarget] = useState({
+    wanted: false,
+    environmentId: null,
+  });
   const dataRef = useRef(null);
   const queueTimerRef = useRef(null);
 
@@ -347,7 +351,9 @@ export function useFixRun(fixId) {
   );
 
   const { connected } = useEpochSocket({
-    enabled: Boolean(fixId && socketWanted),
+    enabled: Boolean(fixId && socketTarget.wanted),
+    environmentId: socketTarget.environmentId,
+    fixRunId: fixId || null,
     onEvent: (msg) => {
       if (!fixId) return;
       if (msg?.type === "reconnected") {
@@ -401,9 +407,16 @@ export function useFixRun(fixId) {
       data &&
       (FIX_LIVE_STATES.has(data.state) || data.eval_grading === "pending"),
   );
+  const nextEnvironmentId = needsLiveSocket
+    ? data?.environment_id || null
+    : null;
   useEffect(() => {
-    setSocketWanted(needsLiveSocket);
-  }, [needsLiveSocket]);
+    setSocketTarget((prev) =>
+      prev.wanted === needsLiveSocket && prev.environmentId === nextEnvironmentId
+        ? prev
+        : { wanted: needsLiveSocket, environmentId: nextEnvironmentId },
+    );
+  }, [needsLiveSocket, nextEnvironmentId]);
   return { fix: data, isLoading, error };
 }
 

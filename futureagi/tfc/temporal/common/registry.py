@@ -67,6 +67,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks.trace_scanner",
     "tracer.tasks.eval_task_sweeper",
     "tracer.tasks.eval_block_alerts",
+    # ClickHouse span tombstones of Postgres trace, session and version deletes
+    "tracer.tasks.span_tombstones",
     # Attachment recording imports/derivatives/sweeps (no-op when disabled)
     "tracer.tasks.attachment_recordings",
     "tracer.services.feed_escalation",
@@ -98,6 +100,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.tasks.hosted_harness_usage",
     "simulate.tasks.hosted_harness_parked",
     "simulate.tasks.hosted_harness_cancel",
+    "simulate.tasks.hosted_harness_key_retirement",
     "simulate.tasks.agent_scans",
     "simulate.tasks.stranded_runs_sweep",
     # The ask's job and its later settle

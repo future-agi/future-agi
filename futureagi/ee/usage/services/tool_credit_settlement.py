@@ -279,7 +279,9 @@ def settle_managed_tool_call(
         if getattr(organization, "pk", None) is not None and isinstance(
             organization, Organization
         ):
-            Organization.objects.select_for_update().filter(pk=organization.pk).first()
+            Organization.objects.select_for_update(no_key=True).filter(
+                pk=organization.pk
+            ).first()
         ManagedCreditAccount.objects.select_for_update().filter(
             organization=organization
         ).first()
@@ -423,7 +425,9 @@ def settle_tool_outbox_spend(
     """
     org_id, billed, parsed_fields = managed_credits._spend_fields(fields)
     try:
-        organization = Organization.objects.select_for_update().get(pk=org_id)
+        organization = Organization.objects.select_for_update(no_key=True).get(
+            pk=org_id
+        )
     except (Organization.DoesNotExist, Exception) as exc:
         from django.core.exceptions import ValidationError as DjangoValidationError
 

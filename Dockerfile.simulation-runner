@@ -51,6 +51,9 @@ RUN printf '%s' "${FI_VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(\.post[0-9]+
     && /opt/alk-venv/bin/python -c "import fi.simulate.hosted.child_entrypoint, fi.simulate.simulation.engines.livekit" \
     && /opt/alk-venv/bin/pip freeze > /opt/alk-venv/requirements.lock
 
+RUN --mount=type=bind,source=futureagi/simulate/alk_redirect_check.py,target=/opt/alk_redirect_check.py \
+    /opt/alk-venv/bin/python -I /opt/alk_redirect_check.py
+
 # The activity reads this to spawn the SDK child.
 ENV ALK_RUNNER_PYTHON=/opt/alk-venv/bin/python
 

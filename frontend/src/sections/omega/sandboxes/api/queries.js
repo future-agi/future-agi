@@ -317,6 +317,18 @@ export function useFileList(id, path, enabled) {
  * when live watch is unsupported or unavailable, and tears down cleanly with
  * zero leaked streams or timers on unmount or when `enabled` becomes false.
  */
+const EXPIRED_RECONNECT_DELAYS_MS = [500, 1_500, 3_000];
+
+function getClosedReason(ev) {
+  const raw =
+    typeof ev?.reason === "string"
+      ? ev.reason
+      : typeof ev?.data?.reason === "string"
+        ? ev.data.reason
+        : "";
+  return raw.trim().toLowerCase();
+}
+
 export function useFileWatch(
   id,
   path = "",
@@ -347,11 +359,37 @@ export function useFileWatch(
     let active = true;
     let serverClosed = false;
     let fallbackTimer = null;
-    let handle = null;
-    const controller = new AbortController();
+    let reconnectTimer = null;
+    let reconnectAttempts = 0;
+    let currentController = null;
+    let currentHandle = null;
+
+    const clearFallbackTimer = () => {
+      if (fallbackTimer !== null) {
+        clearInterval(fallbackTimer);
+        fallbackTimer = null;
+      }
+    };
+
+    const clearReconnectTimer = () => {
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    };
+
+    const closeCurrentStream = () => {
+      const ctrl = currentController;
+      const h = currentHandle;
+      currentController = null;
+      currentHandle = null;
+      ctrl?.abort();
+      h?.close?.();
+    };
 
     const startFallbackPolling = () => {
-      if (!active || fallbackTimer !== null) return;
+      if (!active || serverClosed || fallbackTimer !== null) return;
+      clearReconnectTimer();
       setMode("polling");
       setConnected(false);
       fallbackTimer = setInterval(() => {
@@ -362,28 +400,89 @@ export function useFileWatch(
       }, pollIntervalMs);
     };
 
-    if (typeof api.watchFiles !== "function") {
-      startFallbackPolling();
-    } else {
+    const scheduleExpiredReconnect = () => {
+      if (!active || serverClosed || reconnectTimer !== null) return;
+      if (reconnectAttempts >= EXPIRED_RECONNECT_DELAYS_MS.length) {
+        startFallbackPolling();
+        return;
+      }
+      const delayMs = EXPIRED_RECONNECT_DELAYS_MS[reconnectAttempts];
+      reconnectAttempts += 1;
+      setConnected(false);
+      setMode("reconnecting");
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (!active || serverClosed) return;
+        openStream({ isExpiredReconnect: true });
+      }, delayMs);
+    };
+
+    const openStream = ({ isExpiredReconnect = false } = {}) => {
+      if (!active || serverClosed) return;
+      closeCurrentStream();
+      const controller = new AbortController();
+      currentController = controller;
+      let attemptExpired = false;
+      let opened = false;
+
+      const handleAttemptFailure = () => {
+        if (
+          !active ||
+          controller.signal.aborted ||
+          attemptExpired ||
+          serverClosed
+        ) {
+          return;
+        }
+        if (isExpiredReconnect && !opened) {
+          scheduleExpiredReconnect();
+        } else {
+          startFallbackPolling();
+        }
+      };
+
       try {
-        handle = api.watchFiles(id, {
+        const handle = api.watchFiles(id, {
           path,
           recursive,
           signal: controller.signal,
           onOpen: () => {
-            if (!active) return;
+            if (!active || controller.signal.aborted || serverClosed) return;
+            opened = true;
+            reconnectAttempts = 0;
+            clearFallbackTimer();
+            clearReconnectTimer();
             setMode("live");
             setConnected(true);
+            if (isExpiredReconnect) {
+              void queryClient.invalidateQueries({
+                queryKey: sandboxKeys.sub(scope, id, "files"),
+              });
+            }
           },
           onEvent: (ev) => {
-            if (!active || !ev) return;
+            if (!active || !ev || controller.signal.aborted || serverClosed) {
+              return;
+            }
             if (ev.event === "heartbeat") {
+              opened = true;
+              reconnectAttempts = 0;
               setMode("live");
               setConnected(true);
               return;
             }
             if (ev.event === "closed") {
+              const reason = getClosedReason(ev);
+              if (reason === "expired") {
+                attemptExpired = true;
+                closeCurrentStream();
+                scheduleExpiredReconnect();
+                return;
+              }
               serverClosed = true;
+              clearReconnectTimer();
+              clearFallbackTimer();
+              closeCurrentStream();
               setConnected(false);
               setMode("idle");
               void queryClient.invalidateQueries({
@@ -413,6 +512,8 @@ export function useFileWatch(
                 seq: ev.seq,
                 at: ev.at,
               };
+              opened = true;
+              reconnectAttempts = 0;
               setMode("live");
               setConnected(true);
               setLastEvent(changeEvent);
@@ -424,32 +525,53 @@ export function useFileWatch(
           },
         });
 
+        if (
+          currentController === controller &&
+          !controller.signal.aborted &&
+          !attemptExpired &&
+          !serverClosed
+        ) {
+          currentHandle = handle;
+        } else {
+          handle?.close?.();
+          return;
+        }
+
         Promise.resolve(handle?.done).then(
           (result) => {
-            if (!active || controller.signal.aborted || serverClosed) return;
+            if (
+              !active ||
+              controller.signal.aborted ||
+              attemptExpired ||
+              serverClosed
+            ) {
+              return;
+            }
             if (result?.closed === true) return;
             if (result?.ok === false || result?.ended === true) {
-              startFallbackPolling();
+              handleAttemptFailure();
             }
           },
           () => {
-            if (!active || controller.signal.aborted || serverClosed) return;
-            startFallbackPolling();
+            handleAttemptFailure();
           },
         );
       } catch {
-        startFallbackPolling();
+        handleAttemptFailure();
       }
+    };
+
+    if (typeof api.watchFiles !== "function") {
+      startFallbackPolling();
+    } else {
+      openStream();
     }
 
     return () => {
       active = false;
-      controller.abort();
-      handle?.close?.();
-      if (fallbackTimer !== null) {
-        clearInterval(fallbackTimer);
-        fallbackTimer = null;
-      }
+      clearReconnectTimer();
+      clearFallbackTimer();
+      closeCurrentStream();
     };
   }, [api, enabled, id, path, pollIntervalMs, queryClient, recursive, scope]);
 

@@ -42,7 +42,6 @@ export default function ErrorState({
             variant="outlined"
             color="inherit"
             size="small"
-            disabled={Boolean(retrying)}
             aria-busy={retrying ? "true" : undefined}
             startIcon={
               retrying ? (

@@ -43,6 +43,7 @@ from django.http.request import RawPostDataException
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from drf_yasg import openapi
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException
@@ -189,6 +190,7 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
     is_read_budget_error,
 )
+from tracer.services.clickhouse.v2 import span_writer
 from tracer.services.clickhouse.v2 import trajectory_hydration as _trajectory_hydration
 from tracer.services.clickhouse.v2.physical_span_detail_reads import (
     PhysicalSpanDetailError,
@@ -203,6 +205,7 @@ from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_SPAN,
     InvalidTagsError,
     SavedTagsError,
+    clamp_redacted_tag_items,
     normalize_tag_items,
     span_project_in_scope,
     write_saved_tags,
@@ -254,6 +257,7 @@ from tracer.utils.create_otel_span import (
     SpanIdCollisionError,
     admitted_otel_spans,
     insert_changed_span,
+    mirrored_otel_spans,
     prepare_otel_span,
     scrub_pii_in_otel_spans,
     scrub_pii_in_span_rows,
@@ -276,13 +280,21 @@ from tracer.utils.helper import (
 from tracer.utils.otel import (
     NumberFieldError,
     ResourceLimitError,
-    calculate_cost_from_tokens,
+    calculate_cost,
 )
 from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.skill_attributes import (
     drop_skill_read_markers,
     drop_skill_read_markers_from_text,
+)
+from tracer.utils.skill_files_read import (
+    events_as_sent,
+    file_attributes_as_sent,
+    nonspan_attributes,
+    nonspan_attributes_as_sent,
+    stored_events,
+    stored_file_attributes,
 )
 from tracer.utils.sql_queries import SQL_query_handler
 
@@ -970,8 +982,10 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
 def _collector_span_project(request, span_id: str) -> Project | None:
     """The caller's project that holds ``span_id`` in ClickHouse, for a span with
     no Postgres row; ``None`` when no project the caller can write holds it."""
-    projects = getattr(Project, "no_workspace_objects", Project.objects).filter(
-        _project_workspace_scope_q(request, project_prefix=""), deleted=False
+    projects = (
+        getattr(Project, "no_workspace_objects", Project.objects)
+        .using("default")
+        .filter(_project_workspace_scope_q(request, project_prefix=""), deleted=False)
     )
     project_id = span_project_in_scope(span_id, projects.values_list("id", flat=True))
     return projects.filter(id=project_id).first() if project_id else None
@@ -1092,13 +1106,19 @@ class _RecalculateLeftNoResult(Exception):
     ``HANDED_TO_TASK`` (the task's engine took the recompute over).
     """
 
-    def __init__(self, outcome: str = RESTORED):
+    def __init__(self, outcome: str = RESTORED, *, detail: str | None = None):
         super().__init__()
         self.outcome = outcome
+        self.detail = detail
 
     @property
     def message(self) -> str:
-        return _LEFT_NO_RESULT_MESSAGES[self.outcome]
+        base = _LEFT_NO_RESULT_MESSAGES[self.outcome]
+        if not self.detail:
+            return base
+        if self.outcome == LEFT_RETIRED:
+            return f"{base} {self.detail}"
+        return self.detail
 
 
 _LEFT_NO_RESULT_MESSAGES = {
@@ -1142,7 +1162,10 @@ def _recompute_task_result(previous, entry, feedback_id, *, accepted=None):
 
     See ``tracer.services.eval_tasks.recalculate``.
     """
-    from tracer.services.eval_tasks.run_entry import run_entry
+    from tracer.services.eval_tasks.run_entry import (
+        run_entry,
+        usage_limit_refusal_message,
+    )
 
     try:
         if accepted is not None:
@@ -1166,6 +1189,15 @@ def _recompute_task_result(previous, entry, feedback_id, *, accepted=None):
             eval_task_id=str(previous.eval_task_id),
             status=str(status),
         )
+        usage_message: str | None = None
+        if status == EvalEntryStatus.SKIPPED:
+            skipped_reason = (
+                EvalLogger.objects.using("default")
+                .filter(pk=entry.pk)
+                .values_list("skipped_reason", flat=True)
+                .first()
+            )
+            usage_message = usage_limit_refusal_message(skipped_reason)
         outcome = abandon_recalculation(
             entry,
             previous,
@@ -1176,7 +1208,10 @@ def _recompute_task_result(previous, entry, feedback_id, *, accepted=None):
             if status in (EvalEntryStatus.ERRORED, EvalEntryStatus.SKIPPED)
             else (EvalEntryStatus.RUNNING if status == "deleted" else None),
         )
-        raise _RecalculateLeftNoResult(outcome)
+        raise _RecalculateLeftNoResult(
+            outcome,
+            detail=usage_message if outcome in (RESTORED, LEFT_RETIRED) else None,
+        )
     keep_replacement(entry, previous)
     return True
 
@@ -1689,7 +1724,6 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 return default
 
         # Build span_attributes from the raw JSON string or decomposed maps
-
         span_attrs_raw = row.get("span_attributes") or "{}"
         try:
             span_attrs = (
@@ -1711,8 +1745,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         for k, v in (row.get("attrs_bool") or {}).items():
             span_attrs.setdefault(k, bool(v))
         # Build metadata from CH JSON column
-        metadata_raw = row.get("metadata_json") or "{}"
-        metadata = _parse_json(metadata_raw, default={})
+        metadata = nonspan_attributes(row.get("metadata_json"))
 
         observation_span = {
             "id": str(row["id"]),
@@ -1751,10 +1784,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             "status_message": row.get("status_message"),
             "tags": _parse_json(row.get("tags"), default=[]),
             "metadata": metadata,
-            "span_events": _parse_json(row.get("span_events"), default=[]),
+            "span_events": stored_events(row.get("span_events")),
             "provider": provider,
             "provider_logo": PROVIDER_LOGOS.get(provider.lower()) if provider else None,
-            "span_attributes": span_attrs,
+            "span_attributes": stored_file_attributes(span_attrs, ch_numbers=True),
             "custom_eval_config": (
                 str(row["custom_eval_config_id"])
                 if row.get("custom_eval_config_id")
@@ -1789,7 +1822,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 .replace("+00:00", "Z"),
                 service_name=row["service_name"],
                 _version=row["_version"],
-                resource_attributes=_parse_json(row.get("resource_attrs"), default={}),
+                resource_attributes=nonspan_attributes(row.get("resource_attrs")),
                 span_attributes=merge_span_attributes(
                     row.get("attrs_string"),
                     row.get("attrs_number"),
@@ -2120,6 +2153,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             {"observation_span": observation_span, "evals_metrics": evals_metrics}
         )
 
+    @swagger_auto_schema(
+        responses={
+            400: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
+    )
     @action(detail=False, methods=["get"])
     def retrieve_loading(self, request, *args, **kwargs):
         # CH25-TODO: this endpoint serves "still computing" placeholders
@@ -2140,10 +2179,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     project__organization=_get_request_organization(request),
                 )
             except ObservationSpan.DoesNotExist:
-                logger.exception(
-                    f"Observation span with id {observation_span_id} does not exist for this organization."
+                logger.warning(
+                    "observation_span_loading_not_found",
+                    observation_span_id=str(observation_span_id),
                 )
-                return self._gm.bad_request(
+                return self._gm.not_found(
                     get_error_message("OBSERVATION_SPAN_NOT_FOUND")
                 )
 
@@ -2360,6 +2400,18 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 if relation_error:
                     return self._gm.bad_request(relation_error)
 
+                # A field without file evidence is kept as sent, and text that
+                # loses evidence stays text, so redaction below reads each field
+                # in the form it was sent.
+                for field, sanitize in (
+                    ("span_attributes", file_attributes_as_sent),
+                    ("eval_attributes", file_attributes_as_sent),
+                    ("resource_attributes", nonspan_attributes_as_sent),
+                    ("span_events", events_as_sent),
+                ):
+                    if observation_span.get(field) is not None:
+                        observation_span[field] = sanitize(observation_span[field])
+
                 # A sender's Observe cost, including zero, takes precedence over an estimate.
                 if (
                     observation_span["project"].trace_type == "observe"
@@ -2383,7 +2435,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 prompt_tokens = observation_span.get("prompt_tokens") or 0
                 completion_tokens = observation_span.get("completion_tokens") or 0
                 model = observation_span.get("model")
-                cost = calculate_cost_from_tokens(
+                raw_span_attrs = observation_span.get("span_attributes")
+                cost_attrs = (
+                    dict(raw_span_attrs) if isinstance(raw_span_attrs, dict) else {}
+                )
+                cost = calculate_cost(
+                    attributes=cost_attrs,
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
                     model=model,
@@ -2398,7 +2455,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         observation_span.get("start_time"),
                         observation_span.get("end_time"),
                     ),
+                    observation_type=observation_span.get("observation_type") or "",
+                    total_tokens=observation_span.get("total_tokens"),
                 )
+                if isinstance(raw_span_attrs, dict) and "fi.cost.kind" in cost_attrs:
+                    raw_span_attrs["fi.cost.kind"] = cost_attrs["fi.cost.kind"]
 
                 observation_span["cost"] = cost
 
@@ -2422,6 +2483,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     ids.append(span.pk)
                 if ordinary:
                     ObservationSpan.objects.bulk_create(ordinary)
+                span_writer.mirror_stored_spans_on_commit(ids)
             if not ids:
                 return self._gm.bad_request(ID_REFUSAL)
             result: dict[str, object] = {"Observation Span IDs": ids}
@@ -2486,7 +2548,19 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         if "project" not in row:
             row["project"] = serializer.instance.project
         scrub_pii_in_span_rows([row])
-        return serializer.save(**row)
+        # An update that moves the span to another project, trace, type or
+        # hour retires its old ClickHouse key with this stored pre-image.
+        previous: list[dict[str, Any]] | None = []
+        if serializer.instance is not None and span_writer.span_dual_write_enabled():
+            previous = span_writer.stored_span_rows([serializer.instance.pk])
+        span = serializer.save(**row)
+        # A pre-image that could not be read cannot retire the old key, so
+        # nothing is sent (stored_span_rows logged it).
+        if previous is not None:
+            span_writer.mirror_stored_spans_on_commit(
+                [span.pk], previous_spans=previous
+            )
+        return span
 
     def perform_update(self, serializer):
         try:
@@ -2500,6 +2574,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         except Exception as exc:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("span_update_failed", error_type=type(exc).__name__)
             raise APIException("The span could not be updated.") from None
+
+    def perform_destroy(self, instance):
+        # The delete is a soft delete that saves the row, so the stored row
+        # carries the deletion and its newer updated_at to ClickHouse.
+        super().perform_destroy(instance)
+        span_writer.mirror_stored_spans_on_commit([instance.pk])
 
     def create(self, request, *args, **kwargs):
         try:
@@ -2592,7 +2672,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 data_arr, organization_id, workspace_id, pricing_models=pricing_models
             )
 
-            with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+            # The pool is shut down first, so every stored span has added its
+            # row before the request's spans are mirrored in one insert.
+            with (
+                mirrored_otel_spans() as span_rows,
+                concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor,
+            ):
                 # Every span is converted and scrubbed before the first is
                 # stored: when conversion or the scrub fails for any of them,
                 # none is stored. Multi-span requests carrying a changed primary
@@ -2633,11 +2718,15 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 if len(admitted) > 1 and any(p.get("changed_pk") for p in admitted):
                     with transaction.atomic(using="default"):
                         for parsed in admitted:
-                            observation_span = store_otel_span(parsed, organization_id)
+                            observation_span = store_otel_span(
+                                parsed, organization_id, span_rows
+                            )
                             created_span_ids.append(observation_span.id)
                 else:
                     stored = [
-                        executor.submit(store_otel_span, parsed, organization_id)
+                        executor.submit(
+                            store_otel_span, parsed, organization_id, span_rows
+                        )
                         for parsed in admitted
                     ]
 
@@ -2958,7 +3047,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request("Observation span not found")
             row: dict[str, Any] = {"project": project, "tags": tags}
             scrub_pii_in_span_rows([row])
-            tags = row["tags"]
+            tags = clamp_redacted_tag_items(row["tags"])
             if span is not None:
                 span.tags = tags
                 span.save(update_fields=["tags"])
@@ -3002,7 +3091,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             row = {"project": span.project, "tags": tags}
             scrub_pii_in_span_rows([row])
             span.tags = row["tags"]
-            span.save(update_fields=["tags"])
+            # updated_at versions the ClickHouse copy of the edit.
+            span.save(update_fields=["tags", "updated_at"])
+            span_writer.mirror_stored_spans_on_commit([span.pk])
             return self._gm.success_response({"id": str(span.id), "tags": span.tags})
         except ObservationSpan.DoesNotExist:
             return self._gm.bad_request("Observation span not found")
@@ -7536,6 +7627,14 @@ def fetch_children_span_ids(root_span: ObservationSpan):
         return []
 
 
+def _stored_span_events(value):
+    """Drop file-read evidence and keep the value's form (JSON text or list)."""
+    if value is None:
+        return None
+    events = stored_events(value)
+    return json.dumps(events) if isinstance(value, str) else events
+
+
 def fetch_children(root_span: ObservationSpan):
     try:
         close_old_connections()
@@ -7554,7 +7653,7 @@ def fetch_children(root_span: ObservationSpan):
                 "total_tokens": row[5],
                 "latency_ms": row[6],
                 "completion_tokens": row[7],
-                "span_events": row[8],
+                "span_events": _stored_span_events(row[8]),
                 "trace_id": row[9],
                 "cost": row[10],
             }
@@ -7588,7 +7687,7 @@ def fetch_children(root_span: ObservationSpan):
             "total_tokens": root_span.total_tokens,
             "latency_ms": root_span.latency_ms,
             "completion_tokens": root_span.completion_tokens,
-            "span_events": root_span.span_events,
+            "span_events": _stored_span_events(root_span.span_events),
             "total_evals_count": eval_counts.get(root_span.id, 0),
             "total_annotations_count": annotation_counts.get(root_span.trace.id, 0),
             "trace_id": str(root_span.trace.id),

@@ -491,6 +491,51 @@ def preserve_checks_list_policy_refs(
     return result
 
 
+def encrypt_rule_secrets_into_ui_policy(
+    raw_rules: list[Any], ui_policy: AgentccGuardrailPolicy
+) -> list[Any]:
+    """Encrypt plaintext rule credentials into ``ui_policy`` and link each rule.
+
+    For an org-config save whose ``guardrails.checks`` is a list and whose
+    ``rules`` carry plaintext credentials. A rule with a plaintext credential
+    is mirrored into ``ui_policy`` with the credential encrypted, keeps the
+    sentinel in its place and gets ``_policy``. Every other rule is returned
+    as sent.
+    """
+    result: list[Any] = []
+    ui_checks: list[dict[str, Any]] = (
+        copy.deepcopy(ui_policy.checks) if isinstance(ui_policy.checks, list) else []
+    )
+    changed = False
+    for rule in raw_rules:
+        name = rule.get("name") if isinstance(rule, dict) else None
+        if not (
+            isinstance(name, str) and name and has_plaintext_guardrail_secret(rule)
+        ):
+            result.append(rule)
+            continue
+        clean = strip_internal_check_keys(copy.deepcopy(rule))
+        cfg = clean["config"]
+        submitted = {
+            key
+            for key, value in cfg.items()
+            if key in SENSITIVE_KEYS and value and value != ENCRYPTED_SENTINEL
+        }
+        _merge_check_secrets_into_ui_policy(
+            ui_policy, name, clean, submitted_keys=submitted
+        )
+        ui_checks = _upsert_ui_policy_check(ui_checks, _policy_check_entry(name, clean))
+        changed = True
+        result.append({**clean, "_policy": str(ui_policy.id)})
+
+    if changed:
+        ui_policy.checks = ui_checks
+        ui_policy.save(
+            update_fields=["checks", "encrypted_check_configs", "updated_at"]
+        )
+    return result
+
+
 def submitted_guardrail_secret_keys(guardrails_patch: object) -> dict[str, set[str]]:
     """Collect sensitive config keys submitted as plaintext in a guardrail patch."""
     if not isinstance(guardrails_patch, dict):
@@ -912,3 +957,49 @@ def sync_guardrail_policies(org, user=None, *, push=True):
             policy_count=len(policies),
         )
     return synced
+
+
+# --- Gateway V2 additive helpers ---
+def policy_guardrails(org):
+    """The guardrails section a policy sync writes for ``org``, and the number
+    of policies it merged: the checks of the org's active global policies,
+    by priority, the last policy winning per check name, as a checks list
+    whose entries name their policy (``_policy``).
+
+    The Guardrails page's switch and edit on such a section write the version
+    they save with this section too (guardrail_policy_checks), so a later
+    sync keeps what they changed.
+    """
+    # Gather only SCOPE_GLOBAL active policies ordered by priority
+    policies = list(
+        AgentccGuardrailPolicy.no_workspace_objects.filter(
+            organization=org,
+            is_active=True,
+            deleted=False,
+            scope=AgentccGuardrailPolicy.SCOPE_GLOBAL,
+        ).order_by("priority", "name")
+    )
+
+    # Merge checks — last policy wins per check name
+    merged_checks = {}
+    for policy in policies:
+        for check in policy.checks:
+            name = check.get("name")
+            if name:
+                merged_checks[name] = {
+                    **check,
+                    "_policy": str(policy.id),
+                    "_policy_name": policy.name,
+                    "_mode": policy.mode,
+                    "_scope": policy.scope,
+                }
+
+    # With no check left in any active global policy, the section is an empty
+    # checks list, which the push sends as an empty section, so the gateway
+    # stops running the checks it had. Earlier releases stored
+    # {"enabled": false, "checks": []} here, a push the gateway contract
+    # refused (release round 6B, fix (a)).
+    merged_guardrails = {"checks": list(merged_checks.values())}
+    if merged_checks:
+        merged_guardrails = {"enabled": True, **merged_guardrails}  # type: ignore[dict-item]
+    return merged_guardrails, len(policies)

@@ -214,7 +214,8 @@ class TestListAgentDefinitions:
                 deleted=False,
             )
             AgentDefinition.objects.filter(pk=agent.pk).update(
-                created_at=base_time + timedelta(minutes=idx * 10)
+                created_at=base_time + timedelta(minutes=idx * 10),
+                updated_at=base_time + timedelta(minutes=idx * 10),
             )
             created.append(agent)
 
@@ -252,6 +253,110 @@ class TestListAgentDefinitions:
         assert pinned_ids[0] == str(agent_p.id)
         assert len(pinned_ids) == len(set(pinned_ids)) == 4
         assert set(pinned_ids) == set(unpinned_ids)
+
+    def test_an_older_agent_used_just_now_lists_first(self, auth_client, organization):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        base_time = timezone.now() - timedelta(hours=4)
+        agents = []
+        for idx, name in enumerate(["Oldest", "Middle", "Newest"]):
+            agent = AgentDefinition.objects.create(
+                organization=organization,
+                agent_name=name,
+                agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+                provider="openai",
+                inbound=False,
+                deleted=False,
+            )
+            stamp = base_time + timedelta(minutes=idx * 10)
+            AgentDefinition.objects.filter(pk=agent.pk).update(
+                created_at=stamp, updated_at=stamp
+            )
+            agents.append(agent)
+        oldest, middle, newest = agents
+
+        # A new version of the oldest agent is use of it.
+        oldest.create_version(
+            description="again", commit_message="again", status="draft"
+        )
+
+        response = auth_client.get("/simulate/agent-definitions/")
+        assert response.status_code == status.HTTP_200_OK
+        assert [row["id"] for row in response.json()["results"]] == [
+            str(oldest.id),
+            str(newest.id),
+            str(middle.id),
+        ]
+
+    def test_equal_update_times_page_without_repeats_or_gaps(
+        self, auth_client, organization
+    ):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        stamp = timezone.now() - timedelta(hours=1)
+        ordered = []
+        # Five agents share one updated time; two share a created time as
+        # well, so only the id can break their tie. Created times run against
+        # creation order so the old order (created, id) cannot pass this.
+        for idx in range(5):
+            agent = AgentDefinition.objects.create(
+                organization=organization,
+                agent_name=f"Tied {idx}",
+                agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+                provider="openai",
+                inbound=False,
+                deleted=False,
+            )
+            AgentDefinition.objects.filter(pk=agent.pk).update(
+                created_at=stamp - timedelta(minutes=(idx // 2) * 5),
+                updated_at=stamp,
+            )
+            ordered.append(agent.pk)
+        # One more, updated earlier but created later: the old order puts it
+        # first, the new one last.
+        late = AgentDefinition.objects.create(
+            organization=organization,
+            agent_name="Created late, updated early",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            provider="openai",
+            inbound=False,
+            deleted=False,
+        )
+        AgentDefinition.objects.filter(pk=late.pk).update(
+            created_at=stamp + timedelta(minutes=30),
+            updated_at=stamp - timedelta(minutes=30),
+        )
+        expected = [
+            str(pk)
+            for pk in AgentDefinition.objects.filter(organization=organization)
+            .order_by("-updated_at", "-created_at", "-id")
+            .values_list("pk", flat=True)
+        ]
+        assert expected[-1] == str(late.pk)
+
+        for extra in ("", f"&agent_definition_id={ordered[0]}"):
+            seen = []
+            page = 1
+            while True:
+                response = auth_client.get(
+                    f"/simulate/agent-definitions/?page={page}&limit=2{extra}"
+                )
+                assert response.status_code == status.HTTP_200_OK
+                body = response.json()
+                seen.extend(row["id"] for row in body["results"])
+                if not body.get("next"):
+                    break
+                page += 1
+            assert len(seen) == len(set(seen)) == 6
+            if not extra:
+                assert seen == expected
+            else:
+                assert seen[0] == str(ordered[0])
+                assert seen[1:] == [e for e in expected if e != str(ordered[0])]
 
     def test_pagination(self, auth_client, agent_definition, agent_definition_text):
         response = auth_client.get("/simulate/agent-definitions/?page=1&limit=1")

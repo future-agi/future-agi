@@ -38,6 +38,7 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
 from tracer.services.eval_tiles import build_eval_rollup
 from tracer.utils.helper import _normalize_eval_output_type
 from tracer.utils.semantic_conventions import AttributeAliases
+from tracer.utils.skill_files_read import nonspan_attributes, stored_events
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -672,8 +673,7 @@ def retrieve_trace_detail_ch(
             row.get("span_attributes"),
         )
         # Build metadata from CH JSON column
-        metadata_raw = row.get("metadata_json") or "{}"
-        metadata = _parse_json(metadata_raw, default={})
+        metadata = nonspan_attributes(row.get("metadata_json"))
 
         raw_custom_eval_config_id = (
             str(row["custom_eval_config_id"])
@@ -717,7 +717,7 @@ def retrieve_trace_detail_ch(
             "status_message": row.get("status_message"),
             "tags": saved_span_tags.get(span_id, ingested_span_tags[span_id]),
             "metadata": metadata,
-            "span_events": _parse_json(row.get("span_events"), default=[]),
+            "span_events": stored_events(row.get("span_events")),
             "provider": provider,
             "provider_logo": (
                 PROVIDER_LOGOS.get(provider.lower()) if provider else None

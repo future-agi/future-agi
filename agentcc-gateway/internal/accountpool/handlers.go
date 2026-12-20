@@ -14,10 +14,29 @@ const maxAccountPoolBodyBytes = 64 << 10 // 64 KiB
 // It MUST fail closed (returning ErrUnauthenticated) whenever the request is unauthenticated.
 type CallerResolver func(r *http.Request) (Caller, error)
 
+// HeaderMirrorCredentials opts trusted server-to-server admin-token proxies
+// into receiving fresh OAuth credential material so Django can encrypt and
+// mirror it in Postgres for store-loss durability.
+const HeaderMirrorCredentials = "X-Agentcc-Mirror-Credentials"
+
 // HTTPHandler exposes the /v1/account-pools* REST API with strict authentication enforcement.
 type HTTPHandler struct {
-	mgr           *Manager
-	resolveCaller CallerResolver
+	mgr               *Manager
+	resolveCaller     CallerResolver
+	trustedAdminCheck func(*http.Request) bool
+}
+
+// SetTrustedAdminCheck installs a verifier that identifies trusted internal
+// admin-token requests allowed to request OAuth mirror credentials.
+func (h *HTTPHandler) SetTrustedAdminCheck(fn func(*http.Request) bool) {
+	h.trustedAdminCheck = fn
+}
+
+func (h *HTTPHandler) wantsMirrorCredentials(r *http.Request) bool {
+	if h == nil || h.trustedAdminCheck == nil || r == nil {
+		return false
+	}
+	return h.trustedAdminCheck(r) && strings.TrimSpace(r.Header.Get(HeaderMirrorCredentials)) == "1"
 }
 
 // NewHTTPHandler creates an HTTPHandler backed by mgr and resolveCaller.
@@ -184,9 +203,17 @@ func (h *HTTPHandler) RefreshOAuth(w http.ResponseWriter, r *http.Request) {
 		writePoolError(w, http.StatusBadRequest, "invalid_request", "account id is required")
 		return
 	}
-	view, err := h.mgr.RefreshAccountOAuth(r.Context(), caller, id)
+	view, mat, err := h.mgr.RefreshAccountOAuthWithMaterial(r.Context(), caller, id)
 	if err != nil {
 		writeMappedError(w, err)
+		return
+	}
+	if h.wantsMirrorCredentials(r) {
+		matCopy := mat
+		writePoolJSON(w, http.StatusOK, map[string]any{
+			"account":     view,
+			"credentials": &matCopy,
+		})
 		return
 	}
 	writePoolJSON(w, http.StatusOK, view)
@@ -252,11 +279,16 @@ func (h *HTTPHandler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 		writeMappedError(w, err)
 		return
 	}
-	writePoolJSON(w, http.StatusOK, OAuthCallbackResult{
+	res := OAuthCallbackResult{
 		Account:  view,
 		Provider: pending.Provider,
 		State:    state,
-	})
+	}
+	if h.wantsMirrorCredentials(r) {
+		matCopy := mat
+		res.Credentials = &matCopy
+	}
+	writePoolJSON(w, http.StatusOK, res)
 }
 
 // ExchangeOAuth handles POST /v1/account-pools/oauth/exchange (and /-/account-pools/oauth/exchange)
@@ -281,11 +313,16 @@ func (h *HTTPHandler) ExchangeOAuth(w http.ResponseWriter, r *http.Request) {
 		writeMappedError(w, err)
 		return
 	}
-	writePoolJSON(w, http.StatusOK, OAuthCallbackResult{
+	res := OAuthCallbackResult{
 		Account:  view,
 		Provider: pending.Provider,
 		State:    pending.State,
-	})
+	}
+	if h.wantsMirrorCredentials(r) {
+		matCopy := mat
+		res.Credentials = &matCopy
+	}
+	writePoolJSON(w, http.StatusOK, res)
 }
 
 // ListModels handles GET /v1/account-pools/models.

@@ -4,7 +4,15 @@
 // is the path a browser takes from a Django error envelope to the hook's
 // result and the app's toast, which the page tests stub out.
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
 import {
   QueryCache,

@@ -103,12 +103,20 @@ describe("Sandbox API quickstart HTTP snippet", () => {
     expect(modal.textContent).toContain(
       `os.environ["FI_BASE_URL"] = "${expectedBase}"`,
     );
+    expect(modal.textContent).toContain('os.environ.setdefault("FI_API_KEY"');
+    expect(modal.textContent).toContain(
+      'os.environ.setdefault("FI_SECRET_KEY"',
+    );
     expect(modal.textContent).toContain("from fi.sandbox import Sandbox");
     expect(modal.textContent).not.toContain("omega_client");
     expect(modal.textContent).not.toContain("future-agi/tap/omega");
 
     fireEvent.click(screen.getByTestId("sdk-tab-cli"));
     expect(modal.textContent).toContain(`export FI_BASE_URL='${expectedBase}'`);
+    expect(modal.textContent).toContain('export FI_API_KEY="${FI_API_KEY:-');
+    expect(modal.textContent).toContain(
+      'export FI_SECRET_KEY="${FI_SECRET_KEY:-',
+    );
     expect(modal.textContent).toContain("futureagi sandbox create");
   });
 
@@ -121,15 +129,29 @@ describe("Sandbox API quickstart HTTP snippet", () => {
 
       const pyCode = snippets.python.code;
       const pyEnvIdx = pyCode.indexOf(`os.environ["FI_BASE_URL"] = "${BASE}"`);
+      const pyApiKeyIdx = pyCode.indexOf('os.environ.setdefault("FI_API_KEY"');
+      const pySecretKeyIdx = pyCode.indexOf(
+        'os.environ.setdefault("FI_SECRET_KEY"',
+      );
       const pyImportIdx = pyCode.indexOf("from fi.sandbox import Sandbox");
       expect(pyEnvIdx).toBeGreaterThan(-1);
+      expect(pyApiKeyIdx).toBeGreaterThan(pyEnvIdx);
+      expect(pySecretKeyIdx).toBeGreaterThan(pyApiKeyIdx);
       expect(pyImportIdx).toBeGreaterThan(pyEnvIdx);
+      expect(pyImportIdx).toBeGreaterThan(pySecretKeyIdx);
 
       const cliCode = snippets.cli.code;
       const cliEnvIdx = cliCode.indexOf(`export FI_BASE_URL='${BASE}'`);
+      const cliApiKeyIdx = cliCode.indexOf('export FI_API_KEY="${FI_API_KEY:-');
+      const cliSecretKeyIdx = cliCode.indexOf(
+        'export FI_SECRET_KEY="${FI_SECRET_KEY:-',
+      );
       const cliCmdIdx = cliCode.indexOf("futureagi sandbox ");
       expect(cliEnvIdx).toBeGreaterThan(-1);
+      expect(cliApiKeyIdx).toBeGreaterThan(cliEnvIdx);
+      expect(cliSecretKeyIdx).toBeGreaterThan(cliApiKeyIdx);
       expect(cliCmdIdx).toBeGreaterThan(cliEnvIdx);
+      expect(cliCmdIdx).toBeGreaterThan(cliSecretKeyIdx);
     }
   });
 

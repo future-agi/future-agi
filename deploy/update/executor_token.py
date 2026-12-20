@@ -63,15 +63,6 @@ def shell_text(env_name: str) -> str:
     )
 
 
-def unwritten_text(kind: str, how: str) -> str:
-    """Why a production or unattended run leaves a missing value, and what to do: names only."""
-
-    return (
-        f"{NAME} is missing or empty, and "
-        f"bin/update does not write it on {kind} runs; custom code evals need one: {how}"
-    )
-
-
 def new_token() -> str:
     try:
         value = secrets.token_hex(32)
