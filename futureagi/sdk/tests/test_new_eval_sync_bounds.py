@@ -65,18 +65,18 @@ class _Clock:
 
 
 def _batch_kwargs(**overrides):
-    kwargs = dict(
-        eval_template=SimpleNamespace(id=uuid4(), name="groundedness", config={}),
-        inputs={"text": ["first", "second", "third"]},
-        model="gpt-4o-mini",
-        user=SimpleNamespace(id=uuid4()),
-        workspace=SimpleNamespace(id=uuid4()),
-        eval_config={},
-        error_localizer_enabled=False,
-        trace_eval=False,
-        custom_eval_name=None,
-        span_id=None,
-    )
+    kwargs = {
+        "eval_template": SimpleNamespace(id=uuid4(), name="groundedness", config={}),
+        "inputs": {"text": ["first", "second", "third"]},
+        "model": "gpt-4o-mini",
+        "user": SimpleNamespace(id=uuid4()),
+        "workspace": SimpleNamespace(id=uuid4()),
+        "eval_config": {},
+        "error_localizer_enabled": False,
+        "trace_eval": False,
+        "custom_eval_name": None,
+        "span_id": None,
+    }
     kwargs.update(overrides)
     return kwargs
 
@@ -157,11 +157,27 @@ def test_new_eval_rejects_sync_batch_exceeding_limit_before_execution(
 
 @pytest.mark.django_db
 def test_new_eval_default_sync_batch_cap_is_twenty(sdk_client, eval_template):
+    # The request serializer already caps batches of two or more string lists
+    # at 3 items; a single-key batch is bounded only by this cap.
+    eval_template.config = {**eval_template.config, "required_keys": ["input"]}
+    eval_template.save(update_fields=["config"])
+
+    def post(size):
+        return sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": eval_template.name,
+                "inputs": {"input": [f"i{n}" for n in range(size)]},
+                "is_async": False,
+            },
+            format="json",
+        )
+
     with patch(
         "sdk.views.evaluations._run_batched_standalone_eval", return_value=[]
     ) as run_batched:
-        at_cap = _post(sdk_client, eval_template, [f"i{n}" for n in range(20)])
-        over_cap = _post(sdk_client, eval_template, [f"i{n}" for n in range(21)])
+        at_cap = post(20)
+        over_cap = post(21)
 
     assert at_cap.status_code == 200, at_cap.data
     assert over_cap.status_code == 400, over_cap.data
@@ -197,13 +213,15 @@ def test_new_eval_allows_async_batch_exceeding_sync_limit(
 def test_new_eval_rejects_mismatched_batched_input_list_lengths(
     sdk_client, eval_template
 ):
+    # The request serializer compares only string lists; a nested list beside
+    # a string list of another length reaches the view.
     with patch("sdk.views.evaluations._run_batched_standalone_eval") as run_batched:
         response = sdk_client.post(
             "/sdk/api/v1/new-eval/",
             {
                 "eval_name": eval_template.name,
                 "inputs": {
-                    "input": ["a", "b"],
+                    "input": [["a"], ["b"]],
                     "output": ["x", "y", "z"],
                 },
                 "is_async": False,
