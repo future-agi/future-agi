@@ -62,8 +62,8 @@ pepper_env_value() { # VAR; returns nonzero rather than guessing on unsafe synta
 prepare_mcp_state_keys() {
   local current part space before generated count=0
   local -a entries=()
-  # Go strings.TrimSpace's exact Unicode whitespace, independent of the locale.
-  local -a spaces=($' ' $'\t' $'\n' $'\v' $'\f' $'\r' '\u0085' '\u00a0' '\u1680' '\u2000' '\u2001' '\u2002' '\u2003' '\u2004' '\u2005' '\u2006' '\u2007' '\u2008' '\u2009' '\u200a' '\u2028' '\u2029' '\u202f' '\u205f' '\u3000')
+  # Go strings.TrimSpace's exact Unicode whitespace as UTF-8 bytes, independent of the locale.
+  local -a spaces=($' ' $'\t' $'\n' $'\v' $'\f' $'\r' $'\xc2\x85' $'\xc2\xa0' $'\xe1\x9a\x80' $'\xe2\x80\x80' $'\xe2\x80\x81' $'\xe2\x80\x82' $'\xe2\x80\x83' $'\xe2\x80\x84' $'\xe2\x80\x85' $'\xe2\x80\x86' $'\xe2\x80\x87' $'\xe2\x80\x88' $'\xe2\x80\x89' $'\xe2\x80\x8a' $'\xe2\x80\xa8' $'\xe2\x80\xa9' $'\xe2\x80\xaf' $'\xe2\x81\x9f' $'\xe3\x80\x80')
   if [[ ${AGENTCC_MCP_STATE_KEYS+x} ]]; then
     warn "Unset AGENTCC_MCP_STATE_KEYS in the shell; it overrides .env. Credentials unchanged"
     return 1

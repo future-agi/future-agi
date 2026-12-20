@@ -207,6 +207,28 @@ class InstallEnvWriterTests(unittest.TestCase):
                 self.assertEqual(result.returncode == 0, replaced, result.stderr.decode(errors="replace"))
         self.assertEqual(self.env_value("FI_COLLECTOR_MEDIA_SECRET"), usable.encode())
 
+    def test_mcp_state_keys_trim_unicode_spaces_like_the_gateway(self):
+        # The gateway trims each entry with Go's strings.TrimSpace before its 32-byte check;
+        # a key that is only long enough with its surrounding no-break spaces is refused.
+        cases = (
+            ("\u00a0" + "a" * 31 + "\u2003", 1, b""),
+            ("\u00a0" + "a" * 32 + "\u3000", 0, b""),
+            ("", 0, None),
+        )
+        for value, code, output in cases:
+            with self.subTest(value=value):
+                self.write_env(f"COMPOSE_PROJECT_NAME=env-test\nAGENTCC_MCP_STATE_KEYS={value}\n")
+                result = self.run_bash(
+                    'set -uo pipefail\ncd "$1"\n'
+                    'source "$2/bin/lib/env.sh"\nsource "$2/bin/lib/secrets.sh"\n'
+                    "warn() { :; }\nprepare_mcp_state_keys\n"
+                )
+                self.assertEqual(result.returncode, code, result.stderr.decode(errors="replace"))
+                if output is None:
+                    self.assertRegex(result.stdout.decode(), r"^[0-9a-f]{64}$")
+                else:
+                    self.assertEqual(result.stdout, output)
+
     def test_special_characters_replace_every_line_with_one_that_reads_back(self):
         for index, (value, written) in enumerate(SPECIAL_VALUES):
             with self.subTest(case=index):
