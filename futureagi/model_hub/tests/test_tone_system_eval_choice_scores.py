@@ -1,8 +1,10 @@
 """Tests for the explicit choice_scores mapping on the tone system eval."""
 
 import pytest
+from django.core.cache import cache
 
 from model_hub.management.commands.seed_system_evals import (
+    SYSTEM_EVALS_VERSION,
     load_yaml_evals,
     seed_evals,
 )
@@ -51,3 +53,41 @@ def test_seeded_tone_system_eval_persists_choice_scores_and_scores_outputs():
     assert normalize_score(
         ["annoyance", "anger"], "deterministic", template.choice_scores
     ) == pytest.approx(0.0)
+
+
+@pytest.mark.django_db
+def test_install_seeded_at_the_previous_version_resyncs_tone_choice_scores():
+    # An existing install keeps its stored templates until the catalogue
+    # version moves past the one it was seeded at; the tone mapping must reach it.
+    previous = cache.get("system_evals_version")
+    try:
+        seed_evals(force=True)
+        EvalTemplate.no_workspace_objects.filter(
+            name="tone", owner="system", deleted=False
+        ).update(choice_scores=None)
+        cache.set("system_evals_version", SYSTEM_EVALS_VERSION - 1, timeout=None)
+
+        seed_evals()
+
+        template = EvalTemplate.no_workspace_objects.get(
+            name="tone", owner="system", deleted=False
+        )
+        assert template.choice_scores == EXPECTED_TONE_CHOICE_SCORES
+        assert cache.get("system_evals_version") == SYSTEM_EVALS_VERSION
+
+        # At the current version the seeder skips, so the bump is what carries it.
+        EvalTemplate.no_workspace_objects.filter(
+            name="tone", owner="system", deleted=False
+        ).update(choice_scores=None)
+        seed_evals()
+        assert (
+            EvalTemplate.no_workspace_objects.get(
+                name="tone", owner="system", deleted=False
+            ).choice_scores
+            is None
+        )
+    finally:
+        if previous is None:
+            cache.delete("system_evals_version")
+        else:
+            cache.set("system_evals_version", previous, timeout=None)
