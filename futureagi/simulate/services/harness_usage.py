@@ -2311,7 +2311,12 @@ def replay_harness_usage(
 BUILDER_TURN_STAGE = "builder-turn"
 
 
-def bill_builder_turn(conversation_id: str, payload: dict) -> None:
+def bill_builder_turn(
+    conversation_id: str,
+    payload: dict,
+    *,
+    raise_on_error: bool = False,
+) -> None:
     """Bill a builder chat turn run outside any attempt, priced as a build stage is.
 
     Such a turn runs in a chat sandbox of its own, so no attempt's ledger covers it. Every
@@ -2368,6 +2373,11 @@ def bill_builder_turn(conversation_id: str, payload: dict) -> None:
         logger.exception(
             "builder turn usage could not be billed conversation=%s", conversation_id
         )
+        if raise_on_error:
+            raise
+        from simulate.tasks.hosted_harness_usage import schedule_builder_turn_billing
+
+        schedule_builder_turn_billing(conversation_id, payload)
 
 
 def _builder_turn_report(turn: HostedHarnessBuilderTurnUsage) -> dict | None:
