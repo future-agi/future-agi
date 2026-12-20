@@ -481,6 +481,13 @@ ROW_DIMENSION_COLUMNS = (
 )
 
 
+def _loaded_relation(instance: Any, name: str) -> Any:
+    """``instance``'s already-loaded ``name`` relation, or None; never a query."""
+    state = getattr(instance, "_state", None)
+    fields_cache = getattr(state, "fields_cache", None)
+    return fields_cache.get(name) if isinstance(fields_cache, dict) else None
+
+
 def _row_dimensions(
     calls: list[CallExecution],
     extra_row_ids: set[str] | None = None,
@@ -502,12 +509,10 @@ def _row_dimensions(
     if execution is not None:
         organization_id = execution.run_test.organization_id
     elif calls:
-        first_te = calls[0]._state.fields_cache.get("test_execution")
-        first_rt = (
-            first_te._state.fields_cache.get("run_test")
-            if first_te is not None
-            else None
-        )
+        # Only relations already loaded are read; a plain row object (or an
+        # unloaded relation) reads no organization and adds no query.
+        first_te = _loaded_relation(calls[0], "test_execution")
+        first_rt = _loaded_relation(first_te, "run_test")
         organization_id = getattr(first_rt, "organization_id", None)
     base_cells = (
         org_cells(organization_id)
