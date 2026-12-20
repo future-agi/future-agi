@@ -8573,6 +8573,54 @@ export const AgentccGatewaysMcpResourcesReadMcpResourceResponse = zod.object({
 });
 
 /**
+ * Read-only, so every active member, Viewer and up, may read it.
+``vs``, ``key_id`` and ``server_id`` narrow the list within the
+caller's own organization; the organization always comes from the
+session.
+ * @summary The tools the gateway's MCP runtime serves this organization now.
+ */
+export const AgentccGatewaysMcpServedToolsParams = zod.object({
+  id: zod.string(),
+});
+
+export const agentccGatewaysMcpServedToolsQueryVsMax = 256;
+
+export const agentccGatewaysMcpServedToolsQueryKeyIdMax = 256;
+
+export const agentccGatewaysMcpServedToolsQueryServerIdMax = 256;
+
+export const AgentccGatewaysMcpServedToolsQueryParams = zod.object({
+  vs: zod.string().max(agentccGatewaysMcpServedToolsQueryVsMax).optional(),
+  key_id: zod
+    .string()
+    .max(agentccGatewaysMcpServedToolsQueryKeyIdMax)
+    .optional(),
+  server_id: zod
+    .string()
+    .max(agentccGatewaysMcpServedToolsQueryServerIdMax)
+    .optional(),
+});
+
+export const AgentccGatewaysMcpServedToolsResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.array(
+    zod.object({
+      name: zod.string().min(1),
+      server_id: zod.string().min(1),
+      upstream_name: zod.string().min(1),
+      revision: zod.string().optional(),
+      quarantined: zod.boolean(),
+      identity: zod.object({
+        platform: zod.enum(["composio", "pipedream", "other"]),
+        toolkit_slug: zod.string(),
+        toolkit_name: zod.string(),
+        source: zod.string().optional(),
+      }),
+    }),
+  ),
+});
+
+/**
  * Stateless proxy to the Go gateway (configured via env vars).
 No DB model — returns a virtual singleton gateway with live health.
  */
@@ -32111,6 +32159,8 @@ export const DatasetResultColumnValuesQueryParams = zod.object({
     .enum([
       "mean",
       "median",
+      "lowest",
+      "highest",
       "na_rate",
       "mode",
       "max",
@@ -32428,6 +32478,8 @@ export const DatasetResultsReadQueryParams = zod.object({
     .enum([
       "mean",
       "median",
+      "lowest",
+      "highest",
       "na_rate",
       "mode",
       "max",

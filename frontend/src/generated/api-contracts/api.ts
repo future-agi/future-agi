@@ -244,6 +244,7 @@ import type {
   AgentccEmptyRequestApi,
   AgentccErrorResponseApi,
   AgentccGatewaysMcpAnalyticsListParams,
+  AgentccGatewaysMcpServedToolsParams,
   AgentccGuardrailConfigsPiiEntitiesParams,
   AgentccGuardrailConfigsTopicsParams,
   AgentccGuardrailFeedbackApi,
@@ -996,6 +997,7 @@ import type {
   GatewayMCPPromptGetResponseApi,
   GatewayMCPResourceReadRequestApi,
   GatewayMCPResourceReadResponseApi,
+  GatewayMCPServedToolsResponseApi,
   GatewayMCPServerRemoveRequestApi,
   GatewayMCPServerUpdateRequestApi,
   GatewayMCPServerUpdateResponseApi,
@@ -19785,6 +19787,98 @@ export const agentccGatewaysMcpResourcesReadMcpResource = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(gatewayMCPResourceReadRequestApi),
+    },
+  );
+};
+
+export type agentccGatewaysMcpServedToolsResponse200 = {
+  data: GatewayMCPServedToolsResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysMcpServedToolsResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysMcpServedToolsResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccGatewaysMcpServedToolsResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccGatewaysMcpServedToolsResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccGatewaysMcpServedToolsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 502 | 503>;
+};
+
+export type agentccGatewaysMcpServedToolsResponseSuccess =
+  agentccGatewaysMcpServedToolsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysMcpServedToolsResponseError = (
+  | agentccGatewaysMcpServedToolsResponse400
+  | agentccGatewaysMcpServedToolsResponse404
+  | agentccGatewaysMcpServedToolsResponse502
+  | agentccGatewaysMcpServedToolsResponse503
+  | agentccGatewaysMcpServedToolsResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysMcpServedToolsResponse =
+  | agentccGatewaysMcpServedToolsResponseSuccess
+  | agentccGatewaysMcpServedToolsResponseError;
+
+export const getAgentccGatewaysMcpServedToolsUrl = (
+  id: string,
+  params?: AgentccGatewaysMcpServedToolsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/gateways/${id}/mcp-served-tools/?${stringifiedParams}`
+    : `/agentcc/gateways/${id}/mcp-served-tools/`;
+};
+
+/**
+ * Read-only, so every active member, Viewer and up, may read it.
+``vs``, ``key_id`` and ``server_id`` narrow the list within the
+caller's own organization; the organization always comes from the
+session.
+ * @summary The tools the gateway's MCP runtime serves this organization now.
+ */
+export const agentccGatewaysMcpServedTools = async (
+  id: string,
+  params?: AgentccGatewaysMcpServedToolsParams,
+  options?: RequestInit,
+): Promise<agentccGatewaysMcpServedToolsResponse> => {
+  return apiMutator<agentccGatewaysMcpServedToolsResponse>(
+    getAgentccGatewaysMcpServedToolsUrl(id, params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -122244,9 +122338,14 @@ export type simulateApiHarnessEnvironmentsEditEvaluationResponse403 = {
   status: 403;
 };
 
+export type simulateApiHarnessEnvironmentsEditEvaluationResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
 export type simulateApiHarnessEnvironmentsEditEvaluationResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 403>;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 409>;
 };
 
 export type simulateApiHarnessEnvironmentsEditEvaluationResponseSuccess =
@@ -122255,6 +122354,7 @@ export type simulateApiHarnessEnvironmentsEditEvaluationResponseSuccess =
   };
 export type simulateApiHarnessEnvironmentsEditEvaluationResponseError = (
   | simulateApiHarnessEnvironmentsEditEvaluationResponse403
+  | simulateApiHarnessEnvironmentsEditEvaluationResponse409
   | simulateApiHarnessEnvironmentsEditEvaluationResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -135245,6 +135345,11 @@ export type simulateRunTestsPartialUpdateResponse404 = {
   status: 404;
 };
 
+export type simulateRunTestsPartialUpdateResponse409 = {
+  data: RunTestErrorResponseApi;
+  status: 409;
+};
+
 export type simulateRunTestsPartialUpdateResponse500 = {
   data: RunTestErrorResponseApi;
   status: 500;
@@ -135252,7 +135357,7 @@ export type simulateRunTestsPartialUpdateResponse500 = {
 
 export type simulateRunTestsPartialUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateRunTestsPartialUpdateResponseSuccess =
@@ -135262,6 +135367,7 @@ export type simulateRunTestsPartialUpdateResponseSuccess =
 export type simulateRunTestsPartialUpdateResponseError = (
   | simulateRunTestsPartialUpdateResponse400
   | simulateRunTestsPartialUpdateResponse404
+  | simulateRunTestsPartialUpdateResponse409
   | simulateRunTestsPartialUpdateResponse500
   | simulateRunTestsPartialUpdateResponseDefault
 ) & {
@@ -135960,6 +136066,11 @@ export type simulateRunTestsEvalConfigsUpdateCreateResponse404 = {
   status: 404;
 };
 
+export type simulateRunTestsEvalConfigsUpdateCreateResponse409 = {
+  data: EvalErrorResponseApi;
+  status: 409;
+};
+
 export type simulateRunTestsEvalConfigsUpdateCreateResponse500 = {
   data: EvalErrorResponseApi;
   status: 500;
@@ -135967,7 +136078,7 @@ export type simulateRunTestsEvalConfigsUpdateCreateResponse500 = {
 
 export type simulateRunTestsEvalConfigsUpdateCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 404 | 409 | 500>;
 };
 
 export type simulateRunTestsEvalConfigsUpdateCreateResponseSuccess =
@@ -135978,6 +136089,7 @@ export type simulateRunTestsEvalConfigsUpdateCreateResponseError = (
   | simulateRunTestsEvalConfigsUpdateCreateResponse400
   | simulateRunTestsEvalConfigsUpdateCreateResponse401
   | simulateRunTestsEvalConfigsUpdateCreateResponse404
+  | simulateRunTestsEvalConfigsUpdateCreateResponse409
   | simulateRunTestsEvalConfigsUpdateCreateResponse500
   | simulateRunTestsEvalConfigsUpdateCreateResponseDefault
 ) & {

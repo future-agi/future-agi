@@ -1211,6 +1211,7 @@ guardrails:
 # the app's key-create request can take longer. Default 30s.
 # control_plane:
 #   url: "http://localhost:8000"
+#   logs_webhook_url: ""               # optional dedicated request-log backend (env AGENTCC_LOGS_WEBHOOK_URL); empty = url
 #   admin_token: "${CONTROL_PLANE_ADMIN_TOKEN}"
 #   webhook_secret: "${CONTROL_PLANE_WEBHOOK_SECRET}"
 #   sync_on_startup: true
