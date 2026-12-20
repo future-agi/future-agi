@@ -2355,6 +2355,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "one is passed, and a hidden project has no session row to pass it"
             ),
         ),
+        "CHSpanReader.recent_ids_with_filters": filed(
+            PROJECT_SET,
+            why=(
+                "recent span ids for the project it is given, used only by the eval "
+                "task mapping preflight, which passes the task's project after the "
+                "project manager check of the organization"
+            ),
+        ),
         "CHSpanReader.source_arrivals_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.activity_by_trace_ids": filed(
             BY_ID_ALONE,
@@ -3639,6 +3647,7 @@ TOKEN_FILES = {
     "ee/agenthub/insights/evidence.py": "Resolves simulation project ownership for legacy call recording keys.",
     "tracer/services/clickhouse/v2/retention.py": "trace retention resolves every project's org, simulation ones included, so their expired traces are deleted too",
     "tracer/utils/pii_settings.py": "resolves name-wide PII redaction across all live projects including hidden simulation projects",
+    "simulate/temporal/utils/rehost_admission.py": "resolves a recording's organization for the storage admission check, simulation projects included",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"
@@ -5154,7 +5163,8 @@ def _install_recorder(monkeypatch):
         return len(spans)
 
     monkeypatch.setattr(
-        "simulate.services.sim_collector_emit.OTLPSpanExporter", Exporter
+        "simulate.services.sim_collector_emit.span_exporter",
+        lambda protocol, **kwargs: Exporter(**kwargs),
     )
     monkeypatch.setattr(
         "tracer.services.collector_ingest.emit_spans_to_collector", emit

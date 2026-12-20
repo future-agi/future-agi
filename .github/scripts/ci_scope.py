@@ -73,6 +73,7 @@ GLOBAL_INPUTS = (
     "futureagi/.ci/**",
     ".github/actions/backend-test-packages/**",
     ".github/actions/checkout-ee/**",
+    ".github/actions/release-pointer/**",
     ".github/workflows/backend-ci.yml",
     ".github/scripts/ci_scope.py",
 )
@@ -213,6 +214,7 @@ UPDATE_CI_PR_PATHS = tuple(
     "futureagi/tracer/models/trace_error_analysis.py",
     "futureagi/tracer/models/trace_investigation.py",
     "futureagi/tracer/models/trace_session.py",
+    "tests/slots/test_*.py",
 )
 
 

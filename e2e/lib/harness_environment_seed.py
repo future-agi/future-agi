@@ -548,6 +548,7 @@ def seed_environment(
     must_pass_keys=None,
     use_cases=None,
     suggested_evals=None,
+    harness_managed_eval=None,
 ):
     """A completed, backfilled Environment of ``refunds`` + ``lookups`` scenarios; ``trial`` picks a
     ``TRIAL_STATES`` variant for its finished trial.
@@ -568,6 +569,7 @@ def seed_environment(
     # Refused before anything is written, so a refused call leaves no Environment behind.
     if chat_calls is not None and not chat_calls:
         raise ValueError("chat_calls needs at least one call; leave it out for no run")
+    _check_harness_managed_eval(harness_managed_eval)
     from simulate.models import (
         AgentDefinition,
         AgentVersion,
@@ -729,7 +731,13 @@ def seed_environment(
     seeded_batches = (
         _seed_batches(environment, documents, batches) if batches else None
     )
+    harness_eval = (
+        _harness_managed_eval_config(environment, harness_managed_eval)
+        if harness_managed_eval is not None
+        else None
+    )
     payload_out = {
+        "runTestId": str(environment.run_test_id),
         **trial_ids,
         **pending,
         "environmentId": str(environment.id),
@@ -740,6 +748,8 @@ def seed_environment(
         "refundKeys": [d["scenario_key"] for d in documents[:refunds]],
         "lookupKeys": [d["scenario_key"] for d in documents[refunds:]],
     }
+    if harness_eval is not None:
+        payload_out["harnessManagedEvalConfigId"] = str(harness_eval.id)
     if completed_run_ids is not None:
         payload_out["completedRuns"] = completed_run_ids
     if seeded_batches is not None:
@@ -1059,6 +1069,42 @@ def _chat_eval_template_name(name):
     """A user eval's name is lowercase letters, digits, '-' and '_' (model_hub.utils.eval_validators)."""
     slug = "".join(ch if ch.isascii() and (ch.isalnum() or ch in "-_") else "-" for ch in name.lower())
     return f"{slug.strip('-') or 'e2e-eval'}-template"
+
+
+def _check_harness_managed_eval(harness_managed_eval):
+    if harness_managed_eval is None:
+        return
+    if not isinstance(harness_managed_eval, dict):
+        raise ValueError("harness_managed_eval must be a dict with a non-empty name")
+    name = harness_managed_eval.get("name")
+    if not (isinstance(name, str) and name.strip()):
+        raise ValueError("harness_managed_eval needs a non-empty name")
+
+
+def _harness_managed_eval_config(environment, harness_managed_eval):
+    """A harness-managed result column bound through the real ingestion helper."""
+    _check_harness_managed_eval(harness_managed_eval)
+    from model_hub.models.choices import OwnerChoices
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models import RunTest
+    from simulate.services.alk_simulate_ingestion import (
+        _get_or_create_harness_eval_config,
+    )
+
+    name = harness_managed_eval["name"].strip()
+    template = EvalTemplate.objects.create(
+        name=_chat_eval_template_name(f"{name}-harness"),
+        config={"prompt": "Check harness result", "required_keys": ["conversation"]},
+        output_type_normalized="pass_fail",
+        owner=OwnerChoices.USER.value,
+        model="gpt-4o-mini",
+        organization=environment.organization,
+        workspace=environment.workspace,
+    )
+    run_test = getattr(environment, "run_test", None) or RunTest.objects.get(
+        id=environment.run_test_id
+    )
+    return _get_or_create_harness_eval_config(run_test, template, name)
 
 
 def _chat_eval_config(environment, chat_eval):

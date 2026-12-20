@@ -1,5 +1,8 @@
 """Shared validation for the reserved Observe input/output search leaf."""
 
+# The reserved SYSTEM_METRIC column the Observe toolbar search sends. It is one
+# OR leaf over a span's input and output, never a span attribute.
+INPUT_OUTPUT_SEARCH_COLUMN = "input_output"
 INPUT_OUTPUT_SEARCH_MAX_UTF8_BYTES = 1024
 
 

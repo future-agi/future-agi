@@ -50,10 +50,22 @@ export function fromHeaderItems(items) {
 const AGG_ITEMS = [
   { value: "avg", label: "Average" },
   { value: "median", label: "Median" },
+  // The lowest and highest row value of the run. Offered on score columns
+  // only: on a pass/fail or yes/no column they are always 0% or 100%.
+  { value: "lowest", label: "Minimum", rangeOnly: true },
+  { value: "highest", label: "Maximum", rangeOnly: true },
   // W1-4: the share of answered rows the judge said N/A on (an eval whose
   // judge can answer N/A on a run in view: R3 `answers_na`).
   { value: "na_rate", label: "N/A rate", naOnly: true },
 ];
+
+/**
+ * Whether a column's values spread over a range, so its Minimum and Maximum
+ * say something: not a pass/fail, yes/no or pairwise column (0 or 1 a row).
+ */
+export function rangeAggOffered(def) {
+  return !["pass_fail", "thumbs", "pairwise"].includes(def?.output_type);
+}
 
 /**
  * W1-8: the trial reducers of an eval whose runs have k > 1 tries per row:
@@ -126,7 +138,9 @@ export function buildGroupMenu(group, o) {
     const pick = (a) =>
       resultsAggOffered(a.value) ? () => o.setAgg(a.value) : () => {};
     AGG_ITEMS.filter(
-      (a) => !a.naOnly || (group.kind === "eval" && def?.answers_na),
+      (a) =>
+        (!a.naOnly || (group.kind === "eval" && def?.answers_na)) &&
+        (!a.rangeOnly || rangeAggOffered(def)),
     ).forEach((a) =>
       items.push({
         label: a.label,
