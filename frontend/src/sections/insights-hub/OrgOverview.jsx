@@ -116,6 +116,7 @@ export default function OrgOverview({
   range,
   kinds = null,
   filtered = false,
+  counting = false,
   filters = null,
   chips = null,
 }) {
@@ -128,9 +129,12 @@ export default function OrgOverview({
   const total = data?.total?.sessions ?? 0;
   // With filters, what they keep of every project's week, added up.
   const matched = filtered ? data?.total?.matched_sessions : null;
-  const counted = Number.isFinite(matched)
-    ? `${compactCount(matched)} of ${compactCount(total)} this week`
-    : `${compactCount(total)} this week`;
+  // While the filtered read is on its way, the rows shown are the last
+  // read's: their match count is not the filters', so none is printed.
+  let counted = `${compactCount(total)} this week`;
+  if (filtered && counting) counted = "Counting…";
+  else if (Number.isFinite(matched))
+    counted = `${compactCount(matched)} of ${compactCount(total)} this week`;
   // Every shared topic's part, for the outcome key beside the section.
   const sharedParts = (data?.shared_topics ?? [])
     .flatMap((shared) => shared.per_project ?? [])
@@ -561,6 +565,9 @@ OrgOverview.propTypes = {
   kinds: PropTypes.instanceOf(Map),
   // Whether All projects' filters narrow the read.
   filtered: PropTypes.bool,
+  // Whether the filtered read is still on its way (the last read's rows
+  // are shown meanwhile).
+  counting: PropTypes.bool,
   // Those filters as the read sends them; a dashboard widget keeps them.
   filters: PropTypes.array,
   // The applied filters' chips, shown above the projects.

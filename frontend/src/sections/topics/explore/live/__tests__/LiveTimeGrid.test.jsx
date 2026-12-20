@@ -1,5 +1,11 @@
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +24,7 @@ vi.mock("src/sections/topics/why/releaseMarkers", async (importOriginal) => ({
 }));
 
 import LiveTimeGrid from "../LiveTimeGrid";
+import { shortDay } from "../../exploreModel";
 
 // Over time: a card draws the release its topic is clearly worse on, and
 // says when that change was marked as expected, as the topic chart does.
@@ -146,6 +153,65 @@ describe("Over time's colours", () => {
     );
     expect(screen.getByTestId("time-grid-key")).toHaveTextContent(
       "WorseBetterNewSame",
+    );
+  });
+});
+
+describe("Over time's day readout", () => {
+  const hoverDay = (chart, index, days = 14) => {
+    vi.spyOn(chart, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 140,
+      height: 64,
+      right: 140,
+      bottom: 64,
+    });
+    fireEvent.mouseMove(chart, { clientX: ((index + 0.5) * 140) / days });
+  };
+
+  // charts.js:339: the card names the change against the day before, and
+  // says nothing under half a point.
+  it("names the change against the day before, only from half a point", async () => {
+    renderGrid([refund(null)]);
+    const chart = screen.getByTestId("time-card-chart");
+    hoverDay(chart, 7);
+    expect(await screen.findByTestId("time-card-readout")).toHaveTextContent(
+      "−32 pts vs the day before",
+    );
+    hoverDay(chart, 3);
+    await waitFor(() =>
+      expect(screen.getByTestId("time-card-readout")).toHaveTextContent(
+        "Dec 8",
+      ),
+    );
+    expect(screen.getByTestId("time-card-readout")).not.toHaveTextContent(
+      "vs the day before",
+    );
+  });
+
+  // QA: the cards ended on today's empty day ("Dec 20 · no reading").
+  it("leaves out today while it holds nothing yet", () => {
+    const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+    const today = isoDay(Date.now());
+    const days = Array.from({ length: 14 }, (_, i) =>
+      isoDay(Date.parse(today) - (13 - i) * 864e5),
+    );
+    renderGrid([
+      {
+        ...refund(null),
+        trend: days.map((date, i) => ({ date, value: i === 13 ? 0 : 1700 })),
+        measure_daily: days.map((date, i) => ({
+          date,
+          value: i === 13 ? null : 0.9,
+        })),
+      },
+    ]);
+    expect(screen.getByTestId("time-card-days")).toHaveTextContent(
+      shortDay(days[12]),
+    );
+    expect(screen.getByTestId("time-card-days")).not.toHaveTextContent(
+      shortDay(days[13]),
     );
   });
 });

@@ -1420,6 +1420,46 @@ def test_a_dot_stands_for_the_units_of_its_group_nearest_it(
 
 
 @pytest.mark.django_db
+def test_units_the_layout_did_not_place_are_shared_out_among_the_dots(
+    live_project, no_map_lobes, monkeypatch
+):
+    """The layout places a sample: a group's units with no place on the map
+    are still stood for, each by exactly one of its dots, so the dots picked
+    move about what the selection bar counts, not only the placed units
+    nearest them (QA moved 322 of 2,520 sessions selected)."""
+    from tracer.tests._topics import topic
+
+    monkeypatch.setattr(map_read, "sessions_per_point", lambda total: 5)
+    refunds = topic(live_project, "Refund status")
+    layout(live_project, "want")
+    scattered(live_project, "want", refunds, 60, prefix="r")
+    unplaced = set()
+    for i in range(90):
+        f = fact(live_project, f"u-{i:03d}", NOW - timedelta(days=1, minutes=i))
+        assign(live_project, "want", f, refunds)
+        unplaced.add(f.unit_id)
+    dots = [
+        p["id"]
+        for p in model_for(live_project)["points"]
+        if p["cluster_id"] == str(refunds.id)
+    ]
+    assert len(dots) > 2
+
+    each = [
+        set(map_read.represented_units(live_project, "want", [dot], end=NOW))
+        for dot in dots
+    ]
+
+    every = {f"r-{i:03d}" for i in range(60)} | unplaced
+    assert set().union(*each) == every
+    # Each unit is stood for by one dot only.
+    assert sum(len(stood) for stood in each) == len(every)
+    picked = map_read.represented_units(live_project, "want", dots[:2], end=NOW)
+    assert unplaced & set(picked)
+    assert set(picked) == each[0] | each[1]
+
+
+@pytest.mark.django_db
 def test_a_dot_with_no_drawn_map_stands_for_itself(live_project, no_map_lobes):
     from tracer.tests._topics import topic
 

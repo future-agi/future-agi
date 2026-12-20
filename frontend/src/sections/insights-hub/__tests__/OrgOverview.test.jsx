@@ -274,6 +274,28 @@ describe("All projects", () => {
     ).toHaveTextContent("No match");
   });
 
+  // QA: while the filtered read was on its way, the last read's rows said
+  // "55.2k of 55.2k this week": no match count is printed until it lands.
+  it("says Counting… while the filtered read is on its way", () => {
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <OrgOverview
+            data={{
+              ...DATA,
+              total: { ...DATA.total, matched_sessions: DATA.total.sessions },
+            }}
+            range={RANGE}
+            filtered
+            counting
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("org-total")).toHaveTextContent("Counting…");
+    expect(screen.getByTestId("org-total")).not.toHaveTextContent(" of ");
+  });
+
   // org.js:205: the view goes to Dashboards › Weekly AI review, with the
   // filters it is narrowed by, and the message opens the dashboard.
   it("adds All projects to the Weekly AI review dashboard", async () => {

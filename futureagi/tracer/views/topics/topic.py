@@ -27,7 +27,7 @@ from rest_framework.views import APIView
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
-from tracer.models.topics import Topic, TopicConfig
+from tracer.models.topics import Topic, TopicConfig, TopicStatus
 from tracer.serializers.topics_topic import (
     TopicConcentrationQuerySerializer,
     TopicConcentrationResponseSerializer,
@@ -59,6 +59,11 @@ class _Refused(Exception):
         self.response = response
 
 
+def _removed(topic) -> bool:
+    ref = topic.origin_ref if isinstance(topic.origin_ref, dict) else {}
+    return topic.status == TopicStatus.HIDDEN and bool(ref.get("removed"))
+
+
 class _TopicReadView(TopicsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -73,7 +78,10 @@ class _TopicReadView(TopicsLicenseRequired, APIView):
         if refused is not None:
             raise _Refused(refused)
         topic = Topic.objects.filter(project=project, id=topic_id).first()
-        if topic is None:
+        # A removed topic (one a person added, hidden or undone, or a split's
+        # part whose split was undone) is gone, not hidden: its page has
+        # nothing to show and no "Show it" to offer.
+        if topic is None or _removed(topic):
             raise _Refused(self._gm.not_found("Topic not found"))
         # A page whose address names another lens: not found, at once.
         lens = str(data.get("lens") or "").strip()
