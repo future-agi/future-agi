@@ -973,6 +973,39 @@ describe("a group's panel and a selection", () => {
     expect(screen.queryByRole("toolbar", { name: "Selection" })).toBeNull();
   });
 
+  // QA: Refund's part read "since Dec 14", the name of the map's day that
+  // holds the evening of Dec 13, where its first units started.
+  it("dates a failing part by its first unit's own date", () => {
+    explained.data = refunds;
+    const dated = semanticCloud(
+      {
+        ...payload,
+        clusters: payload.clusters.map((c) =>
+          c.id === "Refunds"
+            ? {
+                ...c,
+                lobes: c.lobes.map((l) => ({
+                  ...l,
+                  since_day: 8,
+                  since_date: "2026-12-08",
+                })),
+              }
+            : c,
+        ),
+      },
+      7,
+    );
+    view({ model: dated, shown: dated.groups.map((g) => g.topic) });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refunds, 12,480 sessions" }),
+    );
+    const panel = screen.getByRole("complementary", {
+      name: "Cluster details",
+    });
+    expect(panel).toHaveTextContent("since Dec 8");
+    expect(panel).not.toHaveTextContent("since Dec 9");
+  });
+
   it("names only a value more common in the selection on its bar", () => {
     const rarer = { ...refunds.stands_out[0], share: 0, kind: "fails" };
     const { panel } = openRefunds();

@@ -73,5 +73,22 @@ export function setTopicFilterMeta(list, metadata) {
   useTopicFilterMeta.setState({ [list]: topicFilterMeta(metadata) });
 }
 
+/**
+ * Whether a list opened on a topic is still waiting for it to sort: the
+ * address names a topic, its meta says sorting and the list holds no row
+ * yet. The bar's "Sorting into <topic>…" then stands in place of the
+ * list's chart and grid (tabs.js pendingState).
+ */
+export function topicFilterPending(meta, search) {
+  if (!readTopicFilter(search) || !meta?.sorting) return false;
+  return !(meta.listed > 0 || meta.listedAtLeast > 0);
+}
+
+/** `topicFilterPending` for a list ("sessions" or "traces"), live. */
+export function useTopicFilterPending(list, search) {
+  const meta = useTopicFilterMeta((state) => state[list]);
+  return topicFilterPending(meta, search);
+}
+
 /** The list request's `topic` parameter from an address, or null. */
 export const topicParamOf = (search) => readTopicFilter(search)?.param ?? null;

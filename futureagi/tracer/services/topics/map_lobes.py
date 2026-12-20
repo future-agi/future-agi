@@ -576,12 +576,16 @@ def _lobe(
     # Membership: every received dot of the group that carries the value.
     unit_ids = []
     member_days = []
+    # Each member's own date by the map's day it falls in, to date the part.
+    member_dates: dict[int, list[str]] = {}
     for point in points:
         if found.cand not in _candidates(point, link_lens, banned):
             continue
         day = point.get("day")
         if isinstance(day, int):
             member_days.append(day)
+            if point.get("date"):
+                member_dates.setdefault(day, []).append(str(point["date"]))
         if not point.get("lobe_id"):
             point["lobe_id"] = lobe_id
             if point.get("id") is not None:
@@ -637,9 +641,11 @@ def _lobe(
         # dates it. A part as old as the range has no since_day at all.
         early = [p for p in before if isinstance(p.get("day"), int)]
         group_days += [p["day"] for p in early]
-        early_members = [
-            p["day"] for p in early if found.cand in _candidates(p, link_lens, banned)
-        ]
+        early_in = [p for p in early if found.cand in _candidates(p, link_lens, banned)]
+        early_members = [p["day"] for p in early_in]
+        for p in early_in:
+            if p.get("date"):
+                member_dates.setdefault(p["day"], []).append(str(p["date"]))
         since_day = _run_start(member_days + early_members, group_days)
         if since_day is not None and group_days and since_day <= min(group_days):
             since_day = None
@@ -663,13 +669,20 @@ def _lobe(
             f"{_pct(lead_overall)} overall"
         )
     bits = [fact, f"{_pct(bad_share)} failed"]
+    # The map's day runs from the hour its read ends on, so the day a part
+    # began on can hold the evening before: the part is dated by its first
+    # unit's own date that day (Refund's v2.4 part, released at 23:59 on
+    # Dec 12, began on Dec 13, though its first day is named Dec 14).
+    since_date = None
+    if since_day is not None and member_dates.get(since_day):
+        since_date = min(member_dates[since_day])[:10]
     if (
         days
         and since_day is not None
         and since_day > first_day
         and since_day < len(days)
     ):
-        label_day = _day_label(days[since_day])
+        label_day = _day_label(since_date or days[since_day])
         if label_day:
             bits.append(f"since {label_day}")
 
@@ -683,6 +696,7 @@ def _lobe(
         "outcome_mix": {bucket: int(round(mix[bucket])) for bucket in OUTCOMES},
         "top_attrs": top_attrs,
         "since_day": since_day,
+        "since_date": since_date,
         "why": " · ".join(bits),
         "whole": found.whole,
         "whole_share": _r3(found.share) if found.whole else None,

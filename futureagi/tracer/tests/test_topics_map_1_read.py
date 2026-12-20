@@ -970,6 +970,39 @@ def test_a_suggestions_first_seen_is_its_own_date_after_midnight():
     assert map_read._island_since(item, day0, days) == "Dec 15"
 
 
+def test_a_suggestions_per_day_counts_stay_on_their_own_dates():
+    # QA: read a day after the demo wrote it, Price match request said
+    # "since Dec 15" over bars of "Dec 15: 0, Dec 16: 150": its 14 counts
+    # had been lined up with the map's last 14 days, a day on.
+    end = datetime(2026, 12, 20, 17, tzinfo=UTC)
+    days = map_read.day_names(end - timedelta(days=14))
+    assert days[-1] == "2026-12-20"
+    counts = [0] * 9 + [150, 200, 230, 290, 310]
+    # The demo seed's counts end on the day it wrote them (Dec 19).
+    seeded = types.SimpleNamespace(
+        daily=counts,
+        first_seen=datetime(2026, 12, 15, tzinfo=UTC),
+        updated_at=datetime(2026, 12, 19, 16, 36, tzinfo=UTC),
+    )
+    daily = map_read._padded_daily(seeded, days)
+    assert daily[days.index("2026-12-15")] == 150
+    assert daily[days.index("2026-12-14")] == 0
+    assert daily[days.index("2026-12-19")] == 310
+    assert daily[-1] == 0
+    # The nightly run's end the day before it ran (emerging.daily_counts).
+    nightly = types.SimpleNamespace(
+        daily=counts,
+        first_seen=datetime(2026, 12, 14, 9, tzinfo=UTC),
+        updated_at=datetime(2026, 12, 20, 2, tzinfo=UTC),
+    )
+    daily = map_read._padded_daily(nightly, days)
+    assert daily[days.index("2026-12-15")] == 150
+    assert daily[-1] == 0
+    # No write time: the counts as they are.
+    bare = types.SimpleNamespace(daily=counts, first_seen=None)
+    assert map_read._padded_daily(bare, days) == counts
+
+
 def test_a_dots_date_is_its_units_own():
     assert map_read._date_of(datetime(2026, 12, 15, 0, 28, tzinfo=UTC)) == (
         "2026-12-15"

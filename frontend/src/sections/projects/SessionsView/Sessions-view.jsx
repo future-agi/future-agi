@@ -18,7 +18,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { useParams, useNavigate } from "react-router";
+import { useLocation, useParams, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { Helmet } from "react-helmet-async";
@@ -29,6 +29,7 @@ import { useObserveHeader } from "src/sections/project/context/ObserveHeaderCont
 import ObserveToolbar from "../LLMTracing/ObserveToolbar";
 import FilterChips from "../LLMTracing/FilterChips";
 import TopicFilterBar from "src/sections/topics/explore/TopicFilterBar";
+import { useTopicFilterPending } from "src/sections/topics/explore/topicFilterStore";
 import { useObserveTopicColumn } from "src/sections/topics/explore/observe/useObserveTopicColumn";
 import {
   TOPIC_COLUMN_ID,
@@ -204,6 +205,10 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   const { observeId: routeObserveId } = useParams();
   const observeId = isUserMode ? null : routeObserveId;
   const navigate = useNavigate();
+  // Opened on a topic still sorting, with no session yet: the topic bar's
+  // "Sorting into <topic>…" stands in place of the chart and the grid.
+  const { search } = useLocation();
+  const topicPending = useTopicFilterPending("sessions", search) && !isUserMode;
   const queryClient = useQueryClient();
   const sessionGridApiRef = useRef(null);
   const {
@@ -1348,7 +1353,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       />
 
       {/* Graph — hidden in user mode (no project context) */}
-      {!isUserMode && (
+      {!isUserMode && !topicPending && (
         <Box sx={{ px: 2 }}>
           <Suspense fallback={null}>
             <PrimaryGraph
@@ -1380,10 +1385,17 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       />
 
       {/* Content */}
+      {/* Kept mounted while a topic sorts (its reads fill the list in), but
+          not shown: an empty header under "Sorting into…" read as a list. */}
       <Box
         display="flex"
         flexDirection="column"
-        sx={{ flex: 1, height: "100%" }}
+        data-testid="sessions-grid-area"
+        sx={{
+          flex: 1,
+          height: "100%",
+          ...(topicPending && { visibility: "hidden" }),
+        }}
       >
         <SessionGrid
           columns={sessionColumns}

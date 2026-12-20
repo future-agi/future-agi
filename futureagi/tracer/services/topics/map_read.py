@@ -2238,14 +2238,37 @@ def _seen_day(item, day0, days: list[str] | None) -> str | None:
     first_seen = _aware(getattr(item, "first_seen", None))
     if isinstance(first_seen, datetime):
         return first_seen.astimezone(UTC).date().isoformat()
-    daily = _padded_daily(item)
+    daily = _padded_daily(item, days)
     first = next((i for i, n in enumerate(daily) if n > 0), None)
     return days[first] if first is not None and days else None
 
 
-def _padded_daily(item) -> list[int]:
+def _padded_daily(item, days: list[str] | None = None) -> list[int]:
+    """A suggestion's Per day counts (one a UTC calendar day, oldest first)
+    on the map's ``days``, each on its own date. The counts end on the day
+    they were written (the demo seed's) or the day before (the nightly
+    run's ``daily_counts``): the one that puts the first count on the
+    first-seen date, else the day before. Lined up with the map's last 14
+    days instead, they slid a day on from the day after they were written
+    ("since Dec 15" over a first bar on Dec 16). Without a write time or
+    ``days``, the last 14 counts as they are."""
     daily = [int(v) for v in (item.daily or []) if isinstance(v, int | float)][-DAYS:]
-    return [0] * (DAYS - len(daily)) + daily
+    padded = [0] * (DAYS - len(daily)) + daily
+    written = _aware(getattr(item, "updated_at", None))
+    if not days or not isinstance(written, datetime):
+        return padded
+    end = written.astimezone(UTC).date()
+    last = end - timedelta(days=1)
+    first = next((i for i, n in enumerate(padded) if n > 0), None)
+    seen = _aware(getattr(item, "first_seen", None))
+    if first is not None and isinstance(seen, datetime):
+        if end - timedelta(days=DAYS - 1 - first) == seen.astimezone(UTC).date():
+            last = end
+    by_day = {
+        (last - timedelta(days=DAYS - 1 - i)).isoformat(): n
+        for i, n in enumerate(padded)
+    }
+    return [by_day.get(day, 0) for day in days]
 
 
 def _emerging(item, day0, days) -> dict:
@@ -2261,7 +2284,7 @@ def _emerging(item, day0, days) -> dict:
         "review_id": str(item.id),
         "first_seen": _seen_day(item, day0, days),
         "sessions": int(item.sessions or 0),
-        "daily": _padded_daily(item),
+        "daily": _padded_daily(item, days),
         "merge_into": (
             {"topic_id": str(suggestion.id), "name": suggestion.name}
             if suggestion
