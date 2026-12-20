@@ -158,6 +158,8 @@ export default function ErrorFeedView() {
     navigate(`/dashboard/error-feed/alerts${qs ? `?${qs}` : ""}`);
   };
 
+  const alertsButtonVariant = activeAlertCount === 0 ? "contained" : "outlined";
+
   return (
     <Box
       sx={{
@@ -216,7 +218,7 @@ export default function ErrorFeedView() {
                 </span>
               </Tooltip>
               <Button
-                variant={activeAlertCount === 0 ? "contained" : "outlined"}
+                variant={alertsButtonVariant}
                 size="small"
                 startIcon={<Iconify icon="solar:bell-bing-linear" width={14} />}
                 onClick={openAlertsSetup}

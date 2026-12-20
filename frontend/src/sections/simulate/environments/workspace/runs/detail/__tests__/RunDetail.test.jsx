@@ -1226,7 +1226,8 @@ describe("RunDetail", () => {
           .setup()
           .click(screen.getByRole("button", { name: "Run Epoch" }));
         expect(screen.getByText("launch-fix:ex1")).toBeInTheDocument();
-        expect(useDebugAnalysis).toHaveBeenCalledWith("ex1");
+        expect(useDebugAnalysis).toHaveBeenCalledWith("ex1", { poll: false });
+        expect(useDebugAnalysis).toHaveBeenCalledWith("ex1", { poll: true });
         expect(launchFix.props.diagnosisUnavailable).toBe(
           status !== "completed",
         );
@@ -1293,6 +1294,25 @@ describe("RunDetail", () => {
     for (const name of [/Run evals/, /Export/, /Debug failures/]) {
       expect(screen.getByRole("button", { name })).toBeEnabled();
     }
+  });
+
+  it("keeps Debug failures enabled to retry a failed diagnosis read even when counts block a new diagnosis", () => {
+    useRunDetail.mockReturnValue({
+      identity: IDENTITY,
+      stats: { ...STATS, connected: null },
+      isLoading: false,
+    });
+    useDebugAnalysis.mockReturnValue(
+      debugHook(
+        { ...ANALYSIS, status: "not_requested" },
+        { loadError: new Error("Network Error") },
+      ),
+    );
+    renderDetail();
+
+    expect(
+      screen.getByRole("button", { name: /Debug failures/ }),
+    ).toBeEnabled();
   });
 
   it("shows terminal execution failure despite partial call success", () => {

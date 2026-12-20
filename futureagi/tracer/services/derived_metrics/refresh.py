@@ -995,9 +995,9 @@ class RefreshWriter:
 
         from tracer.services.derived_metrics.retention import physical_cutoff
 
-        apps.get_model(
-            "accounts", "Organization"
-        )._base_manager.select_for_update().get(id=self.org_id)
+        apps.get_model("accounts", "Organization")._base_manager.select_for_update(
+            no_key=True
+        ).get(id=self.org_id)
         # The attempt carries its head's floor and when it was set: within one
         # expiry interval the batched (physical) cutoff holds that floor.
         cutoff = physical_cutoff(

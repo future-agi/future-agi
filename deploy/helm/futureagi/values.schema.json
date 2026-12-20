@@ -368,7 +368,7 @@
         },
         "apiSecretPepper": {
           "type": "string",
-          "description": "[FI_API_SECRET_PEPPER] server-side HMAC-SHA256 pepper (at least 32 characters) shared by Django and `fi-collector` to hash and verify `OrgApiKey` secrets. Empty: read from `existingSecret` (optional on upgrade) when that is set, else generated."
+          "description": "[FI_API_SECRET_PEPPER] server-side HMAC-SHA256 pepper (at least 32 characters) shared by Django and `fi-collector` to hash and verify `OrgApiKey` secrets; once API keys exist it must never change. Empty: read from `existingSecret` (optional on upgrade) when that is set, else generated once and read back with `lookup` on every upgrade. A render without cluster access (`helm template`, Argo CD, `--dry-run=client`) cannot read it back, so it refuses to render with neither this nor `existingSecret` set instead of generating a new pepper every time."
         },
         "apiSecretPeppersRetired": {
           "type": "string",
@@ -3947,6 +3947,20 @@
                 "existingSecret": {
                   "type": "string",
                   "description": "Existing Secret with the rate-limit store's URL, `redis://` or `rediss://` with a database 0-15 [OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL]. Required: limits must hold across replicas. If Redis fails, reads fall back to per-replica limits and writes and model starts are refused (owner decision OD-07)."
+                },
+                "key": {
+                  "type": "string",
+                  "description": "Key of the URL in `existingSecret`."
+                }
+              }
+            },
+            "authRevocationRedis": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingSecret": {
+                  "type": "string",
+                  "description": "Optional existing Secret with Django's revocation Redis URL, `rediss://` (or `redis://` when `omega.gateway.extraEnv.OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on`) [OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL]. Empty: defaults to the stack Redis DB 0 URL (`futureagi.redis.url`) so API-key assertion pooling is on by default (also setting `OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on` when stack Redis is non-TLS unless explicitly set to `off`). Set `extraEnv.OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: \"\"` to disable assertion pooling explicitly."
                 },
                 "key": {
                   "type": "string",

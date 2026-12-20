@@ -396,9 +396,17 @@ export default function RunDetail({
   // the rule blocks still stays openable when it already holds a diagnosis.
   const readDiagnosis =
     headerLaunchOpen || (access.canRun && !!identity && !live && !fixRun);
-  const diagnosis = useDebugAnalysis(readDiagnosis ? executionId : null);
+  // Only poll the full report while the drawer or header Run Epoch dialog is
+  // open; otherwise a one-shot read is enough for button state and credit estimate.
+  const diagnosis = useDebugAnalysis(readDiagnosis ? executionId : null, {
+    poll: debugging || headerLaunchOpen,
+  });
+  // Allow opening the drawer to retry when the initial read of an existing
+  // diagnosis failed; only block when we confirmed no diagnosis exists yet.
   const debugBlocked =
-    ruleBlocked && diagnosis.analysis.status === "not_requested"
+    ruleBlocked &&
+    !diagnosis.loadError &&
+    diagnosis.analysis.status === "not_requested"
       ? ruleBlocked
       : null;
   const debugTooltip = debugFailuresTooltip({

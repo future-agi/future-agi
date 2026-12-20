@@ -1536,24 +1536,82 @@ _SAFE_RECEIPT_TOKEN_RE = re.compile(r"^[a-zA-Z0-9_.-]{1,64}$")
 def _sanitize_customer_receipt(body: Any) -> Any:
     from simulate.services.harness_failure_attribution import (
         public_sentence_for_receipt_failure,
+        sanitize_payload_strings,
+        sanitize_public_text,
     )
 
     if not isinstance(body, dict):
         return body
-    failure = body.get("failure")
-    if not isinstance(failure, dict):
-        return body
-    # Strict allowlist on both keys and value shapes so neither newly added internal
-    # keys nor guest-authored prose/secrets in code/stage/domain can leak to customers.
-    clean_failure: dict[str, Any] = {}
-    for k in ("domain", "stage", "code"):
-        v = failure.get(k)
-        if isinstance(v, str) and _SAFE_RECEIPT_TOKEN_RE.match(v):
-            clean_failure[k] = v
-    if isinstance(failure.get("retryable"), bool):
-        clean_failure["retryable"] = failure["retryable"]
-    clean_failure["message"] = public_sentence_for_receipt_failure(failure)
-    return {**body, "failure": clean_failure}
+
+    cleaned: dict[str, Any] = dict(body)
+    if "failure" in cleaned and cleaned["failure"] is not None:
+        failure = cleaned["failure"]
+        if isinstance(failure, dict):
+            clean_failure: dict[str, Any] = {}
+            for k in ("domain", "stage", "code"):
+                v = failure.get(k)
+                if isinstance(v, str) and _SAFE_RECEIPT_TOKEN_RE.match(v):
+                    clean_failure[k] = v
+            if isinstance(failure.get("retryable"), bool):
+                clean_failure["retryable"] = failure["retryable"]
+            clean_failure["message"] = public_sentence_for_receipt_failure(failure)
+            cleaned["failure"] = clean_failure
+        else:
+            cleaned["failure"] = {
+                "message": public_sentence_for_receipt_failure(None),
+            }
+
+    def _scrub_receipt_text(value: Any) -> Any:
+        if isinstance(value, str):
+            if not _SAFE_RECEIPT_TOKEN_RE.match(value):
+                return sanitize_public_text(value)
+            return value
+        return sanitize_payload_strings(value)
+
+    for top_field in ("stop_reason", "reason"):
+        if cleaned.get(top_field) is not None:
+            cleaned[top_field] = _scrub_receipt_text(cleaned[top_field])
+
+    benchmark_verdict = cleaned.get("benchmark_verdict")
+    if (
+        isinstance(benchmark_verdict, dict)
+        and benchmark_verdict.get("reason") is not None
+    ):
+        cleaned["benchmark_verdict"] = {
+            **benchmark_verdict,
+            "reason": _scrub_receipt_text(benchmark_verdict["reason"]),
+        }
+
+    call = cleaned.get("call")
+    if isinstance(call, dict):
+        next_call: dict[str, Any] | None = None
+        if call.get("stop_reason") is not None:
+            next_call = {
+                **call,
+                "stop_reason": _scrub_receipt_text(call["stop_reason"]),
+            }
+        target_metrics = call.get("target_metrics")
+        if (
+            isinstance(target_metrics, dict)
+            and target_metrics.get("provider_end_reason") is not None
+        ):
+            base_call = next_call if next_call is not None else dict(call)
+            base_call["target_metrics"] = {
+                **target_metrics,
+                "provider_end_reason": _scrub_receipt_text(
+                    target_metrics["provider_end_reason"]
+                ),
+            }
+            next_call = base_call
+        if next_call is not None:
+            cleaned["call"] = next_call
+
+    for field in ("evaluations", "sub_goals"):
+        value = cleaned.get(field)
+        if value is not None:
+            cleaned[field] = sanitize_payload_strings(value)
+
+    return cleaned
 
 
 def _scenario_doc_is_registered(
@@ -1753,9 +1811,10 @@ def serialize_job(
         "created_at"
     )[: job.scenario_count]
     receipt_rows = list(receipt_qs)
+    sanitize_receipts = audience != "staff"
     receipts = (
         [_sanitize_customer_receipt(r.body) for r in receipt_rows]
-        if customer_view
+        if sanitize_receipts
         else [r.body for r in receipt_rows]
     )
     # A receipt and a started event name a trial by its execution key where the job runs executions.

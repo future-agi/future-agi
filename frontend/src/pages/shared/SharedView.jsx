@@ -717,7 +717,10 @@ function SharedDashboardView({ dashboard }) {
             }}
           >
             {widgets.map((widget, index) => (
-              <DashboardWidgetPreview key={widget.id ?? index} widget={widget} />
+              <DashboardWidgetPreview
+                key={`${widget.name || "widget"}-${index}`}
+                widget={widget}
+              />
             ))}
           </Box>
         ) : (
@@ -874,7 +877,9 @@ function WidgetStat({ label, value }) {
 }
 
 function chartTypeLabel(value) {
-  return String(value || "chart").replaceAll("_", " ");
+  const normalized = String(value || "chart").trim().toLowerCase();
+  if (normalized === "distribution") return "Distribution";
+  return normalized.replaceAll("_", " ");
 }
 
 function metricLabel(metric) {

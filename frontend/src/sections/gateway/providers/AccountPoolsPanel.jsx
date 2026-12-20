@@ -1,5 +1,17 @@
-import React, { useContext, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
+import {
+  useInRouterContext,
+  useLocation,
+  useSearchParams,
+} from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -47,12 +59,17 @@ import {
   providerBrandFor,
   providerBrandSrc,
 } from "./providerBrands";
+import useAccountPoolPolicy from "./hooks/useAccountPoolPolicy";
 import {
+  ACCOUNT_POOL_HEALTH_QUERY_KEY,
+  ACCOUNT_POOL_MODELS_QUERY_KEY,
+  ACCOUNT_POOLS_QUERY_KEY,
   extractPoolError,
   POOL_MODELS_ROUTES_AVAILABLE,
   useAccountPoolModels,
   useAccountPools,
   useDeletePoolAccount,
+  useExchangePoolOAuth,
   useRefreshPoolModels,
   useRefreshPoolOAuth,
   useUpdatePoolAccount,
@@ -65,6 +82,7 @@ import { canManagePoolAccount, refreshModelsToast } from "./refreshModelsToast";
 
 // Django forwards strategy and fallback_to_byok via PUT /-/account-pools/policy,
 // whereas the gateway routes only GET/POST on dev (405 Method Not Allowed).
+// Codex workspace sharing (allow_shared_codex_subscriptions) is persisted by Django and stays enabled.
 const POOL_POLICY_PUT_AVAILABLE = false;
 const POOL_POLICY_UNAVAILABLE_TOOLTIP =
   "Unavailable until backend gateway supports PUT /account-pools/policy";
@@ -92,26 +110,6 @@ function balancingOptionsFor(strategy) {
     ? BALANCING_OPTIONS
     : [...BALANCING_OPTIONS, { id: strategy, label: strategy }];
 }
-
-const CODEX_PROVIDER_IDS = new Set([
-  "codex",
-  "openai-codex",
-  "chatgpt",
-  "openai-oidc",
-]);
-
-const isCodexAccount = (acc) => {
-  const prov = String(acc?.provider || "")
-    .trim()
-    .toLowerCase();
-  const oauthProv = String(acc?.oauth_provider || "")
-    .trim()
-    .toLowerCase();
-  if (CODEX_PROVIDER_IDS.has(prov) || CODEX_PROVIDER_IDS.has(oauthProv)) {
-    return true;
-  }
-  return prov === "openai" && oauthProv === "";
-};
 
 const accountDisplayLabel = (acc) =>
   acc?.label || acc?.name || "Connected account";
@@ -303,6 +301,174 @@ ClientConnectDialog.propTypes = {
   models: PropTypes.array,
 };
 
+const OAUTH_CALLBACK_PARAMS = [
+  "oauth",
+  "code",
+  "state",
+  "error",
+  "error_description",
+];
+const MAX_OAUTH_ERROR_MESSAGE_LENGTH = 240;
+
+function useOAuthCallbackLanding({
+  searchString,
+  callbackUrl,
+  clearCallbackParams,
+  onNotice,
+}) {
+  const queryClient = useQueryClient();
+  const { mutateAsync: exchangeOAuthMutateAsync } = useExchangePoolOAuth();
+  const handledCallbackKeyRef = useRef(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(searchString || "");
+    const oauthOutcome = params.get("oauth");
+    const code = params.get("code");
+    const state = params.get("state");
+    const oauthError = params.get("error");
+    const oauthErrorDesc = params.get("error_description");
+    const hasCallbackParam =
+      Boolean(oauthOutcome) ||
+      Boolean(oauthError) ||
+      params.has("code") ||
+      Boolean(code && state);
+    if (!hasCallbackParam) return;
+
+    const callbackKey = `${oauthOutcome || ""}|${code || ""}|${state || ""}|${oauthError || ""}|${oauthErrorDesc || ""}`;
+    if (handledCallbackKeyRef.current === callbackKey) return;
+    handledCallbackKeyRef.current = callbackKey;
+
+    clearCallbackParams();
+
+    if (oauthOutcome === "connected") {
+      const msg = "Connected account OAuth sign-in completed.";
+      onNotice({ severity: "success", message: msg });
+      enqueueSnackbar(msg, { variant: "success" });
+      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY,
+      });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY,
+      });
+      return;
+    }
+
+    if (oauthOutcome === "error") {
+      const msg = "OAuth sign-in did not complete. Please try again.";
+      onNotice({ severity: "error", message: msg });
+      enqueueSnackbar(msg, { variant: "error" });
+      return;
+    }
+
+    if (oauthError) {
+      const msg = String(oauthErrorDesc || oauthError)
+        .trim()
+        .slice(0, MAX_OAUTH_ERROR_MESSAGE_LENGTH);
+      onNotice({ severity: "error", message: msg });
+      enqueueSnackbar(msg, { variant: "error" });
+      return;
+    }
+
+    if (code && state) {
+      exchangeOAuthMutateAsync({ code, state, callback_url: callbackUrl })
+        .then(() => {
+          if (!isMountedRef.current) return;
+          const msg = "Connected account OAuth sign-in completed.";
+          onNotice({ severity: "success", message: msg });
+          enqueueSnackbar(msg, { variant: "success" });
+        })
+        .catch((err) => {
+          if (!isMountedRef.current) return;
+          const msg = extractPoolError(
+            err,
+            "Could not complete OAuth sign-in. Please try again.",
+          );
+          onNotice({ severity: "error", message: msg });
+          enqueueSnackbar(msg, { variant: "error" });
+        });
+    }
+  }, [
+    callbackUrl,
+    clearCallbackParams,
+    exchangeOAuthMutateAsync,
+    onNotice,
+    queryClient,
+    searchString,
+  ]);
+}
+
+function RouterOAuthCallbackBridge({ onNotice }) {
+  const location = useLocation();
+  const [, setSearchParams] = useSearchParams();
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const callbackUrl = `${origin}${location.pathname}${location.search}${location.hash}`;
+
+  const clearCallbackParams = useCallback(() => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        OAUTH_CALLBACK_PARAMS.forEach((key) => next.delete(key));
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams]);
+
+  useOAuthCallbackLanding({
+    searchString: location.search,
+    callbackUrl,
+    clearCallbackParams,
+    onNotice,
+  });
+
+  return null;
+}
+
+RouterOAuthCallbackBridge.propTypes = {
+  onNotice: PropTypes.func.isRequired,
+};
+
+function WindowOAuthCallbackBridge({ onNotice }) {
+  const searchString =
+    typeof window !== "undefined" ? window.location.search || "" : "";
+  const callbackUrl = typeof window !== "undefined" ? window.location.href : "";
+
+  const clearCallbackParams = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const cleaned = new URLSearchParams(window.location.search || "");
+    OAUTH_CALLBACK_PARAMS.forEach((key) => cleaned.delete(key));
+    const nextSearch = cleaned.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash || ""}`;
+    try {
+      window.history.replaceState({}, "", nextUrl);
+    } catch {
+      // ignore history errors in restricted frames
+    }
+  }, []);
+
+  useOAuthCallbackLanding({
+    searchString,
+    callbackUrl,
+    clearCallbackParams,
+    onNotice,
+  });
+
+  return null;
+}
+
+WindowOAuthCallbackBridge.propTypes = {
+  onNotice: PropTypes.func.isRequired,
+};
+
 export default function AccountPoolsPanel({
   canEdit = true,
   hideHeader = false,
@@ -350,20 +516,22 @@ export default function AccountPoolsPanel({
   const authContext = useContext(AuthContext);
   const currentUserId =
     authContext?.user?.id != null ? String(authContext.user.id) : "";
+  const { policy: sharingPolicy, setCodexSharing } = useAccountPoolPolicy();
   const poolsQuery = useAccountPools();
   const modelsQuery = useAccountPoolModels({
     enabled: POOL_MODELS_ROUTES_AVAILABLE,
   });
   const updateAccount = useUpdatePoolAccount();
   const deleteAccount = useDeletePoolAccount();
+  const inRouter = useInRouterContext();
   const updatePolicy = useUpdatePoolPolicy();
   const refreshOAuth = useRefreshPoolOAuth();
   const refreshModels = useRefreshPoolModels();
+  const [oauthNotice, setOauthNotice] = useState(null);
 
   const canMutateAccount = (account) => {
     const isWorkspace =
-      !isCodexAccount(account) &&
-      (account?.scope === "workspace_pool" || account?.scope === "workspace");
+      account?.scope === "workspace_pool" || account?.scope === "workspace";
     const isOwner =
       !currentUserId ||
       !account?.owner_user_id ||
@@ -390,28 +558,6 @@ export default function AccountPoolsPanel({
   const health = payload?.health;
   const policy = payload?.policy;
   const oauthClientConfigs = payload?.oauth_client_configs;
-  const oauthProviders = Array.isArray(payload?.oauth_providers)
-    ? payload.oauth_providers
-    : [];
-  const hasCodexOAuthProvider = oauthProviders.some((item) => {
-    const id = typeof item === "string" ? item : item?.id;
-    return (
-      String(id || "")
-        .trim()
-        .toLowerCase() === "openai-codex"
-    );
-  });
-  const codexSignInEnabled =
-    payload?.codex_subscription_enabled === true &&
-    payload?.codex_oauth_configured === true &&
-    (oauthProviders.length === 0 || hasCodexOAuthProvider);
-  const visibleFeaturedProviders = useMemo(
-    () =>
-      FEATURED_OAUTH_PROVIDERS.filter(
-        (prov) => prov.id !== "openai" || codexSignInEnabled,
-      ),
-    [codexSignInEnabled],
-  );
   const models = modelsQuery.data?.models;
 
   const rawStrategy =
@@ -528,17 +674,14 @@ export default function AccountPoolsPanel({
     );
 
   const handleReconnect = (account) => {
-    const codexRow = isCodexAccount(account);
-    if (codexRow && !codexSignInEnabled) return;
     openConnectModal(normalizeProviderKey(account.provider), {
       label: account.label || "",
-      scope: codexRow ? "personal" : account.scope || "personal",
+      scope: account.scope || "personal",
     });
   };
 
-  const handleToggleScope = (account) => {
-    if (isCodexAccount(account)) return undefined;
-    return run(
+  const handleToggleScope = (account) =>
+    run(
       account.id,
       () =>
         updateAccount.mutateAsync({
@@ -552,7 +695,6 @@ export default function AccountPoolsPanel({
         }),
       "Subscription scope updated",
     );
-  };
 
   const handleTogglePause = (account) => {
     const nextPaused = !(account.paused || account.status === "paused");
@@ -761,6 +903,39 @@ export default function AccountPoolsPanel({
                 />
               </Box>
             </Tooltip>
+
+            <FormControlLabel
+              sx={{ m: 0 }}
+              control={
+                <Switch
+                  size="small"
+                  checked={
+                    sharingPolicy?.allow_shared_codex_subscriptions === true
+                  }
+                  disabled={!canEdit || isBusy("policy")}
+                  onChange={(e) =>
+                    run(
+                      "policy",
+                      () => setCodexSharing(e.target.checked),
+                      e.target.checked
+                        ? "Codex workspace sharing enabled"
+                        : "Codex workspace sharing disabled",
+                    )
+                  }
+                  inputProps={{
+                    "aria-label":
+                      "Allow sharing one personal Codex (ChatGPT) subscription with the whole workspace",
+                    "data-testid": "codex-sharing-toggle",
+                  }}
+                />
+              }
+              label={
+                <Typography variant="s3" color="text.secondary">
+                  Allow sharing one personal Codex (ChatGPT) subscription with
+                  the whole workspace
+                </Typography>
+              }
+            />
           </Stack>
 
           <Button
@@ -775,6 +950,22 @@ export default function AccountPoolsPanel({
           </Button>
         </Stack>
       </Box>
+
+      {inRouter ? (
+        <RouterOAuthCallbackBridge onNotice={setOauthNotice} />
+      ) : (
+        <WindowOAuthCallbackBridge onNotice={setOauthNotice} />
+      )}
+
+      {oauthNotice && (
+        <Alert
+          severity={oauthNotice.severity}
+          onClose={() => setOauthNotice(null)}
+          data-testid="oauth-callback-notice"
+        >
+          {oauthNotice.message}
+        </Alert>
+      )}
 
       {!ownerNoticeDismissed && (
         <Alert
@@ -842,9 +1033,8 @@ export default function AccountPoolsPanel({
               No OAuth subscriptions connected yet
             </Typography>
             <Typography component="div" variant="s1" color="text.secondary">
-              {codexSignInEnabled
-                ? "Sign in with Claude, ChatGPT, Google Gemini, or GitHub Copilot below to pool subscriptions across your team."
-                : "Sign in with Claude, Google Gemini, or GitHub Copilot below to pool subscriptions across your team."}
+              Sign in with Claude, ChatGPT, Google Gemini, or GitHub Copilot
+              below to pool subscriptions across your team.
             </Typography>
           </Box>
         ) : (
@@ -900,49 +1090,35 @@ export default function AccountPoolsPanel({
                     />
                   </Stack>
 
-                  {(group.id !== "openai" || codexSignInEnabled) && (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      onClick={() => openConnectModal(group.id)}
-                      data-testid={`pool-group-add-${group.id}`}
-                    >
-                      + Add another
-                    </Button>
-                  )}
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => openConnectModal(group.id)}
+                    data-testid={`pool-group-add-${group.id}`}
+                  >
+                    + Add another
+                  </Button>
                 </Stack>
 
                 {mobile ? (
                   <Stack spacing={1} sx={{ p: 1.25 }}>
-                    {group.accounts.map((account) => {
-                      const codexRow = isCodexAccount(account);
-                      const canReconnectOrRefresh =
-                        !codexRow || codexSignInEnabled;
-                      return (
-                        <AccountPoolRow
-                          key={account.id}
-                          mobile
-                          account={account}
-                          busy={isBusy(account.id)}
-                          canMutate={canMutateAccount(account)}
-                          canToggleScope={canEdit && !codexRow}
-                          scopeLockedPersonal={codexRow}
-                          onToggleScope={handleToggleScope}
-                          onTogglePause={handleTogglePause}
-                          onRemove={handleRemove}
-                          onViewUsage={onViewUsage}
-                          onEditLimits={openLimits}
-                          onRefreshOAuth={
-                            canReconnectOrRefresh
-                              ? handleRefreshOAuth
-                              : undefined
-                          }
-                          onReconnect={
-                            canReconnectOrRefresh ? handleReconnect : undefined
-                          }
-                        />
-                      );
-                    })}
+                    {group.accounts.map((account) => (
+                      <AccountPoolRow
+                        key={account.id}
+                        mobile
+                        account={account}
+                        busy={isBusy(account.id)}
+                        canMutate={canMutateAccount(account)}
+                        canToggleScope={canEdit}
+                        onToggleScope={handleToggleScope}
+                        onTogglePause={handleTogglePause}
+                        onRemove={handleRemove}
+                        onViewUsage={onViewUsage}
+                        onEditLimits={openLimits}
+                        onRefreshOAuth={handleRefreshOAuth}
+                        onReconnect={handleReconnect}
+                      />
+                    ))}
                   </Stack>
                 ) : (
                   <Box sx={{ overflowX: "auto" }}>
@@ -957,36 +1133,22 @@ export default function AccountPoolsPanel({
                         </TableRow>
                       </TableHead>
                       <TableBody>
-                        {group.accounts.map((account) => {
-                          const codexRow = isCodexAccount(account);
-                          const canReconnectOrRefresh =
-                            !codexRow || codexSignInEnabled;
-                          return (
-                            <AccountPoolRow
-                              key={account.id}
-                              account={account}
-                              busy={isBusy(account.id)}
-                              canMutate={canMutateAccount(account)}
-                              canToggleScope={canEdit && !codexRow}
-                              scopeLockedPersonal={codexRow}
-                              onToggleScope={handleToggleScope}
-                              onTogglePause={handleTogglePause}
-                              onRemove={handleRemove}
-                              onViewUsage={onViewUsage}
-                              onEditLimits={openLimits}
-                              onRefreshOAuth={
-                                canReconnectOrRefresh
-                                  ? handleRefreshOAuth
-                                  : undefined
-                              }
-                              onReconnect={
-                                canReconnectOrRefresh
-                                  ? handleReconnect
-                                  : undefined
-                              }
-                            />
-                          );
-                        })}
+                        {group.accounts.map((account) => (
+                          <AccountPoolRow
+                            key={account.id}
+                            account={account}
+                            busy={isBusy(account.id)}
+                            canMutate={canMutateAccount(account)}
+                            canToggleScope={canEdit}
+                            onToggleScope={handleToggleScope}
+                            onTogglePause={handleTogglePause}
+                            onRemove={handleRemove}
+                            onViewUsage={onViewUsage}
+                            onEditLimits={openLimits}
+                            onRefreshOAuth={handleRefreshOAuth}
+                            onReconnect={handleReconnect}
+                          />
+                        ))}
                       </TableBody>
                     </Table>
                   </Box>
@@ -1022,7 +1184,7 @@ export default function AccountPoolsPanel({
             gap: 1.5,
           }}
         >
-          {visibleFeaturedProviders.map((prov) => {
+          {FEATURED_OAUTH_PROVIDERS.map((prov) => {
             const count = countsByProvider[prov.id] || 0;
             return (
               <Box
@@ -1199,7 +1361,6 @@ export default function AccountPoolsPanel({
           setConnectPrefill({ provider: null, label: "", scope: null });
         }}
         canEdit={canEdit}
-        codexSignInEnabled={codexSignInEnabled}
         oauthClientConfigs={oauthClientConfigs}
         initialProvider={connectPrefill.provider}
         initialLabel={connectPrefill.label}

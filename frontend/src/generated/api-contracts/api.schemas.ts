@@ -309,6 +309,23 @@ export interface AWSMarketplaceLaunchClaimResponseApi {
   result: AWSMarketplaceLaunchClaimResultApi;
 }
 
+export interface AWSOnboardingExchangeRequestApi {
+  /** @minLength 1 */
+  code: string;
+}
+
+export interface AWSOnboardingExchangeResponseApi {
+  /** @minLength 1 */
+  onboarding_attempt: string;
+}
+
+export interface HandoffRefusedResponseApi {
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  message: string;
+}
+
 export interface AWSMarketplaceSignupRequestApi {
   /** @minLength 1 */
   onboarding_token: string;
@@ -574,13 +591,6 @@ export interface HandoffRedeemResponseApi {
   refresh: string;
 }
 
-export interface HandoffRefusedResponseApi {
-  /** @minLength 1 */
-  error: string;
-  /** @minLength 1 */
-  message: string;
-}
-
 export type WebSocketTicketRequestApiQuery = { [key: string]: string };
 
 export interface WebSocketTicketRequestApi {
@@ -759,7 +769,28 @@ export interface SnoozeRequestApi {
   action?: SnoozeRequestApiAction;
 }
 
+export type UserOnboardingResultApiStage =
+  (typeof UserOnboardingResultApiStage)[keyof typeof UserOnboardingResultApiStage];
+
+export const UserOnboardingResultApiStage = {
+  exploring: "exploring",
+  prototype: "prototype",
+  production: "production",
+} as const;
+
+export type UserOnboardingResultApiNeededBy =
+  (typeof UserOnboardingResultApiNeededBy)[keyof typeof UserOnboardingResultApiNeededBy];
+
+export const UserOnboardingResultApiNeededBy = {
+  this_week: "this_week",
+  this_month: "this_month",
+  exploring: "exploring",
+} as const;
+
 export interface UserOnboardingResultApi {
+  building?: string;
+  stage?: UserOnboardingResultApiStage;
+  needed_by?: UserOnboardingResultApiNeededBy;
   role: string;
   goals: string[];
   completed: boolean;
@@ -770,16 +801,62 @@ export interface UserOnboardingResponseApi {
   result: UserOnboardingResultApi;
 }
 
+export type UserOnboardingApiStage =
+  (typeof UserOnboardingApiStage)[keyof typeof UserOnboardingApiStage];
+
+export const UserOnboardingApiStage = {
+  exploring: "exploring",
+  prototype: "prototype",
+  production: "production",
+} as const;
+
+export type UserOnboardingApiNeededBy =
+  (typeof UserOnboardingApiNeededBy)[keyof typeof UserOnboardingApiNeededBy];
+
+export const UserOnboardingApiNeededBy = {
+  this_week: "this_week",
+  this_month: "this_month",
+  exploring: "exploring",
+} as const;
+
 export interface UserOnboardingApi {
   /**
    * @minLength 1
    * @maxLength 255
    */
   role: string;
-  goals: string[];
+  goals?: string[];
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  building?: string;
+  stage?: UserOnboardingApiStage;
+  needed_by?: UserOnboardingApiNeededBy;
 }
 
+export type UserOnboardingDataApiStage =
+  (typeof UserOnboardingDataApiStage)[keyof typeof UserOnboardingDataApiStage];
+
+export const UserOnboardingDataApiStage = {
+  exploring: "exploring",
+  prototype: "prototype",
+  production: "production",
+} as const;
+
+export type UserOnboardingDataApiNeededBy =
+  (typeof UserOnboardingDataApiNeededBy)[keyof typeof UserOnboardingDataApiNeededBy];
+
+export const UserOnboardingDataApiNeededBy = {
+  this_week: "this_week",
+  this_month: "this_month",
+  exploring: "exploring",
+} as const;
+
 export interface UserOnboardingDataApi {
+  building?: string;
+  stage?: UserOnboardingDataApiStage;
+  needed_by?: UserOnboardingDataApiNeededBy;
   /** @minLength 1 */
   role: string;
   goals: string[];
@@ -1614,6 +1691,25 @@ export interface UpdateUserApi {
   organization_role?: UpdateUserApiOrganizationRole;
 }
 
+export type UserInfoResponseApiWaitlistStatus =
+  (typeof UserInfoResponseApiWaitlistStatus)[keyof typeof UserInfoResponseApiWaitlistStatus];
+
+export const UserInfoResponseApiWaitlistStatus = {
+  waitlisted: "waitlisted",
+  priority_review: "priority_review",
+  granted: "granted",
+} as const;
+
+export type UserInfoResponseApiProfilingStep =
+  (typeof UserInfoResponseApiProfilingStep)[keyof typeof UserInfoResponseApiProfilingStep];
+
+export const UserInfoResponseApiProfilingStep = {
+  role: "role",
+  goals: "goals",
+  building: "building",
+  done: "done",
+} as const;
+
 export interface UserInfoOrganizationApi {
   id: string;
   /** @minLength 1 */
@@ -1656,6 +1752,9 @@ export interface UserInfoResponseApi {
   org_2fa_required?: boolean;
   org_2fa_grace_ends_at?: string;
   restrict_simulate_to_environments: boolean;
+  waitlist_status: UserInfoResponseApiWaitlistStatus;
+  profiling_step: UserInfoResponseApiProfilingStep;
+  org_setup_pending: boolean;
 }
 
 export interface DeactivateUserApi {
@@ -1778,6 +1877,47 @@ export interface UserRoleUpdateResultApi {
 export interface UserRoleUpdateResponseApi {
   status: boolean;
   result: UserRoleUpdateResultApi;
+}
+
+export type WaitlistStateApiStatus =
+  (typeof WaitlistStateApiStatus)[keyof typeof WaitlistStateApiStatus];
+
+export const WaitlistStateApiStatus = {
+  waitlisted: "waitlisted",
+  priority_review: "priority_review",
+  granted: "granted",
+} as const;
+
+export type WaitlistStateApiRejectionReason =
+  (typeof WaitlistStateApiRejectionReason)[keyof typeof WaitlistStateApiRejectionReason];
+
+export const WaitlistStateApiRejectionReason = {
+  post_unavailable: "post_unavailable",
+  off_topic: "off_topic",
+  other: "other",
+} as const;
+
+export interface WaitlistStateApi {
+  status: WaitlistStateApiStatus;
+  /** @minLength 1 */
+  post_url: string;
+  rejection_reason: WaitlistStateApiRejectionReason;
+  /** @minLength 1 */
+  call_url: string;
+  building: string;
+}
+
+export interface WaitlistStateResponseApi {
+  status: boolean;
+  result: WaitlistStateApi;
+}
+
+export interface WaitlistPostRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 512
+   */
+  url: string;
 }
 
 export type WorkspaceInviteApiRole =
@@ -2676,10 +2816,6 @@ export interface NodeTemplateDetailApi {
   readonly config_schema?: NodeTemplateDetailApiConfigSchema;
 }
 
-export type AccountPoolsListResponseApiOauthProvidersItem = {
-  [key: string]: string;
-};
-
 export interface AccountPoolItemApi {
   id?: string;
   provider?: string;
@@ -2706,9 +2842,6 @@ export interface AccountPoolItemApi {
 
 export interface AccountPoolsListResponseApi {
   accounts?: AccountPoolItemApi[];
-  oauth_providers?: AccountPoolsListResponseApiOauthProvidersItem[];
-  codex_subscription_enabled?: boolean;
-  codex_oauth_configured?: boolean;
   rehydrated?: boolean;
   source?: string;
 }
@@ -2911,7 +3044,6 @@ export interface AccountPoolOAuthExchangeRequestApi {
   code?: string;
   state?: string;
   provider?: string;
-  oauth_provider?: string;
   label?: string;
   scope?: string;
   redirect_uri?: string;
@@ -2919,7 +3051,6 @@ export interface AccountPoolOAuthExchangeRequestApi {
 
 export interface AccountPoolOAuthStartRequestApi {
   provider?: string;
-  oauth_provider?: string;
   label?: string;
   scope?: string;
   redirect_uri?: string;
@@ -2941,6 +3072,7 @@ export interface AccountPoolPolicyResponseApi {
   require_admin_approval?: boolean;
   fallback_to_byok?: boolean;
   fallback_to_credits?: boolean;
+  allow_shared_codex_subscriptions?: boolean;
   source?: string;
 }
 
@@ -2951,6 +3083,7 @@ export interface AccountPoolPolicyRequestApi {
   require_admin_approval?: boolean;
   fallback_to_byok?: boolean;
   fallback_to_credits?: boolean;
+  allow_shared_codex_subscriptions?: boolean;
 }
 
 export interface AccountPoolTestRequestApi {
@@ -16001,6 +16134,144 @@ export interface VectorDBColumnRequestApi {
   concurrency?: number;
   query_key?: string;
   vector_length?: number;
+}
+
+export interface AssignmentPersonApi {
+  id: string;
+  name: string;
+}
+
+export type AssignmentApiStatus =
+  (typeof AssignmentApiStatus)[keyof typeof AssignmentApiStatus];
+
+export const AssignmentApiStatus = {
+  open: "open",
+  done: "done",
+} as const;
+
+export interface AssignmentApi {
+  id: string;
+  dataset_id: string;
+  row_id: string;
+  example_id: string;
+  run_id: string;
+  assignee: AssignmentPersonApi;
+  assigned_by: AssignmentPersonApi;
+  note: string;
+  due_at: string;
+  status: AssignmentApiStatus;
+  /** @minLength 1 */
+  batch_id: string;
+  created_at: string;
+  updated_at: string;
+  done_at: string;
+  done_by: AssignmentPersonApi;
+}
+
+export interface AssignmentCountsApi {
+  open: number;
+  overdue: number;
+  done: number;
+  unassigned: number;
+}
+
+export interface AssignmentPersonCountApi {
+  id: string;
+  name: string;
+  open: number;
+  rows: number;
+}
+
+export interface AssignmentLimitsApi {
+  max_rows: number;
+}
+
+export interface AssignmentMemberApi {
+  id: string;
+  name: string;
+  /** @minLength 1 */
+  email: string;
+  can_view: boolean;
+}
+
+export interface AssignmentPermissionsApi {
+  view: boolean;
+  edit: boolean;
+}
+
+export interface AssignmentMeApi {
+  id: string;
+  name: string;
+  perms: AssignmentPermissionsApi;
+}
+
+export interface AssignmentListResultApi {
+  assignments: AssignmentApi[];
+  row_ids: string[];
+  counts: AssignmentCountsApi;
+  open_rows: number;
+  people: AssignmentPersonCountApi[];
+  limits: AssignmentLimitsApi;
+  members: AssignmentMemberApi[];
+  me: AssignmentMeApi;
+}
+
+export interface AssignmentListResponseApi {
+  status: boolean;
+  result: AssignmentListResultApi;
+}
+
+export interface AssignmentCreateApi {
+  row_ids: string[];
+  assignee_id: string;
+  run_id?: string;
+  note?: string;
+  due_at?: string;
+}
+
+export interface AssignmentMovedApi {
+  row_id: string;
+  from: AssignmentPersonApi;
+}
+
+export interface AssignmentCreateResultApi {
+  created: number;
+  moved: AssignmentMovedApi[];
+  assignments: AssignmentApi[];
+  /** @minLength 1 */
+  batch_id: string;
+}
+
+export interface AssignmentCreateResponseApi {
+  status: boolean;
+  result: AssignmentCreateResultApi;
+}
+
+export type AssignmentPatchApiStatus =
+  (typeof AssignmentPatchApiStatus)[keyof typeof AssignmentPatchApiStatus];
+
+export const AssignmentPatchApiStatus = {
+  open: "open",
+  done: "done",
+} as const;
+
+export interface AssignmentPatchApi {
+  status?: AssignmentPatchApiStatus;
+  assignee_id?: string;
+  due_at?: string;
+  unassign?: boolean;
+}
+
+export interface AssignmentPatchResultApi {
+  assignment: AssignmentApi;
+  reassigned?: AssignmentMemberApi;
+  unassigned?: boolean;
+  removed?: AssignmentApi;
+}
+
+export interface AssignmentPatchResponseApi {
+  status: boolean;
+  result: AssignmentPatchResultApi;
 }
 
 export interface DatasetBaselineApi {
@@ -42960,6 +43231,8 @@ export interface FoundAgentApi {
   readonly required_env_choices?: readonly string[][];
   estimates?: FoundAgentEstimatesApi;
   readonly instrumentation?: FoundAgentApiInstrumentation;
+  /** @minLength 1 */
+  readonly code_project?: string;
   readonly connected_agent_id?: string;
 }
 
@@ -53133,8 +53406,6 @@ export interface HarnessReadyReleaseApi {
 
 export interface HarnessLockedVersionApi {
   id: string;
-  /** @minLength 1 */
-  label: string;
   environment_version_id: string;
   environment_label: string | null;
   suite_version_id: string;
@@ -53147,6 +53418,8 @@ export interface HarnessLockedVersionApi {
   test: number;
   ready_release: HarnessReadyReleaseApi | null;
   comparable_with_ready: boolean | null;
+  /** @minLength 1 */
+  label: string;
 }
 
 export type HarnessVersionsApiBenchmarkRelease = { [key: string]: string };
@@ -75486,6 +75759,8 @@ export const ObservabilityProviderApiProvider = {
 
 export type ObservabilityProviderApiMetadata = { [key: string]: unknown };
 
+export type ObservabilityProviderApiSyncHealth = { [key: string]: unknown };
+
 export interface ObservabilityProviderApi {
   readonly id?: string;
   readonly project?: string;
@@ -75499,6 +75774,8 @@ export interface ObservabilityProviderApi {
   readonly organization?: string;
   readonly workspace?: string;
   metadata?: ObservabilityProviderApiMetadata;
+  readonly last_fetched_at?: string;
+  readonly sync_health?: ObservabilityProviderApiSyncHealth;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -77472,6 +77749,28 @@ export interface ProjectDetailResultApi {
 export interface ProjectDetailResponseApi {
   status?: boolean;
   result: ProjectDetailResultApi;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type ProjectTagsUpdateApiTags = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type ProjectTagsUpdateApiAddItem = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type ProjectTagsUpdateApiRemoveItem = { [key: string]: unknown };
+
+export interface ProjectTagsUpdateApi {
+  /** Any valid JSON value. */
+  tags?: ProjectTagsUpdateApiTags;
+  add?: ProjectTagsUpdateApiAddItem[];
+  remove?: ProjectTagsUpdateApiRemoveItem[];
 }
 
 export interface OtlpForwardingReadApi {
@@ -79684,8 +79983,11 @@ export interface SharedLinkResolvedDataApi {
 
 export interface SharedLinkResolveResponseApi {
   resource_type: SharedLinkResolveResponseApiResourceType;
-  /** @minLength 1 */
-  resource_id: string;
+  /**
+   * Identifier of the resolved resource; omitted for dashboard links.
+   * @minLength 1
+   */
+  resource_id?: string;
   access_type: SharedLinkResolveResponseApiAccessType;
   data: SharedLinkResolvedDataApi;
 }
@@ -93255,6 +93557,20 @@ export type ModelHubDatasetsQueryListParams = {
    */
   group_by?: string;
   starred_first?: boolean;
+};
+
+export type DatasetAssignmentsListParams = {
+  /**
+   * @minLength 1
+   */
+  assignee?: string;
+  status?: string;
+  run_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  timezone?: string;
 };
 
 export type DatasetBestOfReadParams = {

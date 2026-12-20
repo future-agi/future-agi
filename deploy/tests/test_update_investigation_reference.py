@@ -373,6 +373,30 @@ class InvestigationReferenceTests(unittest.TestCase):
             project = declared_fields(source(revision, 'tracer/models/project.py'), 'Project')
             self.assertLessEqual(set(env['project_payload'](context)), set(project.values()))
 
+    def test_post_0117_payloads_match_v1_67_0_and_occurrences(self):
+        from deploy.tests.test_update_usage_reference import source
+        env = payload_env()
+        context = fixture_context(env)
+        classes = dict(Group='TraceErrorGroup', Member='ErrorClusterTraces')
+        v67 = {name: declared_fields(source('v1.67.0', 'tracer/models/trace_error_analysis.py'), cls)
+            for name, cls in classes.items()}
+        for name, fields in v67.items():
+            self.assertEqual(
+                set(m.SOURCE_FIELDS[name].split()) | set(m.POST_0117_FIELDS[name].split()),
+                set(fields),
+            )
+        for start in (0, 69000, 70000, 95000):
+            rows = env['payloads'](context, start, start + m.GROUP_SIZE, include_0117=True)
+            expected_occ = env['occurrences'](rows)
+            for name, fields in v67.items():
+                for row in rows[name]:
+                    self.assertEqual(set(row), set(fields.values()))
+            # v1.67.0 sweeps open issues with any other origin and rewrites their state.
+            self.assertEqual({row['status_origin'] for row in rows['Group']}, {'manual'})
+            for row in rows['Member']:
+                occ_at, occ_src, _ = expected_occ[row['id']]
+                self.assertEqual((row['occurred_at'], row['occurrence_time_source']), (occ_at, occ_src))
+
     def test_actual_payload_distribution_chain_and_constraints(self):
         env = payload_env()
         context = fixture_context(env)
@@ -1267,7 +1291,7 @@ class InvestigationReferencePathTests(unittest.TestCase):
         # each before the first write.
         self.assertIn("('Group',Group)", PROGRAMS[0])
         self.assertIn("('Member',Member)", PROGRAMS[0])
-        for text in ("==set(SOURCE_FIELDS[name].split()), 'investigation_reference: field inventory drift '+name",
+        for text in ("==expected_fields, 'investigation_reference: field inventory drift '+name",
                 "'investigation_reference: membership uniqueness drift'",
                 "name!='Member' or not columns&set(TARGET_ONLY_MEMBER_COLUMNS)"):
             self.assertLess(PROGRAMS[0].index(text), PROGRAMS[0].index('transaction.atomic()'))

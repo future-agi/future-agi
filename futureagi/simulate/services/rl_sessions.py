@@ -1916,7 +1916,7 @@ def _lock_organization_claims(organization_id) -> None:
     from accounts.models.organization import Organization
 
     list(
-        Organization.objects.select_for_update()
+        Organization.objects.select_for_update(no_key=True)
         .filter(id=organization_id)
         .values_list("id", flat=True)
     )
@@ -2468,6 +2468,10 @@ def sweep_sessions() -> dict[str, int]:
     )
     for unsettled in unsettled_metered:
         emit_interrupted_usage(unsettled)
+    try:
+        _revoke_ended_rl_ephemeral_gateway_keys()
+    except Exception:  # noqa: BLE001 - best-effort key sweep; next pass retries
+        logger.exception("rl_ephemeral_key_sweep_error")
     return {
         "boot_timeouts": timed_out,
         "expired": expired,
@@ -4330,11 +4334,78 @@ def _bind_rl_ephemeral_gateway_key(
     return ephemeral.key_id
 
 
+_RL_EPHEMERAL_RUN_ID_PREFIX = "rl-session-"
+_EPHEMERAL_REVOKE_BATCH = 100
+_EPHEMERAL_REVOKE_SECONDS = 60.0
+
+
+def _parse_rl_gateway_run_session_id(run_id: str) -> uuid.UUID | None:
+    """Extract the RL session UUID from an ephemeral sandbox key run id."""
+    if not run_id.startswith(_RL_EPHEMERAL_RUN_ID_PREFIX):
+        return None
+    candidate = run_id[len(_RL_EPHEMERAL_RUN_ID_PREFIX) :].strip()
+    try:
+        return uuid.UUID(candidate)
+    except ValueError:
+        return None
+
+
 def _revoke_rl_ephemeral_gateway_key(session_id: Any) -> None:
     from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
 
-    revoke_ephemeral_sandbox_key(run_id=_rl_gateway_run_id(session_id))
-    _forget_rl_gateway_key_id(session_id)
+    if revoke_ephemeral_sandbox_key(run_id=_rl_gateway_run_id(session_id)):
+        _forget_rl_gateway_key_id(session_id)
+
+
+def _revoke_ended_rl_ephemeral_gateway_keys() -> None:
+    """Revoke tracked RL ephemeral sandbox keys whose session ended or vanished.
+
+    Reads from the tracked sandbox key registry rather than scanning historical
+    ``RlSession`` rows, so keys minted before ``provider_ref`` was recorded are
+    still revoked once the session ends without adding table-scan overhead.
+    """
+    from simulate.services.sandbox_ephemeral_key import (
+        list_tracked_sandbox_keys,
+        revoke_ephemeral_sandbox_key,
+    )
+
+    tracked = list_tracked_sandbox_keys()
+    if not tracked:
+        return
+    candidates: list[tuple[tuple[bool, bool, str, str], str, str, uuid.UUID]] = []
+    for key_id, entry in tracked.items():
+        run_id = str(entry.get("run_id") or "").strip()
+        session_id = _parse_rl_gateway_run_session_id(run_id)
+        if session_id is None:
+            continue
+        revoke_requested = bool(entry.get("revoke_requested"))
+        last_attempt = str(entry.get("last_attempt_at") or "")
+        sort_key = (revoke_requested, bool(last_attempt), last_attempt, key_id)
+        candidates.append((sort_key, key_id, run_id, session_id))
+    if not candidates:
+        return
+    candidates.sort(key=lambda item: item[0])
+    session_ids = {session_id for _, _, _, session_id in candidates}
+    sessions_by_id = {
+        sid: (state, provider_ref, sandbox_deleted_at)
+        for sid, state, provider_ref, sandbox_deleted_at in (
+            RlSession.no_workspace_objects.filter(id__in=session_ids).values_list(
+                "id", "state", "provider_ref", "sandbox_deleted_at"
+            )
+        )
+    }
+    deadline = time.monotonic() + _EPHEMERAL_REVOKE_SECONDS
+    attempted = 0
+    for _, key_id, run_id, session_id in candidates:
+        if attempted >= _EPHEMERAL_REVOKE_BATCH or time.monotonic() >= deadline:
+            break
+        row = sessions_by_id.get(session_id)
+        if row is not None and row[0] not in _TERMINAL:
+            continue
+        attempted += 1
+        if revoke_ephemeral_sandbox_key(run_id, key_id=key_id):
+            if row is None or not row[1] or row[2] is not None:
+                _forget_rl_gateway_key_id(session_id)
 
 
 def _is_server_platform_failure(session: RlSession) -> bool:

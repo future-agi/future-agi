@@ -145,6 +145,7 @@ def ask_rows(ask: SimulateAsk) -> list[dict[str, Any]]:
                 for key, value in row.items()
                 if not key.startswith("call_execution__")
             },
+            "reason": ask_engine.format_ask_reason(row["reason"], label=row["label"]),
             "test_execution_id": row["call_execution__test_execution_id"],
             "call_name": _call_name(row),
         }

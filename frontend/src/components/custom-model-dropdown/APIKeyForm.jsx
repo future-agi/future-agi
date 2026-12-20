@@ -51,7 +51,7 @@ const APIKeyForm = ({
               size="small"
               onClick={() => setShown((value) => !value)}
               onMouseDown={(event) => event.preventDefault()}
-              aria-label={shown ? `Hide ${label}` : `Show ${label}`}
+              aria-label={shown ? "Hide value" : "Show value"}
             >
               <Iconify
                 icon={shown ? "solar:eye-bold" : "solar:eye-closed-bold"}

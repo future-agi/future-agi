@@ -282,10 +282,13 @@ const TYPE_ORDER = ["Chat", "Voice", "Other"];
 const typeOf = (env) => AGENT_TYPE[env.agent_type] || "Other";
 
 function EnvironmentPicker({ environments, value, onPick }) {
-  const readyOnly = environments.filter(isReadyEnvironment);
-  // Prefer ready environments when any exist; if every code environment is still
-  // building, show them so picking one lets the plan explain the build in progress.
-  const readyEnvironments = readyOnly.length > 0 ? readyOnly : environments;
+  // Keep non-ready environments visible alongside ready ones (ready first) and
+  // label them Not ready using the existing status field; the server's readiness
+  // check remains the final word if the state changes after selection.
+  const readyEnvironments = [
+    ...environments.filter(isReadyEnvironment),
+    ...environments.filter((env) => !isReadyEnvironment(env)),
+  ];
   const [picked, setPicked] = useState(value);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState("All");
@@ -427,6 +430,23 @@ function EnvironmentPicker({ environments, value, onPick }) {
                 >
                   {env.name}
                 </Typography>
+                {!isReadyEnvironment(env) ? (
+                  <Box
+                    component="span"
+                    data-testid="environment-not-ready"
+                    sx={{
+                      typography: "s3",
+                      px: 0.75,
+                      py: 0.25,
+                      borderRadius: 0.75,
+                      bgcolor: "status.warning.bg",
+                      color: "status.warning.fg",
+                      flexShrink: 0,
+                    }}
+                  >
+                    Not ready
+                  </Box>
+                ) : null}
                 <Typography
                   sx={{
                     typography: "s3",

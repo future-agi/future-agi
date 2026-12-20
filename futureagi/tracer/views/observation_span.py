@@ -205,6 +205,7 @@ from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_SPAN,
     InvalidTagsError,
     SavedTagsError,
+    clamp_redacted_tag_items,
     normalize_tag_items,
     span_project_in_scope,
     write_saved_tags,
@@ -279,7 +280,7 @@ from tracer.utils.helper import (
 from tracer.utils.otel import (
     NumberFieldError,
     ResourceLimitError,
-    calculate_cost_from_tokens,
+    calculate_cost,
 )
 from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.property_registry import validate_property_graph_namespace
@@ -981,8 +982,10 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
 def _collector_span_project(request, span_id: str) -> Project | None:
     """The caller's project that holds ``span_id`` in ClickHouse, for a span with
     no Postgres row; ``None`` when no project the caller can write holds it."""
-    projects = getattr(Project, "no_workspace_objects", Project.objects).filter(
-        _project_workspace_scope_q(request, project_prefix=""), deleted=False
+    projects = (
+        getattr(Project, "no_workspace_objects", Project.objects)
+        .using("default")
+        .filter(_project_workspace_scope_q(request, project_prefix=""), deleted=False)
     )
     project_id = span_project_in_scope(span_id, projects.values_list("id", flat=True))
     return projects.filter(id=project_id).first() if project_id else None
@@ -2176,9 +2179,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     project__organization=_get_request_organization(request),
                 )
             except ObservationSpan.DoesNotExist:
-                logger.info(
-                    "Observation span with id %s does not exist for this organization.",
-                    observation_span_id,
+                logger.warning(
+                    "observation_span_loading_not_found",
+                    observation_span_id=str(observation_span_id),
                 )
                 return self._gm.not_found(
                     get_error_message("OBSERVATION_SPAN_NOT_FOUND")
@@ -2432,7 +2435,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 prompt_tokens = observation_span.get("prompt_tokens") or 0
                 completion_tokens = observation_span.get("completion_tokens") or 0
                 model = observation_span.get("model")
-                cost = calculate_cost_from_tokens(
+                raw_span_attrs = observation_span.get("span_attributes")
+                cost_attrs = (
+                    dict(raw_span_attrs) if isinstance(raw_span_attrs, dict) else {}
+                )
+                cost = calculate_cost(
+                    attributes=cost_attrs,
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
                     model=model,
@@ -2447,7 +2455,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         observation_span.get("start_time"),
                         observation_span.get("end_time"),
                     ),
+                    observation_type=observation_span.get("observation_type") or "",
+                    total_tokens=observation_span.get("total_tokens"),
                 )
+                if isinstance(raw_span_attrs, dict) and "fi.cost.kind" in cost_attrs:
+                    raw_span_attrs["fi.cost.kind"] = cost_attrs["fi.cost.kind"]
 
                 observation_span["cost"] = cost
 
@@ -3035,7 +3047,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request("Observation span not found")
             row: dict[str, Any] = {"project": project, "tags": tags}
             scrub_pii_in_span_rows([row])
-            tags = row["tags"]
+            tags = clamp_redacted_tag_items(row["tags"])
             if span is not None:
                 span.tags = tags
                 span.save(update_fields=["tags"])

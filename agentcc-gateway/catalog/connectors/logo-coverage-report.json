@@ -1,9 +1,9 @@
 {
   "schema": "connector-logo-coverage-report/v2",
-  "catalog_version": "2026.12.18.0",
-  "catalog_sha256": "3ca612a54ec564375a286decbbce8a6ee016f1503117dfdd09e139e08e3e99fd",
-  "bundled_registry_entries": 807,
-  "svg_asset_files": 857,
+  "catalog_version": "2026.12.20.0",
+  "catalog_sha256": "8755f674aa007e827aeb1b8338fb6c2e148f5f72daf5dfd2da04d74863a4d2c6",
+  "bundled_registry_entries": 808,
+  "svg_asset_files": 858,
   "broken_svg_count": 0,
   "broken_svgs": [],
   "placeholder_svg_count": 0,
@@ -1489,13 +1489,13 @@
   },
   "full_catalog": {
     "total": 1888,
-    "product_mark": 724,
+    "product_mark": 725,
     "catalog_icon": 5,
     "suite_parent": 3,
-    "initials": 1156,
+    "initials": 1155,
     "rejected_placeholder_or_broken": 0,
-    "initials_share_pct": 61.23,
-    "covered_product_specific": 729
+    "initials_share_pct": 61.18,
+    "covered_product_specific": 730
   },
   "long_tail_initials_active": [
     "local-git-mcp",

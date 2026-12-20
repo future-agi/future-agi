@@ -125,9 +125,7 @@ function QuotaAndCacheCell({ account }) {
 
   const capParts = [];
   if (Number(account.daily_token_cap) > 0) {
-    capParts.push(
-      `${Number(account.daily_token_cap).toLocaleString()} tokens/day`,
-    );
+    capParts.push(`${Number(account.daily_token_cap).toLocaleString()} tokens/day`);
   }
   if (Number(account.monthly_usd_cap) > 0) {
     capParts.push(`$${Number(account.monthly_usd_cap).toLocaleString()}/month`);
@@ -190,7 +188,6 @@ export default function AccountPoolRow({
   busy,
   canMutate = true,
   canToggleScope = true,
-  scopeLockedPersonal = false,
   onToggleScope,
   onTogglePause,
   onRemove,
@@ -200,9 +197,7 @@ export default function AccountPoolRow({
   onReconnect,
 }) {
   const isWorkspace =
-    !scopeLockedPersonal &&
-    (account.scope === "workspace_pool" || account.scope === "workspace");
-  const effectiveCanToggleScope = canToggleScope && !scopeLockedPersonal;
+    account.scope === "workspace_pool" || account.scope === "workspace";
   const isPaused = Boolean(account.paused || account.status === "paused");
   const scopeLabel = isWorkspace ? "Team Pool" : "Only Me";
   const health = getLiveHealth(account);
@@ -227,20 +222,18 @@ export default function AccountPoolRow({
   const scopePill = (
     <Tooltip
       title={
-        scopeLockedPersonal
-          ? "Codex subscriptions are personal-only"
-          : effectiveCanToggleScope
-            ? "Click to switch between Team Pool and Only Me"
-            : "Only organization admins can change Team Pool sharing"
+        canToggleScope
+          ? "Click to switch between Team Pool and Only Me"
+          : "Only organization admins can change Team Pool sharing"
       }
     >
       <Chip
         clickable
         size="small"
-        disabled={busy || !effectiveCanToggleScope}
-        aria-disabled={busy || !effectiveCanToggleScope ? "true" : undefined}
+        disabled={busy || !canToggleScope}
+        aria-disabled={busy || !canToggleScope ? "true" : undefined}
         onClick={() => {
-          if (effectiveCanToggleScope && !busy) {
+          if (canToggleScope && !busy) {
             onToggleScope(account);
           }
         }}
@@ -253,16 +246,9 @@ export default function AccountPoolRow({
   );
 
   const modelsUnverified =
-    account?.models_status === "unverified" ||
-    account?.models_verified === false;
+    account?.models_status === "unverified" || account?.models_verified === false;
   const healthBadge = (
-    <Stack
-      direction="row"
-      spacing={0.5}
-      alignItems="center"
-      flexWrap="wrap"
-      useFlexGap
-    >
+    <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
       <Tooltip title={health.detail}>
         <Chip
           size="small"
@@ -422,7 +408,6 @@ AccountPoolRow.propTypes = {
   busy: PropTypes.bool,
   canMutate: PropTypes.bool,
   canToggleScope: PropTypes.bool,
-  scopeLockedPersonal: PropTypes.bool,
   onToggleScope: PropTypes.func.isRequired,
   onTogglePause: PropTypes.func,
   onRemove: PropTypes.func.isRequired,
