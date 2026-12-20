@@ -638,12 +638,15 @@ def test_an_external_store_without_lifecycle_stays_not_ready(bundled, monkeypatc
     assert result["problems"][0].startswith("NotImplemented")
 
 
-def test_an_external_bucket_without_object_lock_is_still_refused(bundled, monkeypatch):
-    monkeypatch.setattr("tfc.utils.storage_client.BUNDLED_VERSITYGW", False)
-    bundled.buckets = {"omega-hub": {"lock": False, "versioning": True, "rules": []}}
+def test_an_external_bucket_without_object_lock_is_still_refused(s3):
+    # Only the bundled store gets object lock added to an existing bucket.
+    s3.buckets = ready_bucket(lock=False)
+    s3.set_object_lock_config = lambda *args, **kwargs: s3.writes.append(
+        ("set_object_lock_config",)
+    )
     with pytest.raises(storage_provision.StorageNotProvisioned, match="without object lock"):
-        storage_provision.provision(bundled, "omega-hub")
-    assert not any(write[0] == "set_object_lock_config" for write in bundled.writes)
+        storage_provision.provision(s3, "omega-hub")
+    assert s3.writes == []
 
 
 def version(key, version_id, written, *, latest=False, marker=False):
