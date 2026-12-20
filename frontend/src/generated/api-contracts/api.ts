@@ -597,6 +597,7 @@ import type {
   DashboardPreviewQueryApi,
   DashboardQueryApi,
   DashboardQueryApiResponseApi,
+  DashboardResolveWorkspaceResponseApi,
   DashboardSampleOptInApi,
   DashboardWidgetApi,
   DatasetAccessRequestApi,
@@ -143833,6 +143834,59 @@ export const tracerDashboardDelete = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type tracerDashboardResolveWorkspaceResponse200 = {
+  data: DashboardResolveWorkspaceResponseApi;
+  status: 200;
+};
+
+export type tracerDashboardResolveWorkspaceResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerDashboardResolveWorkspaceResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type tracerDashboardResolveWorkspaceResponseSuccess =
+  tracerDashboardResolveWorkspaceResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerDashboardResolveWorkspaceResponseError = (
+  | tracerDashboardResolveWorkspaceResponse404
+  | tracerDashboardResolveWorkspaceResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerDashboardResolveWorkspaceResponse =
+  | tracerDashboardResolveWorkspaceResponseSuccess
+  | tracerDashboardResolveWorkspaceResponseError;
+
+export const getTracerDashboardResolveWorkspaceUrl = (id: string) => {
+  return `/tracer/dashboard/${id}/resolve-workspace/`;
+};
+
+/**
+ * Used by the frontend when a dashboard 404s in the current workspace
+so it can auto-switch to the correct workspace instead of showing
+"Dashboard not found".
+ * @summary Return the workspace that owns this dashboard, if the user has access.
+ */
+export const tracerDashboardResolveWorkspace = async (
+  id: string,
+  options?: RequestInit,
+): Promise<tracerDashboardResolveWorkspaceResponse> => {
+  return apiMutator<tracerDashboardResolveWorkspaceResponse>(
+    getTracerDashboardResolveWorkspaceUrl(id),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
