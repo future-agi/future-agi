@@ -10507,6 +10507,54 @@ class HostedHarnessGateway:
                     conversation_id,
                 )
 
+    @staticmethod
+    def _read_chat_sandbox_spend(
+        conversation_id: Any,
+        sandbox: Any,
+        *,
+        job: HostedHarnessJob | None = None,
+        attempt: HostedHarnessAttempt | None = None,
+    ) -> None:
+        """Read the guest's spend ledgers from a chat sandbox before deleting it.
+
+        Never raises: a leaked sandbox costs more than the figure it was holding.
+        """
+        from types import SimpleNamespace
+
+        try:
+            if attempt is not None:
+                _read_harness_spend(attempt, sandbox)
+                return
+            target_job = job
+            if target_job is None:
+                conversation = (
+                    HostedHarnessConversation.no_workspace_objects.select_related("job")
+                    .filter(id=conversation_id)
+                    .first()
+                )
+                target_job = getattr(conversation, "job", None)
+            if target_job is None:
+                return
+            latest_attempt = (
+                HostedHarnessAttempt.no_workspace_objects.filter(job_id=target_job.id)
+                .order_by("-attempt_number")
+                .first()
+            )
+            attempt_number = (
+                latest_attempt.attempt_number if latest_attempt is not None else 1
+            )
+            target = SimpleNamespace(
+                id=f"chat-{conversation_id}",
+                job_id=target_job.id,
+                attempt_number=attempt_number,
+            )
+            _read_harness_spend(target, sandbox)
+        except Exception:  # noqa: BLE001 - never raises; see _read_harness_spend
+            logger.exception(
+                "chat sandbox spend could not be read conversation=%s",
+                conversation_id,
+            )
+
     def _delete_chat_sandbox(
         self,
         provider_ref: str,
@@ -10537,15 +10585,11 @@ class HostedHarnessGateway:
                 ),
             )
         try:
-            deleted = bool(
-                self.client.delete(
-                    self.client.get(
-                        provider_ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
-                    ),
-                    timeout=120,
-                    wait=True,
-                )
+            sandbox = self.client.get(
+                provider_ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
             )
+            self._read_chat_sandbox_spend(conversation_id, sandbox)
+            deleted = bool(self.client.delete(sandbox, timeout=120, wait=True))
         except SandboxNotFoundError:
             deleted = True
         except Exception:
@@ -14574,15 +14618,21 @@ class HostedHarnessGateway:
         ).first()
         if conversation is None:
             return
-        lease = HostedHarnessConversationLease.no_workspace_objects.filter(
-            # A design's chat lives in its attempt's sandbox without being control-only.
-            Q(control_only=True) | Q(attempt__isnull=False),
-            conversation=conversation,
-            state__in=(
-                HostedHarnessConversationLease.State.STARTING,
-                HostedHarnessConversationLease.State.ACTIVE,
-            ),
-        ).first()
+        lease = (
+            HostedHarnessConversationLease.no_workspace_objects.select_related(
+                "attempt"
+            )
+            .filter(
+                # A design's chat lives in its attempt's sandbox without being control-only.
+                Q(control_only=True) | Q(attempt__isnull=False),
+                conversation=conversation,
+                state__in=(
+                    HostedHarnessConversationLease.State.STARTING,
+                    HostedHarnessConversationLease.State.ACTIVE,
+                ),
+            )
+            .first()
+        )
         if lease is None:
             return
         provider_ref = str(lease.provider_ref or "")
@@ -14603,6 +14653,12 @@ class HostedHarnessGateway:
                 return
             else:
                 try:
+                    self._read_chat_sandbox_spend(
+                        conversation.id,
+                        sandbox,
+                        job=job,
+                        attempt=lease.attempt,
+                    )
                     absent = self.client.delete(sandbox, timeout=120, wait=True)
                     if not absent:
                         try:
@@ -15825,7 +15881,7 @@ def _read_harness_usage(attempt: HostedHarnessAttempt, sandbox) -> bool:
     return attempt.usage_report != previous_usage
 
 
-def _read_harness_spend(attempt: HostedHarnessAttempt, sandbox) -> None:
+def _read_harness_spend(attempt: Any, sandbox: Any) -> None:
     """Record the guest's ledgers from a sandbox that is about to go away.
 
     Never raises: a leaked sandbox costs more than the figure it was holding.
@@ -15842,9 +15898,7 @@ def _read_harness_spend(attempt: HostedHarnessAttempt, sandbox) -> None:
         logger.exception("harness ledger could not be recorded attempt=%s", attempt.id)
 
 
-def _read_ledger(
-    attempt: HostedHarnessAttempt, sandbox, path: str
-) -> dict[str, Any] | None:
+def _read_ledger(attempt: Any, sandbox: Any, path: str) -> dict[str, Any] | None:
     """One spend ledger from the sandbox, or None.
 
     No ledger is the ordinary case (an early failure, or an attempt with no builder chat), so

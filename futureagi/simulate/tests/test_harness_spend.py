@@ -421,3 +421,119 @@ def test_an_oversized_ledger_is_never_read_past_its_limit(organization, monkeypa
     ]
     assert all(one.count == _GUEST_RECORD_MAX_BYTES + 1 for one in reads)
     assert _spend(job)["total_usd"] == 0.42
+
+@pytest.mark.django_db
+def test_cleanup_conversation_runtime_reads_spend_before_deleting_chat_only_sandbox(
+    organization, monkeypatch
+):
+    from simulate.models import (
+        HostedHarnessConversation,
+        HostedHarnessConversationLease,
+    )
+    from simulate.services import hosted_harness_gateway as gateway
+
+    job = _job(organization)
+    conversation = HostedHarnessConversation.no_workspace_objects.create(
+        job=job, organization=organization
+    )
+    lease = HostedHarnessConversationLease.no_workspace_objects.create(
+        conversation=conversation,
+        organization=organization,
+        provider_ref="sbx-chat-cleanup",
+        control_only=True,
+        state=HostedHarnessConversationLease.State.ACTIVE,
+    )
+    events: list[str] = []
+    builder_ledger = (
+        b'{"total_usd": 0.37, "unpriced_turns": 0, '
+        b'"stages": [{"stage": "builder", "usd": 0.37, "turns": 2}]}'
+    )
+    raw_exec = reading_exec({"/work/builder-cost.json": builder_ledger})
+
+    def tracked_exec(*args, **kwargs):
+        events.append("exec")
+        return raw_exec(*args, **kwargs)
+
+    sandbox = SimpleNamespace(
+        id="sbx-chat-cleanup", process=SimpleNamespace(exec=tracked_exec)
+    )
+
+    class _Client:
+        name = "fake"
+
+        def get(self, ref, request_timeout=None):
+            assert ref == "sbx-chat-cleanup"
+            return sandbox
+
+        def delete(self, sbx, timeout=120, wait=True):
+            assert sbx is sandbox
+            events.append("delete")
+            return True
+
+    monkeypatch.setattr(
+        gateway, "release_slot_by_provider_ref", lambda *a, **kw: None
+    )
+    gw = object.__new__(gateway.HostedHarnessGateway)
+    gw.client = _Client()
+
+    gw._cleanup_conversation_runtime(job)
+
+    assert "exec" in events
+    assert events[-1] == "delete"
+    assert _spend(job)["total_usd"] == 0.37
+    lease.refresh_from_db()
+    assert lease.state == HostedHarnessConversationLease.State.EXPIRED
+
+
+@pytest.mark.django_db
+def test_delete_chat_sandbox_reads_spend_before_deleting_retired_sandbox(
+    organization, monkeypatch
+):
+    from simulate.models import HostedHarnessConversation
+    from simulate.services import hosted_harness_gateway as gateway
+
+    job = _job(organization)
+    conversation = HostedHarnessConversation.no_workspace_objects.create(
+        job=job, organization=organization
+    )
+    events: list[str] = []
+    builder_ledger = (
+        b'{"total_usd": 0.19, "unpriced_turns": 0, '
+        b'"stages": [{"stage": "builder", "usd": 0.19, "turns": 1}]}'
+    )
+    raw_exec = reading_exec({"/work/builder-cost.json": builder_ledger})
+
+    def tracked_exec(*args, **kwargs):
+        events.append("exec")
+        return raw_exec(*args, **kwargs)
+
+    sandbox = SimpleNamespace(
+        id="sbx-chat-retire", process=SimpleNamespace(exec=tracked_exec)
+    )
+
+    class _Client:
+        name = "fake"
+
+        def get(self, ref, request_timeout=None):
+            assert ref == "sbx-chat-retire"
+            return sandbox
+
+        def delete(self, sbx, timeout=120, wait=True):
+            assert sbx is sandbox
+            events.append("delete")
+            return True
+
+    monkeypatch.setattr(
+        gateway, "release_slot_by_provider_ref", lambda *a, **kw: None
+    )
+    gw = object.__new__(gateway.HostedHarnessGateway)
+    gw.client = _Client()
+
+    deleted = gw._delete_chat_sandbox(
+        "sbx-chat-retire", conversation.id, revoke_key=False
+    )
+
+    assert deleted is True
+    assert "exec" in events
+    assert events[-1] == "delete"
+    assert _spend(job)["total_usd"] == 0.19
