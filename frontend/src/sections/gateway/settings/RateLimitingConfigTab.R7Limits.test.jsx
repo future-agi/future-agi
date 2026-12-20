@@ -135,10 +135,14 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/A request that names no user is not limited by this field/),
+      screen.getByText(
+        /A request that names no user is not limited by this field/,
+      ),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText(/Anthropic Messages and Gemini requests, and a request/),
+      screen.queryByText(
+        /Anthropic Messages and Gemini requests, and a request/,
+      ),
     ).toBeNull();
     // The old helper named only the header; the R7 helper claimed the header
     // on every route.

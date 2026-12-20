@@ -185,32 +185,31 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
                 update("default_output_tokens", Number(e.target.value) || 0)
               }
               inputProps={{ min: 0 }}
-              helperText={`A request that sets no max_tokens is estimated at its prompt plus the model's maximum output, capped at this many tokens. A lower value lets such requests fit under a small token limit. 0 = ${DEFAULT_OUTPUT_TOKENS}.`}
+              helperText={`A request that sets neither max_completion_tokens nor max_tokens is estimated at its prompt plus the model's maximum output, capped at this many tokens. A lower value lets such requests fit under a small token limit. 0 = ${DEFAULT_OUTPUT_TOKENS}.`}
             />
           </Paper>
 
           <Typography variant="body2" color="text.secondary">
             Limits count per minute; gateway replicas share the counts when the
             gateway runs with Redis. Before a request runs, its tokens are
-            estimated: the prompt plus its max_tokens, or, when it sets none,
-            plus the model&apos;s maximum output capped at the output tokens
-            assumed per request (and at most 1024 for a model the gateway does
-            not know).
-            A request is let through only when that estimate fits in what is
-            left of this minute&apos;s token limit. When it finishes, the
-            estimate is replaced by the tokens it used, so a request that uses
-            more than its estimate can still take the minute over the limit. A
-            refused request gets 429: on chat completions, completions,
-            embeddings and Responses it is rate_limit_exceeded naming the field
-            that refused it, with Retry-After; on Anthropic Messages and Gemini
-            it is that API&apos;s own error, whose message names the field and
-            the seconds to wait. A request whose estimate alone is larger than
-            a token limit can never fit: it is refused at once, with no
-            Retry-After, and retrying it does not help. Set max_tokens on such
-            requests,
-            or lower the output tokens assumed per request. An answer served
-            from the response cache is not counted against, or refused by, any
-            rate limit.
+            estimated: the prompt plus its max_completion_tokens or max_tokens,
+            or, when it sets neither, plus the model&apos;s maximum output
+            capped at the output tokens assumed per request (and at most 1024
+            for a model the gateway does not know). Embeddings and token-count
+            requests are estimated from their input alone. A request is let
+            through only when that estimate fits in what is left of this
+            minute&apos;s token limit. When it finishes, the estimate is
+            replaced by the tokens it used, so a request that uses more than its
+            estimate can still take the minute over the limit. A refused request
+            gets 429: on chat completions, completions, embeddings and Responses
+            it is rate_limit_exceeded naming the field that refused it, with
+            Retry-After; on Anthropic Messages and Gemini it is that API&apos;s
+            own error, whose message names the field and the seconds to wait. A
+            request whose estimate alone is larger than a token limit can never
+            fit: it is refused at once, with no Retry-After, and retrying it
+            does not help. Set max_tokens on such requests, or lower the output
+            tokens assumed per request. An answer served from the response cache
+            is not counted against, or refused by, any rate limit.
           </Typography>
         </Stack>
       )}
