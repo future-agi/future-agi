@@ -1244,6 +1244,7 @@ describe("AddProviderDialog presets from the hosts registry", () => {
       "Deepgram",
       "DeepInfra",
       "DeepSeek",
+      "GreenPT",
       "Hugging Face",
       "Perplexity",
       "Telnyx",
