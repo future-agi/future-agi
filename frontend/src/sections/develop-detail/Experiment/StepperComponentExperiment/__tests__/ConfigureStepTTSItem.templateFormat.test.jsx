@@ -9,9 +9,12 @@ import { useForm } from "react-hook-form";
 import ConfigureStepTTSItem from "../ConfigureStepTTSItem";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
-vi.mock("src/components/custom-model-dropdown/CustomModelDropdownControl", () => ({
-  default: () => null,
-}));
+vi.mock(
+  "src/components/custom-model-dropdown/CustomModelDropdownControl",
+  () => ({
+    default: () => null,
+  }),
+);
 vi.mock("../NewModelRenderWithParamsTool", () => ({ default: () => null }));
 vi.mock("../../../RunPrompt/Components/PromptTTSInput", () => ({
   default: ({ jinjaMode }) => (
@@ -86,7 +89,11 @@ describe("ConfigureStepTTSItem template format", () => {
   it("shows the format a saved card already has", () => {
     render(
       <Harness
-        configuration={{ toolChoice: "auto", tools: [], template_format: "jinja" }}
+        configuration={{
+          toolChoice: "auto",
+          tools: [],
+          template_format: "jinja",
+        }}
       />,
     );
     expect(screen.getByRole("button", { name: /Jinja/ })).toBeTruthy();

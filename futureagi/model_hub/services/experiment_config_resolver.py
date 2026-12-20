@@ -198,7 +198,9 @@ def snapshot_template_format(snapshot):
     """
     if isinstance(snapshot, list):
         snapshot = snapshot[0] if snapshot else None
-    configuration = snapshot.get("configuration") if isinstance(snapshot, dict) else None
+    configuration = (
+        snapshot.get("configuration") if isinstance(snapshot, dict) else None
+    )
     if not isinstance(configuration, dict):
         return None
     return configuration.get("template_format") or None

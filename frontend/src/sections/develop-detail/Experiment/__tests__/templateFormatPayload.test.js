@@ -11,7 +11,11 @@ describe("experiment payload template_format", () => {
           messages,
           model: [{ value: "tts-1", voices: [{ voice: "alloy" }] }],
           modelParams: {},
-          configuration: { toolChoice: "auto", tools: [], template_format: "jinja" },
+          configuration: {
+            toolChoice: "auto",
+            tools: [],
+            template_format: "jinja",
+          },
         },
       ],
       "tts",

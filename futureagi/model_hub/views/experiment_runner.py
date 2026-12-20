@@ -26,6 +26,9 @@ from model_hub.models.experiments import (
 from model_hub.models.run_prompt import UserResponseSchema
 from model_hub.models.tts_voices import TTSVoice
 from model_hub.services.column_service import create_experiment_column
+from model_hub.services.experiment_config_resolver import (
+    DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
+)
 from model_hub.services.experiment_tools import experiment_tools
 from model_hub.services.experiment_utils import is_experiment_cancelled
 from model_hub.services.row_failures import (
@@ -79,9 +82,6 @@ def _capture_llm_messages():
         yield messages
 
 
-from model_hub.services.experiment_config_resolver import (
-    DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
-)
 from model_hub.views.run_prompt import populate_placeholders
 from tfc.temporal import temporal_activity
 
