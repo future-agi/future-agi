@@ -425,9 +425,10 @@ def _email_domain_blocked_redirect(provider: str) -> HttpResponseRedirect:
     )
     encoded = urlsafe_base64_encode(OAUTH_FAILED_MESSAGE.encode())
     return HttpResponseRedirect(
-        f"{default_error_next_url}&reason={encoded}"
-        "&reason_code=oauth_callback_failed"
+        f"{default_error_next_url}&reason={encoded}&reason_code=oauth_callback_failed"
     )
+
+
 OAUTH_CANCELLED_MESSAGE = "Sign-in was cancelled. Please try again."
 OAUTH_CODE_REJECTED_MESSAGE = (
     "This sign-in has expired or was already used. Please sign in again."

@@ -433,9 +433,8 @@ def is_blocked_email_domain(domain_or_email: str) -> bool:
     top-level domain is never checked, so no single row can block every
     address under it.
     """
-    parts = [
-        part for part in normalize_email_domain(domain_or_email or "").split(".") if part
-    ]
+    domain = normalize_email_domain(domain_or_email or "")
+    parts = [part for part in domain.split(".") if part]
     suffixes = [".".join(parts[i:]) for i in range(len(parts) - 1)]
     if not suffixes:
         return False
