@@ -110,17 +110,6 @@ prepare_mcp_state_keys() {
   printf '%s' "$generated"
 }
 
-# The collector media route refuses an unset, under-32-character or published
-# starting secret, so the installer replaces exactly those (as bin/update's
-# deploy/update/media_secret.py does) and keeps any usable operator value.
-media_secret_needs_value() {
-  local value
-  secret_is_unset FI_COLLECTOR_MEDIA_SECRET && return 0
-  value=$(env_value FI_COLLECTOR_MEDIA_SECRET "")
-  [[ "$value" == "local-dev-only-collector-media-secret-replace-me" ]] && return 0
-  (( ${#value} < 32 ))
-}
-
 pepper_dotenv_error() {
   warn "Cannot safely decode FI_API_SECRET_PEPPER / FI_API_SECRET_PEPPERS_RETIRED from .env; use single-line literal assignments before rotation (no interpolation or escaped quotes). Peppers unchanged"
 }
@@ -297,10 +286,6 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
   if [[ -n "$mcp_state_key" ]]; then
     set_env_var AGENTCC_MCP_STATE_KEYS "$mcp_state_key"
     ok "Generated AGENTCC_MCP_STATE_KEYS"
-  fi
-  if media_secret_needs_value; then
-    set_env_var FI_COLLECTOR_MEDIA_SECRET "$(gen_secret)"
-    ok "Generated FI_COLLECTOR_MEDIA_SECRET"
   fi
   if (( distributed == 0 )); then fill_secret REDIS_PASSWORD gen_secret; fi
   # SQL Workbench service principal credentials (idempotent: keep existing values).
