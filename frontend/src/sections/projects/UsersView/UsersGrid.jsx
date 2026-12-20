@@ -7,7 +7,7 @@ import React, {
   useState,
 } from "react";
 import { Box, useTheme } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import useUsersStore from "./Store/usersStore";
@@ -229,7 +229,8 @@ const UsersGrid = React.forwardRef(
     useImperativeHandle(ref, () => ({ refresh: refreshRows }), [refreshRows]);
 
     useEffect(() => {
-      const autoRefresh = () => {
+      const autoRefresh = (event) => {
+        if (event?.detail?.passive) return;
         const currentPage =
           Number(gridApiRef.current?.api?.paginationGetCurrentPage?.()) + 1;
         if (Number.isSafeInteger(currentPage) && currentPage > 1) {

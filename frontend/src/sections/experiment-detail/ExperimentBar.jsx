@@ -250,8 +250,8 @@ RunsWhere.propTypes = { experimentId: PropTypes.string };
 // Iconify, the rest through the navbar SVGs.
 const TabOptions = [
   { label: "Data", value: "data", icon: "/assets/icons/navbar/ic_llm.svg" },
-  { label: "Matrix", value: "matrix", iconify: "mdi:table-large" },
-  { label: "Paths", value: "paths", iconify: "mdi:source-branch" }, // R4-F frozen line
+  { label: "Matrix", value: "matrix", iconify: "solar:table-linear" },
+  { label: "Paths", value: "paths", iconify: "solar:branching-paths-up-linear" }, // R4-F frozen line
   {
     label: "Summary",
     value: "summary",
@@ -261,7 +261,7 @@ const TabOptions = [
   {
     label: "Traces",
     value: "traces",
-    iconify: "mdi:timeline-text-outline",
+    iconify: "solar:document-text-linear",
     experimentOnly: true,
   },
 ];

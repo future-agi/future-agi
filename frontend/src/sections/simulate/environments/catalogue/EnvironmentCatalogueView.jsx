@@ -72,7 +72,7 @@ export default function EnvironmentCatalogueView({
   inDrawer = false,
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { canEdit } = useSimulationAccess();
+  const { canEdit, canUnlockVersion: canPublish } = useSimulationAccess();
 
   const filters = useMemo(
     () => readCatalogueParams(searchParams),
@@ -633,6 +633,7 @@ export default function EnvironmentCatalogueView({
         onRequestInterest={handleRequestInterest}
         requestingKey={requestingKey}
         canEdit={canEdit}
+        canPublish={canPublish}
       />
 
       <AddOpenEnvironmentDialog

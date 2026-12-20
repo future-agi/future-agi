@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "spreedly"
-version: "1.0.0"
+version: "1.0.1"
 name: "Spreedly"
 description: "Open payment orchestration and PCI-compliant multi-gateway card vault with Account Updater."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.spreedly.com/reference/api/v1/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.spreedly.com/reference/api/v1/"

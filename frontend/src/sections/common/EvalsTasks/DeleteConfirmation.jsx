@@ -17,25 +17,29 @@ const DeleteConfirmation = ({
   open,
   onClose,
   onConfirm,
-  selectedItems,
+  selectedItems = [],
   isLoading,
+  title,
+  content,
 }) => {
-  const [deleteCount, setDeleteCount] = useState(0);
+  const [deleteCount, setDeleteCount] = useState(selectedItems?.length ?? 0);
 
   useEffect(() => {
     if (open) {
       setDeleteCount(selectedItems?.length ?? 0);
     }
-    return () => {
-      setDeleteCount(0);
-    };
-  }, [open]);
+  }, [open, selectedItems]);
 
-  const confirmationMessage = `Are you sure you want to delete ${
-    deleteCount > 1 ? `the selected ${deleteCount} tasks` : `this task`
-  }? All evaluation results for ${
-    deleteCount > 1 ? "them" : "it"
-  } will also be deleted.`;
+  const resolvedTitle =
+    title ?? (deleteCount > 1 ? `Delete ${deleteCount} Tasks` : "Delete Task");
+
+  const confirmationMessage =
+    content ??
+    `Are you sure you want to delete ${
+      deleteCount > 1 ? `the selected ${deleteCount} tasks` : `this task`
+    }? All evaluation results for ${
+      deleteCount > 1 ? "them" : "it"
+    } will also be deleted.`;
 
   return (
     <Dialog
@@ -70,8 +74,8 @@ const DeleteConfirmation = ({
             }}
           >
             <Iconify icon="solar:trash-bin-trash-bold" width={24} height={24} />
-            <Typography color={"text.primary"} fontWeight={600} fontSize="16px">
-              {`Delete Task${deleteCount > 1 ? "s" : ""}`}
+            <Typography color="text.primary" variant="subtitle1" fontWeight={600}>
+              {resolvedTitle}
             </Typography>
           </Box>
           <IconButton onClick={onClose}>
@@ -106,8 +110,10 @@ DeleteConfirmation.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   onConfirm: PropTypes.func.isRequired,
-  selectedItems: PropTypes.array.isRequired,
+  selectedItems: PropTypes.array,
   isLoading: PropTypes.bool,
+  title: PropTypes.node,
+  content: PropTypes.node,
 };
 
 export default DeleteConfirmation;

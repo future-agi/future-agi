@@ -140,7 +140,9 @@ def test_agent_loop_frames_tool_result_and_keeps_override_clean():
     class _StubTool:
         name = "read_record"
         description = "Read a stored record"
+        input_schema = {"type": "object", "properties": {}}
         requires_confirmation = False
+        uses_database = False
 
         def to_openai_tool(self):
             return {
@@ -148,7 +150,7 @@ def test_agent_loop_frames_tool_result_and_keeps_override_clean():
                 "function": {"name": self.name, "description": self.description},
             }
 
-        async def execute(self, context, **kwargs):
+        def run(self, params, context):
             return SimpleNamespace(
                 is_error=False,
                 content=(
@@ -159,6 +161,9 @@ def test_agent_loop_frames_tool_result_and_keeps_override_clean():
                 error_code=None,
                 one_time_display=None,
             )
+
+        async def execute(self, context, **kwargs):
+            return self.run(kwargs, context)
 
     recorded_batches: list[list[dict]] = []
 
@@ -201,16 +206,22 @@ def test_agent_loop_frames_tool_result_and_keeps_override_clean():
         background_analysis=None,
         require_foreground_execution=lambda: None,
     )
-    conversation = SimpleNamespace(id="conv-1", context_summary="", total_tokens=0)
+    conversation = SimpleNamespace(
+        id="conv-1", title="Existing title", context_summary="", total_tokens=0
+    )
 
     agent = AgentLoop(tool_context, conversation)
     agent.llm_client = SimpleNamespace(
         stream_completion=_stream_with_tool,
+        stream_with_retry=_stream_with_tool,
         _simple_input_tokens=0,
         _simple_output_tokens=0,
     )
     agent._workspace_refusal = AsyncMock(return_value=None)
     agent._recheck_workspace_access = AsyncMock(return_value=True)
+    agent._execute_tool = AsyncMock(
+        side_effect=lambda tool, params: tool.run(params, tool_context)
+    )
     agent._read_pending_destructive_confirmations = lambda: []
     agent._write_pending_destructive_confirmations = AsyncMock(return_value=None)
 

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "showpad"
-version: "1.0.0"
+version: "1.0.1"
 name: "Showpad"
 description: "Revenue enablement platform combining buyer Shared Spaces, sales assets, and rep coaching."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.showpad.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.showpad.com/"

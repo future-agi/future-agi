@@ -1,10 +1,13 @@
+import uuid
 from types import SimpleNamespace
 
-from django.db.models import Q
+from django.db.models import F, Q
 
 from model_hub.models.ai_model import AIModel
+from model_hub.models.api_key import SecretModel
 from model_hub.models.column_config import ColumnConfig
-from model_hub.models.develop_dataset import Column, Dataset
+from model_hub.models.dataset_versions import DatasetVersion
+from model_hub.models.develop_dataset import Cell, Column, Dataset, KnowledgeBaseFile
 from model_hub.models.develop_optimisation import OptimizationDataset
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.optimize_dataset import OptimizeDataset
@@ -12,6 +15,8 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    no_workspace_access_bound,
+    workspace_scope_is_empty,
 )
 from tfc.utils.base_viewset import workspace_read_allowed
 
@@ -100,17 +105,43 @@ def _resolve_scope(request=None):
     """Resolve one caller identity and eligibility decision without mixing sources.
 
     When ``request`` is supplied, only its explicit ``user``, ``organization``,
-    and ``workspace`` bindings are inspected (never ambient context or
-    ``user.organization``). Ambient context is assembled only when ``request``
-    is ``None``, and context-assembled callers re-verify active organization
-    membership and workspace access before checking ``workspace_read_allowed``.
+    and ``workspace`` bindings are inspected (never ``user.organization``).
+    When ``request`` carries an explicit ``organization`` but omits the
+    ``workspace`` attribute entirely, an ambient workspace belonging to that
+    same organization that the caller can access is adopted; an explicit
+    ``request.workspace = None`` never falls back to ambient context.
+
+    When ``request`` is ``None`` (background tasks, management commands, Celery
+    tasks, Temporal activities), unmarked ambient contexts with no HTTP user
+    read as before; contexts with a bound user re-verify active organization
+    and workspace access.
     """
     if request is not None:
         raw_org = _authenticated_request_organization(request)
         organization = None if raw_org is _UNSET else raw_org
         workspace = _authenticated_request_workspace(request)
+        if organization is None:
+            return request, None, None, False
         if workspace is _UNSET:
-            return request, organization, None, False
+            ambient_ws = get_current_workspace()
+            user = getattr(request, "user", None)
+            org_id = getattr(organization, "id", None)
+            can_access_ws = (
+                getattr(user, "can_access_workspace", None)
+                if user is not None
+                else None
+            )
+            if (
+                ambient_ws is not None
+                and org_id is not None
+                and getattr(ambient_ws, "organization_id", None) == org_id
+                and user is not None
+                and getattr(user, "is_authenticated", False) is True
+                and (not callable(can_access_ws) or can_access_ws(ambient_ws))
+            ):
+                workspace = ambient_ws
+            else:
+                workspace = None
         caller = (
             request
             if (
@@ -126,10 +157,27 @@ def _resolve_scope(request=None):
         allowed = workspace_read_allowed(caller, organization)
         return caller, organization, workspace, allowed
 
+    if no_workspace_access_bound():
+        return (
+            SimpleNamespace(user=None, organization=None, workspace=None),
+            None,
+            None,
+            False,
+        )
+
     user = get_current_user()
     organization = get_current_organization()
     workspace = get_current_workspace()
     caller = SimpleNamespace(user=user, organization=organization, workspace=workspace)
+    if user is None:
+        if (
+            workspace is not None
+            and organization is not None
+            and getattr(workspace, "organization_id", None)
+            != getattr(organization, "id", None)
+        ):
+            return caller, organization, workspace, False
+        return caller, organization, workspace, True
     if not _context_caller_authorized(user, organization, workspace):
         return caller, organization, workspace, False
     allowed = workspace_read_allowed(caller, organization)
@@ -146,6 +194,8 @@ def request_workspace_filter(request=None, field_name="workspace"):
     if not allowed:
         return Q(pk__in=[])
     if workspace is None:
+        if organization is None:
+            return Q()
         return Q(**{_org_lookup_for(field_name): organization})
     return workspace_filter(workspace, field_name=field_name)
 
@@ -156,6 +206,8 @@ def request_workspace_or_org_filter(request=None, field_name="workspace"):
     if not allowed:
         return Q(pk__in=[])
     if workspace is None:
+        if organization is None:
+            return Q()
         return Q(**{_org_lookup_for(field_name): organization})
     return workspace_filter(workspace, field_name=field_name) | Q(
         **{f"{field_name}__isnull": True}
@@ -187,15 +239,51 @@ def workspace_filter(workspace, field_name="workspace"):
     return Q(**{field_name: workspace})
 
 
-def scoped_dataset_queryset(request=None):
+def legacy_dataset_filter(workspace, field_name="workspace"):
+    """Datasets visible in ``workspace``, closed when there is no workspace.
+
+    The same rule as ``workspace_filter`` (a default workspace also sees the
+    organization's datasets with no workspace), except that no workspace, or an
+    authenticated empty scope, matches nothing instead of everything. The caller
+    adds the organization filter.
+    """
+    if workspace is None or workspace_scope_is_empty():
+        return Q(pk__in=[])
+    return workspace_filter(workspace, field_name=field_name)
+
+
+def scoped_dataset_queryset(
+    request=None, *, enforce_access: bool = False, default_access_only: bool = False
+):
     _caller, organization, workspace, allowed = _resolve_scope(request)
     if not allowed or organization is None:
         return Dataset.no_workspace_objects.none()
-    return Dataset.no_workspace_objects.filter(
+    queryset = Dataset.no_workspace_objects.filter(
         workspace_filter(workspace),
         organization=organization,
         deleted=False,
     )
+    if enforce_access and request is not None:
+        from model_hub.services.dataset_permissions import visible_datasets
+
+        queryset = visible_datasets(request, queryset)
+    elif default_access_only:
+        from model_hub.services.dataset_permissions import default_access_datasets
+
+        queryset = default_access_datasets(queryset)
+    return queryset
+
+
+def scoped_dataset_version_queryset(request=None):
+    """Return dataset versions visible in the current org/workspace context."""
+
+    if request_organization(request) is None:
+        return DatasetVersion.no_workspace_objects.none()
+    queryset = DatasetVersion.no_workspace_objects.filter(
+        dataset__in=scoped_dataset_queryset(request),
+        deleted=False,
+    )
+    return queryset
 
 
 def scoped_column_queryset(request=None):
@@ -245,6 +333,18 @@ def scoped_ai_model_queryset(request=None):
     return AIModel.objects.filter(
         workspace_filter(workspace),
         organization=organization,
+    )
+
+
+def scoped_knowledge_base_queryset(request=None):
+    """Knowledge bases the caller may read: its organization and workspace only."""
+    _caller, organization, workspace, allowed = _resolve_scope(request)
+    if not allowed or organization is None:
+        return KnowledgeBaseFile.no_workspace_objects.none()
+    return KnowledgeBaseFile.no_workspace_objects.filter(
+        workspace_filter(workspace),
+        organization=organization,
+        deleted=False,
     )
 
 
@@ -312,3 +412,90 @@ def scoped_column_config_for_identifier(request, table_name, identifier):
         organization=organization,
     ).filter(workspace_filter(workspace))
     return queryset.order_by("-updated_at").first()
+
+
+def explicit_workspace_filter(workspace, field_name="workspace"):
+    """Central workspace rule; authenticated empty scope is never a wildcard."""
+    if workspace_scope_is_empty():
+        return Q(pk__in=[])
+    return workspace_filter(workspace, field_name=field_name)
+
+
+def eval_picker_workspace_filter(request=None, field_name="workspace"):
+    """User eval templates the eval picker offers in the caller's workspace.
+
+    The picker offers the workspace's own user templates and those with no
+    workspace, in every workspace. A lookup of a template picked there uses
+    the same rule; the caller still adds the organization. An authenticated
+    empty scope matches nothing, and an authorized no-workspace caller
+    narrows nothing, as in :func:`request_workspace_filter`.
+    """
+    if workspace_scope_is_empty():
+        return Q(pk__in=[])
+    _caller, _organization, workspace, allowed = _resolve_scope(request)
+    if not allowed:
+        return Q(pk__in=[])
+    if workspace is None:
+        return Q()
+    return Q(**{field_name: workspace}) | Q(**{f"{field_name}__isnull": True})
+
+
+def scoped_cell_queryset(request):
+    """Cells inherit tenancy from their row; nullable duplicate links grant nothing."""
+    organization = request_organization(request)
+    if organization is None:
+        return Cell.objects.none()
+    datasets = scoped_dataset_queryset(request).filter(organization=organization)
+    return Cell.objects.filter(
+        Q(dataset__isnull=True) | Q(dataset_id=F("row__dataset_id")),
+        row__dataset_id__in=datasets.values("id"),
+        column__dataset_id=F("row__dataset_id"),
+        row__deleted=False,
+        column__deleted=False,
+        deleted=False,
+    )
+
+
+def knowledge_base_queryset_for(organization, workspace=None):
+    """Knowledge bases of ``organization`` visible from ``workspace``, by the
+    managers' workspace rule. No organization means none."""
+    if organization is None:
+        return KnowledgeBaseFile.no_workspace_objects.none()
+    return KnowledgeBaseFile.no_workspace_objects.filter(
+        explicit_workspace_filter(workspace), organization=organization, deleted=False
+    )
+
+
+def knowledge_base_id_for(organization, workspace, kb_id):
+    """``kb_id`` as a UUID when it names one of ``organization``'s knowledge
+    bases visible from ``workspace``, else ``None`` (also for a non-UUID)."""
+    try:
+        kb_uuid = uuid.UUID(str(kb_id))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    if knowledge_base_queryset_for(organization, workspace).filter(id=kb_uuid).exists():
+        return kb_uuid
+    return None
+
+
+def knowledge_base_in_scope(request, kb_id):
+    """Whether ``kb_id`` names a knowledge base in the caller's scope.
+
+    An id that is not a UUID fails like an id that does not exist.
+    """
+    try:
+        kb_uuid = uuid.UUID(str(kb_id))
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return scoped_knowledge_base_queryset(request).filter(id=kb_uuid).exists()
+
+
+def organization_secret_key(secret_id, organization_id):
+    """The key of ``organization_id``'s secret ``secret_id``.
+
+    Another organization's secret fails like an unknown id
+    (``SecretModel.DoesNotExist``).
+    """
+    return SecretModel.objects.get(
+        id=secret_id, organization_id=organization_id
+    ).actual_key

@@ -55,6 +55,9 @@ logger = structlog.get_logger(__name__)
 
 AUTO_RUNTIME = "auto"
 
+TRUSTED_PROBE_SOURCES: frozenset[str] = frozenset({"docker", "oci_registry"})
+_VALID_CONTAINER_IMAGE_EXECUTORS: frozenset[str] = frozenset({"sandbox", "in_process"})
+
 SUPPORTED_RUNTIMES: tuple[str, ...] = (
     HarnessImageWorldInspection.Runtime.POSTGRES_REST,
     HarnessImageWorldInspection.Runtime.POSTGRES_MCP,
@@ -181,6 +184,8 @@ _FAILED_STAGE_BY_CODE: dict[str, str] = {
     "mcp_tools_parse_failed": "inspect_schema",
     "runtime_marker_invalid": "inspect_schema",
     "probe_config_invalid": "inspect_schema",
+    "container_image_invalid": "inspect_schema",
+    "unsupported_layer_compression": "inspect_schema",
 }
 
 _SAFE_PROBE_FAILURE_MESSAGE = (
@@ -280,6 +285,16 @@ _SAFE_ALK_FAILURE_MESSAGES: dict[str, str] = {
     ),
     "fixture_seal_refused": (
         "Fixture inspections cannot be sealed as releases; inspect the pinned image via Docker."
+    ),
+    "container_image_inspection_invalid": (
+        "Container image inspection payload is invalid for the selected runtime."
+    ),
+    "container_image_invalid": (
+        "Container image inspection payload is invalid for the selected runtime."
+    ),
+    "unsupported_layer_compression": (
+        "This container image uses zstd layer compression, which is not yet supported. "
+        "Rebuild with gzip layers."
     ),
 }
 _DEFAULT_SAFE_ALK_MESSAGE = "Container image operation failed."
@@ -1105,7 +1120,7 @@ def _personal_data_overlay(
     ]
 
 
-def _serialize_alk_inspection(result: Any) -> dict[str, Any] | None:
+def _serialize_alk_inspection(result: Any) -> dict[str, Any]:
     if hasattr(result, "model_dump") and callable(result.model_dump):
         dumped = result.model_dump(mode="json")
         if not isinstance(dumped, dict):
@@ -1116,8 +1131,21 @@ def _serialize_alk_inspection(result: Any) -> dict[str, Any] | None:
             )
         return dumped
     if isinstance(result, Mapping):
-        # Unit-test dict fixtures exercise allowlist extraction without Pydantic models.
-        return None
+        try:
+            dumped = json.loads(json.dumps(dict(result)))
+        except (TypeError, ValueError) as exc:
+            raise HostedHarnessError(
+                "image_inspect_failed",
+                "Container image inspector returned an unserializable inspection payload.",
+                status_code=502,
+            ) from exc
+        if not isinstance(dumped, dict):
+            raise HostedHarnessError(
+                "image_inspect_failed",
+                "Container image inspector returned an unserializable inspection payload.",
+                status_code=502,
+            )
+        return dumped
     raise HostedHarnessError(
         "image_inspect_failed",
         "Container image inspector returned an unsupported inspection payload.",
@@ -1293,6 +1321,22 @@ def _build_alk_inspection(
     return alk_inspection_cls.model_validate(payload)
 
 
+def _container_image_executor(*, unavailable_code: str) -> str:
+    raw = getattr(settings, "HARNESS_CONTAINER_IMAGE_EXECUTOR", "sandbox")
+    executor = raw.strip().lower() if isinstance(raw, str) else ""
+    if executor not in _VALID_CONTAINER_IMAGE_EXECUTORS:
+        logger.warning(
+            "container_image_executor_invalid",
+            executor=executor,
+        )
+        raise HostedHarnessError(
+            unavailable_code,
+            "Container image execution mode is misconfigured.",
+            status_code=503,
+        )
+    return executor
+
+
 def _alk_inspect(
     image_ref: str,
     runtime: str,
@@ -1302,6 +1346,22 @@ def _alk_inspect(
     mcp_tools: Any = None,
     schema_sql: str | None = None,
 ) -> Any:
+    executor = _container_image_executor(
+        unavailable_code="container_image_inspector_unavailable"
+    )
+    if executor == "sandbox":
+        from simulate.services.harness_image_world_sandbox import inspect_in_sandbox
+
+        _assert_registry_host_public(image_ref)
+        return inspect_in_sandbox(
+            image_ref,
+            runtime,
+            registry_auth=registry_auth,
+            openapi_spec=openapi_spec,
+            mcp_tools=mcp_tools,
+            schema_sql=schema_sql,
+        )
+
     secret_values = _registry_secret_values(registry_auth)
 
     try:
@@ -2156,6 +2216,18 @@ def _validate_staged_inspection_schema(
     staged_bytes: bytes, *, image_ref: str, runtime: str
 ) -> str:
     """Validate staged inspection bytes and effective schema via ALK, returning effective fingerprint."""
+    executor = _container_image_executor(
+        unavailable_code="container_image_builder_unavailable"
+    )
+    if executor == "sandbox":
+        from simulate.services.harness_image_world_sandbox import (
+            validate_staged_in_sandbox,
+        )
+
+        return validate_staged_in_sandbox(
+            staged_bytes, image_ref=image_ref, runtime=runtime
+        )
+
     try:
         from fi.alk.harness.container_image import (
             ContainerImageError,
@@ -2193,6 +2265,8 @@ def claim_image_world_build(
 
     Returns an existing active `HostedHarnessJob` when already building, or claims the row
     (`status=BUILDING`) and returns a ready `design_payload` + server-derived idempotency key.
+    Runs schema validation outside the database row lock and verifies the row did not change
+    before committing the `BUILDING` transition.
     """
     from simulate.services.harness_designs import design_payload
 
@@ -2234,32 +2308,111 @@ def claim_image_world_build(
                 "Re-inspect this container image before building.",
                 status_code=409,
             )
-        if locked.probe_source != "docker":
+        if locked.probe_source not in TRUSTED_PROBE_SOURCES:
             raise HostedHarnessError(
                 "fixture_build_refused",
-                "Fixture inspections cannot be built as releases; inspect the pinned image via Docker.",
+                "Fixture inspections cannot be built as releases; inspect the pinned image from a container registry or Docker.",
                 status_code=409,
             )
 
         release_name = validate_release_name(name if name is not None else locked.name)
         staged = staged_inspection_bytes(locked)
         sha = hashlib.sha256(staged).hexdigest()
+        snapshot_image_ref = locked.image_ref
+        snapshot_runtime = locked.runtime
+        snapshot_fingerprint = _inspection_fingerprint(locked)
+        snapshot_status = locked.status
+        snapshot_design_job_id = locked.design_job_id
+        snapshot_probe_source = locked.probe_source
+
+    effective_fingerprint = _validate_staged_inspection_schema(
+        staged, image_ref=snapshot_image_ref, runtime=snapshot_runtime
+    )
+
+    with transaction.atomic():
+        locked = (
+            HarnessImageWorldInspection.no_workspace_objects.select_for_update(
+                of=("self",)
+            )
+            .select_related("organization", "design_job")
+            .get(pk=inspection.pk)
+        )
+        _heal_stale_build(locked)
+        if locked.status == HarnessImageWorldInspection.Status.PUBLISHED:
+            raise HostedHarnessError(
+                "already_published",
+                "This container image world has already been published as an immutable release.",
+                status_code=409,
+            )
+        if locked.status == HarnessImageWorldInspection.Status.BUILDING:
+            existing = locked.design_job
+            if existing is not None:
+                if existing.state not in _ended_job_states():
+                    return ImageWorldBuild(existing_job=existing)
+                if existing.state == HostedHarnessJob.State.COMPLETED:
+                    raise HostedHarnessError(
+                        "already_published",
+                        "This container image world build has already completed.",
+                        status_code=409,
+                    )
+        if not _all_reviews_approved(locked):
+            raise HostedHarnessError(
+                "review_incomplete",
+                "Tick Looks right on Tables, Tools, Personal data and Relationships first.",
+                status_code=409,
+            )
+        if not isinstance(locked.alk_inspection, Mapping):
+            raise HostedHarnessError(
+                "reinspect_required",
+                "Re-inspect this container image before building.",
+                status_code=409,
+            )
+        if locked.probe_source not in TRUSTED_PROBE_SOURCES:
+            raise HostedHarnessError(
+                "fixture_build_refused",
+                "Fixture inspections cannot be built as releases; inspect the pinned image from a container registry or Docker.",
+                status_code=409,
+            )
+        rechecked_staged = staged_inspection_bytes(locked)
+        rechecked_sha = hashlib.sha256(rechecked_staged).hexdigest()
+        concurrent_unbound_claim = (
+            locked.status == HarnessImageWorldInspection.Status.BUILDING
+            and locked.design_job_id == snapshot_design_job_id
+            and rechecked_staged == staged
+            and _inspection_fingerprint(locked)[0] == snapshot_fingerprint[0]
+            and locked.probe_source == snapshot_probe_source
+            and locked.image_ref == snapshot_image_ref
+            and locked.runtime == snapshot_runtime
+        )
+        if not concurrent_unbound_claim and (
+            _inspection_fingerprint(locked) != snapshot_fingerprint
+            or rechecked_sha != sha
+            or locked.status != snapshot_status
+            or locked.design_job_id != snapshot_design_job_id
+            or locked.probe_source != snapshot_probe_source
+            or locked.image_ref != snapshot_image_ref
+            or locked.runtime != snapshot_runtime
+        ):
+            raise HostedHarnessError(
+                "inspection_changed",
+                "The inspection changed while this operation was running. Please retry.",
+                status_code=409,
+            )
+
         # Include prior design_job_id before writing status so rebuilding after a failed/canceled
         # job creates a fresh job while concurrent double-clicks before bind share one key.
         idempotency_key = (
             f"image-world-build:{locked.id}:{sha[:32]}:"
             f"{locked.design_job_id or 'first'}"
         )
-        effective_fingerprint = _validate_staged_inspection_schema(
-            staged, image_ref=locked.image_ref, runtime=locked.runtime
-        )
 
-        update_fields = ["status", "updated_at"]
-        locked.status = HarnessImageWorldInspection.Status.BUILDING
-        if locked.name != release_name:
-            locked.name = release_name
-            update_fields.append("name")
-        locked.save(update_fields=update_fields)
+        if not (concurrent_unbound_claim and locked.name == release_name):
+            update_fields = ["status", "updated_at"]
+            locked.status = HarnessImageWorldInspection.Status.BUILDING
+            if locked.name != release_name:
+                locked.name = release_name
+                update_fields.append("name")
+            locked.save(update_fields=update_fields)
 
         inspected_at = locked.inspected_at or locked.created_at
         canonical_image_ref = str(

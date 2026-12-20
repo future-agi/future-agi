@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "up42-earth"
-version: "1.0.0"
+version: "1.0.1"
 name: "UP42"
 description: "Task Airbus Pleiades Neo satellites, order archive imagery, and query STAC assets via UP42."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.up42.com/developers/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.up42.com/developers/api"

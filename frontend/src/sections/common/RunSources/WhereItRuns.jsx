@@ -39,11 +39,11 @@ export const MODE_HINT = Object.freeze({
 });
 
 const MODE_ICON = {
-  local: "mdi:laptop",
-  ci: "mdi:source-branch-check",
-  sandbox: "mdi:cube-outline",
-  remote: "mdi:web",
-  platform: "mdi:cloud-outline",
+  local: "solar:laptop-2-linear",
+  ci: "solar:git-branch-linear",
+  sandbox: "solar:box-linear",
+  remote: "solar:global-linear",
+  platform: "solar:cloud-linear",
 };
 
 /** What a menu row says about a mode (pure). */
@@ -103,7 +103,7 @@ export default function WhereItRuns({
         id: `where.${entryId}.${m.id}`,
         label: `Where it runs: ${modeLabel(m.id, entry)}`,
         keywords: ["where", "mode", "run", m.id],
-        icon: MODE_ICON[m.id] ?? "mdi:map-marker-outline",
+        icon: MODE_ICON[m.id] ?? "solar:map-point-wave-linear",
         run: () => onChange(m.id),
       })),
     [entryId, modes.length],
@@ -125,7 +125,7 @@ export default function WhereItRuns({
       }}
     >
       <Iconify
-        icon={MODE_ICON[m.id] ?? "mdi:map-marker-outline"}
+        icon={MODE_ICON[m.id] ?? "solar:map-point-wave-linear"}
         width={16}
         sx={{ mt: 0.25, color: "text.secondary" }}
       />
@@ -156,7 +156,7 @@ export default function WhereItRuns({
       sx={{ minWidth: 0 }}
     >
       <Iconify
-        icon={MODE_ICON[mode] ?? "mdi:map-marker-outline"}
+        icon={MODE_ICON[mode] ?? "solar:map-point-wave-linear"}
         width={16}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />

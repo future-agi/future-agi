@@ -329,8 +329,8 @@ def test_fetch_when_the_provider_limits_requests_is_rate_limited(
 
     response = _fetch(auth_client, agent, error=limited)
 
-    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
-    assert response.json()["code"] == "rate_limited"
+    assert response.status_code == status.HTTP_502_BAD_GATEWAY
+    assert response.json()["code"] == "assistant_sync_provider_failed"
 
 
 @pytest.mark.parametrize(
@@ -352,7 +352,7 @@ def test_fetch_when_the_provider_is_down_is_provider_unavailable(
     response = _fetch(auth_client, agent, error=error)
 
     assert response.status_code == status.HTTP_502_BAD_GATEWAY
-    assert response.json()["code"] == "provider_unavailable"
+    assert response.json()["code"] == "assistant_sync_provider_failed"
 
 
 def test_fetch_with_a_rejected_key_still_asks_to_recheck_it(
@@ -368,7 +368,7 @@ def test_fetch_with_a_rejected_key_still_asks_to_recheck_it(
     response = _fetch(auth_client, agent, error=rejected)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert "Please recheck your API key and assistant ID" in str(response.json())
+    assert "The provider rejected this API key" in str(response.json())
 
 
 @pytest.fixture

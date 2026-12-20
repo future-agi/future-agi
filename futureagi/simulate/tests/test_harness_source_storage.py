@@ -25,6 +25,9 @@ WRITTEN_KEYS = (
     archives.sealed_key("org", "job", b"x"),
     archives.pair_key("org", "job", b"x"),
     harness_releases._key(_ORG, "suite", "sha256:" + "0" * 64),
+    harness_releases._parked_checkpoint_key(
+        SimpleNamespace(organization_id="org", id="job"), "0" * 64
+    ),
     harness_sources._snapshot_key(_ORG, "0" * 64),
     harness_source_reviews._staging_key(
         SimpleNamespace(organization_id="org", owner_id="owner", staged_digest="0")
@@ -43,7 +46,13 @@ def test_harness_keys_are_never_served_anonymously(key):
 
 
 @pytest.mark.parametrize(
-    "module", [harness_designs, hosted_harness_gateway, hosted_harness_conversation]
+    "module",
+    [
+        harness_designs,
+        harness_releases,
+        hosted_harness_gateway,
+        hosted_harness_conversation,
+    ],
 )
 def test_inline_harness_key_prefixes_are_private(module):
     prefixes = set(_INLINE.findall(inspect.getsource(module)))
@@ -80,3 +89,19 @@ def test_presigned_private_url_requires_private_prefix(settings, monkeypatch):
 
     with pytest.raises(ValueError):
         harness_storage.presigned_private_url("alk-harness/org/job/abc")
+
+
+def test_harness_releases_upload_enforces_private_prefix(settings, monkeypatch):
+    settings.UPLOAD_BUCKET_NAME = "uploads"
+    client = Mock()
+    monkeypatch.setattr(harness_storage, "get_storage_client", lambda: client)
+    monkeypatch.setattr(harness_storage, "ensure_bucket", Mock())
+
+    key = harness_releases._parked_checkpoint_key(
+        SimpleNamespace(organization_id="org", id="job"), "0" * 64
+    )
+    harness_releases._upload(key, b"checkpoint")
+    assert client.put_object.call_args.args[:2] == ("uploads", key)
+
+    with pytest.raises(ValueError):
+        harness_releases._upload("uploads/not-private.tar.gz", b"checkpoint")

@@ -32,6 +32,10 @@ BACKEND_FREE = ("frontend/**", "docs/**", "e2e/**", "*.md")
 BACKEND_READS = (
     "INSTALLATION.md",
     "README.md",
+    # agentcc/tests/test_mcp_service_provisioning.py reads the attach contract.
+    "docs/gateway/connectors/omega-ee-attach.md",
+    # tests/test_oss_seamless_upgrade_migration.py runs its SQL and shell check.
+    "docs/ops/guardrail-credential-blob-check.md",
     "docs/readme/**",
     # simulate/tests/test_e2e_seed_chat_eval.py loads and runs it.
     "e2e/lib/harness_environment_seed.py",
@@ -45,10 +49,15 @@ BACKEND_READS = (
     "frontend/src/api/contracts/**",
     "frontend/src/api/skills/**",
     "frontend/src/generated/**",
+    # model_hub/tests/test_derived_metrics.py loads it.
+    "frontend/src/sections/common/DerivedMetrics/__tests__/derived-metric-conformance.json",
     "frontend/src/sections/dashboards/__tests__/fixtures/**",
     "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
     "frontend/src/sections/evals/components/SimulationTestMode.jsx",
     "frontend/src/sections/evals/constant.js",
+    "frontend/src/sections/omega/embed/reauth-stepup.js",
+    # tracer/tests/test_why_tool_lane.py checks its tool proof against it.
+    "frontend/src/sections/topics/why/__tests__/toolControl.json",
 )
 # What every backend test loads or runs on: a change here reaches every test.
 # ci_impact.py reads this tuple too.
@@ -177,14 +186,32 @@ UPDATE_CI_PR_PATHS = tuple(
     "futureagi/docker-compose*.yml",
     "futureagi/entrypoint.sh",
     "futureagi/manage.py",
+    # The scheduled safety job compares the tree with the newest release.
+    "futureagi/.ci/released_migrations.py",
     # test_update_usage_pending_scope.py reads every migration.
     "futureagi/**/migrations/*.py",
-    # Product files the update tests read from the checkout.
+    # Product files the update tests read from the checkout: the seeded models
+    # (deploy/tests/reference_inventory_sources.py MODEL_FILES) and the files
+    # test_execution.py imports, which this list's derivation follows.
     "futureagi/ee/usage/models/usage.py",
+    "futureagi/model_hub/models/annotation_queues.py",
+    "futureagi/model_hub/models/develop_annotations.py",
+    "futureagi/model_hub/models/develop_dataset.py",
+    "futureagi/model_hub/models/evals_metric.py",
+    "futureagi/model_hub/models/score.py",
+    "futureagi/simulate/models/agent_definition.py",
+    "futureagi/simulate/models/scenarios.py",
+    "futureagi/simulate/models/simulator_agent.py",
+    "futureagi/simulate/models/test_execution.py",
     "futureagi/tfc/host_updates/status.py",
+    "futureagi/tfc/utils/base_model.py",
+    "futureagi/tracer/models/custom_eval_config.py",
+    "futureagi/tracer/models/eval_task.py",
     "futureagi/tracer/models/observation_span.py",
     "futureagi/tracer/models/project.py",
     "futureagi/tracer/models/trace.py",
+    "futureagi/tracer/models/trace_error_analysis.py",
+    "futureagi/tracer/models/trace_investigation.py",
     "futureagi/tracer/models/trace_session.py",
 )
 
@@ -684,6 +711,7 @@ def plan(
     rollup=False,
     previous=None,
     error_feed_to_rollup=False,
+    force_full=False,
 ):
     sha(tested)
     if git("rev-parse", "HEAD").decode().strip() != tested:
@@ -835,6 +863,20 @@ def plan(
         built=built,
         python=True,
     )
+    if force_full:
+        # A caller asked for the full suite (the release gate, release-images
+        # backend_tests): no narrowing of any kind applies, whatever the event.
+        for key in SUITES:
+            flags[key] = True
+        flags.update(
+            error_feed_needed=True,
+            update_safety=True,
+            ordinary_update=True,
+            tooling=True,
+            built=True,
+        )
+        backend_left = metrics_left = error_feed_left = False
+        carried = None
     # The pin check is a pre-merge invariant, not a suite: already-released
     # pins are expected to exist. Do not demand an unpublished pin on all PRs.
     return {
@@ -849,7 +891,8 @@ def plan(
         # The merge group's landed base when its diff was read, else None.
         "update_diff_base": None if landed_paths is None else landed,
         "policy_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-        "mode": "qualified" if active else "full",
+        "mode": "qualified" if active and not force_full else "full",
+        "forced_full": force_full,
         "proposed": proposed,
         "forced_standalone": standalone or event == "merge_group",
         "backend_left_to_queue": backend_left,
@@ -861,7 +904,9 @@ def plan(
         "error_feed_left_to_rollup": error_feed_left,
         "flags": flags,
         "reason": (
-            "full control"
+            "forced full scope"
+            if force_full
+            else "full control"
             if not candidate
             else "impact unknown"
             if paths is None
@@ -944,7 +989,20 @@ def error_feed_to_rollup(env):
     )
 
 
+def forced_scope(env):
+    """Whether the caller forced the full suite (CI_FORCE_SCOPE=full).
+
+    Empty means no request. Any other value is an error, never a narrower
+    plan: a typo in the release gate must not quietly test less.
+    """
+    value = env.get("CI_FORCE_SCOPE", "")
+    if value not in ("", "full"):
+        raise ValueError(f"CI_FORCE_SCOPE must be empty or 'full', not {value!r}")
+    return value == "full"
+
+
 def main():
+    force_full = forced_scope(os.environ)
     # Only Backend CI (alone or called by Retarget proof) reads the ci:full
     # label and says "false"; any other caller, or a failed label read,
     # keeps the backend suite.
@@ -966,6 +1024,7 @@ def main():
         rollup=os.environ.get("GITHUB_HEAD_REF", "").startswith(ROLLUP_PREFIX),
         previous=carry_candidate(os.environ, backend_to_queue),
         error_feed_to_rollup=error_feed_to_rollup(os.environ),
+        force_full=force_full,
     )
     if p.get("error_feed_left_to_rollup"):
         print(
@@ -974,7 +1033,7 @@ def main():
             " the merge queue run them. To run them here, add the ci:full label"
             " and re-run all E2E CI jobs, or push a commit."
         )
-    p["e2e_in_merge_queue_only"] = merge_queue_only_e2e(
+    p["e2e_in_merge_queue_only"] = not force_full and merge_queue_only_e2e(
         p["flags"],
         os.environ["GITHUB_EVENT_NAME"],
         os.environ.get("GITHUB_BASE_REF", ""),

@@ -71,6 +71,7 @@ describe("deployments client", () => {
       "env",
       "secretRefs",
       "serve",
+      "observe",
       "scale",
     ]);
 
@@ -102,6 +103,10 @@ describe("deployments client", () => {
     expect(bodyDefault.scale).toEqual({ min: 0, max: 5 });
     expect(Object.keys(bodyDefault.scale).sort()).toEqual(["max", "min"]);
     expect(bodyDefault.env).toEqual({ OMEGA_DOGFOOD_STAGE: "w18-canary-v1" });
+    expect(bodyDefault.observe).toEqual({
+      enabled: false,
+      captureContent: false,
+    });
 
     const bodyWithTracing = createBody({
       name: "w18-omega-canary-agent",
@@ -126,12 +131,46 @@ describe("deployments client", () => {
     expect(bodyWithTracing).not.toHaveProperty("scaling");
     expect(bodyWithTracing).not.toHaveProperty("tracing");
     expect(bodyWithTracing.scale).toEqual({ min: 1, max: 4 });
+    expect(bodyWithTracing.observe).toEqual({
+      enabled: true,
+      captureContent: true,
+    });
     expect(bodyWithTracing.env).toEqual({
       OMEGA_DOGFOOD_STAGE: "w18-canary-v1",
       FI_TRACING_ENABLED: "true",
-      FI_PROJECT_NAME: "Prod Observe",
       FI_SAMPLE_RATE: "0.1",
     });
+  });
+
+  it("serializes create-time observe strictly and never captures content while tracing is off", () => {
+    expect(
+      createBody({
+        name: "x",
+        bundle,
+        tracing: { enabled: true, captureContent: false },
+      }).observe,
+    ).toEqual({ enabled: true, captureContent: false });
+
+    expect(
+      createBody({
+        name: "x",
+        bundle,
+        tracing: { enabled: false, captureContent: true },
+      }).observe,
+    ).toEqual({ enabled: false, captureContent: false });
+
+    expect(
+      createBody({
+        name: "x",
+        bundle,
+        observe: { enabled: false, captureContent: true, extra: "ignored" },
+      }).observe,
+    ).toEqual({ enabled: false, captureContent: false });
+
+    expect(createBody({ name: "x", bundle })).not.toHaveProperty("observe");
+    expect(createBody({ name: "x", bundle, tracing: null })).not.toHaveProperty(
+      "observe",
+    );
   });
 
   it("only addresses real deployment ids", () => {

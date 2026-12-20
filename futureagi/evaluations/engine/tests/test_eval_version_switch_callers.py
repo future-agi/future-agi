@@ -41,6 +41,7 @@ from sdk.utils import evaluations as sdk_evaluations_module
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import restored_workspace_context
 from tracer.utils import eval as tracer_eval_module
 
 SETTING_NAME = "EVAL_BUILD_FROM_VERSION_ENABLED"
@@ -1127,8 +1128,7 @@ def test_task_status_writes_survive_version_outage_when_off_pinned(monkeypatch, 
 
 @pytest.mark.django_db(transaction=True)
 def test_stop_user_eval_view_survives_version_outage_when_off_pinned(monkeypatch):
-    from rest_framework.test import APIClient
-
+    from conftest import WorkspaceAwareAPIClient
     from model_hub.models.choices import CellStatus, SourceChoices, StatusType
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
     from model_hub.models.evals_metric import UserEvalMetric
@@ -1204,8 +1204,9 @@ def test_stop_user_eval_view_survives_version_outage_when_off_pinned(monkeypatch
     )
     monkeypatch.setattr(evaluation_tracker, "request_cancel", lambda *_a, **_k: None)
 
-    client = APIClient()
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
+    client.set_workspace(workspace)
 
     with override_settings(**{SETTING_NAME: 0}), _fail_version_reads():
         response = client.post(
@@ -2167,6 +2168,7 @@ def test_sdk_run_protect_respects_switch_state(monkeypatch, enabled):
 
     with (
         override_settings(**{SETTING_NAME: enabled}),
+        restored_workspace_context(workspace=workspace, organization=org, user=user),
         patch("evaluations.engine.run_eval", side_effect=fake_run_eval),
     ):
         sdk_evaluations_module._run_protect(
@@ -2547,6 +2549,7 @@ def test_sdk_run_eval_respects_switch_state(monkeypatch, enabled):
             model=None,
             user=user,
             workspace=workspace,
+            organization=org,
         )
 
     assert len(validated_templates) == 1

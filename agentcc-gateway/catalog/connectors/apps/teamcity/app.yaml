@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "teamcity"
-version: "1.0.0"
+version: "1.0.1"
 name: "JetBrains TeamCity"
 description: "Control JetBrains TeamCity build configurations, queued builds, cloud agent pools, and VCS roots."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.jetbrains.com/help/teamcity/rest-api.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.jetbrains.com/help/teamcity/rest-api.html"

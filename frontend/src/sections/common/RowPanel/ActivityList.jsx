@@ -16,14 +16,14 @@ import { fmtCount } from "src/sections/common/format/fmt";
 import TextDiff from "src/sections/common/ValueViewer/TextDiff";
 
 const TYPE_ICON = {
-  created: "mdi:plus",
+  created: "solar:add-linear",
   deleted: "solar:trash-bin-trash-linear",
-  restored: "mdi:restore",
-  run: "material-symbols:science-outline",
-  queue: "mdi:tray-arrow-down",
-  splits: "mdi:tag-outline",
-  runs: "material-symbols:science-outline",
-  comment: "mdi:comment-outline",
+  restored: "solar:restart-linear",
+  run: "solar:test-tube-linear",
+  queue: "solar:inbox-in-linear",
+  splits: "solar:tag-linear",
+  runs: "solar:test-tube-linear",
+  comment: "solar:chat-round-dots-linear",
 };
 
 const initial = (name) =>
@@ -164,7 +164,7 @@ function describeEvent(ev, { onOpenRun, onOpenComment } = {}) {
           {thumb ? (
             <Iconify
               icon={
-                v === "up" ? "octicon:thumbsup-24" : "octicon:thumbsdown-24"
+                v === "up" ? "solar:like-linear" : "solar:dislike-linear"
               }
               width={13}
               sx={{
@@ -283,7 +283,7 @@ function ActivityRow({ ev, onOpenVersion, onOpenRun, onOpenComment }) {
             initial(ev.actor)
           ) : (
             <Iconify
-              icon={TYPE_ICON[ev.type] ?? "mdi:circle-small"}
+              icon={TYPE_ICON[ev.type] ?? "solar:record-circle-linear"}
               width={12}
             />
           )}
@@ -352,7 +352,11 @@ function ActivityRow({ ev, onOpenVersion, onOpenRun, onOpenComment }) {
                     ? "Hide diff"
                     : "Show diff"}
               <Iconify
-                icon={open ? "eva:chevron-up-fill" : "eva:chevron-down-fill"}
+                icon={
+                  open
+                    ? "solar:alt-arrow-up-linear"
+                    : "solar:alt-arrow-down-linear"
+                }
                 width={14}
               />
             </ButtonBase>

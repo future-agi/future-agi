@@ -29,7 +29,9 @@ from tracer.services.clickhouse.query_service import AnalyticsQueryService
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     ENCODING_ITEMS_V1,
     TRAJECTORY_SPAN_COLUMNS,
+    TrajectoryReadState,
     payload_checksum,
+    pinned_read_state,
 )
 
 PROJECT_ID = "22222222-2222-2222-2222-222222222222"
@@ -106,7 +108,12 @@ def _fake_result_for_query(query: str, *, include_trajectory: bool) -> SimpleNam
                 }
             ],
         )
-    if "SELECT uniqExact(id)" in query:
+    if "SELECT uniqExact(id)" in query and "uniqExact(trace_id)" in query:
+        return _query_result(
+            ["span_total", "trace_total"],
+            [{"span_total": 1, "trace_total": 1}],
+        )
+    if "SELECT uniqExact(id)" in query or "SELECT uniqExact(trace_id)" in query:
         return _query_result(["total"], [{"total": 1}])
     if "SELECT status_message AS k" in query:
         return _query_result(["k", "c"], [{"k": "boom", "c": 2}])
@@ -238,8 +245,8 @@ def _fake_result_for_query(query: str, *, include_trajectory: bool) -> SimpleNam
     [
         (lambda: list_spans_in_traces(PROJECT_ID, [TRACE_ID]), False, 2),
         (lambda: list_spans_in_traces(PROJECT_ID, [TRACE_ID]), True, 3),
-        (lambda: search_spans_in_traces(PROJECT_ID, [TRACE_ID], "preview"), False, 1),
-        (lambda: search_spans_in_traces(PROJECT_ID, [TRACE_ID], "preview"), True, 2),
+        (lambda: search_spans_in_traces(PROJECT_ID, [TRACE_ID], "preview"), False, 2),
+        (lambda: search_spans_in_traces(PROJECT_ID, [TRACE_ID], "preview"), True, 3),
         (
             lambda: aggregate_span_field(PROJECT_ID, [TRACE_ID], "span_tool_name"),
             False,
@@ -253,7 +260,7 @@ def _fake_result_for_query(query: str, *, include_trajectory: bool) -> SimpleNam
             False,
             1,
         ),
-        (lambda: search_trace_ids(PROJECT_ID, [TRACE_ID], "preview"), False, 1),
+        (lambda: search_trace_ids(PROJECT_ID, [TRACE_ID], "preview"), False, 2),
         (lambda: distinct_sessions(PROJECT_ID, [TRACE_ID]), False, 1),
         (lambda: traces_in_session(PROJECT_ID, SESSION_ID), False, 1),
         (lambda: traces_in_session(PROJECT_ID, SESSION_ID), True, 2),
@@ -289,10 +296,10 @@ def test_every_cluster_rca_analytics_read_passes_server_execution_cap_ms(
         patch.object(
             cluster_rca_spans._analytics, "execute_ch_query", side_effect=_fake_execute
         ),
-        patch(
-            "tracer.services.clickhouse.v2.trajectory_hydration."
-            "is_trajectory_store_read_enabled",
-            return_value=include_trajectory,
+        pinned_read_state(
+            TrajectoryReadState.READY
+            if include_trajectory
+            else TrajectoryReadState.NOT_READY
         ),
     ):
         reader_call()

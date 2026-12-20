@@ -225,127 +225,116 @@ class AnnotationsLabels(BaseModel):
             )
         ]
 
-    def validate_settings(self):
-        if self.settings:
-            if self.type == AnnotationTypeChoices.NUMERIC.value:
-                required_fields = {"min", "max", "step_size", "display_type"}
-                if not all(field in self.settings for field in required_fields):
-                    raise ValidationError(
-                        f"Numeric type requires {required_fields} settings"
-                    )
-                for field in ["min", "max", "step_size"]:
-                    if self.settings.get(field) is None:
-                        raise ValidationError(f"{field} cannot be null")
-                    if not isinstance(self.settings.get(field), int | float):
-                        raise ValidationError(f"{field} must be an float")
-                if self.settings["min"] < 0:
-                    raise ValidationError("min cannot be negative")
-                if self.settings["max"] < 0:
-                    raise ValidationError("max cannot be negative")
-                if self.settings["min"] >= self.settings["max"]:
-                    raise ValidationError("min must be less than max")
-                if self.settings["step_size"] <= 0:
-                    raise ValidationError("step_size must be greater than 0")
-                if not isinstance(
-                    self.settings.get("display_type"), str
-                ) or self.settings["display_type"] not in ["slider", "button"]:
-                    raise ValidationError(
-                        "display_type must be either 'slider' or 'button'"
-                    )
+    def validate_settings(self, *, require_non_empty: bool = False):
+        if self.type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
+            return
 
-            elif self.type == AnnotationTypeChoices.TEXT.value:
-                required_fields = {"placeholder", "max_length", "min_length"}
-                if not all(field in self.settings for field in required_fields):
-                    raise ValidationError(
-                        f"Text type requires {required_fields} settings"
-                    )
-                if "placeholder" in self.settings and not isinstance(
-                    self.settings["placeholder"], str
-                ):
-                    raise ValidationError("placeholder must be a string")
-                if "max_length" in self.settings and not isinstance(
-                    self.settings["max_length"], int
-                ):
-                    raise ValidationError("max_length must be an integer")
-                if "min_length" in self.settings and not isinstance(
-                    self.settings["min_length"], int
-                ):
-                    raise ValidationError("min_length must be an integer")
-                if (
-                    "min_length" in self.settings
-                    and "max_length" in self.settings
-                    and self.settings["min_length"] >= self.settings["max_length"]
-                ):
-                    raise ValidationError("min_length must be less than max_length")
+        if not require_non_empty and not self.settings:
+            return
 
-            elif self.type == AnnotationTypeChoices.CATEGORICAL.value:
-                required_fields = {
-                    "rule_prompt",
-                    "multi_choice",
-                    "options",
-                    "auto_annotate",
-                    "strategy",
-                }
-                if not all(field in self.settings for field in required_fields):
-                    raise ValidationError(
-                        f"Categorical type requires {required_fields} settings"
-                    )
-                if not isinstance(self.settings["options"], list):
-                    raise ValidationError("options must be a list")
-                for option in self.settings["options"]:
-                    if not isinstance(option, dict) or "label" not in option:
-                        raise ValidationError(
-                            "Each option must be a dictionary with a 'label' field"
-                        )
-                option_labels = [
-                    str(option.get("label") or "").strip().casefold()
-                    for option in self.settings["options"]
-                ]
-                if any(not label for label in option_labels):
-                    raise ValidationError("Option labels cannot be empty")
-                if len(option_labels) != len(set(option_labels)):
-                    raise ValidationError("Categorical option labels must be unique")
-                if len(self.settings["options"]) < 2:
-                    raise ValidationError("There must be at least two options")
-                if not isinstance(self.settings["multi_choice"], bool):
-                    raise ValidationError("multi_choice must be a boolean")
-                if not isinstance(self.settings["rule_prompt"], str):
-                    raise ValidationError("rule_prompt must be a string")
-                if self.settings["strategy"] not in ["Rag", None]:
-                    raise ValidationError("Strategy must be 'Rag' or None.")
-                if self.settings["strategy"] == "Rag":
-                    pass
-                    # if "query" not in self.settings or not isinstance(
-                    #     self.settings["query"], str
-                    # ):
-                    #     raise ValidationError(
-                    #         "When strategy is 'Rag', 'query' must be a string and is required."
-                    #     )
-                    # if "query_col" not in self.settings or not isinstance(
-                    #     self.settings["query_col"], str
-                    # ):
-                    #     raise ValidationError(
-                    #         "When strategy is 'Rag', 'query_col' must be a string and is required."
-                    #     )
-                if not isinstance(self.settings["auto_annotate"], bool):
-                    raise ValidationError("auto_annotate must be a boolean")
+        if not isinstance(self.settings, dict):
+            raise ValidationError("settings must be a dictionary")
 
-            elif self.type == AnnotationTypeChoices.STAR.value:
-                required_fields = {"no_of_stars"}
-                if not all(field in self.settings for field in required_fields):
-                    raise ValidationError(
-                        f"Star type requires {required_fields} settings"
-                    )
-                if not isinstance(self.settings["no_of_stars"], int):
-                    raise ValidationError("no_of_stars must be an integer")
-                if self.settings["no_of_stars"] < 1:
-                    raise ValidationError("no_of_stars must be greater than 0")
+        if self.type == AnnotationTypeChoices.NUMERIC.value:
+            required_fields = {"min", "max", "step_size", "display_type"}
+            if not all(field in self.settings for field in required_fields):
+                raise ValidationError(
+                    f"Numeric type requires {required_fields} settings"
+                )
+            for field in ["min", "max", "step_size"]:
+                if self.settings.get(field) is None:
+                    raise ValidationError(f"{field} cannot be null")
+                if not isinstance(self.settings.get(field), int | float):
+                    raise ValidationError(f"{field} must be an float")
+            if self.settings["min"] < 0:
+                raise ValidationError("min cannot be negative")
+            if self.settings["max"] < 0:
+                raise ValidationError("max cannot be negative")
+            if self.settings["min"] >= self.settings["max"]:
+                raise ValidationError("min must be less than max")
+            if self.settings["step_size"] <= 0:
+                raise ValidationError("step_size must be greater than 0")
+            if not isinstance(self.settings.get("display_type"), str) or self.settings[
+                "display_type"
+            ] not in ["slider", "button"]:
+                raise ValidationError(
+                    "display_type must be either 'slider' or 'button'"
+                )
 
-            elif self.type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
+        elif self.type == AnnotationTypeChoices.TEXT.value:
+            required_fields = {"placeholder", "max_length", "min_length"}
+            if not all(field in self.settings for field in required_fields):
+                raise ValidationError(f"Text type requires {required_fields} settings")
+            if "placeholder" in self.settings and not isinstance(
+                self.settings["placeholder"], str
+            ):
+                raise ValidationError("placeholder must be a string")
+            if "max_length" in self.settings and not isinstance(
+                self.settings["max_length"], int
+            ):
+                raise ValidationError("max_length must be an integer")
+            if "min_length" in self.settings and not isinstance(
+                self.settings["min_length"], int
+            ):
+                raise ValidationError("min_length must be an integer")
+            if (
+                "min_length" in self.settings
+                and "max_length" in self.settings
+                and self.settings["min_length"] >= self.settings["max_length"]
+            ):
+                raise ValidationError("min_length must be less than max_length")
+
+        elif self.type == AnnotationTypeChoices.CATEGORICAL.value:
+            required_fields = {
+                "rule_prompt",
+                "multi_choice",
+                "options",
+                "auto_annotate",
+                "strategy",
+            }
+            if not all(field in self.settings for field in required_fields):
+                raise ValidationError(
+                    f"Categorical type requires {required_fields} settings"
+                )
+            if not isinstance(self.settings["options"], list):
+                raise ValidationError("options must be a list")
+            for option in self.settings["options"]:
+                if not isinstance(option, dict) or "label" not in option:
+                    raise ValidationError(
+                        "Each option must be a dictionary with a 'label' field"
+                    )
+            option_labels = [
+                str(option.get("label") or "").strip().casefold()
+                for option in self.settings["options"]
+            ]
+            if any(not label for label in option_labels):
+                raise ValidationError("Option labels cannot be empty")
+            if len(option_labels) != len(set(option_labels)):
+                raise ValidationError("Categorical option labels must be unique")
+            if len(self.settings["options"]) < 2:
+                raise ValidationError("There must be at least two options")
+            if not isinstance(self.settings["multi_choice"], bool):
+                raise ValidationError("multi_choice must be a boolean")
+            if not isinstance(self.settings["rule_prompt"], str):
+                raise ValidationError("rule_prompt must be a string")
+            if self.settings["strategy"] not in ["Rag", None]:
+                raise ValidationError("Strategy must be 'Rag' or None.")
+            if self.settings["strategy"] == "Rag":
                 pass
+            if not isinstance(self.settings["auto_annotate"], bool):
+                raise ValidationError("auto_annotate must be a boolean")
 
-            else:
-                raise ValidationError(f"Invalid annotation label type: {self.type}")
+        elif self.type == AnnotationTypeChoices.STAR.value:
+            required_fields = {"no_of_stars"}
+            if not all(field in self.settings for field in required_fields):
+                raise ValidationError(f"Star type requires {required_fields} settings")
+            if not isinstance(self.settings["no_of_stars"], int):
+                raise ValidationError("no_of_stars must be an integer")
+            if self.settings["no_of_stars"] < 1:
+                raise ValidationError("no_of_stars must be greater than 0")
+
+        else:
+            raise ValidationError(f"Invalid annotation label type: {self.type}")
 
     def clean(self):
         super().clean()

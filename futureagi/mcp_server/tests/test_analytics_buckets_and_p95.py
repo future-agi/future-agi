@@ -48,15 +48,18 @@ def test_mcp_analytics_summary_returns_p50_p95_error_count_and_buckets():
         "total_calls": 40,
         "avg_latency_ms": 125.44,
         "error_count": 4,
+        "rate_limited_count": 0,
     }
     sliced = MagicMock()
     sliced.__getitem__.return_value = [50, 100, 150, 200, 400]
+    usage_qs.exclude.return_value = usage_qs
     usage_qs.order_by.return_value.values_list.return_value = sliced
     usage_qs.annotate.return_value.values.return_value.annotate.return_value.order_by.return_value = [
         {
             "bucket": bucket_ts,
             "call_count": 40,
             "error_count": 4,
+            "rate_limited_count": 0,
             "avg_latency_ms": 125.44,
         }
     ]
@@ -94,6 +97,7 @@ def test_mcp_analytics_summary_returns_p50_p95_error_count_and_buckets():
         "timestamp": bucket_ts,
         "call_count": 40,
         "error_count": 4,
+        "rate_limited_count": 0,
         "avg_latency_ms": 125.4,
     }
 
@@ -131,6 +135,7 @@ def test_mcp_analytics_timeline_returns_enriched_sql_buckets():
             "timestamp": bucket_ts,
             "call_count": 12,
             "error_count": 2,
+            "rate_limited_count": 0,
             "avg_latency_ms": 88.7,
         }
     ]

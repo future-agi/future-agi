@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "planetscale-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "PlanetScale Vitess MCP"
 description: "Remote MCP server for PlanetScale database branches, schema deploy requests, and query insights."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://planetscale.com/docs/concepts/mcp"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://planetscale.com/docs/concepts/mcp"

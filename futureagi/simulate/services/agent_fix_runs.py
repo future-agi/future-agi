@@ -1,6 +1,8 @@
 """Start, stop and close "Fix my agent" runs, and make a candidate the default."""
 
+import io
 import math
+import tempfile
 from collections.abc import Collection, Sequence
 from copy import deepcopy
 from decimal import Decimal
@@ -420,6 +422,14 @@ def launch_fix_run(
             source_run, base_agent_version_id=base_version_id, scan=scan
         ),
     )
+    try:
+        request = request.validate_disjoint_scenario_keys()
+    except ValueError as exc:
+        raise HostedHarnessError(
+            "fix_scenarios_overlap",
+            str(exc),
+            status_code=400,
+        ) from exc
     # The engine's model calls bill AI credits. Each check run checks its call rail when it starts.
     require_agent_fix_usage(str(environment.organization_id))
     if variations:
@@ -496,6 +506,14 @@ def _is_verify_change(fix_run: AgentFixRun) -> bool:
     return bool((getattr(fix_run, "request", None) or {}).get("verify_change"))
 
 
+def _source_gone(source_run: HostedHarnessJob | None) -> bool:
+    # Deleting a run is a soft delete, so the link stays; the epoch read hides it the same way.
+    if source_run is None or bool(getattr(source_run, "deleted", False)):
+        return True
+    execution = getattr(source_run, "test_execution", None)
+    return execution is not None and bool(getattr(execution, "deleted", False))
+
+
 def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
     """Start a failed fix again: a new fix with its request, linked to it, so the check runs
     it finished are reused instead of paid for twice. Retry on a retry that never started
@@ -505,7 +523,7 @@ def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
         raise _retry_refused(failed)
     original = failed.retried_from or failed
     source_run = original.source_run
-    if source_run is None:
+    if source_run is None or _source_gone(source_run):
         raise HostedHarnessError(
             "fix_source_deleted",
             "the run this epoch started from was deleted",
@@ -635,7 +653,7 @@ def continue_fix_run(
             f"Add between 1 and {MAX_MINUTES_MAX:,} minutes.",
             status_code=400,
         )
-    max_total_usd = Decimal(BUDGET_CREDITS_MAX) / Decimal(100)
+    max_total_usd = Decimal(BUDGET_CREDITS_MAX)
     if budget_credits is not None:
         if budget_credits < 1:
             raise HostedHarnessError(
@@ -643,7 +661,7 @@ def continue_fix_run(
                 "Choose a positive credit budget.",
                 status_code=400,
             )
-        if Decimal(budget_credits) / Decimal(100) > max_total_usd:
+        if Decimal(budget_credits) > max_total_usd:
             raise HostedHarnessError(
                 "fix_budget_cap_exceeded",
                 f"Total budget across continuations cannot exceed {BUDGET_CREDITS_MAX:,}"
@@ -651,7 +669,7 @@ def continue_fix_run(
                 status_code=400,
             )
     source_run = original.source_run
-    if source_run is None or source_run.deleted:
+    if source_run is None or _source_gone(source_run):
         raise HostedHarnessError(
             "fix_source_deleted",
             "the run this epoch started from was deleted",
@@ -728,7 +746,7 @@ def continue_fix_run(
                         "Raise the budget to continue an epoch that stopped at budget.",
                         status_code=400,
                     )
-                new_total_usd = Decimal(budget_credits) / Decimal(100)
+                new_total_usd = Decimal(budget_credits)
                 if (
                     new_total_usd <= prev_budget_usd
                     or new_total_usd <= prior_committed_usd
@@ -736,7 +754,7 @@ def continue_fix_run(
                     min_needed = max(prev_budget_usd, prior_committed_usd)
                     raise HostedHarnessError(
                         "fix_budget_too_low",
-                        f"Choose a budget higher than {math.ceil(float(min_needed) * 100):,} credits.",
+                        f"Choose a budget higher than {math.ceil(float(min_needed)):,} credits.",
                         status_code=400,
                     )
             else:
@@ -747,7 +765,7 @@ def continue_fix_run(
                         status_code=400,
                     )
                 if budget_credits is not None:
-                    new_total_usd = Decimal(budget_credits) / Decimal(100)
+                    new_total_usd = Decimal(budget_credits)
                     if (
                         new_total_usd < prev_budget_usd
                         or new_total_usd < prior_committed_usd
@@ -755,7 +773,7 @@ def continue_fix_run(
                         min_needed = max(prev_budget_usd, prior_committed_usd)
                         raise HostedHarnessError(
                             "fix_budget_too_low",
-                            f"Choose a budget of at least {math.ceil(float(min_needed) * 100):,} credits.",
+                            f"Choose a budget of at least {math.ceil(float(min_needed)):,} credits.",
                             status_code=400,
                         )
                 else:
@@ -769,7 +787,7 @@ def continue_fix_run(
                 min_needed = max(prev_budget_usd, prior_committed_usd)
                 raise HostedHarnessError(
                     "fix_budget_too_low",
-                    f"Choose a budget higher than {math.ceil(float(min_needed) * 100):,} credits.",
+                    f"Choose a budget higher than {math.ceil(float(min_needed)):,} credits.",
                     status_code=400,
                 )
 
@@ -1149,19 +1167,23 @@ def _publish_org_queue_changed(organization_id: Any) -> None:
             deleted=False,
         )
         .order_by("created_at", "id")
-        .values_list("id", "workspace_id")[:200]
+        .values_list("id", "workspace_id", "environment_id")[:200]
     )
     if not rows:
         return
     by_workspace: dict[str | None, list[str]] = {}
-    for run_id, workspace_id in rows:
+    envs_by_workspace: dict[str | None, list[str]] = {}
+    for run_id, workspace_id, environment_id in rows:
         key = str(workspace_id) if workspace_id is not None else None
         by_workspace.setdefault(key, []).append(str(run_id))
+        if environment_id is not None:
+            envs_by_workspace.setdefault(key, []).append(str(environment_id))
     for workspace_key, run_ids in by_workspace.items():
         notify_epoch_queue_changed(
             organization_id=organization_id,
             workspace_id=workspace_key,
             affected_fix_run_ids=run_ids,
+            environment_ids=envs_by_workspace.get(workspace_key, ()),
             debounce=False,
         )
 
@@ -1435,6 +1457,31 @@ def require_shippable(candidate: AgentFixCandidate, *, override_reason: str) -> 
             "Reopen this epoch before shipping it.",
             status_code=409,
         )
+    from simulate.selectors.agent_fix import agent_moved_on
+
+    if agent_moved_on(candidate.fix_run):
+        fix_run = candidate.fix_run
+        base_ver = getattr(fix_run, "base_agent_version", None)
+        base = (
+            f"v{base_ver.version_number}"
+            if base_ver is not None
+            and getattr(base_ver, "version_number", None) is not None
+            else "its base version"
+        )
+        env = getattr(fix_run, "environment", None)
+        cur_ver = getattr(env, "agent_version", None) if env is not None else None
+        now = (
+            f"the agent is now v{cur_ver.version_number}"
+            if cur_ver is not None
+            and getattr(cur_ver, "version_number", None) is not None
+            else "the environment has no default version any more"
+        )
+        raise HostedHarnessError(
+            "fix_base_moved",
+            f"The agent changed since this epoch started: the epoch was made on {base} and"
+            f" {now}. Re-check this epoch against the current version before shipping.",
+            status_code=409,
+        )
     # A verified winner on a finished non-outside Epoch stays shippable even if a
     # later resumed segment ended stopped, failed, or with no_improvement; outside
     # attempts ship only when ready. A finalist passed its screens only and never ships.
@@ -1502,51 +1549,160 @@ def ships_only_with_a_reason(candidate: AgentFixCandidate) -> bool:
     )
 
 
+def _archive_tree_digest(organization_id: Any, archive_artifact_id: Any) -> str | None:
+    """The content digest of an uploaded archive, from its stored metadata or by
+    reading the archive when metadata has none. Returns None when the upload cannot
+    be read or hashed."""
+    from simulate.services.harness_versioning.archives import get_archive
+    from simulate.services.hosted_harness_gateway import (
+        _source_object_key,
+        stored_upload_fingerprint,
+    )
+    from simulate.services.source_fingerprint import (
+        NoFingerprint,
+        archive_fingerprint,
+        unpack,
+    )
+
+    digest = stored_upload_fingerprint(organization_id, archive_artifact_id)
+    if digest:
+        return digest
+    try:
+        raw = get_archive(_source_object_key(organization_id, str(archive_artifact_id)))
+    except Exception:  # noqa: BLE001 - missing/unreadable upload falls back to id
+        return None
+    compressed_limit = getattr(
+        settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024
+    )
+    if len(raw) > compressed_limit:
+        return None
+    unpack_limit = min(
+        compressed_limit,
+        getattr(settings, "ALK_HOSTED_SOURCE_UNPACK_MAX_BYTES", 64 * 1024 * 1024),
+    )
+    try:
+        with tempfile.SpooledTemporaryFile(max_size=16 << 20) as room:
+            unpack(io.BytesIO(raw), room, unpack_limit)
+            return archive_fingerprint(room)
+    except (NoFingerprint, OSError):
+        return None
+
+
+def _candidate_archive_id(candidate: AgentFixCandidate) -> str | None:
+    try:
+        runtime = candidate.agent_version.harness_runtime
+    except HarnessAgentVersionRuntime.DoesNotExist:
+        return None
+    raw = (runtime.source or {}).get("archive_artifact_id")
+    return str(raw) if raw else None
+
+
 def refuse_outside_the_epoch(
     *,
     organization_id: Any,
     agent_version_id: Any = None,
     archive_artifact_id: Any = None,
+    source_fingerprint: str | None = None,
+    agent_definition_id: Any = None,
+    environment_id: Any = None,
 ) -> None:
     """Refuse to make the default, anywhere but its Epoch's ship route, a version that is
     an Epoch candidate the Epoch would not ship without a reason, or an upload of the
-    same archive. Only the winner ships without one. A candidate only its must-pass check
+    same tree. Only the winner ships without one. A candidate only its must-pass check
     refused ships in its Epoch, on a person's reason; any other refused one never does.
 
     Only the organization's own Epochs are matched: uploads are stored per organization,
-    so the same archive id elsewhere is another upload, and its Epoch is never named."""
+    so the same archive id or tree elsewhere is another upload, and its Epoch is never
+    named. Digest matching scopes to the target agent/environment when provided, exempts
+    rollbacks to earlier versions or an Epoch's base version, and scopes winner
+    exemptions to the same environment."""
     match = Q(pk__in=[])
+    fingerprint = (source_fingerprint or "").strip() or None
+    target_agent_definition_id = agent_definition_id
+    version_created_at = None
     if agent_version_id is not None:
         match |= Q(agent_version_id=agent_version_id)
-        source = (
+        row = (
             HarnessAgentVersionRuntime.no_workspace_objects.filter(
                 agent_version_id=agent_version_id
             )
-            .values_list("source", flat=True)
+            .values_list(
+                "source",
+                "source_fingerprint",
+                "agent_definition_id",
+                "agent_version__created_at",
+            )
             .first()
         )
-        archive_artifact_id = (source or {}).get("archive_artifact_id")
+        if row is not None:
+            (
+                source,
+                runtime_fingerprint,
+                runtime_definition_id,
+                version_created_at,
+            ) = row
+            archive_artifact_id = (source or {}).get("archive_artifact_id")
+            if not fingerprint:
+                fingerprint = (runtime_fingerprint or "").strip() or None
+            if target_agent_definition_id is None:
+                target_agent_definition_id = runtime_definition_id
+        else:
+            archive_artifact_id = None
+    elif archive_artifact_id and not fingerprint:
+        fingerprint = _archive_tree_digest(organization_id, archive_artifact_id)
     if archive_artifact_id:
         match |= Q(
             agent_version__harness_runtime__source__archive_artifact_id=str(
                 archive_artifact_id
             )
         )
+    if fingerprint:
+        fp_match = Q(agent_version__harness_runtime__source_fingerprint=fingerprint)
+        if target_agent_definition_id is not None:
+            fp_match &= Q(agent_version__agent_definition_id=target_agent_definition_id)
+        if environment_id is not None:
+            fp_match &= Q(fix_run__environment_id=environment_id)
+        match |= fp_match
     candidates = list(
         AgentFixCandidate.no_workspace_objects.filter(
             match, fix_run__organization_id=organization_id
         )
         .exclude(fix_run__request__verify_change__number__isnull=False)
-        .select_related("fix_run")
+        .select_related("fix_run", "agent_version__harness_runtime")
+        .order_by("-created_at", "-id")
     )
-    # The same tree an Epoch proved, whichever candidate made the version.
-    if not candidates or any(
-        one.outcome == AgentFixCandidate.Outcome.WINNER for one in candidates
-    ):
+    if not candidates:
+        return
+    # A winner only exempts the same environment's tree, never another agent's.
+    winner_envs = {
+        one.fix_run.environment_id
+        for one in candidates
+        if one.outcome == AgentFixCandidate.Outcome.WINNER
+    }
+    archive_id_str = str(archive_artifact_id) if archive_artifact_id else None
+    blocking: list[AgentFixCandidate] = []
+    for one in candidates:
+        if (
+            one.outcome == AgentFixCandidate.Outcome.WINNER
+            or one.fix_run.environment_id in winner_envs
+        ):
+            continue
+        direct_match = (
+            agent_version_id is not None and one.agent_version_id == agent_version_id
+        ) or (
+            archive_id_str is not None and _candidate_archive_id(one) == archive_id_str
+        )
+        if not direct_match and agent_version_id is not None:
+            if one.fix_run.base_agent_version_id == agent_version_id:
+                continue
+            if version_created_at is not None and one.created_at > version_created_at:
+                continue
+        blocking.append(one)
+    if not blocking:
         return
     candidate = next(
-        (one for one in candidates if one.agent_version_id == agent_version_id),
-        candidates[0],
+        (one for one in blocking if one.agent_version_id == agent_version_id),
+        blocking[0],
     )
     number = AgentFixRun.no_workspace_objects.filter(
         environment_id=candidate.fix_run.environment_id,

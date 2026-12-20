@@ -10,7 +10,6 @@ import {
   Typography,
   Button,
   Chip,
-  Drawer,
   IconButton,
   TextField,
   FormHelperText,
@@ -42,7 +41,7 @@ import FilterErrorBoundary from "src/components/ComplexFilter/FilterErrorBoundar
 import { mappingChipLabel } from "src/sections/evals/utils/evalMappingPath";
 import { EvalPickerDrawer, serializeEvalConfig } from "../../EvalPicker";
 import { useTaskEvalAttributeInventory } from "../use_task_eval_attribute_inventory";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 // ── Configured Eval Card ──
 
@@ -312,24 +311,19 @@ const NewTaskDrawerV2 = ({
     [project, addEval],
   );
 
-  const covered = useDrawerCovered(open);
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="md"
         open={open}
-        sx={coveredDrawerSx(covered)}
         variant="temporary"
         onClose={handleClose}
         PaperProps={{
           sx: {
-            width: { xs: "100%", sm: "100%", md: "640px" },
             height: "100vh",
             position: "fixed",
             zIndex: 10,
             boxShadow: theme.customShadows?.drawer || theme.shadows[16],
-            borderRadius: "0px !important",
-            backgroundColor: "background.paper",
           },
         }}
       >
@@ -577,7 +571,7 @@ const NewTaskDrawerV2 = ({
             </form>
           </Box>
         </Box>
-      </Drawer>
+      </SideDrawer>
 
       {/* Eval Picker Drawer */}
       <EvalPickerDrawer

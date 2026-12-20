@@ -49,7 +49,24 @@ class DistributedHostPortTest(unittest.TestCase):
     def test_only_the_public_services_listen_beyond_loopback(self):
         services, beyond = beyond_loopback("docker-compose.distributed.yml")
         self.assertTrue({"temporal-ui", "peerdb-ui", "serving"} <= services)
+        self.assertEqual(beyond, {"backend"})
+
+    def test_ui_and_gateway_bind_vars_override_loopback_and_persist_on_update(self):
+        from deploy.update.envfile import render_changes
+
+        services, beyond = beyond_loopback(
+            "docker-compose.distributed.yml",
+            FI_UI_BIND="0.0.0.0",
+            FI_GATEWAY_BIND="0.0.0.0",
+        )
+        self.assertIn("frontend", services)
         self.assertEqual(beyond, {"frontend", "backend", "agentcc-gateway"})
+
+        # Updater version rewrites preserve operator bind interface settings in .env.
+        env_before = "FUTURE_AGI_VERSION=v1.65.0\nFI_UI_BIND=0.0.0.0\nFI_GATEWAY_BIND=0.0.0.0\n"
+        env_after = render_changes(env_before, {"FUTURE_AGI_VERSION": "v1.66.0"})
+        self.assertIn("FI_UI_BIND=0.0.0.0\n", env_after)
+        self.assertIn("FI_GATEWAY_BIND=0.0.0.0\n", env_after)
 
     def test_the_dev_overlay_keeps_datastores_and_ops_ports_on_loopback(self):
         services, beyond = beyond_loopback(
@@ -58,4 +75,4 @@ class DistributedHostPortTest(unittest.TestCase):
             **DEV_OVERLAY_ENV,
         )
         self.assertTrue({"postgres", "pgbouncer", "temporal-ui", "backend"} <= services)
-        self.assertEqual(beyond, {"frontend", "dev-api-proxy", "agentcc-gateway"})
+        self.assertEqual(beyond, {"frontend", "dev-api-proxy"})

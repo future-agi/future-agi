@@ -285,7 +285,7 @@ export default function AudioLens({
               color="primary"
               onClick={swap}
               disabled={lanes.length < 2 || !seekable.ready}
-              startIcon={<Iconify icon="mdi:swap-horizontal" width={16} />}
+              startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
               
               data-audio-ab=""
             >
@@ -298,7 +298,7 @@ export default function AudioLens({
           aria-label="More audio options"
           onClick={(e) => setMenuEl(e.currentTarget)}
         >
-          <Iconify icon="mdi:dots-horizontal" width={18} />
+          <Iconify icon="solar:menu-dots-linear" width={18} />
         </IconButton>
         <Menu
           anchorEl={menuEl}
@@ -381,7 +381,7 @@ export default function AudioLens({
                     data-audio-play={i}
                   >
                     <Iconify
-                      icon={playing === i ? "mdi:pause" : "mdi:play"}
+                      icon={playing === i ? "solar:pause-linear" : "solar:play-linear"}
                       width={18}
                     />
                   </IconButton>

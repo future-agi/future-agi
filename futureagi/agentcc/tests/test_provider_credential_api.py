@@ -19,6 +19,8 @@ from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.services.config_push import (
     OrgConfigRejected,
     _assemble_providers,
+    clear_last_bulk_sync,
+    remember_last_bulk_sync,
     validate_org_config,
 )
 from agentcc.services.credential_manager import (
@@ -32,6 +34,7 @@ from agentcc.services.url_safety import (
 )
 from agentcc.views.provider_credential import (
     AgentccProviderCredentialViewSet,
+    ModelListing,
     _join_api_endpoint,
 )
 from conftest import WorkspaceAwareAPIClient
@@ -46,6 +49,12 @@ _PUSH_TARGET = (
 _GATEWAY_PUSH_TARGET = (
     "agentcc.views.gateway.AgentccGatewayViewSet._push_current_config"
 )
+
+
+def _partial_listing(ids):
+    listing = ModelListing(ids)
+    listing.complete = False
+    return listing
 
 
 def _service_account_json(indent=None):
@@ -230,6 +239,52 @@ class TestAgentccProviderCredentialOrganizationIsolation:
             "google",
             None,
         )
+
+    @pytest.mark.parametrize(
+        "listing, stored",
+        [
+            (ModelListing(["gpt-6", "gpt-6-sol"]), True),
+            (_partial_listing(["gpt-6"]), False),
+            (http_requests.HTTPError("listing failed"), False),
+        ],
+    )
+    def test_fetch_models_stores_only_a_complete_listing(
+        self, secondary_org_context, secondary_org_client, listing, stored
+    ):
+        org_b, _ = secondary_org_context
+        cred = AgentccProviderCredential.no_workspace_objects.create(
+            organization=org_b,
+            provider_name="openai",
+            display_name="Org B OpenAI",
+            encrypted_credentials=CredentialManager.encrypt({"api_key": "sk-org-b"}),
+            base_url="https://api.org-b.example/v1",
+            api_format="openai",
+            extra_config={"discovered_models": ["gpt-5"]},
+        )
+        fetch = (
+            {"side_effect": listing}
+            if isinstance(listing, Exception)
+            else {"return_value": listing}
+        )
+        with patch(
+            "agentcc.views.provider_credential.AgentccProviderCredentialViewSet._fetch_models_from_provider",
+            **fetch,
+        ):
+            response = secondary_org_client.post(
+                "/agentcc/provider-credentials/fetch_models/",
+                {"provider_name": "openai"},
+                format="json",
+            )
+
+        cred.refresh_from_db()
+        if stored:
+            assert response.status_code == 200, response.json()
+            assert cred.extra_config["discovered_models"] == ["gpt-6", "gpt-6-sol"]
+            assert cred.extra_config["models_catalog_authoritative"] is True
+        else:
+            # A partial or failed listing never replaces the stored catalog,
+            # so bundled ids it would hide stay choosable.
+            assert cred.extra_config == {"discovered_models": ["gpt-5"]}
 
     def test_fetch_models_returns_bad_request_when_saved_credential_cannot_decrypt(
         self, secondary_org_context, secondary_org_client
@@ -3772,24 +3827,28 @@ def test_a_provider_the_contract_refuses_is_left_out_and_logs_no_key(
         api_format="openai",
     )
 
-    with (
-        patch("agentcc.services.config_push.get_gateway_client") as client,
-        patch("agentcc.services.config_push.logger") as push_logger,
-        patch("agentcc.views.gateway.logger") as view_logger,
-    ):
-        response = secondary_org_client.post(
-            "/agentcc/gateways/default/update-provider/",
-            {
-                "name": "custom",
-                "config": {
-                    "base_url": "https://api.next.example/v1",
-                    "api_format": "openai",
-                    "models": ["model-a"],
-                    "api_key": "sk-synthetic-next-0002",
+    remember_last_bulk_sync([org_b.id])
+    try:
+        with (
+            patch("agentcc.services.config_push.get_gateway_client") as client,
+            patch("agentcc.services.config_push.logger") as push_logger,
+            patch("agentcc.views.gateway.logger") as view_logger,
+        ):
+            response = secondary_org_client.post(
+                "/agentcc/gateways/default/update-provider/",
+                {
+                    "name": "custom",
+                    "config": {
+                        "base_url": "https://api.next.example/v1",
+                        "api_format": "openai",
+                        "models": ["model-a"],
+                        "api_key": "sk-synthetic-next-0002",
+                    },
                 },
-            },
-            format="json",
-        )
+                format="json",
+            )
+    finally:
+        clear_last_bulk_sync()
 
     assert response.status_code == 200, response.json()
     assert response.json()["result"]["gateway_synced"] is True
@@ -3840,23 +3899,27 @@ def test_settings_an_old_row_holds_in_its_credentials_are_ignored_by_the_push(
             extra_config={"api_path_prefix": "/openai/v1"},
         )
 
-    with (
-        patch("agentcc.services.config_push.get_gateway_client") as client,
-        patch("agentcc.services.config_push.logger") as push_logger,
-    ):
-        response = secondary_org_client.post(
-            "/agentcc/gateways/default/update-provider/",
-            {
-                "name": "custom",
-                "config": {
-                    "base_url": "https://api.next.example/v1",
-                    "api_format": "openai",
-                    "models": ["model-a"],
-                    "api_key": "sk-synthetic-next-0002",
+    remember_last_bulk_sync([org_b.id])
+    try:
+        with (
+            patch("agentcc.services.config_push.get_gateway_client") as client,
+            patch("agentcc.services.config_push.logger") as push_logger,
+        ):
+            response = secondary_org_client.post(
+                "/agentcc/gateways/default/update-provider/",
+                {
+                    "name": "custom",
+                    "config": {
+                        "base_url": "https://api.next.example/v1",
+                        "api_format": "openai",
+                        "models": ["model-a"],
+                        "api_key": "sk-synthetic-next-0002",
+                    },
                 },
-            },
-            format="json",
-        )
+                format="json",
+            )
+    finally:
+        clear_last_bulk_sync()
 
     assert response.status_code == 200, response.json()
     assert response.json()["result"]["gateway_synced"] is True
@@ -4936,3 +4999,150 @@ class TestEverySaveRouteChecksValuesAlike:
         assert self.LEGACY_SECRET not in response.content.decode()
         assert self.LEGACY_SECRET not in str(view_logger.mock_calls)
         pushes["direct"].assert_not_called()
+
+
+def test_fetch_models_saved_models_only_allows_read_permissions_and_skips_decrypt():
+    """saved_models_only=True only requires IsAuthenticated and never decrypts keys."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    from rest_framework.permissions import IsAuthenticated
+
+    from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
+
+    view = AgentccProviderCredentialViewSet()
+    view.action = "fetch_models"
+    view.request = SimpleNamespace(
+        method="POST",
+        data={"provider_name": "openai", "saved_models_only": True},
+        organization=SimpleNamespace(id="org-1"),
+    )
+
+    perms = view.get_permissions()
+    assert [type(p) for p in perms] == [IsAuthenticated]
+
+    saved_cred = SimpleNamespace(
+        models_list=["gpt-4o", "gpt-4o-mini"],
+        encrypted_credentials=b"corrupt-ciphertext",
+    )
+    qs = MagicMock()
+    qs.filter.return_value.first.return_value = saved_cred
+    with (
+        patch.object(view, "get_queryset", return_value=qs),
+        patch(
+            "agentcc.views.provider_credential.CredentialManager.decrypt",
+            side_effect=AssertionError("decrypt must not run for saved_models_only"),
+        ),
+    ):
+        response = view.fetch_models(view.request)
+
+    assert response.status_code == 200
+    assert response.data["result"]["models"] == ["gpt-4o", "gpt-4o-mini"]
+
+
+def test_fetch_models_live_discovery_keeps_write_permission_and_support_refusal():
+    """Live model discovery still requires Member+ write permission and refuses support."""
+    from types import SimpleNamespace
+
+    from rest_framework.permissions import IsAuthenticated
+
+    from accounts.permissions import RefusesSupportSession
+    from agentcc.permissions import IsOrganizationMemberOrAbove
+    from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
+
+    view = AgentccProviderCredentialViewSet()
+    view.action = "fetch_models"
+    view.request = SimpleNamespace(
+        method="POST",
+        data={"provider_name": "openai"},
+        organization=SimpleNamespace(id="org-1"),
+    )
+
+    perm_types = [type(p) for p in view.get_permissions()]
+    assert IsAuthenticated in perm_types
+    assert IsOrganizationMemberOrAbove in perm_types
+    assert RefusesSupportSession in perm_types
+
+
+def test_fetch_models_inline_api_key_without_provider_name_skips_saved_lookup():
+    """Inline api_key live discovery runs cleanly with cred=None (no UnboundLocalError)."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
+
+    view = AgentccProviderCredentialViewSet()
+    view.action = "fetch_models"
+    view.request = SimpleNamespace(
+        method="POST",
+        data={
+            "api_key": "sk-inline-test",
+            "base_url": "https://api.openai.com/v1",
+            "api_format": "openai",
+        },
+        organization=SimpleNamespace(id="org-1"),
+    )
+
+    with (
+        patch.object(
+            view,
+            "get_queryset",
+            side_effect=AssertionError(
+                "inline api_key without provider_name must not query saved creds"
+            ),
+        ),
+        patch(
+            "agentcc.views.provider_credential.CredentialManager.decrypt",
+            side_effect=AssertionError(
+                "decrypt must not run without a saved credential"
+            ),
+        ),
+        patch.object(
+            view,
+            "_fetch_models_from_provider",
+            return_value=["gpt-4o"],
+        ) as mock_fetch,
+    ):
+        response = view.fetch_models(view.request)
+
+    assert response.status_code == 200
+    assert response.data["result"]["models"] == ["gpt-4o"]
+    mock_fetch.assert_called_once()
+
+
+def test_fetch_models_string_false_saved_models_only_is_not_treated_as_true():
+    """Only boolean True opts into saved_models_only read mode in both permission and action."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from accounts.permissions import RefusesSupportSession
+    from agentcc.permissions import IsOrganizationMemberOrAbove
+    from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
+
+    view = AgentccProviderCredentialViewSet()
+    view.action = "fetch_models"
+    view.request = SimpleNamespace(
+        method="POST",
+        data={
+            "api_key": "sk-inline-test",
+            "base_url": "https://api.openai.com/v1",
+            "api_format": "openai",
+            "saved_models_only": "false",
+        },
+        organization=SimpleNamespace(id="org-1"),
+    )
+
+    perm_types = [type(p) for p in view.get_permissions()]
+    assert IsOrganizationMemberOrAbove in perm_types
+    assert RefusesSupportSession in perm_types
+
+    with patch.object(
+        view,
+        "_fetch_models_from_provider",
+        return_value=["gpt-4o-mini"],
+    ) as mock_fetch:
+        response = view.fetch_models(view.request)
+
+    assert response.status_code == 200
+    assert response.data["result"]["models"] == ["gpt-4o-mini"]
+    mock_fetch.assert_called_once()

@@ -4,6 +4,7 @@ Serializers for the new RBAC endpoints.
 
 from rest_framework import serializers
 
+from accounts.serializers.contracts import CreatedGatewayKeyRefSerializer
 from tfc.constants.levels import Level
 from tfc.utils.email_fields import IDNAEmailField
 
@@ -272,6 +273,7 @@ class MemberRemoveSerializer(serializers.Serializer):
 class MemberUserMutationResultSerializer(serializers.Serializer):
     message = serializers.CharField()
     user_id = serializers.UUIDField()
+    created_gateway_keys = CreatedGatewayKeyRefSerializer(many=True, required=False)
 
 
 class MemberUserMutationResponseSerializer(serializers.Serializer):

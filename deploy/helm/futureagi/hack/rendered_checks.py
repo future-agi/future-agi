@@ -216,6 +216,80 @@ def check_bootstrap_order(name: str, docs: list[dict]) -> list[str]:
                 failed.append(f"{when}, not before {', '.join(sorted(late))}")
     return failed
 
+def check_bundled_gateway_bootstrap_readiness(name: str, docs: list[dict]) -> list[str]:
+    """Bundled-datastore installs run bootstrap as a post-install hook, so
+    `helm install --wait` waits for agentcc-gateway /readyz before starting
+    bootstrap. Backend must enable STARTUP_SCHEMA_GUARD_ENABLED and share the
+    exact AGENTCC_ADMIN_TOKEN Secret key with agentcc-gateway so authenticated
+    key sync gets 503 migrations_pending and /readyz unblocks bootstrap."""
+    failed: list[str] = []
+    post_install_bootstrap = any(
+        d["kind"] == "Job"
+        and component(d) == "bootstrap"
+        and "post-install" in annotation_csv(d, "helm.sh/hook")
+        for d in docs
+    )
+    if not post_install_bootstrap:
+        return failed
+
+    deployments = {
+        component(d): d
+        for d in docs
+        if d["kind"] == "Deployment" and component(d) in ("backend", "agentcc-gateway")
+    }
+    backend = deployments.get("backend")
+    gateway = deployments.get("agentcc-gateway")
+    if not backend or not gateway:
+        return failed
+
+    backend_containers = [
+        c for c in containers(backend) if c.get("name") == "backend"
+    ] or containers(backend)
+    backend_c = backend_containers[0]
+    backend_env = env_values(backend_c)
+    if backend_env.get("STARTUP_SCHEMA_GUARD_ENABLED") != "true":
+        failed.append(
+            f"{name}: Deployment {backend['metadata']['name']} must set "
+            "STARTUP_SCHEMA_GUARD_ENABLED=true when bootstrap is a post-install hook"
+        )
+    backend_probe_path = (
+        (backend_c.get("readinessProbe") or {}).get("httpGet", {}).get("path")
+    )
+    if backend_probe_path != "/health/":
+        failed.append(
+            f"{name}: Deployment {backend['metadata']['name']} readinessProbe "
+            f"must probe /health/ (got {backend_probe_path!r}) so post-install "
+            "bootstrap is not deadlocked before migrations run"
+        )
+
+    gateway_c = containers(gateway)[0]
+    gateway_env = env_values(gateway_c)
+    probe_path = (
+        (gateway_c.get("readinessProbe") or {}).get("httpGet", {}).get("path")
+    )
+    if probe_path != "/readyz":
+        failed.append(
+            f"{name}: Deployment {gateway['metadata']['name']} readinessProbe "
+            f"must probe /readyz (got {probe_path!r})"
+        )
+
+    if gateway_env.get("AGENTCC_SYNC_ON_STARTUP") == "true":
+        backend_token = secret_refs(backend_c).get("AGENTCC_ADMIN_TOKEN")
+        gateway_token = secret_refs(gateway_c).get("AGENTCC_ADMIN_TOKEN")
+        if not backend_token or backend_token != gateway_token:
+            failed.append(
+                f"{name}: backend and agentcc-gateway must share AGENTCC_ADMIN_TOKEN "
+                f"from the same Secret key (backend={backend_token}, gateway={gateway_token})"
+            )
+        cp_url = gateway_env.get("AGENTCC_CONTROL_PLANE_URL") or ""
+        expected_host = f"{backend['metadata']['name']}:"
+        if expected_host not in cp_url:
+            failed.append(
+                f"{name}: agentcc-gateway AGENTCC_CONTROL_PLANE_URL ({cp_url!r}) "
+                f"must target backend Service {backend['metadata']['name']}"
+            )
+    return failed
+
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 
@@ -259,6 +333,12 @@ def check_python_env(where: str, values: dict) -> list[str]:
     ):
         failed.append(f"{where}: CORS_ALLOWED_ORIGINS {cors} misses the UI origin")
     hosts = (values.get("ALLOWED_HOSTS") or "").split(",")
+    # No value set opts out: without public URLs the defaults still name the
+    # hosts and the origin, never every Host or every origin.
+    if "*" in hosts or "localhost" not in hosts:
+        failed.append(f"{where}: ALLOWED_HOSTS {hosts} must list localhost, not *")
+    if not values.get("CORS_ALLOWED_ORIGINS") or "*" in cors:
+        failed.append(f"{where}: CORS_ALLOWED_ORIGINS {cors} must name origins, not every one")
     if is_public(api) and (
         "*" in hosts or urlparse(api).hostname not in hosts or "localhost" not in hosts
     ):
@@ -266,6 +346,20 @@ def check_python_env(where: str, values: dict) -> list[str]:
             f"{where}: ALLOWED_HOSTS {hosts} should list the API host and localhost, not *"
         )
     return failed
+
+
+def check_network_policies(name: str, docs: list[dict]) -> list[str]:
+    """networkPolicy.enabled is on by default, and no value set turns it off:
+    every render isolates the datastores and the internal services."""
+    names = {
+        d["metadata"]["name"].rsplit("-", 1)[-1]
+        for d in docs
+        if d["kind"] == "NetworkPolicy"
+    }
+    missing = {"public", "internal"} - names
+    if missing:
+        return [f"{name}: no {', '.join(sorted(missing))} NetworkPolicy by default"]
+    return []
 
 
 def check_gateway_redis(name: str, docs: list[dict]) -> list[str]:
@@ -974,17 +1068,22 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
             for entry in container.get("env", []):
                 if entry["name"] == "CODE_EXECUTOR_API_TOKEN":
                     ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
-                    token_refs[doc["metadata"]["name"]] = (ref.get("name"), ref.get("key"))
-    executors = [d["metadata"]["name"] for d in workloads if component(d) == "code-executor"]
+                    token_refs[doc["metadata"]["name"]] = (
+                        ref.get("name"),
+                        ref.get("key"),
+                    )
+    executors = [
+        d["metadata"]["name"] for d in workloads if component(d) == "code-executor"
+    ]
     for executor in executors:
         expected = token_refs.get(executor)
         if not expected or None in expected:
-            failed.append(f"{name}: {executor} reads no CODE_EXECUTOR_API_TOKEN from a Secret")
+            failed.append(
+                f"{name}: {executor} reads no CODE_EXECUTOR_API_TOKEN from a Secret"
+            )
             continue
         for doc in workloads:
-            calls = any(
-                env_values(c).get("CODE_EXECUTOR_URL") for c in containers(doc)
-            )
+            calls = any(env_values(c).get("CODE_EXECUTOR_URL") for c in containers(doc))
             if calls and token_refs.get(doc["metadata"]["name"]) != expected:
                 failed.append(
                     f"{name}: {doc['metadata']['name']} calls code-executor without "
@@ -997,14 +1096,57 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
         for key in d.get("data") or {}
     }
     for ref in set(token_refs.values()):
-        if ref[0] in {d["metadata"]["name"] for d in docs if d["kind"] == "Secret"} and ref not in rendered:
+        if (
+            ref[0] in {d["metadata"]["name"] for d in docs if d["kind"] == "Secret"}
+            and ref not in rendered
+        ):
             failed.append(f"{name}: no Secret holds CODE_EXECUTOR_API_TOKEN {ref}")
+    collector_token_refs = {}
+    for doc in workloads:
+        if component(doc) != "fi-collector":
+            continue
+        for container in containers(doc):
+            for entry in container.get("env", []):
+                if entry["name"] == "FI_COLLECTOR_ADMIN_TOKEN":
+                    ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
+                    collector_token_refs[doc["metadata"]["name"]] = (
+                        ref.get("name"),
+                        ref.get("key"),
+                    )
+    for collector_name in [
+        d["metadata"]["name"] for d in workloads if component(d) == "fi-collector"
+    ]:
+        ref = collector_token_refs.get(collector_name)
+        if not ref or None in ref:
+            failed.append(
+                f"{name}: {collector_name} reads no FI_COLLECTOR_ADMIN_TOKEN from a Secret"
+            )
+        elif (
+            ref[0] in {d["metadata"]["name"] for d in docs if d["kind"] == "Secret"}
+            and ref not in rendered
+        ):
+            failed.append(f"{name}: no Secret holds FI_COLLECTOR_ADMIN_TOKEN {ref}")
+    if name in ("bundled", "all-components"):
+        for doc in (d for d in workloads if d["kind"] in ("Deployment", "Job")):
+            for container in containers(doc):
+                vals = env_values(container)
+                if "DJANGO_SETTINGS_MODULE" not in vals:
+                    continue
+                if vals.get("ADMIN_ENABLED") != "false":
+                    failed.append(
+                        f"{name}: {doc['metadata']['name']}/{container['name']} ADMIN_ENABLED={vals.get('ADMIN_ENABLED')!r}, expected 'false'"
+                    )
+                if vals.get("ADMIN_REQUIRE_2FA") != "true":
+                    failed.append(
+                        f"{name}: {doc['metadata']['name']}/{container['name']} ADMIN_REQUIRE_2FA={vals.get('ADMIN_REQUIRE_2FA')!r}, expected 'true'"
+                    )
     # The gateway and the backend refuse or allow private provider URLs alike.
     private_urls = {
         component(doc): env_values(container).get("AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS")
         for doc in workloads
         for container in containers(doc)
         if component(doc) in ("agentcc-gateway", "backend")
+        and container["name"] == component(doc)
     }
     if len(private_urls) == 2 and len(set(private_urls.values())) != 1:
         failed.append(
@@ -1025,14 +1167,45 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
             failed.append(f"{name}: no Secret holds AGENTCC_WEBHOOK_SECRET {ref}")
 
     # The gateway's Connected Accounts vault needs GATEWAY_POOL_MASTER_KEY and
-    # a writable GATEWAY_POOL_STORE_PATH.
+    # a durable store (shared Redis or a mounted PVC backing GATEWAY_POOL_STORE_PATH).
     pool_keys = []
     for doc in workloads:
         if component(doc) != "agentcc-gateway":
             continue
+        spec = pod_spec(doc)
+        pvc_volumes = {
+            v["name"]
+            for v in spec.get("volumes", [])
+            if v.get("persistentVolumeClaim")
+        }
         for container in containers(doc):
-            if not env_values(container).get("GATEWAY_POOL_STORE_PATH"):
+            ev = env_values(container)
+            pool_path = ev.get("GATEWAY_POOL_STORE_PATH")
+            if not pool_path:
                 failed.append(f"{name}: gateway is missing GATEWAY_POOL_STORE_PATH")
+            has_redis = bool(ev.get("AGENTCC_REDIS_ADDRESS"))
+            mounted_pvc_paths = [
+                m["mountPath"].rstrip("/")
+                for m in container.get("volumeMounts", [])
+                if m.get("name") in pvc_volumes and m.get("mountPath")
+            ]
+            has_pvc_store = bool(
+                pool_path
+                and any(
+                    pool_path == mp or pool_path.startswith(mp + "/")
+                    for mp in mounted_pvc_paths
+                )
+            )
+            if not has_redis and not has_pvc_store and not any(
+                "rediss://" in str(env_values(c).get("REDIS_URL", ""))
+                for w in workloads
+                if component(w) == "backend"
+                for c in containers(w)
+            ):
+                failed.append(
+                    f"{name}: gateway lacks a durable Connected Accounts store "
+                    "(neither AGENTCC_REDIS_ADDRESS nor a PVC-mounted GATEWAY_POOL_STORE_PATH)"
+                )
             found_key = None
             for entry in container.get("env", []):
                 if entry["name"] == "GATEWAY_POOL_MASTER_KEY":
@@ -1046,6 +1219,45 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
     for ref in set(pool_keys):
         if ref not in secret_keys and (pool_holders or ref[0] in rendered_secrets):
             failed.append(f"{name}: no Secret holds GATEWAY_POOL_MASTER_KEY {ref}")
+
+    # Django (backend, workers, bootstrap/migration Jobs) and fi-collector must
+    # share FI_API_SECRET_PEPPER and FI_API_SECRET_PEPPERS_RETIRED from the
+    # same Secret so local/production installs never hash under a key the
+    # collector lacks.
+    for pepper_var in ("FI_API_SECRET_PEPPER", "FI_API_SECRET_PEPPERS_RETIRED"):
+        pepper_refs = {}
+        expected_targets = []
+        for doc in workloads:
+            comp = component(doc)
+            for container in containers(doc):
+                vals = env_values(container)
+                is_target = comp == "fi-collector" or "DJANGO_SETTINGS_MODULE" in vals
+                if not is_target:
+                    continue
+                target_id = (
+                    f"{doc['kind']} {doc['metadata']['name']}/{container['name']}"
+                )
+                expected_targets.append(target_id)
+                found_ref = None
+                for entry in container.get("env", []):
+                    if entry["name"] == pepper_var:
+                        ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
+                        found_ref = (ref.get("name"), ref.get("key"))
+                if not found_ref or not all(found_ref):
+                    failed.append(f"{name}: {target_id} is missing {pepper_var}")
+                else:
+                    pepper_refs[target_id] = found_ref
+        distinct_refs = set(pepper_refs.values())
+        if expected_targets and len(distinct_refs) != 1:
+            failed.append(
+                f"{name}: Python workloads and fi-collector disagree on {pepper_var}: {pepper_refs}"
+            )
+        pepper_holders = {ref for ref in secret_keys if ref[1] == pepper_var}
+        for ref in distinct_refs:
+            if ref not in secret_keys and (
+                pepper_holders or ref[0] in rendered_secrets
+            ):
+                failed.append(f"{name}: no Secret holds {pepper_var} {ref}")
 
     # The Secret comes back with `helm rollback`.
     for secret in (d for d in docs if d["kind"] == "Secret"):
@@ -1089,7 +1301,7 @@ def by_name(docs: list[dict], kind: str) -> dict[str, dict]:
 # Enterprise and hardened operations (license, SSO, proxy, CA, air-gap,
 # ExternalSecrets, Reloader, OpenShift)
 # ---------------------------------------------------------------------------
-PYTHON_COMPONENTS = ("backend", "bootstrap")
+PYTHON_COMPONENTS = ("backend", "bootstrap", "post-upgrade")
 CA_PATH = "/etc/futureagi/ca/ca.crt"
 PROXY_VARS = (
     "HTTP_PROXY",
@@ -1463,6 +1675,53 @@ def check_external_secrets(docs: list[dict]) -> list[str]:
     return failed
 
 
+
+EXECUTOR_APPARMOR = "container.apparmor.security.beta.kubernetes.io/code-executor"
+# codeExecutor.confinement: the named profiles by default (the node-installed
+# seccomp JSON and AppArmor profile), Unconfined only with "relaxed".
+EXECUTOR_CONFINEMENT = {
+    "profiles": (
+        {"type": "Localhost", "localhostProfile": "futureagi/fa-code-executor.json"},
+        "localhost/fa-code-executor",
+    ),
+    "relaxed": ({"type": "Unconfined"}, "unconfined"),
+}
+
+
+def check_executor_confinement(name: str, docs: list[dict]) -> list[str]:
+    """The code executor runs non-privileged under the named seccomp and AppArmor
+    profiles, except in the executor-relaxed render (codeExecutor.confinement=relaxed)."""
+    failed = []
+    mode = "relaxed" if name == "executor-relaxed" else "profiles"
+    seccomp, apparmor = EXECUTOR_CONFINEMENT[mode]
+    executors = [
+        d for d in docs if d["kind"] == "Deployment" and component(d) == "code-executor"
+    ]
+    if name in ("all-components", "executor-relaxed") and not executors:
+        failed.append(f"{name}: no code executor Deployment rendered")
+    for doc in executors:
+        annotations = doc["spec"]["template"]["metadata"].get("annotations") or {}
+        if annotations.get(EXECUTOR_APPARMOR) != apparmor:
+            failed.append(
+                f"{name}: code executor AppArmor is {annotations.get(EXECUTOR_APPARMOR)!r}, "
+                f"expected {apparmor!r} ({mode})"
+            )
+        spec = pod_spec(doc)
+        if (spec.get("securityContext") or {}).get("seccompProfile"):
+            failed.append(f"{name}: the code executor pod sets a pod-level seccompProfile")
+        for container in containers(doc):
+            sc = container.get("securityContext") or {}
+            if sc.get("privileged") is not False:
+                failed.append(f"{name}: code executor {container['name']} privileged={sc.get('privileged')!r}")
+            got = sc.get("seccompProfile")
+            if got != seccomp:
+                failed.append(
+                    f"{name}: code executor container {container['name']} seccompProfile is "
+                    f"{got}, expected {seccomp} ({mode})"
+                )
+    return failed
+
+
 def check_openshift(name: str, docs: list[dict]) -> list[str]:
     """No fixed IDs or seccomp profile anywhere; datastore overrides apply."""
     failed = []
@@ -1624,6 +1883,8 @@ def check_gitops(docs: list[dict]) -> list[str]:
                 if entry["name"] not in (
                     "AGENTCC_WEBHOOK_SECRET",
                     "GATEWAY_POOL_MASTER_KEY",
+                    "FI_API_SECRET_PEPPER",
+                    "FI_API_SECRET_PEPPERS_RETIRED",
                 ):
                     continue
                 ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
@@ -1636,15 +1897,25 @@ def check_gitops(docs: list[dict]) -> list[str]:
                         f"{entry['name']} from {ref}, not secrets.existingSecret"
                     )
                 if (
-                    entry["name"] == "GATEWAY_POOL_MASTER_KEY"
+                    entry["name"]
+                    in (
+                        "GATEWAY_POOL_MASTER_KEY",
+                        "FI_API_SECRET_PEPPER",
+                        "FI_API_SECRET_PEPPERS_RETIRED",
+                    )
                     and ref.get("optional") is not True
                 ):
                     failed.append(
                         f"gitops: {doc['kind']} {doc['metadata']['name']} must mark "
-                        "GATEWAY_POOL_MASTER_KEY optional: true when using secrets.existingSecret"
+                        f"{entry['name']} optional: true when using secrets.existingSecret"
                     )
     for secret in (d for d in docs if d["kind"] == "Secret"):
-        for key in ("AGENTCC_WEBHOOK_SECRET", "GATEWAY_POOL_MASTER_KEY"):
+        for key in (
+            "AGENTCC_WEBHOOK_SECRET",
+            "GATEWAY_POOL_MASTER_KEY",
+            "FI_API_SECRET_PEPPER",
+            "FI_API_SECRET_PEPPERS_RETIRED",
+        ):
             if key in (secret.get("data") or {}):
                 failed.append(
                     f"gitops: Secret {secret['metadata']['name']} generates {key}"
@@ -1984,6 +2255,122 @@ def check_native_tls(name: str, docs: list[dict]) -> list[str]:
     return failed
 
 
+# The trajectory store's variables: every default renders none of them.
+TRAJECTORY_VARS = (
+    "FI_TRAJECTORY_DEDUP_MODE",
+    "FI_TRAJECTORY_DEDUP_PROJECTS",
+    "FI_TRAJECTORY_MAX_REUSE_AGE",
+    "FI_BILL_DEDUPED_BYTES",
+    "FI_REDIS_TLS",
+    "FI_TRAJECTORY_STORE_READ_ENABLED",
+    "FI_TRAJECTORY_READ_PROBE_CLUSTER",
+    "FI_TRAJECTORY_CANARY_PROJECTS",
+    "FI_TRAJECTORY_COLLECTOR_HEALTHZ",
+    "FI_TRAJECTORY_COLLECTOR_MIN_PODS",
+)
+TRAJECTORY_PODS_SERVICE = "futureagi-fi-collector-pods"
+
+
+def check_trajectory_dormant(name: str, docs: list[dict]) -> list[str]:
+    """With the trajectory values unset, no container gets a trajectory
+    variable, the collector gets no Redis over TLS, and no Service is added."""
+    failed = []
+    for doc in (d for d in docs if d["kind"] in WORKLOADS):
+        for container in containers(doc):
+            extra = sorted(set(env_values(container)) & set(TRAJECTORY_VARS))
+            if extra:
+                failed.append(
+                    f"{name}: {doc['metadata']['name']}/{container['name']} sets {extra} by default"
+                )
+    if TRAJECTORY_PODS_SERVICE in by_name(docs, "Service"):
+        failed.append(f"{name}: renders {TRAJECTORY_PODS_SERVICE} with dedup off")
+    return failed
+
+
+def check_trajectory_redis_tls_dormant(name: str, docs: list[dict]) -> list[str]:
+    """Redis over TLS with dedup off: the collector stays without Redis, as
+    before (no quota or metering change)."""
+    collector = by_name(docs, "Deployment").get("futureagi-fi-collector")
+    if collector is None:
+        return [f"{name}: no collector Deployment"]
+    (container,) = [c for c in containers(collector) if c["name"] == "fi-collector"]
+    # env_values lists secret-backed variables too (value None).
+    present = sorted(
+        {"FI_AUTH_REDIS_ADDR", "FI_AUTH_REDIS_PASSWORD", "FI_REDIS_TLS"}
+        & set(env_values(container))
+    )
+    if present:
+        return [f"{name}: collector gets {present} with Redis over TLS and dedup off"]
+    return []
+
+
+def check_trajectory(docs: list[dict]) -> list[str]:
+    """ci/trajectory.yaml: the dormant store this release ships, over external
+    Redis with TLS. What exists with dedup off renders (readMode auto, the probe
+    cluster, the billing kill switch); the dedup-only settings it also sets
+    render nothing."""
+    failed = []
+    collector = by_name(docs, "Deployment").get("futureagi-fi-collector")
+    if collector is None:
+        return ["trajectory: no collector Deployment"]
+    (container,) = [c for c in containers(collector) if c["name"] == "fi-collector"]
+    values = env_values(container)
+    # false is the billing kill switch, which the collector accepts with
+    # dedup off: a dropped false would bill dedup once it is turned on.
+    if values.get("FI_BILL_DEDUPED_BYTES") != "false":
+        failed.append(
+            f"trajectory: collector FI_BILL_DEDUPED_BYTES={values.get('FI_BILL_DEDUPED_BYTES')!r}, want 'false'"
+        )
+    # With dedup off the chart renders none of these (the collector refuses
+    # any FI_TRAJECTORY_DEDUP_MODE other than off, and any
+    # FI_TRAJECTORY_DEDUP_PROJECTS, at startup).
+    for key in (
+        "FI_TRAJECTORY_DEDUP_MODE",
+        "FI_TRAJECTORY_DEDUP_PROJECTS",
+        "FI_TRAJECTORY_MAX_REUSE_AGE",
+    ):
+        if key in values:
+            failed.append(
+                f"trajectory: collector sets {key}={values[key]!r} with dedup off"
+            )
+    # acceptCollectorRedisMetering alone gives the collector no Redis.
+    failed += check_trajectory_redis_tls_dormant("trajectory", docs)
+    python_want = {
+        # auto renders as auto: unset means readers off.
+        "FI_TRAJECTORY_STORE_READ_ENABLED": "auto",
+        "FI_TRAJECTORY_READ_PROBE_CLUSTER": "prod",
+    }
+    # The canary report reads the collectors' /healthz: off with dedup off.
+    python_absent = (
+        "FI_TRAJECTORY_CANARY_PROJECTS",
+        "FI_TRAJECTORY_COLLECTOR_HEALTHZ",
+        "FI_TRAJECTORY_COLLECTOR_MIN_PODS",
+    )
+    checked = 0
+    for doc in (d for d in app_workloads(docs) if is_python(d)):
+        for container in containers(doc):
+            values = env_values(container)
+            if "DJANGO_SETTINGS_MODULE" not in values:
+                continue
+            checked += 1
+            where = f"{doc['metadata']['name']}/{container['name']}"
+            for key, expected in python_want.items():
+                if values.get(key) != expected:
+                    failed.append(
+                        f"trajectory: {where} {key}={values.get(key)!r}, want {expected!r}"
+                    )
+            for key in python_absent:
+                if key in values:
+                    failed.append(
+                        f"trajectory: {where} sets {key}={values[key]!r} with dedup off"
+                    )
+    if not checked:
+        failed.append("trajectory: no Python container")
+    if TRAJECTORY_PODS_SERVICE in by_name(docs, "Service"):
+        failed.append(f"trajectory: renders {TRAJECTORY_PODS_SERVICE} with dedup off")
+    return failed
+
+
 def main() -> int:
     out = Path(sys.argv[1])
     compose = Path(sys.argv[3]) if sys.argv[2:3] == ["--compose"] else None
@@ -1994,9 +2381,11 @@ def main() -> int:
     failed = []
     for name, docs in renders.items():
         failed += check_render(name, docs) + check_health_check_policies(name, docs)
+        failed += check_network_policies(name, docs)
         failed += check_native_tls(name, docs)
         failed += check_tls_key_mode(name, docs)
         failed += check_bootstrap_order(name, docs)
+        failed += check_bundled_gateway_bootstrap_readiness(name, docs)
         failed += check_alb_health_checks(name, docs)
         # ci/all-components.yaml turns serviceAccount.automountServiceAccountToken on.
         failed += check_token_mounts(name, docs, mounted=name == "all-components")
@@ -2042,6 +2431,15 @@ def main() -> int:
     for render in ("bundled", "external", "local"):
         if render in renders:
             failed += check_defaults_opt_in(render, renders[render])
+    for render in ("bundled", "external", "local", "all-components", "cloud-aks"):
+        if render in renders:
+            failed += check_trajectory_dormant(render, renders[render])
+    # Redis over TLS (ci/all-components.yaml, examples/cloud/aks.yaml).
+    for render in ("all-components", "cloud-aks"):
+        if render in renders:
+            failed += check_trajectory_redis_tls_dormant(render, renders[render])
+    if "trajectory" in renders:
+        failed += check_trajectory(renders["trajectory"])
     for render, check in (
         ("enterprise", check_enterprise),
         ("license-legacy", check_license_legacy),

@@ -10,6 +10,9 @@ import { baselineReport, compareActionRuns, runJourney } from '../../benchmarks/
 import { expectedLoadRows } from '../../benchmarks/context-hub/host-cohort.mjs';
 import { digest } from '../../lib/skills-r3/canonical.mjs';
 import { summarizeLedger } from '../../lib/skills-r3/ledger.mjs';
+// Synthetic project id: the runner approves only the GCP project set in CTXHUB_GCP_PROJECT.
+const gcpProject = 'synthetic-gcp-project';
+process.env.CTXHUB_GCP_PROJECT = gcpProject;
 
 // Registration and comparison mechanics only. Nothing here observes a real host, a hosted
 // load row or a real comparator; product and competitor labels on synthetic runs only
@@ -20,7 +23,7 @@ const commit = 'b'.repeat(40);
 const decision = { packet_sha256: hash, preconditions_sha256: hash };
 const provenance = { product_base: commit, product_head: commit, product_tree: commit, sdk_commit: commit,
   fixture_hash: hash, runtime_digest: hash, package_hashes: [hash], lockfile_hashes: [hash], dirty: false,
-  environment: 'gcp', project: 'fagi-omega-staging' };
+  environment: 'gcp', project: gcpProject };
 // Synthetic pins: the versions are placeholders for the mechanics, not supported host versions.
 const hosts = Object.freeze([
   Object.freeze({ profile: 'claude-code', version: '1.0.0', runtime_sha256: 'c'.repeat(64) }),

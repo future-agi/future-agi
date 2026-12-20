@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "planoly"
-version: "1.0.0"
+version: "1.0.1"
 name: "Planoly"
 description: "Visual social content planner for Instagram grids, Pinterest pins, and multi-channel drafts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.planoly.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.planoly.com/"

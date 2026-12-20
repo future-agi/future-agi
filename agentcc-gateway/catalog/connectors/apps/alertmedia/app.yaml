@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "alertmedia"
-version: "1.0.0"
+version: "1.0.1"
 name: "AlertMedia"
 description: "Dispatch employee emergency alerts, monitor threat intel, and sync personnel in AlertMedia."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.alertmedia.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.alertmedia.com/"

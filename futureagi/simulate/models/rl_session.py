@@ -119,6 +119,17 @@ class RlSession(BaseModel):
         blank=True,
         related_name="test_sessions",
     )
+
+    # The session's own AgentCC key in the platform's organization (OME-2660): the gateway
+    # logs its simulator, harness and judge calls under this id, and the finished episode is
+    # charged what they logged. Kept after the key is revoked, for the settle. "" when the
+    # session plays on the shared platform key.
+    metering_gateway_key_id = models.CharField(
+        max_length=255, blank=True, default="", db_default=""
+    )
+    # When the finished episode's metered charge was settled, so a settle that runs twice
+    # charges once.
+    metering_settled_at = models.DateTimeField(null=True, blank=True)
     # Optional trainer labels from create_session headers.
     training_run = models.ForeignKey(
         "simulate.RlTrainingRun",
@@ -148,12 +159,18 @@ class RlSession(BaseModel):
             models.Index(fields=["state", "expires_at"], name="idx_hrlsession_expiry"),
         ]
 
-    def save(self, *args, **kwargs):
-        from agentcc.services.credential_manager import encrypt_token
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        from agentcc.services.credential_manager import mark_loaded_ciphertexts
 
-        if self.sandbox_token and not self.sandbox_token.startswith("enc::"):
-            self.sandbox_token = encrypt_token(self.sandbox_token)
-        super().save(*args, **kwargs)
+        instance = super().from_db(db, field_names, values)
+        mark_loaded_ciphertexts(instance, field_names, ("sandbox_token",))
+        return instance
+
+    def save(self, *args, **kwargs):
+        from agentcc.services.credential_manager import save_with_encrypted_fields
+
+        save_with_encrypted_fields(self, ("sandbox_token",), super().save, args, kwargs)
 
     def bearer(self) -> str:
         from agentcc.services.credential_manager import decrypt_token

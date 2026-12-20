@@ -90,9 +90,13 @@ export const toVersion = (v) => ({
         files: v.check_failure.files ?? [],
         calls: v.check_failure.calls ?? null,
         limit: v.check_failure.limit ?? null,
+        providerFailure: v.check_failure.provider_failure ?? null,
       }
     : null,
   environmentsCount: v.environments_count ?? 0,
+  noCodeChangesFrom: Number.isInteger(v.no_code_changes_from)
+    ? v.no_code_changes_from
+    : null,
   readingEnvironment: v.reading_environment
     ? { id: v.reading_environment.id, name: v.reading_environment.name }
     : null,
@@ -259,7 +263,7 @@ export function useProviderConfigurationHealth(providerId) {
   });
 }
 
-export function useAgentRuns(agentId, { limit = 5 } = {}) {
+export function useAgentRuns(agentId, { limit = 5, enabled = true } = {}) {
   return useQuery({
     queryKey: ["agents", "runs", agentId, limit],
     queryFn: async () =>
@@ -271,7 +275,7 @@ export function useAgentRuns(agentId, { limit = 5 } = {}) {
         ).data,
       ),
     select: (d) => (d?.results ?? []).map(toRun),
-    enabled: !!agentId,
+    enabled: Boolean(agentId && enabled && endpoints.agentDefinitions?.runs),
   });
 }
 
@@ -738,7 +742,13 @@ export function useRetryVersion(agentId) {
         endpoints.agentDefinitions.retryVersion(agentId, versionId),
         {},
       ),
-    onSuccess: () => invalidateVersions(queryClient, agentId),
+    onSuccess: () =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({
+          queryKey: ["sandbox-logs", "agent-version", agentId],
+        }),
+      ]),
   });
 }
 
@@ -878,6 +888,42 @@ export function useCodeCompare(agentId, versionId, against) {
       ),
     enabled: !!agentId && !!versionId && !!against,
     staleTime: Infinity,
+  });
+}
+
+export function useVersionDiff(agentId, baseVersionId, targetVersionId) {
+  return useQuery({
+    queryKey: [
+      "agents",
+      "version-diff",
+      agentId,
+      baseVersionId,
+      targetVersionId,
+    ],
+    queryFn: async () => {
+      const versionDiffUrl = endpoints.agentDefinitions?.versionDiff;
+      if (typeof versionDiffUrl !== "function") {
+        throw new Error("Version diff endpoint is unavailable.");
+      }
+      return unwrap(
+        (
+          await axios.get(versionDiffUrl(agentId), {
+            params: {
+              base_version_id: baseVersionId,
+              target_version_id: targetVersionId,
+            },
+          })
+        ).data,
+      );
+    },
+    enabled: Boolean(
+      agentId &&
+        baseVersionId &&
+        targetVersionId &&
+        baseVersionId !== targetVersionId,
+    ),
+    staleTime: 60_000,
+    meta: { errorHandled: true },
   });
 }
 

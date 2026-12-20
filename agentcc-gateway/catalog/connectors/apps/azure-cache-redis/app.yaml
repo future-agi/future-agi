@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "azure-cache-redis"
-version: "1.0.0"
+version: "1.0.1"
 name: "Azure Cache for Redis"
 description: "Provision Azure Cache for Redis instances, firewall rules, geo-links, and access policies."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://learn.microsoft.com/en-us/rest/api/redis/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://learn.microsoft.com/en-us/rest/api/redis/"

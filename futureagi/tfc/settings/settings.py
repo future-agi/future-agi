@@ -91,6 +91,22 @@ EVAL_USAGE_CLICKHOUSE_ENABLED = os.getenv(
     "true",
 ).lower() in ("true", "1", "t", "yes", "y")
 
+# Agent-eval Data Injection: trace and session contexts carry a bounded digest
+# of span inputs/outputs (tool spans first) so the judge sees tool evidence
+# without having to call explore_trace, and the session read behind it is
+# capped (tracer.utils.eval.SESSION_CONTEXT_SPAN_READ_CAP). On by default for
+# Test Evaluation in the eval builder, whose session read is capped either
+# way. Off by default for eval tasks: with it off, task runs read and send
+# exactly the contexts they did before the digest existed.
+_TRUTHY_ENV = ("true", "1", "t", "yes", "y", "on")
+AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND = (
+    os.getenv("AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND", "true").strip().lower()
+    in _TRUTHY_ENV
+)
+AGENT_EVAL_CONTEXT_DIGEST_TASKS = (
+    os.getenv("AGENT_EVAL_CONTEXT_DIGEST_TASKS", "false").strip().lower() in _TRUTHY_ENV
+)
+
 
 def _split_env(name: str, default: str = "") -> list[str]:
     """Parse a comma-separated env var into a list."""
@@ -142,6 +158,17 @@ globals().update(_runtime_numeric_settings)
 METRICS_RETENTION_DAYS_PROVIDER = (
     "tfc.capabilities.retention.current_trace_retention_days"
 )
+
+# ClickHouse trace retention (manage.py ch_trace_retention). 0 keeps all data
+# outside Cloud; data goes only after its window plus the grace.
+TRACE_RETENTION_DAYS = _bounded_env_int(
+    "TRACE_RETENTION_DAYS", 0, minimum=0, maximum=3650
+)
+TRACE_RETENTION_GRACE_DAYS = _bounded_env_int(
+    "TRACE_RETENTION_GRACE_DAYS", 90, minimum=0, maximum=365
+)
+# Empty on a single node; the cluster name ch25_apply_schema --cluster uses.
+TRACE_RETENTION_CH_CLUSTER = os.getenv("TRACE_RETENTION_CH_CLUSTER", "").strip()
 
 # Optional ClickHouse cluster whose entries intentionally expose each physical
 # replica as one read shard. Dashboard heavy reads use it only after validating
@@ -551,6 +578,8 @@ CLICKHOUSE = {
     "CH_PORT": os.getenv("CH_PORT", "8123"),
     "CH_USERNAME": os.getenv("CH_USERNAME", "default"),
     "CH_PASSWORD": os.getenv("CH_PASSWORD", ""),
+    "CH_AUTH_MODE": os.getenv("CH_AUTH_MODE", "password"),
+    "CH_TOKEN_FILE": os.getenv("CH_TOKEN_FILE", ""),
     "CH_DATABASE": os.getenv("CH_DATABASE", "futureagi"),
     # Phase 6: ClickHouse Analytics Backend
     "CH_ENABLED": os.getenv("CH_ENABLED", "false").lower() in ("true", "1", "yes"),
@@ -864,6 +893,9 @@ ACTIVATION_RUNTIME_STATE_REQUIRED = os.environ.get(
 FUTUREAGI_CLOUD_GATEWAY_URL = os.environ.get(
     "FUTUREAGI_CLOUD_GATEWAY_URL", "https://gateway.futureagi.com"
 )
+# Shared gateway budget for Protect and Protect Flash, in seconds. The
+# evaluator falls back to 20 unless this is a positive, finite number.
+PROTECT_TIMEOUT_SECONDS = os.environ.get("PROTECT_TIMEOUT_SECONDS", "20")
 
 # ── Multi-Region ──────────────────────────────────────────────
 REGION = os.environ.get("REGION", "us")
@@ -880,6 +912,60 @@ AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 # ignores this and reads the topicsExplore PostHog flag for the organization
 # instead.
 TOPICS_EXPLORE = topics_explore_setting()
+
+
+# API and workers must agree on the live-processing kill switch.
+def _topics_tab(environ):
+    return environ.get("TOPICS_LIVE", "off").strip().lower() in ("on", "true", "1")
+
+
+TOPICS_LIVE = _topics_tab(os.environ)
+TOPICS_TAB = TOPICS_LIVE
+TOPICS_MAX_UNITS_PER_DAY = _bounded_env_int(
+    "TOPICS_MAX_UNITS_PER_DAY", 20_000, minimum=0, maximum=1_000_000
+)
+TOPICS_EMBED_MODEL = os.environ.get("TOPICS_EMBED_MODEL", "").strip()
+TOPICS_MAP = TOPICS_LIVE and os.environ.get("TOPICS_MAP", "on").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
+# The test-only switch that fails a Topics read on purpose to record its
+# error states (tracer/services/topics/faults.py). Always off here and never
+# read from the environment: only the E2E settings module can turn it on.
+TOPICS_FAULT_SWITCH = False
+
+# The Insights hub on a self-hosted install: the reads only the hub makes
+# (recent Instant eval questions across projects) answer 404 unless this is
+# on. The web app has its own switch, VITE_INSIGHTS_HUB; set both. A
+# hosted deployment (CLOUD_DEPLOYMENT names a region) ignores this and reads
+# the insightsHub PostHog flag for the organization instead.
+INSIGHTS_HUB = os.environ.get("INSIGHTS_HUB", "off").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
+
+# Ask's split by prompt version on a self-hosted install: when on, a run
+# stores the prompt version of each row it reads, and a run's answers can be
+# split by it. A hosted deployment (CLOUD_DEPLOYMENT names a region) ignores
+# this and reads the askVersionSplit PostHog flag for the organization.
+ASK_VERSION_SPLIT = os.environ.get("ASK_VERSION_SPLIT", "off").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
+
+# The change explainer on a self-hosted install: its write APIs (release
+# markers, saved explanations) answer 404 unless this is on. The web app has
+# its own switch, VITE_WHY_EXPLAINER; set both. A hosted deployment
+# (CLOUD_DEPLOYMENT names a region) ignores this and reads the whyExplainer
+# PostHog flag for the organization instead.
+WHY_EXPLAINER = os.environ.get("WHY_EXPLAINER", "off").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
 
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
 # API. When set, the client address is read from X-Forwarded-For only through
@@ -931,6 +1017,17 @@ CELERY_IMPORTS = [
 # When enabled, test executions use Temporal workflows instead of Celery tasks
 TEMPORAL_TEST_EXECUTION_ENABLED = os.getenv(
     "TEMPORAL_TEST_EXECUTION_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+# Stamp eval-only reruns with an owner id (e<ms><hex>) on CallExecution
+# metadata and child workflow ids so cancelled or superseded children cannot
+# overwrite results and stalled ANALYZING calls can be recovered. Off: legacy
+# numeric rerun ids are used. Read only where reruns are started (web). Turn
+# it on only once every web pod and Temporal worker (tasks_s, tasks_l,
+# tasks_xl) runs this release. Before rolling workers back past this release:
+# turn it off and wait for in-flight eval-only reruns to finish so no stamped
+# child runs on an older worker that neither fences nor clears the stamp.
+EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED = os.getenv(
+    "EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
 # Seconds a .delay()/.apply_async() made inside an activity waits to start its
 # workflow when the caller sets no dispatch_timeout_seconds (0 = no limit).
@@ -1066,6 +1163,24 @@ DEPLOYMENT_TELEMETRY_SLACK_WEBHOOK = os.getenv(
     SLACK_WEBHOOK_CHANNEL,
 )
 ERROR_LOGS_WEBHOOK = os.getenv("ERROR_LOGS_WEBHOOK", "").strip()
+
+
+def _launch_waitlist_enabled() -> bool:
+    """Off unless explicitly on. A typo refuses to start instead of opening the gate."""
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv("LAUNCH_WAITLIST_ENABLED", "").strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"", "0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured("LAUNCH_WAITLIST_ENABLED must be true or false")
+
+
+# Launch waitlist (Future AGI Cloud only). Off: today's behaviour exactly.
+LAUNCH_WAITLIST_ENABLED = _launch_waitlist_enabled()
+# Secret: incoming webhook for #waitlist-priority. Empty: no alert is posted.
+WAITLIST_SLACK_WEBHOOK_URL = os.getenv("WAITLIST_SLACK_WEBHOOK_URL", "").strip()
 
 AIRBYTE_HEADERS = {
     "Content-Type": "application/json",
@@ -1273,6 +1388,10 @@ ERROR_FEED_ESCALATION_SOURCES = tuple(
     for value in os.getenv("ERROR_FEED_ESCALATION_SOURCES", "scanner").split(",")
     if value.strip()
 )
+# Internal Omega EE endpoint and shared service token for deployment ownership checks.
+OMEGA_EE_INTERNAL_URL = os.getenv("OMEGA_EE_INTERNAL_URL", "").strip()
+OMEGA_EE_INTERNAL_TOKEN = os.getenv("OMEGA_EE_INTERNAL_TOKEN", "").strip()
+OMEGA_OS_API_KEY = os.getenv("OMEGA_OS_API_KEY", "").strip()
 ERROR_FEED_OMEGA_DELAY_SECONDS = _env_int("ERROR_FEED_OMEGA_DELAY_SECONDS", 60)
 ERROR_FEED_OMEGA_LEASE_SECONDS = _env_int("ERROR_FEED_OMEGA_LEASE_SECONDS", 120)
 ERROR_FEED_OMEGA_PROJECT_CONCURRENCY = int(
@@ -1283,6 +1402,13 @@ ERROR_FEED_OMEGA_SIMULATION_CONCURRENCY = int(
         "ERROR_FEED_OMEGA_SIMULATION_CONCURRENCY",
         str(max(20, ERROR_FEED_OMEGA_PROJECT_CONCURRENCY)),
     )
+)
+# Reader pipeline for Omega investigations: one-call readers beside the loop and a
+# final check of every finding. Needs a worker with OMEGA_CHECK_MODEL_ID; without one
+# the worker runs the loop alone. A reported finding needs at least this check score.
+ERROR_FEED_READER_PIPELINE = os.getenv("ERROR_FEED_READER_PIPELINE", "false") == "true"
+ERROR_FEED_READER_MIN_CHECK_SCORE = min(
+    5, max(1, int(os.getenv("ERROR_FEED_READER_MIN_CHECK_SCORE", "5")))
 )
 # Group completed Omega findings once all enforced budget caps are configured.
 ERROR_FEED_GROUPING_ENABLED = os.getenv("ERROR_FEED_GROUPING_ENABLED", "true") == "true"
@@ -1343,6 +1469,16 @@ GITHUB_APP_CLIENT_SECRET = os.getenv("GITHUB_APP_CLIENT_SECRET", "")
 GITHUB_APP_FALLBACK_INSTALLATION_ID = os.getenv(
     "GITHUB_APP_FALLBACK_INSTALLATION_ID", ""
 )
+HARNESS_GITHUB_SHARED_ANONYMOUS_ORG_HOURLY_LIMIT = _env_int(
+    "HARNESS_GITHUB_SHARED_ANONYMOUS_ORG_HOURLY_LIMIT", 24
+)
+HARNESS_GITHUB_SHARED_BACKGROUND_ORG_HOURLY_LIMIT = _env_int(
+    "HARNESS_GITHUB_SHARED_BACKGROUND_ORG_HOURLY_LIMIT", 12
+)
+HARNESS_GITHUB_SHARED_FALLBACK_ORG_HOURLY_LIMIT = _env_int(
+    "HARNESS_GITHUB_SHARED_FALLBACK_ORG_HOURLY_LIMIT", 500
+)
+HARNESS_GITHUB_ORG_HOURLY_LIMIT = _env_int("HARNESS_GITHUB_ORG_HOURLY_LIMIT", 500)
 ALK_HOSTED_SOURCE_MAX_BYTES = int(
     os.getenv("ALK_HOSTED_SOURCE_MAX_BYTES", str(256 * 1024 * 1024))
 )
@@ -1459,6 +1595,10 @@ ALK_HOSTED_BUILDER_SESSION = os.getenv(
 )
 # Development only: an ALK source tree a chat sandbox runs instead of the one in its image.
 ALK_HOSTED_SOURCE_OVERLAY = os.getenv("ALK_HOSTED_SOURCE_OVERLAY", "")
+ALK_RUNNER_PYTHON = os.getenv("ALK_RUNNER_PYTHON", "")
+AGENTCC_BASE_URL = os.getenv("AGENTCC_BASE_URL", "")
+AGENTCC_API_KEY = os.getenv("AGENTCC_API_KEY", "")
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 DAYTONA_API_KEY = os.getenv("DAYTONA_API_KEY", "")
 DAYTONA_API_URL = os.getenv("DAYTONA_API_URL") or None
 DAYTONA_TARGET = os.getenv("DAYTONA_TARGET") or None
@@ -1502,6 +1642,8 @@ ALK_E2B_TEMPLATE_CPU_UNITS = _env_int("ALK_E2B_TEMPLATE_CPU_UNITS", 4)
 ALK_E2B_TEMPLATE_MEMORY_MB = _env_int("ALK_E2B_TEMPLATE_MEMORY_MB", 8192)
 ALK_E2B_TEMPLATE_DISK_GB = _env_int("ALK_E2B_TEMPLATE_DISK_GB", 10)
 ALK_E2B_MAX_TTL_SECONDS = _env_int("ALK_E2B_MAX_TTL_SECONDS", 0)
+# Bounded renewable E2B lease window for hosted runs with active poll renewal.
+ALK_E2B_LEASE_TTL_SECONDS = _env_int("ALK_E2B_LEASE_TTL_SECONDS", 1800)
 # "Fix my agent": the improvement engine runs in its own E2B template, built on the hosted ALK
 # template (the svc-control user and /opt/alk-venv the E2B bootstrap expects).
 AGENT_FIX_E2B_TEMPLATE_REFERENCE = os.getenv("AGENT_FIX_E2B_TEMPLATE_REFERENCE", "")
@@ -1521,9 +1663,23 @@ AGENT_FIX_MAX_RUNNING_PER_ORG = _env_int("AGENT_FIX_MAX_RUNNING_PER_ORG", 3)
 # Per-org Epoch defaults when PlanEntitlement has no value (OSS, self-hosted, or pre-sync; -1 = unlimited).
 AGENT_FIX_MAX_QUEUED_PER_ORG = _env_int("AGENT_FIX_MAX_QUEUED_PER_ORG", 10)
 AGENT_FIX_MONTHLY_RUNS_PER_ORG = _env_int("AGENT_FIX_MONTHLY_RUNS_PER_ORG", -1)
-AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = int(
-    os.getenv("AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG", "-1")
-)
+# Monthly Epoch spend per org in $1.00 credits (-1 = unlimited). Set it with
+# AGENT_FIX_MONTHLY_SPEND_USD_PER_ORG. The older AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG
+# was in $0.01 credits; when only it is set, it is read in those units (1500 = $15),
+# rounded down to whole credits with at least 1 for a positive cap.
+if os.getenv("AGENT_FIX_MONTHLY_SPEND_USD_PER_ORG", "").strip():
+    AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = int(
+        os.environ["AGENT_FIX_MONTHLY_SPEND_USD_PER_ORG"]
+    )
+else:
+    _legacy_epoch_spend_cents = int(
+        os.getenv("AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG", "-1")
+    )
+    AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = (
+        _legacy_epoch_spend_cents
+        if _legacy_epoch_spend_cents <= 0
+        else max(1, _legacy_epoch_spend_cents // 100)
+    )
 AGENT_FIX_START_RATE_PER_HOUR = _env_int("AGENT_FIX_START_RATE_PER_HOUR", 30)
 # Optional emergency ops ceiling on how long a queued fix waits for capacity (0 = never
 # times out in queue). When positive, a fix whose time limit plus
@@ -1812,6 +1968,14 @@ RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = _rl_flag(
 # When False, /health still refuses missing or "unavailable" isolation while allowing
 # "fixed_user" on templates that report it; True requires "per_user" isolation.
 RL_SESSION_REQUIRE_ISOLATION = _rl_flag("RL_SESSION_REQUIRE_ISOLATION", False)
+# RL episode metering (OME-2660): each session's simulator calls go through its own gateway key
+# in the platform's organization and are charged what the gateway logged. The organization is
+# this one when set, else the one holding AGENTCC_HARNESS_API_KEY; with neither, episodes are
+# charged the sandbox's own usage record. The settle waits this long for the gateway's log flush.
+RL_METERING_PLATFORM_ORG_ID = os.getenv("RL_METERING_PLATFORM_ORG_ID", "").strip()
+RL_METERING_SETTLE_DELAY_SECONDS = _rl_positive_int(
+    "RL_METERING_SETTLE_DELAY_SECONDS", 120
+)
 RL_READY_WITHHELD = [
     w.strip() for w in os.getenv("RL_READY_WITHHELD", "").split(",") if w.strip()
 ]
@@ -1958,14 +2122,29 @@ HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
 HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
     "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
 ).lower() in ("1", "true", "yes")
-# Container-image world inspection/proof/sealing ("World from your image"). Off by
-# default until execution moves from in-process web workers to hosted sandbox jobs
-# (`python -m fi.alk.harness.container_image`).
+# Container-image world inspection/proof/sealing ("World from your image"). On by
+# default; set to "false"/"0"/"no"/"off" to disable.
 HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = os.getenv(
-    "HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED", ""
-).lower() in ("1", "true", "yes")
+    "HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED", "true"
+).strip().lower() not in ("0", "false", "no", "off")
 HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN = (
     os.getenv("HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN", "").strip() or None
+)
+# Where container-image inspection and build pre-check execute: "sandbox" (default,
+# isolated E2B helper sandbox using pure-Python OCI registry pulls) or "in_process"
+# (local dev with fi.alk and Docker installed). Any other value fails loud with 503.
+HARNESS_CONTAINER_IMAGE_EXECUTOR = (
+    (os.getenv("HARNESS_CONTAINER_IMAGE_EXECUTOR") or "sandbox").strip().lower()
+)
+# Additional egress domains (comma-separated, wildcards like *.example.com allowed)
+# permitted for the isolated container-image inspection sandbox on top of the
+# per-registry allowlist.
+HARNESS_CONTAINER_IMAGE_INSPECT_EGRESS_DOMAINS = tuple(
+    domain.strip().lower()
+    for domain in os.getenv("HARNESS_CONTAINER_IMAGE_INSPECT_EGRESS_DOMAINS", "").split(
+        ","
+    )
+    if domain.strip()
 )
 # Pauses hosted harness phone, Vapi and Retell voice environments and their runs: on,
 # creation, chat, page and API runs, reruns and resumes are refused before any write,
@@ -2051,6 +2230,8 @@ HARNESS_PARALLEL_SNAPSHOT_DIGESTS = [
 LIVEKIT_URL = os.getenv("LIVEKIT_URL", "")
 LIVEKIT_API_KEY = os.getenv("LIVEKIT_API_KEY", "")
 LIVEKIT_API_SECRET = os.getenv("LIVEKIT_API_SECRET", "")
+LIVEKIT_NEXT_API_KEY = os.getenv("LIVEKIT_NEXT_API_KEY", "")
+LIVEKIT_NEXT_API_SECRET = os.getenv("LIVEKIT_NEXT_API_SECRET", "")
 
 # Fallback concurrency when a LiveKit agent's credentials don't specify one.
 # Kept low by default to protect LiveKit quota; override per-agent via the
@@ -2093,6 +2274,12 @@ STRIPE_WEBHOOK_SECRET = os.getenv(
 # webhook secrets during a rolling/local mixed-version deployment.
 WEBHOOK_SECRET = STRIPE_WEBHOOK_SECRET
 
+from .stripe_billing import resolve_accept_live  # noqa: E402
+
+BILLING_LEDGER_ACCEPT_LIVE, BILLING_LEDGER_ACCEPT_LIVE_OWNER_GO = resolve_accept_live(
+    os.environ
+)
+
 BUSINESS_MONTHLY_STRIPE_PRICE_IDS_ALL = [
     x
     for x in (os.getenv("BUSINESS_MONTHLY_STRIPE_PRICE_IDS_ALL") or "").split(",")
@@ -2121,17 +2308,27 @@ _is_local = _IS_LOCAL
 _ssl = "http://" if _is_local else "https://"
 ssl = _ssl  # exported — used by accounts.utils, accounts.views.workspace_management
 
+
+def _resolve_base_url(environ, *, cloud_deployment, is_local) -> str:
+    default = (
+        "https://api.futureagi.com"
+        if is_cloud_env(cloud_deployment) and not is_local
+        else "http://localhost:8000"
+    )
+    raw = environ.get("BASE_URL")
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        if cleaned:
+            return cleaned
+    return default
+
+
 # Only Future AGI Cloud defaults to its public API. A self-hosted install
 # defaults to its own, whatever its ENV_TYPE: WEBSOCKET_ENDPOINT and the
 # gateway's futureagi-eval guardrail derive from BASE_URL, and both authenticate
 # with the org's system API key and secret.
-BASE_URL = os.getenv(
-    "BASE_URL",
-    (
-        "https://api.futureagi.com"
-        if is_cloud_env(CLOUD_DEPLOYMENT) and not _is_local
-        else "http://localhost:8000"
-    ),
+BASE_URL = _resolve_base_url(
+    os.environ, cloud_deployment=CLOUD_DEPLOYMENT, is_local=_is_local
 )
 
 
@@ -2222,6 +2419,13 @@ AUTH0_CALLBACK_URL = f"{BASE_URL}/saml2_auth/auth/callback/"
 GITHUB_CALLBACK_URL = f"{BASE_URL}/saml2_auth/github/callback/"
 MICROSOFT_CALLBACK_URL = f"{BASE_URL}/saml2_auth/microsoft/callback/"
 get_assertion_url = f"{BASE_URL}/saml2_auth/acs/"
+# Step-up re-authentication: how long a fresh credential check keeps a session
+# "stepped up", and where the IdP sends an SSO step-up back to (register this
+# URL as an authorized redirect URI of the Google OAuth client).
+STEP_UP_WINDOW_SECONDS = int(os.getenv("STEP_UP_WINDOW_SECONDS", "600"))
+STEP_UP_SSO_CALLBACK_URL = os.getenv(
+    "STEP_UP_SSO_CALLBACK_URL", f"{BASE_URL}/accounts/step-up/sso/callback/"
+)
 
 
 def _app_base_url(host, scheme, default_scheme):
@@ -2427,12 +2631,37 @@ if (
         _secrets.token_bytes(32)
     ).decode()
     INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
+# Two-phase rolling-deploy switch for Model Hub credential Fernet writes:
+# - false (default, Phase 1 rolling deploy): read both enc:: Fernet ciphertext
+#   and legacy salted-base64/plaintext, while writing legacy salted-base64 so
+#   old pods and rollbacks remain compatible.
+# - true (Phase 2, after all pods run this release): write enc:: Fernet
+#   ciphertext and allow post-rollout backfill to upgrade legacy rows.
+FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = os.getenv(
+    "FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET", "false"
+).strip().lower() in ("1", "true", "yes", "on")
+
+# HMAC-SHA256 pepper(s) shared with fi-collector for verifying OrgApiKey secrets.
+API_SECRET_PEPPER = os.getenv(
+    "FI_API_SECRET_PEPPER",
+    "test-only-api-secret-pepper-for-ci-0123456789abcdef"
+    if os.environ.get("DJANGO_SETTINGS_MODULE") == "tfc.settings.test"
+    else "",
+)
+API_SECRET_PEPPERS_RETIRED = os.getenv("FI_API_SECRET_PEPPERS_RETIRED", "")
 ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true"
 PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
     os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"
 )
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+AGENTCC_BILLING_REDIS_URL = os.getenv("AGENTCC_BILLING_REDIS_URL", "").strip()
+AGENTCC_BILLING_REDIS_REQUIRED = (
+    os.getenv("AGENTCC_BILLING_REDIS_REQUIRED", "false").lower() == "true"
+)
+AGENTCC_BILLING_REDIS_ALLOW_SHARED = (
+    os.getenv("AGENTCC_BILLING_REDIS_ALLOW_SHARED", "false").lower() == "true"
+)
 
 # Billing usage events go to the Redis stream usage:events, which only the
 # UsageConsumerWorkflow of Future AGI Cloud (ee.cloud) drains. Without it the
@@ -2518,8 +2747,8 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = int(
     os.getenv("DJANGO_DATA_UPLOAD_MAX_MEMORY_SIZE", str(10 * 1024 * 1024))
 )  # 10 MiB default
 FILE_UPLOAD_MAX_MEMORY_SIZE = int(
-    os.getenv("DJANGO_FILE_UPLOAD_MAX_MEMORY_SIZE", str(25 * 1024 * 1024))
-)  # 25 MiB default
+    os.getenv("DJANGO_FILE_UPLOAD_MAX_MEMORY_SIZE", str(10 * 1024 * 1024))
+)  # 10 MiB default
 # The agent folder upload (and the frontend's MAX_UPLOAD_FILES) allows 1000 files.
 DATA_UPLOAD_MAX_NUMBER_FILES = 1000
 # A folder upload sends one `paths` field per file plus `name`, so the field
@@ -2612,6 +2841,12 @@ def _clickhouse_v2_connection(env, legacy):
         ),
         "CH25_USER": _ch25_setting(env, "CH25_USER", legacy.get("CH_USERNAME")),
         "CH25_PASSWORD": _ch25_setting(env, "CH25_PASSWORD", legacy.get("CH_PASSWORD")),
+        "CH25_AUTH_MODE": _ch25_setting(
+            env, "CH25_AUTH_MODE", legacy.get("CH_AUTH_MODE", "password")
+        ),
+        "CH25_TOKEN_FILE": _ch25_setting(
+            env, "CH25_TOKEN_FILE", legacy.get("CH_TOKEN_FILE", "")
+        ),
         "CH25_DATABASE": _ch25_setting(env, "CH25_DATABASE", legacy.get("CH_DATABASE")),
     }
 
@@ -2667,13 +2902,97 @@ del _runtime_numeric_settings
 # tracer/services/clickhouse/v2/schema/011_eval_logger_v2.sql + docs/CH25_MIGRATION.md.
 CH25_EVAL_LOGGER_TABLE = os.getenv("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger")
 
-# Phase 1 Trajectory Store read-side gate (040_trajectory_items.sql).
-# Default False so deploying application code BEFORE an operator applies 040
-# emits zero references to the 6 additive `spans` pointer columns or the
-# `trajectory_items` table. Enable only after 040 is applied in ClickHouse.
-FI_TRAJECTORY_STORE_READ_ENABLED = os.getenv(
-    "FI_TRAJECTORY_STORE_READ_ENABLED", ""
+# Phase 1 Trajectory Store read state (040_trajectory_items.sql). Readers
+# probe the schema (trajectory_hydration.trajectory_read_state): before 040 is
+# applied no pointer column or trajectory_items reference is emitted.
+#   unset / "" / unrecognised  false (readers off, as before the store existed);
+#   auto        READY once all six 040 spans columns and the table exist;
+#   true        same probe; refused (logged, NOT_READY) while columns are absent;
+#               READY (uncached) when no probe can run at all;
+#   false       NOT_READY unless trajectory_items is known to hold rows
+#               (re-probed every second; a count that cannot be read, or no
+#               probe at all, reads as empty: no collector release can write
+#               items while the store ships dormant); once items exist it is
+#               ignored (logged). It is not a rollback switch: it never turns
+#               a store with items back into flag-off reads.
+# Whatever the flag, pointer columns that are not exactly 040 (missing,
+# declared otherwise, or lagging on a replica) while trajectory_items holds
+# rows (or may hold them: a count that cannot be read, unless the flag is
+# false) make reads answer 503
+# (trajectory_schema_partial_with_items, answered again for 1 s with no new
+# probe), never previews as content. FI_TRAJECTORY_HYDRATION_KILL does not
+# lift that 503; fix the schema. On a complete schema, the kill switch stops
+# reading items. When system.columns/system.tables cannot be read, a
+# second-chance probe (hasColumnInTable on spans) decides without latching;
+# there any pointer column means trajectory_items exists, so a partial set
+# answers the same 503 (with a false flag: NOT_READY).
+FI_TRAJECTORY_STORE_READ_ENABLED = {
+    "1": True,
+    "true": True,
+    "yes": True,
+    "on": True,
+    "0": False,
+    "false": False,
+    "no": False,
+    "off": False,
+}.get(os.getenv("FI_TRAJECTORY_STORE_READ_ENABLED", "").strip().lower())
+# This release ships the store dormant: unset (or any unknown value) reads
+# as false, as before the store existed, and only an explicit "auto" opts in
+# to the probe described above for unset.
+if FI_TRAJECTORY_STORE_READ_ENABLED is None:
+    FI_TRAJECTORY_STORE_READ_ENABLED = (
+        None
+        if os.getenv("FI_TRAJECTORY_STORE_READ_ENABLED", "").strip().lower() == "auto"
+        else False
+    )
+# Kill switch: pointers are still projected, nothing is fetched from
+# trajectory_items, and every extracted side is reported content-unavailable.
+FI_TRAJECTORY_HYDRATION_KILL = os.getenv(
+    "FI_TRAJECTORY_HYDRATION_KILL", ""
 ).strip().lower() in ("1", "true", "yes", "on")
+# Optional: the cluster whose every replica must have the 040 columns before
+# the read state latches READY (probed with clusterAllReplicas). The collector
+# gate key is set by manage.py trajectory_store_gate --open, which refuses
+# unless the 040 schema is complete (on every replica of --cluster, default
+# this setting, when one is set), the read flag is not false, the kill switch is off, enough
+# collectors wrote the reuse contract key recently and no legacy seen-store
+# key exists.
+FI_TRAJECTORY_READ_PROBE_CLUSTER = os.getenv(
+    "FI_TRAJECTORY_READ_PROBE_CLUSTER", ""
+).strip()
+
+# Hourly trajectory store canary report (trajectory_canary_report; schedule
+# trajectory-canary-report). Empty (the default) turns the scheduled report
+# off: it then makes no ClickHouse, Redis, HTTP or Postgres call.
+#   FI_TRAJECTORY_CANARY_PROJECTS      comma-separated project UUIDs.
+#   FI_TRAJECTORY_COLLECTOR_HEALTHZ    comma-separated host:port of the
+#       collectors' admin listener; each host resolves to every pod (a
+#       headless Service), whose /healthz trajectory section is read.
+#   FI_TRAJECTORY_CANARY_ALERT_WEBHOOK Slack webhook for its alerts; empty
+#       posts to the internal alerts channel (ERROR_LOGS_WEBHOOK).
+#   FI_TRAJECTORY_COLLECTOR_MIN_PODS   fewest collector pods those hosts must
+#       resolve to (the Helm chart: replicas, or autoscaling.minReplicas);
+#       fewer alerts. Empty or 0: not checked.
+FI_TRAJECTORY_CANARY_PROJECTS = os.getenv("FI_TRAJECTORY_CANARY_PROJECTS", "").strip()
+FI_TRAJECTORY_COLLECTOR_HEALTHZ = os.getenv(
+    "FI_TRAJECTORY_COLLECTOR_HEALTHZ", ""
+).strip()
+FI_TRAJECTORY_CANARY_ALERT_WEBHOOK = os.getenv(
+    "FI_TRAJECTORY_CANARY_ALERT_WEBHOOK", ""
+).strip()
+_trajectory_min_pods = os.getenv("FI_TRAJECTORY_COLLECTOR_MIN_PODS", "").strip()
+FI_TRAJECTORY_COLLECTOR_MIN_PODS = (
+    int(_trajectory_min_pods) if _trajectory_min_pods.isdigit() else 0
+)
+# Cluster the trajectory reference audit (manage.py trajectory_audit) reads
+# every replica through. Empty means discover it from system.clusters (the
+# single-shard cluster whose replica count matches system.replicas); the audit
+# refuses if that fails. The audit issues SELECT statements only.
+FI_TRAJECTORY_CH_CLUSTER = os.getenv("FI_TRAJECTORY_CH_CLUSTER", "").strip()
+# Redis database of the collectors' trajectory seen store (FI_AUTH_REDIS_ADDR
+# uses database 0). trajectory_seen_reset uses it whatever database REDIS_URL
+# names.
+FI_TRAJECTORY_SEEN_REDIS_DB = 0
 
 # Operational SQL workbench budgets, not edition/pricing entitlements.
 from .sql_workbench import (  # noqa: E402,F401
@@ -2762,6 +3081,22 @@ INSIGHTS_EVIDENCE_FETCH_EXTERNAL_MEDIA = os.getenv(
     "INSIGHTS_EVIDENCE_FETCH_EXTERNAL_MEDIA", ""
 ).strip().lower() in ("1", "true", "yes", "on")
 
+# New attachments never inherit legacy public-media credentials or buckets.
+from .attachments import (  # noqa: E402,F401
+    FI_ATTACHMENTS_AUDIT_RETENTION_DAYS,
+    FI_ATTACHMENTS_BIND_LOOKBACK_HOURS,
+    FI_ATTACHMENTS_BINDING_ACCESS,
+    FI_ATTACHMENTS_ENABLED,
+    FI_ATTACHMENTS_ENVELOPE_KEYS,
+    FI_ATTACHMENTS_IMPORT_BYTES_PER_SECOND,
+    FI_ATTACHMENTS_IMPORT_GLOBAL_PERCENT,
+    FI_ATTACHMENTS_IMPORT_HOSTS,
+    FI_ATTACHMENTS_MEDIA_ORIGIN,
+    FI_ATTACHMENTS_ORPHAN_GRACE_HOURS,
+    FI_ATTACHMENTS_STORAGE,
+    FI_ATTACHMENTS_TRANSFER_SECONDS,
+    FI_ATTACHMENTS_WORK_DIR,
+)
 
 # Skills v1.1 operational rollout (core OSS, not license gates). Protection
 # always remains enforced, including while paid tests/GitHub are disabled.
@@ -2791,6 +3126,13 @@ SKILLS_GITHUB_ENABLED = os.getenv("SKILLS_GITHUB_ENABLED", "false").lower() in (
     "1",
     "yes",
 )
+# Publishing unchanged files as {path, sha256} references and the batch fetch of
+# files by hash. Off by default: enable per installation once clients send them.
+SKILLS_FILE_REFS_ENABLED = os.getenv("SKILLS_FILE_REFS_ENABLED", "false").lower() in (
+    "true",
+    "1",
+    "yes",
+)
 # Enable only after isolated-credential SDK/CLI conformance. Disabling this
 # never disables legacy label protection, quarantine checks or credential revoke.
 SKILLS_CONTEXT_CONSUMPTION_ENABLED = os.getenv(
@@ -2799,6 +3141,11 @@ SKILLS_CONTEXT_CONSUMPTION_ENABLED = os.getenv(
 # Campaign persistence does not qualify the repository executor or enable rollouts.
 SKILLS_CONTEXT_CAMPAIGNS_ENABLED = os.getenv(
     "SKILLS_CONTEXT_CAMPAIGNS_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+# The scheduled label-consequence job reads ClickHouse every 15 minutes for each
+# watched production or protected label move. Keep it off until enabled per deploy.
+SKILLS_LABEL_CONSEQUENCES_ENABLED = os.getenv(
+    "SKILLS_LABEL_CONSEQUENCES_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
 
 
@@ -2911,6 +3258,9 @@ from . import refresh_cookie as _refresh_cookie  # noqa: E402
 MIDDLEWARE = _refresh_cookie.with_refresh_cookie_middleware(MIDDLEWARE)
 # One header more than the fixed-length tuple above, hence the ignore.
 CORS_ALLOW_HEADERS = _refresh_cookie.with_token_transport_header(CORS_ALLOW_HEADERS)  # type: ignore[assignment]
+CORS_EXPOSE_HEADERS = list(
+    dict.fromkeys([*globals().get("CORS_EXPOSE_HEADERS", []), "X-FI-WS-Auth-Uid"])
+)
 (
     FI_REFRESH_COOKIE_SAMESITE,
     FI_REFRESH_COOKIE_DOMAIN,

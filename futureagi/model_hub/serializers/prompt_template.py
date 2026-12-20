@@ -130,12 +130,21 @@ def filter_prompt_version_evaluation_results(
 
 
 class VersionDefaultSerializer(serializers.Serializer):
-    version_name = serializers.CharField(required=True)
+    """The version to make the template's default: by its name ("v3"), or by
+    its id, which also reaches versions whose names are not "v<number>".
+    Exactly one of the two."""
+
+    version_name = serializers.CharField(required=False)
+    version_id = serializers.UUIDField(required=False)
 
     def validate(self, data):
+        if ("version_name" in data) == ("version_id" in data):
+            raise serializers.ValidationError(
+                {"version": "Send either version_name or version_id."}
+            )
         version = data.get("version_name")
         pattern = r"^v\d+$"  # Match v1, v2, v3, etc.
-        if not re.match(pattern, version):
+        if version is not None and not re.match(pattern, version):
             raise serializers.ValidationError(
                 {"version": "Version must be in the format 'v{version_num}'."}
             )
@@ -783,6 +792,9 @@ class SingleEvaluationConfigSerializer(serializers.Serializer):
     error_localizer = serializers.BooleanField(required=False, default=False)
     kb_id = serializers.CharField(
         required=False, allow_null=True, allow_blank=True, default=None
+    )
+    pinned_version_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
     )
 
     def validate(self, data):

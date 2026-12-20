@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "terra-health"
-version: "1.0.0"
+version: "1.0.1"
 name: "Terra"
 description: "Stream unified activity, HRV, sleep, body composition, and nutrition telemetry from 50+ wearables."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.tryterra.co/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.tryterra.co/"

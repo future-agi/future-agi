@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sprinklr-service"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sprinklr Service"
 description: "Unified enterprise CCaaS and social customer service platform across 30+ digital channels."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.sprinklr.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.sprinklr.com/"

@@ -8,10 +8,12 @@
 # Standalone compose file deliberately leaves out for users:
 #   - host ports for Postgres and ClickHouse (the storage-lane probes);
 #   - the deterministic mock LLM on the same network as `app`;
-#   - an `agentcc-gateway` host alias inside `app`, because several flows
-#     register a custom model with the Distributed gateway URL
-#     (http://agentcc-gateway:8080/v1, e2e/lib/managed-mock.ts MOCK_BASE).
-#     In Standalone the gateway listens on 127.0.0.1:8080 in the same container.
+#   - an `agentcc-gateway` network alias for `app` on the default network,
+#     because several flows register a custom model with the Distributed
+#     gateway URL (http://agentcc-gateway:8080/v1, e2e/lib/managed-mock.ts
+#     MOCK_BASE). In Standalone the gateway runs in `app` on 0.0.0.0:8080, so
+#     the alias reaches it at app's bridge address. It must not resolve to
+#     loopback: custom model API bases refuse loopback under every policy.
 services:
   app:
     depends_on:
@@ -30,11 +32,27 @@ services:
       CODE_EXECUTOR_URL: http://code-executor-nsjail:8060
       REQUESTS_CA_BUNDLE: /run/google-fixture-tls/ca.pem
       BASE_URL: http://localhost:${BACKEND_PORT:-8100}
+      # DATA-E2E-007's app.localhost UI origin, as docker-compose.e2e.yml trusts it.
+      EXTRA_CSRF_ORIGINS: http://app.localhost:${FRONTEND_PORT:-3100}
       # Runtime UI feature flags written to /srv/frontend/config.js by
       # deploy/standalone/bin/start so every E2E leg shares one frontend image.
       VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
+      VITE_TOPICS_TAB: ${VITE_TOPICS_TAB:-}
+      VITE_TOPICS_EXPLORE: ${VITE_TOPICS_EXPLORE:-}
+      VITE_TOPICS_LIVE: ${VITE_TOPICS_LIVE:-off}
+      VITE_WHY_EXPLAINER: ${VITE_WHY_EXPLAINER:-}
       VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
+      VITE_SKILL_CONFLICT_COMPARE: ${VITE_SKILL_CONFLICT_COMPARE:-}
+      VITE_SKILL_LINK_TOOLS: ${VITE_SKILL_LINK_TOOLS:-}
+      VITE_SKILL_INSTALL_DECISIONS: ${VITE_SKILL_INSTALL_DECISIONS:-}
+      VITE_SKILL_ROTATION: ${VITE_SKILL_ROTATION:-}
+      VITE_SKILLS_IMPORT_REVIEW: ${VITE_SKILLS_IMPORT_REVIEW:-}
+      VITE_PROMPT_SKILL_NAV: ${VITE_PROMPT_SKILL_NAV:-}
+      VITE_SKILL_LIBRARY_ORDERING: ${VITE_SKILL_LIBRARY_ORDERING:-}
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      # The admin flows sign staff in with a password only.
+      ADMIN_ENABLED: "true"
+      ADMIN_REQUIRE_2FA: "false"
       # Literal values: a value exported in the caller's shell would otherwise
       # replace the env file's loopback telemetry address.
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
@@ -57,6 +75,8 @@ services:
       E2E_SKILLS_FIXTURES: "1"
       # J5 qualification only. Production and ordinary E2E runs remain off.
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
+      # Scheduled label-consequence job, as docker-compose.e2e.yml sets it for Distributed.
+      SKILLS_LABEL_CONSEQUENCES_ENABLED: "true"
       # Freeze pricing to the image's pinned LiteLLM catalog; no live GitHub fetch.
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       # The app and seed/worker processes must share one key to decrypt stored credentials (see docker-compose.e2e.yml).
@@ -69,6 +89,10 @@ services:
       SKILLS_NATIVE_EVIDENCE_CLASS: ""
       # Metrics rollout flag, as docker-compose.e2e.yml sets it for Distributed.
       METRICS_ENABLED: "1"
+      # The Why explainer's write APIs answer 404 unless this is on.
+      WHY_EXPLAINER: "on"
+      TOPICS_EXPLORE: "on"
+      TOPICS_LIVE: ${TOPICS_LIVE:-off}
       # Ask's cost confirm appears above this many rows (5,000 in production,
       # tfc/settings/settings.py); OBS-E2E-064 reaches it with four traces.
       INSTANT_EVAL_CONFIRM_ROWS: "3"
@@ -76,8 +100,8 @@ services:
       FALCON_AI_LLM_URL: http://mock-llm:8080
       FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       # E2E throughput & latency tuning (production defaults stay unchanged).
-      GRANIAN_WORKERS: "2"
-      GRANIAN_THREADS: "2"
+      GRANIAN_WORKERS: ${E2E_GRANIAN_WORKERS:-2}
+      GRANIAN_THREADS: ${E2E_GRANIAN_THREADS:-2}
       FI_EMBEDDED_TEMPORAL_WORKER: "false"
       CH_POOL_SIZE: "16"
       FI_BATCH_MAX_AGE: "200ms"
@@ -91,7 +115,10 @@ services:
       FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS: "3"
       FI_SCHEDULE_RUN_EVALS_ON_SPANS_SECONDS: "3"
       FI_SCHEDULE_DISPATCH_DERIVED_METRICS_SECONDS: "10"
-    networks: [default, link-public]
+    networks:
+      default:
+        aliases: [agentcc-gateway]
+      link-public: {}
     volumes:
       - google-fixture-tls:/run/google-fixture-tls:ro
       - ./e2e/stack/backend/e2e_google.py:/app/backend/tfc/views/e2e_google.py:ro
@@ -103,8 +130,6 @@ services:
       - ./e2e/stack/backend/e2e_legacy_eval.py:/app/backend/sdk/views/e2e_legacy_eval.py:ro
       # J4: test-image-only retention clock seam.
       - ./e2e/stack/backend/e2e_j4_evidence_clock.py:/app/backend/model_hub/views/e2e_j4_evidence_clock.py:ro
-    extra_hosts:
-      - "agentcc-gateway:127.0.0.1"
     healthcheck:
       interval: 2s
       start_interval: 1s
@@ -117,6 +142,8 @@ services:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   postgres:
+    # docker-compose.yml's Docker Hub image, through Google's Docker Hub mirror.
+    image: mirror.gcr.io/library/postgres:16
     # Preserves docker-compose.yml's settings (with larger WAL/index buffers)
     # and disables crash-safety fsyncs: E2E Postgres is throwaway per run.
     command: >
@@ -143,6 +170,8 @@ services:
       - "127.0.0.1:${PG_PORT:-25432}:5432"
     restart: "no"
   clickhouse:
+    # docker-compose.yml's Docker Hub image, through Google's Docker Hub mirror.
+    image: mirror.gcr.io/clickhouse/clickhouse-server:25.3-alpine
     healthcheck:
       interval: 5s
       start_period: 30s
@@ -155,7 +184,7 @@ services:
     restart: "no"
   skills-fakes:
     networks: [default]
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/skills-fakes/server.mjs:/srv/server.mjs:ro
@@ -163,7 +192,7 @@ services:
       - "127.0.0.1:${E2E_SKILLS_FIXTURE_PORT:-28085}:8080"
     restart: "no"
   mock-llm:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
     command: ["node", "/srv/server.mjs"]
     volumes:
       # Paths resolve against the project directory (repo root).
@@ -187,7 +216,7 @@ services:
       - "private.example:172.30.91.10"
     restart: "no"
   link-canary:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
@@ -211,7 +240,7 @@ services:
   # Separate listeners identify browser versus Temporal regressions; both
   # journals must stay empty because the shipped link evaluators are offline.
   link-worker-canary:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
@@ -226,6 +255,9 @@ services:
 
   mock-google:
     image: futureagi/future-agi:${E2E_GOOGLE_IMAGE_TAG:-latest}
+    # Writes its CA and key into the google-fixture-tls volume, whose mount
+    # point Docker creates root-owned; the backend image runs as appuser.
+    user: "0:0"
     entrypoint: ["python"]
     command: ["/srv/server.py"]
     environment:
@@ -282,6 +314,10 @@ services:
       CTXHUB_PROVIDER_URL: http://skills-fakes:8080/v1
       CTXHUB_MODEL: gpt-4o-mini
       CTXHUB_BUSINESS_DB: /fi_business/business.sqlite
+      # The isolated stack serves plain http on the internal network (http://app:8000), and the
+      # SDK refuses to send a credential over plain http to a non-loopback host unless told to.
+      # Test container only; in-process runs (production_request.py) read this environment.
+      FI_ALLOW_INSECURE_HTTP: "1"
     volumes:
       - ./e2e/fixtures/skills-r3/support-application:/fi_app:ro
       - native-context:/fi_context:ro

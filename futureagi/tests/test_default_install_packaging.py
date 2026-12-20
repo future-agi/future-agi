@@ -53,7 +53,7 @@ def _programs() -> dict[str, dict[str, str]]:
     }
 
 
-def test_standalone_compose_is_three_containers_plus_two_profiles() -> None:
+def test_standalone_compose_is_four_containers_plus_one_profile() -> None:
     services = _compose(STANDALONE_COMPOSE)["services"]
     assert set(services) == {
         "app",
@@ -63,9 +63,12 @@ def test_standalone_compose_is_three_containers_plus_two_profiles() -> None:
         "code-executor",
     }
     assert services["serving"]["profiles"] == ["ml"]
-    assert services["code-executor"]["profiles"] == ["sandbox"]
-    assert services["code-executor"]["privileged"] is True
-    for name in ("app", "postgres", "clickhouse"):
+    assert "profiles" not in services["code-executor"]
+    assert "privileged" not in services["code-executor"]
+    assert services["code-executor"]["user"] == "65534:65534"
+    assert services["code-executor"]["cap_drop"] == ["ALL"]
+    assert services["code-executor"]["cap_add"] == ["NET_ADMIN"]
+    for name in ("app", "postgres", "clickhouse", "code-executor"):
         assert "profiles" not in services[name]
     # Datastores stay on the compose network.
     assert "ports" not in services["postgres"]
@@ -73,11 +76,11 @@ def test_standalone_compose_is_three_containers_plus_two_profiles() -> None:
     assert "rabbitmq" not in STANDALONE_COMPOSE.read_text(encoding="utf-8").lower()
 
 
-def test_no_privileged_service_is_published_beyond_the_host() -> None:
-    """code-executor runs whatever code it is sent, without authentication."""
+def test_code_executor_and_privileged_services_are_host_only() -> None:
+    """code-executor stays loopback-only even without privileged mode."""
     for compose in (STANDALONE_COMPOSE, DISTRIBUTED_COMPOSE):
         for name, service in _compose(compose)["services"].items():
-            if not service.get("privileged"):
+            if name != "code-executor" and not service.get("privileged"):
                 continue
             for mapping in service.get("ports", []):
                 assert mapping.startswith("127.0.0.1:"), (
@@ -172,7 +175,8 @@ def test_standalone_app_service_contract() -> None:
     assert env["TEMPORAL_HOST"] == "127.0.0.1:7233"
     # The worker flag belongs to the API process only, not `compose exec`.
     assert "FI_EMBEDDED_TEMPORAL_WORKER" not in env
-    assert "code-executor:127.0.0.1" in app["extra_hosts"]
+    assert "code-executor:127.0.0.1" not in app.get("extra_hosts", [])
+    assert env["CODE_EXECUTOR_URL"] == "${CODE_EXECUTOR_URL:-http://code-executor:8060}"
     assert app["stop_grace_period"] == "60s"
     # The image's HEALTHCHECK command, with its proxy-free opener.
     assert "test" not in app["healthcheck"]
@@ -231,30 +235,27 @@ def test_secrets_are_mounted_where_eval_code_cannot_read_them() -> None:
     assert f"{SECRETS_DIR}/vertex.json" in targets
     for target in targets:
         assert target == "/data" or target.startswith(f"{SECRETS_DIR}/"), target
-    gateway = _programs()["gateway"]
-    assert gateway["user"] == "appuser"
-    assert _programs()["sandbox"]["user"] == "sandbox"
+    programs = _programs()
+    assert "sandbox" not in programs
+    gateway = programs["gateway"]
+    # Every program runs as the container's user (uid 10001).
+    assert "user" not in gateway
+
     assert "--config %(ENV_AGENTCC_CONFIG_FILE)s" in gateway["command"]
     assert (
         'GOOGLE_APPLICATION_CREDENTIALS="%(ENV_STANDALONE_VERTEX_CREDENTIALS)s"'
         in gateway["environment"]
     )
     dockerfile = (STANDALONE / "Dockerfile").read_text(encoding="utf-8")
-    assert f"install -d -m 0700 -o root -g root {SECRETS_DIR}" in dockerfile
+    assert f"install -d -m 0700 -o futureagi -g futureagi {SECRETS_DIR}" in dockerfile
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     assert "chmod 700 /data " in start
-    assert f"AGENTCC_CONFIG_FILE={SECRETS_DIR}/agentcc.yaml" in start
-    assert f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json" in start
-    assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start
-    assert "install -d -m 0750 -o root -g appuser /run/futureagi/secrets" in start
-    assert (
-        f"install -m 0640 -o root -g appuser {SECRETS_DIR}/agentcc.yaml "
-        "/run/futureagi/secrets/agentcc.yaml" in start
-    )
-    assert (
-        f"install -m 0640 -o root -g appuser {SECRETS_DIR}/vertex.json "
-        "/run/futureagi/secrets/vertex.json" in start
-    )
+    assert f"\nSTANDALONE_SECRETS_DIR={SECRETS_DIR}\n" in start
+    assert "AGENTCC_CONFIG_FILE=$(secret_path agentcc.yaml)" in start
+    assert "STANDALONE_VERTEX_CREDENTIALS=$(secret_path vertex.json)" in start
+    # Host-private mounts are copied for the service uid by the root step.
+    assert 'stage_secret agentcc.yaml "$STANDALONE_UID" "$STANDALONE_GID"' in start
+    assert 'stage_secret vertex.json "$STANDALONE_UID" "$STANDALONE_GID"' in start
 
 
 def _image_healthcheck() -> str:
@@ -365,7 +366,6 @@ def test_supervisor_runs_the_contracted_processes() -> None:
         "billing_consumer",
         "collector",
         "gateway",
-        "sandbox",
         "web",
     }
     api = programs["api"]
@@ -380,28 +380,9 @@ def test_supervisor_runs_the_contracted_processes() -> None:
     assert "--db-filename /data/temporal/" in programs["temporal"]["command"]
     for attribute in ("OrgId", "ProjectId", "RunType", "Status"):
         assert f"EvalTask{attribute}=Keyword" in programs["temporal"]["command"]
-    sandbox = programs["sandbox"]
-    assert sandbox["user"] == "sandbox"
-    assert sandbox["command"].startswith("/usr/bin/env -i ")
-    # No user site-packages an eval could plant code in for the server.
-    assert "PYTHONNOUSERSITE=1" in sandbox["command"]
-    # The only setting of the container's that the server's scrubbed
-    # environment keeps: .env's egress ports.
-    assert (
-        'CODE_EXECUTOR_EGRESS_PORTS="%(ENV_CODE_EXECUTOR_EGRESS_PORTS)s"'
-        in sandbox["command"]
-    )
-    # Its bearer token comes from the file bin/start writes, never from the
-    # command line.
-    assert (
-        "CODE_EXECUTOR_API_TOKEN_FILE=/run/futureagi/code-executor-token"
-        in sandbox["command"]
-    )
-    assert "CODE_EXECUTOR_API_TOKEN=" not in sandbox["command"]
-    assert "HOME=/tmp" not in sandbox["command"]
     assert programs["bootstrap"]["autorestart"] == "unexpected"
     # The API stops first: its worker drains while everything it calls
-    # (datastores, gateway, sandbox, collector) is still up.
+    # (datastores, gateway, collector) is still up.
     for name, program in programs.items():
         if name != "api":
             assert int(program.get("priority", 999)) < int(api["priority"]), name
@@ -417,10 +398,10 @@ def test_the_gateway_loads_keys_from_the_app_and_sends_it_request_logs() -> None
     # And every minute, so a gateway that started before the app catches up.
     assert app["AGENTCC_SYNC_INTERVAL"] == "${AGENTCC_SYNC_INTERVAL:-60s}"
     assert app["AGENTCC_WEBHOOK_SECRET"] == "${AGENTCC_WEBHOOK_SECRET:-}"
-    # It loads the keys once the API is up, not during a long bootstrap.
-    assert _programs()["gateway"]["command"].startswith(
-        "/opt/futureagi/bin/after-bootstrap agentcc-gateway "
-    )
+    # It starts at once, not after the bootstrap, so its port answers 503 with
+    # Retry-After instead of resetting connections while the app starts; the
+    # startup key sync retries until the API answers (OME-1643).
+    assert _programs()["gateway"]["command"].startswith("agentcc-gateway ")
 
     distributed = _compose(DISTRIBUTED_COMPOSE)
     gateway = distributed["services"]["agentcc-gateway"]["environment"]
@@ -464,7 +445,7 @@ def test_start_makes_a_webhook_secret_only_when_none_is_set(
 
 
 @pytest.mark.parametrize("configured", ["", "from-dot-env"])
-def test_start_makes_a_code_executor_token_only_when_none_is_set(
+def test_start_warns_when_code_executor_token_is_unset_without_writing_token_file(
     tmp_path, configured
 ) -> None:
     import subprocess
@@ -472,36 +453,24 @@ def test_start_makes_a_code_executor_token_only_when_none_is_set(
     section = _start_section('if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then', "\nfi\n")
     script = tmp_path / "token.sh"
     script.write_text(
-        f'set -euo pipefail\n{section}\nprintf %s "$CODE_EXECUTOR_API_TOKEN"\n',
+        f"set -euo pipefail\n{section}\n",
         encoding="utf-8",
     )
     env = {
         "PATH": os.environ["PATH"],
         "CODE_EXECUTOR_API_TOKEN": configured,
-        "COMPOSE_PROFILES": "sandbox",
     }
     result = subprocess.run(
         ["bash", str(script)], env=env, capture_output=True, text=True, check=True
     )
     if configured:
-        assert result.stdout == configured
         assert result.stderr == ""
     else:
-        assert re.fullmatch(r"[0-9a-f]{64}", result.stdout)
-        # The nsjail sandbox is another container: it cannot get this one.
         assert "needs CODE_EXECUTOR_API_TOKEN in .env" in result.stderr
-
-
-def test_start_hands_the_sandbox_its_token_in_a_private_file() -> None:
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
-    write = start.index("> /run/futureagi/code-executor-token")
-    # After the directory is made afresh, after the token is settled, before
-    # supervisord starts the sandbox; owner-only, owned by its user.
-    assert start.index("install -d -m 0755 /run/futureagi") < write
-    assert start.index('if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then') < write
-    assert write < start.index("exec supervisord")
-    assert "umask 077" in start[start.rindex("(", 0, write) : write]
-    assert "chown sandbox:sandbox /run/futureagi/code-executor-token" in start
+    assert "/run/futureagi/code-executor-token" not in start
+    assert "chown sandbox:sandbox" not in start
+    assert "COMPOSE_PROFILES" not in start or "code-executor-nsjail" not in start
 
 
 def test_code_evals_share_one_executor_token() -> None:
@@ -533,11 +502,9 @@ def test_supervisor_keeps_secrets_off_command_lines_and_out_of_tmp() -> None:
     assert not [line for line in directives if "/tmp" in line]
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     assert f"> {SECRETS_DIR}/redis.conf" in start
-    # Redis runs as appuser: the config is service-group readable, never world.
-    assert "requirepass" in start and "umask 037" in start
-    assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start
-    assert f"chgrp appuser {SECRETS_DIR}/redis.conf" in start
-    assert f"chmod 0640 {SECRETS_DIR}/redis.conf" in start
+    # Redis runs as the container's user, which owns the config: private to it.
+    assert "requirepass" in start and "umask 077" in start
+    assert "chgrp" not in start
 
 
 def test_a_fatal_program_stops_the_container() -> None:
@@ -563,13 +530,13 @@ def test_standalone_image_builds_from_its_own_directory() -> None:
         "FI_COLLECTOR_IMAGE",
         "AGENTCC_GATEWAY_IMAGE",
         "TEMPORAL_GO_IMAGE",
-        "MINIO_IMAGE",
+        "OBJECT_STORAGE_IMAGE",
     ):
         assert f"ARG {arg}=" in dockerfile
     assert "ARG BACKEND_IMAGE=futureagi/future-agi:latest" in dockerfile
     assert "\nFROM ${BACKEND_IMAGE}\n" in dockerfile
     # Third-party binaries that run as root are pinned by digest.
-    for arg in ("TEMPORAL_GO_IMAGE", "MINIO_IMAGE"):
+    for arg in ("TEMPORAL_GO_IMAGE", "OBJECT_STORAGE_IMAGE"):
         assert re.search(rf"^ARG {arg}=\S+@sha256:[0-9a-f]{{64}}$", dockerfile, re.M)
     # RLIMIT_NPROC counts a uid across the host: not postgres's 999.
     assert "useradd --system --uid 18060 " in dockerfile
@@ -682,7 +649,7 @@ def test_start_exports_every_value_supervisor_interpolates() -> None:
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     before_supervisor = start[: start.index("exec supervisord")]
     names = set(re.findall(r"%\(ENV_([A-Z0-9_]+)\)s", "\n".join(settings)))
-    assert "CODE_EXECUTOR_EGRESS_PORTS" in names
+    assert "AGENTCC_CONFIG_FILE" in names
     for name in names:
         assert re.search(rf"^\s*export {name}\b", before_supervisor, re.M), name
 
@@ -698,37 +665,6 @@ def _start_section(first_line: str, last_line: str) -> str:
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     begin = start.index(first_line)
     return start[begin : start.index(last_line, begin) + len(last_line)]
-
-
-@pytest.mark.parametrize(
-    "profiles, configured, expected",
-    [
-        ("", "http://code-executor:8060", "http://code-executor:8060"),
-        ("ml", "http://code-executor:8060", "http://code-executor:8060"),
-        ("ml,sandbox", "http://code-executor:8060", "http://code-executor-nsjail:8060"),
-        ("sandbox", "http://other:8060", "http://other:8060"),
-    ],
-)
-def test_sandbox_profile_routes_code_evals_to_nsjail(
-    tmp_path, profiles, configured, expected
-) -> None:
-    import subprocess
-
-    section = _start_section('case ",${COMPOSE_PROFILES', "esac\n")
-    script = tmp_path / "route.sh"
-    script.write_text(
-        f'set -euo pipefail\n{section}\nprintf %s "$CODE_EXECUTOR_URL"\n',
-        encoding="utf-8",
-    )
-    env = {
-        "PATH": os.environ["PATH"],
-        "COMPOSE_PROFILES": profiles,
-        "CODE_EXECUTOR_URL": configured,
-    }
-    result = subprocess.run(
-        ["bash", str(script)], env=env, capture_output=True, text=True, check=True
-    )
-    assert result.stdout.splitlines()[-1] == expected
 
 
 @pytest.mark.parametrize(
@@ -810,108 +746,115 @@ def test_start_keeps_a_collector_without_direct_mode_running(
     assert out == expected
 
 
-@pytest.mark.parametrize("key_mounted", [True, False])
-def test_start_points_google_credentials_at_the_mounted_key(
-    tmp_path, key_mounted
-) -> None:
-    """.env's GOOGLE_APPLICATION_CREDENTIALS is the key's path on the host;
-    docker-compose.yml mounts the file at SECRETS_DIR/vertex.json."""
-    key = tmp_path / "vertex.json"
-    staged_dir = tmp_path / "run-secrets"
-    staged_dir.mkdir()
-    # Without a key, compose mounts /dev/null there.
-    key.write_text('{"type": "service_account"}' if key_mounted else "")
-    section = (
-        _start_section(
-            f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json",
-            "\nfi\nexport STANDALONE_VERTEX_CREDENTIALS\n",
-        )
-        .replace(f"{SECRETS_DIR}/vertex.json", str(key))
-        .replace("/run/futureagi/secrets", str(staged_dir))
-    )
-    out = _run_start_section(
-        section,
-        {"GOOGLE_APPLICATION_CREDENTIALS": "/Users/me/sa.json"},
-        'printf "%s|%s" "${GOOGLE_APPLICATION_CREDENTIALS-<unset>}" "$STANDALONE_VERTEX_CREDENTIALS"',
-    )
-    gac, svc = out.split("|", 1)
-    staged_key = staged_dir / "vertex.json"
-    expected_key = str(staged_key if staged_key.exists() else key)
-    assert svc == expected_key
-    assert gac == (expected_key if key_mounted else "<unset>")
+def _start_helpers(
+    script: str, tmp_path: Path, env: dict[str, str] | None = None
+) -> str:
+    """Runs `script` after sourcing bin/start (its helpers only: the script
+    returns before its main part when sourced), with the secrets dir in
+    tmp_path."""
+    import subprocess
 
-
-@pytest.mark.parametrize("readable_by_appuser", [False, True])
-def test_start_stages_unreadable_gateway_secrets_for_appuser(
-    tmp_path, readable_by_appuser
-) -> None:
-    """When host permissions block appuser from reading bind-mounted secrets,
-    bin/start stages 0640 root:appuser copies under /run/futureagi/secrets."""
-    secrets_dir = tmp_path / "etc-secrets"
-    secrets_dir.mkdir()
-    agentcc = secrets_dir / "agentcc.yaml"
-    vertex = secrets_dir / "vertex.json"
-    agentcc.write_text("providers: {}\n", encoding="utf-8")
-    vertex.write_text('{"type": "service_account"}\n', encoding="utf-8")
-    staged_dir = tmp_path / "run-secrets"
-
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    install_log = tmp_path / "install.log"
-    (bin_dir / "id").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    (bin_dir / "su").write_text(
-        f"#!/bin/sh\nexit {0 if readable_by_appuser else 1}\n", encoding="utf-8"
-    )
-    (bin_dir / "install").write_text(
-        "#!/bin/sh\n"
-        f'printf "%s\\n" "$*" >> "{install_log}"\n'
-        'if [ "$1" = "-d" ]; then\n'
-        "  shift\n"
-        '  while [ "$#" -gt 1 ]; do shift; done\n'
-        '  mkdir -p "$1"\n'
-        "else\n"
-        '  src=""\n'
-        '  while [ "$#" -gt 1 ]; do src="$1"; shift; done\n'
-        '  cp "$src" "$1"\n'
-        "fi\n",
+    runner = tmp_path / "run.sh"
+    runner.write_text(
+        f'set -euo pipefail\nsource "{STANDALONE / "bin" / "start"}"\n'
+        f'STANDALONE_SECRETS_DIR="{tmp_path / "secrets"}"\n{script}\n',
         encoding="utf-8",
     )
-    for tool in ("id", "su", "install"):
-        (bin_dir / tool).chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(runner)],
+        env={"PATH": os.environ["PATH"], **(env or {})},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout
 
-    section = (
-        _start_section(
-            "install -d -m 0750 -o root -g appuser /run/futureagi/secrets",
-            "\nexport STANDALONE_VERTEX_CREDENTIALS\n",
-        )
-        .replace(SECRETS_DIR, str(secrets_dir))
-        .replace("/run/futureagi/secrets", str(staged_dir))
+
+@pytest.mark.parametrize("key_mounted", [True, False])
+@pytest.mark.parametrize("staged", [False, True])
+def test_start_points_google_credentials_at_the_key_it_can_read(
+    tmp_path, key_mounted, staged
+) -> None:
+    """.env's GOOGLE_APPLICATION_CREDENTIALS is the key's path on the host;
+    docker-compose.yml mounts the file at SECRETS_DIR/vertex.json (/dev/null
+    without a key). A copy the root step staged for uid 10001 wins."""
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    (secrets / "agentcc.yaml").write_text("providers: {}\n", encoding="utf-8")
+    (secrets / "vertex.json").write_text(
+        '{"type": "service_account"}' if key_mounted else "", encoding="utf-8"
     )
-    out = _run_start_section(
-        section,
+    if staged:
+        (secrets / "vertex.staged.json").write_text(
+            '{"type": "service_account"}', encoding="utf-8"
+        )
+    section = _start_section(
+        "AGENTCC_CONFIG_FILE=$(secret_path agentcc.yaml)",
+        "\nexport STANDALONE_VERTEX_CREDENTIALS\n",
+    )
+    out = _start_helpers(
+        "RUN_AS_ROOT=false\n"
+        + section
+        + 'printf "%s|%s|%s" "${GOOGLE_APPLICATION_CREDENTIALS-<unset>}" '
+        '"$STANDALONE_VERTEX_CREDENTIALS" "$AGENTCC_CONFIG_FILE"',
+        tmp_path,
+        {"GOOGLE_APPLICATION_CREDENTIALS": "/Users/me/sa.json"},
+    )
+    gac, svc, agentcc = out.split("|")
+    key = secrets / ("vertex.staged.json" if staged else "vertex.json")
+    assert svc == str(key)
+    assert gac == (str(key) if key_mounted or staged else "<unset>")
+    assert agentcc == str(secrets / "agentcc.yaml")
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_the_root_step_copies_a_host_private_secret_for_the_service_uid(
+    tmp_path, readable
+) -> None:
+    """A bind-mounted key the service uid cannot read (mode 0600 for its host
+    owner) is copied for it, mode 0600, before the drop; a readable one is
+    used in place, and an old copy goes."""
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    (secrets / "vertex.json").write_text(
+        '{"type": "service_account"}', encoding="utf-8"
+    )
+    (secrets / "vertex.staged.json").write_text("stale", encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls.log"
+    # setpriv runs `test -r` as uid 10001; install copies with its owner and mode.
+    (bin_dir / "setpriv").write_text(
+        f'#!/bin/sh\nprintf "setpriv %s\\n" "$*" >> "{calls}"\nexit {0 if readable else 1}\n',
+        encoding="utf-8",
+    )
+    (bin_dir / "install").write_text(
+        f'#!/bin/sh\nprintf "install %s\\n" "$*" >> "{calls}"\n'
+        'src=""; while [ "$#" -gt 1 ]; do src="$1"; shift; done; cp "$src" "$1"\n',
+        encoding="utf-8",
+    )
+    for tool in ("setpriv", "install"):
+        (bin_dir / tool).chmod(0o755)
+    _start_helpers(
+        "stage_secret vertex.json 10001 10001",
+        tmp_path,
         {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
-        'printf "%s|%s|%s" "$AGENTCC_CONFIG_FILE" "$STANDALONE_VERTEX_CREDENTIALS" "$GOOGLE_APPLICATION_CREDENTIALS"',
     )
-    agentcc_env, vertex_env, gac_env = out.split("|")
-    calls = install_log.read_text(encoding="utf-8").splitlines()
-    assert f"-d -m 0750 -o root -g appuser {staged_dir}" in calls
-    if readable_by_appuser:
-        assert agentcc_env == str(agentcc)
-        assert vertex_env == str(vertex)
-        assert gac_env == str(vertex)
-        assert len(calls) == 1
+    log = calls.read_text(encoding="utf-8").splitlines()
+    assert (
+        f"setpriv --reuid=10001 --regid=10001 --clear-groups test -r {secrets}/vertex.json"
+        in log
+    )
+    staged = secrets / "vertex.staged.json"
+    if readable:
+        assert not staged.exists()
+        assert not [line for line in log if line.startswith("install ")]
     else:
-        staged_agentcc = staged_dir / "agentcc.yaml"
-        staged_vertex = staged_dir / "vertex.json"
-        assert agentcc_env == str(staged_agentcc)
-        assert vertex_env == str(staged_vertex)
-        assert gac_env == str(staged_vertex)
-        assert staged_agentcc.read_text(encoding="utf-8") == "providers: {}\n"
+        assert staged.read_text(encoding="utf-8") == '{"type": "service_account"}'
         assert (
-            staged_vertex.read_text(encoding="utf-8") == '{"type": "service_account"}\n'
+            f"install -m 0600 -o 10001 -g 10001 {secrets}/vertex.json {staged}" in log
         )
-        assert f"-m 0640 -o root -g appuser {agentcc} {staged_agentcc}" in calls
-        assert f"-m 0640 -o root -g appuser {vertex} {staged_vertex}" in calls
 
 
 @pytest.mark.parametrize(
@@ -1268,10 +1211,22 @@ def _load_executor(monkeypatch):
             pass
 
     falcon.App = App
+    falcon.HTTP_503 = "503 Service Unavailable"
+    guard_spec = importlib.util.spec_from_file_location(
+        "egress_guard", CODE_EXECUTOR.parent / "egress_guard.py"
+    )
+    guard = importlib.util.module_from_spec(guard_spec)
+    guard_spec.loader.exec_module(guard)
     monkeypatch.setitem(sys.modules, "falcon", falcon)
+    monkeypatch.setitem(sys.modules, "egress_guard", guard)
+    monkeypatch.setenv("CODE_EXECUTOR_API_TOKEN", "synthetic-" + "0" * 32)
     spec = importlib.util.spec_from_file_location("code_executor_server", CODE_EXECUTOR)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "_prepare_network", lambda: None)
+    monkeypatch.setattr(module, "_network_command", lambda argv: argv)
+    monkeypatch.setattr(module, "FALLBACK_ALLOWED", True)
+    monkeypatch.setattr(module, "EVAL_UID", os.getuid())
     return module
 
 
@@ -1481,8 +1436,8 @@ def evaluate(ports, **kwargs):
     _landlock_abi() < 4, reason="needs Landlock's TCP rules (Linux 6.7+)"
 )
 def test_fallback_connects_only_to_the_egress_ports(monkeypatch) -> None:
-    """Temporal (7233, no auth), ClickHouse, Postgres and Redis listen next to
-    the Standalone sandbox: a run may reach only the listed ports."""
+    """Temporal (7233, no auth), ClickHouse, Postgres and Redis may listen on
+    host/fallback tests: a guarded fallback run may reach only the listed ports."""
     with _listening() as allowed, _listening() as internal:
         ports = [allowed.getsockname()[1], internal.getsockname()[1]]
         monkeypatch.setenv("CODE_EXECUTOR_EGRESS_PORTS", str(ports[0]))
@@ -1503,26 +1458,19 @@ def test_fallback_reaches_every_port_where_the_kernel_cannot_restrict_it(
     assert result["data"]["reason"] == "connected listened"
 
 
-@pytest.mark.parametrize(
-    ("nsjail", "landlock", "ports"),
-    [(False, True, [80, 443]), (False, False, None), (True, True, None)],
-)
+@pytest.mark.parametrize("nsjail", [False, True])
 def test_health_says_which_ports_code_evals_can_reach(
-    executor, monkeypatch, capsys, nsjail, landlock, ports
+    executor, monkeypatch, nsjail
 ) -> None:
     monkeypatch.setattr(executor, "NSJAIL_AVAILABLE", nsjail)
-    monkeypatch.setattr(executor, "LANDLOCK_TCP_RULES", landlock)
 
     class Response:
         media = None
 
     executor.HealthResource().on_get(None, Response)
-    assert Response.media["egress_ports"] == ports
-    executor._warn_if_egress_is_open()
-    # The server's log says so once, at start, when runs reach every port.
-    assert ("no Landlock network rules" in capsys.readouterr().err) == (
-        not nsjail and not landlock
-    )
+    assert Response.media["egress_ports"] == [80, 443]
+    assert Response.media["network_isolated"] is nsjail
+    assert Response.media["token_configured"] is True
 
 
 @pytest.mark.parametrize(
@@ -1578,14 +1526,14 @@ def test_execute_clamps_the_requested_timeout(executor, monkeypatch, timeout, ex
 def test_a_javascript_eval_without_node_says_how_to_run_it(
     executor, monkeypatch
 ) -> None:
-    """The standalone image ships no Node.js; the `sandbox` profile's nsjail
-    executor has it (futureagi/code-executor/Dockerfile.base)."""
+    """An executor without Node.js surfaces EXECUTOR_NO_NODE_MESSAGE; the
+    code-executor image ships Node.js (futureagi/code-executor/Dockerfile.base)."""
     monkeypatch.setattr(executor, "NODE_PATH", None)
 
     result = executor._execute_javascript("function evaluate() {}", {}, 5)
 
     assert result["status"] == "error"
-    assert "COMPOSE_PROFILES=sandbox" in result["data"]
+    assert "COMPOSE_PROFILES" not in result["data"]
     assert result["setup_error"] is True
     # The eval playground shows it because the backend knows this exact text.
     from agentic_eval.core_evals.fi_utils import sandbox
@@ -1595,3 +1543,24 @@ def test_a_javascript_eval_without_node_says_how_to_run_it(
         encoding="utf-8"
     )
     assert "nodejs" in base
+
+
+def test_the_boot_banner_names_the_trace_collector_fi_traces_url(
+    monkeypatch,
+) -> None:
+    """FI_BASE_URL is the API's address; the SDKs send traces to FI_TRACES_URL
+    (README Quickstart, INSTALLATION.md). The banner's Traces row must name
+    the variable that takes the collector's URL (OME-1711 item 3)."""
+    spec = importlib.util.spec_from_file_location(
+        "standalone_bootstrap_banner", STANDALONE / "bin" / "bootstrap.py"
+    )
+    bootstrap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bootstrap)
+    monkeypatch.setenv("FI_COLLECTOR_PUBLIC_URL", "http://traces.example:4318")
+
+    traces = [line for line in bootstrap.boot_summary() if "Traces" in line]
+
+    assert len(traces) == 1, traces
+    assert "http://traces.example:4318" in traces[0]
+    assert "FI_TRACES_URL" in traces[0]
+    assert "FI_BASE_URL" not in traces[0]

@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from ai_tools.base import BaseTool, EmptyInput, ToolContext, ToolResult
-from ai_tools.registry import ToolRegistry, registry
+from ai_tools.base import BaseTool, EmptyInput, ToolResult
+from ai_tools.registry import registry
 
 
 class DummyTool(BaseTool):
@@ -163,7 +163,9 @@ class TestBaseTool:
         tool = FailingTool()
         result = tool.run({}, tool_context)
         assert result.is_error
-        assert "intentional error" in result.content
+        assert result.error_code == "INTERNAL_ERROR"
+        assert "INTERNAL_ERROR" in result.content
+        assert "intentional error" not in result.content
 
     def test_run_validates_input(self, tool_context):
         from pydantic import BaseModel, Field

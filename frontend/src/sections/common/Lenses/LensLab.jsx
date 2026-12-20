@@ -158,18 +158,29 @@ export default function LensLab() {
           </Typography>
         ) : null}
         <Stack direction="row" gap={0.5} sx={{ ml: "auto" }}>
-          {LENSES.map((k) => (
-            <Button
-              key={k}
-              size="small"
-              component={RouterLink}
-              to={`?lens=${k}`}
-              variant={k === lens ? "contained" : "text"}
-              color={k === lens ? "primary" : "inherit"}
-            >
-              {k}
-            </Button>
-          ))}
+          {LENSES.map((k) => {
+            const active = k === lens;
+            return (
+              <Button
+                key={k}
+                size="small"
+                component={RouterLink}
+                to={`?lens=${k}`}
+                variant="outlined"
+                color="inherit"
+                aria-current={active ? "page" : undefined}
+                sx={{
+                  borderColor: active ? "text.primary" : "divider",
+                  ...(active && {
+                    bgcolor: "action.selected",
+                    color: "text.primary",
+                  }),
+                }}
+              >
+                {k}
+              </Button>
+            );
+          })}
         </Stack>
       </Stack>
       {search.get("spike") === "1" ? (

@@ -16,6 +16,7 @@ import {
   useAgentRuns,
   useAgentVersion,
   useDeleteAgent,
+  useRetryVersion,
   useSetObservability,
   useStoredAgent,
 } from "../agentDetail";
@@ -31,7 +32,7 @@ import {
 } from "../_fixtures/agentDetail";
 
 vi.mock("src/utils/axios", () => ({
-  default: { get: vi.fn(), put: vi.fn(), delete: vi.fn() },
+  default: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() },
   endpoints: {
     agentDefinitions: {
       detail: (id) => `/simulate/agent-definitions/${id}/`,
@@ -42,6 +43,8 @@ vi.mock("src/utils/axios", () => ({
       runs: (id) => `/simulate/agent-definitions/${id}/runs/`,
       storedAgent: (id, v) =>
         `/simulate/agent-definitions/${id}/versions/${v}/agent/`,
+      retryVersion: (id, v) =>
+        `/simulate/agent-definitions/${id}/versions/${v}/retry/`,
     },
   },
 }));
@@ -168,6 +171,7 @@ describe("toVersion", () => {
       checkStartedAt: null,
       checkFailure: null,
       environmentsCount: 0,
+      noCodeChangesFrom: null,
       readingEnvironment: null,
       source: null,
       librarySkills: [],
@@ -535,6 +539,32 @@ describe("useDeleteAgent", () => {
     kept.forEach((queryKey) =>
       expect(client.getQueryData(queryKey)).toEqual({ cached: true }),
     );
+  });
+});
+
+describe("useRetryVersion", () => {
+  it("marks the agent's version logs stale and leaves another agent's alone", async () => {
+    axios.post.mockResolvedValue({ data: {} });
+    const { client, Wrapper } = makeWrapper();
+    const own = ["sandbox-logs", "agent-version", "a1", "v1", {}];
+    const ownOther = ["sandbox-logs", "agent-version", "a1", "v2", {}];
+    const other = ["sandbox-logs", "agent-version", "a2", "v1", {}];
+    [own, ownOther, other].forEach((queryKey) =>
+      client.setQueryData(queryKey, { live: false }),
+    );
+    const { result } = renderHook(() => useRetryVersion("a1"), {
+      wrapper: Wrapper,
+    });
+
+    await act(() => result.current.mutateAsync({ versionId: "v1" }));
+
+    expect(axios.post).toHaveBeenCalledWith(
+      "/simulate/agent-definitions/a1/versions/v1/retry/",
+      {},
+    );
+    expect(client.getQueryState(own).isInvalidated).toBe(true);
+    expect(client.getQueryState(ownOther).isInvalidated).toBe(true);
+    expect(client.getQueryState(other).isInvalidated).toBe(false);
   });
 });
 

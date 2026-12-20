@@ -57,14 +57,22 @@ vi.mock("src/utils/Mixpanel", () => ({
   PropertyName: {},
   trackEvent: vi.fn(),
 }));
-vi.mock("../common", async (importOriginal) => ({
-  ...(await importOriginal()),
-  getColumnConfig: ({ eachCol }) => ({
-    field: eachCol.id,
-    colId: eachCol.id,
-    headerName: eachCol.name,
-  }),
-}));
+vi.mock("../common", async (importOriginal) => {
+  const common = await importOriginal();
+  return {
+    ...common,
+    getColumnConfig: (params) => {
+      const { eachCol } = params;
+      if (eachCol.origin_type === "run_prompt")
+        return common.getColumnConfig(params);
+      return {
+        field: eachCol.id,
+        colId: eachCol.id,
+        headerName: eachCol.name,
+      };
+    },
+  };
+});
 vi.mock("../DataTabStatusBar", () => ({ default: Null }));
 // The real filter box keeps an enabled observer on the page-0 query, so every
 // invalidation of that query refetches it.
@@ -80,7 +88,6 @@ vi.mock("../DevelopFilters/DevelopFilterBox", async () => {
   };
 });
 vi.mock("../TopBanner", () => ({ default: Null }));
-vi.mock("../DatapointDrawerV2/DatapointDrawerV2", () => ({ default: Null }));
 vi.mock("../AddRowData", () => ({ default: Null }));
 vi.mock("../EditColumnName", () => ({ default: Null }));
 vi.mock("../EditColumnType", () => ({ default: Null }));
@@ -114,12 +121,22 @@ vi.mock(
 
 import { getDatasetQueryKey } from "src/api/develop/develop-detail";
 import logger from "src/utils/logger";
+import { useDevelopSearchStore } from "../../states";
 import DevelopDataV2 from "../DevelopDataV2";
 import { DUMMY_ROWS } from "../common";
 
 ModuleRegistry.registerModules([AllCommunityModule, AllEnterpriseModule]);
 
 const COLUMNS = [{ id: "col-a", name: "question", status: "Completed" }];
+const PROMPT = {
+  ...COLUMNS[0],
+  origin_type: "run_prompt",
+  source_id: "prompt-1",
+  data_type: "text",
+  is_visible: true,
+  status: "Running",
+};
+const firstPage = getDatasetQueryKey("dataset-1", 0, [], [], "");
 const ROW_IDS = ["row-1", "row-2", "row-3"];
 const PLACEHOLDER_IDS = DUMMY_ROWS.map(({ rowId }) => String(rowId));
 
@@ -135,12 +152,17 @@ const detailResponse = (_url, { params }) => {
       result = { ...result, table: [], metadata: { total_rows: 0 } };
     }
   } else if (kind === "columns") {
-    result = { column_config: COLUMNS };
+    result = { column_config: server.columns };
   } else {
     result = {
-      column_config: COLUMNS,
-      table: ROW_IDS.map((row_id) => ({ row_id, "col-a": { cell_value: 1 } })),
-      metadata: { total_rows: ROW_IDS.length },
+      column_config: server.columns,
+      table: (params.current_page_index ? ["row-31"] : ROW_IDS).map(
+        (row_id) => ({
+          row_id,
+          "col-a": { cell_value: "reply" },
+        }),
+      ),
+      metadata: { total_rows: params.current_page_index ? 31 : ROW_IDS.length },
     };
   }
   return new Promise((resolve) => {
@@ -188,6 +210,7 @@ describe("DevelopDataV2 while an uploaded file is processing", () => {
     vi.useFakeTimers();
     gridState.api = null;
     server.requests = [];
+    server.columns = COLUMNS;
     server.isDone = () => false;
     server.delayMs = () => 0;
     getMock.mockReset();
@@ -195,7 +218,190 @@ describe("DevelopDataV2 while an uploaded file is processing", () => {
   });
 
   afterEach(() => {
+    useDevelopSearchStore.getState().setSearch("");
     vi.useRealTimers();
+  });
+
+  it.each(["Completed", "Failed"])(
+    "shows %s when search finishes the run before the first poll",
+    async (status) => {
+      server.isDone = () => true;
+      server.columns = [PROMPT];
+      const client = createClient();
+      const view = renderGrid(client);
+      await advance(1000);
+      expect(
+        view.getByRole("status", { name: "Run Prompt: Running" }),
+      ).toBeInTheDocument();
+      const table = client.getQueryData(firstPage).data.result.table;
+      useDevelopSearchStore.getState().setSearch("reply");
+      server.columns = [{ ...PROMPT, status }];
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      const before = server.requests.length;
+      act(() => gridState.api.onFilterChanged());
+      await advance(1500);
+      expect(server.requests.slice(before)).toContain("page:done");
+      const settled = server.requests.length;
+      await advance(15000);
+      expect(server.requests).toHaveLength(settled);
+      expect(
+        view.getByRole("status", { name: /Run Prompt:/ }),
+      ).toHaveAccessibleName("Run Prompt: " + status);
+      expect(client.getQueryData(firstPage).data.result.table).toBe(table);
+    },
+  );
+
+  const nextBlock = () => {
+    const api = gridState.api;
+    const success = vi.fn();
+    const load = api.getGridOption("serverSideDatasource").getRows({
+      api,
+      request: { startRow: 30, sortModel: [] },
+      success,
+    });
+    return { load, success };
+  };
+
+  it.each(["Completed", "Failed"])(
+    "syncs %s from the next block without replacing first-page rows",
+    async (status) => {
+      server.isDone = () => true;
+      server.columns = [PROMPT];
+      const client = createClient();
+      const view = renderGrid(client);
+      await advance(1000);
+      const table = client.getQueryData(firstPage).data.result.table;
+      server.columns = [{ ...PROMPT, status }];
+      await client.invalidateQueries({
+        queryKey: firstPage,
+        exact: true,
+        refetchType: "none",
+      });
+      const { load, success } = nextBlock();
+      await advance(1000);
+      await load;
+      expect(success.mock.calls[0][0].rowData[0].row_id).toBe("row-31");
+      expect(client.getQueryState(firstPage).isInvalidated).toBe(true);
+      expect(client.getQueryData(firstPage).data.result.table).toBe(table);
+      expect(
+        view.getByRole("status", { name: /Run Prompt:/ }),
+      ).toHaveAccessibleName("Run Prompt: " + status);
+      const settled = server.requests.length;
+      await advance(10000);
+      expect(server.requests).toHaveLength(settled);
+    },
+  );
+
+  it.each(["cached", "delayed"])(
+    "ignores a %s terminal block during a rerun",
+    async (kind) => {
+      server.isDone = () => true;
+      server.columns = [PROMPT];
+      const client = createClient();
+      const view = renderGrid(client);
+      await advance(1000);
+      server.columns = [{ ...PROMPT, status: "Completed" }];
+      if (kind === "cached") {
+        client.setQueryData(getDatasetQueryKey("dataset-1", 1, [], [], ""), {
+          data: {
+            result: {
+              column_config: server.columns,
+              table: [{ row_id: "row-31" }],
+              metadata: { total_rows: 31 },
+            },
+          },
+        });
+      } else {
+        server.delayMs = () => 1500;
+      }
+      const before = server.requests.length;
+      const { load, success } = nextBlock();
+      await advance(250);
+      expect(server.requests.length - before).toBe(kind === "cached" ? 0 : 1);
+      server.delayMs = () => 0;
+      server.columns = [PROMPT];
+      if (kind === "delayed")
+        void client.refetchQueries({ queryKey: firstPage, exact: true });
+      await advance(2000);
+      await load;
+      expect(success).toHaveBeenCalledOnce();
+      expect(
+        view.getByRole("status", { name: /Run Prompt:/ }),
+      ).toHaveAccessibleName("Run Prompt: Running");
+      server.columns = [{ ...PROMPT, status: "Failed" }];
+      await advance(6000);
+      expect(
+        view.getByRole("status", { name: /Run Prompt:/ }),
+      ).toHaveAccessibleName("Run Prompt: Failed");
+    },
+  );
+
+  it.each([
+    ["Running", "Completed", ""],
+    ["Queued", "Failed", "reply"],
+  ])(
+    "updates the Run Prompt leaf header from %s to %s on poll",
+    async (initial, terminal, search) => {
+      server.isDone = () => true;
+      const prompt = {
+        ...COLUMNS[0],
+        origin_type: "run_prompt",
+        source_id: "prompt-1",
+        data_type: "text",
+        is_visible: true,
+      };
+      server.columns = [{ ...prompt, status: initial }];
+      const view = renderGrid();
+      await advance(1000);
+      expect(
+        view.getByRole("status", { name: "Run Prompt: " + initial }),
+      ).toBeInTheDocument();
+      // A search makes the polled page key differ from the header query.
+      useDevelopSearchStore.getState().setSearch(search);
+      server.columns = [{ ...prompt, status: terminal }];
+      await advance(6000);
+      expect(
+        view.getByRole("status", { name: "Run Prompt: " + terminal }),
+      ).toBeInTheDocument();
+      expect(view.queryByLabelText("Run Prompt: " + initial)).toBeNull();
+    },
+  );
+
+  it("does not let an old terminal response stop polling a rerun", async () => {
+    server.isDone = () => true;
+    const prompt = {
+      ...COLUMNS[0],
+      origin_type: "run_prompt",
+      data_type: "text",
+      is_visible: true,
+      status: "Running",
+    };
+    server.columns = [prompt];
+    const client = createClient();
+    const view = renderGrid(client);
+    await advance(1000);
+    useDevelopSearchStore.getState().setSearch("reply");
+    server.delayMs = (_, kind) => (kind === "page" ? 2500 : 0);
+    server.columns = [{ ...prompt, status: "Completed" }];
+    await advance(5000);
+    // The unfiltered page was refetched after the user started a new run.
+    server.columns = [prompt];
+    server.delayMs = () => 0;
+    void client.refetchQueries({
+      queryKey: getDatasetQueryKey("dataset-1", 0, [], [], ""),
+      exact: true,
+    });
+    await advance(2500);
+    expect(
+      view.getByRole("status", { name: "Run Prompt: Running" }),
+    ).toBeInTheDocument();
+    server.columns = [{ ...prompt, status: "Failed" }];
+    await advance(5000);
+    expect(
+      view.getByRole("status", { name: "Run Prompt: Failed" }),
+    ).toBeInTheDocument();
   });
 
   it("waits for a mounted grid before refreshing rows", async () => {
@@ -287,6 +493,7 @@ describe("DevelopDataV2 saved-evals warm-up", () => {
     vi.useFakeTimers();
     gridState.api = null;
     server.requests = [];
+    server.columns = COLUMNS;
     server.isDone = () => true;
     server.delayMs = () => 0;
     getMock.mockReset();
@@ -312,5 +519,46 @@ describe("DevelopDataV2 saved-evals warm-up", () => {
         notifyOnChangeProps: [],
       }),
     );
+  });
+
+  it("resolves top rows with empty data while synthetic generation is in progress and purges into real rows at 100%", async () => {
+    let pct = 40;
+    getMock.mockReset();
+    getMock.mockImplementation((_url, { params }) => {
+      const kind = params.column_config_only ? "columns" : "page";
+      if (kind === "columns") {
+        return Promise.resolve({
+          data: {
+            result: { column_config: COLUMNS, is_processing_data: false },
+          },
+        });
+      }
+      return Promise.resolve({
+        data: {
+          result: {
+            column_config: COLUMNS,
+            synthetic_dataset: true,
+            synthetic_dataset_percentage: pct,
+            is_processing_data: false,
+            table:
+              pct === 100
+                ? ROW_IDS.map((row_id) => ({
+                    row_id,
+                    "col-a": { cell_value: 1 },
+                  }))
+                : [],
+            metadata: { total_rows: pct === 100 ? ROW_IDS.length : 0 },
+          },
+        },
+      });
+    });
+
+    renderGrid();
+    await advance(1000);
+    expect(gridRowIds()).toEqual([]);
+
+    pct = 100;
+    await advance(30000);
+    expect(gridRowIds()).toEqual(ROW_IDS);
   });
 });

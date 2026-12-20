@@ -31,9 +31,8 @@ var (
 // its request translation:
 //   - openai, azure: the canonical request is marshalled as sent, Extra
 //     fields included, so every feature reaches the upstream.
-//   - anthropic: tools, output_config.format and image blocks are built;
-//     input_audio is dropped with a warning; no thinking config and no
-//     cache_control are sent (the adapter sends no prompt caching yet).
+//   - anthropic: tools, output_config.format, image blocks and cache_control
+//     are built; input_audio is dropped with a warning; no thinking config is sent.
 //   - gemini: tools, responseSchema, inline image and audio data, and
 //     thinkingConfig from reasoning_effort; no explicit cache control.
 //   - bedrock: tools, an output_config JSON schema and images, on both the
@@ -44,7 +43,7 @@ var (
 var chatFeatures = map[string]Features{
 	"openai":    allFeatures,
 	"azure":     allFeatures,
-	"anthropic": {Stream: true, Tools: true, JSONSchema: true, Vision: true},
+	"anthropic": {Stream: true, Tools: true, JSONSchema: true, Vision: true, PromptCaching: true},
 	"gemini":    {Stream: true, Tools: true, JSONSchema: true, Vision: true, AudioInput: true, Reasoning: true},
 	"bedrock":   {Stream: true, Tools: true, JSONSchema: true, Vision: true},
 	"cohere":    {Stream: true, Tools: true},

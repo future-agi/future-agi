@@ -63,9 +63,10 @@ const { useEnvironmentsStore, resetEnvironmentsStore } = await import(
 );
 const { emptyEnvState } = await import("../../store/envState");
 const { seedFromTemplate } = await import("../helpers/seedEnvState");
-const { PIPELINE_CHECKS_COPY } = await import(
+const { CONSOLE_COPY, PIPELINE_CHECKS_COPY } = await import(
   "../../buildEnvironment/build.constants"
 );
+const { REVIEW_COPY } = await import("../designReview/designReview.constants");
 const environmentModule = await import(
   "src/api/simulate-environments/environment"
 );
@@ -1906,11 +1907,11 @@ describe("EnvironmentWorkspace route shell", () => {
     renderWorkspace("/dashboard/simulate/environments/job-build");
     expect(await screen.findByText("Source failed")).toBeInTheDocument();
     expect(
+      await screen.findByText("Total source size exceeds the build limit."),
+    ).toBeInTheDocument();
+    expect(
       screen.getAllByText("Password-protected PDFs can't be read."),
     ).toHaveLength(1);
-    expect(
-      screen.getByText("Total source size exceeds the build limit."),
-    ).toBeInTheDocument();
   });
 
   it("does not show Awaiting approval on awaiting_source_review when no source review id is present", async () => {
@@ -2235,6 +2236,84 @@ describe("EnvironmentWorkspace route shell", () => {
       "/dashboard/simulate/environments/job-build",
     );
   }, 12000);
+
+  it("keeps a draft typed while awaiting approval once the environment goes live", async () => {
+    const user = userEvent.setup();
+    const AWAITING_JOB = {
+      ...BUILDING_JOB,
+      job: {
+        ...BUILDING_JOB.job,
+        metadata: {
+          ...BUILDING_JOB.job.metadata,
+          design_review: { status: "awaiting_approval" },
+          source_review: { id: "review-1", state: "accepted", revision: 1 },
+        },
+      },
+      status: { stage: "awaiting_approval", created_at: NOW },
+    };
+    const LIVE_JOB = {
+      ...AWAITING_JOB,
+      job: {
+        ...AWAITING_JOB.job,
+        metadata: {
+          ...AWAITING_JOB.job.metadata,
+          design_review: { status: "approved" },
+        },
+      },
+      status: { stage: "completed", created_at: NOW },
+      platform: { run_test_id: "rt2", test_execution_id: "ex2" },
+      scenarios: [JOB_SCENARIO],
+    };
+    let currentJob = AWAITING_JOB;
+    getHarnessJob.mockImplementation(() => Promise.resolve(currentJob));
+    const fallback = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      url.endsWith("/design-review/")
+        ? Promise.resolve({
+            data: {
+              status: "awaiting_approval",
+              created_at: new Date().toISOString(),
+              tables: [],
+              tools: [],
+              rules: [{ id: "r1", text: "Greet the caller." }],
+              use_cases: [{ id: "u1", text: "Check an order." }],
+              actors: [],
+              unsupported: [],
+              edits: [],
+              brief: {},
+              revision: "a".repeat(64),
+            },
+          })
+        : fallback(url),
+    );
+
+    const { client } = renderWorkspace(
+      "/dashboard/simulate/environments/job-build",
+    );
+
+    expect(await screen.findByText("Greet the caller.")).toBeInTheDocument();
+    const awaitingComposer = await screen.findByPlaceholderText(
+      REVIEW_COPY.chatBlocked,
+    );
+    await user.type(awaitingComposer, "add a refund rule");
+    expect(awaitingComposer).toHaveValue("add a refund rule");
+
+    currentJob = LIVE_JOB;
+    await act(() =>
+      client.invalidateQueries({ queryKey: ["harness-job", "job-build"] }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Run simulation/ }),
+      ).toBeEnabled(),
+    );
+    expect(screen.queryByText("Review the design")).toBeNull();
+    expect(screen.queryByPlaceholderText(REVIEW_COPY.chatBlocked)).toBeNull();
+    expect(screen.getByPlaceholderText(CONSOLE_COPY.placeholder)).toHaveValue(
+      "add a refund rule",
+    );
+  });
 
   it("locks a template-seeded env: no overflow, Fork to edit on Overview", async () => {
     seedClientEnv(TEMPLATE, seedFromTemplate(TEMPLATE, NOW));

@@ -25,21 +25,69 @@ const STATE_RANK = { active: 0, recovery_required: 1, hibernated: 2 };
 
 const text = (value) => (typeof value === "string" ? value : "");
 
-/** True when the name, id or image holds the search words (any case). */
+/** Sorted `{ key, value, tag }` entries from `sandbox.metadata` or `sandbox.labels`. */
+export function sandboxLabels(sandbox) {
+  const raw =
+    sandbox?.metadata && typeof sandbox.metadata === "object" && !Array.isArray(sandbox.metadata)
+      ? sandbox.metadata
+      : sandbox?.labels && typeof sandbox.labels === "object" && !Array.isArray(sandbox.labels)
+        ? sandbox.labels
+        : null;
+  if (!raw) return [];
+  return Object.entries(raw)
+    .filter(
+      ([key, value]) =>
+        typeof key === "string" &&
+        key.trim().length > 0 &&
+        typeof value === "string",
+    )
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => ({ key, value, tag: `${key}=${value}` }));
+}
+
+/** Distinct sorted `{ tag, key, value, count }` label filters present across `sandboxes`. */
+export function availableLabelFilters(sandboxes) {
+  const byTag = new Map();
+  for (const sandbox of sandboxes || []) {
+    for (const entry of sandboxLabels(sandbox)) {
+      const existing = byTag.get(entry.tag);
+      if (existing) existing.count += 1;
+      else byTag.set(entry.tag, { ...entry, count: 1 });
+    }
+  }
+  return [...byTag.values()].sort((a, b) => a.tag.localeCompare(b.tag));
+}
+
+/** True when the name, id, image, or any label matches the search words (any case). */
 export function matchesSearch(sandbox, query) {
   const needle = text(query).trim().toLowerCase();
   if (!needle) return true;
-  return [sandbox.name, sandbox.id, sandbox.image].some((value) =>
-    text(value).toLowerCase().includes(needle),
+  if (
+    [sandbox.name, sandbox.id, sandbox.image].some((value) =>
+      text(value).toLowerCase().includes(needle),
+    )
+  ) {
+    return true;
+  }
+  return sandboxLabels(sandbox).some(({ key, value, tag }) =>
+    [tag, `${key}:${value}`, key, value].some((part) =>
+      part.toLowerCase().includes(needle),
+    ),
   );
 }
 
-export function filterSandboxes(sandboxes, { query = "", states = [] } = {}) {
-  return sandboxes.filter(
-    (sandbox) =>
-      (states.length === 0 || states.includes(sandbox.state)) &&
-      matchesSearch(sandbox, query),
-  );
+export function filterSandboxes(
+  sandboxes,
+  { query = "", states = [], labels = [] } = {},
+) {
+  return sandboxes.filter((sandbox) => {
+    if (states.length > 0 && !states.includes(sandbox.state)) return false;
+    if (labels.length > 0) {
+      const rowTags = new Set(sandboxLabels(sandbox).map((entry) => entry.tag));
+      if (!labels.every((wanted) => rowTags.has(wanted))) return false;
+    }
+    return matchesSearch(sandbox, query);
+  });
 }
 
 const byName = (a, b) =>

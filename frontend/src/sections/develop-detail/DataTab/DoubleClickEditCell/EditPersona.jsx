@@ -1,12 +1,6 @@
 import { LoadingButton } from "@mui/lab";
-import {
-  Box,
-  Button,
-  Divider,
-  Drawer,
-  IconButton,
-  Typography,
-} from "@mui/material";
+import { Box, Button, Divider, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import React from "react";
 import { FormProvider, useForm } from "react-hook-form";
@@ -24,7 +18,6 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import { ShowComponent } from "src/components/show";
 import { PersonaChatSettings } from "src/sections/persona/PersonaCreateEdit/PersonaChatSettings";
 import { AGENT_TYPES } from "src/sections/agents/constants";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const EditPersonaForm = ({
   editPersona,
@@ -146,16 +139,16 @@ const EditPersona = ({
   params,
 }) => {
   const simulationType =
-    params?.colDef?.col?.metadata?.simulationType ?? AGENT_TYPES.VOICE;
-  const covered = useDrawerCovered(open);
+    (params?.colDef?.context?.col ?? params?.colDef?.col)?.metadata
+      ?.simulationType ?? AGENT_TYPES.VOICE;
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
       onClose={onClose}
-      sx={coveredDrawerSx(covered)}
+      PaperProps={{ sx: { width: 700, height: "100vh", position: "fixed" } }}
     >
-      <Box sx={{ width: "700px", height: "100vh", position: "relative" }}>
+      <Box sx={{ width: "100%", height: "100vh", position: "relative" }}>
         <IconButton
           onClick={onClose}
           sx={{
@@ -177,7 +170,7 @@ const EditPersona = ({
           />
         )}
       </Box>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

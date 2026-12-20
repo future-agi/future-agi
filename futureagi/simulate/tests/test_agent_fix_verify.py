@@ -768,7 +768,13 @@ class TestVerifyRepeatedTrials:
         verdict = fix_run.candidates.get().verdict
         assert fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
         assert verdict["held_back_pass_rate"] is None
-        assert [tier["name"] for tier in verdict["tiers"]] == ["target", "must-pass"]
+        assert [tier["name"] for tier in verdict["tiers"]] == [
+            "target",
+            "must-pass",
+            "repeats",
+            "ceilings",
+            "model-lock",
+        ]
         assert verdict["tiers"][0]["status"] == "failed"
 
     def test_a_held_back_case_the_candidate_breaks_fails_the_held_back_check(
@@ -1024,9 +1030,9 @@ class TestVerifyHttpAndChainAggregation:
         assert verify_row["mode"] == "verify"
         assert verify_row["baseline_run"]["id"] == str(source_run.test_execution_id)
         assert verify_row["checked_version"]["id"] == str(v3.id)
-        assert verify_row["spent_credits"] == 35.0
+        assert verify_row["spent_credits"] == 0.35
         assert [c["attempt"] for c in verify_row["candidates"]] == [1, 2]
-        assert [c["cost_credits"] for c in verify_row["candidates"]] == [15.0, 20.0]
+        assert [c["cost_credits"] for c in verify_row["candidates"]] == [0.15, 0.2]
 
         # GET /agent-fix-runs/<run2.id>/ renders unified Candidate 1..2 with per-check-run costs
         detail_res = browser_client.get(f"{BASE}/{run2.id}/")
@@ -1040,11 +1046,11 @@ class TestVerifyHttpAndChainAggregation:
         assert detail["checked_version"]["id"] == str(v3.id)
         assert len(detail["candidates"]) == 2
         assert detail["candidates"][0]["attempt"] == 1
-        assert detail["candidates"][0]["cost_credits"] == 15.0
-        assert detail["candidates"][0]["check_runs"][0]["cost_credits"] == 15.0
+        assert detail["candidates"][0]["cost_credits"] == 0.15
+        assert detail["candidates"][0]["check_runs"][0]["cost_credits"] == 0.15
         assert detail["candidates"][1]["attempt"] == 2
-        assert detail["candidates"][1]["cost_credits"] == 20.0
-        assert detail["candidates"][1]["check_runs"][0]["cost_credits"] == 20.0
+        assert detail["candidates"][1]["cost_credits"] == 0.2
+        assert detail["candidates"][1]["check_runs"][0]["cost_credits"] == 0.2
         assert detail["retryable"] is False
 
         # Filter ?state=no_improvement keeps run1 (matching) even though newer run2 is READY
@@ -1062,7 +1068,7 @@ class TestVerifyHttpAndChainAggregation:
             .get()
         )
         unpreloaded = AgentFixRunSerializer(loaded_run2).data
-        assert unpreloaded["spent_credits"] == 35.0
+        assert unpreloaded["spent_credits"] == 0.35
 
         # Verify-change candidates explicitly refuse pull_request shipping
         winner_cand = run2.candidates.get()
@@ -1122,7 +1128,14 @@ class TestVerifyHttpAndChainAggregation:
             assert recheck.stage == "recheck_verify"
             assert prepare_recheck_candidate(str(recheck.id)) is False
 
-        assert layer.group_send.await_count == 1
+        # Dual-emit sends one logical stage_changed broadcast to both the
+        # environment-scoped group and the legacy org-wide group.
+        assert layer.group_send.await_count == 2
+        groups = {call.args[0] for call in layer.group_send.call_args_list}
+        assert groups == {
+            f"epoch_updates_{recheck.organization_id}_env_{recheck.environment_id}",
+            f"epoch_updates_{recheck.organization_id}",
+        }
         payload = layer.group_send.call_args.args[1]["payload"]
         assert payload["data"]["event"] == "stage_changed"
         assert payload["data"]["stage"] == "recheck_verify"

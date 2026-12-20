@@ -156,6 +156,8 @@ def test_2fa_verify_routes_are_admitted_under_signin_budget():
 
 
 def test_publish_key_revocation_sets_durable_marker_and_publishes():
+    import hashlib
+
     fake_conn = MagicMock()
     fake_conn.__enter__.return_value = fake_conn
     fake_conn.connection_pool.connection_kwargs = {}
@@ -163,9 +165,30 @@ def test_publish_key_revocation_sets_durable_marker_and_publishes():
     with patch("accounts.key_cache.redis.Redis.from_url", return_value=fake_conn):
         publish_key_revocation("ak-1", "sk-1")
 
-    assert fake_conn.set.call_count == 1
-    set_key = fake_conn.set.call_args.args[0]
-    assert set_key.startswith(FI_AUTH_REVOKE_KEY_PREFIX)
-    assert fake_conn.set.call_args.kwargs.get("ex") == FI_AUTH_REVOKE_TTL_SECONDS
-    assert fake_conn.publish.call_count == 1
-    assert fake_conn.publish.call_args.args[0] == FI_AUTH_REVOKE_CHANNEL
+    pipe = fake_conn.pipeline.return_value
+    set_calls = list(fake_conn.set.call_args_list) + list(pipe.set.call_args_list)
+    pub_calls = list(fake_conn.publish.call_args_list) + list(
+        pipe.publish.call_args_list
+    )
+    expected_api = f"apikey:{hashlib.sha256(b'ak-1').hexdigest()}"
+    expected_pair = hashlib.sha256(b"ak-1:sk-1").hexdigest()
+    assert {c.args[0] for c in set_calls} == {
+        f"{FI_AUTH_REVOKE_KEY_PREFIX}{expected_api}",
+        f"{FI_AUTH_REVOKE_KEY_PREFIX}{expected_pair}",
+    }
+    assert all(c.kwargs.get("ex") == FI_AUTH_REVOKE_TTL_SECONDS for c in set_calls)
+    assert {tuple(c.args) for c in pub_calls} == {
+        (FI_AUTH_REVOKE_CHANNEL, expected_api),
+        (FI_AUTH_REVOKE_CHANNEL, expected_pair),
+    }
+
+    fake_conn.reset_mock()
+    pipe.reset_mock()
+    with patch("accounts.key_cache.redis.Redis.from_url", return_value=fake_conn):
+        publish_key_revocation("ak-2", None)
+    expected_api2 = f"apikey:{hashlib.sha256(b'ak-2').hexdigest()}"
+    fake_conn.set.assert_called_once()
+    assert (
+        fake_conn.set.call_args.args[0] == f"{FI_AUTH_REVOKE_KEY_PREFIX}{expected_api2}"
+    )
+    fake_conn.publish.assert_called_once_with(FI_AUTH_REVOKE_CHANNEL, expected_api2)

@@ -57,7 +57,7 @@ export default function VideoPoster({ mediaRef }) {
             />
           ) : null}
           <Iconify
-            icon="mdi:play"
+            icon="solar:play-bold"
             width={14}
             sx={{
               position: "absolute",

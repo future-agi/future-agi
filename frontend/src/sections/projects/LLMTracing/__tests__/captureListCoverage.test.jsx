@@ -1,7 +1,10 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "src/utils/test-utils";
-import { parseTraceObserveListResponse, parseSessionObserveListResponse } from "src/api/project/observe-contracts";
+import {
+  parseTraceObserveListResponse,
+  parseSessionObserveListResponse,
+} from "src/api/project/observe-contracts";
 import CostCell from "../Renderers/CostCell";
 import TokenCell from "../Renderers/TokenCell";
 import SessionCellRenderer from "../../SessionsView/SessionCellRenderer";
@@ -12,46 +15,86 @@ import CustomTraceRenderer from "../Renderers/CustomTraceRenderer";
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("src/components/svg-color", () => ({ default: () => null }));
 vi.mock("../Renderers/useNavigationHandlers", () => ({
-  useNavigationHandlers: () => ({ handleTraceClick: vi.fn(), handleSpanClick: vi.fn() }),
+  useNavigationHandlers: () => ({
+    handleTraceClick: vi.fn(),
+    handleSpanClick: vi.fn(),
+  }),
 }));
 
 const coverage = (request_count) => ({
-  scope: "observed_requests", source_summary_present: true,
-  request_count, coverage_unknown: true,
+  scope: "observed_requests",
+  source_summary_present: true,
+  request_count,
+  coverage_unknown: true,
 });
+const explain = (count) =>
+  `${
+    count
+      ? `Counts only the ${count} model calls we received.`
+      : "We haven't received any model calls."
+  } The agent's own run summary isn't added, so the real total may be higher.`;
 const body = (rows, companion) => ({
   status: true,
-  result: { metadata: { total_rows: rows.length }, table: rows, config: [],
+  result: {
+    metadata: { total_rows: rows.length },
+    table: rows,
+    config: [],
     ...(companion ? { trace_capture_coverage: companion } : {}),
   },
 });
 
 const traceRow = (count, cost, total_tokens) => {
-  const raw = { project_id: "project", trace_id: "same", cost, total_tokens,
-    "eval-config": { pass: 2 }, "arbitrary.attribute": [1, "value"] };
-  return parseTraceObserveListResponse(body([raw], { project: { same: coverage(count) } }))
-    .table.map(boundObserveListRow)[0];
+  const raw = {
+    project_id: "project",
+    trace_id: "same",
+    cost,
+    total_tokens,
+    "eval-config": { pass: 2 },
+    "arbitrary.attribute": [1, "value"],
+  };
+  return parseTraceObserveListResponse(
+    body([raw], { project: { same: coverage(count) } }),
+  ).table.map(boundObserveListRow)[0];
 };
 
 describe("typed capture companion reaches actual list cells", () => {
   it("keeps project identities, dynamic eval cells and numeric values intact", () => {
-    const parsed = parseTraceObserveListResponse(body([
-      { project_id: "p", trace_id: "same", cost: 0, "eval-config": { fail: 3 } },
-      { project_id: "q", trace_id: "same", cost: 1.25 },
-    ], { p: { same: coverage(0) }, q: { same: coverage(3) } }));
-    expect(parsed.table.map((r) => r._captureCoverage.request_count)).toEqual([0, 3]);
+    const parsed = parseTraceObserveListResponse(
+      body(
+        [
+          {
+            project_id: "p",
+            trace_id: "same",
+            cost: 0,
+            "eval-config": { fail: 3 },
+          },
+          { project_id: "q", trace_id: "same", cost: 1.25 },
+        ],
+        { p: { same: coverage(0) }, q: { same: coverage(3) } },
+      ),
+    );
+    expect(parsed.table.map((r) => r._captureCoverage.request_count)).toEqual([
+      0, 3,
+    ]);
     expect(parsed.table.map((r) => r.cost)).toEqual([0, 1.25]);
     expect(parsed.table[0]["eval-config"]).toEqual({ fail: 3 });
-    expect(traceRow(3, null, 43071)["arbitrary.attribute"]).toEqual([1, "value"]);
+    expect(traceRow(3, null, 43071)["arbitrary.attribute"]).toEqual([
+      1,
+      "value",
+    ]);
   });
 
   it("rejects invalid generated sidecars instead of accepting arbitrary row JSON", () => {
-    expect(() => parseTraceObserveListResponse(body([], {
-      p: { same: { ...coverage(0), request_count: -1 } },
-    }))).toThrow();
-    const row = parseTraceObserveListResponse(body([
-      { cost: 0, capture_coverage: coverage(0) },
-    ])).table[0];
+    expect(() =>
+      parseTraceObserveListResponse(
+        body([], {
+          p: { same: { ...coverage(0), request_count: -1 } },
+        }),
+      ),
+    ).toThrow();
+    const row = parseTraceObserveListResponse(
+      body([{ cost: 0, capture_coverage: coverage(0) }]),
+    ).table[0];
     const { container } = render(<CostCell value={0} data={row} />);
     expect(container.textContent).toBe("$0.00");
   });
@@ -63,15 +106,20 @@ describe("typed capture companion reaches actual list cells", () => {
   ])("renders source-only, late children and replay without a completeness claim (%s)",
     (count, cost, tokens, costLabel, tokenLabel) => {
       const row = traceRow(count, cost, tokens);
-      const { rerender, container } = render(<CostCell value={cost} data={row} />);
+      const { rerender, container } = render(
+        <CostCell value={cost} data={row} />,
+      );
       expect(container.textContent).toBe(costLabel);
       rerender(<TokenCell value={tokens} data={row} />);
       expect(container.textContent).toBe(tokenLabel);
       expect(row.cost).toBe(cost);
       expect(row.total_tokens).toBe(tokens);
-      rerender(<TokenCell value={tokens} data={traceRow(count, cost, tokens)} />);
+      rerender(
+        <TokenCell value={tokens} data={traceRow(count, cost, tokens)} />,
+      );
       expect(container.textContent).toBe(tokenLabel);
-    });
+    },
+  );
 
   it.each([
     [0, 0, "$0.00*"],
@@ -79,8 +127,16 @@ describe("typed capture companion reaches actual list cells", () => {
     [3, 1.25, "$1.25*"],
   ])("dispatches qualified cost through the actual grid selector (%s, %s)",
     async (count, cost, label) => {
-      const colDef = getTraceListColumnDefs({ id: "cost", name: "Total Cost", isVisible: true });
-      const params = { colDef, value: cost, data: traceRow(count, cost, 43071) };
+      const colDef = getTraceListColumnDefs({
+        id: "cost",
+        name: "Total Cost",
+        isVisible: true,
+      });
+      const params = {
+        colDef,
+        value: cost,
+        data: traceRow(count, cost, 43071),
+      };
       const selected = colDef.cellRendererSelector(params);
       expect(selected?.component).toBe(CustomTraceRenderer);
       const Renderer = selected.component;
@@ -94,7 +150,8 @@ describe("typed capture companion reaches actual list cells", () => {
         `${received} The agent's own run summary isn't added, so the real total may be higher.`,
       );
       expect(params.data.cost).toBe(cost);
-    });
+    },
+  );
 
   it("keeps legacy null prices and unrelated empty cells on the original grid path", () => {
     for (const id of ["cost", "input", "output"]) {
@@ -105,6 +162,36 @@ describe("typed capture companion reaches actual list cells", () => {
       expect(colDef.valueFormatter(params)).toBe("-");
     }
   });
+
+  it.each([
+    ["cost_status", { cost_status: "unknown", price_known: false }],
+    ["price_known", { price_known: false }],
+  ])(
+    "dispatches a reported unknown price through the actual grid selector (%s)",
+    (_, signal) => {
+      const colDef = getTraceListColumnDefs({
+        id: "cost",
+        name: "Total Cost",
+        isVisible: true,
+      });
+      const data = parseTraceObserveListResponse(
+        body([
+          {
+            project_id: "project",
+            trace_id: "unpriced",
+            cost: null,
+            ...signal,
+          },
+        ]),
+      ).table.map(boundObserveListRow)[0];
+      const params = { colDef, value: null, data };
+      const selected = colDef.cellRendererSelector(params);
+      expect(selected?.component).toBe(CustomTraceRenderer);
+      const Renderer = selected.component;
+      const { container } = render(<Renderer {...params} />);
+      expect(container.textContent).toBe("Unknown");
+    },
+  );
 
   it("explains the literal observed count, not an inferred complete turn", async () => {
     render(<CostCell value={0} data={traceRow(0, 0, 0)} />);
@@ -149,7 +236,13 @@ describe("typed capture companion reaches actual list cells", () => {
     expect(container.textContent).toBe("-");
     rerender(<CostCell value={null} data={{}} />);
     expect(container.textContent).toBe("-");
-    rerender(<SessionCellRenderer column={{ colId: "total_cost" }} value={0} data={{}} />);
+    rerender(
+      <SessionCellRenderer
+        column={{ colId: "total_cost" }}
+        value={0}
+        data={{}}
+      />,
+    );
     expect(container.textContent).toBe("$0.00");
   });
 });

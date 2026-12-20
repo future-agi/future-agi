@@ -24,7 +24,7 @@ from model_hub.models.error_localizer_model import (
 )
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_span
 from tfc.middleware.workspace_context import clear_workspace_context
-from tfc.utils.ssrf_guard import SsrfResponse
+from tfc.utils.ssrf_guard import SsrfBlocked, SsrfResponse
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 from tracer.models.observation_span import (
@@ -659,14 +659,15 @@ def test_authenticated_edits_keep_sibling_config_localization(
 
 
 class _MediaHost:
-    """Record transaction state when input-type detection fetches the recording."""
+    """Record transaction state while serving the input type reader's media."""
 
     def __init__(self):
         self.fetches = []
         self.during_fetch = None
 
-    def fetch(self, url, *, method, **kwargs):
-        assert url == RECORDING_URL
+    def fetch(self, url, *, method="GET", **kwargs):
+        if url != RECORDING_URL:
+            raise SsrfBlocked("Not the recording URL")
         assert method == "GET"
         pg = connection.connection
         status = None if pg is None else pg.info.transaction_status

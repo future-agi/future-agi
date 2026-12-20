@@ -121,21 +121,19 @@ class TestMiddlewareRequestPathRedaction:
             assert slow[0]["path"] == expected
             assert secret_part not in slow[0]["path"]
 
-    def test_auth_monitoring_middleware_redacts_update_detail_and_token_paths(self):
+    def test_auth_monitoring_middleware_omits_detail_and_token_paths(self):
         rf = RequestFactory()
         middleware = AuthMonitoringMiddleware(
             lambda _req: HttpResponse("forbidden", status=403)
         )
 
-        for req, expected, secret_part in [
+        for req, secret_part in [
             (
                 rf.patch(f"/tracer/trace/{TRACE_UUID}/"),
-                "/tracer/trace/:id/",
                 TRACE_UUID,
             ),
             (
                 rf.get(f"/tracer/shared/{SHARE_TOKEN}/"),
-                "/tracer/shared/[token]/",
                 SHARE_TOKEN,
             ),
         ]:
@@ -144,8 +142,10 @@ class TestMiddlewareRequestPathRedaction:
                 middleware(req)
 
             assert len(logs) == 1
-            assert expected in logs[0]["event"]
-            assert secret_part not in logs[0]["event"]
+            assert logs[0]["event"] == "auth_failure"
+            assert logs[0]["status_code"] == 403
+            assert secret_part not in str(logs[0])
+            assert "alice" not in str(logs[0])
 
     def test_ee_feature_middleware_redacts_update_detail_and_token_paths(
         self, monkeypatch

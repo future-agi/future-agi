@@ -73,7 +73,7 @@ describe("SpanTreeTimeline eval verdicts", () => {
     renderTimeline([{ eval_name: "Tone", score: null, result: ["neutral"] }]);
 
     expect(screen.queryByText("0/1")).not.toBeInTheDocument();
-    expect(icons()).toContain("mdi:shield-outline");
+    expect(icons()).toContain("solar:shield-linear");
     expect(icons()).not.toContain("solar:shield-warning-linear");
     expect(icons()).not.toContain("solar:shield-check-linear");
   });

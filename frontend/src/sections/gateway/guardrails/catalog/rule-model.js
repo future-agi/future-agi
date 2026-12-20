@@ -117,26 +117,56 @@ function checksArrayToObject(checks) {
 const isStoredChecksList = (saved) =>
   Array.isArray(saved?.checks) && saved.checks.length > 0;
 
-/** The section as a `checks` map keyed by catalog name, whatever its shape. */
+/**
+ * The section as a `checks` map keyed by catalog name, whatever its shape. A
+ * rule sits next to the policy sync's checks list unless the list has a check
+ * of its catalog name, which the push runs instead. Of rules sharing a catalog
+ * name (aliases included), the last one is shown, the one storedEntry and
+ * savedList edit.
+ */
 export function normalizeGuardrails(raw) {
   if (!raw) return { checks: {} };
   if (isPlainObject(raw.checks) && Object.keys(raw.checks).length > 0) {
     return raw;
   }
-  if (Array.isArray(raw.checks) && raw.checks.length > 0) {
-    return { ...raw, checks: checksArrayToObject(raw.checks) };
-  }
+  const checks =
+    Array.isArray(raw.checks) && raw.checks.length > 0
+      ? checksArrayToObject(raw.checks)
+      : { ...(isPlainObject(raw.checks) ? raw.checks : {}) };
+  const listed = new Set(Object.keys(checks));
   const rules = raw.rules;
-  if (!Array.isArray(rules) || rules.length === 0) {
-    return { ...raw, checks: isPlainObject(raw.checks) ? raw.checks : {} };
+  if (Array.isArray(rules) && rules.length > 0) {
+    rules.forEach((rule) => {
+      if (!rule?.name) return;
+      const catalogName = RULE_TO_CATALOG[rule.name] || rule.name;
+      if (!listed.has(catalogName)) {
+        checks[catalogName] = ruleAsCheck(rule);
+      }
+    });
   }
-  const checks = { ...(isPlainObject(raw.checks) ? raw.checks : {}) };
-  rules.forEach((rule) => {
-    if (!rule?.name) return;
-    const catalogName = RULE_TO_CATALOG[rule.name] || rule.name;
-    checks[catalogName] = ruleAsCheck(rule);
-  });
   return { ...raw, checks };
+}
+
+/**
+ * The catalog names a section holds as rules beside a non-empty policy-sync
+ * checks list: the rules whose catalog name the list does not have. Empty when
+ * the section has no such list.
+ */
+export function rulesBesideChecksList(saved) {
+  if (!isStoredChecksList(saved) || !Array.isArray(saved?.rules)) {
+    return new Set();
+  }
+  const listed = new Set(
+    saved.checks
+      .filter((entry) => isPlainObject(entry) && entry.name)
+      .map((entry) => RULE_TO_CATALOG[entry.name] || entry.name),
+  );
+  return new Set(
+    saved.rules
+      .filter((rule) => isPlainObject(rule) && rule.name)
+      .map((rule) => RULE_TO_CATALOG[rule.name] || rule.name)
+      .filter((catalogName) => !listed.has(catalogName)),
+  );
 }
 
 /**
@@ -292,19 +322,9 @@ function configForEditedFields(meta, form, check, asMap) {
   );
 }
 
-/**
- * The stored entry a row shows: of the section's checks list when it has one
- * (the push reads that and ignores rules), else of its rules, the last entry
- * whose name is the row's catalog name or an alias of it. normalizeGuardrails
- * keeps that one, the config push sends that one, and update-guardrail edits
- * that one in a checks list (guardrail_policy_checks._list_index).
- */
-function storedEntry(saved, catalogName) {
-  const entries = isStoredChecksList(saved)
-    ? saved.checks
-    : Array.isArray(saved?.rules)
-      ? saved.rules
-      : [];
+// The last entry of a list whose name is the catalog name or an alias of it.
+function lastEntryOf(entries, catalogName) {
+  if (!Array.isArray(entries)) return null;
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i];
     if (
@@ -319,20 +339,39 @@ function storedEntry(saved, catalogName) {
 }
 
 /**
+ * The stored entry a row shows, and the list it is in: the section's checks
+ * list when that has the row's catalog name, else its rules (a rule beside the
+ * checks list, or a section with no checks list). Of either, the last entry
+ * whose name is the row's catalog name or an alias of it: normalizeGuardrails
+ * shows that one, and update-guardrail edits that one in a checks list
+ * (guardrail_policy_checks._list_index).
+ */
+function storedEntry(saved, catalogName) {
+  const listed = isStoredChecksList(saved)
+    ? lastEntryOf(saved.checks, catalogName)
+    : null;
+  if (listed) return { entry: listed, inChecksList: true };
+  const rule = lastEntryOf(saved?.rules, catalogName);
+  return rule ? { entry: rule, inChecksList: false } : null;
+}
+
+/**
  * The update-guardrail body for one rule, built from the stored entry the
- * drawer shows (storedEntry). On a rules list update-guardrail stores the
- * rule as sent (`rules[i] = updated`), so everything the stored rule had is
- * carried over: its `_policy` (where its encrypted credentials live; without
- * it the push cannot resolve the "__encrypted__" placeholders), mode and any
- * config keys the form does not show. On the policy sync's checks list it
- * merges what is sent over the stored entry (edit_in_checks_list), so only
- * the fields the form changed are sent, the threshold as `threshold`, and
- * nothing (null) when the form changed none. No stage is added: the gateway
- * never receives one, and runs an organization's check where its type runs.
- * A rule the section does not hold yet is sent whole, from the form.
+ * drawer shows (storedEntry). On a rules list, a rule beside a checks list
+ * included, update-guardrail stores the rule as sent (`rules[i] = updated`),
+ * so everything the stored rule had is carried over: its `_policy` (where its
+ * encrypted credentials live; without it the push cannot resolve the
+ * "__encrypted__" placeholders), stage, mode and any config keys the form
+ * does not show. On the policy sync's checks list it merges what is sent over
+ * the stored entry (edit_in_checks_list), so only the fields the form changed
+ * are sent, the threshold as `threshold`, and nothing (null) when the form
+ * changed none. No stage is added: the gateway never receives one, and runs an
+ * organization's check where its type runs. A rule the section does not hold
+ * yet is sent whole, from the form.
  */
 export function ruleBodyForSave({ saved, check, meta, catalogName, form }) {
-  const base = storedEntry(saved, catalogName);
+  const stored = storedEntry(saved, catalogName);
+  const base = stored?.entry || null;
   const ruleName = base?.name || check?._originalName || check?.name;
   const shown = base
     ? formValuesFor(
@@ -361,7 +400,7 @@ export function ruleBodyForSave({ saved, check, meta, catalogName, form }) {
     if (value !== shown[key]) edit[key] = value;
   });
   if (!sameConfig(config, base.config)) edit.config = config;
-  if (isStoredChecksList(saved)) {
+  if (stored.inChecksList) {
     return Object.keys(edit).length ? { name: ruleName, config: edit } : null;
   }
   return { name: ruleName, config: { ...base, ...edit } };

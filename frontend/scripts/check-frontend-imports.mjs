@@ -1,3 +1,5 @@
+/* eslint-env node */
+/* eslint-disable no-console */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,10 +19,25 @@ const ALL_EXTS = [
 const CODE_EXTS = [".js", ".jsx", ".ts", ".tsx", ".mjs"];
 const INDEX_FILES = ["index.js", "index.jsx", "index.ts", "index.tsx"];
 
+export const DEFAULT_DIST_TEST_FIXTURE_MARKERS = Object.freeze([
+  "src/test-fixtures/",
+  "gpt-6-luna-2026-09",
+  "call_1b_000003_1",
+  "call_1a_000003_1",
+  "cm_alice_mbp14",
+  "that ran some seeded runs; shown on those runs only.",
+  "Use the acme-support-sandbox tools to look up orders, customers, refunds and tickets.",
+  "Our whole team is locked out since this morning's SSO change.",
+]);
+
 function isTestOrStoryPath(filePath) {
   return /(?:^|\/)(?:__tests__|__mocks__)(?:\/|$)|\.(?:test|spec|stories)\.[cm]?[jt]sx?$/.test(
     filePath.replaceAll("\\", "/"),
   );
+}
+
+function isTestFilePath(filePath) {
+  return /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(filePath.replaceAll("\\", "/"));
 }
 
 /**
@@ -166,18 +183,51 @@ function walkFiles(dir, out = []) {
   return out;
 }
 
-function extractRelativeSpecifiers(strippedSource) {
+function extractStaticSpecifiers(strippedSource) {
   const specs = [];
-  const patterns = [
-    /(?:^|[;\n])\s*(?:import|export)\s+(?:type\s+)?(?:[^"';\n]*?\s+from\s+)?["'](\.{1,2}\/[^"']+|src\/[^"']+)["']/g,
-    /\bimport\s*\(\s*["'](\.{1,2}\/[^"']+|src\/[^"']+)["']\s*\)/g,
-  ];
-  for (const re of patterns) {
-    for (const m of strippedSource.matchAll(re)) {
-      specs.push(m[1]);
-    }
+  const staticRe =
+    /(?:^|[;\n])\s*(?:import|export)\s+(?:type\s+)?(?:[^"';]*?\s+from\s+)?["'](\.{1,2}\/[^"']+|src\/[^"']+)["']/g;
+  for (const m of strippedSource.matchAll(staticRe)) {
+    specs.push(m[1]);
   }
   return specs;
+}
+
+function extractRelativeSpecifiers(strippedSource) {
+  const specs = extractStaticSpecifiers(strippedSource);
+  const dynamicRe = /\bimport\s*\(\s*["'](\.{1,2}\/[^"']+|src\/[^"']+)["']\s*\)/g;
+  for (const m of strippedSource.matchAll(dynamicRe)) {
+    specs.push(m[1]);
+  }
+  return specs;
+}
+
+function extractMockSpecifiers(strippedSource) {
+  const specs = [];
+  const mockRe =
+    /\bvi\.(?:mock|doMock|importActual)\s*\(\s*["'](\.{1,2}\/[^"']+|src\/[^"']+)["']/g;
+  for (const m of strippedSource.matchAll(mockRe)) {
+    specs.push(m[1]);
+  }
+  return specs;
+}
+
+function targetsTestFixtures(fromFile, specifier, srcRoot) {
+  const resolved = resolveModule(fromFile, specifier, srcRoot, ALL_EXTS);
+  if (resolved) {
+    const rel = path.relative(srcRoot, resolved).replaceAll("\\", "/");
+    return rel === "test-fixtures" || rel.startsWith("test-fixtures/") || /(?:^|\/)test-fixtures(?:\/|$)/.test(rel);
+  }
+  return /(?:^|\/)test-fixtures(?:\/|$)/.test(specifier);
+}
+
+export function loadMockBaseline(baselinePath) {
+  if (!baselinePath || !isFile(baselinePath)) return new Set();
+  const parsed = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
+  if (!Array.isArray(parsed)) {
+    throw new Error(`Invalid test mock baseline JSON in ${baselinePath}`);
+  }
+  return new Set(parsed);
 }
 
 /**
@@ -186,19 +236,47 @@ function extractRelativeSpecifiers(strippedSource) {
  *    files under srcRoot must be exported by its target module.
  * 2. Every relative or src/ import reachable from the app entry point
  *    (src/main.jsx or src/main.tsx) must resolve to an existing file.
+ * 3. No non-test source module may statically import from test-fixtures/
+ *    (preview fixtures must be lazily imported behind an environment guard).
+ * 4. Every relative or src/ static import in test files must resolve, and any
+ *    unresolved vi.mock/vi.doMock/vi.importActual specifier not in mockBaseline fails.
  */
-export function checkFrontendImports(srcRoot, { entryFile = null } = {}) {
+export function checkFrontendImports(
+  srcRoot,
+  { entryFile = null, mockBaseline = new Set() } = {},
+) {
   const absRoot = path.resolve(srcRoot);
-  const allFiles = walkFiles(absRoot).filter(
+  const allCodeFiles = walkFiles(absRoot);
+  const prodFiles = allCodeFiles.filter(
     (file) => !isTestOrStoryPath(path.relative(absRoot, file)),
   );
+  const testFiles = allCodeFiles.filter((file) =>
+    isTestFilePath(path.relative(absRoot, file)),
+  );
+
   const exportCache = new Map();
   const missingExports = [];
   const unresolvedImports = [];
+  const staticTestFixtureImports = [];
+  const unresolvedTestImports = [];
+  const allUnresolvedTestMocks = [];
 
-  for (const file of allFiles) {
+  for (const file of prodFiles) {
+    const relFile = path.relative(absRoot, file).replaceAll("\\", "/");
     const raw = fs.readFileSync(file, "utf8");
     const stripped = stripComments(raw);
+
+    // A fixture module importing another fixture is reached only through a
+    // prod import of the first one, which this loop already reports.
+    const isFixtureModule = /(?:^|\/)test-fixtures\//.test(relFile);
+    for (const spec of extractStaticSpecifiers(stripped)) {
+      if (!isFixtureModule && targetsTestFixtures(file, spec, absRoot)) {
+        staticTestFixtureImports.push(
+          `${relFile} statically imports test-fixtures module "${spec}"`,
+        );
+      }
+    }
+
     const namedImportRe =
       /\bimport\s+(?:[A-Za-z_$][\w$]*\s*,\s*)?\{([^}]*)\}\s*from\s*["'](\.{1,2}\/[^"']+|src\/[^"']+)["']/g;
     for (const m of stripped.matchAll(namedImportRe)) {
@@ -216,12 +294,33 @@ export function checkFrontendImports(srcRoot, { entryFile = null } = {}) {
           !exportsInfo.names.has(importedName)
         ) {
           missingExports.push(
-            `${path.relative(absRoot, file)} imports { ${importedName} } from ${path.relative(absRoot, target)}`,
+            `${relFile} imports { ${importedName} } from ${path.relative(absRoot, target).replaceAll("\\", "/")}`,
           );
         }
       }
     }
   }
+
+  for (const file of testFiles) {
+    const relFile = path.relative(absRoot, file).replaceAll("\\", "/");
+    const stripped = stripComments(fs.readFileSync(file, "utf8"));
+    for (const spec of extractStaticSpecifiers(stripped)) {
+      if (!resolveModule(file, spec, absRoot, ALL_EXTS)) {
+        unresolvedTestImports.push(`${relFile} cannot resolve "${spec}"`);
+      }
+    }
+    for (const spec of extractMockSpecifiers(stripped)) {
+      if (!resolveModule(file, spec, absRoot, ALL_EXTS)) {
+        allUnresolvedTestMocks.push(`${relFile} -> ${spec}`);
+      }
+    }
+  }
+
+  const baselineSet =
+    mockBaseline instanceof Set ? mockBaseline : new Set(mockBaseline || []);
+  const unresolvedTestMocks = allUnresolvedTestMocks.filter(
+    (entry) => !baselineSet.has(entry),
+  );
 
   const resolvedEntry =
     entryFile ||
@@ -242,7 +341,7 @@ export function checkFrontendImports(srcRoot, { entryFile = null } = {}) {
         const target = resolveModule(current, spec, absRoot, ALL_EXTS);
         if (!target) {
           unresolvedImports.push(
-            `${path.relative(absRoot, current)} cannot resolve "${spec}"`,
+            `${path.relative(absRoot, current).replaceAll("\\", "/")} cannot resolve "${spec}"`,
           );
         } else if (!visited.has(target)) {
           queue.push(target);
@@ -251,7 +350,52 @@ export function checkFrontendImports(srcRoot, { entryFile = null } = {}) {
     }
   }
 
-  return { missingExports, unresolvedImports };
+  return {
+    missingExports,
+    unresolvedImports,
+    staticTestFixtureImports,
+    unresolvedTestImports,
+    unresolvedTestMocks,
+    allUnresolvedTestMocks,
+  };
+}
+
+function walkDistJs(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkDistJs(full, out);
+    } else if (entry.name.endsWith(".js") || entry.name.endsWith(".mjs")) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+/**
+ * Scan built JS bundle assets under distDir to ensure test-fixtures modules
+ * were excluded from production builds.
+ */
+export function checkDistBundle(
+  distDir,
+  { markers = DEFAULT_DIST_TEST_FIXTURE_MARKERS } = {},
+) {
+  const absDist = path.resolve(distDir);
+  const assetsDir = path.join(absDist, "assets");
+  if (!fs.existsSync(assetsDir)) {
+    throw new Error(`Built assets directory not found: ${assetsDir}`);
+  }
+  const leaks = [];
+  for (const jsFile of walkDistJs(assetsDir)) {
+    const content = fs.readFileSync(jsFile, "utf8");
+    const rel = path.relative(absDist, jsFile).replaceAll("\\", "/");
+    for (const marker of markers) {
+      if (content.includes(marker)) {
+        leaks.push(`${rel} contains test-fixture marker "${marker}"`);
+      }
+    }
+  }
+  return { leaks };
 }
 
 const isMain =
@@ -260,18 +404,56 @@ const isMain =
 
 if (isMain) {
   const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-  const defaultSrcRoot = path.resolve(scriptDir, "../src");
-  const srcRoot = process.argv[2] ? path.resolve(process.argv[2]) : defaultSrcRoot;
-  const { missingExports, unresolvedImports } = checkFrontendImports(srcRoot);
-  if (missingExports.length > 0 || unresolvedImports.length > 0) {
-    console.error("Frontend import/export integrity check failed:");
-    for (const err of unresolvedImports) {
-      console.error(`  [unresolved-import] ${err}`);
+  const args = process.argv.slice(2);
+  const distIdx = args.indexOf("--dist");
+  if (distIdx >= 0) {
+    const distArg = args[distIdx + 1];
+    if (!distArg) {
+      console.error("Missing path argument for --dist");
+      process.exit(2);
     }
-    for (const err of missingExports) {
-      console.error(`  [missing-export] ${err}`);
+    const { leaks } = checkDistBundle(distArg);
+    if (leaks.length > 0) {
+      console.error("Production bundle test-fixture check failed:");
+      for (const leak of leaks) {
+        console.error(`  [dist-fixture-leak] ${leak}`);
+      }
+      process.exit(1);
+    }
+    console.log("Production bundle test-fixture check passed (0 leaks).");
+    process.exit(0);
+  }
+
+  const defaultSrcRoot = path.resolve(scriptDir, "../src");
+  const defaultBaseline = path.join(scriptDir, "frontend-test-mock-baseline.json");
+  const srcRoot = args[0] ? path.resolve(args[0]) : defaultSrcRoot;
+  const mockBaseline =
+    !args[0] && isFile(defaultBaseline) ? loadMockBaseline(defaultBaseline) : new Set();
+
+  const {
+    missingExports,
+    unresolvedImports,
+    staticTestFixtureImports,
+    unresolvedTestImports,
+    unresolvedTestMocks,
+  } = checkFrontendImports(srcRoot, { mockBaseline });
+
+  const errors = [
+    ...unresolvedImports.map((e) => `[unresolved-import] ${e}`),
+    ...missingExports.map((e) => `[missing-export] ${e}`),
+    ...staticTestFixtureImports.map((e) => `[static-test-fixture] ${e}`),
+    ...unresolvedTestImports.map((e) => `[unresolved-test-import] ${e}`),
+    ...unresolvedTestMocks.map((e) => `[unresolved-test-mock] ${e}`),
+  ];
+
+  if (errors.length > 0) {
+    console.error("Frontend import/export integrity check failed:");
+    for (const err of errors) {
+      console.error(`  ${err}`);
     }
     process.exit(1);
   }
-  console.log("Frontend import/export integrity check passed (0 unresolved reachable imports, 0 missing named exports).");
+  console.log(
+    "Frontend import/export integrity check passed (0 unresolved imports, 0 missing exports, 0 static test-fixture imports, 0 unresolved test imports/mocks).",
+  );
 }

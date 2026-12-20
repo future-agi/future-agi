@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "logicmonitor"
-version: "1.0.0"
+version: "1.0.1"
 name: "LogicMonitor"
 description: "Automate LogicMonitor hybrid infrastructure devices, DataSources, alerts, and scheduled downtimes."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.logicmonitor.com/support/rest-api-developers-guide"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.logicmonitor.com/support/rest-api-developers-guide"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "oura-ring"
-version: "1.0.0"
+version: "1.0.1"
 name: "Oura"
 description: "Retrieve Oura Ring readiness scores, sleep architecture, SpO2, stress, and workout tags."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://cloud.ouraring.com/v2/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://cloud.ouraring.com/v2/docs"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "prophecy-io"
-version: "1.0.0"
+version: "1.0.1"
 name: "Prophecy"
 description: "Low-code data transformation IDE generating Spark, SQL, and Airflow pipelines."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.prophecy.io"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.prophecy.io"

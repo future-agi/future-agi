@@ -18,8 +18,9 @@ from model_hub.management.commands.heal_stranded_evaluations import (
     STRANDED_EVALUATION_ERROR,
     heal_stranded_evaluations,
 )
+from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
-from model_hub.views.develop_dataset import DevelopDatasetViewSet
+from model_hub.views.develop_dataset import AddVectorDBColumnView
 from sdk.utils.async_evaluations import (
     EVAL_BATCH_MAX_CONCURRENT,
     _handle_batched_async_eval,
@@ -60,6 +61,10 @@ class TestBatchedAsyncEvalUsesBatchWorkflow:
 
         with (
             patch(
+                "sdk.utils.async_evaluations.get_current_organization",
+                return_value=org,
+            ),
+            patch(
                 "sdk.utils.async_evaluations.Evaluation.objects.create",
                 side_effect=fake_create,
             ),
@@ -86,10 +91,11 @@ class TestBatchedAsyncEvalUsesBatchWorkflow:
 
         assert len(results) == num_rows
         mock_single_start.assert_not_called()
-        mock_batch_start.assert_called_once_with(
-            evaluation_ids=created_ids,
-            max_concurrent=EVAL_BATCH_MAX_CONCURRENT,
-        )
+        mock_batch_start.assert_called_once()
+        started = mock_batch_start.call_args.kwargs
+        assert started["evaluation_ids"] == created_ids
+        assert started["max_concurrent"] == EVAL_BATCH_MAX_CONCURRENT
+        assert started["workflow_id"].startswith("evaluation-batch-sdk-")
 
 
 class TestHealStrandedEvaluations:
@@ -105,11 +111,17 @@ class TestHealStrandedEvaluations:
             organization=org,
             is_active=True,
         )
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"heal-tpl-{uuid4().hex[:8]}",
+            organization=org,
+            workspace=ws,
+        )
         old_ts = timezone.now() - timedelta(hours=3)
         stranded = Evaluation.no_workspace_objects.create(
             user=user,
             organization=org,
             workspace=ws,
+            eval_template=template,
             status=StatusChoices.PENDING.value,
             input_data={},
             eval_config={},
@@ -118,6 +130,7 @@ class TestHealStrandedEvaluations:
             user=user,
             organization=org,
             workspace=ws,
+            eval_template=template,
             status=StatusChoices.PENDING.value,
             input_data={},
             eval_config={},
@@ -153,13 +166,13 @@ class TestHealStrandedEvaluations:
         stranded.refresh_from_db()
         live.refresh_from_db()
         assert stranded.status == StatusChoices.FAILED.value
-        assert stranded.error == STRANDED_EVALUATION_ERROR
+        assert stranded.error_message == STRANDED_EVALUATION_ERROR
         assert live.status == StatusChoices.PENDING.value
 
 
 class TestVectorDbEmbeddingConfigGuard:
     def test_query_vector_db_rejects_non_hub_model_and_non_object_config(self):
-        view = DevelopDatasetViewSet()
+        view = AddVectorDBColumnView()
         for bad_cfg in (
             {"embedding_config": {"type": "huggingface", "model": "/srv/model"}},
             {"embedding_config": "not-a-dict"},
@@ -173,23 +186,32 @@ class TestChoiceEvalDashboardAggregations:
         self,
     ):
         builder = DashboardQueryBuilder(
-            organization_id=str(uuid4()),
-            workspace_id=str(uuid4()),
-            start_date=timezone.now() - timedelta(days=1),
-            end_date=timezone.now(),
+            {
+                "organization_id": str(uuid4()),
+                "workspace_id": str(uuid4()),
+                "project_ids": [str(uuid4())],
+            }
         )
         with patch.object(
             builder,
-            "_resolve_eval_template",
-            return_value=(str(uuid4()), "CHOICES"),
+            "_resolve_eval_template_identity",
+            return_value=str(uuid4()),
         ):
-            sql_distinct, _ = builder.build_eval_timeseries_query(
-                eval_name="choice_eval",
-                aggregation="count_distinct",
+            sql_distinct, _ = builder.build_metric_query(
+                {
+                    "type": "eval_metric",
+                    "name": "choice_eval",
+                    "output_type": "CHOICES",
+                    "aggregation": "count_distinct",
+                }
             )
-            sql_pass_rate, _ = builder.build_eval_timeseries_query(
-                eval_name="choice_eval",
-                aggregation="pass_rate",
+            sql_pass_rate, _ = builder.build_metric_query(
+                {
+                    "type": "eval_metric",
+                    "name": "choice_eval",
+                    "output_type": "CHOICES",
+                    "aggregation": "pass_rate",
+                }
             )
 
         assert "uniqExactIf(e.eval_output_str, e.eval_output_str != '')" in sql_distinct

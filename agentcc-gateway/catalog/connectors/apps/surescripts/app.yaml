@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "surescripts"
-version: "1.0.0"
+version: "1.0.1"
 name: "Surescripts"
 description: "Access pharmacy benefits, real-time prescription pricing, and medication history on Surescripts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://surescripts.com/network-connections"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://surescripts.com/network-connections"

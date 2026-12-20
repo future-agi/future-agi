@@ -299,13 +299,6 @@ export function seededChars(seed, n) {
   return out;
 }
 
-/**
- * The draft connect token a Level 3 shows before implementation's token API
- * answers (seeded by the reserved run id).
- */
-export const draftConnectToken = (runId) =>
-  `fic_live_${seededChars(runId || "draft", 24)}`;
-
 /** `support_agent`: an agent name safe for a CLI flag. */
 export function agentSlug(name) {
   const s = String(name ?? "")

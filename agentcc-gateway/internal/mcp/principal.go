@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
@@ -31,6 +32,9 @@ const (
 	AuthKeyExpired         = "key_expired"
 	AuthIPNotAllowed       = "ip_not_allowed"
 	AuthInvalidToken       = "invalid_token"
+	// AuthStoreUnavailable is not a 401: the key's revocation state could
+	// not be read, so the caller gets 503 with Retry-After and retries.
+	AuthStoreUnavailable = "auth_store_unavailable"
 )
 
 // Identity is how the gateway authenticates MCP callers. The gateway installs
@@ -112,8 +116,16 @@ func (ia *identityAuth) resolveKey(r *http.Request, rawKey string) (*auth.APIKey
 		}
 	}
 	// Authenticate records the use, and is nil if the key stopped being
-	// active since the lookup.
-	if ia.keys.Authenticate(rawKey) == nil {
+	// active since the lookup. A store that cannot answer is a 503, never 401.
+	ctx := context.Background()
+	if r != nil {
+		ctx = r.Context()
+	}
+	authed, err := ia.keys.AuthenticateContext(ctx, rawKey)
+	if errors.Is(err, auth.ErrAuthStoreUnavailable) {
+		return nil, storeUnavailable()
+	}
+	if authed == nil {
 		return nil, &authFailure{AuthInvalidAPIKey, "API key is not active"}
 	}
 	return key, nil
@@ -176,6 +188,25 @@ type authFailure struct {
 	message string
 }
 
+func storeUnavailable() *authFailure {
+	return &authFailure{AuthStoreUnavailable, "unable to verify API key state right now; please retry"}
+}
+
+// denial is the answer to f: 503 with Retry-After when the key store could
+// not answer, otherwise 401.
+func (s *Server) denial(r *http.Request, f *authFailure) *Denial {
+	if f.code == AuthStoreUnavailable {
+		h := http.Header{}
+		h.Set("Retry-After", "1")
+		data, _ := json.Marshal(map[string]string{"code": f.code})
+		return &Denial{
+			Type: models.ErrTypeServer, Code: f.code, Message: f.message,
+			RPCCode: ErrCodeInternal, HTTPStatus: http.StatusServiceUnavailable, Header: h, Data: data,
+		}
+	}
+	return s.unauthorized(r, f.code, f.message)
+}
+
 // resolveCaller resolves who is calling r, in the contract's order: a bearer
 // the verifier accepts, then a virtual key, then nothing (401 unless the
 // identity serves the request keyless: servesKeyless). s.keyAuth is set.
@@ -198,7 +229,17 @@ func (s *Server) resolveCaller(r *http.Request) (*callerAuth, *authFailure) {
 		// A KeyAuthenticator attached with SetKeyAuth (request auth on, before
 		// the wiring installs the identity, and tests): tool lists only.
 		// The round-4 KeyGrant names the key and its org (merge note A).
-		grant, valid := s.keyAuth.AuthenticateKey(token)
+		var grant KeyGrant
+		var valid bool
+		if ka, ok := s.keyAuth.(KeyAuthenticatorContext); ok {
+			var err error
+			grant, valid, err = ka.AuthenticateKeyContext(r.Context(), token)
+			if errors.Is(err, auth.ErrAuthStoreUnavailable) {
+				return nil, storeUnavailable()
+			}
+		} else {
+			grant, valid = s.keyAuth.AuthenticateKey(token)
+		}
 		if !valid {
 			return nil, &authFailure{AuthInvalidAPIKey, "invalid or inactive API key"}
 		}

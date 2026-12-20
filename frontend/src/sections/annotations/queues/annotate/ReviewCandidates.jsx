@@ -272,9 +272,9 @@ function Candidate({ candidate, blind, mode, trajectoryUrl, colorIndex }) {
               gap: 0.5,
             }}
           >
-            <Iconify icon="mdi:source-branch" width={14} />
+            <Iconify icon="solar:git-branch-linear" width={14} />
             View trajectory
-            <Iconify icon="mdi:open-in-new" width={12} />
+            <Iconify icon="solar:arrow-right-up-linear" width={12} />
           </Link>
         </CustomTooltip>
       ) : null}
@@ -490,7 +490,11 @@ export default function ReviewCandidates({ context, datasetName }) {
           data-testid="review-task-details"
           startIcon={
             <Iconify
-              icon={detailsOpen ? "mdi:chevron-down" : "mdi:chevron-right"}
+              icon={
+                detailsOpen
+                  ? "solar:alt-arrow-down-linear"
+                  : "solar:alt-arrow-right-linear"
+              }
               width={18}
             />
           }
@@ -551,7 +555,7 @@ export default function ReviewCandidates({ context, datasetName }) {
                       }}
                     >
                       Edit in dataset
-                      <Iconify icon="mdi:open-in-new" width={12} />
+                      <Iconify icon="solar:arrow-right-up-linear" width={12} />
                     </Link>
                   }
                 >

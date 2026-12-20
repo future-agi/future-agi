@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { useLocation } from "react-router-dom";
-import { Box, Button, Stack, Typography } from "@mui/material";
+import { Box, Link, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import { RouterLink } from "src/routes/components";
@@ -236,32 +236,30 @@ export default function FixSteps({ fix, runTestId }) {
                 ))}
             </Box>
             {row.id === "variations" && !quiet && variationsHref && (
-              <Button
-                size="small"
+              <Link
                 component={RouterLink}
                 href={variationsHref}
                 state={{ backTo: location.pathname }}
-                endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
-                sx={{ color: "text.secondary", flexShrink: 0, minWidth: 0 }}
+                underline="always"
+                typography="s1"
+                sx={{ color: "text.secondary", flexShrink: 0 }}
               >
                 Open variations run
-              </Button>
+              </Link>
             )}
             {row.id === "reproduce" &&
               sourceHref &&
               fix.source_run_number != null && (
-                <Button
-                  size="small"
+                <Link
                   component={RouterLink}
                   href={sourceHref}
                   state={{ backTo: location.pathname }}
-                  endIcon={
-                    <Iconify icon="solar:arrow-right-linear" width={14} />
-                  }
-                  sx={{ color: "text.secondary", flexShrink: 0, minWidth: 0 }}
+                  underline="always"
+                  typography="s1"
+                  sx={{ color: "text.secondary", flexShrink: 0 }}
                 >
                   {`Environment Run ${fix.source_run_number}`}
-                </Button>
+                </Link>
               )}
           </Stack>
         );

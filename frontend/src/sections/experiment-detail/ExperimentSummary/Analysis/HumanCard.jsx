@@ -45,7 +45,7 @@ const HumanCard = ({ analysis, colors, links, bare = false }) => {
   return (
     <AnalysisCard
       id="metric-human"
-      icon={bare ? undefined : "mdi:account-check-outline"}
+      icon={bare ? undefined : "solar:user-check-linear"}
       title={bare ? undefined : "Human review"}
       sx={bare ? { pt: 1.5 } : undefined}
     >

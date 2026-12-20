@@ -39,7 +39,7 @@ class KnowledgeBaseViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewS
     ViewSet for handling KnowledgeBase operations.
     """
 
-    queryset = KnowledgeBase.objects.all()
+    queryset = KnowledgeBase.no_workspace_objects.all()
     permission_classes = [IsAuthenticated]
     pagination_class = ExtendedPageNumberPagination
     filter_backends = [filters.SearchFilter]

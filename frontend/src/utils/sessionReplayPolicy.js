@@ -18,7 +18,12 @@ const DEFAULT_BLOCKED_PATH_PREFIXES = [
   "/dashboard/annotations",
   "/dashboard/error-feed",
   "/dashboard/insights",
+  "/dashboard/topics",
 ];
+
+// Routes that show one-time secrets or credential-bearing URLs. Always blocked:
+// a runtime or build-time list can add routes but never remove these.
+const SENSITIVE_REPLAY_PATH_PREFIXES = ["/dashboard/skills/webhooks"];
 
 const runtimeBlockedPrefixes =
   typeof window === "undefined"
@@ -39,17 +44,55 @@ const optionalPrefixes =
         .filter(Boolean)
     : DEFAULT_BLOCKED_PATH_PREFIXES;
 
+const decodePathPercentEncoding = (pathname) => {
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    return pathname.replace(/%[0-9a-fA-F]{2}/g, (token) => {
+      try {
+        return decodeURIComponent(token);
+      } catch {
+        return token;
+      }
+    });
+  }
+};
+
 const normalizePathname = (pathname) => {
   if (typeof pathname !== "string" || pathname.length === 0) return "/";
   return pathname.split(/[?#]/, 1)[0].replace(/\/$/, "") || "/";
+};
+
+const normalizePathForMatch = (pathname) =>
+  normalizePathname(decodePathPercentEncoding(normalizePathname(pathname))).toLowerCase();
+
+// A path matches a prefix when it is the prefix or sits under it, compared in
+// the decoded, lower-case form the router matches.
+const matchesNormalizedPrefix = (normalizedPrefixes, pathname) => {
+  const decodedPath = normalizePathForMatch(pathname);
+  return normalizedPrefixes.some(
+    (prefix) => decodedPath === prefix || decodedPath.startsWith(`${prefix}/`),
+  );
 };
 
 export const SESSION_REPLAY_BLOCKED_PATH_PREFIXES = [
   ...new Set([
     ...optionalPrefixes.map(normalizePathname),
     ...MANDATORY_BLOCKED_PATH_PREFIXES,
+    ...SENSITIVE_REPLAY_PATH_PREFIXES,
   ]),
 ];
+
+const NORMALIZED_BLOCKED_PREFIXES =
+  SESSION_REPLAY_BLOCKED_PATH_PREFIXES.map(normalizePathForMatch);
+
+const NORMALIZED_SENSITIVE_PREFIXES =
+  SENSITIVE_REPLAY_PATH_PREFIXES.map(normalizePathForMatch);
+
+// Only the sensitive routes: the rest of the blocklist is a PostHog
+// performance pause, not a privacy rule, and other recorders keep it.
+export const isSensitiveReplayPath = (pathname) =>
+  matchesNormalizedPrefix(NORMALIZED_SENSITIVE_PREFIXES, pathname);
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -75,9 +118,7 @@ export const isSessionReplayBlockedPath = (pathname) => {
   const path = normalizePathname(pathname);
   return (
     isMandatoryReplayBlockedPath(path) ||
-    SESSION_REPLAY_BLOCKED_PATH_PREFIXES.some(
-      (prefix) => path === prefix || path.startsWith(`${prefix}/`),
-    )
+    matchesNormalizedPrefix(NORMALIZED_BLOCKED_PREFIXES, path)
   );
 };
 

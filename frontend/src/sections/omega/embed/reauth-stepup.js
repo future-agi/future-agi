@@ -18,12 +18,15 @@ import {
 } from "@simplewebauthn/browser";
 
 import axios from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
 
 import { createAssertionMinter } from "../console/session-assertion";
 
-export const STEPUP_PASSWORD_PATH = "/accounts/step-up/password/";
-export const STEPUP_PASSKEY_OPTIONS_PATH = "/accounts/step-up/passkey/options/";
-export const STEPUP_PASSKEY_PATH = "/accounts/step-up/passkey/";
+export const STEPUP_PASSWORD_PATH = apiPath("/accounts/step-up/password/");
+export const STEPUP_PASSKEY_OPTIONS_PATH = apiPath(
+  "/accounts/step-up/passkey/options/",
+);
+export const STEPUP_PASSKEY_PATH = apiPath("/accounts/step-up/passkey/");
 
 const FAILED = Object.freeze({ state: "failed" });
 

@@ -17,8 +17,10 @@ import {
   formatCostQuantity,
   formatCostRate,
   formatCostTimestamp,
+  formatCreditLimit,
   formatRunCredits,
   formatRunCreditsWithUnit,
+  parseCredits,
   useRunCostDetail,
 } from "src/api/simulate-environments/runCost";
 import type {
@@ -150,10 +152,11 @@ export default function RunCostDrawer({
 
   const metaParts: string[] = [];
   if (cost?.state) metaParts.push(stateCaption(cost.state));
-  if (cost?.max_credits != null) {
+  const runLimit = parseCredits(cost?.max_credits);
+  if (runLimit != null) {
     metaParts.push(
-      `Run limit ${cost.max_credits.toLocaleString("en-US")} credits${
-        cost.limit_reached_at ? " · reached" : ""
+      `Run limit ${formatCreditLimit(runLimit)} credits${
+        cost?.limit_reached_at ? " · reached" : ""
       }`,
     );
   }

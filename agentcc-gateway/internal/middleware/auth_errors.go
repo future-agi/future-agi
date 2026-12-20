@@ -61,6 +61,19 @@ func ErrGatewayStarting() *models.APIError {
 	}
 }
 
+// ErrAuthStoreUnavailable is the 503 answered when a key's revocation state
+// cannot be read in time (store error, open breaker or deadline). The key may
+// be valid, so the caller is told to retry rather than given a 401.
+func ErrAuthStoreUnavailable() *models.APIError {
+	return &models.APIError{
+		Status:     http.StatusServiceUnavailable,
+		Type:       models.ErrTypeServer,
+		Code:       "auth_store_unavailable",
+		Message:    "Unable to verify API key state right now; please retry",
+		RetryAfter: "1",
+	}
+}
+
 // ErrUnauthorizedKey is the 401 invalid_api_key for a request whose key,
 // rawKey ("" when none was sent), authenticated nothing: no key, a Future AGI
 // API key sent as a gateway key, a key of another format, and a gateway key
@@ -122,6 +135,7 @@ func isMessagesPath(p string) bool {
 // shape on the Messages API, whose clients read only that shape, else the
 // OpenAI shape. A 401 carries the gateway's Bearer challenge either way.
 func writeGateError(w http.ResponseWriter, r *http.Request, apiErr *models.APIError) {
+	defer notifyGateRefusal(w, r, apiErr)
 	if !isMessagesPath(r.URL.Path) {
 		models.WriteError(w, apiErr)
 		return

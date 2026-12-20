@@ -35,6 +35,7 @@ import { transformDynamicColumnConfig } from "../common";
 import { savedApiCallForm } from "./savedApiCallForm";
 import { rerunResultToast } from "../rerunResult";
 import { apiCallFormOf, responsePathOffered } from "./responsePath";
+import useRerunDependentColumns from "../../DataTab/useRerunDependentColumns";
 
 const getDefaultValue = () => {
   return {
@@ -81,6 +82,7 @@ export const AddColumnApiCallChild = ({
 
   const allColumns = useDatasetColumnConfig(dataset);
   const { data: jsonSchemas = {} } = useGetJsonColumnSchema(dataset);
+  const promptToRerunDependents = useRerunDependentColumns(dataset);
 
   const { control, handleSubmit, reset, setError, getValues } = useForm({
     defaultValues: getDefaultValue(),
@@ -126,6 +128,7 @@ export const AddColumnApiCallChild = ({
         queryKey: ["dynamic-column-config", editId],
       });
       loadedEditIdRef.current = null;
+      promptToRerunDependents(editId);
       refreshGrid();
       onClose();
     },

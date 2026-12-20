@@ -8,10 +8,10 @@
 //     checked, and its own bytes are sent unchanged.
 // Either way the result carries what the control plane verifies: the gzip
 // bytes, their sha256, the uncompressed tar's sha256 (contentSha256), the
-// size and a root omega.studio.json that names at least one entry, or, for a
-// LangGraph.js project without one, a root langgraph.json that names at least
-// one graph (omega.studio.json wins when both are there, as `omega deploy`
-// reads a folder). The control plane checks the rest of langgraph.json (each
+// size and a root omega.studio.json that names at least one entry, or, without
+// one, the root omega.workflow.json and/or omega.agent.json that `omega init`
+// writes, or else a root langgraph.json that names at least one graph (the
+// same order `omega dev` and `omega deploy` read a folder in). The control plane checks the rest of langgraph.json (each
 // graph's module in the bundle, no setting Omega does not apply) and its
 // refusal is shown as it says it.
 
@@ -19,6 +19,18 @@ import { TarError, readTarMembers, writeTar } from "./tar";
 
 export const PROJECT_MANIFEST = "omega.studio.json";
 export const LANGGRAPH_PROJECT_FILE = "langgraph.json";
+// What `omega init` writes in place of omega.studio.json; each file is one
+// entry, with the same id and kind `omega dev` gives it.
+export const INIT_PROJECT_FILES = [
+  { file: "omega.workflow.json", id: "workflow", kind: "workflow" },
+  { file: "omega.agent.json", id: "agent", kind: "agent" },
+];
+const PROJECT_FILES = [
+  PROJECT_MANIFEST,
+  ...INIT_PROJECT_FILES.map((item) => item.file),
+  LANGGRAPH_PROJECT_FILE,
+];
+const PROJECT_FILES_WORDS = `${PROJECT_FILES.slice(0, -1).join(", ")} or ${PROJECT_FILES[PROJECT_FILES.length - 1]}`;
 // EE's DEFAULT_BUNDLE_MAX_BYTES: the largest bundle a control plane accepts.
 export const MAX_BUNDLE_BYTES = 24 * 1024 * 1024;
 const MAX_SOURCE_BYTES = 100 * 1024 * 1024;
@@ -183,12 +195,40 @@ export function readLangGraphConfig(bytes, name = null) {
 }
 
 /**
+ * The entries of an `omega init` project (`present` holds each of its root
+ * init files that is there, as { file, bytes }), or a BundleError when one is
+ * not JSON. `name` is the project's (its folder's name), or null.
+ */
+export function readInitProject(present, name = null) {
+  for (const { file, bytes } of present) {
+    try {
+      JSON.parse(new TextDecoder().decode(bytes));
+    } catch {
+      throw new BundleError(`${file} is not valid JSON.`);
+    }
+  }
+  return {
+    file: present[0].file,
+    name: typeof name === "string" && name !== "" ? name : null,
+    entries: present.map(({ file }) => {
+      const item = INIT_PROJECT_FILES.find((init) => init.file === file);
+      return { id: item.id, label: null, kind: item.kind };
+    }),
+  };
+}
+
+/**
  * The project's summary from its root files (`read(name)` gives a root file's
- * bytes or undefined), or `undefined` when it has neither project file.
+ * bytes or undefined), or `undefined` when it has no project file.
  */
 function projectSummary(read, name) {
   const manifest = read(PROJECT_MANIFEST);
   if (manifest !== undefined) return readManifest(manifest);
+  const init = INIT_PROJECT_FILES.map(({ file }) => ({
+    file,
+    bytes: read(file),
+  })).filter((item) => item.bytes !== undefined);
+  if (init.length > 0) return readInitProject(init, name);
   const langgraph = read(LANGGRAPH_PROJECT_FILE);
   if (langgraph !== undefined) return readLangGraphConfig(langgraph, name);
   return undefined;
@@ -231,7 +271,7 @@ async function finish({ archive, tar, files, excluded, manifest, source }) {
 /**
  * Bundle a picked folder. `picked` is a FileList/array from an
  * <input webkitdirectory>: each File's webkitRelativePath starts with the
- * folder's own name, which is dropped so omega.studio.json lands at the root.
+ * folder's own name, which is dropped so the project file lands at the root.
  */
 export async function bundleFolder(picked) {
   const list = Array.from(picked || []);
@@ -257,14 +297,12 @@ export async function bundleFolder(picked) {
   if (included.length > MAX_FILES)
     throw new BundleError(`The project has more than ${MAX_FILES} files.`);
   included.sort((a, b) => compareBundlePaths(a.relative, b.relative));
-  const projectFile = included.find(
-    (item) =>
-      item.relative === PROJECT_MANIFEST ||
-      item.relative === LANGGRAPH_PROJECT_FILE,
+  const projectFile = included.find((item) =>
+    PROJECT_FILES.includes(item.relative),
   );
   if (!projectFile) {
     throw new BundleError(
-      `This folder has no ${PROJECT_MANIFEST} at its top level, so it is not an Omega project. Pick the folder that holds it.`,
+      `This folder has no ${PROJECT_FILES_WORDS} at its top level, so it is not an Omega project. Pick the folder that holds one.`,
     );
   }
   const entries = await Promise.all(
@@ -328,7 +366,7 @@ export async function readBundleArchive(file) {
   );
   if (!manifest) {
     throw new BundleError(
-      `This archive has no ${PROJECT_MANIFEST} at its root, so it is not an Omega project bundle.`,
+      `This archive has no ${PROJECT_FILES_WORDS} at its root, so it is not an Omega project bundle.`,
     );
   }
   return finish({

@@ -51,9 +51,14 @@ deploy/docker-compose.host-status.distributed.yml text eol=lf
 .env.example text eol=lf
 deploy/.env.production.example text eol=lf
 agentcc-gateway/config.example.yaml text eol=lf
+deploy/seccomp/fa-code-executor.json text eol=lf
 deploy/clickhouse/users.d/** text eol=lf
 deploy/standalone/clickhouse/** text eol=lf
 futureagi/.ci/clickhouse-storage-policy.xml text eol=lf
 futureagi/config/peerdb/temporal-dynamicconfig.yaml text eol=lf
 futureagi/scripts/property_catalog_oss/** text eol=lf
 futureagi/tracer/services/clickhouse/v2/observed_catalog/** text eol=lf
+
+# Known-failures list is an independent line set; union merge avoids
+# unnecessary merge conflicts when concurrent PRs update different entries.
+.github/ee-overlay-known-failures.txt merge=union

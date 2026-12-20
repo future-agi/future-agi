@@ -173,7 +173,9 @@ class FetchPromptObserveMetricsView(APIView):
             )
 
             with bounded_prompt_metrics_read(deadline):
-                response = fetch_prompt_metrics(request_data, deadline=deadline)
+                response = fetch_prompt_metrics(
+                    request_data, deadline=deadline, http_request=request
+                )
 
             return self._gm.success_response(response)
 
@@ -231,7 +233,7 @@ class FetchPromptMetricsSpanView(APIView):
 
             with bounded_prompt_metrics_read(deadline):
                 response = fetch_prompt_metrics_span_view(
-                    request_data, deadline=deadline
+                    request_data, deadline=deadline, http_request=request
                 )
 
             return self._gm.success_response(response)

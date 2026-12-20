@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   Skeleton,
   Stack,
@@ -12,6 +11,7 @@ import {
 import { alpha } from "@mui/material/styles";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import CustomTooltip from "src/components/tooltip";
 import { copyToClipboard } from "src/utils/utils";
 import { fDateTime } from "src/utils/format-time";
@@ -21,8 +21,6 @@ import { openAddData } from "src/sections/common/AddData/addDataStore";
 import { runColorAt } from "src/sections/common/Runs/runColors";
 import { traceRoot } from "src/sections/experiment-detail/results/drawer/alignSteps";
 import TrajectoryPair from "./TrajectoryPair";
-
-const WIDTH = 1000;
 
 /** `chat-1052` (the session) or the trace's short id: the sentence label. */
 export function traceShortLabel(trace, traceId) {
@@ -111,7 +109,7 @@ function TraceHead({ traceId, color }) {
               }}
               sx={{ p: 0.25, color: "text.secondary" }}
             >
-              <Iconify icon="basil:copy-outline" width={13} />
+              <Iconify icon="solar:copy-linear" width={13} />
             </IconButton>
           </CustomTooltip>
         </Stack>
@@ -150,13 +148,12 @@ const TraceCompareDrawer = ({ open, onClose, leftTraceId, rightTraceId }) => {
   const colors = [runColorAt(0).solid, runColorAt(1).solid];
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
       onClose={onClose}
       PaperProps={{
         sx: {
-          width: `min(${WIDTH}px, 100vw)`,
           display: "flex",
           flexDirection: "column",
         },
@@ -175,7 +172,7 @@ const TraceCompareDrawer = ({ open, onClose, leftTraceId, rightTraceId }) => {
         }}
       >
         <Iconify
-          icon="mdi:compare-horizontal"
+          icon="solar:transfer-horizontal-linear"
           width={20}
           sx={{ color: "text.secondary" }}
         />
@@ -195,7 +192,7 @@ const TraceCompareDrawer = ({ open, onClose, leftTraceId, rightTraceId }) => {
           title="Close (Esc)"
         >
           <IconButton aria-label="Close" onClick={onClose} size="small">
-            <Iconify icon="mingcute:close-line" width={20} />
+            <Iconify icon="solar:close-linear" width={20} />
           </IconButton>
         </CustomTooltip>
       </Stack>
@@ -230,7 +227,7 @@ const TraceCompareDrawer = ({ open, onClose, leftTraceId, rightTraceId }) => {
         <Button
           variant="contained"
           size="small"
-          startIcon={<Iconify icon="mdi:folder-move-outline" width={16} />}
+          startIcon={<Iconify icon="solar:folder-with-files-linear" width={16} />}
           onClick={() =>
             openAddData({
               source: {
@@ -247,7 +244,7 @@ const TraceCompareDrawer = ({ open, onClose, leftTraceId, rightTraceId }) => {
         <Button
           variant="outlined"
           size="small"
-          startIcon={<Iconify icon="mdi:link-variant" width={16} />}
+          startIcon={<Iconify icon="solar:link-linear" width={16} />}
           onClick={() => {
             copyToClipboard(window.location.href);
             enqueueSnackbar("Link copied", { variant: "success" });
@@ -256,7 +253,7 @@ const TraceCompareDrawer = ({ open, onClose, leftTraceId, rightTraceId }) => {
           Copy link
         </Button>
       </Stack>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

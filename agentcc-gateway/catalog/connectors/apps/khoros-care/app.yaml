@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "khoros-care"
-version: "1.0.0"
+version: "1.0.1"
 name: "Khoros Care"
 description: "Enterprise digital customer care platform routing social, messaging, and community queues."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.khoros.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.khoros.com/"

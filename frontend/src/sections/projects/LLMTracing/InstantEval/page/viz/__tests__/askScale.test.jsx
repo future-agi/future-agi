@@ -5,6 +5,8 @@ import {
   ThemeProvider,
   createTheme,
   decomposeColor,
+  getContrastRatio,
+  getLuminance,
 } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
@@ -21,6 +23,7 @@ import {
   CATCH_ALL_COLOR,
   CATEGORY_COLORS,
   CATEGORY_COLORS_DARK,
+  EXTENDED_CATEGORY_COLORS,
   NO_COLOR,
   NO_COLOR_DARK,
   OTHER_CATEGORY_COLOR,
@@ -482,6 +485,50 @@ describe("answer colours", () => {
     expect(answerColor(item, "L8", theme)).toBe(OTHER_CATEGORY_COLOR);
     expect(answerColor(item, "L1", dark)).toBe(CATEGORY_COLORS_DARK[1]);
     expect(item.labels).toEqual(labels);
+  });
+
+  it("gives a view of eight categories eight hues, grey left to the catch-all", () => {
+    const dark = createTheme({ palette: palette("dark"), typography });
+    for (const current of [theme, dark]) {
+      const mode = current.palette.mode;
+      const four = mode === "dark" ? CATEGORY_COLORS_DARK : CATEGORY_COLORS;
+      const eight = EXTENDED_CATEGORY_COLORS[mode];
+      expect(eight).toHaveLength(8);
+      // The first four are the category hues; none of the eight repeats.
+      expect(eight.slice(0, 4)).toEqual(four);
+      expect(new Set(eight).size).toBe(8);
+      expect(eight).not.toContain(current.palette.text.disabled);
+      expect(eight).not.toContain(CATCH_ALL_COLOR);
+      const taken = [
+        current.palette.status.danger.solid,
+        current.palette.status.danger.fg,
+        current.palette.status.success.solid,
+        current.palette.status.warning.solid,
+        mode === "dark" ? YES_COLOR_DARK : YES_COLOR,
+        mode === "dark" ? NO_COLOR_DARK : NO_COLOR,
+      ];
+      eight.slice(4).forEach((color, slot) => {
+        // A lighter step of the same hue, so it keeps clear of the rest.
+        expect(hueGap(color, four[slot])).toBeLessThanOrEqual(2);
+        expect(getLuminance(color)).toBeGreaterThan(getLuminance(four[slot]));
+        taken.forEach((other) =>
+          expect(hueGap(color, other)).toBeGreaterThanOrEqual(25),
+        );
+        // Text on it reads with one of the two inks.
+        expect(
+          Math.max(
+            getContrastRatio(color, current.palette.text.primary),
+            getContrastRatio(color, current.palette.background.paper),
+          ),
+        ).toBeGreaterThanOrEqual(4.5);
+      });
+    }
+    // Instant eval's own answers keep the four, and neutral marks after.
+    const item = {
+      answerType: "category",
+      labels: Array.from({ length: 6 }, (_, i) => `L${i}`),
+    };
+    expect(answerColor(item, "L4", theme)).toBe(OTHER_CATEGORY_COLOR);
   });
 });
 

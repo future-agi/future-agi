@@ -1,0 +1,318 @@
+{
+  "schema": "connector-top30-workflows/v1",
+  "version": "2026.12.18",
+  "updated_at": "2026-12-18",
+  "methodology": "Tool depth is split into authored_rest (spec-backed REST tools), generic_api (general query/mutation tools such as GraphQL), and runtime_mcp (vendor MCP tools discovered dynamically at connect time).",
+  "apps": [
+    {
+      "rank": 1,
+      "app": "gmail",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "workflows": [
+        { "id": "gmail-profile", "name": "Verify mailbox profile", "tools": ["get_profile"] },
+        { "id": "gmail-triage", "name": "Search and label threads", "tools": ["search_threads", "get_thread", "label_thread"] },
+        { "id": "gmail-filters", "name": "List, create, and delete mailbox filters", "tools": ["list_filters", "create_filter", "delete_filter"] },
+        { "id": "gmail-send", "name": "Draft and send email", "tools": ["create_draft", "send_draft", "send_message"] }
+      ],
+      "triggers": ["new_email"],
+      "cassette": "apps/gmail/providers/futureagi-rest/fixtures/cassettes/gmail.filters.cassette.json"
+    },
+    {
+      "rank": 2,
+      "app": "twilio",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "workflows": [
+        { "id": "twilio-sms", "name": "List and send SMS messages", "tools": ["list_messages", "send_sms"] },
+        { "id": "twilio-voice", "name": "List and place voice calls", "tools": ["list_calls", "create_call"] },
+        { "id": "twilio-recordings", "name": "List recordings, inspect metadata, and download audio media", "tools": ["list_recordings", "get_recording", "get_recording_media"] }
+      ],
+      "triggers": [],
+      "cassette": "apps/twilio/providers/futureagi-rest/fixtures/cassettes/twilio.recordings.cassette.json"
+    },
+    {
+      "rank": 3,
+      "app": "jira",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "workflows": [
+        { "id": "jira-auth", "name": "Verify Jira account", "tools": ["get_myself"] },
+        { "id": "jira-search-create", "name": "Search issues with JQL and create issue", "tools": ["search_issues_jql", "get_issue", "create_issue"] },
+        { "id": "jira-transition-comment", "name": "Transition issue status and add comment", "tools": ["transition_issue", "add_comment"] }
+      ],
+      "triggers": ["issue_created"],
+      "cassette": "apps/jira/providers/futureagi-rest/fixtures/cassettes/jira.issues.cassette.json"
+    },
+    {
+      "rank": 4,
+      "app": "slack",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "slack-channel-post", "name": "Post and read channel messages via vendor MCP", "tools": [] }
+      ],
+      "triggers": ["app_mention", "reaction_added"]
+    },
+    {
+      "rank": 5,
+      "app": "github",
+      "provider": "remote-pat",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "github-pr-issues", "name": "Manage pull requests and issues via vendor MCP", "tools": [] }
+      ],
+      "triggers": ["push", "pull_request"]
+    },
+    {
+      "rank": 6,
+      "app": "hubspot",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "hubspot-crm", "name": "Search and update CRM contacts and deals via vendor MCP", "tools": [] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 7,
+      "app": "salesforce",
+      "provider": "hosted-mcp",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "salesforce-soql", "name": "Query and update CRM objects via vendor MCP", "tools": [] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 8,
+      "app": "stripe",
+      "provider": "agent-key",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "stripe-billing", "name": "Inspect customers, invoices, and payments via vendor MCP", "tools": [] }
+      ],
+      "triggers": ["checkout.session.completed", "payment_intent.succeeded"]
+    },
+    {
+      "rank": 9,
+      "app": "notion",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "notion-docs", "name": "Search and update workspace pages via vendor MCP", "tools": [] }
+      ],
+      "triggers": ["page.created", "page.content_updated", "page.deleted"]
+    },
+    {
+      "rank": 10,
+      "app": "linear",
+      "provider": "api-key",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "linear-issues", "name": "Create and triage engineering issues via vendor MCP", "tools": [] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 11,
+      "app": "shopify",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "generic_api",
+      "workflows": [
+        { "id": "shopify-graphql", "name": "Query orders/products and mutate store state via Admin GraphQL", "tools": ["shopify_graphql_query", "shopify_graphql_mutation"] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 12,
+      "app": "google-calendar",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "workflows": [
+        { "id": "gcal-schedule", "name": "List calendars, check availability, and inspect events", "tools": ["list_calendars", "list_events", "get_event", "query_free_busy"] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 13,
+      "app": "google-drive",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "workflows": [
+        { "id": "gdrive-files", "name": "List, inspect, copy, and create Drive files", "tools": ["list_files", "get_file", "copy_file", "create_file"] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 14,
+      "app": "google-sheets",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "workflows": [
+        { "id": "gsheets-read-write", "name": "Inspect spreadsheets and read cell ranges", "tools": ["get_spreadsheet", "create_spreadsheet", "get_values", "batch_get_values"] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 15,
+      "app": "google-docs",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "workflows": [
+        { "id": "gdocs-edit", "name": "Create documents and insert or replace text", "tools": ["get_document", "create_document", "insert_text", "replace_text"] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 16,
+      "app": "confluence",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "workflows": [
+        { "id": "confluence-pages", "name": "Browse spaces and read or publish wiki pages", "tools": ["list_spaces", "list_pages", "get_page", "create_page"] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 17,
+      "app": "zendesk",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "zendesk-tickets", "name": "Inspect and update support tickets via vendor MCP", "tools": [] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 18,
+      "app": "dropbox",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "dropbox-files", "name": "Browse and share cloud files via vendor MCP", "tools": [] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 19,
+      "app": "asana",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "asana-tasks", "name": "Create and track project tasks via vendor MCP", "tools": [] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 20,
+      "app": "trello",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "trello-cards", "name": "Manage boards and cards via vendor MCP", "tools": [] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 21,
+      "app": "airtable",
+      "provider": "pat",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "airtable-records", "name": "Query and update base records via vendor MCP", "tools": [] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 22,
+      "app": "discord",
+      "provider": "futureagi-rest",
+      "tool_source_kind": "authored_rest",
+      "workflows": [
+        { "id": "discord-guilds", "name": "Inspect bot identity, guilds, and channels", "tools": ["get_current_bot_user", "list_my_guilds", "get_guild", "list_guild_channels"] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 23,
+      "app": "sentry",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "sentry-errors", "name": "Triage production error issues via vendor MCP", "tools": [] }
+      ],
+      "triggers": ["issue", "event_alert"]
+    },
+    {
+      "rank": 24,
+      "app": "typeform",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "typeform-responses", "name": "Read form definitions and submissions via vendor MCP", "tools": [] }
+      ],
+      "triggers": ["form_response"]
+    },
+    {
+      "rank": 25,
+      "app": "zoom",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "zoom-meetings", "name": "Schedule and inspect video meetings via vendor MCP", "tools": [] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 26,
+      "app": "pagerduty",
+      "provider": "api-key",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "pagerduty-incidents", "name": "Inspect and acknowledge on-call incidents via vendor MCP", "tools": [] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 27,
+      "app": "box",
+      "provider": "mcp",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "box-content", "name": "Search and manage enterprise files via vendor MCP", "tools": [] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 28,
+      "app": "gitlab",
+      "provider": "pat",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "gitlab-mrs", "name": "Inspect projects, merge requests, and pipelines via vendor MCP", "tools": [] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 29,
+      "app": "datadog",
+      "provider": "access-token",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "datadog-monitors", "name": "Query metrics, logs, and monitors via vendor MCP", "tools": [] }
+      ],
+      "triggers": []
+    },
+    {
+      "rank": 30,
+      "app": "intercom",
+      "provider": "api-key",
+      "tool_source_kind": "runtime_mcp",
+      "workflows": [
+        { "id": "intercom-conversations", "name": "Search and respond to customer conversations via vendor MCP", "tools": [] }
+      ],
+      "triggers": []
+    }
+  ]
+}

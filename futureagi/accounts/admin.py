@@ -1,3 +1,4 @@
+import logging
 from functools import partial
 
 from django import forms
@@ -5,25 +6,37 @@ from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
 from django.contrib.auth.forms import AdminPasswordChangeForm, UserChangeForm
 from django.core.cache import caches
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.validators import URLValidator
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.http import HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
-from accounts.models.auth_token import AuthToken
+from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.gcp_marketplace import (
     GCPMarketplaceEntitlement,
     GCPMarketplaceUsageCheckpoint,
     GCPUsageReportStatus,
 )
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.service_grant import ServiceGrant
 from accounts.models.user import DEACTIVATION_SOURCE_STAFF
+from accounts.models.waitlist import (
+    WaitlistEntry,
+    WaitlistRejectionReason,
+    WaitlistSettings,
+    WaitlistStatus,
+)
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.hard_erase_admin import HardEraseAdminMixin
 from accounts.services.sos_service import build_sos_handoff_url
+from accounts.waitlist import services as waitlist_services
+from accounts.waitlist.gate import waitlist_env_enabled
+from tfc.constants.email import normalize_email_domain
 from tfc.constants.levels import Level
 
 from .models import (
@@ -127,7 +140,7 @@ class CustomUserAdminChangeForm(UserChangeForm):
 
 
 @admin.register(Organization)
-class OrganizationAdmin(admin.ModelAdmin):
+class OrganizationAdmin(HardEraseAdminMixin, admin.ModelAdmin):
     list_display = [
         "name",
         "display_name",
@@ -138,9 +151,10 @@ class OrganizationAdmin(admin.ModelAdmin):
         "ws_enabled",
         "id",
     ]
-    list_filter = ["is_new", "created_at", "ws_enabled", "id"]
+    list_filter = ["is_new", "created_at", "ws_enabled", "waitlist_gated", "id"]
     search_fields = ["name", "display_name", "id"]
-    readonly_fields = ["id", "created_at"]
+    # Only the waitlist actions change the gate, with an audit row.
+    readonly_fields = ["id", "created_at", "waitlist_gated"]
     ordering = ["-created_at"]
 
     def member_count(self, obj):
@@ -165,7 +179,7 @@ class OrganizationAdmin(admin.ModelAdmin):
 
 
 @admin.register(User)
-class CustomUserAdmin(UserAdmin):
+class CustomUserAdmin(HardEraseAdminMixin, UserAdmin):
     form = CustomUserAdminChangeForm
     list_display = [
         "email",
@@ -247,7 +261,60 @@ class CustomUserAdmin(UserAdmin):
             password = self.cleaned_data["password1"]
             self.user.set_password(password)
             if commit:
-                self.user.save(update_fields=["password"])
+                from django.core.cache import cache as default_cache
+
+                from accounts.services.two_factor_challenge import (
+                    invalidate_challenges,
+                )
+                from sockets.membership import revalidate_user_sockets
+
+                with transaction.atomic():
+                    User.objects.select_for_update(no_key=True).filter(
+                        pk=self.user.pk
+                    ).exists()
+                    invalidate_challenges(self.user)
+                    self.user.save(update_fields=["password"])
+
+                    refresh_ids = list(
+                        AuthToken.objects.filter(
+                            user=self.user,
+                            is_active=True,
+                            auth_type=AuthTokenType.REFRESH.value,
+                        ).values_list("id", flat=True)
+                    )
+                    AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
+
+                    access_ids = list(
+                        AuthToken.objects.filter(
+                            user=self.user,
+                            is_active=True,
+                            auth_type=AuthTokenType.ACCESS.value,
+                        ).values_list("id", flat=True)
+                    )
+                    AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
+
+                    revalidate_user_sockets(self.user.pk)
+
+                try:
+                    for refresh_id in refresh_ids:
+                        default_cache.delete(f"refresh_token_{refresh_id}")
+                    for access_id in access_ids:
+                        default_cache.delete(f"access_token_{access_id}")
+                except Exception:  # noqa: BLE001 - DB revocation already committed
+                    logging.getLogger(__name__).warning(
+                        "admin_password_change_cache_evict_failed user_id=%s",
+                        self.user.pk,
+                        exc_info=True,
+                    )
+                finally:
+                    try:
+                        invalidate_challenges(self.user)
+                    except Exception:  # noqa: BLE001 - DB revocation already committed
+                        logging.getLogger(__name__).warning(
+                            "admin_password_change_challenge_invalidate_failed user_id=%s",
+                            self.user.pk,
+                            exc_info=True,
+                        )
             return self.user
 
     change_password_form = _PasswordOnlyAdminChangeForm
@@ -314,6 +381,16 @@ class WorkspaceAdmin(admin.ModelAdmin):
         return (
             super().get_queryset(request).select_related("organization", "created_by")
         )
+
+    # Workspaces are deactivated or soft-deleted rather than removed from the
+    # admin, so child datasets, evaluations, and usage rows are not cascaded.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
 
 
 @admin.register(WorkspaceMembership)
@@ -383,6 +460,35 @@ class OrganizationMembershipAdmin(admin.ModelAdmin):
             .select_related("user", "organization", "invited_by")
         )
 
+    def save_model(self, request, obj, form, change):
+        if change and "is_active" in form.changed_data and not obj.is_active:
+            from django.db import transaction
+
+            with transaction.atomic():
+                super().save_model(request, obj, form, change)
+                deactivated_ws_ids = list(
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user_id=obj.user_id,
+                        workspace__organization_id=obj.organization_id,
+                        is_active=True,
+                    ).values_list("workspace_id", flat=True)
+                )
+                WorkspaceMembership.no_workspace_objects.filter(
+                    user_id=obj.user_id,
+                    workspace__organization_id=obj.organization_id,
+                    is_active=True,
+                ).update(is_active=False)
+                if deactivated_ws_ids:
+                    from accounts.signals.membership_signals import (
+                        schedule_virtual_bundle_group_resync,
+                    )
+
+                    schedule_virtual_bundle_group_resync(
+                        obj.organization_id, workspace_ids=deactivated_ws_ids
+                    )
+            return
+        super().save_model(request, obj, form, change)
+
 
 DELETED_WHILE_OPEN = (
     "This API key was deleted while the form was open; the changes were not saved."
@@ -394,7 +500,7 @@ class OrgApiKeyAdminForm(forms.ModelForm):
 
     class Meta:
         model = OrgApiKey
-        fields = "__all__"
+        exclude = ("secret_key", "secret_key_hash", "secret_key_hint")
 
     def clean(self):
         cleaned_data = super().clean() or {}
@@ -428,16 +534,26 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
     ]
     list_filter = ["type", "enabled", "created_at", "organization"]
     search_fields = ["name", "organization__name", "user__email"]
-    readonly_fields = ["id", "api_key", "secret_key", "created_at"]
+    readonly_fields = ["id", "api_key", "masked_secret_key", "created_at"]
     ordering = ["-created_at"]
 
     fieldsets = (
         (None, {"fields": ("name", "organization", "type")}),
         ("Access Control", {"fields": ("user", "workspace")}),
         ("Status", {"fields": ("enabled", "expires_at")}),
-        ("Keys", {"fields": ("api_key", "secret_key")}),
+        ("Keys", {"fields": ("api_key", "masked_secret_key")}),
         ("Metadata", {"fields": ("id", "created_at")}),
     )
+
+    @admin.display(description="Secret key")
+    def masked_secret_key(self, obj):
+        from model_hub.models.api_key import mask_key
+
+        if getattr(obj, "secret_key_hint", None):
+            return obj.secret_key_hint
+        if obj.secret_key:
+            return mask_key(obj.secret_key)
+        return "****"
 
     def get_queryset(self, request):
         return (
@@ -485,7 +601,7 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
             pairs = list(queryset.values_list("api_key", "secret_key"))
             super().delete_queryset(request, queryset)
             for api_key, secret_key in pairs:
-                if api_key and secret_key:
+                if api_key:
                     transaction.on_commit(
                         partial(publish_key_revocation, api_key, secret_key)
                     )
@@ -1072,3 +1188,347 @@ class GCPMarketplaceUsageCheckpointAdmin(admin.ModelAdmin):
                 f"Skipped {skipped} not pending; only an unknown outcome settles here.",
                 messages.WARNING,
             )
+
+
+@admin.register(ServiceGrant)
+class ServiceGrantAdmin(admin.ModelAdmin):
+    list_display = (
+        "jti",
+        "kind",
+        "org",
+        "user",
+        "scope",
+        "exp",
+        "revoked_at",
+        "revoked_reason",
+    )
+    list_filter = ("kind", "revoked_reason")
+    search_fields = ("jti", "sub", "org", "user")
+    readonly_fields = (
+        "jti",
+        "kind",
+        "kid",
+        "aud",
+        "org",
+        "workspace",
+        "user",
+        "via",
+        "sub",
+        "scope",
+        "iat",
+        "exp",
+        "revoked_at",
+        "revoked_reason",
+        "agent_id",
+        "attempt_id",
+        "batch_ref",
+        "model_ids",
+        "ee",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+class _WaitlistAdminMixin(admin.ModelAdmin):
+    """Hidden with the env switch off; actions need ``accounts.manage_waitlist``."""
+
+    def has_module_permission(self, request) -> bool:
+        return waitlist_env_enabled() and super().has_module_permission(request)
+
+    def has_view_permission(self, request, obj=None) -> bool:
+        return waitlist_env_enabled() and super().has_view_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False
+
+    def has_manage_waitlist_permission(self, request) -> bool:
+        return bool(request.user.has_perm("accounts.manage_waitlist"))
+
+
+@admin.register(WaitlistEntry)
+class WaitlistEntryAdmin(_WaitlistAdminMixin, admin.ModelAdmin):
+    list_display = [
+        "user_email",
+        "work_email",
+        "user_role",
+        "user_goals",
+        "building_short",
+        "stage",
+        "needed_by",
+        "status",
+        "post_link",
+        "joined",
+    ]
+    list_filter = ["status", "work_email", "stage", "needed_by", "user__role"]
+    search_fields = ["user__email", "building"]
+    list_select_related = ("user",)
+    readonly_fields = [field.name for field in WaitlistEntry._meta.fields]
+    actions = [
+        "grant_access",
+        "reject_post_unavailable",
+        "reject_post_off_topic",
+        "reject_post_other",
+    ]
+
+    def get_queryset(self, request):
+        return (
+            super()
+            .get_queryset(request)
+            .annotate(
+                queue_rank=Case(
+                    When(status=WaitlistStatus.PRIORITY_REVIEW, then=Value(0)),
+                    default=Value(1),
+                    output_field=IntegerField(),
+                )
+            )
+            .order_by("queue_rank", "-fit_score", "created_at")
+        )
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        # Read-only; status changes only through the actions (audited).
+        return False
+
+    def get_urls(self):
+        return [
+            path(
+                "<path:object_id>/run/<str:action>/",
+                self.admin_site.admin_view(self.run_entry_action_view),
+                name="accounts_waitlistentry_run_action",
+            ),
+            *super().get_urls(),
+        ]
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        entry = self.get_object(request, object_id)
+        extra_context = {
+            **(extra_context or {}),
+            "entry_actions": self._entry_actions(request, entry),
+        }
+        return super().change_view(request, object_id, form_url, extra_context)
+
+    def _entry_actions(self, request, entry: WaitlistEntry | None) -> list[tuple]:
+        """(name, label) of the list actions that apply to this entry's status."""
+        if entry is None or entry.status == WaitlistStatus.GRANTED:
+            return []
+        applicable = (
+            set(self.actions)
+            if entry.status == WaitlistStatus.PRIORITY_REVIEW
+            else {"grant_access"}
+        )
+        return [
+            (name, entry_action[2])
+            for name, entry_action in self.get_actions(request).items()
+            if entry_action is not None and name in applicable
+        ]
+
+    def run_entry_action_view(self, request, object_id: str, action: str):
+        """Run one list action on a single entry from its change page."""
+        from django.http import Http404
+        from django.urls import reverse
+
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        # get_actions only holds the actions this user may run.
+        actions = self.get_actions(request)
+        action_entry = actions.get(action)
+        if action not in self.actions or action_entry is None:
+            raise PermissionDenied
+        entry = self.get_object(request, object_id)
+        if entry is None:
+            raise Http404
+        func = action_entry[0]
+        func(self, request, self.get_queryset(request).filter(pk=entry.pk))
+        return HttpResponseRedirect(
+            reverse(
+                "admin:accounts_waitlistentry_change",
+                args=[entry.pk],
+                current_app=self.admin_site.name,
+            )
+        )
+
+    @admin.display(description="Email", ordering="user__email")
+    def user_email(self, obj: WaitlistEntry) -> str:
+        return obj.user.email
+
+    @admin.display(description="Role", ordering="user__role")
+    def user_role(self, obj: WaitlistEntry) -> str:
+        return obj.user.role or "-"
+
+    @admin.display(description="Goals")
+    def user_goals(self, obj: WaitlistEntry) -> str:
+        return ", ".join(str(goal) for goal in obj.user.goals or []) or "-"
+
+    @admin.display(description="Building")
+    def building_short(self, obj: WaitlistEntry) -> str:
+        return obj.building[:80] or "-"
+
+    @admin.display(description="Post")
+    def post_link(self, obj: WaitlistEntry) -> str:
+        if not obj.post_url:
+            return "-"
+        return format_html(
+            '<a href="{}" target="_blank" rel="noopener noreferrer">{}</a>',
+            obj.post_url,
+            obj.post_url,
+        )
+
+    @admin.display(description="Joined", ordering="created_at")
+    def joined(self, obj: WaitlistEntry):
+        return obj.created_at
+
+    @admin.action(description="Grant access", permissions=["manage_waitlist"])
+    def grant_access(self, request, queryset) -> None:
+        done = sum(
+            waitlist_services.grant_entry(entry, actor=request.user)
+            for entry in queryset
+        )
+        self._report(request, "Granted", done, len(queryset) - done)
+
+    @admin.action(
+        description="Reject post: deleted or not public",
+        permissions=["manage_waitlist"],
+    )
+    def reject_post_unavailable(self, request, queryset) -> None:
+        self._reject(request, queryset, WaitlistRejectionReason.POST_UNAVAILABLE)
+
+    @admin.action(
+        description="Reject post: not about what they're building",
+        permissions=["manage_waitlist"],
+    )
+    def reject_post_off_topic(self, request, queryset) -> None:
+        self._reject(request, queryset, WaitlistRejectionReason.OFF_TOPIC)
+
+    @admin.action(description="Reject post: other", permissions=["manage_waitlist"])
+    def reject_post_other(self, request, queryset) -> None:
+        self._reject(request, queryset, WaitlistRejectionReason.OTHER)
+
+    def _reject(self, request, queryset, reason: str) -> None:
+        done = sum(
+            waitlist_services.reject_entry(entry, actor=request.user, reason=reason)
+            for entry in queryset
+        )
+        self._report(request, "Rejected", done, len(queryset) - done)
+
+    def _report(self, request, verb: str, done: int, skipped: int) -> None:
+        self.message_user(request, f"{verb} {done}.", messages.SUCCESS)
+        if skipped:
+            self.message_user(
+                request,
+                f"Skipped {skipped} (already granted, or not in priority review).",
+                messages.WARNING,
+            )
+
+
+_https_only = URLValidator(schemes=["https"])
+
+
+def normalize_allowed_domains(raw: str) -> list[str]:
+    """One domain per line: strip, drop a leading ``@``, lowercase + IDNA."""
+    domains: list[str] = []
+    for line in raw.splitlines():
+        entry = line.strip().removeprefix("@")
+        if not entry:
+            continue
+        if any(ch in entry for ch in "/:@") or any(ch.isspace() for ch in entry):
+            raise ValidationError(f"Not a domain: {entry}")
+        domain = normalize_email_domain("@" + entry)
+        if domain not in domains:
+            domains.append(domain)
+    return domains
+
+
+class WaitlistSettingsForm(forms.ModelForm):
+    allowed_domains = forms.CharField(
+        widget=forms.Textarea(attrs={"rows": 6}),
+        required=False,
+        help_text="One domain per line, exact match (acme.com is not sub.acme.com).",
+    )
+
+    class Meta:
+        model = WaitlistSettings
+        fields = ["book_call_url", "allowed_domains"]
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.initial["allowed_domains"] = "\n".join(self.instance.allowed_domains or [])
+
+    def clean_book_call_url(self) -> str:
+        url: str = self.cleaned_data.get("book_call_url", "")
+        if url:
+            _https_only(url)
+        return url
+
+    def clean_allowed_domains(self) -> list[str]:
+        return normalize_allowed_domains(self.cleaned_data.get("allowed_domains", ""))
+
+
+@admin.register(WaitlistSettings)
+class WaitlistSettingsAdmin(_WaitlistAdminMixin, admin.ModelAdmin):
+    form = WaitlistSettingsForm
+    list_display = ["__str__", "enabled", "updated_at", "updated_by"]
+    fields = ["enabled", "book_call_url", "allowed_domains", "updated_at", "updated_by"]
+    readonly_fields = ["enabled", "updated_at", "updated_by"]
+    actions = ["turn_waitlist_off", "turn_waitlist_on"]
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return waitlist_env_enabled() and super().has_change_permission(request, obj)
+
+    def changelist_view(self, request, extra_context=None):
+        WaitlistSettings.load()  # the single row exists, so the actions can select it
+        return super().changelist_view(request, extra_context)
+
+    def save_model(self, request, obj, form, change) -> None:
+        # Only the form's fields: a stale ``enabled`` must never undo the kill switch.
+        obj.updated_by = request.user
+        obj.save(
+            update_fields=[
+                "book_call_url",
+                "allowed_domains",
+                "updated_by",
+                "updated_at",
+            ]
+        )
+
+    @admin.action(
+        description="Turn waitlist off and give everyone access",
+        permissions=["manage_waitlist"],
+    )
+    def turn_waitlist_off(self, request, queryset) -> None:
+        with transaction.atomic():
+            released = waitlist_services.set_waitlist_enabled(False, request.user)
+            self.log_change(
+                request,
+                WaitlistSettings.objects.get(pk=1),
+                f"Turned the waitlist off; released {released}.",
+            )
+        self.message_user(
+            request,
+            f"Waitlist off. Gave access to {released} waiting.",
+            messages.SUCCESS,
+        )
+
+    @admin.action(
+        description="Turn waitlist on (new signups only)",
+        permissions=["manage_waitlist"],
+    )
+    def turn_waitlist_on(self, request, queryset) -> None:
+        with transaction.atomic():
+            waitlist_services.set_waitlist_enabled(True, request.user)
+            self.log_change(
+                request,
+                WaitlistSettings.objects.get(pk=1),
+                "Turned the waitlist on (new signups only).",
+            )
+        self.message_user(request, "Waitlist on for new signups.", messages.SUCCESS)

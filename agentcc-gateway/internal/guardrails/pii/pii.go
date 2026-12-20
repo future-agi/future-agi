@@ -47,6 +47,7 @@ type PIIGuardrail struct {
 	remediation      Remediation
 	maxEntities      int
 	keepNonTextParts bool
+	keepNonTextSet   bool
 	enabledTypes     map[string]bool
 	configErr        error
 }
@@ -65,6 +66,7 @@ func New(cfg map[string]interface{}) *PIIGuardrail {
 		}
 		if v, ok := cfg["keep_non_text_parts"].(bool); ok {
 			g.keepNonTextParts = v
+			g.keepNonTextSet = true
 		}
 		if v, ok := cfg["max_entities"]; ok {
 			switch n := v.(type) {
@@ -133,6 +135,25 @@ func (g *PIIGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 // readers and publish only a completed check's private copy.
 func (g *PIIGuardrail) MutatesInput() bool { return g.remediation != RemediationBlock }
 
+var _ guardrails.InputRemediator = (*PIIGuardrail)(nil)
+
+func (g *PIIGuardrail) effectiveRemediation(input *guardrails.CheckInput) Remediation {
+	if g.remediation != RemediationBlock {
+		return g.remediation
+	}
+	if input != nil && input.Action == guardrails.ActionRedact {
+		return RemediationRedact
+	}
+	return RemediationBlock
+}
+
+func (g *PIIGuardrail) shouldKeepNonTextParts() bool {
+	if g.keepNonTextSet || g.remediation != RemediationBlock {
+		return g.keepNonTextParts
+	}
+	return true
+}
+
 // RewritesRequest says whether the check rewrites the messages it reads: a
 // remediation other than block (guardrails.RequestRewriter).
 func (g *PIIGuardrail) RewritesRequest() bool { return g.remediation != RemediationBlock }
@@ -152,45 +173,49 @@ func (g *PIIGuardrail) Masked() guardrails.Guardrail {
 
 // Check scans messages for PII and returns a result: each message's text,
 // and in the request the arguments of each tool call a message makes
-// (guardrails.ArgumentTexts). With a remediation other than block it
-// rewrites each match where it is: in the message's content, and in the
-// arguments (guardrails.RewriteArguments), which stay JSON when they are.
-// The tool call's name is not read or rewritten. On the request it is given
-// a copy of the messages, which the guardrail plugin writes back only when
-// the check returns in time (guardrails.isolate), so a check that outlives
-// its timeout never writes the request the gateway sends.
+// (guardrails.ArgumentTexts). With a remediation other than block (or under
+// ActionRedact on pre-stage request messages) it rewrites each match where it
+// is: in the message's content, and in the arguments (guardrails.RewriteArguments),
+// which stay JSON when they are.
 func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
 	if input == nil {
 		return &guardrails.CheckResult{Pass: true}
+	}
+
+	rem := g.effectiveRemediation(input)
+	reqRem := rem
+	if input.Response != nil {
+		// Post-stage checks inspect both sides without changing an already sent request.
+		reqRem = RemediationBlock
 	}
 
 	var allDetections []Detection
 	if input.Request != nil {
 		for i := range input.Request.Messages {
 			if ctx.Err() != nil {
-				return g.buildResult(allDetections)
+				return g.buildResult(allDetections, rem)
 			}
 			msg := &input.Request.Messages[i]
-			allDetections = g.checkContent(msg, allDetections)
+			allDetections = g.checkContent(msg, allDetections, reqRem)
 			for k := range msg.ToolCalls {
-				allDetections = g.checkArguments(ctx, &msg.ToolCalls[k].Function, allDetections)
+				allDetections = g.checkArguments(ctx, &msg.ToolCalls[k].Function, allDetections, reqRem)
 			}
 		}
 	}
 	if input.Response != nil {
 		for i := range input.Response.Choices {
 			if ctx.Err() != nil {
-				return g.buildResult(allDetections)
+				return g.buildResult(allDetections, rem)
 			}
-			allDetections = g.checkContent(&input.Response.Choices[i].Message, allDetections)
+			allDetections = g.checkContent(&input.Response.Choices[i].Message, allDetections, g.remediation)
 		}
 	}
-	return g.buildResult(allDetections)
+	return g.buildResult(allDetections, rem)
 }
 
 // checkContent adds the matches in msg's content to detections and, with a
 // remediation other than block, rewrites them in it.
-func (g *PIIGuardrail) checkContent(msg *models.Message, detections []Detection) []Detection {
+func (g *PIIGuardrail) checkContent(msg *models.Message, detections []Detection, rem Remediation) []Detection {
 	text, ok := extractContentText(msg.Content)
 	if !ok || text == "" {
 		return detections
@@ -199,11 +224,11 @@ func (g *PIIGuardrail) checkContent(msg *models.Message, detections []Detection)
 	if len(found) == 0 {
 		return detections
 	}
-	if g.remediation != RemediationBlock {
-		if remediated, isMultipart := remediateMultipartContent(msg.Content, text, found, g.remediation, g.keepNonTextParts); isMultipart {
+	if rem != RemediationBlock {
+		if remediated, isMultipart := remediateMultipartContent(msg.Content, text, found, rem, g.shouldKeepNonTextParts()); isMultipart {
 			msg.Content = remediated
 		} else {
-			msg.Content = marshalContentString(applyRemediation(text, found, g.remediation))
+			msg.Content = marshalContentString(applyRemediation(text, found, rem))
 		}
 	}
 	return append(detections, found...)
@@ -213,11 +238,11 @@ func (g *PIIGuardrail) checkContent(msg *models.Message, detections []Detection)
 // and, with a remediation other than block, rewrites them in the arguments.
 // Each text of the arguments is read on its own (a member as "key: value"),
 // so a match's start and end are offsets in that text.
-func (g *PIIGuardrail) checkArguments(ctx context.Context, call *models.FunctionCall, detections []Detection) []Detection {
+func (g *PIIGuardrail) checkArguments(ctx context.Context, call *models.FunctionCall, detections []Detection, rem Remediation) []Detection {
 	if call.Arguments == "" {
 		return detections
 	}
-	if g.remediation == RemediationBlock {
+	if rem == RemediationBlock {
 		for _, t := range guardrails.ArgumentTexts(ctx, call.Arguments) {
 			detections = append(detections, g.detect(t.Text())...)
 		}
@@ -230,7 +255,7 @@ func (g *PIIGuardrail) checkArguments(ctx context.Context, call *models.Function
 			return t
 		}
 		detections = append(detections, found...)
-		return remediateArgument(t, text, found, g.remediation)
+		return remediateArgument(t, text, found, rem)
 	})
 	if changed {
 		call.Arguments = rewritten
@@ -346,7 +371,7 @@ func isValidPhoneMatch(text string, start, end int) bool {
 	return true
 }
 
-func (g *PIIGuardrail) buildResult(detections []Detection) *guardrails.CheckResult {
+func (g *PIIGuardrail) buildResult(detections []Detection, rem Remediation) *guardrails.CheckResult {
 	if len(detections) == 0 {
 		return &guardrails.CheckResult{Pass: true, Score: 0}
 	}
@@ -357,8 +382,8 @@ func (g *PIIGuardrail) buildResult(detections []Detection) *guardrails.CheckResu
 	detailList := make([]interface{}, len(detections))
 	for i, d := range detections {
 		displayed := d.Value
-		if g.remediation != RemediationBlock {
-			displayed = remediate(d.Value, d.EntityType, g.remediation)
+		if rem != RemediationBlock {
+			displayed = remediate(d.Value, d.EntityType, rem)
 		}
 		detailList[i] = map[string]interface{}{
 			"type":  d.EntityType,

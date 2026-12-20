@@ -29,6 +29,7 @@ class SetupTestInput:
     run_test_id: str
     scenario_ids: list[str]
     simulator_id: str | None = None
+    include_row_ids: bool = True
 
 
 @dataclass
@@ -63,6 +64,7 @@ class CreateCallRecordsInput:
     scenarios: list[dict[str, Any]]
     simulator_agent: dict[str, Any] | None = None
     agent_definition: dict[str, Any] | None = None
+    return_call_ids: bool = True
 
 
 @dataclass
@@ -96,11 +98,13 @@ class GetUnlaunchedCallsInput:
     """
     Input for get_unlaunched_call_ids activity.
 
-    Activity: After continue-as-new, workflow needs to know which calls
-    haven't been launched yet. Queries DB for calls where launched=False.
+    Activity: After continue-as-new or during paged launch, workflow needs to know
+    which calls haven't been launched yet. Queries DB for calls with PENDING status.
     """
 
     test_execution_id: str
+    after_call_id: str | None = None
+    limit: int | None = None
 
 
 @dataclass
@@ -108,10 +112,12 @@ class GetUnlaunchedCallsOutput:
     """
     Output from get_unlaunched_call_ids activity.
 
-    Returns the list of call IDs that haven't been launched yet.
+    Returns a bounded page (or full legacy list) of unlaunched call IDs.
     """
 
     call_ids: list[str] = field(default_factory=list)
+    has_more: bool = False
+    next_after_call_id: str | None = None
 
 
 @dataclass

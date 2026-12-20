@@ -19,6 +19,7 @@ from agentic_eval.core.embeddings.serving_client import ServingUnavailableError
 from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalSetupError,
     EvalConfigError,
+    MediaNotAccessibleError,
 )
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
@@ -221,6 +222,7 @@ def test_a_failed_jev_run_records_its_fixed_text(
         lambda: MissingProviderKeyError("openai"),
         lambda: ProviderKeyRejectedError("openai"),
         lambda: ServingUnavailableError(),
+        lambda: MediaNotAccessibleError(key="audio"),
     ],
     ids=[
         "configuration",
@@ -229,12 +231,39 @@ def test_a_failed_jev_run_records_its_fixed_text(
         "missing-key",
         "rejected",
         "serving-unavailable",
+        "media-not-accessible",
     ],
 )
 def test_the_reason_for_a_setup_error_is_its_own_text(make_error):
     error = make_error()
 
     assert evals_module.failed_evaluation_reason(error) == str(error)
+
+
+@pytest.mark.requires_ee
+def test_managed_gateway_required_error_keeps_its_own_text():
+    from ee.evals.llm.agent_evaluator.evaluator import ManagedGatewayRequiredError
+
+    error = ManagedGatewayRequiredError(
+        "This model requires a managed gateway license."
+    )
+
+    assert evals_module.failed_evaluation_reason(error) == str(error)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Input type mismatch: expected 'audio' for 'recording', got 'text'.",
+        "Comparator 'exact_match' not found.",
+        "API access denied: usage limit exceeded for this organization.",
+    ],
+    ids=["type-mismatch", "comparator", "api-access"],
+)
+def test_config_error_actionable_messages_are_kept_as_raised(message):
+    error = EvalConfigError(message)
+
+    assert evals_module.failed_evaluation_reason(error) == message
 
 
 @pytest.mark.parametrize("error_class", [RuntimeError, ValueError, KeyError])

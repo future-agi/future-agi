@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "shopware"
-version: "1.0.0"
+version: "1.0.1"
 name: "Shopware"
 description: "Open commerce platform powering multi-channel European B2C and B2B retail storefronts."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://shopware.stoplight.io/docs/admin-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://shopware.stoplight.io/docs/admin-api"

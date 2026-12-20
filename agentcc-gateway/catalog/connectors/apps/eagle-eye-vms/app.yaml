@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "eagle-eye-vms"
-version: "1.0.0"
+version: "1.0.1"
 name: "Eagle Eye Networks"
 description: "Manage cloud VMS cameras, bridges, video exports, and motion alerts in Eagle Eye Networks."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.eagleeyenetworks.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.eagleeyenetworks.com/"

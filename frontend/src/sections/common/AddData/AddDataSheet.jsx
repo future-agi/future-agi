@@ -6,7 +6,6 @@ import {
   Button,
   Checkbox,
   Chip,
-  Drawer,
   FormControlLabel,
   IconButton,
   MenuItem,
@@ -22,10 +21,11 @@ import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { useLocation, useNavigate } from "react-router-dom";
 import { v4 as uuid } from "uuid";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import CustomTooltip from "src/components/tooltip";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import axios, { endpoints } from "src/utils/axios";
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import {
   useDevelopDatasetList,
@@ -36,7 +36,12 @@ import {
   useCreateSplit,
   useDatasetSplits,
 } from "src/api/develop/dataset-splits";
-import { useImportCommit, useImportPreview } from "src/api/develop/r2";
+import {
+  useCreateDatasetFromObserve,
+  useImportCommit,
+  useImportPreview,
+  useObserveSourcePreview,
+} from "src/api/develop/r2";
 import { useAnnotationQueuesList } from "src/api/annotation-queues/annotation-queues";
 import { datasetKindOf } from "src/sections/common/Datasets/datasetKind";
 import { plural } from "src/sections/common/vocab";
@@ -65,9 +70,12 @@ import {
   pagedText,
   windowChipLabel,
   importBody,
+  normalizeObserveSourcePreview,
   realCommitBody,
   realImportBody,
   realImportProblem,
+  realNewDatasetCommitBody,
+  realNewPreviewBody,
   realSavedSourceBody,
   importDescription,
   includeEstimate,
@@ -126,9 +134,7 @@ const KindChip = ({ kind }) =>
       size="small"
       label={KIND_LABEL[kind]}
       sx={{
-        height: 20,
         typography: "s3",
-        fontWeight: 500,
         bgcolor: "action.hover",
         color: "text.secondary",
       }}
@@ -155,7 +161,7 @@ function useSourceCount(request, enabled) {
   return useQuery({
     queryKey: ["add-data", "count", body],
     queryFn: () =>
-      axios.post(uncontractedApiPath("/tracer/dataset/preview_sources/"), body),
+      axios.post(apiPath("/tracer/dataset/preview_sources/"), body),
     select: (res) => ({
       count: sourceCountOf(res?.data?.result, request.sourceKind),
       // The served import reads these when the filter is Resolution = Fail.
@@ -191,14 +197,17 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   const [traceIds, setTraceIds] = useState(
     kind0 === "traces" && !selectAll ? src0.trace_ids ?? [] : [],
   );
-  const [resolution, setResolution] = useState(selectAll ? "any" : "Fail");
+  const [resolution, setResolution] = useState(
+    src0.resolution ?? (src0.failures_only ? "Fail" : "any"),
+  );
   const [queueId, setQueueId] = useState(src0.queue_id ?? null);
   const [completedOnly, setCompletedOnly] = useState(true);
   const [target, setTarget] = useState(() => {
     const t = normaliseTarget(initial.target);
-    // The served route adds to an existing dataset only (a file upload
-    // still creates one).
-    return real && kind0 !== "file" && t?.new ? null : t;
+    // Served imports create new datasets for files, sessions, and traces.
+    return real && !["file", "sessions", "traces"].includes(kind0) && t?.new
+      ? null
+      : t;
   });
   const [shapeId, setShapeId] = useState(
     ["task", "conversation"].includes(initial.shape) ? initial.shape : null,
@@ -330,18 +339,26 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   // The served route has no filter, so Resolution = Fail imports the ids
   // the failures count listed (not a placeholder from the previous filter).
   const countQ = sourceKind === "traces" ? tracesCountQ : sessionsCountQ;
+  const realNewObserve =
+    real && isNew && (sourceKind === "sessions" || sourceKind === "traces");
   const realState = {
     sourceKind,
     projectId: effProjectId,
     datasetId: isNew ? null : datasetId,
+    isNew,
     sessionIds,
     traceIds,
     resolution,
     failing: countQ.isPlaceholderData ? undefined : countQ.data?.ids,
     overrides,
     expected,
+    dedupe,
   };
-  const realBody = real ? realImportBody(realState) : null;
+  const realBody = real
+    ? realNewObserve
+      ? realNewPreviewBody(realState)
+      : realImportBody(realState)
+    : null;
   const tBody = useMemo(
     () =>
       isNew
@@ -417,6 +434,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
 
   // ---------------------------------------------------------- preview
   const previewM = useImportPreview();
+  const observePreviewM = useObserveSourcePreview();
   const [preview, setPreview] = useState({
     data: null,
     error: null,
@@ -458,6 +476,24 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     setPreview((p) => ({ ...p, loading: true }));
     const t = setTimeout(() => {
       const sent = JSON.parse(bodyKey);
+      if (realNewObserve) {
+        observePreviewM.mutate(sent, {
+          onSuccess: (data) =>
+            setPreview({
+              data: normalizeObserveSourcePreview(data, sourceKind),
+              error: null,
+              loading: false,
+              body: sent,
+            }),
+          onError: (e) =>
+            setPreview((p) => ({
+              ...p,
+              loading: false,
+              error: getRequestErrorMessage(e, "Couldn't preview this import."),
+            })),
+        });
+        return;
+      }
       previewM.mutate(sent, {
         onSuccess: (data) =>
           setPreview({ data, error: null, loading: false, body: sent }),
@@ -528,10 +564,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   const failNamesQ = useQuery({
     queryKey: ["add-data", "fail-sessions", failBody],
     queryFn: () =>
-      axios.post(
-        uncontractedApiPath("/tracer/dataset/preview_sources/"),
-        failBody,
-      ),
+      axios.post(apiPath("/tracer/dataset/preview_sources/"), failBody),
     select: (res) =>
       new Set(
         (res?.data?.result?.items ?? [])
@@ -637,6 +670,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
 
   // ---------------------------------------------------------- commit
   const commitM = useImportCommit();
+  const createFromObserveM = useCreateDatasetFromObserve();
   const addCount = counts?.add ?? 0;
   // IT-R5 G5 P7: Escape with sessions selected asks before discarding them.
   const selectedSessions =
@@ -852,7 +886,6 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
             <Button
               size="small"
               color="inherit"
-              sx={{ fontWeight: 600 }}
               onClick={() => {
                 closeSnackbar(key);
                 useVersionDialogs.getState().openSave(datasetId);
@@ -889,6 +922,34 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   };
   const onCommit = () => {
     setCommitError(null);
+    if (realNewObserve) {
+      const payload = realNewDatasetCommitBody({
+        projectId: effProjectId,
+        newName,
+        sourceKind,
+        items,
+        unchecked,
+        addAgain,
+        expected,
+      });
+      createFromObserveM.mutate(payload, {
+        onSuccess: (res) => {
+          const createdId = res?.dataset_id;
+          if (createdId) notifyProductionImport(createdId);
+          onClose();
+          if (createdId) navigate(`/dashboard/develop/${createdId}?tab=data`);
+          enqueueSnackbar(
+            `Created "${newName}" with ${plural(res?.added ?? addCount, "row")}`,
+            { variant: "success" },
+          );
+        },
+        onError: (e) =>
+          setCommitError(
+            getRequestErrorMessage(e, "Couldn't create the dataset."),
+          ),
+      });
+      return;
+    }
     commitM.mutate(real ? realCommit() : commitBody, {
       onSuccess: (res) => {
         // W3-5: above 1,000 rows IM1 answers `{job_id, total}`, and the
@@ -960,9 +1021,9 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
       : `Add ${plural(addCount, "row")} to pending changes`;
 
   // ---------------------------------------------------------- render
-  // The served imports route fills existing datasets only; a file upload
-  // can still create one.
-  const realNoNew = real && sourceKind !== "file";
+  // Served imports create new datasets for files, sessions, and traces.
+  const realNoNew =
+    real && !["file", "sessions", "traces"].includes(sourceKind);
   const targetPicker = (
     <Stack spacing={1}>
       <TextField
@@ -990,7 +1051,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
           disabled={realNoNew}
           sx={{ typography: "s2", gap: 1 }}
         >
-          <Iconify icon="mdi:plus" width={16} />
+          <Iconify icon="solar:add-linear" width={16} />
           {realNoNew ? "New dataset (not available here yet)" : "New dataset"}
         </MenuItem>
         {datasets.map((d) => (
@@ -1119,9 +1180,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
                 variant="outlined"
                 size="small"
                 disabled={!target}
-                startIcon={
-                  <Iconify icon="mdi:file-upload-outline" width={16} />
-                }
+                startIcon={<Iconify icon="solar:upload-linear" width={16} />}
                 onClick={() => setFileOpen(true)}
               >
                 Choose a file
@@ -1227,7 +1286,6 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
                     size="small"
                     label="expected_source = human_correction"
                     sx={{
-                      height: 20,
                       typography: "s3",
                       fontFamily: "monospace",
                       bgcolor: "action.hover",
@@ -1289,7 +1347,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
         <Button
           size="small"
           variant="text"
-          startIcon={<Iconify icon="mdi:arrow-left" width={16} />}
+          startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
           onClick={() => setReviewDrafts(false)}
           sx={{ typography: "s2", px: 0.5 }}
         >
@@ -1378,7 +1436,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
       sx={{ py: 4, alignItems: "center", textAlign: "center" }}
     >
       <Iconify
-        icon="mdi:eye-off-outline"
+        icon="solar:eye-closed-linear"
         width={28}
         sx={{ color: "text.disabled" }}
       />
@@ -1413,7 +1471,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
           onClick={() => onClose(true)}
           size="small"
         >
-          <Iconify icon="mingcute:close-line" color="text.primary" />
+          <Iconify icon="solar:close-linear" color="text.primary" />
         </IconButton>
       </Stack>
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
@@ -1511,7 +1569,9 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
             <LoadingButton
               variant="contained"
               color="primary"
-              loading={commitM.isPending || jobRunning}
+              loading={
+                commitM.isPending || createFromObserveM.isPending || jobRunning
+              }
               disabled={Boolean(blockReason) || jobRunning}
               onClick={onCommit}
               data-testid="add-data-commit"
@@ -1609,10 +1669,10 @@ const AddDataSheet = () => {
   const Body = gridWritesClassic() ? ProductionDataSheet : SheetBody;
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
         open={open}
         onClose={() => requestClose(false, true)}
+        size="lg"
         PaperProps={{
           sx: {
             width: narrow ? "100%" : SHEET_WIDTH,
@@ -1633,7 +1693,7 @@ const AddDataSheet = () => {
             }}
           />
         ) : null}
-      </Drawer>
+      </SideDrawer>
       <ConfirmDialog
         open={confirm}
         onClose={() => setConfirm(false)}

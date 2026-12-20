@@ -10,7 +10,7 @@ import {
   Skeleton,
   Button,
 } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -611,7 +611,7 @@ export default function ExperimentDetailDrawerContent({
           }}
         >
           <Box sx={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <Typography variant="m3" fontWeight={700} color="text.primary">
+            <Typography variant="m3" fontWeight={600} color="text.primary">
               Experiments
             </Typography>
             <ShowComponent condition={!!rowId}>
@@ -729,7 +729,7 @@ export default function ExperimentDetailDrawerContent({
               >
                 <Iconify
                   width={16}
-                  icon="material-symbols:info-outline-rounded"
+                  icon="solar:info-circle-linear"
                   sx={{ color: "text.disabled", marginLeft: 0.5 }}
                 />
               </CustomTooltip>
@@ -810,7 +810,7 @@ export default function ExperimentDetailDrawerContent({
                   color: "text.primary",
                   fontWeight: "fontWeightRegular",
                 }}
-                icon="material-symbols:expand-less-rounded"
+                icon="solar:alt-arrow-up-linear"
               />
             </LoadingButton>
             <LoadingButton
@@ -840,11 +840,11 @@ export default function ExperimentDetailDrawerContent({
                   color: "text.primary",
                   fontWeight: "fontWeightRegular",
                 }}
-                icon="material-symbols:expand-more-rounded"
+                icon="solar:alt-arrow-down-linear"
               />
             </LoadingButton>
             <IconButton onClick={onClose} size="small">
-              <Iconify icon="mingcute:close-line" />
+              <Iconify icon="solar:close-linear" />
             </IconButton>
           </Stack>
         </Box>

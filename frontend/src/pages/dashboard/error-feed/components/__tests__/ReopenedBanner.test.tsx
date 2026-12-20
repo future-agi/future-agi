@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, userEvent } from "src/utils/test-utils";
 import ErrorStatusChip from "../ErrorStatusChip";
 import ErrorFeedFilters from "../ErrorFeedFilters";
-import ErrorFeedStatsBar from "../ErrorFeedStatsBar";
 import ReopenedBanner from "../ReopenedBanner";
 
 const mocks = vi.hoisted(() => ({
@@ -133,16 +132,10 @@ describe("Reopened status across Error Feed UI", () => {
     expect(screen.queryByTestId("reopened-fix-again")).not.toBeInTheDocument();
   });
 
-  it("renders Reopened in ErrorStatusChip and ErrorFeedStatsBar", () => {
-    render(
-      <>
-        <ErrorStatusChip status="reopened" />
-        <ErrorFeedStatsBar />
-      </>,
-    );
+  it("renders Reopened in ErrorStatusChip", () => {
+    render(<ErrorStatusChip status="reopened" />);
 
-    expect(screen.getAllByText("Reopened").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("2")).toBeInTheDocument();
+    expect(screen.getByText("Reopened")).toBeInTheDocument();
   });
 
   it("renders fallback wording when status_changed_at is absent and clamps clock skew", () => {

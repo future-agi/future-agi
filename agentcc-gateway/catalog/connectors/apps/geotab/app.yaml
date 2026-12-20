@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "geotab"
-version: "1.0.0"
+version: "1.0.1"
 name: "Geotab"
 description: "Extract GO-device vehicle diagnostics, EV battery SoC, exception rules, and zones from MyGeotab."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.geotab.com/myGeotab/introduction/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.geotab.com/myGeotab/introduction/"

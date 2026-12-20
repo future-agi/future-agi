@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "bitmovin"
-version: "1.0.0"
+version: "1.0.1"
 name: "Bitmovin"
 description: "Run cloud-native per-title video encoding, AV1/HEVC packaging, and QoE analytics on Bitmovin."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.bitmovin.com/encoding/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.bitmovin.com/encoding/reference"

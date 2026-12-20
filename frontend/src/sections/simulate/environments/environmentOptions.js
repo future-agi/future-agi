@@ -28,7 +28,7 @@ export const ENV_TABS_SX = {
 };
 
 export const ENVIRONMENTS_HEADER = {
-  title: "Environments",
+  title: "RL Environments",
   subtitle:
     "Build a simulated world for your agent, then run callers against it and read the failures.",
   personasSubtitle:

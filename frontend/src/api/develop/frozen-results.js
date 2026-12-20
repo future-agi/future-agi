@@ -52,8 +52,7 @@ export function serializeResultsRowsForFreeze(rows, runId) {
         if (!scoreObj || typeof scoreObj !== "object") continue;
         scores[metricKey] = {
           value: scoreObj.value ?? null,
-          passed:
-            typeof scoreObj.passed === "boolean" ? scoreObj.passed : null,
+          passed: typeof scoreObj.passed === "boolean" ? scoreObj.passed : null,
           status: scoreObj.status ?? "assessed",
         };
       }
@@ -107,9 +106,12 @@ export function useFreezeResultsMutation(experimentId) {
     mutationFn: async ({ runId, label, rows, metrics } = {}) => {
       const body = {};
       if (runId) body.run_id = runId;
-      if (label != null && String(label).trim()) body.label = String(label).trim();
-      if (rows !== undefined) body.rows = rows;
-      if (metrics !== undefined) body.metrics = metrics;
+      if (label != null && String(label).trim())
+        body.label = String(label).trim();
+      // A run's rows and metrics are read on the server; the API refuses
+      // client rows or metrics next to a run_id, so send them only without one.
+      if (!runId && rows !== undefined) body.rows = rows;
+      if (!runId && metrics !== undefined) body.metrics = metrics;
       const res = await axios.post(frozenResultsUrl(experimentId), body);
       return res?.data?.result ?? null;
     },
@@ -117,7 +119,8 @@ export function useFreezeResultsMutation(experimentId) {
       if (created) {
         queryClient.setQueryData(frozenSnapshotsKey(experimentId), (prev) => {
           const list = Array.isArray(prev) ? prev : [];
-          if (list.some((s) => s.snapshot_id === created.snapshot_id)) return list;
+          if (list.some((s) => s.snapshot_id === created.snapshot_id))
+            return list;
           return [created, ...list];
         });
       }

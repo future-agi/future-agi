@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "emnify"
-version: "1.0.0"
+version: "1.0.1"
 name: "emnify"
 description: "Provision cloud-native cellular IoT endpoints, service profiles, IPsec tunnels, and SIMs on emnify."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.emnify.com/rest-api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.emnify.com/rest-api/"

@@ -184,6 +184,7 @@ const WORKFLOWS = {
       "migrated-database",
       "agentic-eval",
       "extended-overlay",
+      "attachment-schema-isolated",
     ],
     // shard-runner runs for opted-in merge groups only, never on a pull request.
     light: [
@@ -209,6 +210,10 @@ const WORKFLOWS = {
     },
     elsewhere: {
       timings: "github.event_name == 'push'",
+      "contract-drift": "github.event_name == 'push'",
+      "released-migrations-dev": "github.event_name == 'push'",
+      // The release gate's forced full run (release-images.yml backend_tests).
+      certification: "inputs.scope == 'full'",
       "queue-pool": "github.event_name == 'merge_group'",
       gce: "github.event_name == 'merge_group'",
       "gce-records": "github.event_name == 'merge_group'",
@@ -632,8 +637,12 @@ for (const [file, spec] of Object.entries(WORKFLOWS)) {
 // a draft's run is already the full run).
 test("agentcc-gateway-ci.yml: not draft-gated, by decision", () => {
   const workflow = load("agentcc-gateway-ci.yml");
-  assert.equal(workflow.on.pull_request.types, undefined);
-  assert.deepEqual(Object.keys(workflow.jobs), ["gateway"]);
+  assert.equal(workflow.on.pull_request?.types, undefined);
+  assert.deepEqual(Object.keys(workflow.jobs), [
+    "changes",
+    "gateway",
+    "gateway-pass",
+  ]);
   const { gateway } = workflow.jobs;
   assert.ok(!flat(gateway.if).includes("pull_request.draft"), flat(gateway.if));
   assert.ok(
@@ -692,6 +701,7 @@ test("Backend Tests Pass fails when the plan selected suites that were skipped",
         "saml-multiworker",
         "migrated-database",
         "agentic-eval",
+        "attachment-schema-isolated",
       ].map((job) => [job, { result: "skipped" }]),
     ),
   });

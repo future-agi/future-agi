@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "signnow"
-version: "1.0.0"
+version: "1.0.1"
 name: "airSlate SignNow"
 description: "Cloud e-signature API for PDF field tagging, multi-step signing invites, and document groups."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.signnow.com/docs/signnow/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.signnow.com/docs/signnow/reference"

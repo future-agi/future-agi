@@ -47,7 +47,7 @@ func (p *Provider) parseError(status int, retryAfter string, body []byte) *model
 	if p.isManagedVercel() && (status == http.StatusUnauthorized || status == http.StatusPaymentRequired || status == http.StatusForbidden) {
 		return managedVercelBillingUnavailable(status, retryAfter)
 	}
-	e := parseProviderError(status, body)
+	e := parseProviderError(status, body, p.apiKey)
 	if e != nil && (status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable) {
 		if trimmed := strings.TrimSpace(retryAfter); trimmed != "" {
 			e.RetryAfter = trimmed

@@ -6,7 +6,6 @@ from datetime import timedelta
 import pytest
 from django.core.cache import cache
 from django.utils import timezone
-from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
@@ -45,9 +44,11 @@ def sampling_client():
         model_type="GenerativeLLM",
         trace_type="observe",
     )
-    client = APIClient()
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
-    client.credentials(HTTP_X_WORKSPACE_ID=str(ws.id))
+    client.set_workspace(ws)
     cache.clear()
     return client, project
 

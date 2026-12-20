@@ -1,4 +1,4 @@
-import { alpha } from "@mui/material/styles";
+import { alpha, darken, lighten } from "@mui/material/styles";
 import { dsPalette } from "src/theme/ds-tokens";
 import { ANSWER_TYPES } from "../instantEvalPayloads";
 import { ERROR_ANSWER, SKIPPED_ANSWER } from "../instantEvalAnswers";
@@ -16,6 +16,40 @@ export const CATEGORY_COLORS = CATEGORY_SLOTS.map((i) => lightPalette.data[i]);
 export const CATEGORY_COLORS_DARK = CATEGORY_SLOTS.map(
   (i) => darkPalette.data[i],
 );
+// Eight category hues per mode, for a view that names up to eight categories
+// (a report's category share): the four above, then a lighter step of each.
+// Lightening keeps each hue, so none moves toward a status, Yes or No hue,
+// and slots five to eight are told apart from the first four and from the
+// grey that the catch-all keeps for itself. Each still carries text at 4.5:1
+// with one of the two inks. Instant eval's own answers keep the four.
+const LIGHTER_STEP = { light: 0.35, dark: 0.5 };
+const eightHues = (palette) => {
+  const hues = CATEGORY_SLOTS.map((i) => palette.data[i]);
+  return [
+    ...hues,
+    ...hues.map((hue) => lighten(hue, LIGHTER_STEP[palette.mode])),
+  ];
+};
+export const EXTENDED_CATEGORY_COLORS = {
+  light: eightHues(lightPalette),
+  dark: eightHues(darkPalette),
+};
+// Twelve per mode for the Insights hub, whose report bar names a report's
+// largest categories whatever their slot, so a report saved with more than
+// eight categories still needs a hue for the ones past the eighth: the eight
+// above, then a darker step of the four. Darkening keeps each hue as well,
+// and each darker step carries the light ink at 4.5:1.
+const DARKER_STEP = { light: 0.35, dark: 0.5 };
+const twelveHues = (palette) => [
+  ...eightHues(palette),
+  ...CATEGORY_SLOTS.map((i) =>
+    darken(palette.data[i], DARKER_STEP[palette.mode]),
+  ),
+];
+export const HUB_CATEGORY_COLORS = {
+  light: twelveHues(lightPalette),
+  dark: twelveHues(darkPalette),
+};
 // The catch-all answer stays neutral and explicitly named.
 export const CATCH_ALL_COLOR = lightPalette.text.disabled;
 export const CATCH_ALL_COLOR_DARK = darkPalette.text.disabled;

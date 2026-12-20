@@ -287,7 +287,9 @@ describe("Locked public benchmark connect-agent flow", () => {
     wrap(<WorldAgentsHarness modality="text" />);
 
     expect(
-      screen.queryByRole("radio", { name: "τ-bench · Retail · Public Benchmark" }),
+      screen.queryByRole("radio", {
+        name: "τ-bench · Retail · Public Benchmark",
+      }),
     ).toBeNull();
     expect(
       screen.getByRole("radio", { name: "Local Zip Agent" }),
@@ -365,11 +367,14 @@ describe("Locked public benchmark connect-agent flow", () => {
     );
 
     // Copy to edit tab is shown and initialTab="customize" opens it directly.
+    expect(screen.getByRole("tab", { name: "Copy to edit" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     expect(
-      screen.getByRole("tab", { name: "Copy to edit" }),
-    ).toHaveAttribute("aria-selected", "true");
-    expect(
-      screen.getByText(/Creates an editable private copy without modifying the locked benchmark/),
+      screen.getByText(
+        /Creates an editable private copy without modifying the locked benchmark/,
+      ),
     ).toBeInTheDocument();
 
     fireEvent.change(
@@ -429,13 +434,30 @@ describe("Locked public benchmark connect-agent flow", () => {
     ).toBeNull();
   });
 
-  it("ReadyEnvironmentCard labels the customize action Copy to edit for locked benchmarks", () => {
+  it("ReadyEnvironmentCard is one target: it opens on Use with my agent, with no actions of its own", () => {
     const onOpen = vi.fn();
     const lockedWorld = makeLockedBenchmarkWorld();
     wrap(<ReadyEnvironmentCard world={lockedWorld} onOpen={onOpen} />);
 
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(
+      screen.getByRole("button", { name: `Open ${lockedWorld.name}` }),
+    );
+    expect(onOpen).toHaveBeenCalledWith(lockedWorld, "start");
+  });
+
+  it("the details' World tab labels the customize action Copy to edit for locked benchmarks", () => {
+    wrap(
+      <ReadyEnvironmentPanel
+        item={{ world: makeLockedBenchmarkWorld(), initialTab: "world" }}
+      />,
+    );
+
     fireEvent.click(screen.getByRole("button", { name: "Copy to edit" }));
-    expect(onOpen).toHaveBeenCalledWith(lockedWorld, "customize");
+    expect(screen.getByRole("tab", { name: "Copy to edit" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   it("ReadyEnvironmentPanel + WorldFitReport show read-only benchmark tools and keep Connect agent / Connect and run enabled even with zero agent tools", () => {
@@ -494,9 +516,7 @@ describe("Locked public benchmark connect-agent flow", () => {
     expect(screen.getByText("Canonical numeric verifier")).toBeInTheDocument();
 
     // Both Connect agent and Connect and run stay enabled even with 0 agent tools.
-    expect(
-      screen.getByRole("button", { name: "Connect agent" }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Connect agent" })).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "Connect and run" }),
     ).toBeEnabled();
@@ -521,9 +541,7 @@ describe("Locked public benchmark connect-agent flow", () => {
       screen.getByText(/all 10 cases can be measured with ReasoningBot\./),
     ).toBeInTheDocument();
     expect(screen.queryByText("World tool")).toBeNull();
-    expect(
-      screen.queryByText(/Pair each world tool with yours/),
-    ).toBeNull();
+    expect(screen.queryByText(/Pair each world tool with yours/)).toBeNull();
     expect(
       screen.queryByText("Live: only the starting state is checked."),
     ).toBeNull();
@@ -637,7 +655,10 @@ describe("Locked public benchmark connect-agent flow", () => {
 
     await waitFor(() =>
       expect(navigate).toHaveBeenCalledWith(
-        paths.dashboard.simulate.environments.workspaceTab("adapt-job-2", "runs"),
+        paths.dashboard.simulate.environments.workspaceTab(
+          "adapt-job-2",
+          "runs",
+        ),
       ),
     );
     expect(createHarnessAdaptationMock).toHaveBeenLastCalledWith(
@@ -765,7 +786,7 @@ describe("Locked public benchmark connect-agent flow", () => {
     expect(screen.getByText(/gsm8k_subset_10/)).toBeInTheDocument();
   });
 
-  it("CatalogueCard hides Customize on locked public benchmarks while keeping Use with my agent", () => {
+  it("CatalogueCard opens the details from one target, with no Use with my agent or Customize on the card", () => {
     const onOpen = vi.fn();
     const baseEntry = {
       entry_key: "public_benchmark:gsm8k",
@@ -793,10 +814,7 @@ describe("Locked public benchmark connect-agent flow", () => {
       />,
     );
 
-    expect(
-      screen.getByRole("button", { name: "Use with my agent" }),
-    ).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Customize" })).toBeNull();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
 
     // Also hidden when release.benchmark_release.is_locked is true regardless of source_kind.
     rerender(
@@ -813,10 +831,7 @@ describe("Locked public benchmark connect-agent flow", () => {
         />
       </QueryClientProvider>,
     );
-    expect(
-      screen.getByRole("button", { name: "Use with my agent" }),
-    ).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Customize" })).toBeNull();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
 
     // Standard catalogue entries still show Customize.
     rerender(
@@ -834,9 +849,11 @@ describe("Locked public benchmark connect-agent flow", () => {
         />
       </QueryClientProvider>,
     );
-    expect(
-      screen.getByRole("button", { name: "Use with my agent" }),
-    ).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Customize" })).toBeEnabled();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Open Retail" }));
+    expect(onOpen).toHaveBeenLastCalledWith(
+      expect.objectContaining({ entry_key: "release:retail" }),
+      "start",
+    );
   });
 });

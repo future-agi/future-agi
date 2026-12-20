@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "profitwell-metrics"
-version: "1.0.0"
+version: "1.0.1"
 name: "ProfitWell Metrics"
 description: "Subscription revenue analytics and automated churn recovery intelligence for SaaS businesses."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www2.profitwell.com/docs/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www2.profitwell.com/docs/"

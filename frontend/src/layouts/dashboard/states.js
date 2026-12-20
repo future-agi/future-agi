@@ -36,7 +36,3 @@ export function syncSettingsOpen(pathname, setSettingOpen) {
   }
 }
 
-export const useGatewayOpen = create((set) => ({
-  gatewayOpen: false,
-  setGatewayOpen: (value) => set({ gatewayOpen: value }),
-}));

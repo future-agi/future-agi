@@ -5,7 +5,7 @@ import requests
 import structlog
 from django.db import transaction
 from rest_framework.generics import CreateAPIView
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
@@ -20,17 +20,17 @@ from model_hub.models.choices import (
     SourceChoices,
     StatusType,
 )
-from model_hub.models.develop_dataset import Column, Dataset, Row
+from model_hub.models.develop_dataset import Column, Row
 from model_hub.serializers.contracts import (
     MODEL_HUB_ERROR_RESPONSES,
     HuggingFaceDatasetConfigRequestSerializer,
     HuggingFaceDatasetCreateRequestSerializer,
 )
+from model_hub.serializers.develop_dataset import DatasetSerializer
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetCreateStartedResponseSerializer,
     HuggingFaceDatasetConfigResponseSerializer,
 )
-from model_hub.serializers.develop_dataset import DatasetSerializer
 from model_hub.utils.utils import (
     get_data_type_huggingface,
     load_hf_dataset_with_retries,
@@ -40,17 +40,18 @@ from model_hub.views.utils.dataset_limit import (
     dataset_row_limit_reached_response,
 )
 from model_hub.views.utils.hugginface import (
+    HuggingFaceDatasetInfoError,
     get_huggingface_dataset_info,
-    process_huggingface_dataset,
 )
 from model_hub.views.utils.utils import get_recommendations
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.settings.settings import HUGGINGFACE_API_TOKEN
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.parse_errors import parse_serialized_errors
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -101,6 +102,26 @@ class GetHuggingFaceDatasetConfigView(APIView):
                         "message": "Dataset configuration retrieved successfully",
                         "dataset_info": dataset_info,
                     }
+                )
+            except HuggingFaceDatasetInfoError as e:
+                if 400 <= e.status_code < 500 or e.status_code == 501:
+                    logger.warning(
+                        "huggingface_dataset_config_unavailable",
+                        dataset_path=dataset_path,
+                        status_code=e.status_code,
+                    )
+                else:
+                    logger.exception(
+                        "huggingface_dataset_config_fetch_failed",
+                        dataset_path=dataset_path,
+                        status_code=e.status_code,
+                    )
+                if e.status_code == 501:
+                    return self._gm.bad_request(
+                        get_error_message("CONTAINS_ARBITRARY_CODE")
+                    )
+                return self._gm.bad_request(
+                    get_error_message("FAILED_TO_FETCH_DATASET")
                 )
             except Exception as e:
                 logger.exception(

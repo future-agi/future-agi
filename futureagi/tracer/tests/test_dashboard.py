@@ -6760,10 +6760,23 @@ class TestDashboardQueryBuilder:
         assert "ev0.organization_id" not in join
         assert "usage_ev0_scan.workspace_id = toUUID(%(workspace_id)s) " in join
         assert "usage_ev0_scan.organization_id =" not in join
-        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in join
+        assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in join
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in join
+        assert (
+            "AND usage_ev0_scan.created_at >= %(start_date)s " in join
+            or "AND usage_ev0_scan.created_at >= fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC') "
+            in join
+        )
+        assert "usage_ev0_scan.created_at <" not in join
+        assert (
+            "ORDER BY usage_ev0_scan._peerdb_version DESC "
+            "LIMIT 1 BY usage_ev0_scan.id) AS usage_ev0_latest "
+        ) in join
+        assert "WHERE usage_ev0_latest._peerdb_is_deleted = 0 " in join
         assert join.endswith("AND ev0.deleted = 0")
         assert params["workspace_id"] == workspace_id
         assert params["organization_id"] == org_id
+        assert "start_date" in params
 
         join, params = _breakdown_join({"organization_id": org_id})
         assert project_and_trace in join
@@ -6771,9 +6784,22 @@ class TestDashboardQueryBuilder:
         assert "ev0.workspace_id" not in join
         assert "usage_ev0_scan.organization_id = toUUID(%(organization_id)s) " in join
         assert "usage_ev0_scan.workspace_id =" not in join
-        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in join
+        assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in join
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in join
+        assert (
+            "AND usage_ev0_scan.created_at >= %(start_date)s " in join
+            or "AND usage_ev0_scan.created_at >= fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC') "
+            in join
+        )
+        assert "usage_ev0_scan.created_at <" not in join
+        assert (
+            "ORDER BY usage_ev0_scan._peerdb_version DESC "
+            "LIMIT 1 BY usage_ev0_scan.id) AS usage_ev0_latest "
+        ) in join
+        assert "WHERE usage_ev0_latest._peerdb_is_deleted = 0 " in join
         assert join.endswith("AND ev0.deleted = 0")
         assert params["organization_id"] == org_id
+        assert "start_date" in params
 
     def test_eval_metric_breakdown_join_reads_project_from_eval_config_sql(self):
         """SQL shape only: the eval side of the join names its project with the
@@ -6812,11 +6838,12 @@ class TestDashboardQueryBuilder:
         # with toUUIDOrZero.
         assert (
             f"toUUIDOrZero({_SOURCE_PROJECT_EXPR}) AS eval_project_id "
-            "FROM usage_apicalllog AS usage_ev0_scan FINAL "
+            "FROM usage_apicalllog AS usage_ev0_scan PREWHERE "
         ) in join
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in join
         assert (
-            "AND eval_project_id != toUUID('00000000-0000-0000-0000-000000000000')"
-            in join
+            "AND usage_ev0_latest.eval_project_id != "
+            "toUUID('00000000-0000-0000-0000-000000000000')" in join
         )
         assert (
             " AS ev0 ON ev0.eval_project_id = s.project_id "
@@ -7010,8 +7037,9 @@ class TestDashboardQueryBuilder:
             "if(ifNull(ev0.eval_matched, 0) = 0, '(not set)', "
         )
         assert "ev0.id IS NULL" not in info["expr"]
-        assert "toUInt8(1) AS eval_matched, " in info["join"]
-        assert "FROM usage_apicalllog AS usage_ev0_scan FINAL " in info["join"]
+        assert "toUInt8(1) AS eval_matched, usage_ev0_latest.* " in info["join"]
+        assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in info["join"]
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in info["join"]
 
     @pytest.mark.integration
     def test_eval_metric_breakdown_label_is_not_set_for_unmatched_spans(
@@ -7113,6 +7141,78 @@ class TestDashboardQueryBuilder:
             assert labels["other trace"] == "(not set)", output_type
             assert labels["matched"] != "(not set)", output_type
         assert labels_by_output_type["PASS_FAIL"]["matched"] in {"Passed", "Failed"}
+
+    @pytest.mark.integration
+    def test_eval_metric_breakdown_keeps_eval_written_after_window_end(
+        self, isolated_eval_usage_analytics
+    ):
+        """An eval written after the span window closes still labels its span.
+
+        For breakdowns the outer query filters spans to the requested window and
+        the eval row only supplies the label. Evals finish after their spans
+        (for example, on the ``yesterday`` preset, past custom ranges, or later
+        eval runs over older traces), so the eval breakdown subquery keeps the
+        ``created_at >= start_date`` lower bound without a ``created_at < end_date``
+        upper bound.
+        """
+        ch = isolated_eval_usage_analytics
+        organization_id = str(uuid.uuid4())
+        workspace_id = str(uuid.uuid4())
+        template_id = str(uuid.uuid4())
+        project_id = str(uuid.uuid4())
+        trace_id = str(uuid.uuid4())
+
+        ch.ch_client.execute(
+            f"INSERT INTO {ch.usage_table} "
+            "(id, log_id, organization_id, workspace_id, status, config, "
+            "source, source_id, created_at, updated_at, _peerdb_synced_at, "
+            "_peerdb_is_deleted, _peerdb_version) "
+            "SELECT 1, generateUUIDv4(), toUUID(%(organization_id)s), "
+            "toUUID(%(workspace_id)s), 'success', %(config)s, 'tracer', "
+            "%(template_id)s, now64(6), now64(6), now64(6), 0, 1",
+            {
+                "organization_id": organization_id,
+                "workspace_id": workspace_id,
+                "config": json.dumps(
+                    {
+                        "output": {"output": "Passed"},
+                        "trace_id": trace_id,
+                        "project_id": project_id,
+                    }
+                ),
+                "template_id": template_id,
+            },
+        )
+
+        builder = DashboardQueryBuilder(
+            {
+                "project_ids": [project_id],
+                "organization_id": organization_id,
+                "workspace_id": workspace_id,
+                "granularity": "day",
+                "time_range": {"preset": "yesterday"},
+                "metrics": [],
+                "breakdowns": [
+                    {
+                        "name": "labelled_eval",
+                        "type": "eval_metric",
+                        "config_id": template_id,
+                        "output_type": "PASS_FAIL",
+                    }
+                ],
+            }
+        )
+        params = {}
+        [info] = builder._resolve_all_breakdowns(params)
+        params.update({"span_project_id": project_id, "span_trace_id": trace_id})
+        sql = (
+            f"SELECT {info['expr']} AS label "
+            "FROM (SELECT toUUID(%(span_project_id)s) AS project_id, "
+            "toString(%(span_trace_id)s) AS trace_id) AS s "
+            f"{info['join']}"
+        )
+        result = ch.execute_ch_query(sql, params)
+        assert [row["label"] for row in result.data] == ["Passed"]
 
     def test_eval_metric_combines_project_and_dataset_breakdowns(self):
         config = {
@@ -11402,10 +11502,22 @@ class TestDashboardV2RewriteRouting:
             "AS ev0 ON ev0.eval_project_id = s.project_id "
             "AND ev0.eval_trace_id = s.trace_id "
         ) in sql
-        assert "FROM usage_apicalllog AS usage_ev0_scan FINAL" in sql
+        assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in sql
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in sql
+        assert (
+            "AND usage_ev0_scan.created_at >= %(start_date)s " in sql
+            or "AND usage_ev0_scan.created_at >= fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC') "
+            in sql
+        )
+        assert "usage_ev0_scan.created_at <" not in sql
+        assert (
+            "ORDER BY usage_ev0_scan._peerdb_version DESC "
+            "LIMIT 1 BY usage_ev0_scan.id) AS usage_ev0_latest "
+        ) in sql
         # The usage table keeps its CDC column names under the v2 rewrite.
-        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in sql
+        assert "WHERE usage_ev0_latest._peerdb_is_deleted = 0 " in sql
         assert "usage_ev0_scan.is_deleted" not in sql
+        assert "usage_ev0_latest.is_deleted" not in sql
         assert "ev0.is_deleted" not in sql
 
     @pytest.mark.parametrize("mode", ["legacy", "v2-physical", "v2-latest"])
@@ -14120,10 +14232,15 @@ class TestAnnotationMetricAggregation:
         return sql
 
     def test_thumbs_up_down_uses_up_percentage(self):
+        from tracer.services.clickhouse.query_builders.filters import (
+            thumbs_vote_sql_expr,
+        )
+
         sql = self._annotation_sql("thumbs_up_down")
-        assert "JSONExtract(a.value, 'value', 'Nullable(String)')" in sql
-        assert "= 'up') * 100.0 /" in sql
-        assert "greatest(countIf(" in sql
+        expected_expr = thumbs_vote_sql_expr("a.value")
+        assert expected_expr in sql
+        assert f"countIf({expected_expr} = 'up') * 100.0 /" in sql
+        assert f"greatest(countIf({expected_expr} IS NOT NULL), 1)" in sql
 
     def test_categorical_uses_count(self):
         sql = self._annotation_sql("categorical")

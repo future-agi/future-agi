@@ -739,12 +739,12 @@ class TestMemberReactivation:
             },
         )
 
-        # Deactivate org + all workspace memberships directly
-        org_mem.is_active = False
-        org_mem.save(update_fields=["is_active"])
-        WorkspaceMembership.all_objects.filter(
-            user=member, workspace__organization=org
-        ).update(is_active=False)
+        # Deactivate org + all workspace memberships via the real remove endpoint
+        # so removal timestamps match for removal-scoped reactivation.
+        resp = owner_client.delete(
+            MEMBER_REMOVE_URL, {"user_id": str(member.id)}, format="json"
+        )
+        assert resp.status_code == status.HTTP_200_OK
 
         # Verify all workspace memberships deactivated
         ws_mems = WorkspaceMembership.all_objects.filter(
@@ -2292,7 +2292,7 @@ class TestResendAccountIdentity:
         with (
             patch("accounts.views.signup.is_oss", return_value=False),
             patch("accounts.views.signup.track_mixpanel_event"),
-            patch("accounts.views.signup.email_helper") as reset_mail,
+            patch("accounts.services.password_reset.email_helper") as reset_mail,
         ):
             reset = client.post(
                 "/accounts/password-reset-initiate/", {"email": address}, format="json"
@@ -3506,6 +3506,13 @@ class TestReactivateOnlyByTheDeactivatingOrganization:
         assert OrganizationMembership.all_objects.filter(
             user=former_member, organization=org, deleted=False
         ).exists()
+        # Its workspace memberships there are kept too, for Reactivate.
+        assert WorkspaceMembership._base_manager.filter(
+            user=former_member, workspace__organization=org, deleted=False
+        ).exists()
+        assert not WorkspaceMembership._base_manager.filter(
+            user=former_member, workspace__organization=org, deleted=True
+        ).exists()
 
     def test_deactivating_an_account_already_off_does_not_claim_it(
         self, former_member, deactivate, owner_client, org
@@ -3590,6 +3597,24 @@ def _has_current_membership(account, organization):
     )
 
 
+def _membership_states(account, organization):
+    """The account's org and workspace membership rows here, with their
+    active and deleted fields."""
+    fields = ("id", "is_active", "deleted", "deleted_at")
+    return (
+        set(
+            OrganizationMembership._base_manager.filter(
+                user=account, organization=organization
+            ).values_list(*fields)
+        ),
+        set(
+            WorkspaceMembership._base_manager.filter(
+                user=account, workspace__organization=organization
+            ).values_list(*fields)
+        ),
+    )
+
+
 @pytest.mark.django_db
 class TestWaitingMembershipOfADeactivatedAccount:
     """A membership still waiting on an invite when another organization
@@ -3652,6 +3677,82 @@ class TestWaitingMembershipOfADeactivatedAccount:
         self._turn_back_on_then_refused_here(
             inviting_org_client, former_member, owner_client, org
         )
+
+    def test_cancelling_the_invite_drops_an_active_leftover_workspace_row(
+        self, inviting_org_client, former_member, owner_client, org
+    ):
+        client, inviting_org, inviting_ws = inviting_org_client
+        invite = self._invite_then_turn_off(
+            inviting_org_client, former_member, owner_client, org
+        )
+        # A workspace row here that another path left active.
+        updated = WorkspaceMembership._base_manager.filter(
+            user=former_member, workspace=inviting_ws, deleted=False
+        ).update(is_active=True)
+        assert updated == 1
+        memberships_elsewhere = _membership_states(former_member, org)
+        assert memberships_elsewhere[0] and memberships_elsewhere[1]
+
+        resp = client.delete(
+            INVITE_CANCEL_URL, {"invite_id": str(invite.id)}, format="json"
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        row = WorkspaceMembership._base_manager.get(
+            user=former_member, workspace=inviting_ws
+        )
+        assert row.is_active is False
+        assert row.deleted is True
+        assert row.deleted_at is not None
+        assert not _has_current_membership(former_member, inviting_org)
+        assert _membership_states(former_member, org) == memberships_elsewhere
+
+    def test_a_refused_reactivate_drops_an_active_leftover_workspace_row(
+        self, inviting_org_client, former_member, owner_client, org, default_ws
+    ):
+        client, inviting_org, inviting_ws = inviting_org_client
+        self._invite_then_turn_off(
+            inviting_org_client, former_member, owner_client, org
+        )
+        # A workspace row here that another path left active.
+        updated = WorkspaceMembership._base_manager.filter(
+            user=former_member, workspace=inviting_ws, deleted=False
+        ).update(is_active=True)
+        assert updated == 1
+        memberships_elsewhere = _membership_states(former_member, org)
+
+        refused = _reactivate(client, former_member)
+
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
+        row = WorkspaceMembership._base_manager.get(
+            user=former_member, workspace=inviting_ws
+        )
+        assert row.is_active is False
+        assert row.deleted is True
+        assert row.deleted_at is not None
+        assert not _has_current_membership(former_member, inviting_org)
+        assert _membership_states(former_member, org) == memberships_elsewhere
+
+        # Turned back on by the organization that turned it off, the account
+        # still cannot list the users of the organization that invited it,
+        # and that organization's user list does not show it.
+        resp = _reactivate(owner_client, former_member)
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        former_member.refresh_from_db()
+        assert former_member.is_active is True
+        users_url = f"/model-hub/organizations/{inviting_org.id}/users/"
+        member_client = _make_client(former_member, default_ws)
+        try:
+            listing = member_client.get(users_url)
+        finally:
+            member_client.stop_workspace_injection()
+        assert listing.status_code == status.HTTP_404_NOT_FOUND
+
+        admin_listing = client.get(users_url)
+        assert admin_listing.status_code == status.HTTP_200_OK, admin_listing.content
+        payload = admin_listing.json()
+        listed = payload.get("results", payload)
+        assert str(former_member.id) not in {str(entry["id"]) for entry in listed}
 
     def test_a_refused_reactivate_drops_the_waiting_membership(
         self, inviting_org_client, former_member, owner_client, org
@@ -3910,8 +4011,8 @@ class TestWorkspaceInviteOfADeactivatedAccount:
 @pytest.mark.django_db
 class TestInvitingAnAccountTurnedOffElsewhere:
     """Another organization inviting an account turned off elsewhere gets the
-    plain answer for an address that cannot be invited, and nothing is
-    created or sent."""
+    same uniform invited response as an unknown address, and nothing is
+    created or sent for that account."""
 
     def test_refused_with_nothing_created_or_sent(
         self, inviting_org_client, former_member, owner_client, org
@@ -3927,10 +4028,8 @@ class TestInvitingAnAccountTurnedOffElsewhere:
         ):
             resp = _invite_user(client, [former_member.email], Level.MEMBER, access)
 
-        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-        body = str(resp.json())
-        assert get_error_message("CANNOT_INVITE_ADDRESS") in body
-        assert "deactivat" not in body.lower()
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert resp.data["result"] == {"invited": [former_member.email]}
         mail.assert_not_called()
         assert not OrganizationInvite.objects.filter(
             organization=inviting_org, target_email__iexact=former_member.email
@@ -3956,11 +4055,15 @@ class TestInvitingAnAccountTurnedOffElsewhere:
                 client, emails, Level.MEMBER, _member_access(inviting_ws)
             )
 
-        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-        mail.assert_not_called()
-        assert not User.objects.filter(email=fresh).exists()
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert set(resp.data["result"]["invited"]) == set(emails)
+        assert mail.call_count == 1
+        assert User.objects.filter(email=fresh).exists()
+        assert OrganizationInvite.objects.filter(
+            organization=inviting_org, target_email=fresh, status=InviteStatus.PENDING
+        ).exists()
         assert not OrganizationInvite.objects.filter(
-            organization=inviting_org, target_email__in=emails
+            organization=inviting_org, target_email__iexact=former_member.email
         ).exists()
 
     def test_a_normal_address_is_still_invited(

@@ -23,20 +23,20 @@ import DirectionIcon from "src/sections/common/Metrics/DirectionIcon";
 import { isMenuKey } from "src/sections/common/ux/oneview/HeaderMenu";
 
 const ICON = {
-  output: { icon: "material-symbols:notes", color: "text.secondary" },
+  output: { icon: "solar:document-text-linear", color: "text.secondary" },
   eval: {
-    icon: "material-symbols:check-circle-outline",
+    icon: "solar:check-circle-linear",
     color: "info.success",
   },
-  human: { icon: "jam:write", color: "text.secondary" },
-  preference: { icon: "mdi:scale-balance", color: "text.secondary" },
-  system: { icon: "mdi:timer-outline", color: "text.secondary" },
+  human: { icon: "solar:pen-2-linear", color: "text.secondary" },
+  preference: { icon: "solar:scale-linear", color: "text.secondary" },
+  system: { icon: "solar:stopwatch-linear", color: "text.secondary" },
 };
 
 const SYSTEM_ICON = {
-  "ops:cost": "mdi:currency-usd",
-  "ops:tokens": "mdi:counter",
-  "agent:steps": "mdi:source-branch",
+  "ops:cost": "solar:dollar-linear",
+  "ops:tokens": "solar:hashtag-linear",
+  "agent:steps": "solar:branching-paths-up-linear",
 };
 
 // Open on hover or focus, and on activation so touch users need not hold.
@@ -209,7 +209,7 @@ const ResultGroupHeader = ({ group }) => {
         }
       >
         <Typography
-          fontWeight={700}
+          fontWeight={600}
           fontSize="13px"
           color="text.secondary"
           sx={{
@@ -352,7 +352,7 @@ const ResultGroupHeader = ({ group }) => {
           onClick={(e) => setAnchor(e.currentTarget)}
           sx={{ p: 0.25, color: "text.secondary" }}
         >
-          <Iconify icon="mdi:dots-vertical" width={18} />
+          <Iconify icon="solar:menu-dots-vertical-linear" width={18} />
         </IconButton>
       )}
       <Menu
@@ -411,7 +411,7 @@ const ResultGroupHeader = ({ group }) => {
               />
               {item.selected && (
                 <Iconify
-                  icon="mdi:check"
+                  icon="solar:check-linear"
                   width={16}
                   sx={{ color: "primary.main", ml: 1 }}
                 />

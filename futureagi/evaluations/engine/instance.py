@@ -7,6 +7,7 @@ _prepare_futureagi_config(), _resolve_version(), _apply_version_overrides().
 These functions take explicit parameters instead of reading from `self`.
 """
 
+import functools
 from typing import Any
 
 import structlog
@@ -120,11 +121,56 @@ def resolve_version(eval_template, version_number=None, organization=None):
     return EvalTemplateVersion.objects.get_default(eval_template)
 
 
-def apply_version_overrides(config, resolved_version, criteria=None):
+def with_version_config(eval_template, version):
+    """The template as ``version`` saw it, as a copy.
+
+    A version with a config snapshot is read the way restoring it reads it:
+    the snapshot is the whole config, and the version's criteria, model and
+    recorded scoring settings replace the row's. A version saved without a
+    snapshot keeps the row's config and takes only what it recorded: its
+    criteria, model and non-null scoring settings.
+
+    Returns the template itself when the version changes none of these, so
+    the stored template is never changed.
+    """
+    snapshot = getattr(version, "config_snapshot", None)
+    if isinstance(snapshot, dict) and snapshot:
+        from model_hub.services.eval_template_as_of import template_as_of_version
+
+        return template_as_of_version(eval_template, version)
+
+    from model_hub.services.eval_template_as_of import VERSION_SNAPSHOT_FIELDS
+
+    criteria = getattr(version, "criteria", None)
+    model = getattr(version, "model", None)
+    recorded = {}
+    for snap in VERSION_SNAPSHOT_FIELDS:
+        value = getattr(version, snap.name, None)
+        if value is not None:
+            recorded[snap.name] = snap.transform(value) if snap.transform else value
+    if not criteria and not model and not recorded:
+        return eval_template
+    from copy import copy
+
+    pinned = copy(eval_template)
+    if criteria:
+        pinned.criteria = criteria
+    if model:
+        pinned.model = model
+    for name, value in recorded.items():
+        setattr(pinned, name, value)
+    return pinned
+
+
+def apply_version_overrides(
+    config, resolved_version, criteria=None, *, override_model=True
+):
     """
     Apply prompt overrides from the resolved version to the config.
 
     Returns (config, criteria) where criteria may be updated from the version.
+    ``override_model=False`` leaves ``config["model"]`` alone, for a caller
+    that chose the model (and its credentials) before building the config.
 
     Extracted from EvaluationRunner._apply_version_overrides (eval_runner.py:1678).
     """
@@ -148,7 +194,7 @@ def apply_version_overrides(config, resolved_version, criteria=None):
             )
         criteria = criteria_text
 
-    if resolved_version.model:
+    if override_model and resolved_version.model:
         config["model"] = resolved_version.model
 
     return config, criteria
@@ -159,7 +205,13 @@ def resolve_pass_threshold(
     runtime_config: dict | None = None,
     resolved_version=None,
 ) -> float:
-    """Priority: runtime_config[run_config][pass_threshold] > runtime_config[pass_threshold] > resolved_version.pass_threshold > eval_template.pass_threshold > 0.5."""
+    """Priority: runtime_config[run_config][pass_threshold] > runtime_config[pass_threshold] > resolved_version.pass_threshold (or config_snapshot fallback) > eval_template.pass_threshold > 0.5.
+
+    When building from saved versions is enabled and a non-composite template
+    has a resolved version whose pass_threshold (and config_snapshot fallback)
+    is None, stop at the version and return 0.5 instead of falling through to
+    eval_template.pass_threshold.
+    """
     if isinstance(runtime_config, dict):
         run_config = runtime_config.get("run_config") or {}
         if (
@@ -171,9 +223,21 @@ def resolve_pass_threshold(
             return float(runtime_config["pass_threshold"])
 
     if resolved_version is not None:
-        version_threshold = getattr(resolved_version, "pass_threshold", None)
+        from model_hub.services.eval_template_as_of import (
+            COMPOSITE,
+            resolve_version_snapshot_field,
+        )
+
+        version_threshold = resolve_version_snapshot_field(
+            resolved_version, "pass_threshold"
+        )
         if version_threshold is not None:
             return float(version_threshold)
+        from evaluations.engine.version_switch import build_from_version_enabled
+
+        if build_from_version_enabled():
+            if getattr(eval_template, "template_type", None) != COMPOSITE:
+                return 0.5
 
     template_threshold = getattr(eval_template, "pass_threshold", None)
     if template_threshold is not None:
@@ -199,6 +263,26 @@ def resolve_binding_model(
 
     template_config = getattr(eval_template, "config", None) or {}
     return template_config.get("model")
+
+
+def choice_score_override(runtime_config: dict | None) -> dict | None:
+    """The binding's per-evaluation choice score edit, or None.
+
+    Priority: runtime_config[run_config][choice_scores] > runtime_config[choice_scores]
+    (observe and simulate bindings store the edit at the top level). Only a
+    non-empty dict is an override.
+    """
+    if not isinstance(runtime_config, dict):
+        return None
+    run_config = runtime_config.get("run_config")
+    if isinstance(run_config, dict):
+        nested = run_config.get("choice_scores")
+        if isinstance(nested, dict) and nested:
+            return nested
+    top_level = runtime_config.get("choice_scores")
+    if isinstance(top_level, dict) and top_level:
+        return top_level
+    return None
 
 
 def refuse_decision_model(model):
@@ -390,6 +474,149 @@ def _prepare_futureagi_config(config, eval_template, model="turing_large", kb_id
     return config, criteria
 
 
+def _normalize_code_source(code: str) -> str:
+    return code.replace("\r\n", "\n").strip()
+
+
+@functools.lru_cache(maxsize=1)
+def _system_yaml_code_sources() -> frozenset[str]:
+    """Normalized code bodies shipped under model_hub/system_evals/."""
+    from model_hub.management.commands.seed_system_evals import load_yaml_evals
+
+    codes: set[str] = set()
+    for item in load_yaml_evals():
+        cfg = item.get("config")
+        if isinstance(cfg, dict):
+            body = cfg.get("code")
+            if isinstance(body, str) and body.strip():
+                codes.add(_normalize_code_source(body))
+    return frozenset(codes)
+
+
+def _matches_db_system_code(eval_template: Any, normalized_code: str) -> bool | None:
+    """Return True if any live SYSTEM EvalTemplate holds ``normalized_code``,
+    False if confirmed absent, or None if the DB lookup could not complete."""
+    from django.db import DatabaseError
+
+    from model_hub.models.choices import OwnerChoices
+    from model_hub.models.evals_metric import EvalTemplate
+
+    if not isinstance(eval_template, EvalTemplate):
+        return False
+    try:
+        configs = EvalTemplate.no_workspace_objects.filter(
+            owner=OwnerChoices.SYSTEM.value,
+            deleted=False,
+            config__eval_type_id="CustomCodeEval",
+        ).values_list("config", flat=True)
+        for cfg in configs:
+            if isinstance(cfg, dict):
+                body = cfg.get("code")
+                if (
+                    isinstance(body, str)
+                    and _normalize_code_source(body) == normalized_code
+                ):
+                    return True
+        return False
+    except (DatabaseError, RuntimeError):
+        return None
+
+
+def resolve_custom_code_spec(
+    eval_template: Any,
+    caller_config: dict[str, Any] | None = None,
+) -> tuple[str, str | None, str]:
+    """Resolve ``(code, language, provenance)`` for a ``CustomCodeEval`` run.
+
+    Provenance follows the selected code body, not template ownership alone:
+    - System templates with template code stay ``system``.
+    - USER rows carrying copied or migrated system code stay ``system``.
+    - Caller-supplied override code (e.g. a system shell template with no code)
+      is ``user`` unless it matches system code.
+    - Empty or ambiguous inputs stay ``unknown`` so consumers keep ERROR logs.
+    """
+    from agentic_eval.core_evals.fi_utils.sandbox import (
+        CODE_PROVENANCE_SYSTEM,
+        CODE_PROVENANCE_UNKNOWN,
+        CODE_PROVENANCE_USER,
+    )
+    from model_hub.models.choices import OwnerChoices
+
+    raw_template_config = getattr(eval_template, "config", None)
+    template_config = (
+        raw_template_config if isinstance(raw_template_config, dict) else {}
+    )
+    override_config = caller_config if isinstance(caller_config, dict) else {}
+
+    template_code = template_config.get("code")
+    if isinstance(template_code, str) and template_code:
+        selected_code = template_code
+        code_source = "template"
+        raw_lang = (
+            template_config.get("language")
+            or template_config.get("code_language")
+            or override_config.get("language")
+            or override_config.get("code_language")
+        )
+    else:
+        override_code = override_config.get("code", "")
+        selected_code = override_code if isinstance(override_code, str) else ""
+        code_source = "override"
+        raw_lang = (
+            override_config.get("language")
+            or override_config.get("code_language")
+            or template_config.get("language")
+            or template_config.get("code_language")
+        )
+
+    selected_language = (
+        raw_lang.strip().lower()
+        if isinstance(raw_lang, str) and raw_lang.strip()
+        else None
+    )
+
+    if not selected_code.strip():
+        return selected_code, selected_language, CODE_PROVENANCE_UNKNOWN
+
+    normalized = _normalize_code_source(selected_code)
+    owner = getattr(eval_template, "owner", None)
+
+    if code_source == "template":
+        if owner == OwnerChoices.SYSTEM.value:
+            return selected_code, selected_language, CODE_PROVENANCE_SYSTEM
+        if owner != OwnerChoices.USER.value:
+            return selected_code, selected_language, CODE_PROVENANCE_UNKNOWN
+        if template_config.get("function_eval") is True or bool(
+            template_config.get("original_eval_type_id")
+        ):
+            return selected_code, selected_language, CODE_PROVENANCE_SYSTEM
+
+    if normalized in _system_yaml_code_sources():
+        return selected_code, selected_language, CODE_PROVENANCE_SYSTEM
+
+    db_match = _matches_db_system_code(eval_template, normalized)
+    if db_match is True:
+        return selected_code, selected_language, CODE_PROVENANCE_SYSTEM
+    if db_match is None:
+        return selected_code, selected_language, CODE_PROVENANCE_UNKNOWN
+
+    return selected_code, selected_language, CODE_PROVENANCE_USER
+
+
+def _default_workspace_id(organization_id):
+    """The organization's active default workspace id, or None."""
+    from accounts.models.workspace import Workspace
+
+    workspace_id = (
+        Workspace.objects.filter(
+            organization_id=organization_id, is_default=True, is_active=True
+        )
+        .values_list("id", flat=True)
+        .first()
+    )
+    return str(workspace_id) if workspace_id else None
+
+
 def _resolve_eval_tenant_ids(
     eval_template: Any,
     organization_id: Any,
@@ -493,10 +720,22 @@ def prepare_eval_config(
         config["data_injection"] = eval_template.config.get("data_injection", {})
         config["summary"] = eval_template.config.get("summary", {"type": "concise"})
         config["multi_choice"] = bool(getattr(eval_template, "multi_choice", False))
-        # Pass org/workspace context for tool and provider-key resolution
-        config["organization_id"], config["workspace_id"] = _resolve_eval_tenant_ids(
+        # Tools run in the scope of the run that was authorized, not of the
+        # template owner: system templates have no organization or workspace.
+        # The template's own scope is only a fallback when the caller passes
+        # none, and its workspace is only reused inside the same organization.
+        run_org_id, run_ws_id = _resolve_eval_tenant_ids(
             eval_template, organization_id, workspace_id
         )
+        if run_org_id and run_ws_id is None:
+            # As the trace and session runners do, a run without a workspace
+            # works in the organization's default one. If there is none the
+            # tools stay off: no workspace must never mean the whole org.
+            run_ws_id = _default_workspace_id(run_org_id)
+            if run_ws_id is None:
+                run_org_id = None
+        config["organization_id"] = run_org_id
+        config["workspace_id"] = run_ws_id
 
     # CustomPromptEvaluator — LLM-as-judge
     elif eval_type_id == "CustomPromptEvaluator":
@@ -659,10 +898,11 @@ def prepare_jev_config(
     effective["output_type"] = effective.get(
         "output_type", effective.get("output", "Pass/Fail")
     )
+    # A version saved before choice scores were recorded holds None: the
+    # template's scores apply.
+    version_scores = getattr(resolved_version, "choice_scores", None)
     effective["choice_scores"] = (
-        getattr(resolved_version, "choice_scores", None)
-        if resolved_version
-        else eval_template.choice_scores
+        version_scores if version_scores is not None else eval_template.choice_scores
     )
     effective["choices"] = (
         effective.get("choices")
@@ -755,6 +995,7 @@ def create_eval_instance(
     is_futureagi=False,
     use_working_copy=False,
     resolved_version=_UNSET_VERSION,
+    actor_user_id=None,
 ):
     """
     Create an evaluator instance ready to call .run().
@@ -766,7 +1007,15 @@ def create_eval_instance(
     4. Handles function eval params normalization
     5. Instantiates the evaluator class
 
-    Returns: (eval_instance, criteria) where criteria may be set by config.
+    ``resolved_version`` passed with the template row itself (not a version
+    copy) is a version the caller already chose (a binding's live pin). It
+    skips the lookup by ``version_number`` and runs whatever the rollout
+    switch says: the template is built as that version saw it and the
+    version's prompt overrides apply. Its model runs ahead of the caller's
+    model; a run-config model the evaluator accepts still overrides it.
+
+    Returns: (eval_instance, criteria) where criteria may be set by a pinned
+    version or by config.
     """
     from evaluations.engine.version_switch import build_from_version_enabled
     from model_hub.services.eval_template_as_of import (
@@ -792,32 +1041,47 @@ def create_eval_instance(
     elif eval_template.organization:
         org = eval_template.organization
 
-    if use_working_copy or not build_from_version_enabled():
-        resolved_version = None
-    elif resolved_version is _UNSET_VERSION:
-        if is_template_version_copy(eval_template):
-            resolved_version = None
-        else:
-            resolved_version = resolve_version(eval_template, version_number, org)
-
-    if build_from_version_enabled() and not use_working_copy:
-        effective_template = (
-            eval_template
-            if is_template_version_copy(eval_template)
-            else template_as_of_version(eval_template, resolved_version)
-        )
+    # A binding's live pin comes with the row itself; the rollout switch's
+    # callers pass a resolved version only with a version copy.
+    pinned_run = (
+        resolved_version is not _UNSET_VERSION
+        and resolved_version is not None
+        and not use_working_copy
+        and not is_template_version_copy(eval_template)
+    )
+    if pinned_run:
+        effective_template = with_version_config(eval_template, resolved_version)
     else:
-        effective_template = eval_template
+        if use_working_copy or not build_from_version_enabled():
+            resolved_version = None
+        elif resolved_version is _UNSET_VERSION:
+            if is_template_version_copy(eval_template):
+                resolved_version = None
+            else:
+                resolved_version = resolve_version(eval_template, version_number, org)
+
+        if build_from_version_enabled() and not use_working_copy:
+            effective_template = (
+                eval_template
+                if is_template_version_copy(eval_template)
+                else template_as_of_version(eval_template, resolved_version)
+            )
+        else:
+            effective_template = eval_template
 
     from tfc.ee_gates import is_jev_model
 
     template_model = (effective_template.config or {}).get("model")
+    version_model = getattr(resolved_version, "model", None) if pinned_run else None
     binding = runtime_config or {}
     binding_model = (binding.get("run_config") or {}).get("model") or binding.get(
         "model"
     )
     supplied_model = None if model is _DEFAULT_MODEL else model
     effective_model = binding_model or supplied_model or template_model
+    if pinned_run:
+        # A pinned version's model runs ahead of the caller's.
+        effective_model = binding_model or version_model or effective_model
     # An unsupported jev-* ID fails closed before any chat, Turing or BYOK logic:
     # the direct engine path (SDK and other callers) never reaches the view-level
     # validate_jev_binding guard, so the rejection has to live here.
@@ -878,16 +1142,23 @@ def create_eval_instance(
         ), None
 
     jev_selection = any(
-        has_decision_prefix(value) for value in (template_model, effective_model)
+        has_decision_prefix(value)
+        for value in (template_model, version_model, effective_model)
     )
     if jev_selection:
         model = effective_model
+    elif pinned_run and version_model:
+        # Chosen before the config is built, so its credentials match. A
+        # system-owned FutureAGI eval reads only this model, not the template's.
+        # A run-config model the evaluator accepts still overrides it below.
+        model = version_model
     elif binding_model and not has_decision_prefix(supplied_model):
         model = binding_model
     elif model is _DEFAULT_MODEL:
         model = "turing_large"
 
     # Prepare config based on eval type
+    caller_config_snapshot = dict(config) if isinstance(config, dict) else {}
     config, criteria = prepare_eval_config(
         eval_template=effective_template,
         config=config,
@@ -897,7 +1168,16 @@ def create_eval_instance(
         kb_id=kb_id,
         is_futureagi=is_futureagi,
     )
+    has_authorized_org = isinstance(config, dict) and "organization_id" in config
+    has_authorized_ws = isinstance(config, dict) and "workspace_id" in config
+    authorized_org_id = config.get("organization_id") if has_authorized_org else None
+    authorized_ws_id = config.get("workspace_id") if has_authorized_ws else None
 
+    if pinned_run:
+        # A pinned version's prompt overrides; its model was chosen above.
+        config, criteria = apply_version_overrides(
+            config, resolved_version, criteria, override_model=False
+        )
     if jev_selection:
         config["model"] = effective_model
 
@@ -950,7 +1230,12 @@ def create_eval_instance(
         and not has_function_params_schema(_template_config)
         and eval_type_id_check != "CustomCodeEval"
     ):
-        config = _template_config.get("config")
+        raw_func_config = _template_config.get("config")
+        config = (
+            dict(raw_func_config)
+            if isinstance(raw_func_config, dict)
+            else raw_func_config
+        )
 
     # Add knowledge base if provided
     if kb_id and config:
@@ -984,8 +1269,19 @@ def create_eval_instance(
         config.pop("user_id", None)
     elif config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):
         # A user id in a stored or request-supplied configuration never names
-        # the member an evaluator acts as.
+        # the member an evaluator acts as, and a template's function_eval config
+        # must not replace the run's authorized organization or workspace.
         config.pop("user_id", None)
+        if has_authorized_org:
+            config["organization_id"] = authorized_org_id
+        else:
+            config.pop("organization_id", None)
+        if has_authorized_ws:
+            config["workspace_id"] = authorized_ws_id
+        else:
+            config.pop("workspace_id", None)
+        if eval_type_id == "AgentEvaluator" and actor_user_id is not None:
+            config["user_id"] = str(actor_user_id)
 
     # Pass template_format only to evaluators that support it (via **kwargs)
     if config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):
@@ -996,11 +1292,26 @@ def create_eval_instance(
     elif config:
         config.pop("template_format", None)
 
-    # CustomCodeEval takes only its code. A model or prompt stored on the
-    # template version (or a knowledge base) is for LLM evaluators and would
-    # fail the constructor before the user's code runs.
+    # CustomCodeEval takes only its code (plus optional explicit language and
+    # selected-code provenance). A model or prompt stored on the template
+    # version (or a knowledge base) is for LLM evaluators and would fail the
+    # constructor before the user's code runs.
     if eval_type_id == "CustomCodeEval":
-        config = {"code": (config or {}).get("code", "")}
+        from agentic_eval.core_evals.fi_evals.function.wrapper import CustomCodeEval
+
+        code, code_language, code_provenance = resolve_custom_code_spec(
+            effective_template, caller_config_snapshot
+        )
+        if isinstance(eval_class, type) and issubclass(eval_class, CustomCodeEval):
+            return (
+                eval_class(
+                    code=code,
+                    language=code_language,
+                    code_provenance=code_provenance,
+                ),
+                criteria,
+            )
+        config = {"code": code}
 
     if isinstance(config, dict):
         refuse_decision_model(config.get("model"))

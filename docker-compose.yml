@@ -1,25 +1,19 @@
 # ============================================================================
-# Future AGI — Standalone, the default self-hosted install. Three containers:
+# Future AGI — Standalone, the default self-hosted install. Four containers:
 #
-#   app         futureagi/standalone (deploy/standalone): API with the Temporal
-#               worker in one process, Temporal dev server, fi-collector,
-#               agentcc-gateway, UI, Redis, object storage and the code-evals
-#               sandbox, under supervisord
-#   postgres    postgres:16 with small-host settings
-#   clickhouse  clickhouse-server 25.3 with small-host settings
+#   app            futureagi/standalone (deploy/standalone): API with the Temporal
+#                  worker in one process, Temporal dev server, fi-collector,
+#                  agentcc-gateway, UI, Redis and object storage, under
+#                  supervisord, all as uid 10001
+#   code-executor  non-privileged nsjail sandbox for Python and JavaScript code evals
+#   postgres       postgres:16 with small-host settings
+#   clickhouse     clickhouse-server 25.3 with small-host settings
 #
 # Optional services in this file:
 #   --profile ml        `serving`: embedding-based evals and knowledge bases
-#   --profile sandbox   privileged nsjail `code-executor` for code evals
 #   (The Omega gateway is a separate overlay: deploy/docker-compose.omega.standalone.yml.)
 #
 #   ./bin/install        or        docker compose up -d
-#
-# Code evals run inside `app` by default, as an unprivileged user with
-# resource limits but in the app's network namespace (see the sandbox program
-# in deploy/standalone/supervisord.conf). Installs whose users must not trust
-# one another should set COMPOSE_PROFILES=sandbox in .env: the nsjail
-# executor then starts with the stack and the app sends code evals to it.
 #
 # docker-compose.distributed.yml is the Distributed setup: one container per
 # service, PeerDB CDC, Kafka-backed observed attributes, per-queue workers.
@@ -33,7 +27,7 @@ services:
     # before this tag is published, run `./bin/install --from-source` (which
     # writes FUTURE_AGI_VERSION=local).
     # x-release-please-start-version
-    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.66.0}
+    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.68.0}
     # x-release-please-end
     env_file:
       - path: .env
@@ -50,7 +44,14 @@ services:
       DEBUG: ${DEBUG:-false}
       EE_LICENSE_KEY: ${EE_LICENSE_KEY:-}
       INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
+      FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:-local-dev-only-api-secret-pepper-replace-me}
+      FI_API_SECRET_PEPPERS_RETIRED: ${FI_API_SECRET_PEPPERS_RETIRED:-}
       DJANGO_SETTINGS_MODULE: tfc.settings.settings
+      # The Django admin (/admin/, where staff start support sessions) stays
+      # off unless set to true, and asks staff for an authenticator app code
+      # when on. INSTALLATION.md, "The Django admin", says how to turn it on.
+      ADMIN_ENABLED: ${ADMIN_ENABLED:-false}
+      ADMIN_REQUIRE_2FA: ${ADMIN_REQUIRE_2FA:-true}
       # Only the bootstrap process (deploy/standalone/bin/bootstrap.py) changes
       # schema; the API and `docker compose exec` sessions never do.
       NO_STARTUP_DB_MUTATIONS: "true"
@@ -60,12 +61,13 @@ services:
       FI_CDC_MODE: ${FI_CDC_MODE:-outbox}
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
       # x-release-please-start-version
-      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.66.0}
+      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.68.0}
       # x-release-please-end
       FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
       FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
+      FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS: ${FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS:-false}
       FUTURE_AGI_TELEMETRY_JITTER_SECONDS: ${FUTURE_AGI_TELEMETRY_JITTER_SECONDS:-1800}
-      # Root-only (bin/start); /tmp is writable by the code-evals sandbox.
+      # Private to uid 10001 (bin/start).
       FUTURE_AGI_TELEMETRY_BUFFER_DIR: ${FUTURE_AGI_TELEMETRY_BUFFER_DIR:-/data/telemetry}
       FUTURE_AGI_TELEMETRY_URL: ${FUTURE_AGI_TELEMETRY_URL:-https://api.futureagi.com}
       FUTURE_AGI_TELEMETRY_INTERVAL_HOURS: ${FUTURE_AGI_TELEMETRY_INTERVAL_HOURS:-6}
@@ -114,17 +116,15 @@ services:
       # in .env to serve admin endpoints on the published gateway port instead.
       AGENTCC_ADMIN_LISTEN_ADDR: ${AGENTCC_ADMIN_LISTEN_ADDR-127.0.0.1:8081}
       ALK_RUNNER_API_URL: ${ALK_RUNNER_API_URL:-http://127.0.0.1:8000}
-      # extra_hosts maps code-executor to the in-container sandbox. With
-      # COMPOSE_PROFILES=sandbox in .env, bin/start points this default at
-      # the nsjail executor (code-executor-nsjail) instead.
+      OMEGA_EE_INTERNAL_URL: ${OMEGA_EE_INTERNAL_URL:-}
+      OMEGA_EE_INTERNAL_TOKEN: ${OMEGA_EE_INTERNAL_TOKEN:-}
+      # Dedicated non-privileged code-executor container.
       CODE_EXECUTOR_URL: ${CODE_EXECUTOR_URL:-http://code-executor:8060}
       # Never fall back to running eval code inside the API process when the
       # executor is down: that process holds every secret and /data.
       CODE_EXECUTOR_LOCAL_FALLBACK: "false"
-      # Bearer token the executor requires on every run. Empty: bin/start
-      # makes one for this start (the API and the built-in sandbox both run
-      # in this container). The nsjail executor (COMPOSE_PROFILES=sandbox)
-      # needs this same value from .env; ./bin/install writes one.
+      # Bearer token code-executor requires on every run (both containers read
+      # this same value from .env; ./bin/install writes one).
       CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
       # Read by bin/start to pick the executor; passed through so a
       # shell-exported value works as well as the one in .env.
@@ -226,10 +226,15 @@ services:
       FI_GRPC_ADDR: ":4317"
       FI_HTTP_ADDR: ":4318"
       FI_ADMIN_ADDR: 127.0.0.1:9464
+      FI_COLLECTOR_ADMIN_TOKEN: ${FI_COLLECTOR_ADMIN_TOKEN:-}
       FI_DEAD_LETTER_FILE: /data/collector/dead_letter.jsonl
       FI_COLLECTOR_GOMEMLIMIT: ${FI_COLLECTOR_GOMEMLIMIT:-512MiB}
       FI_INGEST_BUDGET_MIB: ${FI_INGEST_BUDGET_MIB:-}
       FI_INSERT_CONCURRENCY: ${FI_INSERT_CONCURRENCY:-}
+      # Trajectory store dedup (off, canary, on). Off in this release: the
+      # collector refuses to start otherwise. The one collector here keeps
+      # its seen store in memory (FI_TRAJECTORY_SEEN_REDIS=off, supervisord).
+      FI_TRAJECTORY_DEDUP_MODE: ${FI_TRAJECTORY_DEDUP_MODE:-off}
       # Observed attributes go through a local spool straight into the index,
       # as the index's writer (Distributed publishes them to Kafka instead).
       FI_OBSERVED_CATALOG_MODE: direct
@@ -271,6 +276,7 @@ services:
       AGENTCC_HARNESS_API_KEY: ${AGENTCC_HARNESS_API_KEY:-}
       AGENTCC_BASE_URL: ${AGENTCC_BASE_URL:-}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-}
+      AGENTCC_MCP_DJANGO_SECRET: ${AGENTCC_MCP_DJANGO_SECRET:-}
       AGENTCC_GOMEMLIMIT: ${AGENTCC_GOMEMLIMIT:-768MiB}
       RECAPTCHA_ENABLED: ${RECAPTCHA_ENABLED:-false}
       RECAPTCHA_SECRET_KEY: ${RECAPTCHA_SECRET_KEY:-}
@@ -359,6 +365,7 @@ services:
       # reached through another host name.
       VITE_HOST_API: ${VITE_HOST_API:-}
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      # Optional AG Grid Enterprise licence key; empty -> AG Grid Community.
       VITE_AG_GRID_LICENSE_KEY: ${VITE_AG_GRID_LICENSE_KEY:-}
       # Omega UI runtime toggle (unset -> auto-detect from /omega/api/healthz,
       # 1/true -> force on, 0/false -> force off) and optional Console URL.
@@ -368,31 +375,20 @@ services:
       # set when layering deploy/docker-compose.omega.standalone.yml).
       OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
       OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
-    extra_hosts:
-      - "code-executor:127.0.0.1"
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    cap_add:
-      - CHOWN
-      - DAC_OVERRIDE
-      - FOWNER
-      - SETGID
-      - SETUID
     ports:
-      - "${FRONTEND_PORT:-3000}:3000"
+      - "${FI_UI_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
       - "${BACKEND_PORT:-8000}:8000"
       - "127.0.0.1:${FI_COLLECTOR_OTLP_PORT:-4317}:4317"
       - "127.0.0.1:${FI_COLLECTOR_OTLP_HTTP_PORT:-4318}:4318"
-      - "${AGENTCC_GATEWAY_PORT:-8090}:8080"
+      - "${FI_GATEWAY_BIND:-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
       - "127.0.0.1:${MINIO_API_PORT:-9005}:9005"
     volumes:
       # Temporal (SQLite), object storage and the collector's dead-letter file.
       - app-data:/data
-      # Secrets go under /etc/futureagi/secrets, a directory only root can
-      # enter: bind mounts keep the host's file mode (often world-readable),
-      # and code evals run in this container.
+      # Secrets go under /etc/futureagi/secrets, a directory only the app's
+      # uid (10001) can enter: bind mounts keep the host's file mode (often
+      # world-readable). That uid must be able to read them: bin/start stops
+      # with the path when it cannot.
       # LLM gateway providers; override with AGENTCC_CONFIG_PATH in .env.
       - ./${AGENTCC_CONFIG_PATH:-agentcc-gateway/config.example.yaml}:/etc/futureagi/secrets/agentcc.yaml:ro
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/etc/futureagi/secrets/vertex.json:ro
@@ -416,6 +412,17 @@ services:
     stop_grace_period: 60s
     # Caps a fork bomb in a code eval at the container, not the host.
     pids_limit: 4096
+    # Every program runs as uid 10001 (the image's USER). The container
+    # starts as root, with only these capabilities, so bin/start can hand an
+    # app-data volume written by an older, root image to that uid; it then
+    # drops to it for good, with no capabilities and an empty bounding set
+    # (`docker top` shows no root process). no-new-privileges keeps setuid
+    # binaries and file capabilities from giving any back.
+    user: "0"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, SETPCAP]
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
 
   postgres:
@@ -492,7 +499,7 @@ services:
   # knowledge bases (a few GB of RAM once models load).
   serving:
     # x-release-please-start-version
-    image: futureagi/serving:${SERVING_VERSION:-v1.66.0}
+    image: futureagi/serving:${SERVING_VERSION:-v1.68.0}
     # x-release-please-end
     profiles: ["ml"]
     env_file:
@@ -503,17 +510,28 @@ services:
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
     restart: unless-stopped
 
-  # --profile sandbox: nsjail-isolated code evals for installs whose users
-  # must not trust one another. Needs privileged: true (Linux namespaces), so
-  # not every platform allows it. Enable it with COMPOSE_PROFILES=sandbox in
-  # .env: bin/start then routes code evals to code-executor-nsjail (the app's
-  # own `code-executor` name points at its built-in sandbox). nsjail allows
-  # network access, as in the distributed stack.
+  # nsjail-isolated code evals (unprivileged: uid 65534, NET_ADMIN only for init
+  # egress setup, read-only root, seccomp and AppArmor profiles). Outbound eval
+  # network is isolated by default (set CODE_EXECUTOR_ALLOW_NETWORK=true for
+  # filtered public egress on CODE_EXECUTOR_EGRESS_PORTS).
   code-executor:
-    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-latest}
-    profiles: ["sandbox"]
-    privileged: true
+    # x-release-please-start-version
+    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.68.0}
+    # x-release-please-end
+    # Network administration is available only during policy initialization.
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    user: "65534:65534"
+    read_only: true
+    security_opt:
+      - seccomp:${CODE_EXECUTOR_SECCOMP_PROFILE:-./deploy/seccomp/fa-code-executor.json}
+      - apparmor:${CODE_EXECUTOR_APPARMOR_PROFILE:-fa-code-executor}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+      - /sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700
     environment:
+      CODE_EXECUTOR_EGRESS_PORTS: ${CODE_EXECUTOR_EGRESS_PORTS:-80,443}
+      CODE_EXECUTOR_INTERNAL_CIDRS: ${CODE_EXECUTOR_INTERNAL_CIDRS:-}
       # The app sends it; without it in .env this executor refuses every run.
       CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
     networks:

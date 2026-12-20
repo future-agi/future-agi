@@ -28,7 +28,7 @@ vi.mock("../CompareDatasetSummaryIcon", () => ({
 import PromptCard from "../PromptCard";
 import DatasetComparePromptSummary from "../DatasetComparePromptSummary";
 
-describe("Prompt summary null avgTime handling (OME-1517)", () => {
+describe("Prompt summary null avgTime handling", () => {
   beforeEach(() => {
     getMock.mockReset();
     postMock.mockReset();

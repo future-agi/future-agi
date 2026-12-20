@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import types
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -129,7 +130,6 @@ def test_checkout_ee_action_pins_sha_and_fails_closed_on_release_branch(tmp_path
 def test_model_pricing_list_rates_exact_version_and_gateway_parity():
     from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
 
-    get_model_pricing.cache_clear()
     expected = {
         "gpt-4o-mini": (0.15, 0.6),
         "openai/gpt-4o-mini": (0.15, 0.6),
@@ -145,8 +145,10 @@ def test_model_pricing_list_rates_exact_version_and_gateway_parity():
         "claude-fable-5-2": (8.0, 40.0),
         "gemini-4-neon": (3.0, 15.0),
     }
+    # List prices in force during 2026 (some Gemini Flash rates change on 1 Jan 2027).
+    priced_at = datetime(2026, 6, 1, tzinfo=UTC)
     for name, (exp_in, exp_out) in expected.items():
-        p = get_model_pricing(name)
+        p = get_model_pricing(name, at=priced_at)
         assert p is not None, f"Missing pricing for {name}"
         assert p["input_per_1M_tokens"] == pytest.approx(exp_in, rel=0.01)
         assert p["output_per_1M_tokens"] == pytest.approx(exp_out, rel=0.01)
@@ -278,7 +280,7 @@ def test_metering_zero_free_allowance_never_means_unlimited(monkeypatch):
     )
     monkeypatch.setattr(metering.BillingConfig, "get", staticmethod(lambda: fake_cfg))
     monkeypatch.setattr(metering, "_get_cached_billing_status", lambda org_id: "active")
-    monkeypatch.setattr(metering, "_get_cached_plan", lambda org_id: "free")
+    monkeypatch.setattr(metering, "get_cached_plan", lambda org_id: "free")
     monkeypatch.setattr(
         "ee.usage.services.balance_cache.admission_refusal",
         lambda org_id, event_type: None,
@@ -291,6 +293,10 @@ def test_metering_zero_free_allowance_never_means_unlimited(monkeypatch):
         "_eval_check_quota",
         lambda key, limit, amount: -1 if (limit >= 0 and amount > limit) else 0,
     )
+    # The Redis quota path is under test; Cloud's V2 admission is tested in ee.
+    monkeypatch.setattr(
+        metering, "_check_cloud_v2_usage_admission", lambda *a, **kw: None
+    )
 
     # With no wallet balance, 0 free allowance MUST block (never unlimited)
     res = metering.check_usage("org-zero", "turing_large_evaluator")
@@ -298,7 +304,8 @@ def test_metering_zero_free_allowance_never_means_unlimited(monkeypatch):
     assert res.error_code == "FREE_TIER_LIMIT"
     assert res.limit == 0.0
     assert res.upgrade_cta is not None
-    assert res.upgrade_cta.plan == "team"
+    # A legacy free plan is pointed at Pay-as-you-go (OME-2292).
+    assert res.upgrade_cta.plan == "payg"
 
 
 def test_simulate_v2_run_limit_pricing_and_sandbox_usage_emission(monkeypatch):
@@ -306,28 +313,33 @@ def test_simulate_v2_run_limit_pricing_and_sandbox_usage_emission(monkeypatch):
 
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
 
-    # Stub Cloud EE pricing_v2 catalog ($0.25/min Developer/Team, $0.20/min Business)
+    # Stub Cloud EE pricing_v2 catalog: separate per-minute voice_sim_minutes
+    # pricing is retired; voice simulation follows uniform sandbox compute rates.
     fake_cat = SimpleNamespace(
         usage_rates={
-            "voice_sim_minutes": SimpleNamespace(
-                plan_usd={
-                    "developer": Decimal("0.25"),
-                    "team": Decimal("0.25"),
-                    "business": Decimal("0.20"),
-                },
-                usd=Decimal("0.25"),
+            "sandbox_vcpu_hours": SimpleNamespace(
+                plan_usd={},
+                usd=Decimal("0.048"),
                 tiers=(),
-            )
+            ),
+            "sandbox_ram_gib_hours": SimpleNamespace(
+                plan_usd={},
+                usd=Decimal("0.015"),
+                tiers=(),
+            ),
         }
     )
     pv2_mod = types.ModuleType("ee.cloud.billing.pricing_v2")
     pv2_mod.load_catalog = lambda: fake_cat
+    pv2_mod.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
     ee_cloud_billing = types.ModuleType("ee.cloud.billing")
     ee_cloud_billing.pricing_v2 = pv2_mod
     monkeypatch.setitem(sys.modules, "ee.cloud.billing", ee_cloud_billing)
     monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_mod)
 
-    assert harness_usage.dimension_unit_usd("voice_sim_minutes") == Decimal("0.25")
+    assert harness_usage.dimension_unit_usd("voice_sim_minutes") == Decimal("0")
+    assert harness_usage.dimension_unit_usd("sandbox_vcpu_hours") == Decimal("0.048")
+    assert harness_usage.dimension_unit_usd("sandbox_ram_gib_hours") == Decimal("0.015")
 
     # Sandbox runtime emission produces idempotent vCPU-hours and GiB-hours events
     emitted = []
@@ -467,7 +479,7 @@ def test_check_usage_routes_developer_orgs_through_entitlements_v2(monkeypatch):
         metering.BillingConfig, "get", classmethod(lambda cls: fake_cfg)
     )
     monkeypatch.setattr(metering, "_get_cached_billing_status", lambda org_id: "active")
-    monkeypatch.setattr(metering, "_get_cached_plan", lambda org_id: "free")
+    monkeypatch.setattr(metering, "get_cached_plan", lambda org_id: "free")
     monkeypatch.setattr(
         "ee.usage.services.balance_cache.admission_refusal",
         lambda org_id, event_type: None,
@@ -549,37 +561,8 @@ def test_eval_result_bytes_and_sim_recording_bytes_emitters(monkeypatch):
     assert emitted[1].amount == 262144
 
 
-def test_text_call_unit_aligned_to_tokens_across_voice_large_and_test_executor(
-    monkeypatch,
-):
-    from ee.voice.temporal.activities.voice_large import _resolve_text_call_tokens
+def test_text_call_billed_in_tokens_by_the_chat_executor(monkeypatch):
     from simulate.services import test_executor
-
-    assert (
-        _resolve_text_call_tokens(SimpleNamespace(call_metadata={"total_tokens": 1850}))
-        == 1850
-    )
-    assert (
-        _resolve_text_call_tokens(
-            SimpleNamespace(
-                call_metadata={},
-                provider_call_data={
-                    "usage": {"prompt_tokens": 400, "completion_tokens": 250}
-                },
-            )
-        )
-        == 650
-    )
-    assert (
-        _resolve_text_call_tokens(
-            SimpleNamespace(
-                call_metadata={},
-                provider_call_data={},
-                transcript="Hello world " * 40,
-            )
-        )
-        == len("Hello world " * 40) // 4
-    )
 
     emitted = []
     monkeypatch.setattr("ee.usage.services.emitter.emit", lambda ev: emitted.append(ev))
@@ -604,6 +587,47 @@ def test_text_call_unit_aligned_to_tokens_across_voice_large_and_test_executor(
     assert emitted[0].properties["unit"] == "tokens"
 
 
+@pytest.mark.asyncio
+async def test_voice_cost_activity_never_bills_a_text_call(monkeypatch):
+    """A chat call is billed by the chat executor under text_call_usage_event_id.
+
+    The voice workflow's cost activity must not bill it again under its own
+    event id, and must never bill a token count estimated from the transcript.
+    """
+    from unittest.mock import AsyncMock, MagicMock
+
+    from temporalio.testing import ActivityEnvironment
+
+    from ee.voice.temporal.activities import voice_large
+    from simulate.temporal.types.activities import DeductCostInput
+
+    text_call = SimpleNamespace(
+        id=uuid4(),
+        simulation_call_type=voice_large.CallExecution.SimulationCallType.TEXT,
+        duration_seconds=95,
+        started_at=None,
+        call_metadata={},
+        provider_call_data={},
+        transcript="Hello world " * 40,
+        test_execution=SimpleNamespace(
+            run_test=SimpleNamespace(organization_id=uuid4())
+        ),
+    )
+    manager = MagicMock()
+    manager.select_related.return_value.aget = AsyncMock(return_value=text_call)
+    monkeypatch.setattr(voice_large.CallExecution, "objects", manager)
+    monkeypatch.setattr(voice_large, "close_old_connections", lambda: None)
+    emitted = []
+    monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+
+    await ActivityEnvironment().run(
+        voice_large.deduct_call_cost,
+        DeductCostInput(call_id=str(text_call.id), org_id="org", cost=0),
+    )
+
+    assert emitted == []
+
+
 def test_checkout_ee_callers_unpinned_from_stale_sha_and_release_images_sends_ee_sha():
     workflows_dir = REPO_ROOT / ".github" / "workflows"
     stale_sha = "6e68eb2e584790252b18ab085e14c9c95cb7c55a"
@@ -614,8 +638,273 @@ def test_checkout_ee_callers_unpinned_from_stale_sha_and_release_images_sends_ee
             f"Stale checkout-ee pin still present in {wf.name}"
         )
         caller_count += text.count("future-agi/future-agi/.github/actions/checkout-ee@")
-    assert caller_count == 7
+    assert caller_count == 8
 
     release_wf = (workflows_dir / "release-images.yml").read_text()
     assert "client_payload[ee_sha]" in release_wf
     assert "ee_sha:" in release_wf
+
+
+def test_native_voice_v2_admission_hard_stops_zero_wallet_developer_org(monkeypatch):
+    """Under Pricing V2 with retired voice_sim_minutes, native voice admission
+    must gate on funded rl_environment_model_usd rather than $0 informational
+    voice_sim_minutes so zero-wallet Developer orgs are hard-stopped."""
+    from unittest.mock import MagicMock
+
+    from ee.usage.services import metering
+    from simulate.models.test_execution import CallExecution
+    from simulate.services.test_executor import TestExecutor
+
+    fake_redis = MagicMock()
+    fake_redis.get.return_value = None
+    monkeypatch.setattr(metering, "get_redis", lambda: fake_redis)
+    monkeypatch.setattr(metering, "get_cached_plan", lambda _org_id: "free")
+    monkeypatch.setattr(
+        metering, "_get_cached_billing_status", lambda _org_id: "active"
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.balance_cache.admission_refusal", lambda *_a, **_kw: None
+    )
+
+    fake_cfg = MagicMock()
+    fake_cfg.get_call_type.side_effect = lambda et: (
+        SimpleNamespace(dimension="voice_sim_minutes", per_call=None)
+        if et == "voice_call"
+        else (_ for _ in ()).throw(KeyError(et))
+    )
+    fake_cfg.get_plan.return_value = SimpleNamespace(usage_caps="hard")
+    monkeypatch.setattr(
+        metering.BillingConfig, "get", classmethod(lambda cls: fake_cfg)
+    )
+
+    retired_cat = SimpleNamespace(
+        usage_rates={
+            "rl_environment_model_usd": SimpleNamespace(usd=1.0),
+        },
+        resolve_v2_call_type=lambda et: (
+            SimpleNamespace(
+                dimension="rl_environment_model_usd", divisor=1, per_call=None
+            )
+            if et == "rl_environment_model_usd"
+            else None
+        ),
+    )
+    pv2_mod = types.ModuleType("ee.cloud.billing.pricing_v2")
+    pv2_mod.load_catalog = lambda: retired_cat
+    pv2_mod.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
+
+    admission_calls: list[tuple[str, float]] = []
+
+    def _fake_v2_admission(_org, dimension, *, amount=1, period=None):
+        admission_calls.append((dimension, float(amount)))
+        if dimension == "voice_sim_minutes":
+            return {"allowed": True, "funded_by": "informational_included"}
+        if dimension == "rl_environment_model_usd":
+            return {
+                "allowed": False,
+                "error_code": "DEVELOPER_CREDITS_EXHAUSTED",
+                "reason": "Developer wallet credits exhausted for rl_environment_model_usd.",
+                "current_usage": 0.0,
+                "free_allowance": 0.0,
+            }
+        return {"allowed": True}
+
+    ent_mod = types.ModuleType("ee.cloud.billing.entitlements_v2")
+    ent_mod.check_v2_usage_admission = _fake_v2_admission
+
+    billing_pkg = types.ModuleType("ee.cloud.billing")
+    billing_pkg.pricing_v2 = pv2_mod
+    billing_pkg.entitlements_v2 = ent_mod
+    cloud_pkg = types.ModuleType("ee.cloud")
+    cloud_pkg.billing = billing_pkg
+
+    monkeypatch.setitem(sys.modules, "ee.cloud", cloud_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing", billing_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_mod)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.entitlements_v2", ent_mod)
+
+    # 1. check_usage("voice_call") gates on rl_environment_model_usd and hard-stops!
+    res = metering.check_usage("org-zero-wallet", "voice_call")
+    assert res.allowed is False
+    assert res.error_code == "DEVELOPER_CREDITS_EXHAUSTED"
+    assert res.dimension == "rl_environment_model_usd"
+    assert admission_calls == [("rl_environment_model_usd", 0.01)]
+
+    # 2. TestExecutor._check_call_balance for native VOICE calls denies zero-wallet org!
+    executor = object.__new__(TestExecutor)
+    allowed, _bal, _est, err = executor._check_call_balance(
+        SimpleNamespace(id="org-zero-wallet"),
+        CallExecution.SimulationCallType.VOICE,
+    )
+    assert allowed is False
+    assert "rl_environment_model_usd" in (err or "")
+
+    # 3. Direct check_usage("rl_environment_model_usd") resolves via V2 catalog fallback (never fails open).
+    admission_calls.clear()
+    direct_res = metering.check_usage(
+        "org-zero-wallet", "rl_environment_model_usd", amount=0.05
+    )
+    assert direct_res.allowed is False
+    assert direct_res.error_code == "DEVELOPER_CREDITS_EXHAUSTED"
+    assert admission_calls == [("rl_environment_model_usd", 0.05)]
+
+    # 4. Paid V2 org paused on rl_environment_model_usd is refused on voice_call admission.
+    fake_cfg.get_plan.return_value = SimpleNamespace(usage_caps="soft")
+    fake_redis.get.side_effect = lambda key: (
+        "1" if key == "pause:org-paused:rl_environment_model_usd" else None
+    )
+    paused_res = metering.check_usage("org-paused", "voice_call")
+    assert paused_res.allowed is False
+    assert paused_res.error_code == "BUDGET_PAUSED"
+    assert paused_res.dimension == "rl_environment_model_usd"
+
+
+@pytest.mark.asyncio
+async def test_voice_cost_activity_emits_model_credits_for_v2_native_voice_call(
+    monkeypatch,
+):
+    """The Temporal voice cost activity emits rl_environment_model_micros alongside
+    voice_call telemetry under Pricing V2 so native voice runs are never $0."""
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock, MagicMock
+
+    from temporalio.testing import ActivityEnvironment
+
+    from ee.voice.temporal.activities import voice_large
+    from simulate.services import harness_usage, test_executor, voice_billing
+    from simulate.temporal.types.activities import DeductCostInput
+
+    call_id = uuid4()
+    org_id = uuid4()
+    ws_id = uuid4()
+    voice_call = SimpleNamespace(
+        id=call_id,
+        simulation_call_type=voice_large.CallExecution.SimulationCallType.VOICE,
+        duration_seconds=120,
+        started_at=datetime(2026, 4, 2, 10, 0, 0, tzinfo=UTC),
+        call_metadata={voice_billing.SYSTEM_ENGINE_COSTS_METADATA_KEY: True},
+        customer_cost_breakdown={
+            "stt": {"cost": 3.00},
+            "llm": {"cost": 4.99},
+            "tts": {"cost": 2.00},
+        },
+        provider_call_data={
+            "vapi": {"costBreakdown": {"stt": 3.00, "llm": 4.99, "tts": 2.00}}
+        },
+        stt_cost_cents=2,
+        llm_cost_cents=4,
+        tts_cost_cents=2,
+        cost_cents=8,
+        test_execution=SimpleNamespace(
+            run_test=SimpleNamespace(organization_id=org_id, workspace_id=ws_id)
+        ),
+    )
+
+    manager = MagicMock()
+    manager.select_related.return_value.aget = AsyncMock(return_value=voice_call)
+    monkeypatch.setattr(voice_large.CallExecution, "objects", manager)
+    monkeypatch.setattr(voice_large, "close_old_connections", lambda: None)
+    monkeypatch.setattr(test_executor, "claim_voice_call_charge", lambda _c: True)
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+
+    retired_cat = SimpleNamespace(
+        usage_rates={
+            "rl_environment_model_usd": SimpleNamespace(
+                plan_usd={}, usd=Decimal("1"), tiers=()
+            )
+        }
+    )
+    pv2_mod = types.ModuleType("ee.cloud.billing.pricing_v2")
+    pv2_mod.load_catalog = lambda: retired_cat
+    pv2_mod.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
+    billing_pkg = types.ModuleType("ee.cloud.billing")
+    billing_pkg.pricing_v2 = pv2_mod
+    cloud_pkg = types.ModuleType("ee.cloud")
+    cloud_pkg.billing = billing_pkg
+    monkeypatch.setitem(sys.modules, "ee.cloud", cloud_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing", billing_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_mod)
+
+    emitted = []
+    monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+
+    await ActivityEnvironment().run(
+        voice_large.deduct_call_cost,
+        DeductCostInput(call_id=str(call_id), org_id=str(org_id), cost=0),
+    )
+
+    by_type = {ev.event_type: ev for ev in emitted}
+    assert set(by_type.keys()) == {"voice_call", "rl_environment_model_micros"}
+    assert by_type["voice_call"].amount == pytest.approx(2.0)
+    assert by_type["rl_environment_model_micros"].amount == 80_000
+    assert by_type["rl_environment_model_micros"].event_id == (
+        voice_billing.native_voice_model_usage_event_id(voice_call)
+    )
+
+
+def test_check_usage_v2_fallback_missing_v1_plan_delegates_to_v2_admission(
+    monkeypatch,
+):
+    """When a call type resolves via the V2 catalog fallback and V1 billing
+    plans are absent (get_plan raises KeyError), check_usage delegates to Cloud
+    V2 admission while non-fallback call types still propagate KeyError."""
+    from unittest.mock import MagicMock
+
+    from ee.usage.services import metering
+
+    fake_redis = MagicMock()
+    fake_redis.get.return_value = None
+    monkeypatch.setattr(metering, "get_redis", lambda: fake_redis)
+    monkeypatch.setattr(metering, "get_cached_plan", lambda _org_id: "free")
+    monkeypatch.setattr(
+        metering, "_get_cached_billing_status", lambda _org_id: "active"
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.balance_cache.admission_refusal", lambda *_a, **_kw: None
+    )
+
+    fake_cfg = MagicMock()
+    fake_cfg.get_call_type.side_effect = lambda et: (
+        SimpleNamespace(dimension="eval_runs", per_call=1)
+        if et == "v1_call_type"
+        else (_ for _ in ()).throw(KeyError(et))
+    )
+    fake_cfg.get_plan.side_effect = KeyError("Plan 'free' not found. Valid plans: []")
+    monkeypatch.setattr(
+        metering.BillingConfig, "get", classmethod(lambda cls: fake_cfg)
+    )
+    monkeypatch.setattr(
+        metering,
+        "_resolve_v2_call_type_fallback",
+        lambda et: ("ai_credits", None, 1.0) if et == "jev_evaluator" else None,
+    )
+    monkeypatch.setattr(metering, "_get_current_period", lambda: "2026-12")
+
+    # 1. V2-fallback call type allows cleanly when V2 admission returns None.
+    calls: list[tuple[str, str, float, str]] = []
+
+    def _allow_none(org_id, dimension, amount, period):
+        calls.append((org_id, dimension, amount, period))
+        return None
+
+    monkeypatch.setattr(metering, "_check_cloud_v2_usage_admission", _allow_none)
+    res_allow = metering.check_usage("org-empty-v1", "jev_evaluator", amount=2.5)
+    assert res_allow == metering.CheckResult(allowed=True, dimension="ai_credits")
+    assert calls == [("org-empty-v1", "ai_credits", 2.5, "2026-12")]
+
+    # 2. V2-fallback call type propagates denial when V2 admission denies.
+    denied = metering.CheckResult(
+        allowed=False,
+        error_code="DEVELOPER_CREDITS_EXHAUSTED",
+        reason="Developer wallet credits exhausted for ai_credits.",
+        dimension="ai_credits",
+    )
+    monkeypatch.setattr(
+        metering, "_check_cloud_v2_usage_admission", lambda *_a, **_kw: denied
+    )
+    res_deny = metering.check_usage("org-empty-v1", "jev_evaluator", amount=2.5)
+    assert res_deny == denied
+
+    # 3. Non-fallback V1 call type still raises KeyError when the plan is missing.
+    with pytest.raises(KeyError, match="Plan 'free' not found"):
+        metering.check_usage("org-empty-v1", "v1_call_type")

@@ -16,7 +16,7 @@ const MCPDeploymentRemedy = () => (
       AGENTCC_MCP_STATE_KEYS, set mcp.enabled: true and restart the gateway.
     </Typography>
     <Link
-      href="https://github.com/future-agi/future-agi/blob/55cb111a056ddf520e89ffb5a576ce1a7ff449ce/docs/gateway/mcp.md#run-it-on-your-own-gateway"
+      href="https://github.com/future-agi/future-agi/blob/main/docs/gateway/mcp.md#run-it-on-your-own-gateway"
       target="_blank"
       rel="noopener noreferrer"
       variant="body2"

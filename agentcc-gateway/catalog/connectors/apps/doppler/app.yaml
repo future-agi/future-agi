@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "doppler"
-version: "1.0.0"
+version: "1.0.1"
 name: "Doppler"
 description: "Developer secrets manager syncing environment variables across cloud providers and CI pipelines."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://docs.doppler.com/reference/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.doppler.com/reference/api"

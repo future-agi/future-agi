@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "knime-hub"
-version: "1.0.0"
+version: "1.0.1"
 name: "KNIME Business Hub"
 description: "Visual data science and analytical workflow deployment hub via hosted MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.knime.com"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.knime.com"

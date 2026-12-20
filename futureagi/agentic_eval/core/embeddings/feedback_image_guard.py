@@ -341,31 +341,35 @@ def process_feedback_examples_safely(
     if not dpp_examples:
         return ""
 
-    input_types: list[str] = list(getattr(embedding_manager, "input_types", []) or [])
+    raw_input_types = getattr(embedding_manager, "input_types", None)
+    input_types: list[str] = (
+        list(raw_input_types) if isinstance(raw_input_types, (list, tuple, set)) else []
+    )
     decode_path = embedding_manager.decode_path
 
     # Fast path when no example carries an own-storage image reference.
     has_own_storage_image = False
-    for example in dpp_examples:
-        if not example or not isinstance(example[0], dict):
-            continue
-        for input_idx, input_type in enumerate(input_types):
-            if input_type != "image" or input_idx >= len(inputs):
+    if isinstance(dpp_examples, (list, tuple)):
+        for example in dpp_examples:
+            if not example or not isinstance(example[0], dict):
                 continue
-            raw_val = example[0].get(inputs[input_idx])
-            if isinstance(raw_val, str) and raw_val:
-                if extract_own_storage_key(decode_path(raw_val)) is not None:
-                    has_own_storage_image = True
-                    break
-        if has_own_storage_image:
-            break
+            for input_idx, input_type in enumerate(input_types):
+                if input_type != "image" or input_idx >= len(inputs):
+                    continue
+                raw_val = example[0].get(inputs[input_idx])
+                if isinstance(raw_val, str) and raw_val:
+                    if extract_own_storage_key(decode_path(raw_val)) is not None:
+                        has_own_storage_image = True
+                        break
+            if has_own_storage_image:
+                break
 
     if not has_own_storage_image:
         return embedding_manager.process_examples(
             dpp_examples,
-            inputs,
-            feedback_col_name,
-            corrected_label_col_name,
+            inputs=inputs,
+            feedback_col_name=feedback_col_name,
+            corrected_label_col_name=corrected_label_col_name,
         )
 
     from tfc.utils.storage import upload_image_to_s3

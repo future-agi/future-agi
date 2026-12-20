@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "kubecost"
-version: "1.0.0"
+version: "1.0.1"
 name: "Kubecost"
 description: "Analyze Kubernetes namespace cost allocation, cloud assets, rightsizing, and spend budgets."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.kubecost.com/apis/apis-overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.kubecost.com/apis/apis-overview"

@@ -232,7 +232,7 @@ if (-not (Test-Path '.env')) {
 
 # ---- telemetry and unsafe settings ----
 # Written before anything starts, so the first account's registration is
-# already the minimal opt-out one.
+# never sent.
 if ($NoTelemetry) {
   try {
     Set-EnvValue 'FUTURE_AGI_TELEMETRY_DISABLED' 'true'
@@ -327,7 +327,15 @@ function Show-TelemetryNotice {
     Say "  When the first account is created, this install registers with ${telemetryHost}:"
     Say "  instance id, version, deployment type, and the emails and domains of owners,"
     Say "  admins and staff/superuser accounts. Then it"
-    Say "  sends usage counts every $hours h; never traces, prompts or other content."
+    Say "  sends usage counts every $hours h and content-free journey events, such as"
+    Say "  sign-ins, API key creation and one per request made with a sign-in, an API"
+    Say "  key, or an agent or MCP client header (including route template, method,"
+    Say "  status, duration, auth method, a pseudonymous actor id, organization and"
+    Say "  workspace ids). Recording an event starts a best-effort send; events not yet"
+    Say "  sent are retried every 60 s by default. Never traces, prompts or other content."
+    if ($env:DO_NOT_TRACK -or $env:FUTURE_AGI_ANALYTICS) {
+      Say "  The app reads DO_NOT_TRACK and FUTURE_AGI_ANALYTICS from .env, not this shell."
+    }
     Say "  Opt out: -NoTelemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env."
     Say "  With telemetry off, this install sends nothing, no registration included."
   }
@@ -631,6 +639,16 @@ if ($null -ne $installRender.Records) {
     }
     if ($installState.State -ne 'off') {
       Warn "  Possible causes: FUTURE_AGI_TELEMETRY_DISABLED, DO_NOT_TRACK or FUTURE_AGI_ANALYTICS set in your shell, an env file listed in COMPOSE_ENV_FILES, or a compose override that sets one of them."
+      $exportedTelemetryVars = @()
+      foreach ($telemetryVar in @('FUTURE_AGI_TELEMETRY_DISABLED', 'DO_NOT_TRACK', 'FUTURE_AGI_ANALYTICS')) {
+        if ($null -ne [Environment]::GetEnvironmentVariable($telemetryVar)) {
+          $exportedTelemetryVars += $telemetryVar
+        }
+      }
+      if ($exportedTelemetryVars.Count -gt 0) {
+        $clearTelemetryCmds = @($exportedTelemetryVars | ForEach-Object { "Remove-Item Env:$_" })
+        Warn "  Exported in your shell: $($exportedTelemetryVars -join ', '). Clear with: $($clearTelemetryCmds -join '; ')"
+      }
     }
   }
 } elseif ($wipe) {
@@ -686,17 +704,9 @@ if ($WipeVolumes) {
 $freshInstall = ($existingVolumes.Count -eq 0) -or $wipe
 Write-Secrets $freshInstall $IsDistributed $projectName
 
-# ---- sandbox profile ----
-# With COMPOSE_PROFILES=sandbox the app sends code evals to the nsjail
-# executor. It reads the setting from .env inside the container, so a value
-# given only in the shell starts the executor but leaves evals in the app.
-if (-not $IsDistributed) {
-  $shellProfiles = @("$env:COMPOSE_PROFILES" -split ',' | ForEach-Object { $_.Trim() })
-  $envProfiles = @((Get-EnvValue 'COMPOSE_PROFILES') -split ',' | ForEach-Object { $_.Trim() })
-  if ($shellProfiles -contains 'sandbox' -and -not ($envProfiles -contains 'sandbox')) {
-    Warn "COMPOSE_PROFILES=sandbox is set in your shell but not in .env. Add it to .env: the app reads it there to send code evals to the nsjail executor."
-  }
-}
+# The code sandbox security profile is an AppArmor profile, which bin/install
+# loads on a Linux host; Windows has none to load.
+Ok "Code sandbox security profile: not available on Windows (AppArmor is Linux-only); nothing to load here."
 
 # ---- port preflight ----
 Step "Checking host ports"
@@ -705,6 +715,12 @@ Test-HostPorts $IsDistributed $projectName
 if ($NoUp) {
   Save-Mode
   Show-TelemetryNotice
+  if ($TelemetryRenderState -ne 'on') {
+    $noUpInventory = Get-ComposeInventory $projectName
+    if ($null -ne $noUpInventory.Records -and @($noUpInventory.Records).Count -gt 0) {
+      Show-TelemetryContainersNotice $projectName
+    }
+  }
   Step "Done (-NoUp)"
   if ($FromSource) { Warn "-FromSource builds nothing with -NoUp; re-run without -NoUp to build." }
   Say "  .env is ready. Bring up the stack with:"
@@ -806,7 +822,7 @@ Save-Mode
 # tag the shell already sets wins, as it does for Compose.
 $SourceTagKeys = @()
 if ($FromSource) {
-  $SourceTagKeys = @('FUTURE_AGI_VERSION')
+  $SourceTagKeys = @('FUTURE_AGI_VERSION', 'CODE_EXECUTOR_VERSION')
   if ($IsDistributed) {
     # The distributed stack tags these images separately.
     $SourceTagKeys += @('FRONTEND_VERSION', 'AGENTCC_GATEWAY_VERSION', 'FI_COLLECTOR_VERSION')
@@ -925,8 +941,12 @@ if (-not $SkipUserCreation -and -not $NonInteractive) {
 if ($FromSource) {
   Step "Building images from this checkout"
   Build-LocalImages $IsDistributed
+  # Code evaluations run in this sandbox; Compose would otherwise pull the
+  # published code-executor:latest, which may not start under this checkout's
+  # non-root, read-only settings.
+  Build-LocalCodeExecutor
   foreach ($key in $SourceTagKeys) { Set-EnvValue $key 'local' }
-  Ok "FUTURE_AGI_VERSION=local written to .env"
+  Ok "FUTURE_AGI_VERSION=local and CODE_EXECUTOR_VERSION=local written to .env"
 }
 
 # ---- pull ----
@@ -993,7 +1013,7 @@ foreach ($entry in $serviceImages) {
   if ($entry.Image -eq 'futureagi/fi-collector:local') { continue }
   Invoke-Probe { docker image inspect $entry.Image } | Out-Null
   if ($LASTEXITCODE -ne 0) {
-    Fail-Preflight "$($entry.Image) is not built yet. Re-run with -FromSource to build it from this checkout, or set its tag in .env (FUTURE_AGI_VERSION) back to a published release"
+    Fail-Preflight "$($entry.Image) is not built yet. Re-run with -FromSource to build it from this checkout, or set its tag in .env (FUTURE_AGI_VERSION, or CODE_EXECUTOR_VERSION for the code executor) back to a published release"
   }
 }
 if ((Get-EnvValue 'FUTURE_AGI_VERSION') -eq 'local' -and -not $FromSource) {
@@ -1134,6 +1154,7 @@ function Save-ReadinessDiagnostics {
       'property-catalog-topic-init',
       'property-catalog-clickhouse-bootstrap',
       'metrics-schema-bootstrap',
+      'post-rollout-reconcile',
       'fi-collector',
       'fi-property-catalog-consumer',
       'backend'

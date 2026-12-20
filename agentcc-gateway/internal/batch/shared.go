@@ -439,6 +439,10 @@ func (p *Processor) GetForKey(batchID, orgID, keyID string) (*Batch, error) {
 		return nil, ErrNotFound
 	}
 	b, err := p.GetFor(batchID, orgID)
+	if orgID == "" && errors.Is(err, ErrNotFound) {
+		// SubmitWithKeyAs owns the batch of a key with no org by the key's id.
+		b, err = p.GetFor(batchID, keyID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -448,6 +452,15 @@ func (p *Processor) GetForKey(batchID, orgID, keyID string) (*Batch, error) {
 	return b, nil
 }
 
+// keyOwner is the owner SubmitWithKeyAs gives a batch keyID submits in orgID:
+// the org, or the key's id when it has none.
+func keyOwner(orgID, keyID string) string {
+	if orgID != "" {
+		return orgID
+	}
+	return keyID
+}
+
 // CancelForKey cancels a batch only when it belongs to both orgID and keyID.
 // Ownership is verified before stopping a local batch or posting a shared
 // cancel request, so another key's batch keeps running untouched.
@@ -455,11 +468,25 @@ func (p *Processor) CancelForKey(batchID, orgID, keyID string) (*Batch, error) {
 	if keyID == "" {
 		return nil, ErrNotFound
 	}
+	if p.replicated != nil {
+		// A batch in the replicated store (one submitted with an idempotency
+		// key) is cancelled there, as CancelFor does, once it is keyID's.
+		owner := keyOwner(orgID, keyID)
+		b, err := p.Lookup(context.Background(), owner, batchID)
+		switch {
+		case err == nil && b.KeyID != keyID:
+			return nil, ErrNotFound
+		case err == nil:
+			return p.CancelByID(context.Background(), owner, batchID)
+		case !errors.Is(err, ErrNotFound) || p.shared == nil:
+			return nil, err
+		}
+	}
 	if p.shared != nil && !issuedBatchID(batchID) {
 		return nil, ErrNotFound
 	}
 	if b, ok := p.Get(batchID); ok {
-		if b.OrgID != orgID || b.KeyID != keyID {
+		if (b.OrgID != orgID && b.OrgID != keyOwner(orgID, keyID)) || b.KeyID != keyID {
 			return nil, ErrNotFound
 		}
 		p.stop(b, "cancelled", "")

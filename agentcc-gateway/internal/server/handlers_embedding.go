@@ -101,6 +101,12 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Model = rc.Model
 
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	req.Model = rc.Model
+
 	// Resolve provider.
 	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
 	if err != nil {
@@ -127,6 +133,9 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 				rc.Metadata["billing_mode"] = billingBYOK
 			}
 		}
+	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
 	}
 	if apiErr := h.routedModelACL(rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
@@ -192,7 +201,11 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 // caller then sees the estimate as the usage.
 func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep providers.EmbeddingProvider) error {
 	req := rc.EmbeddingRequest
-	attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, req.Model, credentialType(rc))
+	var selected []providers.Provider
+	if prov, ok := ep.(providers.Provider); ok {
+		selected = append(selected, prov)
+	}
+	attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, req.Model, credentialType(rc), selected...)
 	resp, err := ep.CreateEmbedding(attemptCtx, req)
 	if err == nil && resp == nil {
 		err = models.ErrInternal("no response from provider")

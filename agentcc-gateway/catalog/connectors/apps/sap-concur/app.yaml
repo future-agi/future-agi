@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sap-concur"
-version: "1.0.0"
+version: "1.0.1"
 name: "SAP Concur"
 description: "Enterprise travel, expense, and invoice management platform with automated audit and ERP posting."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.concur.com/api-reference/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.concur.com/api-reference/"

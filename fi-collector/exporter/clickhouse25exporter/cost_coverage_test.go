@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/ptrace"
 )
 
 // mergedCostKind is fi.cost.kind as trace detail reads it: the string map,
@@ -180,5 +181,81 @@ func TestQualifiedDetailedUsageStringCountCostCoverage(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+type missPricer struct{ calls int }
+
+func (p *missPricer) TokenCost(context.Context, string, string, int32, int32, string) (float64, bool) {
+	p.calls++
+	return 0, false
+}
+func (p *missPricer) OpenRouterTokenCost(ctx context.Context, org, model string, in, out int32, projectID string) (float64, bool) {
+	return p.TokenCost(ctx, org, model, in, out, projectID)
+}
+
+func makeOrdinaryChatSpan(explicitZero bool) ptrace.Traces {
+	td := ptrace.NewTraces()
+	rs := td.ResourceSpans().AppendEmpty()
+	rs.Resource().Attributes().PutStr("service.name", "unit-test")
+	rs.Resource().Attributes().PutStr("fi.project_id", "11111111-1111-1111-1111-111111111111")
+	rs.Resource().Attributes().PutStr("fi.org_id", "22222222-2222-2222-2222-222222222222")
+	span := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	span.SetTraceID([16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16})
+	span.SetSpanID([8]byte{1, 2, 3, 4, 5, 6, 7, 8})
+	span.SetName("chat synthetic-unpriced")
+	attrs := span.Attributes()
+	attrs.PutStr("gen_ai.operation.name", "chat")
+	attrs.PutStr("gen_ai.request.model", "synthetic-unpriced-model")
+	attrs.PutInt("gen_ai.usage.input_tokens", 100)
+	attrs.PutInt("gen_ai.usage.output_tokens", 20)
+	if explicitZero {
+		attrs.PutDouble("gen_ai.usage.total_cost", 0)
+	}
+	return td
+}
+
+// An ordinary additive LLM span without a reported charge or matching rate
+// retains its token counts and marks fi.cost.kind="unknown" so trace detail
+// returns null rather than a measured zero. An explicit reported zero charge
+// stays "provider_reported" with cost=0.
+func TestOrdinaryAdditiveLLMSpanMarksUnpricedAsUnknown(t *testing.T) {
+	miss := &missPricer{}
+	unpricedRows, _, err := ConvertWithIdentities(context.Background(), makeOrdinaryChatSpan(false), miss)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unpricedRows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(unpricedRows))
+	}
+	unpriced := unpricedRows[0]
+	if unpriced["total_tokens"] != int32(120) {
+		t.Fatalf("unpriced total_tokens = %v, want 120", unpriced["total_tokens"])
+	}
+	if unpriced["cost"] != float64(0) || mergedCostKind(unpriced) != "unknown" {
+		t.Fatalf("unpriced span cost=%v kind=%v, want cost=0 kind=unknown", unpriced["cost"], mergedCostKind(unpriced))
+	}
+
+	zeroMiss := &missPricer{}
+	zeroRows, _, err := ConvertWithIdentities(context.Background(), makeOrdinaryChatSpan(true), zeroMiss)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := zeroRows[0]
+	if zero["total_tokens"] != int32(120) {
+		t.Fatalf("explicit-zero total_tokens = %v, want 120", zero["total_tokens"])
+	}
+	if zero["cost"] != float64(0) || mergedCostKind(zero) != "provider_reported" {
+		t.Fatalf("explicit-zero span cost=%v kind=%v, want cost=0 kind=provider_reported", zero["cost"], mergedCostKind(zero))
+	}
+
+	est := &normalizationPricer{}
+	estRows, _, err := ConvertWithIdentities(context.Background(), makeOrdinaryChatSpan(false), est)
+	if err != nil {
+		t.Fatal(err)
+	}
+	estimated := estRows[0]
+	if estimated["cost"] != float64(0.5) || mergedCostKind(estimated) != "estimated" {
+		t.Fatalf("estimated span cost=%v kind=%v, want cost=0.5 kind=estimated", estimated["cost"], mergedCostKind(estimated))
 	}
 }

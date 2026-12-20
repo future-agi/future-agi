@@ -14,7 +14,11 @@ from django.db import transaction
 from django.utils import timezone
 
 from model_hub.models.evaluation import Evaluation, StatusChoices
-from sdk.utils.evaluation_workflow_state import ABSENT, workflow_state
+from sdk.utils.evaluation_workflow_state import (
+    ABSENT,
+    workflow_id_state,
+    workflow_state,
+)
 from tfc.middleware.workspace_context import get_current_organization
 
 logger = structlog.get_logger(__name__)
@@ -30,15 +34,26 @@ EVAL_BATCH_MAX_CONCURRENT = 5
 def _start_evaluation_batch_workflow_safely(
     evaluation_ids: list[str], *, max_concurrent: int = EVAL_BATCH_MAX_CONCURRENT
 ) -> None:
-    """Start one RunEvaluationBatchWorkflow for a batch; on failure mark rows FAILED."""
+    """Start one RunEvaluationBatchWorkflow for a batch.
+
+    Runs as an on_commit callback, so it must never raise. On start failure,
+    mark the batch's rows FAILED only when its workflow is confirmed absent,
+    matching ``_start_evaluation_workflow_safely``: a start that raised after
+    Temporal accepted it still runs, and failing the rows would let a client
+    retry a paid duplicate.
+    """
     if not evaluation_ids:
         return
+    workflow_id: str | None = None
     try:
         from tfc.temporal.evaluations import start_evaluation_batch_workflow
+        from tfc.temporal.evaluations.client import _get_batch_evaluation_workflow_id
 
+        workflow_id = _get_batch_evaluation_workflow_id("sdk")
         workflow_id = start_evaluation_batch_workflow(
             evaluation_ids=evaluation_ids,
             max_concurrent=max_concurrent,
+            workflow_id=workflow_id,
         )
         logger.info(
             "evaluation_batch_workflow_started",
@@ -49,17 +64,28 @@ def _start_evaluation_batch_workflow_safely(
     except Exception as e:
         logger.exception(
             "evaluation_batch_workflow_start_failed",
+            workflow_id=workflow_id,
             count=len(evaluation_ids),
             error=str(e),
         )
         try:
+            if workflow_id is not None:
+                state = workflow_id_state(workflow_id)
+                if state != ABSENT:
+                    logger.warning(
+                        "evaluation_batch_start_failed_workflow_not_confirmed_absent",
+                        workflow_id=workflow_id,
+                        workflow_state=state,
+                        count=len(evaluation_ids),
+                    )
+                    return
             Evaluation.no_workspace_objects.filter(
                 id__in=evaluation_ids,
                 status=StatusChoices.PENDING.value,
             ).update(
                 status=StatusChoices.FAILED.value,
-                error=START_FAILURE_MESSAGE,
-                completed_at=timezone.now(),
+                error_message=START_FAILURE_MESSAGE,
+                updated_at=timezone.now(),
             )
         except Exception:
             logger.exception(
@@ -130,6 +156,7 @@ def _handle_async_eval(
     eval_config=None,
     error_localizer_enabled: bool = False,
     on_evaluation_created=None,
+    organization=None,
     *,
     workspace_unpinned: bool = False,
 ):
@@ -147,6 +174,7 @@ def _handle_async_eval(
                 eval_config,
                 error_localizer_enabled,
                 on_evaluation_created=on_evaluation_created,
+                organization=organization,
                 workspace_unpinned=workspace_unpinned,
             )
         else:
@@ -162,6 +190,7 @@ def _handle_async_eval(
                 eval_config,
                 error_localizer_enabled,
                 on_evaluation_created=on_evaluation_created,
+                organization=organization,
                 workspace_unpinned=workspace_unpinned,
             )
             result = [result]
@@ -184,6 +213,7 @@ def _handle_batched_async_eval(
     eval_config,
     error_localizer_enabled: bool = False,
     on_evaluation_created=None,
+    organization=None,
     *,
     workspace_unpinned: bool = False,
 ):
@@ -209,6 +239,7 @@ def _handle_batched_async_eval(
             eval_config,
             error_localizer_enabled,
             on_evaluation_created=on_evaluation_created,
+            organization=organization,
             workspace_unpinned=workspace_unpinned,
         )
         results.append(result)
@@ -238,6 +269,7 @@ def _create_async_eval_row(
     eval_config,
     error_localizer_enabled: bool = False,
     on_evaluation_created=None,
+    organization=None,
     *,
     workspace_unpinned: bool = False,
 ):
@@ -247,7 +279,9 @@ def _create_async_eval_row(
         if workspace_unpinned:
             trace_data["workspace_unpinned"] = True
 
-    _org = get_current_organization() or user.organization
+    _org = organization or get_current_organization()
+    if _org is None:
+        raise ValueError("A request organization is required for async evaluation.")
     evaluation = Evaluation.objects.create(
         user=user,
         organization=_org,
@@ -278,6 +312,7 @@ def _handle_single_async_eval(
     eval_config,
     error_localizer_enabled: bool = False,
     on_evaluation_created=None,
+    organization=None,
     *,
     workspace_unpinned: bool = False,
 ):
@@ -293,6 +328,7 @@ def _handle_single_async_eval(
         eval_config,
         error_localizer_enabled,
         on_evaluation_created=on_evaluation_created,
+        organization=organization,
         workspace_unpinned=workspace_unpinned,
     )
 

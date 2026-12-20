@@ -14,7 +14,6 @@ from unittest.mock import patch
 
 import pytest
 from rest_framework import status
-from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
@@ -55,20 +54,52 @@ def user(db, organization):
 
 @pytest.fixture
 def workspace(db, organization, user):
-    return Workspace.objects.create(
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=user,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.ADMIN,
+            "level": Level.ADMIN,
+            "is_active": True,
+        },
+    )
+    ws = Workspace.objects.create(
         name="Default Workspace",
         organization=organization,
         is_default=True,
         created_by=user,
     )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=ws,
+        role=OrganizationRoles.WORKSPACE_ADMIN,
+        level=Level.WORKSPACE_ADMIN,
+        is_active=True,
+    )
+    return ws
 
 
 @pytest.fixture
-def auth_client(user, workspace):
-    client = APIClient()
+def auth_client(user, organization, workspace):
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
-    set_workspace_context(workspace=workspace, organization=user.organization)
-    return client
+    client.set_workspace(workspace)
+    client.credentials(
+        HTTP_X_ORGANIZATION_ID=str(organization.id),
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    set_workspace_context(
+        workspace=workspace, organization=user.organization, user=user
+    )
+    yield client
+    client.stop_workspace_injection()
 
 
 @pytest.fixture

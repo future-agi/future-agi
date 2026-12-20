@@ -177,6 +177,8 @@ def _run_turn(
             delivered,
         ),
     ):
+        # A bare mock would report a stop request to the run's stop watcher.
+        stream_buffer.return_value.is_stop_requested.return_value = False
         if agent_loop is not None:
             agent = agent_loop.return_value
             agent.run = agent_run
@@ -1240,16 +1242,15 @@ def test_late_chat_refusal_emits_one_turn_event(organization, workspace):
     conversation = _conversation(member, organization, workspace)
     turn_id = str(uuid.uuid4())
     answer = {"id": turn_id, "content": ANSWER, "input_tokens": 12}
-    update_tokens = consumer._update_conversation_tokens
+    emit_turn_usage = consumer._emit_turn_usage
 
-    async def after_billing(*args):
-        await update_tokens(*args)
+    async def after_billing(*args, **kwargs):
+        await emit_turn_usage(*args, **kwargs)
         await sync_to_async(_end_access)(
             "workspace_access_removed", member, organization, workspace
         )
-        await consumer._ensure_workspace()
 
-    consumer._update_conversation_tokens = after_billing
+    consumer._emit_turn_usage = after_billing
     with (
         patch("ee.falcon_ai.consumers.emit") as emit,
         patch("ee.falcon_ai.consumers.BillingConfig.get") as config,
@@ -1789,3 +1790,302 @@ def test_cluster_analysis_reads_access_afresh_before_it_stores(
         stored=change is None,
         disconnect=disconnect,
     )
+
+
+@contextmanager
+def _removal_tried_at_access_read_inside_save(*access):
+    """Within the block, each in-transaction access read inside the answer save
+    first attempts the removal named by ``access`` from another DB connection
+    and records whether it committed before the save transaction finished.
+    """
+    from django.db import connection, transaction
+
+    if connection.vendor != "postgresql":
+        pytest.skip("requires row locks and lock_timeout")
+    original = FalconAIConsumer._detached_access_allowed_now
+    committed = []
+
+    def check_after_removal_attempt(self):
+        if transaction.get_connection().in_atomic_block:
+            committed.append(_removal_from_another_connection(*access))
+        return original(self)
+
+    with patch.object(
+        FalconAIConsumer, "_detached_access_allowed_now", check_after_removal_attempt
+    ):
+        yield committed
+
+
+@pytest.mark.parametrize("change", ACCESS_CHANGES)
+def test_access_rows_are_locked_before_the_access_read_during_answer_save(
+    change, user, organization, workspace
+):
+    """``_save_assistant_message`` acquires its access row locks before reading
+    access, so a concurrent removal started at entry to
+    ``_detached_access_allowed_now`` waits for the save transaction to commit."""
+    member = _member(organization, [workspace])
+    conversation = _conversation(member, organization, workspace)
+    consumer = _open_socket(member)
+    access = (change, member, organization, workspace)
+
+    with _removal_tried_at_access_read_inside_save(*access) as committed:
+        sent, ran, statuses = _tool_turn(consumer, conversation)
+
+    assert committed == [False]
+    assert sent == ["text_delta", "tool_call_start", "done"]
+    assert ran == ["synthetic_tool"]
+    assert "cancelled" not in statuses
+    assert _saved_answers(conversation) == [ANSWER]
+    # Once the save commits, the row locks are released and the removal succeeds.
+    assert _removal_from_another_connection(*access) is True
+
+
+def _saml_change_commits_now(saml_change, token):
+    """Apply a SAML credential revocation or identity-provider update on a
+    separate database connection with a short lock timeout. Returns whether it
+    committed without blocking on a held row lock."""
+    from django.db import connection, connections, transaction
+
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SET LOCAL lock_timeout = '100ms'")
+            if saml_change == "saml_token_revoked":
+                AuthToken.objects.filter(id=token.id).update(is_active=False)
+            elif saml_change == "saml_idp_updated":
+                SAMLMetadataModel.no_workspace_objects.filter(
+                    pk=token.origin_idp_id
+                ).update(is_enabled=False)
+            else:
+                raise AssertionError(f"unknown saml_change {saml_change!r}")
+    except OperationalError as exc:
+        cause = exc.__cause__
+        code = getattr(cause, "sqlstate", None) or getattr(cause, "pgcode", None)
+        if code == "55P03":
+            return False
+        raise
+    finally:
+        connections.close_all()
+    return True
+
+
+def _saml_change_from_another_connection(saml_change, token):
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=1) as other:
+        return other.submit(_saml_change_commits_now, saml_change, token).result(
+            timeout=10
+        )
+
+
+@contextmanager
+def _saml_change_tried_at_access_read_inside_save(saml_change, token):
+    from django.db import connection, transaction
+
+    if connection.vendor != "postgresql":
+        pytest.skip("requires row locks and lock_timeout")
+    original = FalconAIConsumer._detached_access_allowed_now
+    committed = []
+
+    def check_after_saml_attempt(self):
+        if transaction.get_connection().in_atomic_block:
+            committed.append(_saml_change_from_another_connection(saml_change, token))
+        return original(self)
+
+    with patch.object(
+        FalconAIConsumer, "_detached_access_allowed_now", check_after_saml_attempt
+    ):
+        yield committed
+
+
+@pytest.mark.parametrize("saml_change", ["saml_token_revoked", "saml_idp_updated"])
+def test_saml_revocation_and_idp_update_wait_for_answer_save_lock(
+    saml_change, user, organization, workspace
+):
+    """On a SAML socket, both SAML credential revocation and identity-provider
+    updates wait for the answer-save lock, so the save observes a consistent
+    access decision before committing and subsequent checks see the change."""
+    member = _member(organization, [workspace])
+    conversation = _conversation(member, organization, workspace)
+    token, scope = _saml_sign_in(member, organization)
+    consumer = _open_socket(member, **scope)
+
+    with _saml_change_tried_at_access_read_inside_save(saml_change, token) as committed:
+        sent, ran, statuses = _tool_turn(consumer, conversation)
+
+    assert committed == [False]
+    assert sent == ["text_delta", "tool_call_start", "done"]
+    assert ran == ["synthetic_tool"]
+    assert "cancelled" not in statuses
+    assert _saved_answers(conversation) == [ANSWER]
+    # Locks are released on commit; the revocation / IdP update now succeeds
+    # and invalidates subsequent detached access checks.
+    assert _saml_change_from_another_connection(saml_change, token) is True
+    assert consumer._detached_access_allowed_now() is False
+
+
+def test_total_tokens_updated_under_save_locks_only_when_saved(organization, workspace):
+    """Conversation ``total_tokens`` is incremented atomically inside
+    ``_save_assistant_message`` under the answer-save locks, never via a
+    separate unlocked update after billing."""
+    member = _member(organization, [workspace])
+    conversation = _conversation(member, organization, workspace)
+    consumer = _open_socket(member)
+    unlocked_calls: list[tuple] = []
+
+    async def record_unlocked(*args, **kwargs):
+        unlocked_calls.append(args)
+
+    consumer._update_conversation_tokens = record_unlocked
+    answer = {
+        "id": str(uuid.uuid4()),
+        "content": ANSWER,
+        "input_tokens": 30,
+        "output_tokens": 12,
+    }
+    sent, _, statuses = _tool_turn(
+        consumer, conversation, tokens=(30, 12), answer=answer
+    )
+
+    assert "done" in sent
+    assert "cancelled" not in statuses
+    assert unlocked_calls == []
+    conversation.refresh_from_db()
+    assert conversation.total_tokens == 42
+
+    # When access ends before the locked save, neither the answer nor
+    # total_tokens is written.
+    conv_refused = _conversation(member, organization, workspace)
+    consumer_refused = _open_socket(member)
+    consumer_refused._update_conversation_tokens = record_unlocked
+
+    async def revoke_before_step():
+        await sync_to_async(_end_access)(
+            "workspace_access_removed", member, organization, workspace
+        )
+
+    _tool_turn(
+        consumer_refused,
+        conv_refused,
+        tokens=(20, 5),
+        answer={
+            "id": str(uuid.uuid4()),
+            "content": ANSWER,
+            "input_tokens": 20,
+            "output_tokens": 5,
+        },
+        before_step=revoke_before_step,
+    )
+    conv_refused.refresh_from_db()
+    assert _saved_answers(conv_refused) == []
+    assert conv_refused.total_tokens == 0
+    assert unlocked_calls == []
+
+
+@pytest.mark.parametrize("gateway_only", [True, False])
+def test_refused_chat_bills_spend_arriving_after_first_text(
+    gateway_only, organization, workspace
+):
+    """When usage or gateway cost arrives in a chunk after the first text
+    delta and access is revoked on that later chunk, the turn is cancelled
+    without saving the answer and bills the observed spend once."""
+    from ee.falcon_ai.llm_client import FalconLLMClient
+
+    member = _member(organization, [workspace])
+    consumer = _open_socket(member)
+    conversation = _conversation(member, organization, workspace)
+    model = "gpt-4o-mini"
+    text_frames = 0
+
+    async def stream(client, *args, **kwargs):
+        yield {
+            "model": model,
+            "choices": [{"delta": {"content": "first part"}, "finish_reason": None}],
+        }
+        if gateway_only:
+            client._gateway_cost = 0.25
+        yield {
+            "model": model,
+            "usage": {} if gateway_only else {"prompt_tokens": 100},
+            "choices": [
+                {"delta": {"content": " second part"}, "finish_reason": "stop"}
+            ],
+        }
+
+    async def end_run_after_second_text(frame):
+        nonlocal text_frames
+        if frame["type"] == "text_delta":
+            text_frames += 1
+            if text_frames == 2:
+                await sync_to_async(_end_access)(
+                    "workspace_access_removed", member, organization, workspace
+                )
+                await consumer._ensure_workspace()
+
+    def price(name, usage):
+        return {"total_cost": 0.1 if name == model else 0.01}
+
+    with (
+        patch.object(FalconLLMClient, "stream_with_retry", stream),
+        patch("ee.falcon_ai.consumers.emit") as emit,
+        patch("ee.falcon_ai.consumers.BillingConfig.get") as config,
+        patch(
+            "agentic_eval.core_evals.fi_utils.token_count_helper.calculate_total_cost",
+            side_effect=price,
+        ),
+    ):
+        config.return_value.calculate_ai_credits.side_effect = lambda cost: 100 * cost
+        _, statuses = _run_turn(
+            consumer, conversation, None, on_frame=end_run_after_second_text
+        )
+
+    assert text_frames == 2
+    assert statuses[-1] == "cancelled"
+    assert _saved_answers(conversation) == []
+    emit.assert_called_once()
+    event = emit.call_args.args[0]
+    assert event.properties["model_used"] == model
+    assert event.amount == (25 if gateway_only else 10)
+
+
+def test_reconnect_replay_rechecks_workspace_access_from_server(
+    organization, workspace
+):
+    """Reconnect replay re-checks live workspace access against the server
+    before replay starts and on a bounded interval during replay, stopping
+    mid-replay revocations without per-frame DB queries on fast bursts."""
+    from ee.falcon_ai.consumers import StreamBuffer
+
+    member = _member(organization, [workspace])
+    conversation = _conversation(member, organization, workspace)
+    consumer = _open_socket(member)
+    delivered: list[dict] = []
+
+    async def send_and_revoke_after_first_replay(payload, close=False):
+        delivered.append(payload)
+        if payload.get("type") == "text_delta" and payload.get("seq") == 1:
+            await sync_to_async(_end_access)(
+                "workspace_access_removed", member, organization, workspace
+            )
+
+    consumer.send_json = send_and_revoke_after_first_replay
+
+    buffered_events = [
+        {"type": "text_delta", "seq": 1, "data": {"delta": "first"}},
+        {"type": "text_delta", "seq": 2, "data": {"delta": "second"}},
+    ]
+
+    with (
+        patch("ee.falcon_ai.consumers._REPLAY_WORKSPACE_RECHECK_INTERVAL_S", 0.0),
+        patch.object(StreamBuffer, "get_status", return_value="done"),
+        patch.object(StreamBuffer, "get_all_events", return_value=buffered_events),
+    ):
+        asyncio.run(
+            consumer._handle_reconnect(
+                {"conversation_id": str(conversation.id), "last_seq": 0}
+            )
+        )
+
+    assert [e["type"] for e in delivered] == ["reconnect_status", "text_delta"]
+    assert delivered[1]["seq"] == 1
+    consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)

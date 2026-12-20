@@ -141,7 +141,7 @@ const SelectionBar = ({
       // copied into a new or another dataset.
       label: "Add to dataset…",
       keywords: ["add to dataset", "copy rows", "new dataset", "golden set"],
-      icon: "mdi:plus",
+      icon: "solar:add-linear",
       priority: 2,
       disabled: readOnly,
       reason: readOnly ? "Editors can add rows to a dataset" : undefined,
@@ -167,7 +167,7 @@ const SelectionBar = ({
     {
       id: "reviewPairwise",
       label: "Review pairwise",
-      icon: "mdi:scale-balance",
+      icon: "solar:scale-linear",
       priority: 2,
       disabled: !candidate,
       reason: candidate ? undefined : "Pairwise review needs two runs",
@@ -178,7 +178,7 @@ const SelectionBar = ({
           {
             id: "savedPairwiseJudgments",
             label: "Open saved judgments…",
-            icon: "mdi:scale-balance",
+            icon: "solar:scale-linear",
             priority: 2,
             disabled: !baselineId || !candidate,
             reason:
@@ -190,7 +190,7 @@ const SelectionBar = ({
           {
             id: "pairwiseJudge",
             label: "Start judge job…",
-            icon: "mdi:scale-balance",
+            icon: "solar:scale-linear",
             priority: 2,
             disabled: readOnly || !baselineId || !candidate,
             reason: readOnly
@@ -207,7 +207,7 @@ const SelectionBar = ({
           {
             id: "externalHandoff",
             label: "Run again in your code…",
-            icon: "mdi:code-braces",
+            icon: "solar:code-linear",
             priority: 2,
             disabled: handoffDisabled,
             reason: handoffReason,
@@ -239,7 +239,7 @@ const SelectionBar = ({
           {
             id: "rerun",
             label: "Re-run",
-            icon: "mdi:refresh",
+            icon: "solar:refresh-linear",
             priority: 2,
             disabled: readOnly,
             reason: readOnly ? "Editors can start runs" : undefined,
@@ -264,7 +264,7 @@ const SelectionBar = ({
             id: "scoreWith",
             label: "Score with…",
             keywords: ["re-score", "eval", "judge", "score"],
-            icon: "mdi:check-decagram-outline",
+            icon: "solar:check-circle-linear",
             priority: 3,
             disabled: readOnly,
             reason: readOnly ? "Editors can score runs" : undefined,
@@ -293,7 +293,7 @@ const SelectionBar = ({
           {
             id: "testFix",
             label: "Test a fix on these rows",
-            icon: "mdi:source-branch",
+            icon: "solar:git-branch-linear",
             priority: 3,
             disabled: readOnly || !iterateRun,
             reason: readOnly
@@ -317,7 +317,7 @@ const SelectionBar = ({
           {
             id: "rerunWithChanges",
             label: "Rerun with changes…",
-            icon: "mdi:tune-variant",
+            icon: "solar:tuning-2-linear",
             priority: 3,
             disabled: readOnly || !iterateRun,
             reason: readOnly
@@ -338,7 +338,7 @@ const SelectionBar = ({
       id: "downloadSelection",
       label: "Download selection…",
       keywords: ["export", "csv", "json", "jsonl", "download"],
-      icon: "material-symbols:download",
+      icon: "solar:download-minimalistic-linear",
       priority: 3,
       disabled: access.can.download === false,
       reason:
@@ -353,7 +353,7 @@ const SelectionBar = ({
       // (no model call), the words its answer uses.
       label: `Rule-based summary of ${n === 1 ? "this row" : `these ${n} rows`} (Falcon)`,
       keywords: ["falcon", "explain", "why", "summary", "rule-based"],
-      icon: "mdi:creation-outline",
+      icon: "solar:stars-minimalistic-linear",
       priority: 3,
       run: () =>
         askFalconAboutRows({
@@ -368,7 +368,7 @@ const SelectionBar = ({
     {
       id: "clear",
       label: "Clear selection",
-      icon: "mdi:close",
+      icon: "solar:close-linear",
       variant: "icon",
       priority: 1,
       keywords: ["deselect", "selection"],

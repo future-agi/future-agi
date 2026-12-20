@@ -76,7 +76,7 @@ def dispatch(tool, context, mode):
     if mode == "run":
         return tool.run({}, context)
     agent = SimpleNamespace(tool_context=context)
-    return AgentLoop.__dict__["_execute_tool"].func(agent, tool, {})
+    return AgentLoop.__dict__["_execute_db_tool"].func(agent, tool, {})
 
 
 @pytest.fixture

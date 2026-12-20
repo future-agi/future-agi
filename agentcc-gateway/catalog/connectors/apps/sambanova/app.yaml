@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sambanova"
-version: "1.0.0"
+version: "1.0.1"
 name: "SambaNova Cloud"
 description: "RDU-accelerated enterprise LLM inference for open-weight reasoning and vision."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://community.sambanova.ai"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://community.sambanova.ai"

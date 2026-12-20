@@ -54,3 +54,24 @@ export const translateDeepScenarioColumn = (field) => {
   const m = DEEP_SCENARIO_COLUMN_RE.exec(field);
   return m ? `scenario_columns.${m[1]}.value.${m[2]}` : null;
 };
+
+const TRANSCRIPT_SPEAKER_LINE = /^(user|assistant|agent|customer)\s*:\s?(.*)$/i;
+
+export const transcriptTurns = (text) => {
+  if (typeof text !== "string") return null;
+  const lines = text.split("\n");
+  if (!TRANSCRIPT_SPEAKER_LINE.test(lines[0])) return null;
+  const turns = [];
+  for (const line of lines) {
+    const speakerLine = TRANSCRIPT_SPEAKER_LINE.exec(line);
+    if (speakerLine) {
+      turns.push({
+        speaker: speakerLine[1].toLowerCase(),
+        text: speakerLine[2],
+      });
+    } else {
+      turns[turns.length - 1].text += `\n${line}`;
+    }
+  }
+  return turns;
+};

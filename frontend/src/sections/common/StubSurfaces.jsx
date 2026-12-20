@@ -9,12 +9,12 @@ import {
   Box,
   DialogContent,
   DialogTitle,
-  Drawer,
   IconButton,
   Stack,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 
 export const COMING_SOON = "Coming in this build";
 
@@ -31,7 +31,7 @@ function StubHeader({ title, onClose }) {
         {title}
       </Typography>
       <IconButton size="small" aria-label="Close" onClick={onClose}>
-        <Iconify icon="mdi:close" width={18} />
+        <Iconify icon="solar:close-linear" width={18} />
       </IconButton>
     </Stack>
   );
@@ -49,7 +49,7 @@ StubHeader.propTypes = {
  */
 export function StubDrawer({ open, onClose, title, width = 480 }) {
   return (
-    <Drawer
+    <SideDrawer
       anchor="right"
       open={Boolean(open)}
       onClose={onClose}
@@ -61,7 +61,7 @@ export function StubDrawer({ open, onClose, title, width = 480 }) {
       <Typography typography="s1" color="text.secondary">
         {COMING_SOON}
       </Typography>
-    </Drawer>
+    </SideDrawer>
   );
 }
 

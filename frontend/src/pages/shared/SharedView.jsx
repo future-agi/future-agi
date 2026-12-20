@@ -24,6 +24,8 @@ import {
   formatCost,
 } from "src/sections/projects/LLMTracing/formatters";
 import Iconify from "src/components/iconify";
+import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
+import { Head, Ic, Tile } from "src/sections/auth/signal/parts";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { copyToClipboard } from "src/utils/utils";
 import SharedVoiceView from "./SharedVoiceView";
@@ -175,54 +177,34 @@ export default function SharedView() {
         <Helmet>
           <title>Shared Link</title>
         </Helmet>
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            height: "100vh",
-            bgcolor: "background.default",
-          }}
-        >
-          <Box sx={{ textAlign: "center", maxWidth: 420, p: 4 }}>
-            <Iconify
-              icon={
-                status === 401
-                  ? "solar:lock-linear"
-                  : status === 403
-                    ? "solar:shield-keyhole-linear"
-                    : "solar:link-broken-linear"
-              }
-              width={48}
-              sx={{ color: "text.disabled", mb: 2 }}
-            />
-            <Typography variant="h6" sx={{ mb: 1, color: "text.primary" }}>
-              {status === 401 && "Sign in required"}
-              {status === 403 && "Access denied"}
-              {status === 410 && "Link expired"}
-              {status === 404 && "Link not found"}
-              {![401, 403, 404, 410].includes(status) && "Something went wrong"}
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              {SHARED_LINK_ERROR_COPY[status] ?? "Try again in a moment."}
-            </Typography>
-            {status === 401 && (
-              <Typography
-                component="a"
-                href={`/auth/jwt/login?returnTo=${encodeURIComponent(window.location.pathname)}`}
-                sx={{
-                  display: "inline-block",
-                  mt: 2,
-                  color: "primary.main",
-                  fontSize: 12,
-                  fontWeight: 500,
-                }}
-              >
-                Sign in to continue
-              </Typography>
-            )}
-          </Box>
-        </Box>
+        <AuthSignalLayout mode="login" stepKey={`shared-${status}`}>
+          <Tile>
+            {status === 401
+              ? Ic.lock(20)
+              : status === 403
+                ? Ic.shield(20)
+                : Ic.link(20)}
+          </Tile>
+          <Head
+            title={
+              {
+                401: "Sign in required",
+                403: "Access denied",
+                410: "Link expired",
+                404: "Link not found",
+              }[status] || "Something went wrong"
+            }
+            sub={SHARED_LINK_ERROR_COPY[status] ?? "Try again in a moment."}
+          />
+          {status === 401 && (
+            <a
+              className="sg-btn primary"
+              href={`/auth/jwt/login?returnTo=${encodeURIComponent(window.location.pathname)}`}
+            >
+              Sign in to continue
+            </a>
+          )}
+        </AuthSignalLayout>
       </>
     );
   }
@@ -246,7 +228,9 @@ export default function SharedView() {
                 : isTrace
                   ? `Shared Trace — ${resourceId?.substring(0, 8) || "..."}`
                   : resourceType === "dashboard"
-                    ? `Shared Dashboard — ${resourceData?.name || resourceId?.substring(0, 8) || "..."}`
+                    ? resourceData?.name
+                      ? `Shared Dashboard — ${resourceData.name}`
+                      : "Shared Dashboard"
                     : resourceType === "project"
                       ? `Shared Project — ${resourceData?.name || resourceId?.substring(0, 8) || "..."}`
                       : "Shared Resource"}
@@ -318,7 +302,7 @@ export default function SharedView() {
                         ? "Shared project"
                         : `Shared ${resourceType || "resource"}`}
             </Typography>
-            {resourceId && (
+            {resourceId && resourceType !== "dashboard" && (
               <Box
                 sx={{
                   display: "flex",
@@ -732,8 +716,11 @@ function SharedDashboardView({ dashboard }) {
               gap: 2,
             }}
           >
-            {widgets.map((widget) => (
-              <DashboardWidgetPreview key={widget.id} widget={widget} />
+            {widgets.map((widget, index) => (
+              <DashboardWidgetPreview
+                key={`${widget.name || "widget"}-${index}`}
+                widget={widget}
+              />
             ))}
           </Box>
         ) : (
@@ -890,7 +877,9 @@ function WidgetStat({ label, value }) {
 }
 
 function chartTypeLabel(value) {
-  return String(value || "chart").replaceAll("_", " ");
+  const normalized = String(value || "chart").trim().toLowerCase();
+  if (normalized === "distribution") return "Distribution";
+  return normalized.replaceAll("_", " ");
 }
 
 function metricLabel(metric) {

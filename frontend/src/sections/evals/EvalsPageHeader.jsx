@@ -71,8 +71,6 @@ export default function EvalsPageHeader({ currentTab }) {
                     : undefined
                 }
                 sx={{
-                  paddingLeft: "24px",
-                  paddingRight: "24px",
                   ["&:not(:last-of-type)"]: {
                     marginRight: "4px",
                   },

@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.views.two_factor_views import _compute_new_org_flag
+from accounts.services.two_factor_login import compute_new_org_flag
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -20,8 +20,7 @@ def _make_user_with_org(*, is_new: bool, role: str, level: int):
     org = Organization.objects.create(name=f"2fa-org-{suffix}", is_new=is_new)
     user = User.objects.create(
         email=f"2fa-{suffix}@example.com",
-        first_name="Two",
-        last_name="Factor",
+        name="Two Factor",
         organization=org,
         is_active=True,
     )
@@ -47,9 +46,9 @@ def test_compute_new_org_flag_matches_token_login_rules():
         is_new=True, role=OrganizationRoles.MEMBER.value, level=Level.MEMBER
     )
 
-    assert _compute_new_org_flag(owner_new) is True
-    assert _compute_new_org_flag(owner_existing) is False
-    assert _compute_new_org_flag(member_new) is False
+    assert compute_new_org_flag(owner_new) is True
+    assert compute_new_org_flag(owner_existing) is False
+    assert compute_new_org_flag(member_new) is False
 
 
 @pytest.mark.django_db
@@ -71,12 +70,12 @@ def test_two_factor_totp_and_recovery_verify_include_new_org():
         ),
         patch("accounts.views.two_factor_views.consume_challenge"),
         patch(
-            "accounts.views.two_factor_views.issue_tokens",
+            "accounts.services.two_factor_login.issue_tokens",
             return_value=fake_tokens,
         ),
     ):
         resp = client.post(
-            "/accounts/2fa/verify/",
+            "/accounts/2fa/verify/totp/",
             {"challenge_token": str(uuid.uuid4()), "code": "123456"},
             format="json",
         )
@@ -94,7 +93,7 @@ def test_two_factor_totp_and_recovery_verify_include_new_org():
         ),
         patch("accounts.views.two_factor_views.consume_challenge"),
         patch(
-            "accounts.views.two_factor_views.issue_tokens",
+            "accounts.services.two_factor_login.issue_tokens",
             return_value=fake_tokens,
         ),
         patch(

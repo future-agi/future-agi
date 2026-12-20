@@ -4,15 +4,8 @@
 // on the dataset in view and opens RerunWithChangesDialog.
 import React, { Suspense, lazy, useEffect, useMemo } from "react";
 import { useLocation } from "react-router-dom";
-import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-  IconButton,
-  Stack,
-  Typography,
-} from "@mui/material";
-import Iconify from "src/components/iconify";
+import { DialogContent, DialogTitle, Typography } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useDatasetRuns } from "src/api/develop/runs";
 import { useGetExperimentDetails } from "src/hooks/useGetExperimentDetails";
 import { useDatasetKind } from "src/sections/common/Datasets/datasetKind";
@@ -70,7 +63,7 @@ export default function RerunWithChangesHost() {
       id: `rerun.${r.run_id}`,
       label: `Rerun ${r.label} with changes…`,
       keywords: ["rerun", "changes", "iterate", r.label, r.name ?? ""],
-      icon: "mdi:replay",
+      icon: "solar:restart-linear",
       run: () => openRerunWithChanges({ runId: r.run_id }),
     })),
     [datasetId, listed.length],
@@ -90,7 +83,7 @@ export default function RerunWithChangesHost() {
   if (!run)
     // Loading, or a run this page can't see: say so instead of nothing.
     return (
-      <Dialog
+      <ClosableDialog
         open
         onClose={close}
         maxWidth="xs"
@@ -98,18 +91,9 @@ export default function RerunWithChangesHost() {
         data-testid="rerun-dialog-pending"
       >
         <DialogTitle component="div">
-          <Stack
-            direction="row"
-            alignItems="center"
-            justifyContent="space-between"
-          >
-            <Typography typography="m3" fontWeight="fontWeightSemiBold">
-              Rerun with changes…
-            </Typography>
-            <IconButton size="small" aria-label="Close" onClick={close}>
-              <Iconify icon="mdi:close" width={18} />
-            </IconButton>
-          </Stack>
+          <Typography typography="m3" fontWeight="fontWeightSemiBold">
+            Rerun with changes…
+          </Typography>
         </DialogTitle>
         <DialogContent>
           <Typography typography="s2" color="text.secondary">
@@ -118,7 +102,7 @@ export default function RerunWithChangesHost() {
               : "This run isn't on this page. Open its dataset or experiment, then rerun it from there."}
           </Typography>
         </DialogContent>
-      </Dialog>
+      </ClosableDialog>
     );
   return (
     <Suspense fallback={null}>

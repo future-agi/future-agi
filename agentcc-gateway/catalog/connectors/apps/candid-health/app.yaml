@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "candid-health"
-version: "1.0.0"
+version: "1.0.1"
 name: "Candid Health"
 description: "Automate healthcare RCM coding, claim scrubbing, encounter billing, and denials in Candid."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.joincandidhealth.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.joincandidhealth.com/"

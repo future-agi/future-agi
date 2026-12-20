@@ -111,6 +111,7 @@ type State struct {
 	StickyReplays map[string]bool      `json:"StickyReplays,omitempty"`
 	Jobs          map[string]Job
 	Receipts      map[string][]Delivery
+	PollCursors   map[string]PollCursor `json:"PollCursors,omitempty"`
 }
 
 // isReplayKeyActiveEpoch reports whether replay key k belongs to a currently
@@ -191,6 +192,15 @@ func (s *Service) Update(ctx context.Context, org string, apply func(*State) err
 		if err != nil {
 			return err
 		}
+		if state.ReplayAt == nil {
+			state.ReplayAt = map[string]time.Time{}
+		}
+		ephemeralBefore := 0
+		for k := range state.Replays {
+			if !(state.StickyReplays[k] && isReplayKeyActiveEpoch(state.Endpoints, k)) {
+				ephemeralBefore++
+			}
+		}
 		if err = apply(state); errors.Is(err, unchanged) {
 			return nil
 		} else if err != nil {
@@ -262,7 +272,13 @@ func (s *Service) Update(ctx context.Context, org string, apply func(*State) err
 				}
 			}
 		}
-		if len(state.Jobs) > 1000 || len(state.Replays) > 10000 {
+		ephemeralAfter := 0
+		for k := range state.Replays {
+			if !(state.StickyReplays[k] && isReplayKeyActiveEpoch(state.Endpoints, k)) {
+				ephemeralAfter++
+			}
+		}
+		if len(state.Jobs) > 1000 || ephemeralAfter > 10000 || (len(state.Replays) > 10000 && ephemeralAfter > ephemeralBefore) {
 			return &Error{503, "trigger_queue_full"}
 		}
 		next, err := json.Marshal(state)
@@ -708,11 +724,13 @@ func (s *Service) Accept(ctx context.Context, ep Endpoint, event VerifiedEvent) 
 		}
 		state.Replays[key] = event.Digest
 		state.ReplayAt[key] = at
-		if event.DigestReplay {
+		if event.StickyReplay || event.DigestReplay {
 			if state.StickyReplays == nil {
 				state.StickyReplays = map[string]bool{}
 			}
 			state.StickyReplays[key] = true
+		}
+		if event.DigestReplay {
 			state.Replays[bodyKey] = event.Digest
 			state.ReplayAt[bodyKey] = at
 			state.StickyReplays[bodyKey] = true
@@ -807,4 +825,37 @@ func (s *Service) Deliveries(ctx context.Context, scope Scope, id, cursor string
 		page.NextCursor = base64.RawURLEncoding.EncodeToString(raw)
 	}
 	return page, nil
+}
+
+// GetPollCursor loads the durable poll cursor for org and cursorKey.
+func (s *Service) GetPollCursor(ctx context.Context, org, cursorKey string) (PollCursor, bool, error) {
+	if s == nil || !validID(org) || !validID(cursorKey) {
+		return PollCursor{}, false, unavailable
+	}
+	state, err := s.Snapshot(ctx, org)
+	if err != nil {
+		return PollCursor{}, false, err
+	}
+	cur, ok := state.PollCursors[cursorKey]
+	return cur, ok, nil
+}
+
+// SetPollCursor atomically persists the durable poll cursor for org and cursorKey.
+func (s *Service) SetPollCursor(ctx context.Context, org, cursorKey string, cur PollCursor) error {
+	if s == nil || !validID(org) || !validID(cursorKey) {
+		return unavailable
+	}
+	if len(cur.Cursor) > 512 || len(cur.LastError) > 128 {
+		return &Error{400, "cursor_invalid"}
+	}
+	return s.Update(ctx, org, func(state *State) error {
+		if state.PollCursors == nil {
+			state.PollCursors = map[string]PollCursor{}
+		}
+		if _, exists := state.PollCursors[cursorKey]; !exists && len(state.PollCursors) >= 10000 {
+			return &Error{503, "trigger_queue_full"}
+		}
+		state.PollCursors[cursorKey] = cur
+		return nil
+	})
 }

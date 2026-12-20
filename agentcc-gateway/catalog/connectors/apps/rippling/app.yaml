@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "rippling"
-version: "1.0.0"
+version: "1.0.1"
 name: "Rippling"
 description: "Read workforce directory, workers, departments, teams, and leave requests via Rippling Platform."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://developer.rippling.com/documentation/rest-api/introduction"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.rippling.com/documentation/rest-api/introduction"

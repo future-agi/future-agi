@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
+
 import pytest
 
 from simulate.serializers.harness_job import HarnessJobCreateSerializer
-from simulate.services.hosted_harness_gateway import _connector_egress_domains
+from simulate.services.harness_capacity import SandboxCapacity
+from simulate.services.hosted_harness import create_hosted_job
+from simulate.services.hosted_harness_gateway import (
+    HostedHarnessGateway,
+    _connector_egress_domains,
+)
 
 
 def _cua_endpoint_payload(
@@ -138,3 +147,160 @@ def test_raw_cdp_and_raw_vnc_surface_access_refused(raw_mode: str) -> None:
     )
     assert not ser.is_valid()
     assert "remote_raw_surface_unsupported" in str(ser.errors)
+
+
+class _FakeFilesystem:
+    def __init__(self) -> None:
+        self.uploads: dict[str, bytes] = {}
+
+    def upload_file(self, content: bytes, path: str) -> None:
+        self.uploads[path] = content
+
+    def download_file(self, path: str, timeout: int | None = None) -> bytes:
+        return b"command-1"
+
+
+class _FakeProcess:
+    def __init__(self) -> None:
+        self.exec_calls: list[str] = []
+        self.sessions: list[str] = []
+        self.session_request = None
+
+    def exec(self, command: str, **kwargs):
+        self.exec_calls.append(command)
+        return SimpleNamespace(exit_code=0, result="")
+
+    def create_session(self, session_id: str) -> None:
+        self.sessions.append(session_id)
+
+    def execute_session_command(self, session_id: str, request):
+        self.session_request = request
+        return SimpleNamespace(cmd_id="command-1")
+
+
+class _FakeSandbox:
+    def __init__(self) -> None:
+        self.id = "sandbox-cua-1"
+        self.fs = _FakeFilesystem()
+        self.process = _FakeProcess()
+
+
+class _FakeE2BClient:
+    name = "e2b"
+    runtime_name = "alk-hosted-v1"
+    runtime_digest = "sha256:" + "b" * 64
+    max_egress_domains = None
+    create_timeout_seconds = 300
+    supports_adjustments = True
+
+    def __init__(self) -> None:
+        self.sandbox = _FakeSandbox()
+        self.params = None
+
+    def create(self, params, **kwargs):
+        self.params = params
+        return self.sandbox
+
+    def renew_ttl(self, sandbox, ttl_seconds: int) -> None:
+        return None
+
+    def get(self, sandbox_id: str, request_timeout: int | None = None):
+        return self.sandbox
+
+    def delete(self, sandbox, **kwargs) -> None:
+        return None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("surface_key", "metadata", "expect_desktop"),
+    [
+        (
+            "browser",
+            {"surface_works_by": "page", "browser_local_world": True},
+            False,
+        ),
+        (
+            "desktop",
+            {
+                "surface_works_by": "screen",
+                "browser_local_world": True,
+                "desktop_environment": True,
+            },
+            True,
+        ),
+    ],
+)
+def test_cua_endpoint_build_dispatch_payload_preserves_endpoint_surface_and_egress(
+    organization,
+    settings,
+    monkeypatch,
+    surface_key: str,
+    metadata: dict,
+    expect_desktop: bool,
+) -> None:
+    endpoint = "https://cua.partner-ai.io:8443/v1/turn"
+    raw_payload = _cua_endpoint_payload(endpoint=endpoint, metadata=metadata)
+    serializer = HarnessJobCreateSerializer(data=raw_payload)
+    assert serializer.is_valid(), serializer.errors
+
+    job, _ = create_hosted_job(
+        organization,
+        serializer.validated_data,
+        idempotency_key=f"cua-endpoint-dispatch-{surface_key}",
+    )
+    client = _FakeE2BClient()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = client.runtime_name
+    gateway.snapshot_digest = client.runtime_digest
+    settings.HARNESS_ACTORS_ENABLED = False
+    settings.HARNESS_ACTORS_SHARE = (0.0, 0.0)
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+    settings.LIVEKIT_URL = ""
+    settings.LIVEKIT_API_KEY = ""
+    settings.LIVEKIT_API_SECRET = ""
+    for env_name in ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"):
+        monkeypatch.delenv(env_name, raising=False)
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    monkeypatch.setattr(
+        "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "harness-virtual-key",
+        },
+    )
+
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=SandboxCapacity(
+            "selected",
+            6,
+            12_288,
+            20,
+            1,
+            snapshot_name=client.runtime_name,
+            snapshot_digest=client.runtime_digest,
+        ),
+    ):
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    dispatched = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    assert dispatched["source"]["kind"] == "remote"
+    assert dispatched["source"]["endpoint"] == endpoint
+    assert dispatched["metadata"]["surface_works_by"] == metadata["surface_works_by"]
+    assert dispatched["metadata"]["browser_local_world"] is True
+    if expect_desktop:
+        assert dispatched["metadata"]["desktop_environment"] is True
+    else:
+        assert "desktop_environment" not in dispatched["metadata"]
+    assert "cua.partner-ai.io" in dispatched["metadata"]["egress_allowed_hosts"]
+    assert "cua.partner-ai.io" in client.params.allowed_domains

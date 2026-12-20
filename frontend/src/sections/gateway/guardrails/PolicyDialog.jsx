@@ -19,10 +19,11 @@ import { enqueueSnackbar } from "notistack";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { useApiKeys } from "../keys/hooks/useApiKeys";
 import {
-  CHECK_ACTIONS,
   GUARDRAIL_CHECKS,
   MASK_ACTION_WARNING,
+  actionChoicesText,
   canonicalCheckName,
+  checkActionsFor,
   hasBuiltinConfigEditor,
   hasDuplicateCheckIdentity,
   hasNoRestriction,
@@ -110,9 +111,11 @@ const thresholdForEditor = (check) =>
     confidence_threshold: check.threshold ?? check.confidence_threshold,
   };
 
-// The policy API accepts a check with no action, or with Block, Warn or Log.
+// The policy API accepts a check with no action, or with Block, Warn or Log,
+// or Redact on a check that can redact.
 const hasUnsupportedAction = (check) =>
-  check?.action !== undefined && !CHECK_ACTIONS.includes(check.action);
+  check?.action !== undefined &&
+  !checkActionsFor(check.name).includes(check.action);
 
 export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
   const [form, setForm] = useState(initial);
@@ -220,9 +223,9 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
         return;
       }
     }
-    // The policy API refuses any action other than Block, Warn or Log on every
-    // check, a check turned off and an inactive policy included. The gateway
-    // runs Mask as Log.
+    // The policy API refuses any action other than Block, Warn or Log (or
+    // Redact, on a check that can redact) on every check, a check turned off
+    // and an inactive policy included. The gateway runs Mask as Log.
     const unsupported = form.checks.find(hasUnsupportedAction);
     if (unsupported) {
       const name = canonicalCheckName(unsupported.name);
@@ -234,8 +237,8 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
       // other check is changed through the policy API.
       const message =
         label && rows.length === 1
-          ? `${label}: choose Block, Warn or Log as its action to save this policy.`
-          : `${label ?? unsupported.name}: set its action to Block, Warn or Log using the policy API to save this policy.`;
+          ? `${label}: choose ${actionChoicesText(name)} as its action to save this policy.`
+          : `${label ?? unsupported.name}: set its action to ${actionChoicesText(name)} using the policy API to save this policy.`;
       setErrors({ checks: message });
       return;
     }
@@ -455,8 +458,8 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                         >
                           {/* A saved Mask is shown, never offered. */}
                           {(check.action === "mask"
-                            ? [...CHECK_ACTIONS, "mask"]
-                            : CHECK_ACTIONS
+                            ? [...checkActionsFor(item.name), "mask"]
+                            : checkActionsFor(item.name)
                           ).map((action) => (
                             <MenuItem
                               key={action}
@@ -500,7 +503,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                           )}
                           {(item.fields ||
                             hasBuiltinConfigEditor(item.name)) && (
-                            <Button
+                            <Button variant="outlined"
                               size="small"
                               aria-label={
                                 hasBuiltinConfigEditor(item.name)
@@ -525,7 +528,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                           color="status.warning.fg"
                           data-testid={`policy-mask-warning-${item.name}`}
                         >
-                          {`${MASK_ACTION_WARNING} Choose Block, Warn or Log to save this policy.`}
+                          {`${MASK_ACTION_WARNING} Choose ${actionChoicesText(item.name)} to save this policy.`}
                         </Typography>
                       )}
                       {enabled && item.name === "pii-detection" && (
