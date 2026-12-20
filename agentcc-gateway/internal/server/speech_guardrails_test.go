@@ -42,6 +42,8 @@ type speechFixture struct {
 	mu       sync.Mutex
 	received []string
 	dials    int
+	orgs     *tenant.Store // the gateway's org configs; writes fire no change callback
+	plugin   *guardrails.GuardrailPlugin
 }
 
 // All upstream traffic terminates at an owned loopback HTTP/WebSocket recorder.
@@ -92,13 +94,15 @@ func newSpeechFixture(t *testing.T, vendor, stage, source, action string, replie
 	keys := auth.NewKeyStore(cfg.Auth)
 	policies := policy.NewStore()
 	tenants := tenant.NewStore()
+	f.orgs = tenants
 	gstage := guardrails.StagePre
 	if stage == "post" {
 		gstage = guardrails.StagePost
 	}
 	checks := map[string]guardrails.Guardrail{"speech-test": speechTestCheck{gstage}}
 	grCfg := config.GuardrailsConfig{DefaultTimeout: time.Second}
-	if source != "managed" && source != "other-org" && source != "unavailable" {
+	keyPolicyMode, keyPolicy := strings.CutPrefix(source, "key-policy-")
+	if source != "managed" && source != "other-org" && source != "unavailable" && !keyPolicy {
 		staticAction := action
 		if source == "key" || source == "org" {
 			staticAction = "log"
@@ -112,6 +116,13 @@ func newSpeechFixture(t *testing.T, vendor, stage, source, action string, replie
 		}
 		tenants.Set(org, &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{"speech-test": {Enabled: true, Action: action}}}})
 	}
+	if keyPolicy {
+		// A dashboard key policy (tenant config), not a static key override.
+		tenants.Set("voice-org", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{{
+			ID: "pol", Name: "pol", Mode: keyPolicyMode, KeyIDs: []string{keys.Lookup("sk-voice-test").ID},
+			Checks: map[string]*tenant.GuardrailCheck{"speech-test": {Enabled: true, Action: action}},
+		}}}})
+	}
 	if source == "key" {
 		policies.Register(keys.Lookup("sk-voice-test").ID, &config.KeyGuardrailPolicyConfig{Overrides: []config.KeyGuardrailOverride{{Name: "speech-test", Action: action}}})
 	}
@@ -119,7 +130,8 @@ func newSpeechFixture(t *testing.T, vendor, stage, source, action string, replie
 		change(&grCfg, checks)
 	}
 	gr := guardrails.NewEngine(grCfg, checks)
-	engine := pipeline.NewEngine(authplugin.New(keys, true), guardrails.NewPlugin(gr, checks, nil, policies, tenants))
+	f.plugin = guardrails.NewPlugin(gr, checks, nil, policies, tenants)
+	engine := pipeline.NewEngine(authplugin.New(keys, true), f.plugin)
 	if source == "unavailable" {
 		engine = pipeline.NewEngine(authplugin.New(keys, true))
 		gr = nil

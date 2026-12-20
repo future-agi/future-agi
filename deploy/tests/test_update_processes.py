@@ -321,6 +321,82 @@ class InputStreamingTests(unittest.TestCase):
                     runner.stream_from([sys.executable, '-I', '-c', code], source.fileno(), max_bytes=1024*1024, timeout=0.15)
                 self.assertTrue(runner.uncertain)
 
+    def test_child_that_exits_before_taking_its_input_reports_own_exit_code_and_stderr_class(self):
+        from deploy.update.processes import ProcessError
+        from deploy.update.contracts import ReasonCode
+        runner = self.supervisor()
+        private = 'tar: Unexpected EOF in archive PRIVATE-member-name'
+        with tempfile.NamedTemporaryFile() as source:
+            source.write(b'x' * 4 * 1024 * 1024)
+            source.flush()
+            with self.assertRaises(ProcessError) as caught:
+                runner.stream_from([sys.executable, '-I', '-c',
+                    'import sys; sys.stderr.write(%r); sys.stderr.flush(); raise SystemExit(2)' % private],
+                    source.fileno(), max_bytes=4 * 1024 * 1024, timeout=20)
+        error = caught.exception
+        self.assertEqual(error.reason_code, ReasonCode.PROCESS_FAILED)
+        self.assertTrue(error.uncertain)
+        self.assertTrue(runner.uncertain)
+        self.assertEqual(error.returncode, 2)
+        self.assertEqual(error.stderr_class, 'unexpected_eof')
+        self.assertIsNone(error.helper_state)
+        for text in (str(error), repr(error), repr(error.args)):
+            self.assertNotIn('PRIVATE', text)
+
+    def test_child_that_closes_stdin_but_stays_alive_fails_promptly_and_its_group_is_stopped(self):
+        # The "old helper still alive" shape: input is refused, the child is
+        # not waited on for the whole budget, and nothing of it survives.
+        from deploy.update import processes
+        from deploy.update.contracts import ReasonCode
+        runner = self.supervisor()
+        with tempfile.TemporaryDirectory() as temp, tempfile.NamedTemporaryFile() as source:
+            marker = Path(temp) / 'survived'
+            source.write(b'x' * 4 * 1024 * 1024)
+            source.flush()
+            # Close stdin BEFORE forking so no descendant keeps the read end;
+            # the descendant would write the marker only if cleanup missed it.
+            code = ('import os,sys,time,pathlib; os.close(0); pid=os.fork()\n'
+                    'if pid == 0:\n'
+                    '    time.sleep(1.5); pathlib.Path(%r).write_text("alive"); os._exit(0)\n'
+                    'sys.stderr.write("tar: Cannot write: Broken pipe\\n"); sys.stderr.flush(); time.sleep(60)\n'
+                    % str(marker))
+            started = time.monotonic()
+            with mock.patch.object(processes, '_BROKEN_INPUT_DRAIN_SECONDS', 0.3), \
+                    self.assertRaises(processes.ProcessError) as caught:
+                runner.stream_from([sys.executable, '-I', '-c', code], source.fileno(),
+                                   max_bytes=4 * 1024 * 1024, timeout=30)
+            elapsed = time.monotonic() - started
+            time.sleep(max(0, started + 2.5 - time.monotonic()))
+            survived = marker.exists()
+        error = caught.exception
+        self.assertLess(elapsed, 1.4)  # the drain, not the 30 s budget, bounded it
+        self.assertFalse(survived)
+        self.assertEqual(error.reason_code, ReasonCode.PROCESS_FAILED)
+        self.assertTrue(error.uncertain)
+        self.assertTrue(runner.uncertain)
+        self.assertIsNone(error.returncode)  # it never exited on its own
+        self.assertEqual(error.stderr_class, 'tar_error')
+
+    def test_stderr_classes_are_closed_and_error_fields_reject_free_text(self):
+        from deploy.update.processes import ProcessError, STDERR_CLASSES, HELPER_STATES, stderr_class
+        from deploy.update.contracts import ReasonCode
+        samples = {b'': 'none', None: 'none', b'write: No space left on device': 'no_space',
+                   b'open: Permission denied': 'permission_denied',
+                   b'tar: Unexpected EOF in archive\n': 'unexpected_eof',
+                   b'Error response from daemon: container is not running': 'daemon_error',
+                   b'tar: ./x: Cannot open: File exists\n': 'tar_error', 'tar: text input\n': 'tar_error',
+                   b'PRIVATE free text': 'other'}
+        for data, expected in samples.items():
+            with self.subTest(data=data):
+                self.assertEqual(stderr_class(data), expected)
+                self.assertIn(stderr_class(data), STDERR_CLASSES)
+        error = ProcessError(ReasonCode.PROCESS_FAILED, returncode='2', stderr_class='PRIVATE', helper_state='PRIVATE')
+        self.assertEqual((error.returncode, error.stderr_class, error.helper_state), (None, None, None))
+        error = ProcessError(ReasonCode.PROCESS_FAILED, returncode=2, stderr_class='tar_error', helper_state='running')
+        self.assertEqual((error.returncode, error.stderr_class, error.helper_state), (2, 'tar_error', 'running'))
+        self.assertIn('unknown', HELPER_STATES)
+        self.assertEqual(str(error), 'process_failed')
+
     def test_archive_mutation_after_read_is_not_accepted(self):
         from deploy.update.processes import ProcessError
         import threading

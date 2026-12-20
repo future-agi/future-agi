@@ -1,0 +1,647 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.recordedfuture.com/v2/index.html",
+    "sha256": "c8f9d7dd86719a97dc77de2cc445a3e61243ec80e213cb8c6241807b44451750"
+  },
+  "tools": [
+    {
+      "name": "list_rf_intel_alerts",
+      "title": "List Recorded Future rf intel alerts",
+      "description": "Retrieve a paginated list of rf intel alerts from Recorded Future.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alert/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Filter by alerting rule"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rf intel alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rf_intel_alert",
+      "title": "Get Recorded Future rf intel alert",
+      "description": "Fetch full details for one Recorded Future rf intel alert by rf_intel_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alert/search/{rf_intel_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Filter by alerting rule"
+          },
+          "rf_intel_alert_id": {
+            "type": "string",
+            "description": "Recorded Future rf intel alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com",
+        "required": [
+          "rf_intel_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rf_intel_alert",
+      "title": "Create Recorded Future rf intel alert",
+      "description": "Create a new rf intel alert record in Recorded Future.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/alert/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Filter by alerting rule"
+          },
+          "status": {
+            "type": "string",
+            "description": "New/Assigned/Dismissed"
+          },
+          "note": {
+            "type": "string",
+            "description": "Analyst triage note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com",
+        "required": [
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rf_intel_alert",
+      "title": "Update Recorded Future rf intel alert",
+      "description": "Update fields on an existing Recorded Future rf intel alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/alert/search/{rf_intel_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Filter by alerting rule"
+          },
+          "rf_intel_alert_id": {
+            "type": "string",
+            "description": "Recorded Future rf intel alert identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "New/Assigned/Dismissed"
+          },
+          "note": {
+            "type": "string",
+            "description": "Analyst triage note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com",
+        "required": [
+          "rf_intel_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rf_risk_lists",
+      "title": "List Recorded Future rf risk lists",
+      "description": "Retrieve a paginated list of rf risk lists from Recorded Future.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/risklist"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_name": {
+            "type": "string",
+            "description": "Risk list preset"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rf risk lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rf_risk_list",
+      "title": "Get Recorded Future rf risk list",
+      "description": "Fetch full details for one Recorded Future rf risk list by rf_risk_list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/risklist/{rf_risk_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_name": {
+            "type": "string",
+            "description": "Risk list preset"
+          },
+          "rf_risk_list_id": {
+            "type": "string",
+            "description": "Recorded Future rf risk list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com",
+        "required": [
+          "rf_risk_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rf_risk_lists",
+      "title": "Search Recorded Future rf risk lists",
+      "description": "Search and filter Recorded Future rf risk lists by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/risklist/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_name": {
+            "type": "string",
+            "description": "Risk list preset"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for rf risk lists"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rf_intel_playbooks",
+      "title": "List Recorded Future rf intel playbooks",
+      "description": "Retrieve a paginated list of rf intel playbooks from Recorded Future.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/playbook-alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "domain_abuse or leaked_creds"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rf intel playbooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rf_intel_playbook",
+      "title": "Get Recorded Future rf intel playbook",
+      "description": "Fetch full details for one Recorded Future rf intel playbook by rf_intel_playbook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/playbook-alerts/{rf_intel_playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "domain_abuse or leaked_creds"
+          },
+          "rf_intel_playbook_id": {
+            "type": "string",
+            "description": "Recorded Future rf intel playbook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com",
+        "required": [
+          "rf_intel_playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rf_intel_playbook",
+      "title": "Create Recorded Future rf intel playbook",
+      "description": "Create a new rf intel playbook record in Recorded Future.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/playbook-alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "domain_abuse or leaked_creds"
+          },
+          "status": {
+            "type": "string",
+            "description": "Playbook alert status"
+          },
+          "priority": {
+            "type": "string",
+            "description": "Priority level"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com",
+        "required": [
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rf_intel_playbook",
+      "title": "Update Recorded Future rf intel playbook",
+      "description": "Update fields on an existing Recorded Future rf intel playbook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/playbook-alerts/{rf_intel_playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "domain_abuse or leaked_creds"
+          },
+          "rf_intel_playbook_id": {
+            "type": "string",
+            "description": "Recorded Future rf intel playbook identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "Playbook alert status"
+          },
+          "priority": {
+            "type": "string",
+            "description": "Priority level"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com",
+        "required": [
+          "rf_intel_playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rf_entity_lists",
+      "title": "List Recorded Future rf entity lists",
+      "description": "Retrieve a paginated list of rf entity lists from Recorded Future.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rf entity lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rf_entity_list",
+      "title": "Get Recorded Future rf entity list",
+      "description": "Fetch full details for one Recorded Future rf entity list by rf_entity_list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/list/{rf_entity_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rf_entity_list_id": {
+            "type": "string",
+            "description": "Recorded Future rf entity list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com",
+        "required": [
+          "rf_entity_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rf_entity_list",
+      "title": "Create Recorded Future rf entity list",
+      "description": "Create a new rf entity list record in Recorded Future.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Watched entity list name"
+          },
+          "list_type": {
+            "type": "string",
+            "description": "entity/text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com",
+        "required": [
+          "name",
+          "list_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rf_entity_list",
+      "title": "Delete Recorded Future rf entity list",
+      "description": "Permanently delete a rf entity list from Recorded Future.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/list/{rf_entity_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rf_entity_list_id": {
+            "type": "string",
+            "description": "Recorded Future rf entity list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com",
+        "required": [
+          "rf_entity_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enrich_rf_indicator",
+      "title": "Enrich Recorded Future Indicator",
+      "description": "Lookup real-time risk score and evidence for an IP, hash, or CVE.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{entity_type}/{indicator}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_type": {
+            "type": "string",
+            "description": "ip/domain/hash/vulnerability"
+          },
+          "indicator": {
+            "type": "string",
+            "description": "Indicator value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com",
+        "required": [
+          "entity_type",
+          "indicator"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rf_cves",
+      "title": "Search Recorded Future CVEs",
+      "description": "Query actively exploited CVEs with Recorded Future risk scores.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/vulnerability/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_score_min": {
+            "type": "integer",
+            "description": "Minimum risk score 0-99"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max results",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.recordedfuture.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

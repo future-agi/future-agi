@@ -1,5 +1,6 @@
 eval_id: 2
 name: conversation_resolution
+display_name: "Conversation Resolution"
 description: Checks if the conversation reaches a satisfactory conclusion or resolution. The conversation must have atleast
   two users
 criteria: "You are evaluating whether the conversation reaches a clear and satisfactory resolution.\n\n## Criteria\n\n1. Problem\

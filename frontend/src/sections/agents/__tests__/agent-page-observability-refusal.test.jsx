@@ -14,6 +14,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 
+// Exercise refusal handling through the real, visible controls.
+
 // Keep the real `endpoints` so the create-version URL is the one the page
 // really posts to; only the axios instance is stubbed.
 vi.mock("src/utils/axios", async (importOriginal) => {
@@ -189,7 +191,11 @@ function rejectCreateWith(error) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  axios.get.mockResolvedValue({ data: {} });
+  axios.get.mockImplementation(async (url) =>
+    String(url).includes("/api/capabilities/")
+      ? { data: { voice_provider_import_enabled: true } }
+      : { data: {} },
+  );
   axios.post.mockResolvedValue({ data: {} });
 });
 

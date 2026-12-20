@@ -12,7 +12,11 @@ from rest_framework.response import Response
 
 from tfc.utils.api_serializers import ManagementAPIErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
-from tfc.utils.schema_defaults import EncodedInputDefaultInspector
+from tfc.utils.schema_defaults import (
+    EncodedInputDefaultInspector,
+    OmitInputDefaultInspector,
+    RepeatedQueryArrayInspector,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -53,6 +57,8 @@ class ManagementAPIAutoSchema(SwaggerAutoSchema):
 
     field_inspectors = [
         EncodedInputDefaultInspector,
+        OmitInputDefaultInspector,
+        RepeatedQueryArrayInspector,
         *SwaggerAutoSchema.field_inspectors,
     ]
 
@@ -287,6 +293,17 @@ def _serializer_context(serializer_context, request, view_args=(), view_kwargs=N
     return serializer_context
 
 
+def read_only_post(handler):
+    """Mark a POST handler that only reads, so workspace Viewers may call it.
+
+    For a handler whose POST body has its own request serializer, where
+    ``validated_request(read_post=True)`` does not apply. Apply it outermost:
+    the workspace write check reads the marker from the routed handler.
+    """
+    handler._read_query_post = True
+    return handler
+
+
 def validated_request(
     request_serializer=None,
     *,
@@ -390,6 +407,10 @@ def validated_request(
                     context=context,
                 )
                 if not is_valid:
+                    request._pre_auth_validation_error = True
+                    raw_req = getattr(request, "_request", None)
+                    if raw_req is not None:
+                        raw_req._pre_auth_validation_error = True
                     if validation_error_response is not None:
                         return validation_error_response(errors)
                     return gm.bad_request(errors)
@@ -410,6 +431,10 @@ def validated_request(
                 )
                 if not is_valid:
                     if strict_request_validation:
+                        request._pre_auth_validation_error = True
+                        raw_req = getattr(request, "_request", None)
+                        if raw_req is not None:
+                            raw_req._pre_auth_validation_error = True
                         if validation_error_response is not None:
                             return validation_error_response(errors)
                         return gm.bad_request(errors)
@@ -552,6 +577,10 @@ def validated_api_request(
                     context=context,
                 )
                 if not is_valid:
+                    request._pre_auth_validation_error = True
+                    raw_req = getattr(request, "_request", None)
+                    if raw_req is not None:
+                        raw_req._pre_auth_validation_error = True
                     if validation_error_response is not None:
                         return validation_error_response(errors)
                     return gm.bad_request(errors)
@@ -572,6 +601,10 @@ def validated_api_request(
                 )
                 if not is_valid:
                     if strict_request_validation:
+                        request._pre_auth_validation_error = True
+                        raw_req = getattr(request, "_request", None)
+                        if raw_req is not None:
+                            raw_req._pre_auth_validation_error = True
                         if validation_error_response is not None:
                             return validation_error_response(errors)
                         return gm.bad_request(errors)

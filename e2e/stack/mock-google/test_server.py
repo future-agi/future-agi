@@ -1,6 +1,9 @@
 """Real HTTPS self-tests for the synthetic provider, without Django startup."""
 
+import base64
+import hashlib
 import json
+import socket
 import ssl
 import tempfile
 import threading
@@ -9,9 +12,31 @@ import urllib.error
 import urllib.request
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from jose import JWTError, jwt
+import jwt
 
-from server import CALLBACK, CLIENT, IdentityServer, tls_context
+from server import CALLBACK, CLIENT, IdentityServer, serve_tls
+
+
+def verify(id_token, keys, access_token):
+    """Verify like the backend: the published key named by kid, RS256 only,
+    the fixture's audience and issuer, and at_hash against the access token."""
+    kid = jwt.get_unverified_header(id_token).get("kid")
+    try:
+        key = jwt.PyJWKSet.from_dict(keys)[kid]
+    except KeyError:
+        raise jwt.PyJWTError("No published key for kid") from None
+    claims = jwt.decode(
+        id_token,
+        key,
+        algorithms=["RS256"],
+        audience=CLIENT,
+        issuer="https://accounts.google.com",
+    )
+    digest = hashlib.sha256(access_token.encode()).digest()
+    at_hash = base64.urlsafe_b64encode(digest[:16]).rstrip(b"=").decode()
+    if claims.get("at_hash") != at_hash:
+        raise jwt.PyJWTError("at_hash does not match the access token")
+    return claims
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -23,10 +48,7 @@ class ProviderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.directory = tempfile.TemporaryDirectory()
-        cls.server = IdentityServer(("127.0.0.1", 0))
-        cls.server.socket = tls_context(cls.directory.name).wrap_socket(
-            cls.server.socket, server_side=True
-        )
+        cls.server = serve_tls(IdentityServer(("127.0.0.1", 0)), cls.directory.name)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.base = f"https://localhost:{cls.server.server_port}"
@@ -99,23 +121,15 @@ class ProviderTests(unittest.TestCase):
                 tokens = json.load(self.request("/token", payload))
                 keys = json.load(self.request("/certs"))
 
-                def decode():
-                    return jwt.decode(
-                        tokens["id_token"],
-                        keys,
-                        algorithms=["RS256"],
-                        audience=CLIENT,
-                        issuer="https://accounts.google.com",
-                        access_token=tokens["access_token"],
-                    )
-
+                token = tokens["id_token"]
                 if mode in ("valid", "rotated"):
+                    claims = verify(token, keys, tokens["access_token"])
                     self.assertEqual(
-                        decode()["email"], "e2e-provider-selftest@futureagi.com"
+                        claims["email"], "e2e-provider-selftest@futureagi.com"
                     )
                 else:
-                    with self.assertRaises(JWTError):
-                        decode()
+                    with self.assertRaises(jwt.PyJWTError):
+                        verify(token, keys, tokens["access_token"])
                 self.assertEqual(self.request("/token", payload).status, 400)
 
     def test_refuses_non_fixture_inputs(self):
@@ -131,6 +145,35 @@ class ProviderTests(unittest.TestCase):
             400,
         )
         self.assertEqual(self.request("/approve", {"scenario": "absent"}).status, 400)
+
+    def test_responses_declare_connection_close(self):
+        for path, data in (
+            ("/health", None),
+            ("/events", None),
+            ("/certs", None),
+            (
+                "/scenario",
+                {"email": "e2e-provider-selftest@futureagi.com", "mode": "valid"},
+            ),
+        ):
+            response = self.request(path, data)
+            self.assertEqual(
+                (response.headers.get("Connection") or "").lower(),
+                "close",
+                f"expected Connection: close on {path}",
+            )
+
+    def test_a_stalled_connection_does_not_block_others(self):
+        # A client that connects and never starts TLS used to hold the accept
+        # loop; later requests then failed. It must only hold its own thread.
+        stalled = socket.create_connection(("127.0.0.1", self.server.server_port))
+        try:
+            for _ in range(3):
+                response = self.request("/events")
+                self.assertEqual(response.status, 200)
+                self.assertIsInstance(json.loads(response.read()), list)
+        finally:
+            stalled.close()
 
 
 if __name__ == "__main__":

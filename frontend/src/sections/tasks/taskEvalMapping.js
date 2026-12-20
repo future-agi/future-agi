@@ -39,6 +39,17 @@ const IDENTITY_FIELDS = new Set([
 const owns = (object, key) =>
   Object.prototype.hasOwnProperty.call(object || {}, key);
 
+const ownsDottedPrefix = (object, path) => {
+  if (!object || typeof object !== "object" || typeof path !== "string" || !path) {
+    return false;
+  }
+  const segments = path.split(".");
+  for (let k = segments.length; k >= 1; k -= 1) {
+    if (owns(object, segments.slice(0, k).join("."))) return true;
+  }
+  return false;
+};
+
 export function isUnsupportedTaskNativePath(
   path,
   rowType,
@@ -84,9 +95,8 @@ export function isUnsupportedTaskNativePath(
   const attributes = row?.span_attributes;
   if (
     attributeFields.includes(path) ||
-    owns(attributes, path) ||
-    owns(attributes, `${path}.value`) ||
-    owns(attributes, head)
+    ownsDottedPrefix(attributes, path) ||
+    owns(attributes, `${path}.value`)
   )
     return false;
   // Voice call response fields can be backed by the resolver's raw-log fallback.
@@ -98,4 +108,13 @@ export function isUnsupportedTaskNativePath(
 
 export function taskNativeMappingMessage(path) {
   return `Native field "${path}" is not supported for task evaluation. Map this variable to a supported field such as input, output or a span attribute.`;
+}
+
+// A task binding has one flat variable-to-path map shared by its children.
+// Only the current schema may contribute paths to validation, preview or save.
+export function activeTaskCompositeMapping(keys, draft) {
+  return Object.fromEntries(keys.flatMap((key) => {
+    const path = draft[key];
+    return typeof path === "string" && path.trim() ? [[key, path]] : [];
+  }));
 }

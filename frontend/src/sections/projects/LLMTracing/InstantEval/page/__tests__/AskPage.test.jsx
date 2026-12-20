@@ -15,7 +15,9 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import axios, { endpoints } from "src/utils/axios";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { askLink, readHandoff } from "src/sections/projects/observeHandoff";
+import { EXAMPLES } from "../askExamples";
 
 const fakes = vi.hoisted(() => ({
   startAskRun: vi.fn(),
@@ -110,6 +112,13 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
     error: fakes.historyError,
     hasMore: false,
     loadMore: () => {},
+    refetch: () => {},
+  }),
+  // The hub rail's live questions: none here.
+  useLiveQuestions: () => ({
+    tasks: [],
+    isLoading: false,
+    isError: false,
     refetch: () => {},
   }),
 }));
@@ -216,6 +225,21 @@ import {
   windowItem,
 } from "src/sections/projects/observeScope";
 
+// Preset windows read the clock and start on a whole UTC hour. Suites that
+// compare one with the page's own start the clock at this instant; Date
+// still advances, so the page's polling and throttling keep real pace. No
+// zone has a local midnight between 14:37 and 15:00 UTC.
+const NOW = new Date(Date.UTC(2026, 10, 20, 14, 37, 12));
+const startClockAtNow = () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+};
+
 const PROJECT = "p1";
 const CONFIG = "config-1";
 const QUESTION = "Did the agent resolve the customer's issue?";
@@ -242,27 +266,49 @@ const where = () => {
   return { path: url.pathname, params: Object.fromEntries(url.searchParams) };
 };
 
-function renderAt(path) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+// The Insights hub mounts the same page inside its frame, under its own path.
+const HUB = { inHub: true, projectId: PROJECT, setProject: () => {} };
+
+// `hub`: mounted as the Insights hub mounts it, at any path.
+// `client`: a query client the test seeds and reads itself.
+function renderAt(path, { hub = false, client: given } = {}) {
+  const client =
+    given ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+  const hubContext = {
+    inHub: hub,
+    projectId: hub ? PROJECT : null,
+    setProject: () => {},
+  };
   const Shell = ({ children }) => (
     <QueryClientProvider client={client}>
-      <ThemeProvider theme={theme}>{children}</ThemeProvider>
+      <ThemeProvider theme={theme}>
+        <InsightsHubContext.Provider value={hubContext}>
+          {children}
+        </InsightsHubContext.Provider>
+      </ThemeProvider>
     </QueryClientProvider>
   );
   Shell.propTypes = { children: PropTypes.node };
+  const page = (
+    <>
+      <AskPage />
+      <Where />
+    </>
+  );
   return render(
     <Shell>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
+          <Route path="/dashboard/observe/:observeId/ask" element={page} />
           <Route
-            path="/dashboard/observe/:observeId/ask"
+            path="/dashboard/insights/:observeId/ask"
             element={
-              <>
-                <AskPage />
-                <Where />
-              </>
+              <InsightsHubContext.Provider value={HUB}>
+                {page}
+              </InsightsHubContext.Provider>
             }
           />
           <Route path="*" element={<Where />} />
@@ -356,7 +402,7 @@ const KEY_MISSING = {
   error_code: "JEV_KEY_MISSING",
   settings_path: "/dashboard/settings/ai-providers",
 };
-const AI_PROVIDERS = "/dashboard/settings/ai-providers";
+const AI_PROVIDERS = "/dashboard/settings/ai-providers?provider=typesafe";
 
 const ESTIMATE = {
   population: 104233,
@@ -494,6 +540,12 @@ describe("a new question the server holds for its confirm", () => {
     expect(
       screen.getByText(/This reads 6,000 sessions: about 360 credits\./),
     ).toBeInTheDocument();
+    // Start is the one primary: Ask Jev, which would send it unconfirmed
+    // again, goes while the confirm is up, and Back is neutral.
+    expect(primaryButtons()).toEqual(["Start"]);
+    expect(screen.getByRole("button", { name: "Back" })).toHaveClass(
+      "MuiButton-outlined",
+    );
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Start" }));
     });
@@ -589,6 +641,141 @@ describe("a new question the server holds for its confirm", () => {
   });
 });
 
+describe("the Insights hub's confirm of a held new question", () => {
+  startClockAtNow();
+  const STATUS = {
+    column_id: "status",
+    filter_config: {
+      filter_type: "text",
+      filter_op: "equals",
+      filter_value: "ERROR",
+      col_type: "SYSTEM_METRIC",
+    },
+  };
+  afterEach(() => {
+    axios.get.mockRestore();
+    axios.post.mockRestore();
+  });
+
+  it("starts Read all as the request it held, confirmed for the server's count", async () => {
+    fakes.estimate.mockResolvedValue(smallEstimate(4000));
+    const actual = await vi.importActual("../../useInstantEval");
+    fakes.startAskRun.mockImplementation(actual.startAskRun);
+    // The project's evaluators, newest first, as the fresh list reads them.
+    const configs = [];
+    vi.spyOn(axios, "get").mockImplementation(async (url) => ({
+      data: {
+        result: url === endpoints.project.getEvalTaskConfig() ? configs : [],
+      },
+    }));
+    // Each start's body; the server counts 6,000 at the first and holds it.
+    const starts = [];
+    const post = vi
+      .spyOn(axios, "post")
+      .mockImplementation(async (url, body) => {
+        if (url === endpoints.develop.eval.createEvalTemplateV2)
+          return { data: { result: { id: "template-new" } } };
+        if (url === endpoints.project.createEvalTaskConfig()) {
+          const config = { ...body, id: `config-new-${configs.length + 1}` };
+          configs.unshift(config);
+          return { data: { result: config } };
+        }
+        expect(url).toBe(endpoints.project.instantEvalStart());
+        starts.push(body);
+        if (starts.length === 1) {
+          throw Object.assign(new Error("Confirm to start."), {
+            response: {
+              status: 409,
+              data: {
+                result: {
+                  message: "Confirm to start.",
+                  error_code: "INSTANT_EVAL_CONFIRM",
+                  rows_to_read: 6000,
+                  credits_estimate: 360,
+                },
+              },
+            },
+          });
+        }
+        return {
+          data: { result: { task_id: "task-all", rows_requested: 6000 } },
+        };
+      });
+    const view = viewSeed({
+      unit: "sessions",
+      filters: [windowItem(presetWindow("7D", NOW)), STATUS],
+      dateFilter: { dateOption: "7D" },
+    });
+    // The hub's Ask tab, with the view handed over. Its button reads "Ask"
+    // once counted.
+    renderAt(askLink(PROJECT, view).replace("/observe/", "/insights/"));
+    fireEvent.change(
+      await screen.findByRole("textbox", { name: "Question 1" }),
+      { target: { value: QUESTION } },
+    );
+    // It reads every one of the 4,000 the view counts.
+    expect(
+      await screen.findByRole("radio", { name: "Every one of the 4,000" }),
+    ).toHaveAttribute("aria-checked", "true");
+    const ask = await screen.findByRole("button", { name: "Ask" });
+    await waitFor(() => expect(ask).toBeEnabled());
+    await act(async () => {
+      fireEvent.click(ask);
+    });
+    const drawer = await screen.findByTestId("ask-confirm-drawer");
+    expect(
+      within(drawer).getByRole("heading", { name: "Read all 6,000 sessions?" }),
+    ).toBeInTheDocument();
+    expect(starts).toHaveLength(1);
+
+    await act(async () => {
+      fireEvent.click(
+        within(drawer).getByRole("button", { name: "Read all 6,000" }),
+      );
+    });
+    await waitFor(() => expect(where().params.run).toBe("task-all"));
+    expect(starts).toHaveLength(2);
+    const [held, confirmed] = starts;
+    expect(held).toMatchObject({
+      project_id: PROJECT,
+      unit: "sessions",
+      filters: [STATUS, windowItem(presetWindow("7D", NOW))],
+      sample_size: null,
+      config_ids: ["config-new-1"],
+      confirm: false,
+      date_preset: "7D",
+    });
+    expect(held).not.toHaveProperty("confirmed_rows");
+    // The same request again, confirmed for what the server counted.
+    const { confirm: heldConfirm, ...asked } = held;
+    const { confirm: allConfirm, confirmed_rows: rows, ...again } = confirmed;
+    expect(again).toEqual(asked);
+    expect([heldConfirm, allConfirm, rows]).toEqual([false, true, 6000]);
+    // One evaluator, saved before the hold and found again for the start.
+    expect(
+      post.mock.calls.filter(
+        ([url]) => url === endpoints.project.createEvalTaskConfig(),
+      ),
+    ).toHaveLength(1);
+  });
+});
+
+// The labels of the contained primary buttons on the page.
+const primaryButtons = () =>
+  screen
+    .queryAllByRole("button")
+    .filter((button) => button.classList.contains("MuiButton-containedPrimary"))
+    .map((button) => button.textContent.trim());
+
+// Every CSS rule emotion wrote for the element's own classes, media rules
+// included (jsdom does no layout, so the rules are what can be checked).
+function rulesFor(element) {
+  const names = Array.from(element.classList).map((name) => `.${name}`);
+  return Array.from(document.styleSheets)
+    .flatMap((sheet) => Array.from(sheet.cssRules, (rule) => rule.cssText))
+    .filter((text) => names.some((name) => text.includes(name)));
+}
+
 // jsdom can't match :focus-visible, so read the rule emotion wrote for the
 // element's own class.
 function focusRing(element) {
@@ -601,6 +788,145 @@ function focusRing(element) {
     ),
   );
 }
+
+describe("the example questions", () => {
+  it("stay shown once one is picked, the one asked disabled", async () => {
+    renderAt(askLink(PROJECT, { unit: "sessions" }));
+    await screen.findByText(/104,233 sessions in the Sessions view/);
+    const [first, second] = EXAMPLES.sessions;
+    fireEvent.click(screen.getByRole("button", { name: first.question }));
+    expect(screen.getByRole("textbox", { name: "Question 1" })).toHaveValue(
+      first.question,
+    );
+    // Still shown: the one asked can't be added twice, the others still can.
+    expect(screen.getByText("Try one")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: first.question }),
+    ).toHaveAttribute("aria-disabled", "true");
+    expect(
+      screen.getByRole("button", { name: second.question }),
+    ).not.toHaveAttribute("aria-disabled");
+  });
+});
+
+describe("Session Replay", () => {
+  it("records the Ask page as a blocked box", async () => {
+    renderAt(askLink(PROJECT, { unit: "sessions" }));
+    await screen.findByText(/104,233 sessions in the Sessions view/);
+    expect(
+      screen.getByTestId("ask-actions").closest("[data-sentry-block]"),
+    ).not.toBeNull();
+  });
+});
+
+describe("the composer's layout", () => {
+  it("keeps Ask Jev in a row pinned below the questions as they grow", async () => {
+    renderAt(askLink(PROJECT, { unit: "sessions" }));
+    await screen.findByText(/104,233 sessions in the Sessions view/);
+    const actions = screen.getByTestId("ask-actions");
+    const ask = () => within(actions).getByRole("button", { name: /^Ask Jev/ });
+    expect(ask()).toBeInTheDocument();
+    const [first, second] = EXAMPLES.sessions;
+    fireEvent.click(screen.getByRole("button", { name: first.question }));
+    fireEvent.click(screen.getByRole("button", { name: second.question }));
+    // A second example adds an editor above the row, not around it.
+    const editor = screen.getByRole("textbox", { name: "Question 2" });
+    expect(
+      editor.compareDocumentPosition(actions) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(actions.contains(editor)).toBe(false);
+    expect(ask()).toBeInTheDocument();
+    // Pinned once the page scrolls, and pushed to the pane's bottom (auto
+    // top margin) while it doesn't, so it starts where it stays.
+    const sticky = rulesFor(actions).join("\n");
+    expect(sticky).toMatch(/position:\s*sticky/);
+    expect(sticky).toMatch(/bottom:\s*0/);
+    expect(sticky).toMatch(/margin-top:\s*auto/);
+    // Nothing below the row to push it up: recent questions sit with the
+    // examples.
+    expect(actions.nextElementSibling).toBeNull();
+  });
+
+  it("puts the question before the count on a phone, in the page's order", async () => {
+    // A phone-width screen: MUI's down("sm") asks for a max-width.
+    const matchMedia = window.matchMedia;
+    window.matchMedia = (query) => ({
+      matches: /max-width/.test(query),
+      media: query,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    });
+    try {
+      renderAt(askLink(PROJECT, { unit: "sessions" }));
+      const count = await screen.findByText(
+        /104,233 sessions in the Sessions view/,
+      );
+      const question = screen.getByRole("textbox", { name: "Question 1" });
+      // The DOM order, so Tab and screen readers follow what is drawn.
+      expect(
+        question.compareDocumentPosition(count) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    } finally {
+      window.matchMedia = matchMedia;
+    }
+  });
+
+  it("keeps the count before the question from the sm breakpoint up", async () => {
+    renderAt(askLink(PROJECT, { unit: "sessions" }));
+    const count = await screen.findByText(
+      /104,233 sessions in the Sessions view/,
+    );
+    const question = screen.getByRole("textbox", { name: "Question 1" });
+    expect(
+      count.compareDocumentPosition(question) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("moves focus to Back when a confirm takes Ask Jev's place, and back from Back", async () => {
+    fakes.estimate.mockResolvedValue({
+      ...ESTIMATE,
+      population: 20000,
+      choices: [
+        ...ESTIMATE.choices.slice(0, 4),
+        {
+          sample_size: null,
+          rows_to_read: 20000,
+          seconds_estimate: 4010,
+          needs_confirm: true,
+          allowed: true,
+        },
+      ],
+    });
+    renderAt(askLink(PROJECT, { unit: "sessions", filters: [] }));
+    fireEvent.click(await screen.findByRole("radio", { name: /All 20,000/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Question 1" }), {
+      target: { value: QUESTION },
+    });
+    // As a keyboard press (or a click in most browsers) would: the button
+    // has focus when it is pressed, then goes.
+    const ask = screen.getByRole("button", {
+      name: "Ask Jev about 20,000 sessions",
+    });
+    ask.focus();
+    fireEvent.click(ask);
+    // Back, not Start: a second Enter (or a held one) must not start the run.
+    const back = screen.getByRole("button", { name: "Back" });
+    expect(back).toHaveFocus();
+    fireEvent.click(document.activeElement);
+    expect(fakes.startAskRun).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Start" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Ask Jev about 20,000 sessions" }),
+    ).toHaveFocus();
+  });
+});
 
 describe("the Ask page", () => {
   it("reads a sample of a big view by default and opens the run", async () => {
@@ -755,6 +1081,7 @@ describe("the Ask page", () => {
     expect(
       screen.getByText(/Read 20,000 sessions\? That is about 1,200 credits/),
     ).toBeInTheDocument();
+    expect(primaryButtons()).toEqual(["Start"]);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Start" }));
     });
@@ -1290,24 +1617,24 @@ describe("the Ask page", () => {
     renderAt(
       `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(fakes.control).not.toHaveBeenCalled();
     const ask = screen
       .getByText(
-        "Cancel this run? The 8 answers so far are kept; it can't be resumed.",
+        "Stop this run? The 8 answers so far are kept; it can't be resumed.",
       )
       .closest("[role='alert']");
     // Back keeps it running.
     fireEvent.click(within(ask).getByRole("button", { name: "Back" }));
-    expect(screen.queryByText(/Cancel this run\?/)).toBeNull();
+    expect(screen.queryByText(/Stop this run\?/)).toBeNull();
     expect(fakes.control).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Cancel run" }));
+      fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
     });
     expect(fakes.control).toHaveBeenCalledExactlyOnceWith("cancel", {});
-    expect(screen.queryByText(/Cancel this run\?/)).toBeNull();
+    expect(screen.queryByText(/Stop this run\?/)).toBeNull();
   });
 
   it("pauses at once, without asking", async () => {
@@ -1324,7 +1651,7 @@ describe("the Ask page", () => {
       fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     });
     expect(fakes.control).toHaveBeenCalledExactlyOnceWith("pause", {});
-    expect(screen.queryByText(/Cancel this run\?/)).toBeNull();
+    expect(screen.queryByText(/Stop this run\?/)).toBeNull();
   });
 
   it("says a pause is draining, and when a run waits for its workers", () => {
@@ -1398,6 +1725,23 @@ describe("a run whose project was deleted", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(screen.queryByText(/Answering 0 of 0/)).toBeNull();
+    expect(screen.queryByText(/couldn't be loaded/)).toBeNull();
+  });
+
+  it("says a run no longer this person's to read can't be opened, without a retry", () => {
+    fakes.askRuns["task-sessions"] = {
+      ...gone(),
+      error: { statusCode: 403, result: "Forbidden" },
+    };
+    renderAt(
+      `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`,
+    );
+    expect(
+      screen.getByText(
+        "This run can't be opened. You don't have access to it.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(screen.queryByText(/couldn't be loaded/)).toBeNull();
   });
 
@@ -1653,7 +1997,7 @@ describe("a run whose workflow went before it picked its rows", () => {
     );
     expect(
       screen.getByText(
-        "This run stopped before it picked the 1,000 sessions to read",
+        "This run was interrupted before it picked the 1,000 sessions to read",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Picking the/)).toBeNull();
@@ -1665,7 +2009,7 @@ describe("a run whose workflow went before it picked its rows", () => {
   });
 });
 
-describe("a run that stopped before finishing", () => {
+describe("a run that was interrupted before finishing", () => {
   it("says how far it got and resumes", async () => {
     fakes.askRuns["task-sessions"] = runOf({
       status: "stalled",
@@ -1678,7 +2022,7 @@ describe("a run that stopped before finishing", () => {
     );
     expect(
       screen.getByText(
-        "This run stopped before finishing: 1,200 of 3,000 answered",
+        "This run was interrupted before finishing: 1,200 of 3,000 answered",
       ),
     ).toBeInTheDocument();
     await act(async () => {
@@ -1838,7 +2182,7 @@ describe("a cancelled run, and controls the server refuses", () => {
     });
     renderAt(OPEN);
     expect(
-      screen.getByText("Cancelled · 340 of 1,000 answered"),
+      screen.getByText("Stopped · 340 of 1,000 answered"),
     ).toBeInTheDocument();
     for (const name of [
       /^Resume$/,
@@ -1974,6 +2318,7 @@ describe("a cancelled run, and controls the server refuses", () => {
 });
 
 describe("a new question's date and filters", () => {
+  startClockAtNow();
   const STATUS = {
     column_id: "status",
     filter_config: {
@@ -1986,7 +2331,7 @@ describe("a new question's date and filters", () => {
   const viewOf = (unit, filters, dateOption = "7D") =>
     viewSeed({
       unit,
-      filters: [windowItem(presetWindow(dateOption)), ...filters],
+      filters: [windowItem(presetWindow(dateOption, NOW)), ...filters],
       dateFilter: { dateOption },
     });
 
@@ -2001,7 +2346,7 @@ describe("a new question's date and filters", () => {
     expect(fakes.estimate).toHaveBeenLastCalledWith(
       expect.objectContaining({
         unit: "sessions",
-        filters: [STATUS, windowItem(presetWindow("7D"))],
+        filters: [STATUS, windowItem(presetWindow("7D", NOW))],
         datePreset: "7D",
         label: "Past 7D · 1 filter",
       }),
@@ -2011,7 +2356,7 @@ describe("a new question's date and filters", () => {
     expect(screen.queryByText(/Change them in/)).toBeNull();
     expect(
       screen.getByText(
-        "Counted with the date range and filters above, started from the Sessions view.",
+        "Counted with this date range and filters, started from the Sessions view.",
       ),
     ).toBeInTheDocument();
 
@@ -2021,7 +2366,7 @@ describe("a new question's date and filters", () => {
     expect(
       await screen.findByText(/40 sessions in the Sessions view/),
     ).toBeInTheDocument();
-    const month = [STATUS, windowItem(presetWindow("30D"))];
+    const month = [STATUS, windowItem(presetWindow("30D", NOW))];
     expect(fakes.estimate).toHaveBeenLastCalledWith(
       expect.objectContaining({ filters: month }),
     );
@@ -2124,7 +2469,7 @@ describe("a new question's date and filters", () => {
     renderAt(`/dashboard/observe/${PROJECT}/ask?new=1&unit=traces&tab=traces`);
     await screen.findByText(/104,233 traces in the Traces view/);
     expect(
-      screen.getByText("Counted with the date range and filters above."),
+      screen.getByText("Counted with this date range and filters."),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Past 7D" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Past 30D" }));
@@ -2148,7 +2493,7 @@ describe("a new question's date and filters", () => {
       expect(fakes.estimate).toHaveBeenLastCalledWith(
         expect.objectContaining({
           unit: "sessions",
-          filters: [windowItem(presetWindow("30D"))],
+          filters: [windowItem(presetWindow("30D", NOW))],
         }),
       ),
     );
@@ -2183,6 +2528,30 @@ describe("a new question's date and filters", () => {
     expect(screen.getByRole("textbox", { name: "Question 1" })).toHaveValue(
       QUESTION,
     );
+  });
+
+  it("starts the whole draft again on New question in the hub", async () => {
+    renderAt(`/dashboard/observe/${PROJECT}/ask?new=1&unit=sessions`, {
+      hub: true,
+    });
+    await screen.findByText(/104,233 sessions in the Sessions view/);
+    fireEvent.change(screen.getByRole("textbox", { name: "Question 1" }), {
+      target: { value: QUESTION },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Past 7D" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Past 30D" }));
+    expect(
+      screen.getByRole("button", { name: "Past 30D" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "New question" }));
+    // The date range goes back to the past week, and the question typed
+    // over the old one goes with it: never one half of the old draft.
+    expect(
+      await screen.findByRole("button", { name: "Past 7D" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Past 30D" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Question 1" })).toHaveValue("");
   });
 
   it("remembers the sample size picked after a turn to every row", async () => {
@@ -2273,6 +2642,7 @@ describe("a question asked here, once its run is done", () => {
 });
 
 describe("running a question again", () => {
+  startClockAtNow();
   const STATUS = {
     column_id: "status",
     filter_config: {
@@ -2318,7 +2688,7 @@ describe("running a question again", () => {
     await runAgain();
     expect(fakes.startAskRun).toHaveBeenCalledWith(
       expect.objectContaining({
-        filters: [STATUS, windowItem(presetWindow("7D"))],
+        filters: [STATUS, windowItem(presetWindow("7D", NOW))],
         datePreset: "7D",
         label: "Past 7D · 1 filter",
         sampleSize: 1000,
@@ -2345,6 +2715,27 @@ describe("running a question again", () => {
         filters: [STATUS, windowItem(OLD)],
         datePreset: "Custom",
         label: "Custom range · 1 filter",
+      }),
+    );
+  });
+
+  it("asks a topic again by its topic, read as it stands now", async () => {
+    const topic = { lens: "want", topic_id: "topic-1", name: "Refund status" };
+    fakes.askRuns["task-sessions"] = runAsked({
+      filters: [windowItem(OLD)],
+      date_preset: "7D",
+      label: "Refund status",
+      topic,
+    });
+    await runAgain();
+    expect(fakes.startAskRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filters: [windowItem(presetWindow("7D", NOW))],
+        topic,
+        ids: undefined,
+        datePreset: "7D",
+        label: "Refund status",
+        sampleSize: 1000,
       }),
     );
   });
@@ -2623,6 +3014,141 @@ describe("a sample size typed in", () => {
   });
 
   describe("on a view too small for the fixed sizes", () => {
+    it("holds the size choices' place while the view is counted", async () => {
+      fakes.estimate.mockImplementation(() => new Promise(() => {}));
+      renderAt(askLink(PROJECT, { unit: "sessions" }));
+      expect(
+        await screen.findByTestId("scope-choices-loading"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("radiogroup", { name: "How many to read" }),
+      ).toBeNull();
+    });
+
+    // The block the size choices take holds a hidden row of the counted
+    // cards' tallest usual shapes (a size menu; a one-line note) in the same
+    // grid cell as what shows, whatever the count did: jsdom lays nothing out,
+    // so this pins the structure and the E2E composer flow pins the pixels.
+    const holdsCountedHeight = (shown) => {
+      const block = screen.getByTestId("scope-choices");
+      const reserve = within(block).getByTestId("scope-choices-reserve");
+      expect(getComputedStyle(block).display).toBe("grid");
+      expect(reserve).toHaveAttribute("aria-hidden", "true");
+      expect(getComputedStyle(reserve).visibility).toBe("hidden");
+      const [sampleCard, allCard] = reserve.children;
+      expect(sampleCard.querySelector(".MuiInput-root")).not.toBeNull();
+      expect(allCard.querySelectorAll("p")).toHaveLength(2);
+      expect(block).toContainElement(shown);
+      expect(reserve).not.toContainElement(shown);
+    };
+
+    it("keeps the counted cards' place while counting, after a failed or zero count, and once counted", async () => {
+      fakes.estimate.mockImplementation(() => new Promise(() => {}));
+      const loading = renderAt(askLink(PROJECT, { unit: "sessions" }));
+      holdsCountedHeight(await screen.findByTestId("scope-choices-loading"));
+      loading.unmount();
+
+      // The count is retried once before it fails.
+      fakes.estimate.mockRejectedValue(new Error("count failed"));
+      const failed = renderAt(askLink(PROJECT, { unit: "sessions" }));
+      expect(
+        await screen.findByText(/couldn't be counted/, {}, { timeout: 4000 }),
+      ).toBeInTheDocument();
+      holdsCountedHeight(screen.getByTestId("scope-choices-space"));
+      failed.unmount();
+
+      fakes.estimate.mockImplementation(costed(smallEstimate(0)));
+      const zero = renderAt(askLink(PROJECT, { unit: "sessions" }));
+      await waitFor(() =>
+        expect(screen.getByTestId("scope-choices-space")).toBeInTheDocument(),
+      );
+      expect(
+        screen.queryByRole("radiogroup", { name: "How many to read" }),
+      ).toBeNull();
+      holdsCountedHeight(screen.getByTestId("scope-choices-space"));
+      zero.unmount();
+
+      fakes.estimate.mockImplementation(costed(smallEstimate(42)));
+      renderAt(askLink(PROJECT, { unit: "sessions" }));
+      holdsCountedHeight(
+        await screen.findByRole("radiogroup", { name: "How many to read" }),
+      );
+      // The reserve is hidden from the radios a user can pick.
+      expect(screen.getAllByRole("radio")).toHaveLength(1);
+    });
+
+    // History open beside the composer leaves it narrower than the window
+    // says: two cards side by side need 2 × 240 px and a gap of the composer's
+    // own width, so the rows switch on a container query, never a breakpoint,
+    // and the hidden two-card reserve can't widen the composer past its panel.
+    it("puts the size cards side by side by the composer's own width, not the window's", async () => {
+      fakes.estimate.mockImplementation(costed(smallEstimate(42)));
+      renderAt(askLink(PROJECT, { unit: "sessions" }));
+      const group = await screen.findByRole("radiogroup", {
+        name: "How many to read",
+      });
+      const block = screen.getByTestId("scope-choices");
+      const css = Array.from(document.querySelectorAll("style[data-emotion]"))
+        .map((style) => style.textContent)
+        .join("\n");
+      const own = (el) =>
+        [...el.classList]
+          .filter((name) => name.startsWith("css-"))
+          .map((name) => name.replace(/[^\w-]/g, "\\$&"));
+      const [blockClass] = own(block);
+      expect(css).toMatch(
+        new RegExp(`\\.${blockClass}\\{[^}]*container-type:inline-size`),
+      );
+      for (const row of [screen.getByTestId("scope-choices-reserve"), group]) {
+        const classes = own(row).join("|");
+        expect(css).toMatch(
+          new RegExp(
+            `@container \\(min-width: ?490px\\)\\{\\.(${classes})\\{([^}]*;)?flex-direction:row`,
+          ),
+        );
+        expect(css).not.toMatch(
+          new RegExp(`@media[^{]*\\{\\.(${classes})\\{[^}]*flex-direction:row`),
+        );
+      }
+      // Stacked, the lone card keeps its own height and narrows with the
+      // composer: its 240 px floor and its share of the row apply only side
+      // by side.
+      const card = own(
+        screen.getByRole("radio", { name: /Every one of the 42/ }).parentElement
+          .parentElement,
+      ).join("|");
+      const base = css.match(new RegExp(`(^|[}\\s])\\.(${card})\\{[^}]*\\}`));
+      expect(base?.[0]).toMatch(/(\{|;)flex:none/);
+      expect(base?.[0]).not.toMatch(/min-width:240px/);
+      expect(css).toMatch(
+        new RegExp(
+          `@container \\(min-width: ?490px\\)\\{\\.(${card})\\{([^}]*;)?flex:1;([^}]*;)?min-width:240px`,
+        ),
+      );
+    });
+
+    it("offers a sample from inside the every-row card, adding no row", async () => {
+      fakes.estimate.mockImplementation(costed(smallEstimate(42)));
+      renderAt(askLink(PROJECT, { unit: "sessions" }));
+      const all = await screen.findByRole("radio", {
+        name: /Every one of the 42/,
+      });
+      expect(screen.queryByTestId("scope-choices-loading")).toBeNull();
+      // In the card, but outside the radio: its own control, never dimmed
+      // with a choice that can't run.
+      const link = within(all.parentElement).getByRole("button", {
+        name: "Read a sample instead",
+      });
+      expect(all).not.toContainElement(link);
+      fireEvent.click(link);
+      expect(
+        screen.getByRole("spinbutton", { name: "Custom sample size" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Read a sample instead" }),
+      ).toBeNull();
+    });
+
     it("reads every row by default, or a sample typed in", async () => {
       fakes.estimate.mockImplementation(costed(smallEstimate(108)));
       fakes.startAskRun.mockResolvedValue({
@@ -2951,7 +3477,7 @@ describe("running a question again past the confirm size", () => {
     await held(null);
     const confirm = screen.getByText(/Read 6,000 sessions again\?/);
     expect(confirm).toHaveTextContent(
-      "Read 6,000 sessions again? You can pause or cancel it while it runs.",
+      "Read 6,000 sessions again? You can pause or stop it while it runs.",
     );
     expect(confirm).not.toHaveTextContent(/credit/);
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
@@ -3207,6 +3733,47 @@ describe("Keep answering", () => {
     renderAt(OPEN);
     expect(fakes.keep.at(-1).billed).toBe(false);
   });
+
+  describe("for a sessions run", () => {
+    const OPEN_SESSIONS = `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`;
+    const sessionRun = (state = {}) => {
+      const run = runOf(state);
+      return {
+        ...run,
+        knownUnit: "sessions",
+        creditsUsed: 0.18,
+        summary: {
+          ...run.summary,
+          scope: { ...run.summary.scope, filters: [STATUS] },
+        },
+      };
+    };
+
+    it("is offered in the Insights hub once the run is done", () => {
+      fakes.askRuns["task-sessions"] = sessionRun();
+      renderAt(OPEN_SESSIONS, { hub: true });
+      expect(fakes.keep.at(-1)).toMatchObject({
+        unit: "sessions",
+        billed: true,
+        run: { items: QUESTIONS, scopeFilters: [STATUS] },
+      });
+    });
+
+    it("isn't offered on the Observe Ask page", () => {
+      fakes.askRuns["task-sessions"] = sessionRun();
+      renderAt(OPEN_SESSIONS);
+      expect(fakes.keep).toEqual([]);
+    });
+
+    it("isn't offered in the hub before the run is done", () => {
+      fakes.askRuns["task-sessions"] = sessionRun({
+        status: "running",
+        answered: 1,
+      });
+      renderAt(OPEN_SESSIONS, { hub: true });
+      expect(fakes.keep).toEqual([]);
+    });
+  });
 });
 
 describe("copying a run's link", () => {
@@ -3401,5 +3968,182 @@ describe("where answers aren't billed", () => {
     });
     expect(screen.getByText("Read 6,000 more sessions?")).toBeInTheDocument();
     noCredits();
+  });
+});
+
+describe("the run's menu in the Insights hub", () => {
+  const OPEN = `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`;
+  const openMenu = () =>
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+
+  const spies = [];
+  afterEach(() => {
+    spies.splice(0).forEach((spy) => spy.mockRestore());
+  });
+
+  it("opens the composer seeded with the run's questions", async () => {
+    fakes.askRuns["task-sessions"] = doneRun;
+    renderAt(OPEN, { hub: true });
+    openMenu();
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Edit as a new question" }),
+    );
+    expect(
+      await screen.findByRole("textbox", { name: "Question 1" }),
+    ).toHaveValue(QUESTION);
+    expect(where().params).toMatchObject({ new: "1", unit: "sessions" });
+    expect(where().params.run).toBeUndefined();
+    // Not a recreated question: its evaluator is still there.
+    expect(screen.queryByText(/Review the question, labels/)).toBeNull();
+  });
+
+  it("deletes the run, refreshes History and opens another run", async () => {
+    const { HISTORY_KEY, historyRun } = await vi.importActual(
+      "../../useInstantEval",
+    );
+    const { askRunKeys } = await vi.importActual("../useAskRun");
+    // The run deleted, as History lists it and as the link it was opened by
+    // spells it.
+    const DELETED = "6a0f3c2e-1b4d-4e5f-8a9b-0c1d2e3f4a5b";
+    const OPENED = DELETED.toUpperCase();
+    const DELETED_QUESTION = "Was the refund issued?";
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    // History's first page as the server listed it: the run to delete first,
+    // an older one next.
+    const historyKey = [HISTORY_KEY, PROJECT, "", ""];
+    const listed = (taskId, question) => ({
+      task_id: taskId,
+      name: `Instant eval · ${question}`,
+      status: "completed",
+      run_type: "historical",
+      created_at: new Date().toISOString(),
+      unit: "sessions",
+      rows: 50,
+      config_ids: [`${taskId}-config`],
+      questions: [question],
+      counts: { [`${taskId}-config`]: { Yes: 25, No: 25 } },
+      answered: 50,
+      pending: 0,
+    });
+    client.setQueryData(historyKey, {
+      pages: [
+        {
+          page: 0,
+          runs: [
+            listed(DELETED, DELETED_QUESTION),
+            listed("task-older", "Older question?"),
+          ],
+          hasMore: false,
+        },
+      ],
+      pageParams: [0],
+    });
+    // What was read of the run before, under either spelling of its id, and
+    // of the older run.
+    client.setQueryData(askRunKeys.summary(PROJECT, OPENED, "UTC"), {
+      total: 3,
+    });
+    client.setQueryData(askRunKeys.summary(PROJECT, DELETED, "UTC"), {
+      total: 3,
+    });
+    client.setQueryData(
+      [...askRunKeys.records(PROJECT, DELETED, "UTC"), 3, 3, false, null],
+      [],
+    );
+    client.setQueryData([...askRunKeys.rows(PROJECT, OPENED), {}], {
+      pages: [],
+    });
+    client.setQueryData(askRunKeys.summary(PROJECT, "task-older", "UTC"), {
+      total: 50,
+    });
+    // The page's History reads those cached pages, as the real hook would.
+    let seen;
+    let shown = [];
+    Object.defineProperty(fakes, "runs", {
+      configurable: true,
+      get: () => {
+        const data = client.getQueryData(historyKey);
+        if (data !== seen) {
+          seen = data;
+          shown = (data?.pages || [])
+            .flatMap((page) => page.runs)
+            .map((run) => historyRun(run));
+        }
+        return shown;
+      },
+      set: () => {},
+    });
+    fakes.askRuns[OPENED] = { ...doneRun, taskId: OPENED };
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValue({ data: { status: true, result: {} } });
+    // History is asked for again but never answers: what it shows after the
+    // delete comes from its cache alone.
+    const invalidate = vi
+      .spyOn(QueryClient.prototype, "invalidateQueries")
+      .mockReturnValue(new Promise(() => {}));
+    spies.push(post, invalidate);
+    try {
+      renderAt(
+        `/dashboard/observe/${PROJECT}/ask?run=${OPENED}&unit=sessions&tab=sessions`,
+        { hub: true, client },
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Show past questions" }),
+      );
+      const card = { name: `Open the run: ${DELETED_QUESTION}` };
+      expect(screen.getByRole("link", card)).toBeInTheDocument();
+      openMenu();
+      fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+      await act(async () => {
+        fireEvent.click(
+          within(screen.getByRole("dialog")).getByRole("button", {
+            name: "Delete",
+          }),
+        );
+      });
+      expect(post).toHaveBeenCalledWith(endpoints.project.markEvalsDeleted(), {
+        eval_task_ids: [OPENED],
+      });
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: [HISTORY_KEY, PROJECT],
+      });
+      // Gone from History's cache at once, so the newest run opened is the
+      // older one, never the run just deleted.
+      expect(
+        client.getQueryData(historyKey).pages[0].runs.map((run) => run.task_id),
+      ).toEqual(["task-older"]);
+      await waitFor(() => expect(where().params.run).toBe("task-older"));
+      expect(screen.queryByRole("link", card)).toBeNull();
+      // Nothing read of it is left to show, under either spelling of its id;
+      // the older run's is kept.
+      expect(
+        client
+          .getQueryCache()
+          .findAll()
+          .filter(
+            ({ queryKey }) => String(queryKey[2]).toLowerCase() === DELETED,
+          ),
+      ).toEqual([]);
+      expect(
+        client.getQueryData(askRunKeys.summary(PROJECT, "task-older", "UTC")),
+      ).toEqual({ total: 50 });
+    } finally {
+      delete fakes.runs;
+      fakes.runs = [];
+    }
+  });
+
+  it("isn't there on the Observe Ask page", () => {
+    fakes.askRuns["task-sessions"] = doneRun;
+    renderAt(OPEN);
+    openMenu();
+    expect(
+      screen.queryByRole("menuitem", { name: "Edit as a new question" }),
+    ).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /in Reports/ })).toBeNull();
   });
 });

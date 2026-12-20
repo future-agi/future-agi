@@ -184,7 +184,8 @@ export const samplingStratumLabel = (identity) => {
       name === "default" ? "All other units" : name,
       ...groups.map((encoded) => {
         const [present, value] = JSON.parse(encoded);
-        return present ? String(value) : "(missing)";
+        if (!present) return "(missing)";
+        return value === null ? "(no text value)" : String(value);
       }),
     ].join(" · ");
   } catch {

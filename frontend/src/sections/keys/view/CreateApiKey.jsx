@@ -17,14 +17,27 @@ import Iconify from "src/components/iconify";
 import { LoadingButton } from "@mui/lab";
 import axios, { endpoints } from "src/utils/axios";
 import { useMutation } from "@tanstack/react-query";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { ShowComponent } from "src/components/show";
 import { enqueueSnackbar } from "notistack";
 import { copyToClipboard } from "src/utils/utils";
 import SvgColor from "src/components/svg-color";
+import { handleError } from "src/utils/queryErrorHandler";
+import { replayBlockProps } from "src/utils/replay-block";
 import { expiresAtFromDate } from "./keyExpiry";
 
-const CreateApiKey = ({ open, onClose, refreshGrid }) => {
+// KEY_NAME_EXISTS is sent as a message, with the same code as other 400s.
+const isDuplicateName = (error) =>
+  error?.statusCode === 400 &&
+  error.result === "Keys with this already name exists.";
+
+const CreateApiKey = ({
+  open,
+  onClose,
+  refreshGrid,
+  onCreated,
+  showAccess = true,
+}) => {
   const [keyName, setKeyName] = useState("");
   const [expiryDate, setExpiryDate] = useState(null);
   const [showKeys, setShowKeys] = useState(false);
@@ -48,19 +61,48 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
     mutate: handleAddApiKey,
     data: createdKey,
     isPending: loading,
+    variables: submittedName,
+    error,
     reset,
   } = useMutation({
-    mutationFn: () =>
+    mutationFn: (name) =>
       axios.post(endpoints.keys.generateSecretKey, {
-        key_name: keyName,
+        key_name: name,
         ...(expiresAt && { expires_at: expiresAt }),
       }),
-    onSuccess: () => {
+    meta: { errorHandled: true },
+    onError: (err) => {
+      if (!isDuplicateName(err)) handleError(err);
+    },
+    onSuccess: (response) => {
       setShowKeys(true);
       // trackEvent(Events.saveApiClicked, { [PropertyName.click]: true });
-      refreshGrid();
+      const result = response?.data?.result || {};
+      const apiKey = result.api_key || result.apiKey || "";
+      const secretKey = result.secret_key || result.secretKey || "";
+      if (apiKey && secretKey) {
+        onCreated?.({
+          apiKey,
+          secretKey,
+          maskedApiKey: result.masked_api_key || result.maskedApiKey || "",
+          maskedSecretKey:
+            result.masked_secret_key || result.maskedSecretKey || "",
+        });
+      }
+      refreshGrid?.();
     },
   });
+
+  useEffect(() => {
+    if (!open) {
+      setKeyName("");
+      setExpiryDate(null);
+      setShowKeys(false);
+      reset();
+    }
+  }, [open, reset]);
+
+  const nameTaken = submittedName === keyName && isDuplicateName(error);
 
   const isSecretKey = useMemo(() => {
     return createdKey && showKeys && open;
@@ -80,6 +122,7 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
       open={open}
       onClose={handleClose}
       aria-labelledby="api-key-dialog"
+      data-show-access={showAccess ? "true" : "false"}
       fullWidth
       maxWidth={false}
       PaperProps={{ sx: { maxWidth: 720 } }}
@@ -115,11 +158,17 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
               <TextField
                 label={"Key name"}
                 value={keyName}
+                error={nameTaken}
+                helperText={
+                  nameTaken &&
+                  "A key with this name already exists. Choose another name."
+                }
+                FormHelperTextProps={{ role: "alert" }}
                 onChange={(e) => setKeyName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    if (!isExpiryInvalid) handleAddApiKey();
+                    if (!isExpiryInvalid) handleAddApiKey(keyName);
                   }
                 }}
                 fullWidth
@@ -149,6 +198,7 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
           </ShowComponent>
           <ShowComponent condition={isSecretKey}>
             <Box
+              {...replayBlockProps()}
               sx={{
                 marginTop: 2,
                 display: "flex",
@@ -156,16 +206,10 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
                 gap: 2,
               }}
             >
-              {/* <Typography
-                typography={"s1"}
-                fontWeight={"fontWeightRegular"}
-                color="text.primary"
-              >
-                Please make sure to store this API key and secret key in a
-                secure and accessible place. For security reasons, it won’t be
-                visible again in your Future AGI account. If you lose it, you’ll
-                need to generate a new one.
-              </Typography> */}
+              <Typography variant="body2">
+                Copy the API key and secret key before closing this dialog.
+                Store both securely. You can only copy them here.
+              </Typography>
               <Box display="flex" gap={1}>
                 <TextField
                   label={"API key"}
@@ -254,7 +298,7 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
               size="small"
               variant="contained"
               color="primary"
-              onClick={handleAddApiKey}
+              onClick={() => handleAddApiKey(keyName)}
               loading={loading}
               disabled={!keyName || isExpiryInvalid}
             >
@@ -297,4 +341,6 @@ CreateApiKey.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
   refreshGrid: PropTypes.func,
+  onCreated: PropTypes.func,
+  showAccess: PropTypes.bool,
 };

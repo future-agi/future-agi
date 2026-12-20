@@ -3,9 +3,9 @@ window.DS = {
  "tokens": {
   "$meta": {
    "name": "Future AGI Design System",
-   "version": "0.2.4",
+   "version": "0.2.5",
    "status": "draft for review",
-   "updated": "2026-11-12",
+   "updated": "2026-11-13",
    "notes": "Source of truth. Components read only the semantic tier (color.*, shadow.*); primitives exist to be referenced. Run `python3 design-system/tools/build_tokens.py` after any change to regenerate tokens.css, tokens.js and mui-theme.js."
   },
   "primitive": {
@@ -19,6 +19,7 @@ window.DS = {
     "400": "#A1A1AA",
     "450": "#8B8B94",
     "500": "#71717A",
+    "550": "#6D6D76",
     "600": "#52525B",
     "700": "#3F3F46",
     "750": "#303036",
@@ -203,9 +204,9 @@ window.DS = {
      "use": "Supporting text, cell values, descriptions in body."
     },
     "tertiary": {
-     "light": "{gray.500}",
+     "light": "{gray.550}",
      "dark": "{gray.450}",
-     "use": "Meta, timestamps, column headers, helper text. AA on surface."
+     "use": "Meta, timestamps, column headers, helper text. AA on surface and muted surfaces."
     },
     "disabled": {
      "light": "{gray.400}",
@@ -225,7 +226,7 @@ window.DS = {
    },
    "icon": {
     "default": {
-     "light": "{gray.500}",
+     "light": "{gray.550}",
      "dark": "{gray.450}",
      "use": "Icons next to text."
     },
@@ -527,6 +528,25 @@ window.DS = {
     "8": {
      "light": "{purple.600}",
      "dark": "{purple.600}"
+    }
+   },
+   "dataBrand": {
+    "1": {
+     "light": "{purple.500}",
+     "dark": "{purple.400}",
+     "use": "The brand colours as a chart palette: purple, then the green, red and amber steps the org design guide names (#22C55E, #EF4444, #F59E0B), the same in both modes. For two-answer charts in the product's own colours, such as Instant eval's Yes (purple) and No (amber). Not for categories: its green, red and amber read as status, so categories take data slots 2, 3, 5 and 7 (blue, teal, pink, lime). Status marks still use status.*."
+    },
+    "2": {
+     "light": "{green.500}",
+     "dark": "{green.500}"
+    },
+    "3": {
+     "light": "{red.500}",
+     "dark": "{red.500}"
+    },
+    "4": {
+     "light": "{amber.500}",
+     "dark": "{amber.500}"
     }
    }
   },
@@ -836,11 +856,11 @@ window.DS = {
   "border.selected": "#7857FC",
   "fg.default": "#18181B",
   "fg.secondary": "#52525B",
-  "fg.tertiary": "#71717A",
+  "fg.tertiary": "#6D6D76",
   "fg.disabled": "#A1A1AA",
   "fg.inverse": "#FAFAFA",
   "fg.link": "#573FCC",
-  "icon.default": "#71717A",
+  "icon.default": "#6D6D76",
   "icon.strong": "#3F3F46",
   "icon.muted": "#A1A1AA",
   "accent.solid": "#7857FC",
@@ -905,6 +925,10 @@ window.DS = {
   "dataMono.6": "#D7D0FF",
   "dataMono.7": "#32247F",
   "dataMono.8": "#684BE3",
+  "dataBrand.1": "#7857FC",
+  "dataBrand.2": "#22C55E",
+  "dataBrand.3": "#EF4444",
+  "dataBrand.4": "#F59E0B",
   "shadow.raised": "0 1px 2px rgba(0, 0, 0, 0.05)",
   "shadow.overlay": "0 0 0 1px #E4E4E7, 0 4px 8px -2px rgba(0, 0, 0, 0.05), 0 12px 24px -6px rgba(0, 0, 0, 0.08)",
   "shadow.modal": "0 0 0 1px #E4E4E7, 0 24px 48px -12px rgba(0, 0, 0, 0.18)",
@@ -999,6 +1023,10 @@ window.DS = {
   "dataMono.6": "#4531A6",
   "dataMono.7": "#B8AFFF",
   "dataMono.8": "#684BE3",
+  "dataBrand.1": "#A792FD",
+  "dataBrand.2": "#22C55E",
+  "dataBrand.3": "#EF4444",
+  "dataBrand.4": "#F59E0B",
   "shadow.raised": "0 1px 2px rgba(0, 0, 0, 0.40)",
   "shadow.overlay": "0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 24px -4px rgba(0, 0, 0, 0.60)",
   "shadow.modal": "0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 64px -8px rgba(0, 0, 0, 0.70)",
@@ -1036,7 +1064,7 @@ window.DS = {
    "bg": "bg.surface",
    "min": 4.5,
    "what": "Meta text on panels",
-   "light": 4.83,
+   "light": 5.12,
    "dark": 5.86
   },
   {
@@ -1044,7 +1072,7 @@ window.DS = {
    "bg": "bg.canvas",
    "min": 4.5,
    "what": "Meta text on the frame",
-   "light": 4.63,
+   "light": 4.91,
    "dark": 5.86
   },
   {
@@ -1052,8 +1080,24 @@ window.DS = {
    "bg": "bg.subtle",
    "min": 4.5,
    "what": "Column headers",
-   "light": 4.63,
+   "light": 4.91,
    "dark": 5.59
+  },
+  {
+   "fg": "fg.tertiary",
+   "bg": "bg.muted",
+   "min": 4.5,
+   "what": "Meta text on muted fills",
+   "light": 4.66,
+   "dark": 5.19
+  },
+  {
+   "fg": "fg.tertiary",
+   "bg": "bg.selected",
+   "min": 4.5,
+   "what": "Meta text on selected rows",
+   "light": 4.54,
+   "dark": 4.93
   },
   {
    "fg": "fg.link",
@@ -1116,7 +1160,7 @@ window.DS = {
    "bg": "bg.surface",
    "min": 3.0,
    "what": "Icons (non-text, 3:1)",
-   "light": 4.83,
+   "light": 5.12,
    "dark": 5.86
   },
   {

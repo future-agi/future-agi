@@ -1,0 +1,701 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.twistbioscience.com/",
+    "sha256": "79990fbfb573a356e61dd049b830c5a0b13f42681da4d20f7abc22944e8bc988"
+  },
+  "tools": [
+    {
+      "name": "list_gene_constructs",
+      "title": "List Twist Bioscience gene constructs",
+      "description": "Retrieve a paginated list of gene constructs from Twist Bioscience.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{email}/constructs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Registered Twist account email"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gene constructs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gene_construct",
+      "title": "Get Twist Bioscience gene construct",
+      "description": "Fetch full details for one Twist Bioscience gene construct by construct_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{email}/constructs/{construct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Registered Twist account email"
+          },
+          "construct_id": {
+            "type": "string",
+            "description": "Twist Bioscience gene construct identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email",
+          "construct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gene_construct",
+      "title": "Create Twist Bioscience gene construct",
+      "description": "Create a new gene construct record in Twist Bioscience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users/{email}/constructs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Registered Twist account email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Synthetic gene construct name"
+          },
+          "sequences": {
+            "type": "array",
+            "description": "DNA insert nucleotide strings",
+            "items": {
+              "type": "string"
+            }
+          },
+          "vector_mes_uid": {
+            "type": "string",
+            "description": "Expression vector ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email",
+          "name",
+          "sequences",
+          "vector_mes_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gene_construct",
+      "title": "Delete Twist Bioscience gene construct",
+      "description": "Permanently delete a gene construct from Twist Bioscience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/users/{email}/constructs/{construct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Registered Twist account email"
+          },
+          "construct_id": {
+            "type": "string",
+            "description": "Twist Bioscience gene construct identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email",
+          "construct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_synthesis_quotes",
+      "title": "List Twist Bioscience synthesis quotes",
+      "description": "Retrieve a paginated list of synthesis quotes from Twist Bioscience.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{email}/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Registered Twist account email"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum synthesis quotes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_synthesis_quote",
+      "title": "Get Twist Bioscience synthesis quote",
+      "description": "Fetch full details for one Twist Bioscience synthesis quote by quote_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{email}/quotes/{quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Registered Twist account email"
+          },
+          "quote_id": {
+            "type": "string",
+            "description": "Twist Bioscience synthesis quote identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email",
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_synthesis_quote",
+      "title": "Create Twist Bioscience synthesis quote",
+      "description": "Create a new synthesis quote record in Twist Bioscience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users/{email}/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Registered Twist account email"
+          },
+          "containers": {
+            "type": "array",
+            "description": "Plate or tube format specs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "shipment_address_id": {
+            "type": "string",
+            "description": "Lab delivery address ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email",
+          "containers",
+          "shipment_address_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dna_orders",
+      "title": "List Twist Bioscience dna orders",
+      "description": "Retrieve a paginated list of dna orders from Twist Bioscience.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{email}/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Registered Twist account email"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dna orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dna_order",
+      "title": "Get Twist Bioscience dna order",
+      "description": "Fetch full details for one Twist Bioscience dna order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{email}/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Registered Twist account email"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Twist Bioscience dna order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email",
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dna_order",
+      "title": "Create Twist Bioscience dna order",
+      "description": "Create a new dna order record in Twist Bioscience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users/{email}/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Registered Twist account email"
+          },
+          "quote_id": {
+            "type": "string",
+            "description": "Approved Twist quote UUID"
+          },
+          "payment_method_id": {
+            "type": "string",
+            "description": "PO or card payment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email",
+          "quote_id",
+          "payment_method_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dna_order",
+      "title": "Update Twist Bioscience dna order",
+      "description": "Update fields on an existing Twist Bioscience dna order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/users/{email}/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Registered Twist account email"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Twist Bioscience dna order identifier"
+          },
+          "quote_id": {
+            "type": "string",
+            "description": "Approved Twist quote UUID"
+          },
+          "payment_method_id": {
+            "type": "string",
+            "description": "PO or card payment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email",
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_vectors",
+      "title": "List Twist Bioscience custom vectors",
+      "description": "Retrieve a paginated list of custom vectors from Twist Bioscience.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{email}/custom-vectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Registered Twist account email"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom vectors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_vector",
+      "title": "Get Twist Bioscience custom vector",
+      "description": "Fetch full details for one Twist Bioscience custom vector by vector_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{email}/custom-vectors/{vector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Registered Twist account email"
+          },
+          "vector_id": {
+            "type": "string",
+            "description": "Twist Bioscience custom vector identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email",
+          "vector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_vector",
+      "title": "Create Twist Bioscience custom vector",
+      "description": "Create a new custom vector record in Twist Bioscience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users/{email}/custom-vectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Registered Twist account email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom plasmid backbone name"
+          },
+          "sequence": {
+            "type": "string",
+            "description": "Full vector sequence"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email",
+          "name",
+          "sequence"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_custom_vector",
+      "title": "Delete Twist Bioscience custom vector",
+      "description": "Permanently delete a custom vector from Twist Bioscience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/users/{email}/custom-vectors/{vector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Registered Twist account email"
+          },
+          "vector_id": {
+            "type": "string",
+            "description": "Twist Bioscience custom vector identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email",
+          "vector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "score_dna_synthesizability",
+      "title": "Score DNA construct complexity",
+      "description": "Run Twist biosecurity and GC-complexity scoring on candidate gene sequences.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users/{email}/constructs/describe"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Twist account email"
+          },
+          "construct_ids": {
+            "type": "array",
+            "description": "Construct UUIDs to score",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email",
+          "construct_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "download_coa_plate_map",
+      "title": "Download Twist plate map & COA",
+      "description": "Retrieve NGS-verified Certificate of Analysis and well plate map CSV.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{email}/orders/{order_id}/plate-map"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Twist account email"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Twist order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twistbioscience.com",
+        "required": [
+          "email",
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -88,7 +88,25 @@ def render_export(job):
         return _render_export_snapshot(job)
 
 
+def _export_scope(job, queue):
+    """The organization and workspace the export was requested under.
+
+    The synchronous download scopes its source reads and recording gates to
+    the request; the worker has no request, so it uses what the job stored
+    when it was scheduled. Without an organization that still owns the queue
+    there is no scope to gate with, and the export fails instead of writing
+    an ungated file.
+    """
+    organization = job.organization
+    if organization is None or organization.pk != queue.organization_id:
+        raise ValueError(
+            "The export's organization no longer owns this annotation queue."
+        )
+    return organization, job.workspace or queue.workspace
+
+
 def _render_export_snapshot(job):
+    from model_hub.utils.score_recording_gate import ScoreRecordingGate
     from model_hub.views.annotation_queues import (
         QUEUE_EXPORT_CSV_HEADER,
         build_queue_export_rows,
@@ -97,7 +115,20 @@ def _render_export_snapshot(job):
     )
 
     queue = job.queue
+    organization, workspace = _export_scope(job, queue)
     items_qs = queue_export_items_queryset(queue, job.status_filter)
+
+    def rows_for(chunk):
+        # Fresh gates per chunk: their wall budgets are per batch, and one
+        # gate across the whole export would run out part way through.
+        # QueueExportUnavailable propagates and fails the job before upload.
+        return build_queue_export_rows(
+            queue,
+            chunk,
+            organization=organization,
+            workspace=workspace,
+            call_gate=ScoreRecordingGate(organization),
+        )
 
     spool = tempfile.SpooledTemporaryFile(max_size=EXPORT_SPOOL_MAX_BYTES, mode="w+b")
     # newline="" is what csv.writer expects; write_through keeps the spool's
@@ -110,16 +141,14 @@ def _render_export_snapshot(job):
             writer = csv.writer(text)
             writer.writerow(QUEUE_EXPORT_CSV_HEADER)
             for chunk in _iter_item_chunks(items_qs, EXPORT_CHUNK_SIZE):
-                write_queue_export_csv_rows(
-                    writer, build_queue_export_rows(queue, chunk)
-                )
+                write_queue_export_csv_rows(writer, rows_for(chunk))
                 item_count += len(chunk)
         else:
             text.write("[")
             encoder = JSONEncoder()
             first = True
             for chunk in _iter_item_chunks(items_qs, EXPORT_CHUNK_SIZE):
-                for row in build_queue_export_rows(queue, chunk):
+                for row in rows_for(chunk):
                     if not first:
                         text.write(",")
                     text.write(encoder.encode(row))

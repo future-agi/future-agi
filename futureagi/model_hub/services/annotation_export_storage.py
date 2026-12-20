@@ -70,9 +70,11 @@ def _require_s3_private_bucket(bucket):
     import boto3
     from botocore.config import Config
 
-    from tfc.utils.storage_client import s3_endpoint
+    from tfc.utils.storage_client import STORAGE_BACKEND
+    from tfc.utils.storage_config import resolve_storage_config
 
-    host, secure = s3_endpoint()
+    config = resolve_storage_config(backend=STORAGE_BACKEND)
+    host, secure = config.endpoint, config.secure
     client = boto3.client(
         "s3",
         endpoint_url=f"{'https' if secure else 'http'}://{host}",
@@ -162,14 +164,12 @@ def verify_private_object(bucket, key):
     Defense in depth only: ensure_export_bucket establishes privacy before
     upload. Never expose this URL to a caller; it is a worker-only probe.
     """
-    from tfc.utils.storage_client import (
-        STORAGE_BACKEND,
-        get_object_url,
-        s3_endpoint,
-    )
+    from tfc.utils.storage_client import STORAGE_BACKEND, get_object_url
+    from tfc.utils.storage_config import resolve_storage_config
 
     if STORAGE_BACKEND in {"minio", "s3"}:
-        host, secure = s3_endpoint()
+        config = resolve_storage_config(backend=STORAGE_BACKEND)
+        host, secure = config.endpoint, config.secure
         url = f"{'https' if secure else 'http'}://{host}/{bucket}/{key}"
     else:
         url = get_object_url(bucket, key)

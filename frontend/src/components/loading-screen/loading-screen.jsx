@@ -1,11 +1,12 @@
-import React from "react";
+import React, { Suspense } from "react";
 import PropTypes from "prop-types";
 
 import Box from "@mui/material/Box";
 import { useLocation } from "react-router";
 import { alpha, useTheme } from "@mui/material/styles";
 
-import LoadingTemplate from "../../sections/workbench/LoadingTemplate";
+// Only shown after "use template"; the template drawer preloads it.
+import { LazyLoadingTemplate as LoadingTemplate } from "src/sections/workbench/lazy-loading-template";
 import Loader from "./loader";
 
 // ----------------------------------------------------------------------
@@ -20,21 +21,73 @@ export default function LoadingScreen({
   const location = useLocation();
 
   if (location?.state?.fromOption === "use-template") {
-    return <LoadingTemplate sx={{ mt: "46px" }} />;
+    return (
+      <Suspense
+        fallback={
+          <Box
+            sx={{
+              height: "100%",
+              width: "100%",
+              bgcolor: "background.paper",
+              mt: "46px",
+            }}
+          />
+        }
+      >
+        <LoadingTemplate sx={{ mt: "46px" }} />
+      </Suspense>
+    );
   }
 
   // Design system: a page or panel that is loading shows the simple loader.
   // A skeleton is only used where it copies the real layout, and that is
-  // written by the screen itself. `variant` is kept for callers; every
-  // variant renders the same loader.
+  // written by the screen itself. Under the spinner, one plain line says
+  // Loading (and the message, when one is given), and the whole status fades
+  // in after a moment as the loader does. `variant` is kept for callers;
+  // every variant renders the same loader.
   return (
-    <Loader
-      label={messageOverride || "Loading"}
-      minHeight={compact ? 120 : "60vh"}
+    <Box
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      aria-label={messageOverride || "Loading"}
       data-variant={variant}
-      sx={sx}
+      sx={{
+        width: 1,
+        flexGrow: 1,
+        minHeight: compact ? 120 : "60vh",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        animation: "loading-screen-in 0.2s ease-out 0.3s backwards",
+        "@keyframes loading-screen-in": { from: { opacity: 0 } },
+        ...sx,
+      }}
       {...other}
-    />
+    >
+      <Loader
+        role="presentation"
+        aria-hidden="true"
+        minHeight={0}
+        sx={{ flexGrow: 0 }}
+      />
+      <Box
+        sx={{
+          textAlign: "center",
+          typography: "body_sm",
+          color: "text.secondary",
+          py: 1,
+        }}
+      >
+        Loading{"\u2026"}
+        {messageOverride && (
+          <Box component="span" sx={{ display: "block" }}>
+            {messageOverride}
+          </Box>
+        )}
+      </Box>
+    </Box>
   );
 }
 

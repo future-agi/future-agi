@@ -29,14 +29,20 @@ class TraceInvestigationUsagePricing:
 
 _ee_available: bool
 try:
-    from ee.agenthub.trace_scanner.eval_cluster_title import (
-        distill_failure_phrases as _distill_failure_phrases,
-        generate_eval_cluster_meta as _generate_eval_cluster_meta,
-        generate_scan_cluster_severity as _generate_scan_cluster_severity,
-        generate_scan_cluster_title as _generate_scan_cluster_title,
-    )
     from ee.agenthub.trace_scanner.compress import (
         attribute_key_moments as _attribute_key_moments,
+    )
+    from ee.agenthub.trace_scanner.eval_cluster_title import (
+        distill_failure_phrases as _distill_failure_phrases,
+    )
+    from ee.agenthub.trace_scanner.eval_cluster_title import (
+        generate_eval_cluster_meta as _generate_eval_cluster_meta,
+    )
+    from ee.agenthub.trace_scanner.eval_cluster_title import (
+        generate_scan_cluster_severity as _generate_scan_cluster_severity,
+    )
+    from ee.agenthub.trace_scanner.eval_cluster_title import (
+        generate_scan_cluster_title as _generate_scan_cluster_title,
     )
 
     _ee_available = True
@@ -57,7 +63,8 @@ def generate_scan_cluster_severity(category: str, brief: str) -> str | None:
 
 
 def generate_eval_cluster_meta(
-    eval_name: str, reasoning: str,
+    eval_name: str,
+    reasoning: str,
 ) -> EvalClusterMeta | None:
     """LLM-generated title + fix_layer + severity for an eval cluster.
     Returns None on OSS or LLM failure (caller falls back to deterministic title)."""
@@ -136,8 +143,7 @@ def attribute_key_moments(
             return key_moments
         trace_dict = traces[0].to_dict()
         quotes = [
-            (km.get("kevinified") or km.get("verbatim") or "")
-            for km in key_moments
+            (km.get("kevinified") or km.get("verbatim") or "") for km in key_moments
         ]
         attribution = _attribute_key_moments(quotes, trace_dict)
         return [
@@ -233,3 +239,22 @@ def emit_trace_investigation_usage(event_payload: dict) -> None:
     if not DeploymentMode.is_cloud():
         raise RuntimeError("cloud usage emission is not applicable")
     emit(UsageEvent.model_validate(event_payload))
+
+
+def insights_builtin_engine_version() -> str | None:
+    """The version of Insights' built-in engine, or None without ee."""
+    try:
+        from ee.agenthub.insights.agent import BUILTIN_ENGINE_VERSION
+    except ImportError:
+        return None
+    return BUILTIN_ENGINE_VERSION
+
+
+def insights_spend_type() -> type | None:
+    """Insights' spend tally, the class a step's model cost is added to, or
+    None without ee."""
+    try:
+        from ee.agenthub.insights.llm import Spend
+    except ImportError:
+        return None
+    return Spend

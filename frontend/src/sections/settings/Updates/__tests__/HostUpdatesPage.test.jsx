@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createTheme, ThemeProvider } from "@mui/material/styles";
@@ -25,6 +33,11 @@ import {
   REASON_TEXT,
   UNAVAILABLE_REASONS,
 } from "../explainer-sections";
+import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
+
+// normalizeHostUpdateStatus() reads the contract synchronously; in the app,
+// fetchHostUpdateStatus() loads it first.
+beforeAll(() => loadOpenApiContract());
 
 const mocks = vi.hoisted(() => ({ query: {} }));
 vi.mock("src/api/hostUpdates/host-update-status", async (importOriginal) => ({

@@ -47,8 +47,10 @@ from simulate.services.hosted_harness_conversation import (
     start_conversation_run,
     store_workspace_archive,
 )
+from simulate.throttles import HarnessConversationEventsThrottle
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +93,11 @@ class HostedHarnessConversationViewSet(viewsets.ViewSet):
         responses={200: HarnessConversationEventAckSerializer},
         reject_unknown_fields=True,
     )
-    @action(detail=True, methods=["post"])
+    @action(
+        detail=True,
+        methods=["post"],
+        throttle_classes=[HarnessConversationEventsThrottle],
+    )
     def events(self, request, pk=None):
         for event in request.validated_data["events"]:
             if str(event["conversation_id"]) != str(self._conversation.id):
@@ -119,8 +125,14 @@ class HostedHarnessConversationViewSet(viewsets.ViewSet):
     )
     @action(detail=True, methods=["post"])
     def adjust(self, request, pk=None):
+        from simulate.services.evidence_drafts import refuse_for_drafting_job
+        from simulate.services.harness_build_questions import (
+            enforce_build_free_text_gate,
+        )
         from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 
+        refuse_for_drafting_job(self._conversation.job)
+        enforce_build_free_text_gate(self._conversation.job, is_adjust=True)
         body = request.validated_data
         job = HostedHarnessGateway().adjust(self._conversation.job, body)
         adjustments = ((job.payload or {}).get("metadata") or {}).get(
@@ -140,16 +152,32 @@ class HostedHarnessConversationViewSet(viewsets.ViewSet):
 
     @validated_request(
         request_serializer=HarnessConversationRerunSerializer,
-        responses={202: HarnessConversationRunStatusSerializer},
+        responses={
+            202: HarnessConversationRunStatusSerializer,
+            402: ApiTextErrorResponseSerializer,
+        },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"])
-    @swagger_auto_schema(responses={202: HarnessConversationRunStatusSerializer})
+    @swagger_auto_schema(
+        responses={
+            202: HarnessConversationRunStatusSerializer,
+            402: ApiTextErrorResponseSerializer,
+        }
+    )
     def rerun(self, request, pk=None):
-        from simulate.services.harness_provider import get_harness_provider
+        from simulate.services.evidence_drafts import refuse_for_drafting_job
+        from simulate.services.harness_provider import (
+            call_usage_response,
+            get_harness_provider,
+        )
         from simulate.services.harness_versioning.drafts import drafts_apply
 
         job = self._conversation.job
+        refuse_for_drafting_job(job)
+        refusal = call_usage_response(job=job)
+        if refusal is not None:
+            return refusal
         try:
             promote_latest_checkpoint(self._conversation)
         except HostedHarnessError as exc:
@@ -245,7 +273,9 @@ class HostedHarnessConversationViewSet(viewsets.ViewSet):
     )
     @action(detail=True, methods=["post"])
     def scenarios(self, request, pk=None):
-        return Response(conversation_scenarios(self._conversation, request.validated_data))
+        return Response(
+            conversation_scenarios(self._conversation, request.validated_data)
+        )
 
     @validated_request(
         request_serializer=HarnessConversationPublishSerializer,
@@ -255,7 +285,9 @@ class HostedHarnessConversationViewSet(viewsets.ViewSet):
     def publish(self, request, pk=None):
         return Response(
             publish_conversation_workspace(
-                self._conversation, digest=request.validated_data["digest"]
+                self._conversation,
+                digest=request.validated_data["digest"],
+                failed_scenarios=request.validated_data.get("failed_scenarios"),
             )
         )
 
@@ -265,12 +297,15 @@ class HostedHarnessConversationViewSet(viewsets.ViewSet):
     )
     @action(detail=True, methods=["post"])
     def runs(self, request, pk=None):
+        from simulate.services.harness_failure_attribution import viewer_audience
+
         body = request.validated_data
         return Response(
             conversation_runs(
                 self._conversation,
                 run_id=body.get("run_id") or "",
                 limit=body.get("limit") or 10,
+                audience=viewer_audience(request),
             )
         )
 
@@ -298,4 +333,8 @@ class HostedHarnessConversationViewSet(viewsets.ViewSet):
     )
     @action(detail=True, methods=["post"])
     def overview(self, request, pk=None):
-        return Response(conversation_overview(self._conversation))
+        from simulate.services.harness_failure_attribution import viewer_audience
+
+        return Response(
+            conversation_overview(self._conversation, audience=viewer_audience(request))
+        )

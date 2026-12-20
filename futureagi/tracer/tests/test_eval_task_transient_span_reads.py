@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
+from django.conf import settings
 from django.utils import timezone
 
 from tracer.models.observation_span import EvalEntryStatus
@@ -15,6 +16,10 @@ from tracer.services.clickhouse.v2.eval_loader import (
     filter_observation_spans_by_trace,
     get_trace,
     get_trace_session,
+)
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
 )
 
 
@@ -31,7 +36,7 @@ class _FailingReader:
     def get(self, _span_id, *, project_id=None):
         raise TimeoutError(f"CH timeout for {project_id}")
 
-    def get_trace_row(self, _trace_id, *, project_id=None):
+    def get_trace_row(self, _trace_id, *, project_id):
         raise TimeoutError(f"CH trace timeout for {project_id}")
 
     def list_by_trace(self, _trace_id, *, include_heavy, project_id=None):
@@ -50,8 +55,26 @@ class _MissingReader(_FailingReader):
     def get(self, _span_id, *, project_id=None):
         return None
 
-    def get_trace_row(self, _trace_id, *, project_id=None):
+    def get_trace_row(self, _trace_id, *, project_id):
         return None
+
+
+class _TrajectoryRefusingReader(_FailingReader):
+    """The lean span pass (or, with ``heavy``, the heavy pass) raises
+    ``error``, as the trajectory hydration does on a refusal."""
+
+    def __init__(self, error, *, heavy=False):
+        super().__init__()
+        self.error = error
+        self.heavy = heavy
+
+    def list_by_trace(self, _trace_id, *, include_heavy, project_id=None):
+        if self.heavy:
+            return [SimpleNamespace(id="span-1")]
+        raise self.error
+
+    def list_by_ids(self, _span_ids, *, include_heavy, project_id=None):
+        raise self.error
 
 
 class _SessionReader:
@@ -134,6 +157,56 @@ def test_forced_heavy_child_span_read_is_retryable_and_closes_reader(monkeypatch
 
     assert isinstance(caught.value.__cause__, TimeoutError)
     assert reader.closed is True
+
+
+@pytest.mark.parametrize(
+    ("error_class", "message"),
+    [
+        (TrajectoryHydrationUnavailable, "items_not_yet_visible"),
+        (TrajectoryContentUnavailable, "trajectory content unavailable"),
+    ],
+    ids=["hydration-unavailable", "content-unavailable"],
+)
+@pytest.mark.parametrize("heavy", [False, True], ids=["lean", "heavy"])
+def test_unforced_child_span_read_raises_trajectory_refusal_without_postgres(
+    monkeypatch, error_class, message, heavy
+):
+    """With the ClickHouse source set globally (not forced), a trajectory
+    refusal reaches the caller unchanged and Postgres is not read: it holds
+    no collector-written spans, so the trace would be evaluated with spans
+    missing. Any other ClickHouse failure still falls back to Postgres."""
+    from tracer.models.observation_span import ObservationSpan
+
+    pg_reads = []
+
+    def _pg_filter(**kwargs):
+        pg_reads.append(kwargs)
+        return ["pg-span"]
+
+    monkeypatch.setattr(settings, "EVAL_SPAN_READ_SOURCE", "clickhouse", raising=False)
+    monkeypatch.setattr(ObservationSpan, "objects", SimpleNamespace(filter=_pg_filter))
+    error = error_class(message)
+    reader = _TrajectoryRefusingReader(error, heavy=heavy)
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+
+    with pytest.raises(error_class) as caught:
+        filter_observation_spans_by_trace(
+            "trace-1", project_id="project-1", heavy_span_ids={"span-1"}
+        )
+
+    assert caught.value is error
+    assert pg_reads == []
+    assert reader.closed is True
+
+    # Control: a transport failure still falls back to Postgres in the project.
+    failing = _FailingReader()
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: failing)
+    spans = filter_observation_spans_by_trace("trace-1", project_id="project-1")
+    assert spans == ["pg-span"]
+    assert [(r["trace_id"], r["project_id"]) for r in pg_reads] == [
+        ("trace-1", "project-1")
+    ]
+    assert failing.closed is True
 
 
 def test_forced_session_read_preserves_transient_failure(monkeypatch):
@@ -270,10 +343,11 @@ def test_run_target_reuses_single_task_scoped_span_for_composite(monkeypatch):
         eval_template=template,
         mapping={},
     )
+    # The eval core reads the config on the primary.
     monkeypatch.setattr(
         eval_module.CustomEvalConfig.objects,
-        "get",
-        lambda **_kwargs: config,
+        "using",
+        lambda _alias: SimpleNamespace(get=lambda **_kwargs: config),
     )
     entry = SimpleNamespace(
         id="entry-1",
@@ -312,6 +386,20 @@ def test_successful_reads_with_absent_rows_remain_does_not_exist(monkeypatch):
             get_trace_session("session-1", project=SimpleNamespace(id="project-1"))
 
 
+def _entry_manager(filtered):
+    """EvalLogger.objects stand-in; run_entry reads the entry on the primary."""
+    manager = SimpleNamespace(filter=lambda **_kwargs: filtered)
+    manager.using = lambda _alias: manager
+    return manager
+
+
+def _config_manager(query):
+    """CustomEvalConfig.objects stand-in; run_entry reads the config on the primary."""
+    manager = SimpleNamespace(select_related=lambda *_args: query)
+    manager.using = lambda _alias: manager
+    return manager
+
+
 def test_run_entry_does_not_terminalize_transient_span_read(monkeypatch):
     run_entry_module = importlib.import_module("tracer.services.eval_tasks.run_entry")
 
@@ -324,18 +412,21 @@ def test_run_entry_does_not_terminalize_transient_span_read(monkeypatch):
         status=EvalEntryStatus.RUNNING,
         updated_at=timezone.now(),
     )
-    config = SimpleNamespace(id="config-1")
+    config = SimpleNamespace(
+        id="config-1",
+        eval_template=SimpleNamespace(template_type="composite"),
+    )
     filtered = SimpleNamespace(first=lambda: fresh, update=lambda **_kwargs: 1)
     monkeypatch.setattr(
         run_entry_module,
         "EvalLogger",
-        SimpleNamespace(objects=SimpleNamespace(filter=lambda **_kwargs: filtered)),
+        SimpleNamespace(objects=_entry_manager(filtered)),
     )
     configs = SimpleNamespace(get=lambda **_kwargs: config)
     monkeypatch.setattr(
         run_entry_module,
         "CustomEvalConfig",
-        SimpleNamespace(objects=SimpleNamespace(select_related=lambda *_args: configs)),
+        SimpleNamespace(objects=_config_manager(configs)),
     )
     monkeypatch.setattr(run_entry_module, "resolved_config_hash", lambda _cfg: "hash")
     task_query = SimpleNamespace(
@@ -384,15 +475,13 @@ def test_run_entry_does_not_terminalize_transient_task_project_lookup(monkeypatc
     monkeypatch.setattr(
         run_entry_module,
         "EvalLogger",
-        SimpleNamespace(objects=SimpleNamespace(filter=lambda **_kwargs: filtered)),
+        SimpleNamespace(objects=_entry_manager(filtered)),
     )
     config_query = SimpleNamespace(get=lambda **_kwargs: SimpleNamespace(id="config-1"))
     monkeypatch.setattr(
         run_entry_module,
         "CustomEvalConfig",
-        SimpleNamespace(
-            objects=SimpleNamespace(select_related=lambda *_args: config_query)
-        ),
+        SimpleNamespace(objects=_config_manager(config_query)),
     )
     task_query = SimpleNamespace(
         get=lambda **_kwargs: (_ for _ in ()).throw(OperationalError("PG timeout"))

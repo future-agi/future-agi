@@ -1,0 +1,226 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice",
+    "sha256": "88bb9a64a7bd5de4951a78c831717621fdc71f906cafed56ba404e86ca144375"
+  },
+  "tools": [
+    {
+      "name": "get_company_info",
+      "title": "Get QuickBooks company info",
+      "description": "Retrieve legal name, fiscal year, and address of a QuickBooks Online company.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "com.intuit.quickbooks.accounting"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v3/company/{realmId}/companyinfo/{realmId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realmId": {
+            "type": "string",
+            "description": "QuickBooks Realm/Company ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "realmId"
+        ],
+        "x-origin": "https://quickbooks.api.intuit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_entities",
+      "title": "Query QuickBooks entities",
+      "description": "Run a QuickBooks SQL-like SELECT query against Invoice, Customer, Bill, or Account.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "com.intuit.quickbooks.accounting"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v3/company/{realmId}/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realmId": {
+            "type": "string",
+            "description": "Realm ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "QBO query (e.g. SELECT * FROM Invoice MAXRESULTS 20)"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "realmId",
+          "query"
+        ],
+        "x-origin": "https://quickbooks.api.intuit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_invoice",
+      "title": "Create QuickBooks invoice",
+      "description": "Create a customer invoice in QuickBooks Online.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "com.intuit.quickbooks.accounting"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/v3/company/{realmId}/invoice"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realmId": {
+            "type": "string",
+            "description": "Realm ID"
+          },
+          "CustomerRef": {
+            "type": "object",
+            "description": "{value: customerId}",
+            "additionalProperties": true
+          },
+          "Line": {
+            "type": "array",
+            "description": "Invoice line items",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "realmId",
+          "CustomerRef",
+          "Line"
+        ],
+        "x-origin": "https://quickbooks.api.intuit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_customer",
+      "title": "Create QuickBooks customer",
+      "description": "Create a new customer in QuickBooks Online.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "com.intuit.quickbooks.accounting"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/v3/company/{realmId}/customer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realmId": {
+            "type": "string",
+            "description": "Realm ID"
+          },
+          "DisplayName": {
+            "type": "string",
+            "description": "Customer display name"
+          },
+          "PrimaryEmailAddr": {
+            "type": "object",
+            "description": "{Address: email}",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "realmId",
+          "DisplayName"
+        ],
+        "x-origin": "https://quickbooks.api.intuit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_profit_and_loss_report",
+      "title": "Get QuickBooks Profit & Loss report",
+      "description": "Run the ProfitAndLoss financial report in QuickBooks Online.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "com.intuit.quickbooks.accounting"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v3/company/{realmId}/reports/ProfitAndLoss"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realmId": {
+            "type": "string",
+            "description": "Realm ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "realmId"
+        ],
+        "x-origin": "https://quickbooks.api.intuit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

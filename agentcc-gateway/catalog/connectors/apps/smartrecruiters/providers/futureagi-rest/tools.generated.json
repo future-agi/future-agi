@@ -1,0 +1,722 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.smartrecruiters.com",
+    "sha256": "a94d1715d84d99f65835115ed1fdb693be2f393bc9385772106542677834bbe7"
+  },
+  "tools": [
+    {
+      "name": "list_sr_jobs",
+      "title": "List SmartRecruiters sr jobs",
+      "description": "Retrieve a paginated list of sr jobs from SmartRecruiters.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sr jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sr_job",
+      "title": "Get SmartRecruiters sr job",
+      "description": "Fetch full details for one SmartRecruiters sr job by sr_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/jobs/{sr_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sr_job_id": {
+            "type": "string",
+            "description": "SmartRecruiters sr job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com",
+        "required": [
+          "sr_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sr_job",
+      "title": "Create SmartRecruiters sr job",
+      "description": "Create a new sr job record in SmartRecruiters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Job title"
+          },
+          "location": {
+            "type": "object",
+            "description": "City and country object"
+          },
+          "department": {
+            "type": "object",
+            "description": "Department reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com",
+        "required": [
+          "title",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sr_job",
+      "title": "Update SmartRecruiters sr job",
+      "description": "Update fields on an existing SmartRecruiters sr job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/jobs/{sr_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sr_job_id": {
+            "type": "string",
+            "description": "SmartRecruiters sr job identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Job title"
+          },
+          "location": {
+            "type": "object",
+            "description": "City and country object"
+          },
+          "department": {
+            "type": "object",
+            "description": "Department reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com",
+        "required": [
+          "sr_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sr_job",
+      "title": "Delete SmartRecruiters sr job",
+      "description": "Permanently delete a sr job from SmartRecruiters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/jobs/{sr_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sr_job_id": {
+            "type": "string",
+            "description": "SmartRecruiters sr job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com",
+        "required": [
+          "sr_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sr_candidates",
+      "title": "List SmartRecruiters sr candidates",
+      "description": "Retrieve a paginated list of sr candidates from SmartRecruiters.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/candidates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sr candidates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sr_candidate",
+      "title": "Get SmartRecruiters sr candidate",
+      "description": "Fetch full details for one SmartRecruiters sr candidate by sr_candidate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/candidates/{sr_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sr_candidate_id": {
+            "type": "string",
+            "description": "SmartRecruiters sr candidate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com",
+        "required": [
+          "sr_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sr_candidate",
+      "title": "Create SmartRecruiters sr candidate",
+      "description": "Create a new sr candidate record in SmartRecruiters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/candidates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Candidate email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sr_candidate",
+      "title": "Update SmartRecruiters sr candidate",
+      "description": "Update fields on an existing SmartRecruiters sr candidate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/candidates/{sr_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sr_candidate_id": {
+            "type": "string",
+            "description": "SmartRecruiters sr candidate identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Candidate email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com",
+        "required": [
+          "sr_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sr_offers",
+      "title": "List SmartRecruiters sr offers",
+      "description": "Retrieve a paginated list of sr offers from SmartRecruiters.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/candidates/{candidate_id}/jobs/{job_id}/offers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sr offers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com",
+        "required": [
+          "candidate_id",
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sr_offer",
+      "title": "Get SmartRecruiters sr offer",
+      "description": "Fetch full details for one SmartRecruiters sr offer by sr_offer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/candidates/{candidate_id}/jobs/{job_id}/offers/{sr_offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "sr_offer_id": {
+            "type": "string",
+            "description": "SmartRecruiters sr offer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com",
+        "required": [
+          "candidate_id",
+          "job_id",
+          "sr_offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sr_offer",
+      "title": "Create SmartRecruiters sr offer",
+      "description": "Create a new sr offer record in SmartRecruiters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/candidates/{candidate_id}/jobs/{job_id}/offers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "CREATED, SENT, or ACCEPTED"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Salary and start date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com",
+        "required": [
+          "candidate_id",
+          "job_id",
+          "status",
+          "properties"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sr_offer",
+      "title": "Update SmartRecruiters sr offer",
+      "description": "Update fields on an existing SmartRecruiters sr offer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/candidates/{candidate_id}/jobs/{job_id}/offers/{sr_offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "sr_offer_id": {
+            "type": "string",
+            "description": "SmartRecruiters sr offer identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "CREATED, SENT, or ACCEPTED"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Salary and start date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com",
+        "required": [
+          "candidate_id",
+          "job_id",
+          "sr_offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sr_interviews",
+      "title": "List SmartRecruiters sr interviews",
+      "description": "Retrieve a paginated list of sr interviews from SmartRecruiters.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/interviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sr interviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sr_interview",
+      "title": "Get SmartRecruiters sr interview",
+      "description": "Fetch full details for one SmartRecruiters sr interview by sr_interview_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/interviews/{sr_interview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sr_interview_id": {
+            "type": "string",
+            "description": "SmartRecruiters sr interview identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com",
+        "required": [
+          "sr_interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sr_interview",
+      "title": "Create SmartRecruiters sr interview",
+      "description": "Create a new sr interview record in SmartRecruiters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/interviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "starts_on": {
+            "type": "string",
+            "description": "Start ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com",
+        "required": [
+          "candidate_id",
+          "job_id",
+          "starts_on"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sr_candidate_status",
+      "title": "Update SmartRecruiters stage",
+      "description": "Move a candidate application to IN_REVIEW, INTERVIEW, or HIRED.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/candidates/{candidate_id}/jobs/{job_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "Target hiring status"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com",
+        "required": [
+          "candidate_id",
+          "job_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_sr_job_posting",
+      "title": "Publish SmartRecruiters job",
+      "description": "Publish an approved job requisition live to career portals.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/jobs/{job_id}/publication"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "PUBLIC or INTERNAL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smartrecruiters.com",
+        "required": [
+          "job_id",
+          "visibility"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

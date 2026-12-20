@@ -1,0 +1,68 @@
+# Productboard's hosted MCP server (US region). Sign-in is OAuth with dynamic
+# client registration and PKCE only; clients do not choose scopes, the user's
+# role sets them. Public clients, no secret, no revocation endpoint.
+schema: "connector-manifest/v1#provider"
+app: productboard
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.productboard.com
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://mcp.productboard.com/oauth2/authorize
+    tokenUrl: https://mcp.productboard.com/oauth2/token
+    scopes: [identity:read, documents:read, documents:write, entities:read, entities:write, fields:write, notes:read, notes:write, members:read, members:pii:read, teams:read, users:read, users:pii:read, companies:read]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    refresh: { supported: true, rotates: true }
+    registration: [dcr]
+    clientGroup: productboard-mcp
+  help: "A workspace admin must enable MCP under Settings, Integrations, MCP server. This server covers US-region workspaces."
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developer.productboard.com/reference/mcp-install
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://developer.productboard.com/reference/mcp-install
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://developer.productboard.com/reference/mcp-install
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.productboard.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.productboard.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://developer.productboard.com/reference/oauth-public-client
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://developer.productboard.com/reference/oauth-public-client
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.refresh
+    url: https://developer.productboard.com/reference/oauth-public-client
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://developer.productboard.com/reference/oauth-public-client
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://mcp.productboard.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+# OSS and EE: excluded: sign-in is dynamic client registration only, with no pre-registered client.
+x-omega: { oss: exclude, ee: exclude }

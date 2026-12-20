@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import Chip from "@mui/material/Chip";
 import PropTypes from "prop-types";
+import { enqueueSnackbar } from "notistack";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import TextField from "@mui/material/TextField";
@@ -26,7 +27,28 @@ import ContextSelector from "./ContextSelector";
 import SlashCommandPicker from "./SlashCommandPicker";
 import AttachedFileChip from "./AttachedFileChip";
 import { paths } from "src/routes/paths";
-export default function ChatInput({ onSend, onStop }) {
+
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+const FILE_TOO_LARGE_MESSAGE = "Files must be 10 MB or smaller.";
+
+function notifyFileTooLarge() {
+  enqueueSnackbar(FILE_TOO_LARGE_MESSAGE, { variant: "error" });
+}
+
+function notifyUploadError(error) {
+  enqueueSnackbar(
+    typeof error?.detail === "string" && error.detail
+      ? error.detail
+      : "File upload failed. Please try again.",
+    { variant: "error" },
+  );
+}
+
+export default function ChatInput({
+  onSend,
+  onStop,
+  store: useChatStore = useFalconStore,
+}) {
   const [text, setText] = useState("");
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -35,19 +57,17 @@ export default function ChatInput({ onSend, onStop }) {
   const fileInputRef = useRef(null);
   const pickerRef = useRef(null);
   const textFieldRef = useRef(null);
-  const isStreaming = useFalconStore((s) => s.isStreaming);
-  const resetChat = useFalconStore((s) => s.resetChat);
-  const setCurrentConversation = useFalconStore(
-    (s) => s.setCurrentConversation,
-  );
-  const triggerSkillsMenu = useFalconStore((s) => s.triggerSkillsMenu);
-  const currentConversationId = useFalconStore((s) => s.currentConversationId);
-  const attachedFiles = useFalconStore((s) => s.attachedFiles);
-  const addAttachedFile = useFalconStore((s) => s.addAttachedFile);
-  const removeAttachedFile = useFalconStore((s) => s.removeAttachedFile);
-  const skills = useFalconStore((s) => s.skills);
-  const pendingPrompt = useFalconStore((s) => s.pendingPrompt);
-  const clearPendingPrompt = useFalconStore((s) => s.clearPendingPrompt);
+  const isStreaming = useChatStore((s) => s.isStreaming);
+  const resetChat = useChatStore((s) => s.resetChat);
+  const setCurrentConversation = useChatStore((s) => s.setCurrentConversation);
+  const triggerSkillsMenu = useChatStore((s) => s.triggerSkillsMenu);
+  const currentConversationId = useChatStore((s) => s.currentConversationId);
+  const attachedFiles = useChatStore((s) => s.attachedFiles);
+  const addAttachedFile = useChatStore((s) => s.addAttachedFile);
+  const removeAttachedFile = useChatStore((s) => s.removeAttachedFile);
+  const skills = useChatStore((s) => s.skills);
+  const pendingPrompt = useChatStore((s) => s.pendingPrompt);
+  const clearPendingPrompt = useChatStore((s) => s.clearPendingPrompt);
 
   // Reset dismissed flag when text changes so picker can reappear
   useEffect(() => {
@@ -115,8 +135,8 @@ export default function ChatInput({ onSend, onStop }) {
       // Reset input so same file can be re-selected
       e.target.value = "";
 
-      if (file.size > 10 * 1024 * 1024) {
-        // Could show a snackbar; for now just alert
+      if (file.size > MAX_FILE_SIZE_BYTES) {
+        notifyFileTooLarge();
         return;
       }
 
@@ -125,9 +145,11 @@ export default function ChatInput({ onSend, onStop }) {
         const resp = await uploadFile(file);
         if (resp.status && resp.result) {
           addAttachedFile(resp.result);
+        } else {
+          notifyUploadError(resp);
         }
-      } catch {
-        // silent — upload error handled by UI state
+      } catch (error) {
+        notifyUploadError(error);
       } finally {
         setIsUploading(false);
       }
@@ -195,8 +217,11 @@ export default function ChatInput({ onSend, onStop }) {
       setIsDragging(false);
       const files = Array.from(e.dataTransfer?.files || []);
       const validFiles = files
-        .filter((f) => f.size <= 10 * 1024 * 1024)
+        .filter((f) => f.size <= MAX_FILE_SIZE_BYTES)
         .slice(0, 5);
+      if (files.some((f) => f.size > MAX_FILE_SIZE_BYTES)) {
+        notifyFileTooLarge();
+      }
       if (validFiles.length === 0) return;
 
       setIsUploading(true);
@@ -211,10 +236,14 @@ export default function ChatInput({ onSend, onStop }) {
             result.value.result
           ) {
             addAttachedFile(result.value.result);
+          } else {
+            notifyUploadError(
+              result.status === "rejected" ? result.reason : result.value,
+            );
           }
         }
-      } catch {
-        // silent — upload error handled by UI state
+      } catch (error) {
+        notifyUploadError(error);
       } finally {
         setIsUploading(false);
       }
@@ -550,7 +579,7 @@ export default function ChatInput({ onSend, onStop }) {
               <MenuItem
                 onClick={() => {
                   handlePlusClose();
-                  router.push(paths.dashboard.settings.falconAIConnectors);
+                  router.push(paths.dashboard.gateway.connectors);
                 }}
                 sx={{ gap: 1.5, py: 1 }}
               >
@@ -633,4 +662,5 @@ export default function ChatInput({ onSend, onStop }) {
 ChatInput.propTypes = {
   onSend: PropTypes.func,
   onStop: PropTypes.func,
+  store: PropTypes.func,
 };

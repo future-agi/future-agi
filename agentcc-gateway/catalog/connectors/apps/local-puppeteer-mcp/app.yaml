@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "local-puppeteer-mcp"
+version: "1.0.0"
+name: "Puppeteer Local MCP"
+description: "Local stdio MCP server for headless Chrome navigation, DOM evaluation, and screenshot testing."
+vendor:
+  name: "Model Context Protocol"
+  domains:
+    - "modelcontextprotocol.io"
+    - "github.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "browser-testing"
+  - "qa-testing"
+  - "mcp"
+tags:
+  - "puppeteer"
+  - "chromium"
+  - "qa"
+  - "stdio"
+docsUrl: "https://github.com/modelcontextprotocol/servers"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/modelcontextprotocol/servers"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

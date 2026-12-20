@@ -74,10 +74,10 @@ export const CustomCompareColumnHeader = (props) => {
     } else if (col.dataType === "integer") {
       return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
     } else if (col.dataType === "float") {
-      return <Iconify icon="tabler:decimal" sx={iconStyle} />;
+      return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
     } else if (col.dataType === "boolean") {
       return (
-        <Iconify icon="material-symbols:toggle-on-outline" sx={iconStyle} />
+        <Iconify icon="solar:settings-minimalistic-linear" sx={iconStyle} />
       );
     } else if (col.dataType === "datetime") {
       return <Iconify icon="solar:calendar-linear" sx={iconStyle} />;

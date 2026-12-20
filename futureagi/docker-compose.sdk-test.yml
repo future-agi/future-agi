@@ -48,6 +48,8 @@ services:
     ports:
       - "18123:8123"
       - "19000:9000"
+    volumes:
+      - ../deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8123/ping"]
       interval: 5s

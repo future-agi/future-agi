@@ -97,10 +97,11 @@ def test_forward_default_migration_preserves_existing_generations(
     organization, workspace, observe_project
 ):
     executor = MigrationExecutor(connection)
-    original_targets = executor.loader.graph.leaf_nodes()
     project_id = observe_project.id
     try:
-        executor.migrate([PREVIOUS])
+        # Only CURRENT: no later migration alters this field, and rolling tracer
+        # back to PREVIOUS unapplies 122 migrations across four apps.
+        executor.migrate([CURRENT], plan=[(executor.loader.graph.nodes[CURRENT], True)])
         assert _database_default() == (None, "NO")
         Project.with_simulation.using("default").filter(id=project_id).update(
             analysis_source_generation=17
@@ -144,4 +145,5 @@ def test_forward_default_migration_preserves_existing_generations(
         )
     finally:
         executor.loader.build_graph()
-        executor.migrate(original_targets)
+        if CURRENT not in executor.loader.applied_migrations:
+            executor.migrate([CURRENT])

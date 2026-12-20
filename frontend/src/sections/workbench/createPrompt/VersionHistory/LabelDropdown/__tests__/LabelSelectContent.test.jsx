@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, fireEvent } from "src/utils/test-utils";
+import { enqueueSnackbar } from "notistack";
 import LabelSelectContent from "../LabelSelectContent";
 
 const mocks = vi.hoisted(() => ({ post: vi.fn() }));
@@ -102,6 +103,55 @@ describe("LabelSelectContent — Save button (TH-5894)", () => {
       expect(mocks.post).toHaveBeenCalledWith(
         "/model-hub/prompt-labels/assign-multiple-labels/",
         { template_version_id: "version-1", label_ids: ["b"] },
+      );
+    });
+  });
+
+  it("announces moved_from_versions when saving moves a label from another version", async () => {
+    mocks.post.mockResolvedValue({
+      data: {
+        status: true,
+        result: {
+          message: "Labels assigned successfully",
+          moved_from_versions: { production: ["v1"] },
+        },
+      },
+    });
+
+    renderContent({
+      selectedLabels: [{ id: "prod", name: "production" }],
+      labels: [{ id: "prod", name: "production" }],
+      version: "v2",
+    });
+
+    fireEvent.click(saveButton());
+
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        'Moved "production" from v1 to v2',
+        { variant: "info" },
+      );
+    });
+  });
+
+  it("shows the default success snackbar when saving moves no labels", async () => {
+    mocks.post.mockResolvedValue({
+      data: {
+        status: true,
+        result: {
+          message: "Labels assigned successfully",
+          moved_from_versions: {},
+        },
+      },
+    });
+
+    renderContent({ selectedLabels: [ALPHA] });
+    fireEvent.click(saveButton());
+
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Labels updated successfully!",
+        { variant: "success" },
       );
     });
   });

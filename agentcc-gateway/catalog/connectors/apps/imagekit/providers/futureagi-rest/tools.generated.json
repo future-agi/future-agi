@@ -1,0 +1,672 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://imagekit.io/docs/api-reference/api-introduction",
+    "sha256": "5f09906deb927a1eb2f6310e2cd584deef485fe473fd5077e267c18858df49fe"
+  },
+  "tools": [
+    {
+      "name": "list_ik_files",
+      "title": "List ImageKit ik files",
+      "description": "Retrieve a paginated list of ik files from ImageKit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ik files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ik_file",
+      "title": "Get ImageKit ik file",
+      "description": "Fetch full details for one ImageKit ik file by file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "ImageKit ik file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ik_files",
+      "title": "Search ImageKit ik files",
+      "description": "Search and filter ImageKit ik files by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ik files"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ik_file",
+      "title": "Update ImageKit ik file",
+      "description": "Update fields on an existing ImageKit ik file.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "ImageKit ik file identifier"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Media taxonomy tags",
+            "items": {
+              "type": "string"
+            }
+          },
+          "custom_coordinates": {
+            "type": "string",
+            "description": "Focal point x,y,w,h box"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ik_file",
+      "title": "Delete ImageKit ik file",
+      "description": "Permanently delete a ik file from ImageKit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "ImageKit ik file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_media_folders",
+      "title": "List ImageKit media folders",
+      "description": "Retrieve a paginated list of media folders from ImageKit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/folder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum media folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_media_folder",
+      "title": "Get ImageKit media folder",
+      "description": "Fetch full details for one ImageKit media folder by folder_path.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/folder/{folder_path}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_path": {
+            "type": "string",
+            "description": "ImageKit media folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io",
+        "required": [
+          "folder_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_media_folder",
+      "title": "Create ImageKit media folder",
+      "description": "Create a new media folder record in ImageKit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/folder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_name": {
+            "type": "string",
+            "description": "New media folder name"
+          },
+          "parent_folder_path": {
+            "type": "string",
+            "description": "Parent directory path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io",
+        "required": [
+          "folder_name",
+          "parent_folder_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_media_folder",
+      "title": "Delete ImageKit media folder",
+      "description": "Permanently delete a media folder from ImageKit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/folder/{folder_path}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_path": {
+            "type": "string",
+            "description": "ImageKit media folder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io",
+        "required": [
+          "folder_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_meta_fields",
+      "title": "List ImageKit custom meta fields",
+      "description": "Retrieve a paginated list of custom meta fields from ImageKit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customMetadataFields"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom meta fields per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_meta_field",
+      "title": "Get ImageKit custom meta field",
+      "description": "Fetch full details for one ImageKit custom meta field by field_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customMetadataFields/{field_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "field_id": {
+            "type": "string",
+            "description": "ImageKit custom meta field identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io",
+        "required": [
+          "field_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_meta_field",
+      "title": "Create ImageKit custom meta field",
+      "description": "Create a new custom meta field record in ImageKit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customMetadataFields"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Metadata field slug"
+          },
+          "label": {
+            "type": "string",
+            "description": "Human-readable field label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io",
+        "required": [
+          "name",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_custom_meta_field",
+      "title": "Update ImageKit custom meta field",
+      "description": "Update fields on an existing ImageKit custom meta field.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/customMetadataFields/{field_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "field_id": {
+            "type": "string",
+            "description": "ImageKit custom meta field identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Metadata field slug"
+          },
+          "label": {
+            "type": "string",
+            "description": "Human-readable field label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io",
+        "required": [
+          "field_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_custom_meta_field",
+      "title": "Delete ImageKit custom meta field",
+      "description": "Permanently delete a custom meta field from ImageKit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/customMetadataFields/{field_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "field_id": {
+            "type": "string",
+            "description": "ImageKit custom meta field identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io",
+        "required": [
+          "field_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cache_invalidations",
+      "title": "List ImageKit cache invalidations",
+      "description": "Retrieve a paginated list of cache invalidations from ImageKit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/purge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cache invalidations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cache_invalidation",
+      "title": "Get ImageKit cache invalidation",
+      "description": "Fetch full details for one ImageKit cache invalidation by request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/purge/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "ImageKit cache invalidation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cache_invalidation",
+      "title": "Create ImageKit cache invalidation",
+      "description": "Create a new cache invalidation record in ImageKit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/files/purge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "CDN URL pattern to purge"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "bulk_tag_ik_files",
+      "title": "Bulk tag ImageKit files",
+      "description": "Apply taxonomy tags across multiple media library files at once.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/files/addTags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_ids": {
+            "type": "array",
+            "description": "List of ImageKit file IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "description": "Tags to append",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io",
+        "required": [
+          "file_ids",
+          "tags"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ik_file_versions",
+      "title": "List ImageKit file versions",
+      "description": "Inspect historical revisions of a versioned image or video asset.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/{file_id}/versions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "ImageKit file ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.imagekit.io",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

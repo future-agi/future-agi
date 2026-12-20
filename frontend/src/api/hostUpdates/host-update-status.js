@@ -4,8 +4,10 @@ import { z } from "zod";
 
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
-import { OPENAPI_CONTRACT } from "src/api/contracts/openapi-contract.generated";
-import { validateContractedResponse } from "src/api/contracts/openapi-contract";
+import {
+  loadedOpenApiContract,
+  loadOpenApiContract,
+} from "src/api/contracts/openapi-contract-lazy";
 import { useAuthContext } from "src/auth/hooks";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
@@ -36,7 +38,8 @@ export function canReadHostUpdates(
       organization.isReady &&
       organization.currentOrganizationId &&
       deployment.isSuccess &&
-      deployment.mode === "oss",
+      deployment.mode === "oss" &&
+      deployment.hostUpdateStatus === true,
   );
 }
 
@@ -137,7 +140,13 @@ function safeScalars(value, schema) {
   return true;
 }
 
+// Needs the generated contract: fetchHostUpdateStatus() loads it first.
 export function normalizeHostUpdateStatus(data) {
+  const loadedContract = loadedOpenApiContract();
+  if (!loadedContract) {
+    throw new Error("Host update status contract is not loaded.");
+  }
+  const { validation, contract } = loadedContract;
   if (
     (Number.isInteger(data?.result?.api_schema_version) &&
       data.result.api_schema_version !== 1) ||
@@ -146,14 +155,14 @@ export function normalizeHostUpdateStatus(data) {
   ) {
     return unavailable("unsupported_schema", "unsupported");
   }
-  const valid = validateContractedResponse({
+  const valid = validation.validateContractedResponse({
     data,
     status: 200,
     config: { url: STATUS_URL, method: "get" },
   });
   if (
     !valid.ok ||
-    !safeScalars(data, OPENAPI_CONTRACT.definitions.HostUpdateStatusResponse)
+    !safeScalars(data, contract.definitions.HostUpdateStatusResponse)
   ) {
     return unavailable("malformed");
   }
@@ -388,11 +397,14 @@ export function automaticNoticeForStatus(data) {
 
 export async function fetchHostUpdateStatus({ signal, organizationId }) {
   try {
-    const response = await axios.get(STATUS_URL, {
-      signal,
-      timeout: 5000,
-      headers: { "X-Organization-Id": organizationId },
-    });
+    const [response] = await Promise.all([
+      axios.get(STATUS_URL, {
+        signal,
+        timeout: 5000,
+        headers: { "X-Organization-Id": organizationId },
+      }),
+      loadOpenApiContract(),
+    ]);
     return normalizeHostUpdateStatus(response.data);
   } catch (error) {
     const status = error?.statusCode ?? error?.response?.status;

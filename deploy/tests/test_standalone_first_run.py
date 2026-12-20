@@ -8,6 +8,7 @@ running stack."""
 
 from __future__ import annotations
 
+import configparser
 import contextlib
 import importlib.util
 import io
@@ -15,6 +16,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -134,7 +136,13 @@ class BootSummaryTest(RunDir):
         self.assertIn("https://api.example.com", text)
 
     def test_an_unset_version_says_so(self):
-        self.assertIn("version not pinned", self.summary(FUTURE_AGI_VERSION="unknown"))
+        # As in the image: no repository checkout around the backend, so
+        # telemetry has no source-build version to fall back on.
+        config = bootstrap.telemetry_config()
+        with mock.patch.object(config, "_SOURCE_CHECKOUT_ROOT", None):
+            self.assertIn(
+                "version not pinned", self.summary(FUTURE_AGI_VERSION="unknown")
+            )
 
     def test_the_version_is_the_one_telemetry_reports(self):
         # FUTURE_AGI_VERSION=unknown (the compose default) and the image's own.
@@ -187,31 +195,62 @@ class BootSummaryTest(RunDir):
         )
 
     def test_telemetry(self):
+        # Telemetry is opt-in (off by default); FUTURE_AGI_TELEMETRY_DISABLED=false alone does not opt in.
+        # Off sends nothing, not even a registration.
+        off = "off: nothing is sent, not even a registration"
+        self.assertEqual(self.row("Telemetry"), off)
         self.assertEqual(
-            self.row("Telemetry"),
-            "on: owner, admin and staff emails once, then usage counts every 6 h, "
-            "never content, to api.futureagi.com. FUTURE_AGI_TELEMETRY_DISABLED=true "
-            "turns it off",
+            self.row("Telemetry", FUTURE_AGI_TELEMETRY_DISABLED="false"), off
+        )
+        # Opting in via FUTURE_AGI_ANALYTICS=true turns full usage telemetry on.
+        self.assertEqual(
+            self.row("Telemetry", FUTURE_AGI_ANALYTICS="true"),
+            "on: owner, admin and staff emails once, then usage counts every 6 h "
+            "and content-free journey events, such as sign-ins, API key creation "
+            "and one per request made with a sign-in, an API key, or an agent or "
+            "MCP client header (including its route template, method, status, "
+            "duration and auth method, a pseudonymous actor id, and organization "
+            "and workspace ids), never content, to api.futureagi.com. Recording "
+            "an event starts a best-effort send; events not yet sent are retried "
+            "every 60 s. FUTURE_AGI_TELEMETRY_DISABLED=true turns it off",
         )
         # The sender's own rules: an interval it does not accept falls back to 6.
         for hours, shown in (("12", "12 h"), ("5", "6 h"), ("often", "6 h")):
             self.assertIn(
-                f"every {shown},",
-                self.row("Telemetry", FUTURE_AGI_TELEMETRY_INTERVAL_HOURS=hours),
+                f"every {shown} and",
+                self.row(
+                    "Telemetry",
+                    FUTURE_AGI_ANALYTICS="true",
+                    FUTURE_AGI_TELEMETRY_INTERVAL_HOURS=hours,
+                ),
                 hours,
             )
+        # The retry schedule, by the same rules: 30 to 900 s, else 60.
+        for seconds, shown in (("120", "120 s"), ("10", "60 s"), ("soon", "60 s")):
+            row = self.row(
+                "Telemetry",
+                FUTURE_AGI_ANALYTICS="true",
+                FUTURE_AGI_TELEMETRY_EVENT_FLUSH_SECONDS=seconds,
+            )
+            self.assertIn(f"retried every {shown}.", row, seconds)
         self.assertIn(
             "to t.example.com:8443.",
             self.row(
-                "Telemetry", FUTURE_AGI_TELEMETRY_URL="https://t.example.com:8443/in/"
+                "Telemetry",
+                FUTURE_AGI_ANALYTICS="true",
+                FUTURE_AGI_TELEMETRY_URL="https://t.example.com:8443/in/",
             ),
         )
-        # What the opt-out still sends (wire_reference.toml [opt_out], the telemetry page).
-        self.assertEqual(
-            self.row("Telemetry", FUTURE_AGI_TELEMETRY_DISABLED="true"),
-            "off: one registration ping (instance id, version, deployment type, "
-            "timestamp) only",
-        )
+        # Off sends nothing, whichever switch is used; an explicit off switch
+        # still wins over FUTURE_AGI_ANALYTICS=true.
+        for env in (
+            {"FUTURE_AGI_TELEMETRY_DISABLED": "true"},
+            {"DO_NOT_TRACK": "1"},
+            {"FUTURE_AGI_ANALYTICS": "false"},
+            {"FUTURE_AGI_ANALYTICS": "true", "FUTURE_AGI_TELEMETRY_DISABLED": "true"},
+            {"FUTURE_AGI_ANALYTICS": "true", "DO_NOT_TRACK": "1"},
+        ):
+            self.assertEqual(self.row("Telemetry", **env), off, env)
 
     def test_password_reset(self):
         self.assertIn(
@@ -362,6 +401,42 @@ class PlaceholderTest(unittest.TestCase):
         self.assertEqual(body["status"], "starting")
         self.assertEqual(body["phase"], "migrating")
         self.assertIn("Migrating the database", body["message"])
+
+    def test_a_configuration_refusal_names_the_variable_not_its_value(self):
+        # /health/ named nothing while settings refused to start.
+        key = "sk_test_" + "planted0value0for0the0redaction0check"
+        error = ValueError(
+            "WEBHOOK_SECRET_TEST must be set when STRIPE_SECRET_KEY is set: "
+            f"Stripe webhook events cannot be verified ({key})\nsecond line"
+        )
+        with mock.patch.dict(os.environ, {"STRIPE_SECRET_KEY": key}):
+            detail = bootstrap.startup_detail(error)
+        with (
+            mock.patch.object(bootstrap, "_phase", "retrying"),
+            mock.patch.object(bootstrap, "_detail", detail),
+        ):
+            body = json.loads(self.request().read())
+
+        self.assertEqual(body["phase"], "retrying")
+        self.assertIn("A startup step failed", body["message"])
+        self.assertIn(
+            "Configuration error: WEBHOOK_SECRET_TEST must be set when "
+            "STRIPE_SECRET_KEY is set",
+            body["message"],
+        )
+        self.assertIn("([redacted])", body["message"])
+        self.assertNotIn(key, json.dumps(body))
+        self.assertNotIn("second line", body["message"])
+
+    def test_the_refusal_is_capped_and_shown_only_while_retrying(self):
+        detail = bootstrap.startup_detail(ValueError("X" * 1000))
+        self.assertEqual(len(detail), bootstrap.DETAIL_MAX_CHARS)
+        with (
+            mock.patch.object(bootstrap, "_phase", "migrating"),
+            mock.patch.object(bootstrap, "_detail", detail),
+        ):
+            body = json.loads(self.request().read())
+        self.assertNotIn("Configuration error", body["message"])
 
     def test_every_method_and_path(self):
         for method, path in (
@@ -527,8 +602,10 @@ class NginxStartingPageTest(unittest.TestCase):
         self.assertEqual(str(bootstrap.UI_READY), "/run/futureagi/ready")
         self.assertEqual(str(bootstrap.STATUS_FILE), "/run/futureagi/status.json")
         start = (STANDALONE / "bin" / "start").read_text()
-        self.assertIn("rm -rf /run/futureagi", start)
-        self.assertIn("install -d -m 0755 /run/futureagi", start)
+        # The image creates it for uid 10001, which can empty it but cannot
+        # create entries in /run.
+        self.assertIn("find /run/futureagi -mindepth 1 -delete", start)
+        self.assertIn("chmod 0755 /run/futureagi", start)
         self.assertIn("export FI_BOOT_STARTED_AT", start)
 
     def test_the_page_is_self_contained(self):
@@ -576,6 +653,212 @@ class NginxStartingPageTest(unittest.TestCase):
         conf = (STANDALONE / "supervisord.conf").read_text()
         web = conf.split("[program:web]", 1)[1].split("[", 1)[0]
         self.assertIn("priority=10", web)
+
+
+class SplitWorkerSupervisorTests(unittest.TestCase):
+    """deploy/standalone/bin/start keeps the shipped supervisord.conf untouched
+    on default installs and generates /run/futureagi/supervisord.conf only when
+    split-worker mode is requested."""
+
+    START_SCRIPT = STANDALONE / "bin" / "start"
+    STOCK_CONF = STANDALONE / "supervisord.conf"
+
+    def run_start_helper(
+        self, script: str, *args: str, env_overrides: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "LC_ALL": "C",
+        }
+        if env_overrides:
+            env.update(env_overrides)
+        return subprocess.run(
+            [
+                "bash",
+                "-euo",
+                "pipefail",
+                "-c",
+                script,
+                "test",
+                str(self.START_SCRIPT),
+                *args,
+            ],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    def test_default_and_split_worker_mode_resolution(self):
+        probe = (
+            'source "$1"; resolve_standalone_worker_mode; '
+            'printf "%s %s %s\\n" "$SPLIT_WORKER" "$GRANIAN_WORKERS" "$FI_EMBEDDED_TEMPORAL_WORKER"'
+        )
+        cases = [
+            ({}, "false 1 true"),
+            (
+                {"GRANIAN_WORKERS": "1", "FI_EMBEDDED_TEMPORAL_WORKER": "true"},
+                "false 1 true",
+            ),
+            ({"GRANIAN_WORKERS": "2"}, "true 2 false"),
+            (
+                {"GRANIAN_WORKERS": "2", "FI_EMBEDDED_TEMPORAL_WORKER": "1"},
+                "true 2 false",
+            ),
+            (
+                {"GRANIAN_WORKERS": "2", "FI_EMBEDDED_TEMPORAL_WORKER": " ON "},
+                "true 2 false",
+            ),
+            ({"FI_EMBEDDED_TEMPORAL_WORKER": "false"}, "true 1 false"),
+            ({"FI_EMBEDDED_TEMPORAL_WORKER": "0"}, "true 1 false"),
+            ({"FI_EMBEDDED_TEMPORAL_WORKER": "FALSE"}, "true 1 false"),
+            (
+                {"GRANIAN_WORKERS": "2", "FI_EMBEDDED_TEMPORAL_WORKER": "off"},
+                "true 2 false",
+            ),
+        ]
+        for overrides, expected in cases:
+            with self.subTest(env=overrides):
+                result = self.run_start_helper(probe, env_overrides=overrides)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+
+        for bad in (
+            {"GRANIAN_WORKERS": "0"},
+            {"GRANIAN_WORKERS": "abc"},
+            {"FI_EMBEDDED_TEMPORAL_WORKER": "maybe"},
+        ):
+            with self.subTest(invalid=bad):
+                result = self.run_start_helper(probe, env_overrides=bad)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("[start]", result.stderr)
+
+    def test_split_worker_config_rewrites_only_api_and_appends_worker(self):
+        with tempfile.TemporaryDirectory(prefix="standalone-supervisor-") as tmp:
+            dst = Path(tmp) / "run" / "futureagi" / "supervisord.conf"
+            result = self.run_start_helper(
+                'source "$1"; write_split_worker_supervisor_conf "$2" "$3" "$4"',
+                str(self.STOCK_CONF),
+                str(dst),
+                "2",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(dst.is_file())
+
+            stock = configparser.RawConfigParser()
+            stock.read(self.STOCK_CONF, encoding="utf-8")
+            generated = configparser.RawConfigParser()
+            generated.read(dst, encoding="utf-8")
+
+            self.assertEqual(
+                set(generated.sections()),
+                set(stock.sections()) | {"program:worker"},
+            )
+            api = generated["program:api"]
+            self.assertIn("--workers 2 ", api["command"])
+            self.assertNotIn("--workers 1", api["command"])
+            self.assertEqual(
+                api["environment"],
+                'FI_EMBEDDED_TEMPORAL_WORKER="false",HOME="/home/futureagi"',
+            )
+            # Only [program:api] changes; every other program stays unchanged.
+            self.assertNotIn("program:sandbox", generated)
+            self.assertEqual(generated["program:gateway"], stock["program:gateway"])
+
+            worker = generated["program:worker"]
+            self.assertEqual(
+                worker["command"],
+                "/opt/futureagi/bin/after-bootstrap python manage.py run_standalone_temporal_worker",
+            )
+            # Like every program, the worker runs as the container's user
+            # and inherits its HOME.
+            self.assertNotIn("user", worker)
+            self.assertNotIn("environment", worker)
+            self.assertEqual(worker["directory"], "/app/backend")
+            self.assertEqual(worker["priority"], "35")
+            self.assertEqual(worker["autostart"], "true")
+            self.assertEqual(worker["autorestart"], "true")
+            self.assertEqual(worker["stopwaitsecs"], "50")
+            self.assertEqual(worker["stopasgroup"], "true")
+            self.assertEqual(worker["killasgroup"], "true")
+            self.assertEqual(worker["stdout_logfile"], "/dev/stdout")
+            self.assertEqual(worker["redirect_stderr"], "true")
+
+    def test_split_worker_config_fails_closed_if_api_template_changes(self):
+        with tempfile.TemporaryDirectory(prefix="standalone-supervisor-bad-") as tmp:
+            bad_src = Path(tmp) / "bad.conf"
+            bad_src.write_text("[program:api]\ncommand=granian\n", encoding="utf-8")
+            dst = Path(tmp) / "out.conf"
+            result = self.run_start_helper(
+                'source "$1"; write_split_worker_supervisor_conf "$2" "$3" "$4"',
+                str(bad_src),
+                str(dst),
+                "2",
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("failed to rewrite [program:api]", result.stderr)
+
+    def test_standalone_memory_limits_defaults_overrides_and_validation(self):
+        probe = (
+            'source "$1"; resolve_standalone_memory_limits; '
+            'printf "%s %s\\n" "$AGENTCC_GOMEMLIMIT" "$FI_COLLECTOR_GOMEMLIMIT"'
+        )
+        valid_cases = [
+            ({}, "768MiB 512MiB"),
+            ({"AGENTCC_GOMEMLIMIT": "1GiB"}, "1GiB 512MiB"),
+            (
+                {
+                    "AGENTCC_GOMEMLIMIT": "2GiB",
+                    "FI_COLLECTOR_GOMEMLIMIT": "2GiB",
+                },
+                "2GiB 2GiB",
+            ),
+        ]
+        for overrides, expected in valid_cases:
+            with self.subTest(env=overrides):
+                result = self.run_start_helper(probe, env_overrides=overrides)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+
+        for bad in (
+            {"AGENTCC_GOMEMLIMIT": "0MiB"},
+            {"AGENTCC_GOMEMLIMIT": "abc"},
+            {"FI_COLLECTOR_GOMEMLIMIT": "-512MiB"},
+            {"FI_COLLECTOR_GOMEMLIMIT": "512MB"},
+        ):
+            with self.subTest(invalid=bad):
+                result = self.run_start_helper(probe, env_overrides=bad)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("[start]", result.stderr)
+
+    def test_supervisord_and_compose_wire_standalone_memory_limits(self):
+        conf = configparser.RawConfigParser()
+        conf.read(self.STOCK_CONF, encoding="utf-8")
+        self.assertIn(
+            'GOMEMLIMIT="%(ENV_FI_COLLECTOR_GOMEMLIMIT)s"',
+            conf["program:collector"]["environment"],
+        )
+        self.assertIn(
+            'GOMEMLIMIT="%(ENV_AGENTCC_GOMEMLIMIT)s"',
+            conf["program:gateway"]["environment"],
+        )
+
+        compose_text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("AGENTCC_GOMEMLIMIT: ${AGENTCC_GOMEMLIMIT:-768MiB}", compose_text)
+        self.assertIn(
+            "FI_COLLECTOR_GOMEMLIMIT: ${FI_COLLECTOR_GOMEMLIMIT:-512MiB}", compose_text
+        )
+        self.assertIn("FI_INGEST_BUDGET_MIB: ${FI_INGEST_BUDGET_MIB:-}", compose_text)
+        self.assertIn("FI_INSERT_CONCURRENCY: ${FI_INSERT_CONCURRENCY:-}", compose_text)
+
+        distributed_text = (ROOT / "docker-compose.distributed.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            'TEMPORAL_DISABLE_WRITE_ACTIONS: "${TEMPORAL_DISABLE_WRITE_ACTIONS:-true}"',
+            distributed_text,
+        )
+        self.assertIn("image: temporalio/admin-tools:1.29.7", distributed_text)
 
 
 if __name__ == "__main__":

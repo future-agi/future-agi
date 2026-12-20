@@ -76,13 +76,13 @@ def validate_pollers(pollers, identity, now):
     require(-5 <= age <= 120, "agent_compass poller is stale")
 
 
-def describe_worker(address, identity):
+def describe_worker(address, identity, *, wait_seconds=20.0, poll_interval=0.5):
     import grpc
     from temporalio.api.taskqueue.v1 import TaskQueue
     from temporalio.api.workflowservice.v1 import DescribeNamespaceRequest, DescribeTaskQueueRequest
     from temporalio.api.workflowservice.v1.service_pb2_grpc import WorkflowServiceStub
 
-    # This short-lived observer needs three Describe RPCs, not an SDK Runtime.
+    # This short-lived observer needs Describe RPCs, not an SDK Runtime.
     # Its global native thread pool can race Python finalization. Use the shipped
     # protobuf stub and explicitly close the channel before returning a receipt.
     with grpc.insecure_channel(address + ":7233", options=(
@@ -93,20 +93,26 @@ def describe_worker(address, identity):
             DescribeNamespaceRequest(namespace="default"), timeout=5, wait_for_ready=False)
         require(namespace.namespace_info.name == "default" and namespace.namespace_info.state == 1
                 and bool(namespace.namespace_info.id), "Temporal namespace not registered")
+        deadline = time.monotonic() + max(0.0, wait_seconds)
         for queue_type in (1, 2):  # TaskQueueType WORKFLOW / ACTIVITY.
-            response = service.DescribeTaskQueue(
-                DescribeTaskQueueRequest(namespace="default", task_queue=TaskQueue(name="agent_compass"),
-                                         task_queue_type=queue_type), timeout=5, wait_for_ready=False)
-            validate_pollers(response.pollers, identity, time.time())
+            while True:
+                response = service.DescribeTaskQueue(
+                    DescribeTaskQueueRequest(namespace="default", task_queue=TaskQueue(name="agent_compass"),
+                                             task_queue_type=queue_type), timeout=5, wait_for_ready=False)
+                if response.pollers or time.monotonic() >= deadline:
+                    validate_pollers(response.pollers, identity, time.time())
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    validate_pollers(response.pollers, identity, time.time())
+                    break
+                time.sleep(min(poll_interval, remaining))
     return {"namespaceId": namespace.namespace_info.id, "queue": "agent_compass", "pollerIdentity": identity}
 
 
-def main(payload):
-    root = Path("/app/backend")
-    for name, expected in payload["sourceHashes"].items():
-        require(hashlib.sha256((root / name).read_bytes()).hexdigest() == expected, "packaged source mismatch: " + name)
-    processes = [Path("/proc/1")]
-    if payload["service"] == "worker":
+def find_worker_processes(root, *, wait_seconds=5.0, poll_interval=0.2):
+    deadline = time.monotonic() + max(0.0, wait_seconds)
+    while True:
         processes = []
         for process in Path("/proc").glob("[0-9]*"):
             try:
@@ -117,6 +123,19 @@ def main(payload):
                 require(argv[3:6] == ["--task-queue", "default", "--all-queues"], "unexpected worker command")
                 require(process.joinpath("cwd").resolve() == root, "worker cwd mismatch")
                 processes.append(process)
+        if processes or time.monotonic() >= deadline:
+            return processes
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return processes
+        time.sleep(min(poll_interval, remaining))
+
+
+def main(payload):
+    root = Path("/app/backend")
+    for name, expected in payload["sourceHashes"].items():
+        require(hashlib.sha256((root / name).read_bytes()).hexdigest() == expected, "packaged source mismatch: " + name)
+    processes = find_worker_processes(root) if payload["service"] == "worker" else [Path("/proc/1")]
     require(len(processes) == 1, "missing or ambiguous owned process")
     process = processes[0]
     environment = dict(item.split("=", 1) for item in process.joinpath("environ").read_bytes().decode().split("\0") if item)

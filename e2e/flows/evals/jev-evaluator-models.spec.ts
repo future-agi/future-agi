@@ -1,8 +1,8 @@
 import type { APIResponse, Locator, Page, Route } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
+import { fetchRoute } from '../../lib/backend-request';
 import type { StateProbe } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
-
 // The isolated E2E stack runs the OSS image with no Enterprise licence. Jev
 // evaluator models are a Community feature (futureagi/tfc/capabilities/registry.py
 // FEATURE_JEV_MODELS is not oss_locked), so the capability is allowed and a
@@ -36,7 +36,7 @@ const LOCKED = 'Not included in your plan';
 const CAPABILITIES = '/api/capabilities/';
 const PROVIDER_STATUS = '/model-hub/develops/provider-status/';
 const API_KEYS = '/model-hub/api-keys/';
-// EvalCreatePage: draft POST create-v2 on load, publish PUT <id>/update/;
+// EvalCreatePage: draft POST create-v2 lazily on first edit, publish PUT <id>/update/;
 // EvalDetailPage reads <id>/detail/ and <id>/versions/.
 const TEMPLATES = '/model-hub/eval-templates/';
 // A model the stack saves without a licence check at create (ALERT-E2E-002 uses it).
@@ -93,7 +93,7 @@ async function fulfillEdited(route: Route, response: APIResponse, json: unknown)
  * these flows calls TypeSafe. */
 async function stubTypesafeKeyOnFile(page: Page): Promise<void> {
   await page.route(url => url.pathname === DECISION_CATALOG && url.searchParams.get('model_type') === 'decision', async route => {
-    const response = await route.fetch();
+    const response = await fetchRoute(route);
     const body = await response.json() as { results: { connections: { provider: string; is_available: boolean }[] }[] };
     for (const group of body.results) {
       for (const connection of group.connections) {
@@ -104,16 +104,19 @@ async function stubTypesafeKeyOnFile(page: Page): Promise<void> {
   });
 }
 
-/** Opens the create page (which drafts a template) on the LLM-As-A-Judge tab. */
-async function openJudgeEditor(page: Page): Promise<string> {
+/** Opens the create page on the LLM-As-A-Judge tab and triggers the lazy draft on first edit. */
+async function openJudgeEditor(page: Page, draftName = `e2e-jev-draft-${Date.now().toString(36)}`): Promise<string> {
+  await page.goto('/dashboard/evaluations/create', { waitUntil: 'domcontentloaded' });
+  const llmTab = page.getByRole('tab', { name: 'LLM-As-A-Judge', exact: true });
+  await ui(llmTab).toBeVisible();
   const draft = page.waitForResponse(r => new URL(r.url()).pathname === `${TEMPLATES}create-v2/` &&
     r.request().method() === 'POST');
-  await page.goto('/dashboard/evaluations/create', { waitUntil: 'domcontentloaded' });
+  await llmTab.click();
+  await page.getByPlaceholder('Eg: Hallucination detector').fill(draftName);
   const response = await draft;
   expect(response.status()).toBe(200);
   const id = ((await response.json()) as Created).result.id;
   await ui(page).toHaveURL(new RegExp(`/dashboard/evaluations/create/${id}$`));
-  await page.getByRole('tab', { name: 'LLM-As-A-Judge', exact: true }).click();
   return id;
 }
 
@@ -155,8 +158,7 @@ const jevRows = (picker: Locator) => picker.getByRole('menuitem').filter({ hasTe
  * browser sent. */
 async function authorJevEvaluator(page: Page, name: string,
   configure: () => Promise<void>): Promise<{ id: string; sent: Published }> {
-  const id = await openJudgeEditor(page);
-  await page.getByPlaceholder('Eg: Hallucination detector').fill(name);
+  const id = await openJudgeEditor(page, name);
   // MessageEditorBlock's PromptEditor uses a Quill contenteditable, not textarea.
   await page.locator('.ql-editor[contenteditable="true"]').first().fill(PROMPT);
   const picker = await openModelPicker(page);

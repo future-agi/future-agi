@@ -11,7 +11,7 @@ import {
 } from "@mui/material";
 import { useController, useWatch } from "react-hook-form";
 import axios, { endpoints } from "src/utils/axios";
-import { getNewTaskFilters } from "../schema";
+import { samplingRequestFilterFields } from "../schema";
 import { samplingRequestError } from "./samplingRequestError";
 import {
   samplingPolicyErrors,
@@ -140,29 +140,29 @@ export default function SamplingPolicyEditor({ control, getValues }) {
     setResult(null);
     try {
       const values = getValues();
-      const { filters, attributeFilters } = getNewTaskFilters(values, project);
+      const filterFields = samplingRequestFilterFields(values, project);
       const response = await axios.post(endpoints.project.samplingPreview(), {
+        ...(values.samplingTaskId && { task: values.samplingTaskId }),
         project,
         row_type: rowType,
         sampling_policy: samplingPolicyForApi(policy),
         evals: (values.evalsDetails || []).map((item) =>
           typeof item === "string" ? item : item.id,
         ),
-        filters: {
-          ...filters,
-          ...(attributeFilters.length ? { filters: attributeFilters } : {}),
-        },
+        ...filterFields,
       });
       if (id === request.current)
         setResult({ scopeKey, data: response.data.result });
     } catch (err) {
       if (id === request.current)
         setError(
-          samplingRequestError(
-            err,
-            "preview",
-            "Sampling preview could not be loaded. Please try again.",
-          ),
+          err instanceof RangeError
+            ? err.message
+            : samplingRequestError(
+                err,
+                "preview",
+                "Sampling preview could not be loaded. Please try again.",
+              ),
         );
     } finally {
       if (id === request.current) setBusy(false);

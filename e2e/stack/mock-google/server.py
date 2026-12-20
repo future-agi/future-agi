@@ -15,10 +15,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+import jwt
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from jose import jwt
 
 CLIENT = "e2e-google-client"
 CALLBACK = "http://localhost:8100/saml2_auth/auth/callback/"
@@ -70,6 +70,20 @@ class IdentityServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    # A connection that stalls (no TLS ClientHello, or a half-sent request)
+    # must not hold its handler thread forever.
+    timeout = 30
+
+    def setup(self):
+        # The listening socket is wrapped with do_handshake_on_connect=False,
+        # so the TLS handshake runs here, in this connection's own thread,
+        # not in the accept loop where one stalled client would block every
+        # later connection (AUTH-E2E-005 "socket hang up").
+        self.request.settimeout(self.timeout)
+        if isinstance(self.request, ssl.SSLSocket):
+            self.request.do_handshake()
+        super().setup()
+
     def log_message(self, *_args):
         pass
 
@@ -83,6 +97,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
         for key, value in (headers or {}).items():
             self.send_header(key, value)
         self.end_headers()
@@ -112,11 +127,14 @@ class Handler(BaseHTTPRequestHandler):
                     400, {"error": "invalid synthetic authorization request"}
                 )
             self.server.event("authorization", scenario)
+            # Like Google, hand the sign-in's state back to the callback as is.
+            state = query.get("state", [""])[0]
             return self.send(
                 200,
                 "<!doctype html><title>Mock Google</title><h1>Synthetic Google sign-in</h1>"
                 "<p>No external identity service is contacted.</p>"
                 f'<form action="/approve" method="post"><input type="hidden" name="scenario" value="{html.escape(scenario)}">'
+                f'<input type="hidden" name="state" value="{html.escape(state)}">'
                 '<button type="submit">Authorize synthetic identity</button></form>',
                 "text/html",
             )
@@ -158,11 +176,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(400, {"error": "unknown synthetic scenario"})
                 code = "synthetic-code-" + secrets.token_hex(16)
                 self.server.codes[code] = scenario
+                params = {"code": code}
+                if data.get("state"):
+                    params["state"] = data["state"]
                 return self.send(
                     302,
                     "",
                     "text/plain",
-                    {"Location": CALLBACK + "?" + urlencode({"code": code})},
+                    {"Location": CALLBACK + "?" + urlencode(params)},
                 )
             if self.path == "/token":
                 scenario = self.server.codes.pop(data.get("code"), None)
@@ -258,9 +279,16 @@ def tls_context(directory):
     return context
 
 
+def serve_tls(server, tls_dir):
+    """Wrap the listener so each connection handshakes in its handler thread."""
+    server.socket = tls_context(tls_dir).wrap_socket(
+        server.socket, server_side=True, do_handshake_on_connect=False
+    )
+    return server
+
+
 if __name__ == "__main__":
-    server = IdentityServer(("0.0.0.0", 28443))
-    server.socket = tls_context(os.environ.get("MOCK_TLS_DIR", "/tls")).wrap_socket(
-        server.socket, server_side=True
+    server = serve_tls(
+        IdentityServer(("0.0.0.0", 28443)), os.environ.get("MOCK_TLS_DIR", "/tls")
     )
     server.serve_forever()

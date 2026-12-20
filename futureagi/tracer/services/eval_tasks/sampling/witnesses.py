@@ -32,7 +32,9 @@ class TraceWitnessReader:
         self.filters = _task_ui_filters(
             task.filters or {}, row_type="traces", bounded_trace_root=True
         )
-        descriptors = _trace_any_span_filter_descriptors(self.filters)
+        descriptors = _trace_any_span_filter_descriptors(
+            self.filters, project_id=self.project_id
+        )
         if not descriptors:
             return
         from tracer.services.clickhouse.v2.dispatch import get_v2_class
@@ -53,7 +55,9 @@ class TraceWitnessReader:
         metadata = _eval_filter_metadata_for_filters(self.project_id, self.filters)
         if metadata is not None:
             options["eval_filter_metadata"] = metadata
-        self.builder = get_v2_class("TRACE_LIST")(**options)
+        builder_class = get_v2_class("TRACE_LIST")
+        assert builder_class is not None  # TRACE_LIST is registered.
+        self.builder = builder_class(**options)
         if not self.builder.supports_bounded_filter_scan():
             raise EvalTaskSelectionRejected(
                 "Trace sampling requires bounded, supported row filters."
@@ -83,7 +87,7 @@ class TraceWitnessReader:
         query = self.build_query(identities)
         if query is None:
             return ()
-        rows = []
+        rows: list[dict[str, object]] = []
         for block in stream_query(*query):
             rows.extend(dict(zip(self.columns, row, strict=True)) for row in block)
             if len(rows) > len(identities):

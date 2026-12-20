@@ -1,0 +1,20 @@
+schema: "connector-manifest/v1#app"
+id: pendo
+version: 1.0.0
+name: Pendo
+description: "Product analytics, guides and feedback."
+vendor:
+  name: Pendo
+  domains: [pendo.io]
+eeCategory: data
+group: other
+categories: [analytics, product]
+tags: [product-analytics, guides, feedback]
+docsUrl: https://support.pendo.io/hc/en-us/articles/41102236924955-Connect-to-the-Pendo-MCP-server
+archetype: product-analytics
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://support.pendo.io/hc/en-us/articles/41102236924955-Connect-to-the-Pendo-MCP-server
+    fetchedAt: 2026-11-19

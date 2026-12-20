@@ -9,7 +9,7 @@ import { Events, trackEvent } from "src/utils/Mixpanel";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
@@ -18,6 +18,7 @@ import { commonBorder } from "src/sections/experiment-detail/ExperimentData/Comm
 import { useAuthContext } from "src/auth/hooks";
 import { useParams } from "react-router";
 
+import { getAnnotationSaveFailure } from "../annotationSaveResult";
 import AnnotateRunDrawer from "./AnnotateRunDrawer";
 import { useAnnotationsColumnDefs } from "./CompareHelper";
 
@@ -126,9 +127,17 @@ const RunAnnotations = ({ traceData }) => {
   };
 
   const { mutate: addAnnotationValues } = useMutation({
+    // onError reports the failure; skip the app-level MutationCache toast.
+    meta: { errorHandled: true },
     mutationFn: (data) =>
       axios.post(endpoints.project.addAnnotationValues(), data),
-    onSuccess: () => {
+    onSuccess: (response) => {
+      const failure = getAnnotationSaveFailure(response, labelsData);
+      if (failure) {
+        enqueueSnackbar(failure.message, { variant: failure.variant });
+        refetchAnnotationValues();
+        return;
+      }
       enqueueSnackbar(
         `Annotations has been added for ${traceData?.projectVersionName}`,
         {
@@ -137,6 +146,9 @@ const RunAnnotations = ({ traceData }) => {
       );
       setOpen(false);
       refetchAnnotationValues();
+    },
+    onError: () => {
+      enqueueSnackbar("Failed to save annotation", { variant: "error" });
     },
   });
 

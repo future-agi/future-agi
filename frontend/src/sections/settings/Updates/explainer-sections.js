@@ -1,4 +1,12 @@
 // Fixed product copy only. Never render host-supplied messages, commands or URLs.
+import {
+  ACTIVE_STATES,
+  OPERATION_LABELS,
+  noticeForStatus,
+} from "./host-update-notice";
+
+export { ACTIVE_STATES, noticeForStatus };
+
 export const LABELS = {
   mode: {
     manual: "Manual",
@@ -33,26 +41,7 @@ export const LABELS = {
     failed: "Download failed",
     unknown: "Download state unknown",
   },
-  operation: {
-    idle: "No operation reported",
-    checking: "Checking releases",
-    downloading: "Downloading images",
-    backing_up: "Backing up",
-    staged: "Staged, not applied",
-    awaiting_initialization: "Awaiting production initialization",
-    applying: "Applying update",
-    verifying: "Verifying readiness",
-    succeeded: "Operation succeeded",
-    failed: "Operation failed",
-    interrupted: "Operation interrupted",
-    rolling_back: "Restoring prior images",
-    rolled_back: "Prior images restored; review readiness",
-    restoring: "Restoring the cold backup and previous version",
-    restored: "Cold backup and previous version restored",
-    recovery_required: "Manual recovery required; installed version unverified",
-    blocked: "Operation blocked",
-    unknown: "Operation state unknown",
-  },
+  operation: OPERATION_LABELS,
   stage: {
     planning: "Planning",
     backup: "Backup",
@@ -326,58 +315,6 @@ export const REASON_TEXT = {
   disk_watermark_abort:
     "Protected restoration disk reserve reached; update aborted",
 };
-
-export const ACTIVE_STATES = [
-  "checking",
-  "downloading",
-  "backing_up",
-  "applying",
-  "verifying",
-  "rolling_back",
-  "restoring",
-];
-
-export function noticeForStatus(data) {
-  if (data?.availability !== "available" || !data.snapshot) return null;
-  const { operation, safety, discovery, download } = data.snapshot;
-  let text;
-  let attention = false;
-  if (
-    safety.operator_action !== "none" ||
-    [
-      "failed",
-      "interrupted",
-      "blocked",
-      "rolled_back",
-      "recovery_required",
-    ].includes(operation.state)
-  ) {
-    text = "Update needs host operator attention.";
-    attention = true;
-  } else if (["staged", "awaiting_initialization"].includes(operation.state)) {
-    text = "Update staged, not applied. Host operator action required.";
-    attention = true;
-  } else if (ACTIVE_STATES.includes(operation.state)) {
-    text = `Last reported: ${LABELS.operation[operation.state].toLowerCase()}.`;
-  } else if (download.state === "downloaded") {
-    text = `Release ${download.target_version} downloaded, not installed.`;
-  } else if (discovery.state === "available") {
-    text = `Verified release ${discovery.candidate_version} available at the last check.`;
-  } else {
-    return null;
-  }
-  const old =
-    data.freshness !== "fresh" ||
-    (ACTIVE_STATES.includes(operation.state) &&
-      data.progress_freshness !== "fresh") ||
-    (discovery.state === "available" && data.discovery_freshness !== "fresh");
-  return {
-    text: old
-      ? `${text} Report is stale or freshness is unknown; current state is unknown.`
-      : text,
-    attention,
-  };
-}
 
 export const EXPLAINER_SECTIONS = [
   {

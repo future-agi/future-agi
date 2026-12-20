@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: scrapegraphai
+version: 1.0.0
+name: ScrapeGraphAI
+description: "Scrape and extract structured data from web pages with ScrapeGraphAI."
+vendor:
+  name: ScrapeGraphAI
+  domains: [scrapegraphai.com]
+eeCategory: research
+group: other
+categories: [research, web-scraping]
+tags: [scraping, extraction]
+docsUrl: https://docs.scrapegraphai.com/services/mcp-server/introduction.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.scrapegraphai.com/services/mcp-server/introduction.md
+    fetchedAt: 2026-11-21

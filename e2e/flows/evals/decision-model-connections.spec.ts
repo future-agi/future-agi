@@ -42,8 +42,8 @@ async function openPicker(page: Page) {
 async function saveSyntheticKey(page: Page, provider: 'OpenAI' | 'OpenRouter') {
   const drawer = page.locator('.MuiDrawer-paper').filter({ has: page.getByPlaceholder('Search API provider') });
   await ui(drawer).toBeVisible();
-  // Provider display-name casing is legacy Openai for native, OpenRouter is pinned.
-  const card = drawer.locator('form').filter({ has: page.getByText(provider === 'OpenAI' ? /^Openai$/ : /^OpenRouter$/) });
+  // KeysHelper.js normalizes provider display names ("Openai" -> "OpenAI").
+  const card = drawer.locator('form').filter({ has: page.getByText(provider === 'OpenAI' ? /^OpenAI$/i : /^OpenRouter$/) });
   await ui(card).toHaveCount(1);
   await card.getByLabel('API Key', { exact: true }).fill(`e2e-decision-${provider.toLowerCase()}-key`);
   const write = page.waitForResponse(r => new URL(r.url()).pathname === KEYS && r.request().method() === 'POST', { timeout: UI_READY });
@@ -132,14 +132,17 @@ test('EVAL-E2E-012: a decision evaluator runs through the chosen direct or OpenR
       expect(groups[0].connections.map(c => c.is_available)).toEqual([false, false]);
     });
     await test.step('UI: author a new judge and choose native OpenAI', async () => {
-      const draft = page.waitForResponse(r => new URL(r.url()).pathname === `${TEMPLATES}create-v2/` && r.request().method() === 'POST', { timeout: UI_READY });
       await page.goto(`${E2E.appUrl}/dashboard/evaluations/create`, { waitUntil: 'domcontentloaded' });
+      const llmTab = page.getByRole('tab', { name: 'LLM-As-A-Judge', exact: true });
+      await ui(llmTab).toBeVisible();
+      const draft = page.waitForResponse(r => new URL(r.url()).pathname === `${TEMPLATES}create-v2/` && r.request().method() === 'POST', { timeout: UI_READY });
+      await llmTab.click();
+      await page.getByPlaceholder('Eg: Hallucination detector').fill(name);
       const response = await draft;
       expect(response.status()).toBe(200);
       id = ((await response.json()) as Created).result.id;
+      await ui(page).toHaveURL(new RegExp(`/dashboard/evaluations/create/${id}$`));
       await testInfo.attach('created-template', { contentType: 'application/json', body: JSON.stringify({ id, name, organizationId: actor.organizationId, workspaceId: actor.workspaceId }) });
-      await page.getByRole('tab', { name: 'LLM-As-A-Judge', exact: true }).click();
-      await page.getByPlaceholder('Eg: Hallucination detector').fill(name);
       await page.locator('.ql-editor[contenteditable="true"]').first().fill('Does {{input}} explicitly confirm the requested action?');
       const picker = await openPicker(page);
       const selector = picker.getByRole('combobox', { name: `Connection for ${LABEL}`, exact: true });
@@ -159,6 +162,9 @@ test('EVAL-E2E-012: a decision evaluator runs through the chosen direct or OpenR
       expect((await publish).status()).toBe(200);
       await ui(page).toHaveURL(new RegExp(`/dashboard/evaluations/${id}$`));
       await ui(page.getByText(`${LABEL} · OpenAI`, { exact: true })).toBeVisible();
+      // EvalDetailPage's action distinguishes the saved editor from the creation
+      // screen: the URL and shared model label can update before Monaco remounts.
+      await ui(page.getByRole('button', { name: 'Save Version', exact: true })).toBeVisible();
     }, { timeout: UI_READY });
     await test.step('backend check3: native template and version store the exact criteria and scope', async () => {
       const rows = await scopeProbe.pg<Stored>('SELECT model,config,organization_id,workspace_id FROM model_hub_evaltemplate WHERE id=$1', [id]);

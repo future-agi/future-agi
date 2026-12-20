@@ -27,12 +27,35 @@ import time
 from types import SimpleNamespace
 import uuid
 
+from scripts.rehearse_update_compatibility import RehearsalError
 from scripts.update_rehearsal_trace_reference import TRACE_REFERENCE_MODELS, seed_trace_reference_family
 from scripts.update_rehearsal_eval_task_reference import (
     EVAL_TASK_REFERENCE_MODELS, seed_eval_task_reference, verify_eval_task_reference,
 )
 from scripts.update_rehearsal_usage_reference import (
     USAGE_REFERENCE_MODELS, seed_usage_reference, verify_usage_reference,
+)
+from scripts.update_rehearsal_inventory import SHAPE_CHECK, check_shapes
+from scripts.update_rehearsal_investigation_reference import (
+    INVESTIGATION_REFERENCE_MODELS, INVESTIGATION_REFERENCE_SHARED_TABLES, seed_investigation_reference_family,
+)
+from scripts.update_rehearsal_call_snapshot_reference import (
+    CALL_SNAPSHOT_REFERENCE_MODELS, seed_call_snapshot_reference,
+)
+from scripts.update_rehearsal_test_execution_reference import (
+    TEST_EXECUTION_REFERENCE_MODELS, seed_test_execution_reference,
+    CALL_EXECUTION_REFERENCE_MODELS, seed_call_execution_reference,
+)
+from scripts.update_rehearsal_model_hub_reference import (
+    MODEL_HUB_CELL_REFERENCE_CHUNK, MODEL_HUB_CELL_REFERENCE_MODELS,
+    MODEL_HUB_CELL_REFERENCE_PREPARE, MODEL_HUB_CELL_REFERENCE_VERIFY,
+    MODEL_HUB_QUEUEITEM_REFERENCE_CHUNK, MODEL_HUB_QUEUEITEM_REFERENCE_MODELS,
+    MODEL_HUB_QUEUEITEM_REFERENCE_PREPARE, MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY,
+    MODEL_HUB_REFERENCE_CHUNK_ROWS, MODEL_HUB_ROW_REFERENCE_CHUNK, MODEL_HUB_ROW_REFERENCE_MODELS,
+    MODEL_HUB_ROW_REFERENCE_PREPARE, MODEL_HUB_ROW_REFERENCE_VERIFY, MODEL_HUB_SCORE_REFERENCE_CHUNK,
+    MODEL_HUB_SCORE_REFERENCE_MODELS, MODEL_HUB_SCORE_REFERENCE_PREPARE, MODEL_HUB_SCORE_REFERENCE_VERIFY,
+    model_hub_cell_reference_plan, model_hub_queueitem_reference_plan,
+    model_hub_row_reference_plan, model_hub_score_reference_plan,
 )
 
 REHEARSAL_CONTRACT = 'standalone-disposable-rehearsal-v1'
@@ -41,6 +64,35 @@ REHEARSAL_CONTRACT = 'standalone-disposable-rehearsal-v1'
 # executable assertion sets must replace the incomplete methods below first.
 SHIPPING_TRANSACTION_INTEGRATED = False
 PREFIX = 'fagi-upd-e2e-release-'
+
+
+# An opted-out install sends nothing; the loopback URL keeps any send local anyway.
+REHEARSAL_TELEMETRY = {
+    'FUTURE_AGI_TELEMETRY_DISABLED': 'true',
+    'FUTURE_AGI_TELEMETRY_URL': 'http://127.0.0.1:9',
+}
+
+
+def require_rehearsal_telemetry(model):
+    # A retained Compose definition may ignore or override the generated .env.
+    environment = model['services']['app'].get('environment') or {}
+    if any(environment.get(key) != value for key, value in REHEARSAL_TELEMETRY.items()):
+        raise ValueError('retained app must disable telemetry and use the loopback URL')
+
+
+# Each product witness signs up its own account, before and after the update.
+# Once the first owner exists, self-hosted OSS closes sign-up (403
+# SIGNUP_CLOSED) unless the operator sets SIGNUP_MODE=open.
+REHEARSAL_SIGNUP = {
+    'SIGNUP_MODE': 'open',
+}
+
+
+def require_rehearsal_signup_open(model):
+    # As for telemetry, a retained Compose definition may drop or override it.
+    environment = model['services']['app'].get('environment') or {}
+    if any(environment.get(key) != value for key, value in REHEARSAL_SIGNUP.items()):
+        raise ValueError('retained app must keep sign-up open for the product witnesses')
 
 
 def producer():
@@ -115,15 +167,148 @@ OFFLINE_DJANGO_PREFIX = DJANGO_PREFIX.replace('import django\ndjango.setup()',
 if OFFLINE_DJANGO_PREFIX.count('settings.LOGGING_CONFIG=None') != 1:
     # Not an assert: -O must not silently reintroduce the read-only log open.
     raise RuntimeError('offline loader logging seam no longer matches DJANGO_PREFIX')
-TARGET_LOADER_PLAN = OFFLINE_DJANGO_PREFIX + """
+# What the failed offline loader says about itself. The target loader and the
+# table-scope probe run in a networkless container and their output is
+# untrusted text, so the program ends a failure with one line of closed words:
+# the step it was in, the exception's class name and, for one of our own
+# asserts, its reason code. The class name is cut to what the host accepts and
+# the missing count is capped, so one odd field never costs the step. The host
+# keeps only values that match these lists (loader_failure_from). A hook, not
+# a try block: the programs stay top-level statements, which tests read. A
+# sys.exit with a failure code (settings do this inside django.setup()) skips
+# excepthook, so the hook wraps sys.exit too (a non-int code such as 0.0 or a
+# message exits 1, so it counts; the hook prints the message itself first and
+# exits 1, so the marker is the last line and a message shaped like it cannot
+# replace it). A bare raise SystemExit and os._exit print no marker.
+
+LOADER_STEPS = ('setup', 'build_graph', 'applied_subset', 'plan',
+                'scope_input', 'scope_operations', 'scope_output')
+# Every closed reason PENDING_TABLE_SCOPE asserts with; a test ties this list
+# to the program text.
+LOADER_REASONS = ('custom_operation_table_scope_unavailable',
+                  'opaque_operation_table_scope_unavailable',
+                  'unclassified_operation_table_scope_unavailable',
+                  'unresolved_model_table_scope_unavailable',
+                  'unresolved_table_identity')
+LOADER_FAILURE_HOOK = """
+import sys as _lf_sys
+_loader_step = 'setup'
+_loader_missing = None
+def _lf_emit(_lf_kind, _lf_value):
+    try:
+        _lf_name = ''.join(_lf_c for _lf_c in str(getattr(_lf_kind, '__name__', '')) if _lf_c.isascii() and (_lf_c.isalnum() or _lf_c == '_'))[:60]
+        if not _lf_name or _lf_name[0].isdigit():
+            _lf_name = 'Error'
+        _lf_line = 'LOADER_FAILED ' + _loader_step + ' ' + _lf_name
+        if _lf_kind is AssertionError and str(_lf_value) in %r:
+            _lf_line += ' ' + str(_lf_value)
+        if _loader_step == 'applied_subset' and type(_loader_missing) is int:
+            _lf_line += ' missing=' + str(max(0, min(_loader_missing, 100000)))
+        _lf_sys.stderr.write('\\n' + _lf_line + '\\n')
+        _lf_sys.stderr.flush()
+    except BaseException:
+        pass
+_lf_prev = _lf_sys.excepthook
+def _lf_hook(_lf_kind, _lf_value, _lf_tb):
+    try:
+        _lf_prev(_lf_kind, _lf_value, _lf_tb)
+    finally:
+        _lf_emit(_lf_kind, _lf_value)
+_lf_sys.excepthook = _lf_hook
+_lf_prev_exit = _lf_sys.exit
+def _lf_exit(_lf_code=None):
+    # Settings call sys.exit(1) during django.setup(), which skips excepthook.
+    if not (_lf_code is None or (isinstance(_lf_code, int) and _lf_code == 0)):
+        if not isinstance(_lf_code, int):
+            # Python prints a non-int exit code to stderr and exits 1, after this
+            # returns. Print it first and exit 1 here, so that a message shaped
+            # like the marker cannot come after the real one.
+            try:
+                _lf_sys.stderr.write(str(_lf_code) + '\\n')
+                _lf_sys.stderr.flush()
+            except BaseException:
+                pass
+            _lf_code = 1
+        _lf_emit(SystemExit, None)
+    _lf_prev_exit(_lf_code)
+_lf_sys.exit = _lf_exit
+""" % (LOADER_REASONS,)
+
+_LOADER_LINE = re.compile(
+    r'LOADER_FAILED (?P<step>[a-z_]{1,32}) (?P<exception>[A-Za-z_][A-Za-z0-9_]{0,59})'
+    r'(?: (?P<reason>[a-z_]{1,80}))?(?: missing=(?P<missing>[0-9]{1,7}))?', re.ASCII)
+
+
+def project_loader_failure(item):
+    """Closed values only; anything of another type or outside its list is dropped."""
+    from deploy.update.processes import STDERR_CLASSES
+    result = {}
+    if type(item) is not dict:
+        return result
+    code = item.get('exit_code')
+    if type(code) is int and -255 <= code <= 255:
+        result['exit_code'] = code
+    if type(item.get('oom_killed')) is bool:
+        result['oom_killed'] = item['oom_killed']
+    if type(item.get('stderr_class')) is str and item['stderr_class'] in STDERR_CLASSES:
+        result['stderr_class'] = item['stderr_class']
+    if type(item.get('step')) is str and item['step'] in LOADER_STEPS:
+        result['step'] = item['step']
+    name = item.get('exception')
+    if type(name) is str and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,59}', name, re.ASCII):
+        result['exception'] = name
+    if type(item.get('reason_code')) is str and item['reason_code'] in LOADER_REASONS:
+        result['reason_code'] = item['reason_code']
+    missing = item.get('missing')
+    if type(missing) is int and 0 <= missing <= 100000:
+        result['missing'] = missing
+    return result
+
+
+def loader_failure_from(stderr, *, exit_code, oom_killed, stderr_class=None):
+    """The closed fields of a failed loader run; never any of its text.
+
+    The last line that fully matches the marker wins: the program writes it
+    after the traceback, so a multi-line exception message cannot beat it, and
+    anything the interpreter prints while finishing does not lose it.
+    """
+    fields = dict(exit_code=exit_code, oom_killed=oom_killed)
+    if stderr_class is not None:
+        fields['stderr_class'] = stderr_class
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode('utf-8', errors='replace')
+    for line in reversed(str(stderr or '').split('\n')[-200:]):
+        match = _LOADER_LINE.fullmatch(line)
+        if match is None:
+            continue
+        found = dict(step=match['step'], exception=match['exception'])
+        if match['reason'] is not None:
+            found['reason_code'] = match['reason']
+        if match['missing'] is not None:
+            found['missing'] = int(match['missing'])
+        kept = project_loader_failure(found)
+        if 'step' not in kept or 'exception' not in kept or len(kept) != len(found):
+            continue
+        if 'missing' in kept and kept['step'] != 'applied_subset':
+            del kept['missing']
+        fields.update(kept)
+        break
+    return project_loader_failure(fields)
+
+
+TARGET_LOADER_PLAN = LOADER_FAILURE_HOOK + OFFLINE_DJANGO_PREFIX + """
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.executor import MigrationExecutor
 from pathlib import Path
 import inspect, hashlib
+_loader_step = 'build_graph'
 loader=MigrationLoader(None,ignore_no_migrations=True)
 assert all(not migration.replaces for migration in loader.disk_migrations.values())
+_loader_step = 'applied_subset'
 loader.applied_migrations={tuple(node):None for node in a['applied']}
+_loader_missing=len(set(loader.applied_migrations)-set(loader.graph.nodes))
 assert set(loader.applied_migrations) <= set(loader.graph.nodes)
+_loader_step = 'plan'
 executor=object.__new__(MigrationExecutor)
 executor.loader=loader
 plan=executor.migration_plan(loader.graph.leaf_nodes())
@@ -302,7 +487,54 @@ def error_feed_reference_plan(scale):
             'unclustered_passing_logs': 500 * scale})
 
 
-_ERROR_FEED_REFERENCE_COMMON = DJANGO_PREFIX + """
+# Reviewed field shapes per model, labelled by the first release with each
+# shape; the last is dev's (scripts/update_rehearsal_inventory.py). The seed
+# writes only the fields every shape shares.
+ERROR_FEED_REFERENCE_INVENTORY = check_shapes({
+    'TraceErrorGroup': {
+        'v1.66.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'redirect_to', 'project',
+            'source', 'eval_target_type', 'target_type', 'test_execution', 'issue_group',
+            'issue_category', 'fix_layer', 'title', 'status', 'eval_config', 'success_trace',
+            'cluster_id', 'error_type', 'total_events', 'unique_traces', 'unique_users',
+            'first_seen', 'last_seen', 'error_ids', 'combined_impact', 'combined_description',
+            'error_count', 'assignee', 'priority', 'severity_assessment_status', 'severity_source',
+            'severity_reason', 'external_issue_url', 'external_issue_id', 'rca_synthesis',
+            'rca_fix', 'rca_confidence', 'rca_evidence_trace_ids', 'rca_at', 'rca_failures_at_run',
+            'rca_trace', 'trace_impact', 'status_origin', 'status_changed_at', 'status_changed_by',
+            'status_revision', 'escalation_state', 'escalation_next_evaluation_at',
+        ),
+    },
+    'ErrorClusterTraces': {
+        'v1.66.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'trace', 'span',
+            'trace_session', 'cluster', 'scan_issue', 'finding', 'eval_logger', 'occurred_at',
+            'occurrence_time_source',
+        ),
+    },
+    'EvalLogger': {
+        'v1.66.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'trace', 'observation_span',
+            'trace_session', 'target_type', 'eval_type_id', 'output_metadata', 'results_tags',
+            'results_explanation', 'eval_tags', 'eval_explanation', 'output_bool', 'output_float',
+            'output_str', 'output_str_list', 'eval_id', 'eval_task_id', 'custom_eval_config',
+            'error', 'error_message', 'skipped_reason', 'status', 'config_hash', 'attempts',
+        ),
+        # v1.68.0 adds next_attempt_at and upstream_wait (both nullable).
+        'v1.68.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'trace', 'observation_span',
+            'trace_session', 'target_type', 'eval_type_id', 'output_metadata', 'results_tags',
+            'results_explanation', 'eval_tags', 'eval_explanation', 'output_bool', 'output_float',
+            'output_str', 'output_str_list', 'eval_id', 'eval_task_id', 'custom_eval_config',
+            'error', 'error_message', 'skipped_reason', 'status', 'config_hash', 'attempts',
+            'next_attempt_at', 'upstream_wait',
+        ),
+    },
+})
+
+
+_ERROR_FEED_REFERENCE_COMMON = DJANGO_PREFIX + SHAPE_CHECK + (
+    '\nINVENTORY = ' + repr(ERROR_FEED_REFERENCE_INVENTORY) + '\n') + """
 import uuid, hashlib
 from datetime import datetime, timedelta
 from django.apps import apps
@@ -344,27 +576,17 @@ def seeded_counts(context):
 ERROR_FEED_REFERENCE_PREPARE = _ERROR_FEED_REFERENCE_COMMON + """
 # Fail closed on source-model drift before inserting any supporting context.
 assert connection.vendor=='postgresql', 'error_feed_reference: PostgreSQL required'
-expected_fields={
-    Group: 'id created_at updated_at deleted deleted_at redirect_to project source eval_target_type '
-        'target_type test_execution issue_group issue_category fix_layer title status eval_config '
-        'success_trace cluster_id error_type total_events unique_traces unique_users first_seen last_seen '
-        'error_ids combined_impact combined_description error_count assignee priority '
-        'severity_assessment_status severity_source severity_reason external_issue_url external_issue_id '
-        'rca_synthesis rca_fix rca_confidence rca_evidence_trace_ids rca_at rca_failures_at_run rca_trace trace_impact',
-    Member: 'id created_at updated_at deleted deleted_at trace span trace_session cluster scan_issue finding eval_logger',
-    Log: 'id created_at updated_at deleted deleted_at trace observation_span trace_session target_type '
-        'eval_type_id output_metadata results_tags results_explanation eval_tags eval_explanation output_bool '
-        'output_float output_str output_str_list eval_id eval_task_id custom_eval_config error error_message '
-        'skipped_reason status config_hash attempts',
-}
 expected_tables={Group:'tracer_trace_error_group',Member:'tracer_error_cluster_traces',Log:'tracer_eval_logger'}
-for model,names in expected_fields.items():
+for model in (Group,Member,Log):
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'error_feed_reference: table/managed drift'
-    assert {f.name for f in model._meta.concrete_fields}==set(names.split()), 'error_feed_reference: field inventory drift '+model.__name__
+    inventory_shape(model,INVENTORY[model.__name__],'error_feed')
     assert model._meta.pk.get_internal_type()=='UUIDField', 'error_feed_reference: UUID pk required'
     assert not any(f.unique and not f.primary_key for f in model._meta.concrete_fields), 'error_feed_reference: unexpected unique field'
     for name,kind in [('deleted','BooleanField'),('deleted_at','DateTimeField'),('created_at','DateTimeField'),('updated_at','DateTimeField')]:
         assert model._meta.get_field(name).get_internal_type()==kind, 'error_feed_reference: history field drift'
+    # CHUNK never writes the later optional fields; inventory_shape refuses any of them without a default.
+if 'status_origin' in {f.name for f in Group._meta.concrete_fields}:
+    assert 'manual' in {value for value,label in Group._meta.get_field('status_origin').flatchoices}, 'error_feed_reference: status origin drift'
 for model,names in [(Log,('trace','observation_span','trace_session')),(Member,('trace','span','trace_session'))]:
     for name in names:
         field=model._meta.get_field(name)
@@ -522,6 +744,10 @@ def make_log(ordinal,index,target,deleted=False,passing=False,hot=False):
         deleted=deleted,deleted_at=when if deleted else None)
 
 group_ids=[identity('group',ordinal) for ordinal in range(start,stop)]
+# On post-0117 sources the running escalation sweep rewrites open system-owned
+# issues, which would change the measured history after seeding. Manual
+# ownership keeps the fixture out of automation, as the investigation fixture does.
+group_origin=(dict(status_origin='manual') if 'status_origin' in {f.name for f in Group._meta.concrete_fields} else {})
 with transaction.atomic():
     existing=Group.all_objects.filter(id__in=group_ids).count()
     assert existing in (0,len(group_ids)), 'error_feed_reference: partial atomic chunk'
@@ -543,6 +769,7 @@ with transaction.atomic():
             score=((ordinal*17)%100)/100.0 if target=='trace' else None
             impact='MEDIUM' if score is None else ('HIGH' if score<0.3 else ('MEDIUM' if score<0.6 else 'LOW'))
             groups.append(Group(id=group_id,project_id=context['project_id'],cluster_id=code(ordinal),
+                **group_origin,
                 source='scanner' if scanner else 'eval',target_type='error_feed',test_execution_id=None,
                 eval_target_type=None if scanner else target,eval_config_id=None if scanner else context['configs'][target],
                 issue_group=eval_name,error_type=eval_name,
@@ -611,6 +838,8 @@ print(json.dumps(dict(counts=physical_counts(),seeded_counts=seeded_counts(conte
 """
 
 
+
+
 def decode_product_output(raw):
     """Read a fixed operation's final JSON value, after product startup logging.
 
@@ -624,6 +853,71 @@ def decode_product_output(raw):
     lines = raw.splitlines()
     p.need(bool(lines) and bool(lines[-1].strip()), 'missing product operation result')
     return p.decode_document(b'{"value":' + lines[-1] + b'}', p.MAX_EVIDENCE_BYTES)['value']
+
+
+class ProductShutdownCrash(RehearsalError):
+    """Complete output before an interpreter exit crash is still a failure."""
+
+    refusal_code = 'shutdown_crash_after_complete_output'
+
+
+def _complete_output_before_shutdown_crash(result):
+    from deploy.update.compatibility import CompatibilityError
+
+    if result.returncode != 134:
+        return False
+    stderr = result.stderr
+    if isinstance(stderr, str):
+        stderr = stderr.encode('utf-8', errors='replace')
+    if not stderr or b'Fatal Python error: ' not in stderr or b'Python runtime state: finalizing' not in stderr:
+        return False
+    try:
+        decode_product_output(result.stdout)
+    except (RehearsalError, CompatibilityError, UnicodeEncodeError):
+        return False
+    return True
+
+
+RELATIONAL_ABSENCE = DJANGO_PREFIX + '''
+from django.contrib.auth import get_user_model
+from accounts.models import Organization, Workspace
+from tracer.models.project import Project
+rows={
+ 'user':get_user_model().objects.filter(email=a['email']).exists(),
+ 'organization':Organization.objects.filter(id=a['organization']).exists(),
+ 'workspace':Workspace.objects.filter(id=a['workspace']).exists(),
+ 'project':Project.no_workspace_objects.filter(name=a['namespace']).exists(),
+}
+sys.stdout.write(json.dumps(rows) + '\\n')
+'''
+S3_ABSENCE = S3_OPERATION.split("if a['action']=='create':", 1)[0] + '''
+from botocore.exceptions import ClientError
+try:
+    s.head_object(Bucket=a['bucket'],Key=a['key'])
+except ClientError as exc:
+    assert exc.response['ResponseMetadata']['HTTPStatusCode']==404
+    absent=True
+else:
+    absent=False
+sys.stdout.write(json.dumps({'absent': absent}) + '\\n')
+'''
+TEMPORAL_ABSENCE = DJANGO_PREFIX + '''
+import asyncio
+from temporalio.service import RPCError, RPCStatusCode
+from tfc.temporal.common.client import get_client
+async def main():
+    client=await get_client()
+    handle=client.get_workflow_handle(a['id'],run_id=a['run_id'])
+    try:
+        await handle.describe()
+    except RPCError as exc:
+        assert exc.status==RPCStatusCode.NOT_FOUND
+        absent=True
+    else:
+        absent=False
+    sys.stdout.write(json.dumps({'absent': absent}) + '\\n')
+asyncio.run(main())
+'''
 
 
 class ProductWitnesses:
@@ -656,12 +950,13 @@ class ProductWitnesses:
         p = producer()
         p.need(label not in self.namespaces, 'duplicate witness namespace')
         namespace = PREFIX + label + '-' + uuid.uuid4().hex
+        self.d._secret_values.add(namespace)
         spool = getattr(self.d, 'spool_witness', None)
         initial_spool = ({r['identity']:r['payload_sha256'] for r in
             self.d.app_python(SPOOL_OPERATION,{'paths':None})} if spool is None else {})
         account = dict(email=namespace+'@example.test',full_name=namespace,company_name=namespace,
                        password=secrets.token_urlsafe(32))
-        self.d._secret_values.add(account['password'])
+        self.d._secret_values.update((account['email'], account['password']))
         # The supported local OSS API creates the relational user/org/workspace;
         # collector ingestion creates the project through the product path.
         self._http('/accounts/signup/',payload=account)
@@ -669,12 +964,15 @@ class ProductWitnesses:
         self.d._secret_values.update(str(v) for v in tokens.values() if isinstance(v, str))
         headers = {'Authorization':'Bearer '+tokens['access']}
         info = self._http('/accounts/user-info/',headers=headers)
+        if info.get('id') is not None:
+            self.d._secret_values.add(str(info['id']))
         p.need(info.get('default_workspace_id') and info.get('organization',{}).get('id'), 'relational witness missing')
         headers.update({'X-Organization-Id':str(info['organization']['id']), 'X-Workspace-Id':str(info['default_workspace_id'])})
         keys = self._http('/accounts/keys/',headers=headers)['data']
         self.d._secret_values.update(str(v) for v in keys.values() if isinstance(v, str))
         trace = uuid.uuid4()
         span = secrets.token_hex(8)
+        self.d._secret_values.update((str(trace), trace.hex, span))
         start = int(time.time()*1000000)*1000
         attrs = lambda doc:[dict(key=k,value={'stringValue':v}) for k,v in doc.items()]
         payload = dict(resourceSpans=[dict(resource=dict(attributes=attrs({'project_name':namespace,'service.name':namespace,
@@ -686,6 +984,7 @@ class ProductWitnesses:
         self._http('/v1/traces',payload=payload,headers={'X-Api-Key':keys['api_key'],'X-Secret-Key':keys['secret_key']},port='FI_COLLECTOR_OTLP_HTTP_PORT')
         obj = dict(action='create',bucket='qualification-'+uuid.uuid4().hex,key=namespace,
                    body=base64.b64encode(secrets.token_bytes(4096)).decode())
+        self.d._secret_values.add(obj['bucket'])
         s3 = self.d.app_python(S3_OPERATION,obj)
         p.equal(s3,dict(identity=obj['bucket']+'/'+obj['key'],
                        payload_sha256=p.sha(base64.b64decode(obj['body'],validate=True))),
@@ -764,60 +1063,96 @@ class ProductWitnesses:
         return rows[0]
 
     def assert_absent(self, label):
+        from scripts.update_rehearsal_spool import ObservedSpoolWitnessError
+
         p, n = producer(), self.namespaces[label]
-        absent = self.d.app_python(DJANGO_PREFIX + '''
-from django.contrib.auth import get_user_model
-from accounts.models import Organization, Workspace
-from tracer.models.project import Project
-rows={
- 'user':get_user_model().objects.filter(email=a['email']).exists(),
- 'organization':Organization.objects.filter(id=a['organization']).exists(),
- 'workspace':Workspace.objects.filter(id=a['workspace']).exists(),
- 'project':Project.no_workspace_objects.filter(name=a['namespace']).exists(),
-}
-print(json.dumps(rows))
-''', dict(email=n['account']['email'], organization=n['headers']['X-Organization-Id'],
-          workspace=n['headers']['X-Workspace-Id'], namespace=n['namespace']))
-        p.equal(absent, dict(user=False, organization=False, workspace=False, project=False),
-                'target-only relational namespace survived restoration')
-        rows = self.d.clickhouse('SELECT id FROM spans FINAL WHERE trace_id={trace:String} '
-            'AND id={span:String} FORMAT JSONEachRow', params={'trace':n['trace_id'],'span':n['span_id']})
-        p.equal(rows, [], 'target-only collector span survived restoration')
-        s3 = S3_OPERATION.split("if a['action']=='create':", 1)[0] + '''
-from botocore.exceptions import ClientError
-try:
-    s.head_object(Bucket=a['bucket'],Key=a['key'])
-except ClientError as exc:
-    assert exc.response['ResponseMetadata']['HTTPStatusCode']==404
-    absent=True
-else:
-    absent=False
-print(json.dumps({'absent':absent}))
-'''
-        p.equal(self.d.app_python(s3, n['object']), {'absent':True},
-                'target-only object survived restoration')
-        temporal = DJANGO_PREFIX + '''
-import asyncio
-from temporalio.service import RPCError, RPCStatusCode
-from tfc.temporal.common.client import get_client
-async def main():
-    client=await get_client()
-    handle=client.get_workflow_handle(a['id'],run_id=a['run_id'])
-    try:
-        await handle.describe()
-    except RPCError as exc:
-        assert exc.status==RPCStatusCode.NOT_FOUND
-        absent=True
-    else:
-        absent=False
-    print(json.dumps({'absent':absent}))
-asyncio.run(main())
-'''
-        p.equal(self.d.app_python(temporal, dict(id=n['namespace'], run_id=n['workflow']['run_id'])),
-                {'absent':True}, 'target-only Temporal workflow survived restoration')
-        spool = getattr(self.d, 'spool_witness', None)
-        p.need(spool is not None and spool.assert_absent(label) is True,
-               'target-only shared-file absence was not observed')
+        survivors, failed_probes = [], []
+        self.d._diagnostic_data['witness_absence'] = dict(
+            survivors=survivors, failed_probes=failed_probes
+        )
+
+        def relational():
+            present = self.d.app_python(
+                RELATIONAL_ABSENCE,
+                dict(
+                    email=n['account']['email'],
+                    organization=n['headers']['X-Organization-Id'],
+                    workspace=n['headers']['X-Workspace-Id'],
+                    namespace=n['namespace'],
+                ),
+            )
+            relations = ('user', 'organization', 'workspace', 'project')
+            p.need(
+                isinstance(present, dict) and set(present) == set(relations)
+                and all(value in (True, False) for value in present.values()),
+                'invalid relational witness observation',
+            )
+            survivors.extend(kind for kind in relations if present[kind])
+
+        def collector():
+            rows = self.d.clickhouse(
+                'SELECT id FROM spans FINAL WHERE trace_id={trace:String} '
+                'AND id={span:String} FORMAT JSONEachRow',
+                params={'trace': n['trace_id'], 'span': n['span_id']},
+            )
+            p.need(isinstance(rows, list), 'invalid collector witness observation')
+            if rows:
+                survivors.append('collector span')
+
+        def record_absence(kind, result):
+            if result == {'absent': False}:
+                survivors.append(kind)
+            else:
+                p.equal(result, {'absent': True}, 'invalid absence observation')
+
+        def object_store():
+            record_absence('stored object', self.d.app_python(S3_ABSENCE, n['object']))
+
+        def temporal():
+            workflow = dict(id=n['namespace'], run_id=n['workflow']['run_id'])
+            result = self.d.app_python(TEMPORAL_ABSENCE, workflow)
+            record_absence('Temporal workflow', result)
+
+        def shared_files():
+            spool = getattr(self.d, 'spool_witness', None)
+            detail = 'target-only shared-file absence was not observed'
+            p.need(spool is not None, detail)
+            try:
+                absent = spool.assert_absent(label)
+            except ObservedSpoolWitnessError as exc:
+                if exc.safe_detail not in (
+                    'target-only observed-catalog record remains in spool',
+                    'target-only observed-catalog record remains in index',
+                ):
+                    raise
+                absent = False
+            if absent is False:
+                survivors.append('shared-file spool')
+            else:
+                p.need(absent is True, detail)
+
+        first_error = None
+        for store, probe in (
+            ('postgres_app', relational), ('clickhouse', collector),
+            ('object_store', object_store), ('temporal', temporal),
+            ('shared_files', shared_files),
+        ):
+            if time.monotonic() >= self.d.deadline:
+                if first_error is None:
+                    raise p.ManualRelease('suite_timed_out')
+                break
+            try:
+                probe()
+            except Exception as exc:  # noqa: BLE001 - retain the first probe failure
+                failed_probes.append(store)
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
+        p.need(
+            not survivors,
+            'target-only witnesses present after restore: ' + ', '.join(survivors),
+        )
         return True
 
 
@@ -842,6 +1177,122 @@ def copy_retained_files(source, destination, execution):
             shutil.copyfile(path,target)
     for name,digest in execution['files'].items():
         p.equal(hash_path(destination,name),digest,'copied deployment hash differs')
+
+
+def locked_dependency_ref(service, reference, locks):
+    """The name@digest a retained lock fixes for this Compose service, else None.
+
+    Only a lock row for this service, with the same canonical repository and
+    tag as the Compose reference, applies. Any other row is not applied here,
+    so the caller's lock comparison still refuses it.
+    """
+    from deploy.update.manifest import parse_image_ref
+    wanted = parse_image_ref(reference)
+    if wanted.digest is not None or wanted.tag is None:
+        return None
+    rows = []
+    for row in locks or ():
+        if not isinstance(row, dict) or row.get('service') != service:
+            continue
+        image = parse_image_ref(row['image'])
+        if (image.name, image.tag, image.digest) == (wanted.name, wanted.tag, None):
+            rows.append(row)
+    if len(rows) != 1:
+        return None
+    return str(parse_image_ref(wanted.name+'@'+rows[0]['digest']))
+
+
+def pull_compose_image(docker, platform, service, reference, locks=()):
+    """Pull one Compose service image; a locked dependency is pulled by digest.
+
+    Retained Compose files name dependencies by tag (postgres:16). The tag can
+    be pushed again upstream after a release locked the digest it qualified,
+    and pulling the tag would then boot another image. A locked dependency is
+    fetched as name@digest and tagged locally as the Compose reference, so
+    `up --pull never` boots the locked image. Callers still compare the
+    daemon's RepoDigests with the lock. Returns the pinned reference or None.
+    """
+    pinned = locked_dependency_ref(service, reference, locks)
+    if pinned is None:
+        docker('pull','--platform',platform,reference)
+        return None
+    docker('pull','--platform',platform,pinned)
+    docker('image','tag',pinned,reference)
+    return pinned
+
+
+ACCOUNT_EVENTS = (
+    "login_config_save_failed",
+    "login_deactivated_user",
+    "login_infrastructure_unavailable",
+    "login_new_org_flag_failed",
+    "login_unexpected_error",
+    "signup_auto_login",
+    "signup_blocked_update_attempt",
+    "signup_rejected_personal_email",
+    "signup_request",
+    "signup_validation_failed",
+)
+
+
+def artifact_log_summary(*streams):
+    """Count known events and omitted lines without retaining any log payload."""
+    counts = {}
+    dropped = 0
+    for stream in streams:
+        if isinstance(stream, bytes):
+            stream = stream.decode("utf-8", "replace")
+        for line in stream.splitlines():
+            record = re.sub(r"^\d{4}-\d\d-\d\dT\S+ ", "", line).strip()
+            if record.startswith("{"):
+                try:
+                    event = json.loads(record).get("event")
+                except (ValueError, RecursionError):
+                    event = None
+            else:
+                # The console renderer prefixes the event with a timestamp and level.
+                console = re.sub(r"\x1b\[[0-9;]*m", "", record)
+                message = re.sub(
+                    r"^(?:\d{4}-\d\d-\d\dT\S+ )?"
+                    r"\[(?:debug|info|warning|error|critical) *\] +",
+                    "",
+                    console,
+                )
+                event = message.partition(" ")[0]
+            if event in ACCOUNT_EVENTS:
+                counts[event] = counts.get(event, 0) + 1
+            else:
+                dropped += 1
+    return {"events": counts, "dropped_lines": dropped}
+
+
+def redacted_tail(value, secret_values=(), *, limit=8192):
+    """Keep identity-bearing account events as labels, without their payloads."""
+    text = value.decode('utf-8', 'replace') if isinstance(value, bytes) else str(value)
+    identity_field = re.compile(
+        r'\b(?:user_id|email|full_name|company_name|trace_id|span_id)'
+        r'''["']?[ \t]*[:=]''',
+        re.I,
+    )
+
+    def project(line):
+        for event in ACCOUNT_EVENTS:
+            if event in line:
+                return event
+        return 'identity_event' if identity_field.search(line) else line
+
+    text = '\n'.join(project(line) for line in text.split('\n'))
+    secrets = {str(value) for value in secret_values if len(str(value)) >= 6}
+    for secret in sorted(secrets, key=len, reverse=True):
+        text = text.replace(secret, '[REDACTED]')
+    text = re.sub(r'(?i)(bearer\s+)[A-Za-z0-9_.~+/=-]+', r'\1[REDACTED]', text)
+    text = re.sub(
+        r'(?i)((?:password|secret|token|api[_-]?key)["\s:=]+)[^\s,;]+',
+        r'\1[REDACTED]',
+        text,
+    )
+    text = re.sub(r'(?i)(https?://)[^/\s:@]+:[^/\s@]+@', r'\1[REDACTED]@', text)
+    return ''.join(c for c in text if c in '\n\r\t' or ord(c) >= 32)[-limit:]
 
 
 class ShippingRehearsal:
@@ -869,15 +1320,7 @@ class ShippingRehearsal:
         self.shipping_executor_class,self.shipping_restore_class = None,StandaloneRestore
 
     def _redact(self, value, limit=8192):
-        """Diagnostics only. Never include generated passwords/keys or API tokens."""
-        text = value.decode('utf-8', errors='replace') if isinstance(value, bytes) else str(value)
-        for secret in sorted(getattr(self, '_secret_values', ()), key=len, reverse=True):
-            if len(secret) >= 6:
-                text = text.replace(secret, '[REDACTED]')
-        text = re.sub(r'(?i)(bearer\s+)[A-Za-z0-9_.~+/=-]+', r'\1[REDACTED]', text)
-        text = re.sub(r'(?i)((?:password|secret|token|api[_-]?key)["\s:=]+)[^\s,;]+', r'\1[REDACTED]', text)
-        text = re.sub(r'(?i)(https?://)[^/\s:@]+:[^/\s@]+@', r'\1[REDACTED]@', text)
-        return ''.join(c for c in text if c in '\n\r\t' or ord(c) >= 32)[-limit:]
+        return redacted_tail(value, getattr(self, '_secret_values', ()), limit=limit)
 
     def _phase(self, name, operation, *args, **kwargs):
         started = time.monotonic()
@@ -925,9 +1368,24 @@ class ShippingRehearsal:
                 sample['containers'][service] = dict(status=state.get('Status'),
                     health=state.get('Health', {}).get('Status'), oom_killed=state.get('OOMKilled'),
                     exit_code=state.get('ExitCode'), restart_count=record['RestartCount'])
-                logs = inst.docker_run('logs', '--timestamps', '--tail', '60', record['Id'], check=False)
-                self._diagnostic_data['product_logs'][service] = dict(
-                    stdout=self._redact(logs.stdout)[-65536:], stderr=self._redact(logs.stderr)[-65536:])
+                logs = inst.docker_run(
+                    "logs",
+                    "--timestamps",
+                    "--tail",
+                    "60",
+                    record["Id"],
+                    check=False,
+                )
+                self._diagnostic_data["product_logs"][service] = {
+                    "stdout": artifact_log_summary(logs.stdout),
+                    "stderr": artifact_log_summary(logs.stderr),
+                }
+                if logs.returncode:
+                    # The status file is a separate read: a failed log read
+                    # leaves bootstrap and migration diagnostics available.
+                    self._diagnostic_data["collection_errors"].append(
+                        {"kind": "log_read_failed"}
+                    )
                 if service == 'app' and state.get('Running'):
                     result = inst.docker_run('exec', record['Id'], 'cat', '/run/futureagi/status.json', check=False)
                     if result.returncode == 0:
@@ -946,7 +1404,7 @@ class ShippingRehearsal:
                 refusal=producer().failure_diagnostics(exc)['refusal_code'],
                 # ObservationFailure's closed vocabulary (timeout, output_limit, ...).
                 kind=kind if isinstance(kind, str) and re.fullmatch(r'[a-z_]{1,40}', kind) else None))
-            self._diagnostic_data['collection_errors'] = self._diagnostic_data['collection_errors'][-16:]
+        del self._diagnostic_data["collection_errors"][:-16]
         self._diagnostic_data['resources'].append(sample)
         self._diagnostic_data['resources'] = self._diagnostic_data['resources'][-128:]
 
@@ -997,7 +1455,7 @@ class ShippingRehearsal:
         finally:
             for sock in sockets: sock.close()
         values.update(self.ports,COMPOSE_PROJECT_NAME=self.project,COMPOSE_PROFILES='',GOOGLE_APPLICATION_CREDENTIALS='/dev/null',
-            FUTURE_AGI_TELEMETRY_DISABLED='true',FUTURE_AGI_VERSION=self.row.release.manifest['version'])
+            FUTURE_AGI_VERSION=self.row.release.manifest['version'], **REHEARSAL_TELEMETRY, **REHEARSAL_SIGNUP)
         values['INTEGRATION_ENCRYPTION_KEY']=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
         for key in ('SECRET_KEY','REDIS_PASSWORD','PG_PASSWORD','CH_PASSWORD','MINIO_ROOT_PASSWORD','AGENTCC_INTERNAL_API_KEY','AGENTCC_ADMIN_TOKEN'):
             values[key]=secrets.token_hex(32)
@@ -1022,6 +1480,8 @@ class ShippingRehearsal:
         p.equal(daemon_info['OSType']+'/'+arch,self.row.platform,'native product rehearsal required')
         model=self.installation.config(refresh=True)
         p.need(set(model['services'])=={'app','postgres','clickhouse'} and set(model['volumes'])==set(p.VOLUME_ROLES),'unsupported rehearsal model')
+        require_rehearsal_telemetry(model)
+        require_rehearsal_signup_open(model)
         for service in model['services'].values():
             p.need(not service.get('build') and service.get('restart','no') in ('no','unless-stopped') and not service.get('privileged'),'unsupported rehearsal model')
             for mount in service.get('volumes',[]):
@@ -1031,7 +1491,8 @@ class ShippingRehearsal:
         from deploy.update.manifest import parse_image_ref
         dependencies=[]
         for name,service in model['services'].items():
-            self.installation.docker_run('pull','--platform',self.row.platform,service['image'])
+            pull_compose_image(self.installation.docker_run,self.row.platform,name,service['image'],
+                               () if name=='app' else self.dependencies)
             inspection=self._json('image','inspect',service['image'])[0]
             p.equal(inspection['Os']+'/'+inspection['Architecture'],self.row.platform,'non-native image')
             if name=='app':
@@ -1103,6 +1564,19 @@ class ShippingRehearsal:
         finally:
             self._collect_diagnostics()
 
+    def _record_product_failure(self, operation, result, *, script_sha256=None):
+        from deploy.update.processes import stderr_class
+
+        entry = dict(
+            operation=operation,
+            exit_code=result.returncode,
+            stderr_class=stderr_class(result.stderr),
+        )
+        if script_sha256 is not None:
+            entry['script_sha256'] = script_sha256
+        operations = self._diagnostic_data['product_operations']
+        self._diagnostic_data['product_operations'] = [*operations[-7:], entry]
+
     def app_python(self,source,argument):
         p=producer()
         app=next(r['id'] for r in self.installation.containers() if r['service']=='app')
@@ -1112,20 +1586,39 @@ class ShippingRehearsal:
             input=p.canonical_json(argument),cwd=str(self.root),env=self.installation.subprocess_env(),
             capture_output=True,timeout=180)
         if result.returncode != 0:
-            self._diagnostic_data['product_operations'].append(dict(
-                script_sha256=p.sha(source.encode()), exit_code=result.returncode,
-                stderr=self._redact(result.stderr, 4096)))
-            self._diagnostic_data['product_operations'] = self._diagnostic_data['product_operations'][-8:]
+            operation = {
+                RELATIONAL_ABSENCE: 'relational_absence',
+                S3_ABSENCE: 'object_store_absence',
+                TEMPORAL_ABSENCE: 'temporal_absence',
+            }.get(source, 'app_python')
+            self._record_product_failure(
+                operation, result, script_sha256=p.sha(source.encode())
+            )
             self._collect_diagnostics()
+            if _complete_output_before_shutdown_crash(result):
+                raise ProductShutdownCrash('product witness operation crashed at interpreter exit after complete output')
         p.need(result.returncode==0,'product witness operation failed')
         return decode_product_output(result.stdout)
 
-    def clickhouse(self,sql,*,params=None):
-        cid=next(r['id'] for r in self.installation.containers() if r['service']=='clickhouse')
-        argv=['exec',cid,'clickhouse-client','--user',self.installation.env.get('CH_USERNAME','default'),
-              '--password',self.installation.env.get('CH_PASSWORD',''),'--query',sql]
-        argv.extend('--param_'+k+'='+v for k,v in (params or {}).items())
-        return [json.loads(line) for line in self._docker(*argv).splitlines() if line.strip()]
+    def clickhouse(self, sql, *, params=None):
+        from deploy.update.install import InstallError
+
+        cid = next(
+            row['id'] for row in self.installation.containers()
+            if row['service'] == 'clickhouse'
+        )
+        argv = [
+            'exec', cid, 'clickhouse-client',
+            '--user', self.installation.env.get('CH_USERNAME', 'default'),
+            '--password', self.installation.env.get('CH_PASSWORD', ''),
+            '--query', sql,
+        ]
+        argv.extend('--param_' + k + '=' + v for k, v in (params or {}).items())
+        result = self.installation.docker_run(*argv, check=False)
+        if result.returncode:
+            self._record_product_failure('clickhouse_read', result)
+            raise InstallError('ClickHouse witness read failed')
+        return [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
 
     def pending_migration_tables(self):
         # Must be captured from the target's real MigrationLoader/model state
@@ -1149,6 +1642,14 @@ class ShippingRehearsal:
                 {name: known.get(name) for name in ('database','app_label','model','table')},
                 requested_rows=rows if type(rows) is int and 0 <= rows <= 100000000 else None)
                 if known is not None else None)
+        if (entry.get('database')=='postgres' and entry.get('table') in INVESTIGATION_REFERENCE_SHARED_TABLES
+                and ERROR_FEED_REFERENCE_MODELS.get(key)==entry.get('table')
+                and any(row.get('database')=='postgres' and row.get('table') in INVESTIGATION_REFERENCE_MODELS.values()
+                        for row in getattr(self, 'reference_registry', None) or ())):
+            # The investigation fixture also writes these Error Feed tables, which
+            # registry order measures first. Seed-time and pre-backup measurements
+            # must be equal, so complete that family before this table is seeded.
+            self.seed_investigation_reference_family(rows)
         if key in USAGE_REFERENCE_MODELS or entry.get('table') in USAGE_REFERENCE_MODELS.values():
             if (entry.get('database')=='postgres' and key in USAGE_REFERENCE_MODELS
                     and entry.get('table')==USAGE_REFERENCE_MODELS[key]):
@@ -1169,6 +1670,58 @@ class ShippingRehearsal:
                     and entry.get('table')==EVAL_TASK_REFERENCE_MODELS[key]):
                 return self.seed_eval_task_reference(rows)
             raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in INVESTIGATION_REFERENCE_MODELS or entry.get('table') in INVESTIGATION_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in INVESTIGATION_REFERENCE_MODELS
+                    and entry.get('table')==INVESTIGATION_REFERENCE_MODELS[key]):
+                return self.seed_investigation_reference_family(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in CALL_SNAPSHOT_REFERENCE_MODELS or entry.get('table') in CALL_SNAPSHOT_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in CALL_SNAPSHOT_REFERENCE_MODELS
+                    and entry.get('table')==CALL_SNAPSHOT_REFERENCE_MODELS[key]):
+                return self.seed_call_snapshot_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in TEST_EXECUTION_REFERENCE_MODELS or entry.get('table') in TEST_EXECUTION_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in TEST_EXECUTION_REFERENCE_MODELS
+                    and entry.get('table')==TEST_EXECUTION_REFERENCE_MODELS[key]):
+                if any(row.get('database')=='postgres' and row.get('table') in CALL_SNAPSHOT_REFERENCE_MODELS.values()
+                       for row in getattr(self, 'reference_registry', None) or ()):
+                    self.seed_call_snapshot_reference(rows)
+                return self.seed_test_execution_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in CALL_EXECUTION_REFERENCE_MODELS or entry.get('table') in CALL_EXECUTION_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in CALL_EXECUTION_REFERENCE_MODELS
+                    and entry.get('table')==CALL_EXECUTION_REFERENCE_MODELS[key]):
+                # The snapshot fixture also writes calls, so it goes first; the
+                # calls then hang off the test execution fixture's own rows.
+                if any(row.get('database')=='postgres' and row.get('table') in CALL_SNAPSHOT_REFERENCE_MODELS.values()
+                       for row in getattr(self, 'reference_registry', None) or ()):
+                    self.seed_call_snapshot_reference(rows)
+                self.seed_test_execution_reference(rows)
+                return self.seed_call_execution_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_ROW_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_ROW_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_ROW_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_ROW_REFERENCE_MODELS[key]):
+                return self.seed_model_hub_row_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_QUEUEITEM_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_QUEUEITEM_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_QUEUEITEM_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_QUEUEITEM_REFERENCE_MODELS[key]):
+                self.seed_model_hub_row_reference(rows)
+                return self.seed_model_hub_queueitem_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_SCORE_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_SCORE_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_SCORE_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_SCORE_REFERENCE_MODELS[key]):
+                self.seed_model_hub_row_reference(rows)
+                return self.seed_model_hub_score_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_CELL_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_CELL_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_CELL_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_CELL_REFERENCE_MODELS[key]):
+                self.seed_model_hub_row_reference(rows)
+                return self.seed_model_hub_cell_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
         if entry['database']!='postgres' or key not in APPEND_ONLY_MODELS:
             # A6 needs product-specific distributions for each registered table.
             # Never create a generic all-default row or silently skip a table.
@@ -1183,6 +1736,18 @@ class ShippingRehearsal:
 
     def seed_usage_reference(self, rows):
         return seed_usage_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
+
+    def seed_investigation_reference_family(self, rows):
+        return seed_investigation_reference_family(self, rows, prefix=DJANGO_PREFIX, producer=producer())
+
+    def seed_call_snapshot_reference(self, rows):
+        return seed_call_snapshot_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
+
+    def seed_test_execution_reference(self, rows):
+        return seed_test_execution_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
+
+    def seed_call_execution_reference(self, rows):
+        return seed_call_execution_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
 
     def seed_error_feed_reference_family(self, rows):
         """Build the whole graph once; later callbacks can only re-verify it.
@@ -1261,6 +1826,162 @@ class ShippingRehearsal:
                 counts=dict(counts), cohorts=dict(cohorts)))
         self._error_feed_reference = dict(state, counts=dict(counts), cohorts=dict(cohorts))
         del self._error_feed_reference_pending
+
+    def _verify_model_hub_reference(self, arguments, *, verify_program, expected_cohorts, require):
+        totals = {}
+        program = DJANGO_PREFIX + verify_program
+        for start in range(0, arguments['rows'], MODEL_HUB_REFERENCE_CHUNK_ROWS):
+            stop = min(start + MODEL_HUB_REFERENCE_CHUNK_ROWS, arguments['rows'])
+            result = self.app_python(program, dict(arguments, start=start, stop=stop))
+            require(isinstance(result, dict) and isinstance(result.get('cohorts'), dict))
+            for name, count in result['cohorts'].items():
+                require(name in expected_cohorts and type(count) is int and 0 < count <= stop - start)
+                totals[name] = totals.get(name, 0) + count
+        require(totals == expected_cohorts)
+        return totals
+
+    def _seed_model_hub_reference(
+        self, rows, *, state_attr, table_name, operation, prepare_program,
+        chunk_program, verify_program, plan_fn, require_row_parent=False,
+    ):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        require(type(rows) is int and 100000 <= rows <= 100000000)
+        namespaces = getattr(getattr(self, 'witnesses', None), 'namespaces', None)
+        require(isinstance(namespaces, dict))
+        source = namespaces.get('source')
+        require(isinstance(source, dict) and isinstance(source.get('headers'), dict))
+        arguments = dict(
+            namespace=source.get('namespace'),
+            organization_id=source['headers'].get('X-Organization-Id'),
+            workspace_id=source['headers'].get('X-Workspace-Id'),
+        )
+        require(all(isinstance(value, str) and bool(value) for value in arguments.values()))
+        arguments['rows'] = rows
+        if require_row_parent:
+            require(getattr(self, '_model_hub_row_reference', None) == arguments)
+        expected_cohorts = plan_fn(rows)
+        complete = getattr(self, state_attr, None)
+        if complete is not None:
+            require(complete == arguments)
+            return self._verify_model_hub_reference(
+                arguments, verify_program=verify_program, expected_cohorts=expected_cohorts, require=require
+            )
+        require(self.app_python(DJANGO_PREFIX + prepare_program, arguments) == {'ready': True})
+        chunk_seconds = []
+        full_chunk = DJANGO_PREFIX + chunk_program
+        for start in range(0, rows, MODEL_HUB_REFERENCE_CHUNK_ROWS):
+            began = time.monotonic()
+            result = self.app_python(
+                full_chunk,
+                dict(arguments, start=start, stop=min(start + MODEL_HUB_REFERENCE_CHUNK_ROWS, rows)),
+            )
+            chunk_seconds.append(time.monotonic() - began)
+            require(isinstance(result, dict) and type(result.get('skipped')) is bool)
+        cohorts = self._verify_model_hub_reference(
+            arguments, verify_program=verify_program, expected_cohorts=expected_cohorts, require=require
+        )
+        if getattr(self, 'corpus', None) is not None:
+            self.corpus.setdefault('reference_seed_operations', []).append(dict(
+                table=table_name, operation=operation, version=1, requested_rows=rows,
+                chunks=len(chunk_seconds), chunk_seconds=chunk_seconds,
+                counts={table_name: rows}, cohorts=cohorts,
+            ))
+        setattr(self, state_attr, arguments)
+        return cohorts
+
+    def verify_model_hub_row_reference(self):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        arguments = getattr(self, '_model_hub_row_reference', None)
+        require(arguments is not None)
+        return self._verify_model_hub_reference(
+            arguments, verify_program=MODEL_HUB_ROW_REFERENCE_VERIFY,
+            expected_cohorts=model_hub_row_reference_plan(arguments['rows']), require=require,
+        )
+
+    def seed_model_hub_row_reference(self, rows):
+        return self._seed_model_hub_reference(
+            rows, state_attr='_model_hub_row_reference', table_name='model_hub_row',
+            operation='model_hub_row_reference_fixture',
+            prepare_program=MODEL_HUB_ROW_REFERENCE_PREPARE,
+            chunk_program=MODEL_HUB_ROW_REFERENCE_CHUNK,
+            verify_program=MODEL_HUB_ROW_REFERENCE_VERIFY,
+            plan_fn=model_hub_row_reference_plan,
+        )
+
+    def verify_model_hub_queueitem_reference(self):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        arguments = getattr(self, '_model_hub_queueitem_reference', None)
+        require(arguments is not None)
+        return self._verify_model_hub_reference(
+            arguments, verify_program=MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY,
+            expected_cohorts=model_hub_queueitem_reference_plan(arguments['rows']), require=require,
+        )
+
+    def seed_model_hub_queueitem_reference(self, rows):
+        return self._seed_model_hub_reference(
+            rows, state_attr='_model_hub_queueitem_reference', table_name='model_hub_queueitem',
+            operation='model_hub_queueitem_reference_fixture',
+            prepare_program=MODEL_HUB_QUEUEITEM_REFERENCE_PREPARE,
+            chunk_program=MODEL_HUB_QUEUEITEM_REFERENCE_CHUNK,
+            verify_program=MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY,
+            plan_fn=model_hub_queueitem_reference_plan,
+            require_row_parent=True,
+        )
+
+    def verify_model_hub_score_reference(self):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        arguments = getattr(self, '_model_hub_score_reference', None)
+        require(arguments is not None)
+        return self._verify_model_hub_reference(
+            arguments, verify_program=MODEL_HUB_SCORE_REFERENCE_VERIFY,
+            expected_cohorts=model_hub_score_reference_plan(arguments['rows']), require=require,
+        )
+
+    def seed_model_hub_score_reference(self, rows):
+        return self._seed_model_hub_reference(
+            rows, state_attr='_model_hub_score_reference', table_name='model_hub_score',
+            operation='model_hub_score_reference_fixture',
+            prepare_program=MODEL_HUB_SCORE_REFERENCE_PREPARE,
+            chunk_program=MODEL_HUB_SCORE_REFERENCE_CHUNK,
+            verify_program=MODEL_HUB_SCORE_REFERENCE_VERIFY,
+            plan_fn=model_hub_score_reference_plan,
+            require_row_parent=True,
+        )
+
+    def verify_model_hub_cell_reference(self):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        arguments = getattr(self, '_model_hub_cell_reference', None)
+        require(arguments is not None)
+        return self._verify_model_hub_reference(
+            arguments, verify_program=MODEL_HUB_CELL_REFERENCE_VERIFY,
+            expected_cohorts=model_hub_cell_reference_plan(arguments['rows']), require=require,
+        )
+
+    def seed_model_hub_cell_reference(self, rows):
+        return self._seed_model_hub_reference(
+            rows, state_attr='_model_hub_cell_reference', table_name='model_hub_cell',
+            operation='model_hub_cell_reference_fixture',
+            prepare_program=MODEL_HUB_CELL_REFERENCE_PREPARE,
+            chunk_program=MODEL_HUB_CELL_REFERENCE_CHUNK,
+            verify_program=MODEL_HUB_CELL_REFERENCE_VERIFY,
+            plan_fn=model_hub_cell_reference_plan,
+            require_row_parent=True,
+        )
 
     def measure_reference_table(self,entry):
         p=producer()

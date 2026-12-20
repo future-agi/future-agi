@@ -514,6 +514,18 @@ class TestClickHouseSchema:
         # trace_dict should come before tracer_trace
         assert drop_names.index("trace_dict") < drop_names.index("tracer_trace")
 
+    def test_usage_cdc_bootstrap_uses_legacy_keeper_path(self):
+        from tracer.services.clickhouse.schema import CDC_USAGE_APICALLLOG
+
+        hosted_path = "/clickhouse/tables/{shard}/default/usage_apicalllog"
+        expected_engine = (
+            "ReplicatedReplacingMergeTree("
+            "'/clickhouse/tables/{shard}/usage_apicalllog', "
+            "'{replica}', _peerdb_version)"
+        )
+        assert hosted_path not in CDC_USAGE_APICALLLOG
+        assert expected_engine in CDC_USAGE_APICALLLOG
+
     def test_schema_ddl_contains_peerdb_columns(self):
         """CDC observation span table must contain PeerDB meta-columns."""
         from tracer.services.clickhouse.schema import CDC_OBSERVATION_SPAN
@@ -951,7 +963,7 @@ class TestClickHouseFilterBuilder:
             ]
         )
 
-        assert "trace_id IN" in where
+        assert "(project_id, trace_id) IN (SELECT project_id, trace_id FROM" in where
         assert "project_id IN %(project_ids)s" in where
         assert "project_id = %(project_id)s" not in where
         assert "project_id" not in params
@@ -974,6 +986,7 @@ class TestClickHouseFilterBuilder:
                 }
             ]
         )
+        assert "trace_id IN (SELECT trace_id FROM" in where_pid
         assert "project_id = %(project_id)s" in where_pid
         assert "project_id IN %(project_ids)s" not in where_pid
 
@@ -2698,10 +2711,11 @@ class TestTimeSeriesQueryBuilder:
     # so the states become unreadable and the query degrades to a full scan.
 
     def test_agg_query_filters_on_the_hour_key_expression(self):
-        """The window predicate must sit on the states' own key expression.
+        """The whole-hour predicate must sit on the states' own key expression.
 
-        This is also the boundary the retired rollup used (`hour >= from AND
-        hour < to`), so which rows land in which bucket does not change.
+        Whole hours are bounded by the start rounded up and the end rounded
+        down to the hour; the partial hours at either edge are read from raw
+        rows, so the window is `[start, end)` rather than hour-floored.
         """
         from tracer.services.clickhouse.query_builders import TimeSeriesQueryBuilder
 
@@ -2709,8 +2723,14 @@ class TestTimeSeriesQueryBuilder:
             project_id="test-project-id", filters=[], interval="hour"
         )
         query, _ = builder.build()
-        assert "toStartOfHour(start_time) >= %(start_date)s" in query
-        assert "toStartOfHour(start_time) < %(end_date)s" in query
+        start = "toDateTime(%(start_date)s, 'UTC')"
+        end = "toDateTime(%(end_date)s, 'UTC')"
+        aligned_start = f"toStartOfHour({start} + toIntervalSecond(3599))"
+        aligned_end = f"toStartOfHour({end})"
+        assert f"toStartOfHour(start_time) >= {aligned_start}" in query
+        assert f"toStartOfHour(start_time) < {aligned_end}" in query
+        assert f"start_time < least({aligned_start}, {end})" in query
+        assert f"start_time >= greatest({aligned_end}, {aligned_start})" in query
         assert "start_time >= %(start_date)s" not in query
 
     def test_agg_query_does_not_filter_on_is_deleted(self):
@@ -2836,6 +2856,40 @@ class TestTimeSeriesQueryBuilder:
         assert result["input_tokens"] == result["prompt_tokens"]
         assert result["output_tokens"] == result["completion_tokens"]
         assert result["total_tokens"] == result["tokens"]
+
+    def test_format_result_emits_explicit_utc_offsets(self):
+        """Graph timestamps keep their instant on the response wire."""
+        from datetime import UTC, datetime, timedelta, timezone
+
+        from tracer.services.clickhouse.query_builders import TimeSeriesQueryBuilder
+
+        plus_0530 = timezone(timedelta(hours=5, minutes=30))
+        builder = TimeSeriesQueryBuilder(
+            project_id="test-project-id",
+            filters=[],
+            interval="hour",
+            start_date=datetime(2026, 9, 1, 10, tzinfo=UTC),
+            end_date=datetime(2026, 9, 1, 16, 30, tzinfo=plus_0530),
+        )
+        rows = [
+            {
+                "time_bucket": datetime(2026, 9, 1, 15, 30, tzinfo=plus_0530),
+                "avg_latency": 12,
+                "total_tokens": 0,
+                "avg_cost": 0,
+                "traffic_count": 1,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "error_rate": 0,
+            }
+        ]
+
+        result = builder.format_result(rows, columns=[])
+
+        assert result["latency"] == [
+            {"timestamp": "2026-09-01T10:00:00+00:00", "value": 12, "latency": 0},
+            {"timestamp": "2026-09-01T11:00:00+00:00", "value": 0, "latency": 0},
+        ]
 
     def test_format_result_preserves_values_from_dict_rows(self):
         """Dict-row path (returned by execute_ch_query) must round-trip values.
@@ -4243,7 +4297,11 @@ class TestSessionListQueryBuilder:
 
 @pytest.mark.unit
 class TestUserListQueryBuilder:
-    def test_eval_pass_rate_join_keeps_eval_trace_id_indexable(self):
+    def test_eval_pass_rate_join_compares_eval_trace_id_to_cast_page_key(self):
+        """The eval table's own trace_id is compared to the page key cast to
+        its declared type, and empty page keys are excluded. Read volume is
+        not asserted here; the eval table is still read in full under FINAL.
+        """
         from tracer.services.clickhouse.query_builders.user_list import (
             UserListQueryBuilder,
         )
@@ -4261,8 +4319,14 @@ class TestUserListQueryBuilder:
             allowed_eval_config_ids=["00000000-0000-0000-0000-000000000004"],
         )
 
-        assert "eval_scan.trace_id = toUUIDOrNull(ut.trace_id)" in query
+        assert "ON eval_scan.trace_id = accurateCastOrNull(ut.trace_id," in query
+        assert "AS probe LIMIT 0" in query
         assert "toString(eval_scan.trace_id)" not in query
+        # String loggers store trace-less evals as ''; an empty page key must
+        # not join them. INNER JOIN, so the filter cannot drop a user that has
+        # another matching trace.
+        assert "AND ut.trace_id != ''" in query.rsplit("WHERE", 1)[-1]
+        assert "eval_scan.trace_id != ''" not in query
 
     def test_build_excludes_eval_pass_rate_cte(self):
         from tracer.services.clickhouse.query_builders.user_list import (
@@ -6648,7 +6712,7 @@ class TestEvalMetricsQueryBuilderExtended:
         assert "sumMerge" not in query
 
     def test_pass_fail_raw_query(self):
-        """Pass/fail raw query should use avg(CASE WHEN output_bool ...)."""
+        """Pass/fail raw query should exclude unresolved verdicts."""
         from tracer.services.clickhouse.query_builders import EvalMetricsQueryBuilder
 
         builder = EvalMetricsQueryBuilder(
@@ -6660,6 +6724,11 @@ class TestEvalMetricsQueryBuilderExtended:
         query, _ = builder.build()
         assert "output_bool" in query
         assert "tracer_eval_logger" in query
+        assert "avgIf(" in query
+        assert "output_bool IS NOT NULL" in query
+        assert "count() AS primary_traffic" in query
+        assert "countIf(output_bool IS NOT NULL) AS primary_traffic" not in query
+        assert "CASE WHEN output_bool = 1 THEN 100.0 ELSE 0.0 END" not in query
 
     def test_choices_query_with_choices(self):
         """Choices query should parse the JSON-string choice list before has()."""
@@ -7705,6 +7774,16 @@ class TestVoiceCallListQueryBuilder:
         query, params = builder.build_annotation_query([], ["label-1"])
         assert query == ""
 
+    @staticmethod
+    def _dev_read_state():
+        """Pin NOT_READY: the dev statement, built with no read-state probe."""
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+            pinned_read_state,
+        )
+
+        return pinned_read_state(TrajectoryReadState.NOT_READY)
+
     def test_child_spans_query(self):
         """Phase 4 should fetch non-root spans for given trace_ids."""
         from tracer.services.clickhouse.query_builders.voice_call_list import (
@@ -7712,7 +7791,8 @@ class TestVoiceCallListQueryBuilder:
         )
 
         builder = VoiceCallListQueryBuilder(project_id="test-project-id")
-        query, params = builder.build_child_spans_query(["trace-1", "trace-2"])
+        with self._dev_read_state():
+            query, params = builder.build_child_spans_query(["trace-1", "trace-2"])
         assert "parent_span_id IS NOT NULL" in query
         assert "trace_id IN %(trace_ids)s" in query
         assert params["trace_ids"] == ("trace-1", "trace-2")
@@ -7854,6 +7934,17 @@ class TestVoiceCallListPhase1bMigration:
 
         return inspect.getsource(TraceView._list_voice_calls_clickhouse)
 
+    @staticmethod
+    def _dev_read_state():
+        """Pin NOT_READY: the dev statement these pins were written for,
+        built with no read-state probe (no database here)."""
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+            pinned_read_state,
+        )
+
+        return pinned_read_state(TrajectoryReadState.NOT_READY)
+
     def test_phase_1b_does_not_query_legacy_cdc_mirror(self):
         """The Phase 1b hydration must NOT read `tracer_observation_span`.
 
@@ -7886,12 +7977,13 @@ class TestVoiceCallListPhase1bMigration:
         )
 
         src = self._voice_list_source()
-        query, _ = VoiceCallListQueryBuilderV2(
-            project_id=self._ROOT_IDENTITY[0]
-        ).build_content_query(
-            ["root-1"],
-            root_identities=[self._ROOT_IDENTITY],
-        )
+        with self._dev_read_state():
+            query, _ = VoiceCallListQueryBuilderV2(
+                project_id=self._ROOT_IDENTITY[0]
+            ).build_content_query(
+                ["root-1"],
+                root_identities=[self._ROOT_IDENTITY],
+            )
         assert "FROM spans FINAL" not in src
         assert "FROM spans FINAL" not in query
         assert "FROM spans" in query
@@ -7916,9 +8008,10 @@ class TestVoiceCallListPhase1bMigration:
             VoiceCallListQueryBuilderV2,
         )
 
-        query, _ = VoiceCallListQueryBuilderV2(
-            project_id=self._ROOT_IDENTITY[0]
-        ).build_content_query(["root-1"], root_identities=[self._ROOT_IDENTITY])
+        with self._dev_read_state():
+            query, _ = VoiceCallListQueryBuilderV2(
+                project_id=self._ROOT_IDENTITY[0]
+            ).build_content_query(["root-1"], root_identities=[self._ROOT_IDENTITY])
         assert "AS span_attributes" in query
         assert "AS attrs_string" in query
         assert "AS attrs_number" in query
@@ -7954,12 +8047,13 @@ class TestVoiceCallListPhase1bMigration:
             VoiceCallListQueryBuilderV2,
         )
 
-        query, params = VoiceCallListQueryBuilderV2(
-            project_id=self._ROOT_IDENTITY[0]
-        ).build_content_query(
-            ["root-1"],
-            root_identities=[self._ROOT_IDENTITY],
-        )
+        with self._dev_read_state():
+            query, params = VoiceCallListQueryBuilderV2(
+                project_id=self._ROOT_IDENTITY[0]
+            ).build_content_query(
+                ["root-1"],
+                root_identities=[self._ROOT_IDENTITY],
+            )
         assert "project_id = %(project_id)s" in query, (
             "Phase 1b must scope by project_id so the primary key can prune."
         )
@@ -8638,6 +8732,16 @@ class TestVoiceCallListQueryBuilderComprehensive:
     # Phase 4: Child spans — edge cases
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _dev_read_state():
+        """Pin NOT_READY: the dev statement, built with no read-state probe."""
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+            pinned_read_state,
+        )
+
+        return pinned_read_state(TrajectoryReadState.NOT_READY)
+
     def test_child_spans_query_scopes_to_project(self):
         """Child spans query should scope by project_id."""
         from tracer.services.clickhouse.query_builders.voice_call_list import (
@@ -8645,7 +8749,8 @@ class TestVoiceCallListQueryBuilderComprehensive:
         )
 
         builder = VoiceCallListQueryBuilder(project_id="proj-1")
-        query, params = builder.build_child_spans_query(["trace-1"])
+        with self._dev_read_state():
+            query, params = builder.build_child_spans_query(["trace-1"])
         assert "project_id = %(project_id)s" in query
         assert params["project_id"] == "proj-1"
 
@@ -8656,7 +8761,8 @@ class TestVoiceCallListQueryBuilderComprehensive:
         )
 
         builder = VoiceCallListQueryBuilder(project_id="proj-1")
-        query, _ = builder.build_child_spans_query(["trace-1"])
+        with self._dev_read_state():
+            query, _ = builder.build_child_spans_query(["trace-1"])
         assert "is_deleted = 0" in query
 
     def test_child_spans_query_orders_by_start_time(self):
@@ -8666,7 +8772,8 @@ class TestVoiceCallListQueryBuilderComprehensive:
         )
 
         builder = VoiceCallListQueryBuilder(project_id="proj-1")
-        query, _ = builder.build_child_spans_query(["trace-1"])
+        with self._dev_read_state():
+            query, _ = builder.build_child_spans_query(["trace-1"])
         assert "ORDER BY start_time ASC" in query
 
     def test_child_spans_query_selects_span_columns(self):
@@ -8676,7 +8783,8 @@ class TestVoiceCallListQueryBuilderComprehensive:
         )
 
         builder = VoiceCallListQueryBuilder(project_id="proj-1")
-        query, _ = builder.build_child_spans_query(["trace-1"])
+        with self._dev_read_state():
+            query, _ = builder.build_child_spans_query(["trace-1"])
         for col in [
             "id",
             "trace_id",
@@ -8701,7 +8809,8 @@ class TestVoiceCallListQueryBuilderComprehensive:
 
         trace_ids = [f"trace-{i}" for i in range(100)]
         builder = VoiceCallListQueryBuilder(project_id="proj-1")
-        _, params = builder.build_child_spans_query(trace_ids)
+        with self._dev_read_state():
+            _, params = builder.build_child_spans_query(trace_ids)
         assert len(params["trace_ids"]) == 100
 
     # ------------------------------------------------------------------
@@ -9776,157 +9885,6 @@ class TestSessionTimeSeriesQueryBuilder:
 
 
 # ============================================================================
-# 24. Session Analytics Query Builder Tests
-# ============================================================================
-
-
-@pytest.mark.unit
-class TestSessionAnalyticsQueryBuilder:
-    """Test SessionAnalyticsQueryBuilder for all query methods."""
-
-    PROJECT_ID = "test-project-id"
-
-    def _make_builder(self, **kwargs):
-        from tracer.services.clickhouse.query_builders.session_analytics import (
-            SessionAnalyticsQueryBuilder,
-        )
-
-        return SessionAnalyticsQueryBuilder(project_id=self.PROJECT_ID, **kwargs)
-
-    def test_build_raises_not_implemented(self):
-        """build() should raise NotImplementedError."""
-        builder = self._make_builder()
-        with pytest.raises(NotImplementedError):
-            builder.build()
-
-    # -- Session metrics query --
-
-    def test_session_metrics_query_structure(self):
-        """Session metrics should aggregate by trace_session_id."""
-        builder = self._make_builder()
-        query, params = builder.build_session_metrics_query(["sess-1", "sess-2"])
-        assert "trace_session_id" in query
-        # Remap-aware: groups by the survivor-resolved session id.
-        assert "id_remap.survivor_id" in query
-        assert "GROUP BY" in query
-        assert "count(DISTINCT trace_id)" in query
-        assert "sum(total_tokens)" in query
-        assert "sum(cost)" in query
-        assert params["session_ids"] == ["sess-1", "sess-2"]
-
-    def test_session_metrics_query_selects_time_columns(self):
-        """Session metrics should include first/last trace time."""
-        builder = self._make_builder()
-        query, _ = builder.build_session_metrics_query(["sess-1"])
-        assert "first_trace_time" in query
-        assert "last_trace_time" in query
-        assert "started_at" in query
-        assert "ended_at" in query
-
-    def test_session_metrics_query_has_project_filter(self):
-        """Session metrics should filter by project_id."""
-        builder = self._make_builder()
-        query, params = builder.build_session_metrics_query(["sess-1"])
-        assert "project_id" in query
-        assert params["project_id"] == self.PROJECT_ID
-
-    # -- Session navigation query --
-
-    def test_session_navigation_query_structure(self):
-        """Navigation query should list all sessions ordered by start time."""
-        builder = self._make_builder()
-        query, params = builder.build_session_navigation_query()
-        assert "trace_session_id" in query
-        assert "GROUP BY trace_session_id" in query
-        assert "ORDER BY started_at DESC" in query
-        # UUID-vs-empty-string makes CH raise Code 376 (Cannot parse uuid).
-        assert "trace_session_id != ''" not in query
-        assert "trace_session_id IS NOT NULL" in query
-
-    def test_session_navigation_has_aggregate_columns(self):
-        """Navigation query should include count, tokens, cost."""
-        builder = self._make_builder()
-        query, _ = builder.build_session_navigation_query()
-        assert "count(DISTINCT trace_id)" in query
-        assert "sum(total_tokens)" in query
-        assert "sum(cost)" in query
-
-    def test_session_navigation_excludes_nil_uuid(self):
-        """Navigation query should exclude the ClickHouse nil UUID."""
-        builder = self._make_builder()
-        query, _ = builder.build_session_navigation_query()
-        assert "00000000-0000-0000-0000-000000000000" in query
-
-    # -- User stats query --
-
-    def test_user_stats_query_structure(self):
-        """User stats should aggregate by end_user_id."""
-        builder = self._make_builder()
-        query, params = builder.build_user_stats_query("user-123")
-        assert "end_user_id" in query
-        assert params["user_id"] == "user-123"
-        assert "session_count" in query
-        assert "total_tokens" in query
-        assert "total_cost" in query
-        assert "first_seen" in query
-        assert "last_seen" in query
-
-    def test_user_stats_has_project_filter(self):
-        """User stats should filter by project_id."""
-        builder = self._make_builder()
-        query, params = builder.build_user_stats_query("user-123")
-        assert "project_id" in query
-        assert params["project_id"] == self.PROJECT_ID
-
-    # -- First/last message query --
-
-    def test_first_last_message_query_structure(self):
-        """Should return two queries (first and last) with shared params."""
-        builder = self._make_builder()
-        first_q, last_q, params = builder.build_first_last_message_query(
-            ["sess-1", "sess-2"]
-        )
-        assert isinstance(first_q, str)
-        assert isinstance(last_q, str)
-        assert params["session_ids"] == ["sess-1", "sess-2"]
-
-    def test_first_message_orders_asc(self):
-        """First message query should ORDER BY start_time ASC."""
-        builder = self._make_builder()
-        first_q, _, _ = builder.build_first_last_message_query(["sess-1"])
-        assert "ORDER BY start_time ASC" in first_q
-
-    def test_last_message_orders_desc(self):
-        """Last message query should ORDER BY start_time DESC."""
-        builder = self._make_builder()
-        _, last_q, _ = builder.build_first_last_message_query(["sess-1"])
-        assert "ORDER BY start_time DESC" in last_q
-
-    def test_first_last_message_uses_limit_1_by(self):
-        """Both queries should use LIMIT 1 BY trace_session_id."""
-        builder = self._make_builder()
-        first_q, last_q, _ = builder.build_first_last_message_query(["sess-1"])
-        assert "LIMIT 1 BY trace_session_id" in first_q
-        assert "LIMIT 1 BY trace_session_id" in last_q
-
-    def test_first_last_message_filters_root_spans(self):
-        """Both queries should filter parent_span_id IS NULL."""
-        builder = self._make_builder()
-        first_q, last_q, _ = builder.build_first_last_message_query(["sess-1"])
-        assert "parent_span_id IS NULL" in first_q
-        assert "parent_span_id IS NULL" in last_q
-
-    def test_first_last_message_selects_io(self):
-        """Both queries should select input and output columns."""
-        builder = self._make_builder()
-        first_q, last_q, _ = builder.build_first_last_message_query(["sess-1"])
-        assert "input" in first_q
-        assert "output" in first_q
-        assert "input" in last_q
-        assert "output" in last_q
-
-
-# ============================================================================
 # 24. QueryType and Route Settings for New Builders
 # ============================================================================
 
@@ -9976,7 +9934,6 @@ class TestNewQueryTypeRoutingSettings:
 
         assert "AnnotationGraphQueryBuilder" in pkg.__all__
         assert "MonitorMetricsQueryBuilder" in pkg.__all__
-        assert "SessionAnalyticsQueryBuilder" in pkg.__all__
 
 
 # ============================================================================

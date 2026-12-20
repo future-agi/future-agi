@@ -239,12 +239,13 @@ export default function ChatListPanel() {
 
   const handleSelect = useCallback(
     async (id) => {
-      setCurrentConversation(id);
+      const isCurrent = setCurrentConversation(id);
       useFalconStore.getState().setShowCustomize(false);
       if (isOnFalconPage)
         navigate(`/dashboard/falcon-ai/${id}`, { replace: true });
       try {
         const data = await getConversation(id);
+        if (!isCurrent()) return;
         const conv = data.result || data;
         // Normalize camelCase API response to snake_case for components
         const msgs = (conv.messages || []).map((m) => ({
@@ -256,8 +257,10 @@ export default function ChatListPanel() {
         setMessages(msgs);
         try {
           const s = await checkStreamStatus(id);
-          if (["running", "done"].includes(s.result?.stream_status))
-            setStreaming(true, null);
+          if (!isCurrent()) return;
+          // Only a reply that is still being generated locks the composer;
+          // "done", "error", "cancelled" and "none" mean the chat is idle.
+          setStreaming(s.result?.stream_status === "running", null);
         } catch {
           /* non-critical */
         }

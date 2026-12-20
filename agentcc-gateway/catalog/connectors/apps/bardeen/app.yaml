@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "bardeen"
+version: "1.0.1"
+name: "Bardeen"
+description: "AI browser workflow playbooks, cloud scraper templates, and GTM automations."
+vendor:
+  name: "Bardeen"
+  domains:
+    - "bardeen.ai"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "browser-automation"
+  - "ai-workflows"
+  - "rpa"
+tags:
+  - "bardeen"
+  - "playbooks"
+  - "scraper"
+  - "browser-rpa"
+docsUrl: "https://www.bardeen.ai/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.bardeen.ai/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -97,16 +97,16 @@ export function convertTotalsToMetrics(totals) {
         ? "negative"
         : "positive";
 
-    let value = typeof data.cost === "number" ? data.cost : 0;
+    let value = data.cost;
 
     // Optionally replace credits_used value with total_credit if available
-    if (key === "credits_used" && typeof data.total_credit === "number") {
+    if (key === "credits_used" && data.total_credit != null) {
       value = data.total_credit;
     }
 
     let formattedValue = "$0";
     try {
-      formattedValue = fCurrency(value, true) || "$0";
+      formattedValue = fCurrency(value, true) || "—";
     } catch (e) {
       formattedValue = "$0";
     }
@@ -143,10 +143,10 @@ export function convertWorkspaceToMetrics(ws) {
 
   return mapping.map(({ key, data }) => {
     const d = data || {};
-    const value = typeof d.cost === "number" ? d.cost : 0;
+    const value = d.cost;
     let formattedValue = "$0";
     try {
-      formattedValue = fCurrency(value, true) || "$0";
+      formattedValue = fCurrency(value, true) || "—";
     } catch (e) {
       formattedValue = "$0";
     }
@@ -186,6 +186,20 @@ export function getMonthAndYear(input) {
   if (!month) throw new Error("Invalid month name");
 
   return { month, year };
+}
+
+// Request config for one workspace's evaluation summary. The summary reads
+// the workspace its workspace_id names, which may not be the tab's current
+// workspace, so the request names that same workspace in its X-Workspace-Id
+// header and the two agree.
+export function workspaceEvalSummaryConfig(workspaceId, selectedMonth) {
+  return {
+    params: {
+      workspace_id: workspaceId,
+      ...getMonthAndYear(selectedMonth),
+    },
+    headers: { "X-Workspace-Id": workspaceId },
+  };
 }
 
 const months = [

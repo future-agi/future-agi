@@ -25,6 +25,7 @@ export default function DecisionModelSection({
   jevLocked,
   loading,
   error,
+  hasCatalog,
   onRetry,
   onSelect,
   onAddKey,
@@ -59,7 +60,9 @@ export default function DecisionModelSection({
           <Typography
             sx={{ fontSize: 11, lineHeight: "16px", color: "text.disabled" }}
           >
-            Couldn’t load the catalog, showing built-in Jev models.{" "}
+            {hasCatalog
+              ? "Couldn’t refresh the catalog, showing previously loaded models."
+              : "Couldn’t load the catalog, showing built-in Jev models."}{" "}
             <Link
               component="button"
               aria-label="Retry catalog"
@@ -277,6 +280,7 @@ DecisionModelSection.propTypes = {
   jevLocked: PropTypes.bool,
   loading: PropTypes.bool,
   error: PropTypes.bool,
+  hasCatalog: PropTypes.bool,
   onRetry: PropTypes.func,
   onSelect: PropTypes.func.isRequired,
   onAddKey: PropTypes.func.isRequired,

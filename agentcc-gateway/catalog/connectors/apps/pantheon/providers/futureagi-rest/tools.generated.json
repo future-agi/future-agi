@@ -1,0 +1,721 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.pantheon.io/",
+    "sha256": "3bfcb2c319da623d81912b7adc8586093ab8177166a28e8e46abd06e3529f8ac"
+  },
+  "tools": [
+    {
+      "name": "list_pan_sites",
+      "title": "List Pantheon pan sites",
+      "description": "Retrieve a paginated list of pan sites from Pantheon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pan sites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pan_site",
+      "title": "Get Pantheon pan site",
+      "description": "Fetch full details for one Pantheon pan site by site_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sites/{site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Pantheon pan site identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pan_site",
+      "title": "Create Pantheon pan site",
+      "description": "Create a new pan site record in Pantheon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "CMS site slug"
+          },
+          "upstream_id": {
+            "type": "string",
+            "description": "WordPress or Drupal upstream"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "name",
+          "upstream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pan_site",
+      "title": "Update Pantheon pan site",
+      "description": "Update fields on an existing Pantheon pan site.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/sites/{site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Pantheon pan site identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "CMS site slug"
+          },
+          "upstream_id": {
+            "type": "string",
+            "description": "WordPress or Drupal upstream"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_multidev_envs",
+      "title": "List Pantheon multidev envs",
+      "description": "Retrieve a paginated list of multidev envs from Pantheon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sites/{site_id}/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Pantheon site id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum multidev envs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_multidev_env",
+      "title": "Get Pantheon multidev env",
+      "description": "Fetch full details for one Pantheon multidev env by env_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sites/{site_id}/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Pantheon site id parameter"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Pantheon multidev env identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "site_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_multidev_env",
+      "title": "Create Pantheon multidev env",
+      "description": "Create a new multidev env record in Pantheon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sites/{site_id}/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Pantheon site id parameter"
+          },
+          "environment_name": {
+            "type": "string",
+            "description": "Multidev branch name"
+          },
+          "from_environment": {
+            "type": "string",
+            "description": "Source env e.g. dev"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "site_id",
+          "environment_name",
+          "from_environment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_multidev_env",
+      "title": "Delete Pantheon multidev env",
+      "description": "Permanently delete a multidev env from Pantheon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/sites/{site_id}/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Pantheon site id parameter"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Pantheon multidev env identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "site_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pan_domains",
+      "title": "List Pantheon pan domains",
+      "description": "Retrieve a paginated list of pan domains from Pantheon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sites/{site_id}/environments/{env_id}/hostnames"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Pantheon env id parameter"
+          },
+          "site_id": {
+            "type": "string",
+            "description": "Pantheon site id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pan domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "env_id",
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pan_domain",
+      "title": "Get Pantheon pan domain",
+      "description": "Fetch full details for one Pantheon pan domain by hostname.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sites/{site_id}/environments/{env_id}/hostnames/{hostname}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Pantheon env id parameter"
+          },
+          "site_id": {
+            "type": "string",
+            "description": "Pantheon site id parameter"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Pantheon pan domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "env_id",
+          "site_id",
+          "hostname"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pan_domain",
+      "title": "Create Pantheon pan domain",
+      "description": "Create a new pan domain record in Pantheon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sites/{site_id}/environments/{env_id}/hostnames"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Pantheon env id parameter"
+          },
+          "site_id": {
+            "type": "string",
+            "description": "Pantheon site id parameter"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Primary domain hostname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "env_id",
+          "site_id",
+          "hostname"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pan_domain",
+      "title": "Delete Pantheon pan domain",
+      "description": "Permanently delete a pan domain from Pantheon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/sites/{site_id}/environments/{env_id}/hostnames/{hostname}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Pantheon env id parameter"
+          },
+          "site_id": {
+            "type": "string",
+            "description": "Pantheon site id parameter"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Pantheon pan domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "env_id",
+          "site_id",
+          "hostname"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pan_workflows",
+      "title": "List Pantheon pan workflows",
+      "description": "Retrieve a paginated list of pan workflows from Pantheon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sites/{site_id}/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Pantheon site id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pan workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pan_workflow",
+      "title": "Get Pantheon pan workflow",
+      "description": "Fetch full details for one Pantheon pan workflow by workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sites/{site_id}/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Pantheon site id parameter"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Pantheon pan workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "site_id",
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pan_workflows",
+      "title": "Search Pantheon pan workflows",
+      "description": "Search and filter Pantheon pan workflows by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sites/{site_id}/workflows/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Pantheon site id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pan workflows"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "site_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pan_workflow",
+      "title": "Update Pantheon pan workflow",
+      "description": "Update fields on an existing Pantheon pan workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/sites/{site_id}/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Pantheon site id parameter"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Pantheon pan workflow identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "Workflow operation type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "site_id",
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_pantheon_env",
+      "title": "Deploy Pantheon CMS environment",
+      "description": "Promote tested WordPress or Drupal code from Dev to Test or Live.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sites/{site_id}/environments/{env_id}/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Site UUID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "test or live"
+          },
+          "deploy_note": {
+            "type": "string",
+            "description": "Release notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "site_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "clear_pantheon_edge_cache",
+      "title": "Clear Pantheon Global CDN cache",
+      "description": "Flush edge page caches for a live Pantheon CMS environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sites/{site_id}/environments/{env_id}/clear-cache"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Site UUID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://terminus.pantheon.io",
+        "required": [
+          "site_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -75,6 +75,22 @@ def test_an_activation_elsewhere_gives_our_drafts_back(
     assert _statuses([a1]) == ["active"]
 
 
+def test_a_scoped_activation_still_runs_the_save_receiver(
+    user, workspace, storage, scheduled, django_capture_on_commit_callbacks
+):
+    # activate() re-fetches by the explicit scope and saves the status alone, so
+    # the post_save receiver still gives back the drafts the activation archived.
+    _, a1, ours, others = _drafts(user, workspace, storage, "recv-scoped")
+    agent = a1.agent_definition
+
+    with django_capture_on_commit_callbacks(execute=True):
+        a1.activate(organization_id=agent.organization_id, workspace=agent.workspace)
+
+    assert _statuses(ours) == ["draft", "draft"]
+    assert _statuses(others) == ["archived", "archived"]
+    assert _statuses([a1]) == ["active"]
+
+
 def test_agents_no_environment_owns_are_left_alone(
     user,
     workspace,

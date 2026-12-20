@@ -4,9 +4,17 @@ import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2"
 import { useLLMTracingStoreShallow } from "./states";
 import { useParams } from "react-router";
 import { useUrlState } from "src/routes/hooks/use-url-state";
+import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
 
-const LLMTracingTraceDetailDrawer = ({ refreshGrid, readOnly = false }) => {
+const LLMTracingTraceDetailDrawer = ({
+  refreshGrid,
+  readOnly = false,
+  displayTemplate = null,
+}) => {
   const { observeId } = useParams();
+  const { activeViewConfig } = useObserveHeader();
+  const effectiveDisplayTemplate =
+    displayTemplate ?? activeViewConfig?.display_template ?? null;
   const [evalFocus, , removeEvalFocus] = useUrlState("evalFocus", false);
   const { traceDetailDrawerOpen, setTraceDetailDrawerOpen, visibleTraces } =
     useLLMTracingStoreShallow((state) => ({
@@ -78,8 +86,11 @@ const LLMTracingTraceDetailDrawer = ({ refreshGrid, readOnly = false }) => {
       hasPrev={hasPrev}
       hasNext={hasNext}
       initialEvalFocus={evalFocus === true}
+      initialSpanId={traceDetailDrawerOpen?.spanId || null}
       refreshParentGrid={refreshGrid}
       readOnly={readOnly}
+      allowDelete
+      displayTemplate={effectiveDisplayTemplate}
     />
   );
 };
@@ -87,6 +98,7 @@ const LLMTracingTraceDetailDrawer = ({ refreshGrid, readOnly = false }) => {
 LLMTracingTraceDetailDrawer.propTypes = {
   refreshGrid: PropTypes.func,
   readOnly: PropTypes.bool,
+  displayTemplate: PropTypes.object,
 };
 
 export default LLMTracingTraceDetailDrawer;

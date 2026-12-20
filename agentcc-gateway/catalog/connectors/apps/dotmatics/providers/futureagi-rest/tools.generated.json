@@ -1,0 +1,675 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.dotmatics.com/",
+    "sha256": "4402b3c98c34c2c2fe80a435f1954c2ef19199b33d0541ffa54ba19a1287a14b"
+  },
+  "tools": [
+    {
+      "name": "list_chem_compounds",
+      "title": "List Dotmatics chem compounds",
+      "description": "Retrieve a paginated list of chem compounds from Dotmatics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/compounds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chem compounds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chem_compound",
+      "title": "Get Dotmatics chem compound",
+      "description": "Fetch full details for one Dotmatics chem compound by compound_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/compounds/{compound_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compound_id": {
+            "type": "string",
+            "description": "Dotmatics chem compound identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com",
+        "required": [
+          "compound_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_chem_compounds",
+      "title": "Search Dotmatics chem compounds",
+      "description": "Search and filter Dotmatics chem compounds by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/compounds/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for chem compounds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chem_compound",
+      "title": "Create Dotmatics chem compound",
+      "description": "Create a new chem compound record in Dotmatics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/compounds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "smiles": {
+            "type": "string",
+            "description": "Canonical SMILES molecular structure"
+          },
+          "project_code": {
+            "type": "string",
+            "description": "Drug discovery program code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com",
+        "required": [
+          "smiles",
+          "project_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_chem_compound",
+      "title": "Update Dotmatics chem compound",
+      "description": "Update fields on an existing Dotmatics chem compound.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/compounds/{compound_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compound_id": {
+            "type": "string",
+            "description": "Dotmatics chem compound identifier"
+          },
+          "smiles": {
+            "type": "string",
+            "description": "Canonical SMILES molecular structure"
+          },
+          "project_code": {
+            "type": "string",
+            "description": "Drug discovery program code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com",
+        "required": [
+          "compound_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_compound_batches",
+      "title": "List Dotmatics compound batches",
+      "description": "Retrieve a paginated list of compound batches from Dotmatics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum compound batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_compound_batch",
+      "title": "Get Dotmatics compound batch",
+      "description": "Fetch full details for one Dotmatics compound batch by batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Dotmatics compound batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_compound_batch",
+      "title": "Create Dotmatics compound batch",
+      "description": "Create a new compound batch record in Dotmatics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compound_id": {
+            "type": "string",
+            "description": "Registered parent compound ID"
+          },
+          "purity_pct": {
+            "type": "number",
+            "description": "LC-MS purity percentage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com",
+        "required": [
+          "compound_id",
+          "purity_pct"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_compound_batch",
+      "title": "Update Dotmatics compound batch",
+      "description": "Update fields on an existing Dotmatics compound batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Dotmatics compound batch identifier"
+          },
+          "compound_id": {
+            "type": "string",
+            "description": "Registered parent compound ID"
+          },
+          "purity_pct": {
+            "type": "number",
+            "description": "LC-MS purity percentage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_compound_batch",
+      "title": "Delete Dotmatics compound batch",
+      "description": "Permanently delete a compound batch from Dotmatics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Dotmatics compound batch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_screening_runs",
+      "title": "List Dotmatics screening runs",
+      "description": "Retrieve a paginated list of screening runs from Dotmatics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/screening/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum screening runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_screening_run",
+      "title": "Get Dotmatics screening run",
+      "description": "Fetch full details for one Dotmatics screening run by run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/screening/runs/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Dotmatics screening run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_screening_run",
+      "title": "Create Dotmatics screening run",
+      "description": "Create a new screening run record in Dotmatics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/screening/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "assay_protocol": {
+            "type": "string",
+            "description": "HTS or IC50 assay protocol"
+          },
+          "target_protein": {
+            "type": "string",
+            "description": "Biological target gene symbol"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com",
+        "required": [
+          "assay_protocol",
+          "target_protein"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_screening_run",
+      "title": "Update Dotmatics screening run",
+      "description": "Update fields on an existing Dotmatics screening run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/screening/runs/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Dotmatics screening run identifier"
+          },
+          "assay_protocol": {
+            "type": "string",
+            "description": "HTS or IC50 assay protocol"
+          },
+          "target_protein": {
+            "type": "string",
+            "description": "Biological target gene symbol"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sar_projects",
+      "title": "List Dotmatics sar projects",
+      "description": "Retrieve a paginated list of sar projects from Dotmatics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sar projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sar_project",
+      "title": "Get Dotmatics sar project",
+      "description": "Fetch full details for one Dotmatics sar project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Dotmatics sar project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sar_project",
+      "title": "Create Dotmatics sar project",
+      "description": "Create a new sar project record in Dotmatics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Therapeutic chemistry program name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "substructure_search",
+      "title": "Run SMILES substructure search",
+      "description": "Search the corporate compound registry by SMILES substructure or Tanimoto similarity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/compounds/structure-search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "smiles": {
+            "type": "string",
+            "description": "Query SMILES string"
+          },
+          "similarity_cutoff": {
+            "type": "number",
+            "description": "Minimum Tanimoto threshold 0-1"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com",
+        "required": [
+          "smiles"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "compute_adme_props",
+      "title": "Calculate physicochemical descriptors",
+      "description": "Compute cLogP, TPSA, HBD/HBA, and Lipinski compliance for a molecule.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/cheminformatics/descriptors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "smiles": {
+            "type": "string",
+            "description": "Input SMILES structure"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotmatics.com",
+        "required": [
+          "smiles"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

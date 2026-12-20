@@ -28,13 +28,9 @@ type RoutingResult struct {
 // providerIDs is the set of valid provider IDs for validation.
 // modelProviders maps model name → list of provider IDs that serve it.
 func NewRouter(cfg config.RoutingConfig, providerIDs map[string]bool, modelProviders map[string][]string, existingHealth ...*HealthMonitor) (*Router, error) {
-	var strategy Strategy
-	if cfg.DefaultStrategy != "adaptive" {
-		var err error
-		strategy, err = NewStrategy(cfg.DefaultStrategy)
-		if err != nil {
-			return nil, fmt.Errorf("creating default strategy: %w", err)
-		}
+	strategy, err := NewStrategy(cfg.DefaultStrategy)
+	if err != nil {
+		return nil, fmt.Errorf("creating default strategy: %w", err)
 	}
 
 	tracker := NewLatencyTracker(0.3)
@@ -45,6 +41,13 @@ func NewRouter(cfg config.RoutingConfig, providerIDs map[string]bool, modelProvi
 			return nil, fmt.Errorf("existing health monitor has no latency tracker")
 		}
 		tracker = health.tracker
+	}
+	if _, ok := strategy.(*AdaptiveStrategy); ok {
+		// Tuned by routing.adaptive; its deps are bound after startup
+		// (BindStrategyDeps), and a strategy with deps fixed here would never
+		// take them. It keeps no state of its own: a router rebuilt on the same
+		// health monitor ranks from what the monitor already holds.
+		strategy = NewAdaptiveStrategy(cfg.Adaptive, nil)
 	}
 
 	r := &Router{
@@ -91,19 +94,23 @@ func NewRouter(cfg config.RoutingConfig, providerIDs map[string]bool, modelProvi
 		}
 	}
 
-	// Initialize adaptive routing only after all target validation has passed:
-	// its constructor starts a background weight-update loop.
-	if cfg.DefaultStrategy == "adaptive" {
-		strategy = NewAdaptiveStrategy(cfg.Adaptive, tracker, health)
-		r.defaultStrategy = strategy
-	}
-
 	slog.Info("router initialized",
 		"strategy", strategy.Name(),
 		"models_with_routing", len(r.modelTargets),
 	)
 
 	return r, nil
+}
+
+// NewTargetRouter returns a router over targets (model -> its targets, in
+// the order given) that selects with s and reads latencies from tracker: a
+// router over an org's own provider instances, whose targets are no
+// config.yaml provider. targets is the router's own from then on.
+func NewTargetRouter(targets map[string][]RoutingTarget, s Strategy, tracker *LatencyTracker) *Router {
+	if tracker == nil {
+		tracker = NewLatencyTracker(0.3)
+	}
+	return &Router{modelTargets: targets, defaultStrategy: s, latencyTracker: tracker}
 }
 
 // HasTargets returns true if the model has routing targets configured.
@@ -116,38 +123,86 @@ func (r *Router) HasTargets(model string) bool {
 
 // Select picks a provider for the given model using the configured strategy.
 func (r *Router) Select(model string) (*RoutingResult, error) {
-	return r.selectMatching(model, nil, false)
+	return r.SelectForScope(model, nil, false, nil)
 }
 
 // SelectExactModel picks a provider for the given model but only from targets
 // that preserve the requested model name, when any target does. When every
 // target overrides it, the name is an alias and the overrides serve it.
 func (r *Router) SelectExactModel(model string) (*RoutingResult, error) {
-	return r.selectMatching(model, nil, true)
+	return r.SelectExactModelExcluding(model, nil)
 }
 
-func (r *Router) selectMatching(model string, exclude map[string]bool, requireExactModel bool) (*RoutingResult, error) {
-	// Copy healthy targets under read lock to avoid racing with SetHealthy.
+// SelectExactModelExcluding preserves exact model matching when retrying selection.
+func (r *Router) SelectExactModelExcluding(model string, exclude map[string]bool) (*RoutingResult, error) {
+	return r.SelectForScope(model, exclude, true, nil)
+}
+
+// SelectForScope retains operator health filtering except for targets served by
+// an independent credential. Evaluate that predicate outside the router lock:
+// resolving an org adapter can involve validating an endpoint.
+func (r *Router) SelectForScope(model string, exclude map[string]bool, requireExactModel bool, independent func(string) bool) (*RoutingResult, error) {
+	return r.SelectFromSnapshot(r.Snapshot(model), exclude, requireExactModel, independent)
+}
+
+// TargetSnapshot is one read of a model's routing targets, each with its
+// health as it was at that read.
+type TargetSnapshot struct {
+	model   string
+	targets []RoutingTarget
+}
+
+// Snapshot copies model's routing targets, health included, under the router lock.
+func (r *Router) Snapshot(model string) TargetSnapshot {
 	r.mu.RLock()
-	targets := r.modelTargets[model]
-	if requireExactModel && !anyTargetKeepsModel(targets, model) {
-		requireExactModel = false
+	defer r.mu.RUnlock()
+	return TargetSnapshot{model: model, targets: append([]RoutingTarget(nil), r.modelTargets[model]...)}
+}
+
+// Len is the number of routing targets in s.
+func (s TargetSnapshot) Len() int { return len(s.targets) }
+
+// Pickable is PickableTargets judged from s instead of a fresh read.
+func (s TargetSnapshot) Pickable(requireExactModel bool, independent func(string) bool) []string {
+	exact := exactModelRequired(s.targets, s.model, requireExactModel)
+	var ids []string
+	for _, t := range s.targets {
+		if pickable(t, s.model, exact, independent) {
+			ids = append(ids, t.ProviderID)
+		}
 	}
+	return ids
+}
+
+// SelectFromSnapshot is SelectForScope judged from s instead of a fresh read
+// of the targets and their health.
+func (r *Router) SelectFromSnapshot(s TargetSnapshot, exclude map[string]bool, requireExactModel bool, independent func(string) bool) (*RoutingResult, error) {
+	model, targets := s.model, s.targets
+	requireExactModel = exactModelRequired(targets, model, requireExactModel)
 	healthy := make([]RoutingTarget, 0, len(targets))
 	for _, t := range targets {
-		if !t.Healthy {
+		if !t.Healthy && independent == nil {
 			continue
 		}
 		if exclude != nil && exclude[t.ProviderID] {
 			continue
 		}
-		if requireExactModel && t.ModelOverride != "" && t.ModelOverride != model {
+		if !offersModel(t, model, requireExactModel) {
 			continue
 		}
 		healthy = append(healthy, t)
 	}
-	r.mu.RUnlock()
 
+	if independent != nil {
+		eligible := healthy[:0]
+		for _, target := range healthy {
+			if target.Healthy || independent(target.ProviderID) {
+				target.Healthy = true
+				eligible = append(eligible, target)
+			}
+		}
+		healthy = eligible
+	}
 	if len(targets) == 0 {
 		return nil, fmt.Errorf("no routing targets for model %q", model)
 	}
@@ -158,15 +213,20 @@ func (r *Router) selectMatching(model string, exclude map[string]bool, requireEx
 		return nil, fmt.Errorf("all providers for model %q are unavailable", model)
 	}
 
-	// Single healthy target — no strategy needed.
-	if len(healthy) == 1 {
+	if len(healthy) == 1 && !refusesOpenCircuits(r.defaultStrategy) {
 		return &RoutingResult{
 			Target:       healthy[0],
 			StrategyName: r.defaultStrategy.Name(),
 		}, nil
 	}
 
-	idx, err := r.defaultStrategy.Select(healthy, r.latencyTracker)
+	var idx int
+	var err error
+	if ms, ok := r.defaultStrategy.(ModelStrategy); ok {
+		idx, err = ms.SelectModel(model, healthy, r.latencyTracker)
+	} else {
+		idx, err = r.defaultStrategy.Select(healthy, r.latencyTracker)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -174,6 +234,57 @@ func (r *Router) selectMatching(model string, exclude map[string]bool, requireEx
 		Target:       healthy[idx],
 		StrategyName: r.defaultStrategy.Name(),
 	}, nil
+}
+
+func (r *Router) selectMatching(model string, exclude map[string]bool, requireExactModel bool) (*RoutingResult, error) {
+	return r.SelectForScope(model, exclude, requireExactModel, nil)
+}
+
+func exactModelRequired(targets []RoutingTarget, model string, requireExactModel bool) bool {
+	if !requireExactModel {
+		return false
+	}
+	for _, t := range targets {
+		if offersModel(t, model, true) {
+			return true
+		}
+	}
+	return false
+}
+
+func offersModel(t RoutingTarget, model string, exact bool) bool {
+	return !exact || t.ModelOverride == "" || t.ModelOverride == model
+}
+
+// PickableTargets returns, in target order, the providers of model's targets
+// that SelectForScope(model, nil, requireExactModel, independent) could pick.
+func (r *Router) PickableTargets(model string, requireExactModel bool, independent func(string) bool) []string {
+	return r.Snapshot(model).Pickable(requireExactModel, independent)
+}
+
+func pickable(t RoutingTarget, model string, exact bool, independent func(string) bool) bool {
+	if !offersModel(t, model, exact) {
+		return false
+	}
+	return t.Healthy || (independent != nil && independent(t.ProviderID))
+}
+
+func (r *Router) everyTargetIn(model string, set map[string]bool) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	targets := r.modelTargets[model]
+	for _, t := range targets {
+		if !set[t.ProviderID] {
+			return false
+		}
+	}
+	return len(targets) > 0
+}
+
+// refusesOpenCircuits reports whether s is SkipOpenCircuits' strategy.
+func refusesOpenCircuits(s Strategy) bool {
+	_, ok := s.(*circuitAwareStrategy)
+	return ok
 }
 
 func anyTargetKeepsModel(targets []RoutingTarget, model string) bool {
@@ -208,6 +319,44 @@ func (r *Router) SelectExcluding(model string, exclude map[string]bool) (*Routin
 	return r.selectMatching(model, exclude, false)
 }
 
+// SelectPreferred picks preferredProvider for model if it is a configured,
+// healthy, non-excluded target whose circuit breaker is not refusing. When
+// preferredProvider is unavailable or empty, it falls back seamlessly to the
+// normal routing strategy. Used for sticky prompt_cache_key affinity so
+// repeated turns land on the warm prompt-cache backend while still failing
+// over automatically on outages or open circuits.
+func (r *Router) SelectPreferred(model, preferredProvider string, exclude map[string]bool) (*RoutingResult, error) {
+	if preferredProvider != "" && (exclude == nil || !exclude[preferredProvider]) {
+		r.mu.RLock()
+		targets := r.modelTargets[model]
+		var found *RoutingTarget
+		for i := range targets {
+			t := targets[i]
+			if t.ProviderID == preferredProvider && t.Healthy {
+				cp := t
+				found = &cp
+				break
+			}
+		}
+		strategy := r.defaultStrategy
+		r.mu.RUnlock()
+
+		if found != nil {
+			refused := false
+			if cas, ok := strategy.(*circuitAwareStrategy); ok && cas.reg != nil {
+				refused = cas.reg.Refuses(found.ProviderID, found.ModelFor(model))
+			}
+			if !refused {
+				return &RoutingResult{
+					Target:       *found,
+					StrategyName: "sticky_prompt_cache",
+				}, nil
+			}
+		}
+	}
+	return r.selectMatching(model, exclude, false)
+}
+
 // TargetCount returns the number of routing targets for a model.
 func (r *Router) TargetCount(model string) int {
 	r.mu.RLock()
@@ -231,30 +380,43 @@ func (r *Router) GetHealthMonitor() *HealthMonitor {
 	return r.healthMonitor
 }
 
-// InheritAdaptiveState keeps what adaptive routing learned across a reload:
-// weights for providers in providerIDs and the learning phase. It does nothing
-// unless both routers use the adaptive strategy.
-func (r *Router) InheritAdaptiveState(old *Router, providerIDs map[string]bool) {
-	if r == nil || old == nil {
-		return
-	}
-	next, ok := r.defaultStrategy.(*AdaptiveStrategy)
-	if !ok {
-		return
-	}
-	prev, ok := old.defaultStrategy.(*AdaptiveStrategy)
-	if !ok {
-		return
-	}
-	next.inheritFrom(prev, providerIDs)
-}
+// InheritAdaptiveState is kept for callers that rebuild a router: adaptive
+// routing reads the shared health monitor at every selection and holds no
+// weights of its own, so a router rebuilt on the old one's monitor (NewRouter's
+// existingHealth) already has what the old one learned and nothing is copied.
+func (r *Router) InheritAdaptiveState(old *Router, providerIDs map[string]bool) {}
 
-// Close stops strategy-owned background workers. It is safe to call repeatedly.
-func (r *Router) Close() {
-	if r == nil {
-		return
+// Close is safe to call repeatedly. No strategy owns a background worker, so
+// there is nothing to stop.
+func (r *Router) Close() {}
+
+// ExcludeTargets evaluates admit against each routing target of model and
+// returns the set of excluded provider IDs, or the first non-exclusion error.
+func (r *Router) ExcludeTargets(model string, admit func(string) error) (map[string]bool, error) {
+	r.mu.RLock()
+	targets := append([]RoutingTarget(nil), r.modelTargets[model]...)
+	r.mu.RUnlock()
+	var excluded, admitted map[string]bool
+	for _, t := range targets {
+		id := t.ProviderID
+		if excluded[id] || admitted[id] {
+			continue
+		}
+		err := admit(id)
+		if err == nil {
+			if admitted == nil {
+				admitted = make(map[string]bool)
+			}
+			admitted[id] = true
+			continue
+		}
+		if exclusionOf(err) == nil {
+			return nil, err
+		}
+		if excluded == nil {
+			excluded = make(map[string]bool)
+		}
+		excluded[id] = true
 	}
-	if adaptive, ok := r.defaultStrategy.(*AdaptiveStrategy); ok {
-		adaptive.Stop()
-	}
+	return excluded, nil
 }

@@ -77,6 +77,22 @@ describe("AuthProvider logout", () => {
     expectPreviousUserGone(queryClient);
   });
 
+  it("sends the session's refresh token so the server can retire it", async () => {
+    post.mockResolvedValue({ status: 200, data: {} });
+    const { getAuth } = renderProvider();
+    await waitFor(() => expect(getAuth().loading).toBe(false));
+    localStorage.setItem("refreshToken", "session-refresh-token");
+
+    await act(() => getAuth().logout());
+
+    expect(post).toHaveBeenCalledWith(
+      "/accounts/logout/",
+      { refresh: "session-refresh-token" },
+      expect.anything(),
+    );
+    expect(localStorage.getItem("refreshToken")).toBeNull();
+  });
+
   it("clears them even when the logout request fails", async () => {
     // An expired access token or a network error makes the server-side logout
     // fail; the tab still signs out and the next account can sign in on it.
@@ -93,5 +109,31 @@ describe("AuthProvider logout", () => {
 
     expect(getAuth().authenticated).toBe(false);
     expectPreviousUserGone(queryClient);
+  });
+
+  it("forgets the stored post-login return path", async () => {
+    post.mockResolvedValue({ status: 200, data: {} });
+    const { getAuth } = renderProvider();
+    await waitFor(() => expect(getAuth().loading).toBe(false));
+    localStorage.setItem("redirectUrl", "/dashboard/falcon-ai");
+
+    await act(() => getAuth().logout());
+
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+
+  it("forgets the stored return path even when the logout request fails", async () => {
+    post.mockRejectedValue(new Error("401 Unauthorized"));
+    const { getAuth } = renderProvider();
+    await waitFor(() => expect(getAuth().loading).toBe(false));
+    localStorage.setItem("redirectUrl", "/dashboard/falcon-ai");
+
+    await act(async () => {
+      await getAuth()
+        .logout()
+        .catch(() => {});
+    });
+
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
   });
 });

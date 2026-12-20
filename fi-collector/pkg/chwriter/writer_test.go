@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -164,7 +165,8 @@ func TestInsertConfirmationResponse(t *testing.T) {
 					if tc.confirmed {
 						wantStats.CuratedBatchesInserted = 1
 					} else {
-						wantStats.CuratedBatchesFailed = 1
+						// Not retried (it may have committed), and dead-lettered.
+						wantStats.CuratedBatchesFailed, wantStats.CuratedRowsDeadLettered = 1, 1
 					}
 				} else if tc.confirmed {
 					wantStats.BatchesInserted, wantStats.RowsInserted = 1, 1
@@ -421,48 +423,278 @@ func TestInsertBestEffort_TargetsNamedTable(t *testing.T) {
 	}
 }
 
-// TestInsertBestEffort_FailureNoRetryNoDeadLetter proves the best-effort
-// contract: a 5xx is NOT retried, does NOT write the span dead-letter file, and
-// bumps only CuratedBatchesFailed (never the span BatchesFailed / RowsDeadLettered).
-func TestInsertBestEffort_FailureNoRetryNoDeadLetter(t *testing.T) {
-	var calls int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(&calls, 1)
-		http.Error(w, "boom", http.StatusInternalServerError)
-	}))
-	defer srv.Close()
+// The curated path retries transport errors, 429 and 5xx, never another 4xx,
+// and dead-letters the rows it could not insert to the curated dead-letter
+// file, each line naming its table. Rows count as lost only when that write
+// fails too. The span dead-letter file and the span counters stay untouched.
+func TestInsertBestEffortRetriesThenDeadLetters(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		statuses  []int // one per attempt, the last repeated; 0 is a transport error, -1 hangs until the attempt times out
+		failDL    bool
+		wantCalls int
+		want      Stats
+	}{
+		{"503 then 200", []int{503, 200}, false, 2, Stats{CuratedBatchesInserted: 1}},
+		{"429 then 200", []int{429, 200}, false, 2, Stats{CuratedBatchesInserted: 1}},
+		{"transport error then 200", []int{0, 200}, false, 2, Stats{CuratedBatchesInserted: 1}},
+		{"timeout then 200", []int{-1, 200}, false, 2, Stats{CuratedBatchesInserted: 1}},
+		// mkConfig's MaxRetries 3: four attempts.
+		{"persistent 503", []int{503}, false, 4, Stats{CuratedBatchesFailed: 1, CuratedRowsDeadLettered: 2}},
+		{"400 not retried", []int{400}, false, 1, Stats{CuratedBatchesFailed: 1, CuratedRowsDeadLettered: 2}},
+		{"dead-letter write fails", []int{503}, true, 4, Stats{CuratedBatchesFailed: 1, CuratedRowsLost: 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := mkConfig(t, "http://offline.invalid")
+			w, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = w.Close() })
+			if tc.failDL {
+				// A directory cannot be opened as the dead-letter file.
+				if err := os.Mkdir(w.curatedDeadLetterFile(), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			calls := 0
+			w.client.Transport = confirmationRoundTripper(func(r *http.Request) (*http.Response, error) {
+				status := tc.statuses[min(calls, len(tc.statuses)-1)]
+				calls++
+				if q := r.URL.Query().Get("query"); q != "INSERT INTO end_users FORMAT JSONEachRow" {
+					t.Errorf("query %q, want the end_users insert", q)
+				}
+				if status < 0 {
+					<-r.Context().Done()
+					return nil, r.Context().Err()
+				}
+				if status == 0 {
+					return nil, errors.New("connection reset")
+				}
+				return &http.Response{StatusCode: status, Header: make(http.Header), Body: http.NoBody, Request: r}, nil
+			})
+			rows := []map[string]any{{"end_user_id": "eu-1"}, {"end_user_id": "eu-2"}}
+			err = w.InsertBestEffort(context.Background(), "end_users", rows)
+			failed := tc.want.CuratedBatchesFailed > 0
+			if (err != nil) != failed || calls != tc.wantCalls {
+				t.Fatalf("calls=%d err=%v, want %d calls and failed=%t", calls, err, tc.wantCalls, failed)
+			}
+			if got := w.Snapshot(); got != tc.want {
+				t.Errorf("stats=%+v want=%+v", got, tc.want)
+			}
+			// The drain log reads the ClickHouse status and the loss off the error.
+			var se *StatusError
+			if failed && (!errors.As(err, &se) || errors.Is(err, ErrDeadLetterWrite) != tc.failDL) {
+				t.Errorf("err %v: want the ClickHouse status, and ErrDeadLetterWrite=%t", err, tc.failDL)
+			}
+			if _, err := os.Stat(cfg.DeadLetterFile); !os.IsNotExist(err) {
+				t.Errorf("the span dead-letter file was written: %v", err)
+			}
+			if tc.failDL {
+				return
+			}
+			lines := deadLetterLines(t, w.curatedDeadLetterFile())
+			if len(lines) != int(tc.want.CuratedRowsDeadLettered) {
+				t.Fatalf("%d curated dead-letter lines, want %d", len(lines), tc.want.CuratedRowsDeadLettered)
+			}
+			for i, l := range lines {
+				if l[deadLetterTableKey] != "end_users" || l["end_user_id"] != rows[i]["end_user_id"] {
+					t.Errorf("line %d = %v, want row %v with its table", i, l, rows[i])
+				}
+			}
+			if _, ok := rows[0][deadLetterTableKey]; ok {
+				t.Error("caller rows mutated")
+			}
+		})
+	}
+}
 
-	w, _ := New(mkConfig(t, srv.URL))
-	defer w.Close()
+type requestAttempt struct{ sent, deadline time.Time }
 
-	err := w.InsertBestEffort(context.Background(), "end_users",
-		[]map[string]any{{"end_user_id": "eu-1"}})
-	if err == nil {
-		t.Fatal("expected error from 5xx")
+func observeAttempt(t *testing.T, r *http.Request, maxDuration time.Duration) requestAttempt {
+	t.Helper()
+	sent := time.Now()
+	deadline, ok := r.Context().Deadline()
+	if !ok {
+		t.Fatal("attempt without a deadline")
 	}
-	if c := atomic.LoadInt32(&calls); c != 1 {
-		t.Errorf("best-effort must NOT retry; calls=%d want 1", c)
+	// The writer made the attempt context before calling the transport.
+	if remaining := deadline.Sub(sent); remaining > maxDuration {
+		t.Fatalf("attempt has %v remaining at send, want at most %v", remaining, maxDuration)
 	}
-	// Span dead-letter file must NOT exist (curated failures don't dead-letter).
-	if _, statErr := os.Stat(w.cfg.DeadLetterFile); statErr == nil {
-		t.Error("best-effort curated failure must not create the span dead-letter file")
+	return requestAttempt{sent, deadline}
+}
+
+// Keep a hung transport's error distinct from the enclosing budget's deadline.
+// Otherwise giving up on the first attempt timeout could pass as budget expiry.
+var errHungAttempt = errors.New("transport stopped by attempt context")
+
+// start is taken just before InsertBestEffort and returned just after it.
+func checkSharedBudget(t *testing.T, attempts []requestAttempt, cfg Config, err error, start, returned time.Time) {
+	t.Helper()
+	maxAttempts := cfg.MaxRetries + 1
+	if len(attempts) < 1 || len(attempts) > maxAttempts {
+		t.Fatalf("got %d attempts, want 1..%d", len(attempts), maxAttempts)
 	}
-	s := w.Snapshot()
-	if s.CuratedBatchesFailed != 1 {
-		t.Errorf("CuratedBatchesFailed=%d want 1", s.CuratedBatchesFailed)
+	want := errHungAttempt
+	if len(attempts) < maxAttempts {
+		// A scheduler pause can exhaust the budget during any attempt or backoff.
+		// Stopping before the retry limit must be due to the budget itself.
+		want = context.DeadlineExceeded
+		// The budget is made after start, so it cannot end before
+		// start + RequestTimeout. Returning earlier with retries left means the
+		// writer gave up when one attempt's own slice ran out. Load only delays
+		// the return, so this cannot fail spuriously.
+		if returned.Before(start.Add(cfg.RequestTimeout)) {
+			t.Errorf("returned %v after start with %d of %d attempts, before the shared budget (%v) could end",
+				returned.Sub(start), len(attempts), maxAttempts, cfg.RequestTimeout)
+		}
 	}
-	if s.BatchesFailed != 0 || s.RowsDeadLettered != 0 {
-		t.Errorf("span failure stats must stay 0; got BatchesFailed=%d RowsDeadLettered=%d",
-			s.BatchesFailed, s.RowsDeadLettered)
+	if !errors.Is(err, want) {
+		t.Errorf("err=%v after %d attempts, want %v", err, len(attempts), want)
+	}
+	// The shared context already existed when the transport saw the first send.
+	limit := attempts[0].sent.Add(cfg.RequestTimeout)
+	for i, a := range attempts {
+		if a.deadline.After(limit) {
+			t.Errorf("attempt %d deadline %v exceeds shared budget upper bound %v", i+1, a.deadline, limit)
+		}
+	}
+}
+
+// Two quick 503s, then attempts that hang until their deadline. Check the
+// deadline on every request, not when the test goroutine gets to run again.
+// Fixed backoffs make the fourth attempt start with less than a slice of the
+// budget left, so the shared budget, not its own slice, must end it.
+func TestInsertBestEffortRetryBudgetIsOneRequestTimeout(t *testing.T) {
+	cfg := mkConfig(t, "http://offline.invalid")
+	cfg.RequestTimeout = 300 * time.Millisecond
+	cfg.InitialBackoff = cfg.RequestTimeout
+	cfg.MaxBackoff = cfg.RequestTimeout
+	w, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	backoff := cfg.RequestTimeout / 6
+	w.rng = rand.New(fixedJitter(backoff))
+	slice := cfg.RequestTimeout / 3
+	w.client.Timeout = 0 // only the writer's contexts may end the requests
+	var attempts []requestAttempt
+	w.client.Transport = confirmationRoundTripper(func(r *http.Request) (*http.Response, error) {
+		attempts = append(attempts, observeAttempt(t, r, slice))
+		if len(attempts) <= 2 {
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: make(http.Header), Body: http.NoBody, Request: r}, nil
+		}
+		<-r.Context().Done()
+		return nil, errHungAttempt
+	})
+	start := time.Now()
+	err = w.InsertBestEffort(context.Background(), "traces", []map[string]any{{"id": "tr-1"}})
+	checkSharedBudget(t, attempts, cfg, err, start, time.Now())
+	// The fourth attempt context is made at least one backoff after the third
+	// deadline, so its own slice would end at or after third + backoff + slice.
+	// The budget ends earlier: the third attempt started two backoffs into it.
+	if len(attempts) == 4 {
+		if limit := attempts[2].deadline.Add(backoff + slice); !attempts[3].deadline.Before(limit) {
+			t.Errorf("fourth deadline %v, want the budget to cap it strictly before %v", attempts[3].deadline, limit)
+		}
+	}
+	if s := w.Snapshot(); s.CuratedRowsDeadLettered != 1 || s.CuratedRowsLost != 0 {
+		t.Errorf("stats %+v, want the row dead-lettered", s)
+	}
+}
+
+// fixedJitter supplies a known draw below the configured backoff ceiling.
+// In particular, a positive backoff really consumes some of the shared budget.
+type fixedJitter time.Duration
+
+func (j fixedJitter) Int63() int64 { return int64(j) }
+func (fixedJitter) Seed(int64)     {}
+
+// Hung attempts consume their full slice unless the shared budget cuts them off.
+func TestInsertBestEffortHungAttemptsStopAtTheBudget(t *testing.T) {
+	cfg := mkConfig(t, "http://offline.invalid")
+	cfg.RequestTimeout = 300 * time.Millisecond
+	w, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	w.rng = rand.New(fixedJitter(time.Millisecond))
+	slice := cfg.RequestTimeout / 3
+	w.client.Timeout = 0 // only the writer's contexts may end the requests
+	var attempts []requestAttempt
+	w.client.Transport = confirmationRoundTripper(func(r *http.Request) (*http.Response, error) {
+		attempts = append(attempts, observeAttempt(t, r, slice))
+		<-r.Context().Done()
+		return nil, errHungAttempt
+	})
+	start := time.Now()
+	err = w.InsertBestEffort(context.Background(), "traces", []map[string]any{{"id": "tr-1"}})
+	checkSharedBudget(t, attempts, cfg, err, start, time.Now())
+	// The budget can end in an earlier backoff. If a third send is reached,
+	// two timeouts plus positive backoffs leave strictly less than a third.
+	// The second deadline precedes the final send, so this is stronger than
+	// comparing to last.sent + slice: a late transport can't hide a fresh slice.
+	if len(attempts) >= 3 {
+		last := attempts[len(attempts)-1]
+		if limit := attempts[1].deadline.Add(slice); !last.deadline.Before(limit) {
+			t.Errorf("final deadline %v, want it capped strictly before %v", last.deadline, limit)
+		}
+	}
+	// If both timers were ready in sleepBackoff, the transport may see a
+	// fourth request, but it must inherit the already-expired deadline.
+	if len(attempts) == 4 && attempts[3].deadline.After(attempts[2].deadline) {
+		t.Errorf("fourth attempt extended the expired deadline from %v to %v", attempts[2].deadline, attempts[3].deadline)
+	}
+	if s := w.Snapshot(); s.CuratedRowsDeadLettered != 1 || s.CuratedRowsLost != 0 {
+		t.Errorf("stats %+v, want the row dead-lettered", s)
+	}
+}
+
+// When the budget ends during a backoff, the error still carries the last
+// ClickHouse status next to the deadline.
+func TestInsertBestEffortBudgetEndingInABackoffKeepsTheStatus(t *testing.T) {
+	cfg := mkConfig(t, "http://offline.invalid")
+	cfg.RequestTimeout = 100 * time.Millisecond
+	cfg.MaxRetries = 1
+	cfg.InitialBackoff = 20 * cfg.RequestTimeout
+	cfg.MaxBackoff = cfg.InitialBackoff
+	w, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	// The first backoff must outlast the budget, independently of random jitter.
+	w.rng = rand.New(fixedJitter(15 * cfg.RequestTimeout))
+	w.client.Transport = confirmationRoundTripper(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: make(http.Header),
+			Body: io.NopCloser(strings.NewReader("busy")), Request: r}, nil
+	})
+	start := time.Now()
+	err = w.InsertBestEffort(context.Background(), "traces", []map[string]any{{"id": "tr-1"}})
+	if elapsed := time.Since(start); elapsed > 10*cfg.RequestTimeout {
+		t.Errorf("InsertBestEffort took %v, exceeded hang guard %v", elapsed, 10*cfg.RequestTimeout)
+	}
+	var se *StatusError
+	if !errors.As(err, &se) || se.Status != http.StatusServiceUnavailable {
+		t.Errorf("err=%v, want it to carry the 503 StatusError", err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err=%v, want it to carry the budget's deadline", err)
+	}
+	if s := w.Snapshot(); s.CuratedRowsDeadLettered != 1 {
+		t.Errorf("stats %+v, want the row dead-lettered", s)
 	}
 }
 
 func TestEncodeBatchEscapesUnescapedHTML(t *testing.T) {
 	// CH treats &, <, > literally; we must NOT use the json package's default
 	// HTML-escape which would turn "a&b" into "a&b" and bloat payloads.
-	b, err := encodeBatch([]map[string]any{{"k": "<a&b>"}})
-	if err != nil {
-		t.Fatal(err)
+	b, skipped := encodeBatch([]map[string]any{{"k": "<a&b>"}})
+	if len(skipped) != 0 {
+		t.Fatalf("rows left out: %v", skipped)
 	}
 	if !strings.Contains(string(b), "<a&b>") {
 		t.Errorf("HTML should not be escaped: %q", string(b))
@@ -470,24 +702,28 @@ func TestEncodeBatchEscapesUnescapedHTML(t *testing.T) {
 }
 
 func TestContextCancellationStopsRetries(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "5xx", http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-	cfg := mkConfig(t, srv.URL)
-	cfg.MaxRetries = 100 // would take ~10s without cancellation
-	cfg.InitialBackoff = 50 * time.Millisecond
-	w, _ := New(cfg)
-	defer w.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	t0 := time.Now()
-	err := w.Insert(ctx, []map[string]any{{"id": "x"}})
-	if err == nil {
-		t.Fatal("expected error from cancelled context")
+	cfg := mkConfig(t, "http://offline.invalid")
+	cfg.InitialBackoff = time.Minute
+	cfg.MaxBackoff = cfg.InitialBackoff
+	w, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if elapsed := time.Since(t0); elapsed > 500*time.Millisecond {
-		t.Errorf("context cancellation should bound runtime; ran for %v", elapsed)
+	defer w.Close()
+	// A long fixed backoff cannot be ready alongside the cancellation, so the
+	// backoff must end on the cancellation before a second attempt.
+	w.rng = rand.New(fixedJitter(30 * time.Second))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	w.client.Transport = confirmationRoundTripper(func(r *http.Request) (*http.Response, error) {
+		calls++
+		cancel()
+		return &http.Response{StatusCode: http.StatusInternalServerError, Body: http.NoBody, Request: r}, nil
+	})
+	err = w.Insert(ctx, []map[string]any{{"id": "x"}})
+	if !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatalf("err=%v after %d attempts, want cancellation after the first", err, calls)
 	}
 }

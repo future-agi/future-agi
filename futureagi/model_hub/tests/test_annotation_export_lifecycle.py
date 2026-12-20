@@ -181,7 +181,7 @@ def test_concurrent_reorder_keeps_export_snapshot(organization, workspace, user)
     other = connection.copy(alias="export_concurrent_edit")
     calls = 0
 
-    def edit_during_render(current_queue, chunk):
+    def edit_during_render(current_queue, chunk, **scope):
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -196,7 +196,7 @@ def test_concurrent_reorder_keeps_export_snapshot(organization, workspace, user)
                     'UPDATE model_hub_queueitem SET "order" = -1 WHERE id = %s',
                     [expected[-1]],
                 )
-        return build_queue_export_rows(current_queue, chunk)
+        return build_queue_export_rows(current_queue, chunk, **scope)
 
     try:
         with (
@@ -234,10 +234,10 @@ def test_render_snapshot_pins_router_reads_to_primary(organization, workspace, u
     router = ReadReplicaRouter(opt_in=["ALL_MODELS_USE_READ_REPLICA"])
     checked = []
 
-    def check_primary(current_queue, chunk):
+    def check_primary(current_queue, chunk, **scope):
         assert router.db_for_read(QueueItem) == "default"
         checked.append(len(chunk))
-        return build_queue_export_rows(current_queue, chunk)
+        return build_queue_export_rows(current_queue, chunk, **scope)
 
     with (
         mock.patch("tfc.routers._replica_configured", return_value=True),

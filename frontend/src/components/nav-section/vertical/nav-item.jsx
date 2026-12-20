@@ -15,6 +15,16 @@ import Iconify from "../../iconify";
 
 // ----------------------------------------------------------------------
 
+// One visible focus ring per nav item: 2 px in the primary colour on the
+// link (keyboard focus only), drawn inside so the scroll area never clips it.
+const NAV_LINK_FOCUS = {
+  outline: "none",
+  "&:focus-visible": {
+    outline: (theme) => `2px solid ${theme.palette.primary.main}`,
+    outlineOffset: "-2px",
+  },
+};
+
 // eslint-disable-next-line react/display-name
 const NavItem = forwardRef(
   (
@@ -23,9 +33,11 @@ const NavItem = forwardRef(
       path,
       icon,
       info,
+      infoDescription,
       disabled,
       disabledTooltip,
       caption,
+      tooltip,
       roles,
       //
       open,
@@ -35,12 +47,56 @@ const NavItem = forwardRef(
       externalLink,
       currentRole = "admin",
       titleIcon,
+      titleTooltip,
       eventTrigger,
+      onClick,
+      rowHeight,
+      "aria-current": ariaCurrent,
       ...other
     },
     ref,
   ) => {
     const subItem = depth !== 1;
+    // A leaf item is wrapped in a link: the link is its one tab stop, so the
+    // inner row is not focusable and has no role of its own (a11y #4).
+    const inLink = !hasChild && !disabled;
+    // A row is 24 px in the desktop sidebar; the phone drawer asks for a
+    // taller row (rowHeight) so each one is a full tap target.
+    const linkHeight = rowHeight ? `${rowHeight}px` : "24px";
+    // `infoDescription`: what a decorative `info` mark says, read out as the
+    // link's description so the link keeps its title as its name.
+    const infoDescriptionId = React.useId();
+    const describedBy =
+      info && infoDescription && !hasChild ? infoDescriptionId : undefined;
+    const withInfoDescription = (link) =>
+      describedBy ? (
+        <>
+          {link}
+          <Box component="span" id={describedBy} hidden>
+            {infoDescription}
+          </Box>
+        </>
+      ) : (
+        link
+      );
+
+    // `tooltip`: what the item opens, on hover only (no caption line). It
+    // describes the link, which keeps its title as its name. A title the row
+    // cuts off leads it, whole.
+    const withTooltip = (link) =>
+      tooltip ? (
+        <CustomTooltip
+          show
+          describeChild
+          title={titleTooltip ? `${titleTooltip} · ${tooltip}` : tooltip}
+          placement="right"
+          arrow
+        >
+          {link}
+        </CustomTooltip>
+      ) : (
+        link
+      );
 
     const renderContent = (
       <StyledNavItem
@@ -52,7 +108,14 @@ const NavItem = forwardRef(
         disabled={disabled}
         disableRipple
         {...other}
-        onClick={() => {
+        {...(inLink
+          ? { tabIndex: -1, role: "presentation" }
+          : hasChild
+            ? { "aria-expanded": Boolean(open) }
+            : {})}
+        onClick={(event) => {
+          // NavList owns child expansion; preserve its handler for Enter too.
+          onClick?.(event);
           if (eventTrigger) {
             eventTrigger();
           }
@@ -60,6 +123,7 @@ const NavItem = forwardRef(
         sx={(theme) => ({
           width: "100%",
           px: 1,
+          ...(rowHeight && { minHeight: rowHeight }),
           // Labels read in the main text colour, like a dense app sidebar;
           // the active row is told apart by its fill and weight.
           color: theme.palette.text.primary,
@@ -103,9 +167,21 @@ const NavItem = forwardRef(
                 display: "flex",
                 gap: 1,
                 alignItems: "center",
+                minWidth: 0,
               }}
             >
-              {title}
+              <Box
+                component="span"
+                title={typeof title === "string" ? title : undefined}
+                sx={{
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                  minWidth: 0,
+                }}
+              >
+                {title}
+              </Box>
               {titleIcon}
             </Box>
 
@@ -139,13 +215,28 @@ const NavItem = forwardRef(
       </StyledNavItem>
     );
 
+    // A title cut off by the sidebar's width shows whole beside the row, on
+    // hover and on keyboard focus. The control keeps its own text as its
+    // name; the tooltip describes it.
+    const withTitleTooltip = (control) => (
+      <CustomTooltip
+        show={!!titleTooltip}
+        title={titleTooltip}
+        placement="right"
+        describeChild
+        arrow
+      >
+        {control}
+      </CustomTooltip>
+    );
+
     // Hidden item by role
     if (roles && !roles.includes(`${currentRole}`)) {
       return null;
     }
 
     if (hasChild) {
-      return renderContent;
+      return withTitleTooltip(renderContent);
     }
 
     if (disabled) {
@@ -162,7 +253,7 @@ const NavItem = forwardRef(
     }
 
     if (externalLink)
-      return (
+      return withTitleTooltip(
         <Link
           href={path}
           target="_blank"
@@ -170,54 +261,77 @@ const NavItem = forwardRef(
           color="inherit"
           underline="none"
           sx={{
-            height: "24px",
-            minHeight: "24px",
+            height: linkHeight,
+            minHeight: linkHeight,
+            display: "block",
+            borderRadius: "6px",
+            ...NAV_LINK_FOCUS,
             ...(disabled && {
               cursor: "default",
             }),
           }}
         >
           {renderContent}
-        </Link>
+        </Link>,
       );
 
-    return (
-      <Link
-        component={RouterLink}
-        href={path}
-        color="inherit"
-        underline="none"
-        sx={{
-          minHeight: "24px",
-          height: "24px",
-          ...(disabled && {
-            cursor: "default",
-          }),
-        }}
-      >
-        {renderContent}
-      </Link>
+    // The link takes one tooltip, never two nested: what it opens when the
+    // item has a `tooltip`, else its whole title while the row cuts it off.
+    return withInfoDescription(
+      (tooltip ? withTooltip : withTitleTooltip)(
+        <Link
+          component={RouterLink}
+          href={path}
+          aria-current={ariaCurrent || (active ? "page" : undefined)}
+          // Only when set: an explicit undefined would drop the tooltip's own
+          // aria-describedby (MUI Tooltip lets the child's props win).
+          {...(describedBy && { "aria-describedby": describedBy })}
+          color="inherit"
+          underline="none"
+          sx={{
+            minHeight: linkHeight,
+            height: linkHeight,
+            display: "block",
+            borderRadius: "6px",
+            ...NAV_LINK_FOCUS,
+            ...(disabled && {
+              cursor: "default",
+            }),
+          }}
+        >
+          {renderContent}
+        </Link>,
+      ),
     );
   },
 );
 
 NavItem.propTypes = {
+  "aria-current": PropTypes.string,
   open: PropTypes.bool,
   active: PropTypes.bool,
   path: PropTypes.string,
   depth: PropTypes.number,
   icon: PropTypes.element,
   info: PropTypes.element,
+  // Read out as the link's description when `info` is shown.
+  infoDescription: PropTypes.string,
   title: PropTypes.oneOfType([PropTypes.string, PropTypes.node]),
   disabled: PropTypes.bool,
   disabledTooltip: PropTypes.string,
   hasChild: PropTypes.bool,
   caption: PropTypes.string,
+  tooltip: PropTypes.string,
   externalLink: PropTypes.bool,
   currentRole: PropTypes.string,
   roles: PropTypes.arrayOf(PropTypes.string),
   titleIcon: PropTypes.any,
+  // The whole title, given only while the row cuts it off.
+  titleTooltip: PropTypes.string,
   eventTrigger: PropTypes.func,
+  onClick: PropTypes.func,
+  // Row height in px; the desktop sidebar's 24 px when not given.
+  rowHeight: PropTypes.number,
 };
 
 export default NavItem;
@@ -272,6 +386,7 @@ const StyledNavItem = styled(ListItemButton, {
     },
     info: {
       display: "inline-flex",
+      flexShrink: 0,
       marginLeft: theme.spacing(0.75),
     },
     arrow: {
@@ -283,6 +398,12 @@ const StyledNavItem = styled(ListItemButton, {
   };
 
   return {
+    // Keyboard focus on a toggle row (items with children) shows the same
+    // 2 px ring as a link item.
+    "&.Mui-focusVisible": {
+      outline: `2px solid ${theme.palette.primary.main}`,
+      outlineOffset: "-2px",
+    },
     // Root item
     ...(!subItem && {
       ...baseStyles.item,

@@ -1,0 +1,686 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.zeplin.dev/reference",
+    "sha256": "15360b2491fa7cf7801050a46fc8444fbcac4b97fd17d60b474924c48d169b3b"
+  },
+  "tools": [
+    {
+      "name": "list_zeplin_screens",
+      "title": "List Zeplin zeplin screens",
+      "description": "Retrieve a paginated list of zeplin screens from Zeplin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/screens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Zeplin project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zeplin screens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zeplin_screen",
+      "title": "Get Zeplin zeplin screen",
+      "description": "Fetch full details for one Zeplin zeplin screen by screen_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/screens/{screen_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Zeplin project ID"
+          },
+          "screen_id": {
+            "type": "string",
+            "description": "Zeplin zeplin screen identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev",
+        "required": [
+          "project_id",
+          "screen_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zeplin_screen",
+      "title": "Update Zeplin zeplin screen",
+      "description": "Update fields on an existing Zeplin zeplin screen.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}/screens/{screen_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Zeplin project ID"
+          },
+          "screen_id": {
+            "type": "string",
+            "description": "Zeplin zeplin screen identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Screen title"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Screen workflow tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev",
+        "required": [
+          "project_id",
+          "screen_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zeplin_screen",
+      "title": "Delete Zeplin zeplin screen",
+      "description": "Permanently delete a zeplin screen from Zeplin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/screens/{screen_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Zeplin project ID"
+          },
+          "screen_id": {
+            "type": "string",
+            "description": "Zeplin zeplin screen identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev",
+        "required": [
+          "project_id",
+          "screen_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_styleguides",
+      "title": "List Zeplin styleguides",
+      "description": "Retrieve a paginated list of styleguides from Zeplin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/styleguides"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum styleguides per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_styleguide",
+      "title": "Get Zeplin styleguide",
+      "description": "Fetch full details for one Zeplin styleguide by styleguide_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/styleguides/{styleguide_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "styleguide_id": {
+            "type": "string",
+            "description": "Zeplin styleguide identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev",
+        "required": [
+          "styleguide_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_styleguide",
+      "title": "Create Zeplin styleguide",
+      "description": "Create a new styleguide record in Zeplin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/styleguides"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Design system styleguide name"
+          },
+          "platform": {
+            "type": "string",
+            "description": "web, ios, or android"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev",
+        "required": [
+          "name",
+          "platform"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_styleguide",
+      "title": "Update Zeplin styleguide",
+      "description": "Update fields on an existing Zeplin styleguide.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/styleguides/{styleguide_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "styleguide_id": {
+            "type": "string",
+            "description": "Zeplin styleguide identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Design system styleguide name"
+          },
+          "platform": {
+            "type": "string",
+            "description": "web, ios, or android"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev",
+        "required": [
+          "styleguide_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_screen_notes",
+      "title": "List Zeplin screen notes",
+      "description": "Retrieve a paginated list of screen notes from Zeplin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/screens/{screen_id}/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Zeplin project ID"
+          },
+          "screen_id": {
+            "type": "string",
+            "description": "Screen ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum screen notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev",
+        "required": [
+          "project_id",
+          "screen_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_screen_note",
+      "title": "Get Zeplin screen note",
+      "description": "Fetch full details for one Zeplin screen note by note_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/screens/{screen_id}/notes/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Zeplin project ID"
+          },
+          "screen_id": {
+            "type": "string",
+            "description": "Screen ID"
+          },
+          "note_id": {
+            "type": "string",
+            "description": "Zeplin screen note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev",
+        "required": [
+          "project_id",
+          "screen_id",
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_screen_note",
+      "title": "Create Zeplin screen note",
+      "description": "Create a new screen note record in Zeplin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/screens/{screen_id}/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Zeplin project ID"
+          },
+          "screen_id": {
+            "type": "string",
+            "description": "Screen ID"
+          },
+          "content": {
+            "type": "string",
+            "description": "Engineering handoff note"
+          },
+          "position": {
+            "type": "object",
+            "description": "Normalized x/y pin location"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev",
+        "required": [
+          "project_id",
+          "screen_id",
+          "content",
+          "position"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_screen_note",
+      "title": "Delete Zeplin screen note",
+      "description": "Permanently delete a screen note from Zeplin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/screens/{screen_id}/notes/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Zeplin project ID"
+          },
+          "screen_id": {
+            "type": "string",
+            "description": "Screen ID"
+          },
+          "note_id": {
+            "type": "string",
+            "description": "Zeplin screen note identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev",
+        "required": [
+          "project_id",
+          "screen_id",
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ui_components",
+      "title": "List Zeplin ui components",
+      "description": "Retrieve a paginated list of ui components from Zeplin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/styleguides/{styleguide_id}/components"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "styleguide_id": {
+            "type": "string",
+            "description": "Styleguide ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ui components per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev",
+        "required": [
+          "styleguide_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ui_component",
+      "title": "Get Zeplin ui component",
+      "description": "Fetch full details for one Zeplin ui component by component_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/styleguides/{styleguide_id}/components/{component_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "styleguide_id": {
+            "type": "string",
+            "description": "Styleguide ID"
+          },
+          "component_id": {
+            "type": "string",
+            "description": "Zeplin ui component identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev",
+        "required": [
+          "styleguide_id",
+          "component_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ui_components",
+      "title": "Search Zeplin ui components",
+      "description": "Search and filter Zeplin ui components by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/styleguides/{styleguide_id}/components/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "styleguide_id": {
+            "type": "string",
+            "description": "Styleguide ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ui components"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev",
+        "required": [
+          "styleguide_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_zeplin_tokens",
+      "title": "Export Zeplin design tokens",
+      "description": "Fetch color, spacing, and text style tokens from a Zeplin styleguide.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/styleguides/{styleguide_id}/design_tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "styleguide_id": {
+            "type": "string",
+            "description": "Styleguide ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev",
+        "required": [
+          "styleguide_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resolve_screen_note",
+      "title": "Resolve Zeplin screen note",
+      "description": "Mark a design review annotation thread as resolved.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}/screens/{screen_id}/notes/{note_id}/resolve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Zeplin project ID"
+          },
+          "screen_id": {
+            "type": "string",
+            "description": "Screen ID"
+          },
+          "note_id": {
+            "type": "string",
+            "description": "Note ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zeplin.dev",
+        "required": [
+          "project_id",
+          "screen_id",
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

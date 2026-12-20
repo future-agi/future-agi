@@ -98,6 +98,49 @@ def bounded_survivor_map_subquery(
     )
 
 
+def seeded_survivor_map_subquery(
+    remap_table: str,
+    *,
+    seed_cte: str,
+    seed_column: str,
+) -> str:
+    """Return the global survivor map's rows for every id of a seed CTE.
+
+    For every id ``x`` the seed holds, the row this map returns for ``x`` is
+    the row :func:`survivor_map_subquery` returns for it (or both return
+    none). ``FINAL`` leaves ``x`` the ``old_id`` of at most one group (found by
+    the inner ``old_id IN`` read, on the sorting key) and the ``new_id`` of at
+    most one group (found by the outer ``new_id IN``). Each touched group is
+    read whole, so its survivor ``argMin(old_id, toString(old_id))`` is the
+    global one, and the outer ``min(survivor_id)`` is the global map's
+    aggregator over the same candidates. Ids outside the seed may be missing
+    or extra: callers probe the map only with seeded ids.
+
+    Both ``new_id`` filters are non-key filters under ``FINAL``: they are exact
+    only while they run after the merge (``optimize_move_to_prewhere_if_final
+    = 0``, no hand-written PREWHERE). ``seed_cte`` and ``seed_column`` are
+    trusted builder-owned identifiers, never request SQL.
+    """
+
+    for name in (seed_cte, seed_column):
+        if not name or not name.replace("_", "").isalnum():
+            raise ValueError("seed remap CTE or column name is invalid")
+    seed = f"SELECT {seed_column} FROM {seed_cte}"
+    return (
+        "SELECT any_id, min(survivor_id) AS survivor_id FROM ("
+        "SELECT "
+        "arrayJoin(arrayDistinct(arrayConcat(groupArray(old_id), [new_id]))) "
+        "AS any_id, "
+        "argMin(old_id, toString(old_id)) AS survivor_id "
+        f"FROM {remap_table} FINAL "
+        f"WHERE new_id IN (SELECT new_id FROM {remap_table} FINAL "
+        f"WHERE old_id IN ({seed})) "
+        f"OR new_id IN ({seed}) "
+        "GROUP BY new_id"
+        ") GROUP BY any_id"
+    )
+
+
 def literal_survivor_map_subquery(
     *,
     any_ids_param: str,
@@ -155,5 +198,6 @@ __all__ = [
     "literal_survivor_map_subquery",
     "resolved_id_expr",
     "remap_left_join",
+    "seeded_survivor_map_subquery",
     "survivor_map_subquery",
 ]

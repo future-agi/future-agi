@@ -135,17 +135,11 @@ func validateEnvelope(adapter providerAdapter, body []byte) error {
 		if !ok {
 			return fmt.Errorf("missing classification content")
 		}
-		words := strings.Fields(strings.ToLower(content))
-		if len(words) == 0 {
+		if strings.TrimSpace(content) == "" {
 			return fmt.Errorf("empty classification")
 		}
-		first := strings.TrimRight(words[0], ".:,!")
-		if _, ok := a.(*llamaGuardAdapter); ok {
-			if first != "safe" && first != "unsafe" {
-				return fmt.Errorf("unknown classification")
-			}
-		} else if first != "yes" && first != "no" {
-			return fmt.Errorf("unknown classification")
+		if reason := choice["finish_reason"]; reason != "stop" {
+			return fmt.Errorf("incomplete classification: expected finish_reason stop")
 		}
 	case *azureAdapter:
 		categories := a.categories

@@ -95,12 +95,15 @@ RETURNING l.id
 
 
 def _ensure_default_version(template):
-    """Return the template's default version, creating v1 if none exists."""
+    """Return the template's default version, creating v1 for non-composites."""
     from model_hub.models.evals_metric import EvalTemplateVersion
+    from model_hub.services.eval_template_as_of import COMPOSITE
 
     version = EvalTemplateVersion.objects.get_default(template)
     if version:
         return version
+    if template.template_type == COMPOSITE:
+        return None
     try:
         return EvalTemplateVersion.objects.create_version(
             eval_template=template,
@@ -109,6 +112,7 @@ def _ensure_default_version(template):
             model=template.model or "",
             organization=template.organization,
             workspace=template.workspace,
+            make_default=True,
         )
     except Exception:
         logger.warning(
@@ -125,6 +129,7 @@ def _build_version_mapping(
 ) -> dict:
     """Map template id (str) -> (version_id, version_number), creating missing v1s."""
     from model_hub.models.evals_metric import EvalTemplate
+    from model_hub.services.eval_template_as_of import COMPOSITE
 
     emit = emit or (lambda _msg: None)
     templates = EvalTemplate.objects.filter(deleted=False, owner="user")
@@ -133,6 +138,7 @@ def _build_version_mapping(
 
     mapping = {}
     v1_created = 0
+    v1_skipped = 0
     v1_failed = 0
     for template in templates.iterator():
         version = _ensure_default_version(template)
@@ -140,6 +146,12 @@ def _build_version_mapping(
             mapping[str(template.id)] = (str(version.id), version.version_number)
             if version.version_number == 1:
                 v1_created += 1
+        elif template.template_type == COMPOSITE:
+            v1_skipped += 1
+            emit(
+                f"  skipped (composite, no version) for template {template.id} "
+                f"— its rows will NOT be stamped"
+            )
         else:
             v1_failed += 1
             emit(
@@ -149,6 +161,8 @@ def _build_version_mapping(
 
     if v1_created:
         emit(f"  v1 versions created: {v1_created}")
+    if v1_skipped:
+        emit(f"  skipped (composite, no version): {v1_skipped}")
     if v1_failed:
         emit(f"  WARNING: v1 creation failed for {v1_failed} templates")
     return mapping
@@ -168,9 +182,7 @@ def _backfill_pass_sql(
     version_id_arr = [mapping[s][0] for s in source_ids] if source_ids else [None]
     version_num_arr = [mapping[s][1] for s in source_ids] if source_ids else [None]
 
-    unwrap_source_filter = (
-        "AND source_id = ANY(%s)" if scoped else ""
-    )
+    unwrap_source_filter = "AND source_id = ANY(%s)" if scoped else ""
     sql = _BACKFILL_BATCH_SQL.format(unwrap_source_filter=unwrap_source_filter)
 
     total = 0
@@ -180,7 +192,9 @@ def _backfill_pass_sql(
             params = [last_id]
             if scoped:
                 params.append(source_ids)
-            params.extend([source_ids, batch, source_id_arr, version_id_arr, version_num_arr])
+            params.extend(
+                [source_ids, batch, source_id_arr, version_id_arr, version_num_arr]
+            )
             cursor.execute(sql, params)
             ids = [row[0] for row in cursor.fetchall()]
         if not ids:
@@ -264,7 +278,10 @@ class Command(BaseCommand):
 
     def _dry_run(self, template_id, database):
         """Report scope without writing anything (no v1 creation either)."""
-        from model_hub.models.evals_metric import EvalTemplate
+        from django.db.models import Exists, OuterRef
+
+        from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+        from model_hub.services.eval_template_as_of import COMPOSITE
 
         try:
             from ee.usage.models.usage import APICallLog  # noqa: F401
@@ -278,7 +295,22 @@ class Command(BaseCommand):
         templates = EvalTemplate.objects.filter(deleted=False, owner="user")
         if template_id:
             templates = templates.filter(id=template_id)
-        source_ids = [str(pk) for pk in templates.values_list("id", flat=True)]
+        has_version = Exists(
+            EvalTemplateVersion.objects.filter(
+                eval_template_id=OuterRef("pk"), deleted=False
+            )
+        )
+        template_rows = list(
+            templates.annotate(_has_version=has_version).values_list(
+                "id", "template_type", "_has_version"
+            )
+        )
+        source_ids = [str(pk) for pk, _, _ in template_rows]
+        stampable_ids = [
+            str(pk)
+            for pk, template_type, has_ver in template_rows
+            if template_type != COMPOSITE or has_ver
+        ]
         self.stdout.write(f"Templates to scan: {len(source_ids)}")
 
         with connection.cursor() as cursor:
@@ -296,15 +328,19 @@ class Command(BaseCommand):
                     "WHERE deleted = false AND jsonb_typeof(config) = 'string' "
                     "  AND LEFT(config #>> '{}', 1) IN ('{', '[')"
                 )
-            self.stdout.write(f"Double-encoded configs to unwrap: {cursor.fetchone()[0]}")
+            self.stdout.write(
+                f"Double-encoded configs to unwrap: {cursor.fetchone()[0]}"
+            )
             if source_ids:
-                cursor.execute(
-                    "SELECT count(*) FROM usage_apicalllog "
-                    "WHERE deleted = false AND source_id = ANY(%s) "
-                    "  AND jsonb_typeof(config) = 'object' "
-                    "  AND COALESCE(config ->> 'version_id', '') = ''",
-                    [source_ids],
-                )
-                self.stdout.write(
-                    f"Rows pending version stamp: {cursor.fetchone()[0]}"
-                )
+                if stampable_ids:
+                    cursor.execute(
+                        "SELECT count(*) FROM usage_apicalllog "
+                        "WHERE deleted = false AND source_id = ANY(%s) "
+                        "  AND jsonb_typeof(config) = 'object' "
+                        "  AND COALESCE(config ->> 'version_id', '') = ''",
+                        [stampable_ids],
+                    )
+                    pending_stamp = cursor.fetchone()[0]
+                else:
+                    pending_stamp = 0
+                self.stdout.write(f"Rows pending version stamp: {pending_stamp}")

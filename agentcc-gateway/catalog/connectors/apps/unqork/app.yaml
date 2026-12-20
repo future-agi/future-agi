@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "unqork"
+version: "1.0.1"
+name: "Unqork"
+description: "Enterprise codeless application platform orchestrating regulated workflow modules."
+vendor:
+  name: "Unqork"
+  domains:
+    - "unqork.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "codeless"
+  - "enterprise-workflows"
+  - "financial-ops"
+tags:
+  - "unqork"
+  - "codeless"
+  - "modules"
+  - "submissions"
+docsUrl: "https://docs.unqork.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.unqork.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

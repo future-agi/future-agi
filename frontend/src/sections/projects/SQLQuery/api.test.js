@@ -3,7 +3,10 @@ import axios from "src/utils/axios";
 import { errorMessage, sqlApi } from "./api";
 import { describeEstimate } from "./estimateText";
 
-vi.mock("src/utils/Mixpanel", () => ({ resetUser: vi.fn() }));
+vi.mock("src/utils/PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  resetPostHogUser: vi.fn(),
+}));
 afterEach(() => vi.restoreAllMocks());
 
 describe("SQL shared HTTP boundary", () => {

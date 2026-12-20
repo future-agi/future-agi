@@ -1,0 +1,61 @@
+# Hand-curated REST tool overlay for woocommerce/futureagi-rest (connector-gen/rest-overlay/v1).
+# Mirrors the reviewed endpoints in tools.generated.json against https://woocommerce.github.io/woocommerce-rest-api-docs/.
+schema: connector-gen/rest-overlay/v1
+server: https://your-store.woocommerce.com
+serverSource: https://woocommerce.github.io/woocommerce-rest-api-docs/
+tools:
+  - name: list_products
+    title: "List WooCommerce products"
+    description: "List products in a WooCommerce storefront."
+    operation: { method: GET, path: "/wp-json/wc/v3/products" }
+    params:
+      describe:
+        search: "Product search term"
+        sku: "SKU filter"
+        per_page: "Page size"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: create_product
+    title: "Create WooCommerce product"
+    description: "Create a new product in WooCommerce."
+    operation: { method: POST, path: "/wp-json/wc/v3/products" }
+    body:
+      fields: ["name", "type", "regular_price", "description"]
+      required: ["name"]
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+
+  - name: list_orders
+    title: "List WooCommerce orders"
+    description: "List customer orders filtered by status."
+    operation: { method: GET, path: "/wp-json/wc/v3/orders" }
+    params:
+      describe:
+        status: "Order status"
+        per_page: "Page size"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: update_order
+    title: "Update WooCommerce order"
+    description: "Update fulfillment status or notes on a WooCommerce order."
+    operation: { method: PUT, path: "/wp-json/wc/v3/orders/{id}" }
+    params:
+      describe:
+        id: "Order ID"
+    body:
+      fields: ["status"]
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: ask
+
+  - name: list_customers
+    title: "List WooCommerce customers"
+    description: "List registered store customers in WooCommerce."
+    operation: { method: GET, path: "/wp-json/wc/v3/customers" }
+    params:
+      describe:
+        email: "Email filter"
+        per_page: "Page size"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
