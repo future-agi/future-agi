@@ -212,7 +212,8 @@ vi.mock("ag-grid-react", async (importOriginal) => {
 import TraceGrid from "../TraceGrid";
 import LLMTracingView from "../LLMTracingView";
 import { TRACE_BOOKMARK_COLUMN_ID } from "../Renderers/bookmarkColumn";
-import { useLLMTracingStore } from "../states";
+import { useLLMTracingStore, useTraceGridStore } from "../states";
+import { APP_CONSTANTS } from "src/utils/constants";
 import ObserveTabBar from "src/components/observe-tabs/ObserveTabBar";
 import { dashboardRoutes } from "src/routes/sections/dashboard";
 
@@ -263,7 +264,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("OME-2231: Trace Bookmarks mounted in TraceGrid", () => {
+describe("Trace Bookmarks mounted in TraceGrid", () => {
   it("mounts TRACE_BOOKMARK_COLUMN and patches /tracer/trace/{id}/bookmark/ without opening drawer", async () => {
     const user = userEvent.setup();
     mocks.axiosPatch.mockResolvedValueOnce({
@@ -374,9 +375,100 @@ describe("OME-2231: Trace Bookmarks mounted in TraceGrid", () => {
       }),
     );
   });
+
+  it("selects only explicit loaded bookmarked row IDs on header select-all instead of inverted filter select-all", () => {
+    act(() =>
+      useTraceGridStore.setState({ selectAll: false, toggledNodes: [] }),
+    );
+    render(
+      <TraceGrid
+        columns={[]}
+        setColumns={vi.fn()}
+        filters={[]}
+        extraFilters={[]}
+        metricFilters={[]}
+        hasEvalFilter={false}
+        cellHeight="Short"
+        compareType="primary"
+        projectId="project-1"
+        bookmarkedOnly
+        setFilters={vi.fn()}
+        setExtraFilters={vi.fn()}
+        setFilterOpen={vi.fn()}
+        setLoading={vi.fn()}
+        enabled={false}
+        hideDetailDrawer
+      />,
+    );
+
+    let ssState = { selectAll: false, toggledNodes: [] };
+    const loadedRows = [
+      { id: "trace-bookmarked-1", data: { trace_id: "trace-bookmarked-1" } },
+    ];
+    const api = {
+      isDestroyed: () => false,
+      selectAll: vi.fn(),
+      deselectAll: vi.fn(() => {
+        ssState = { selectAll: false, toggledNodes: [] };
+      }),
+      forEachNode: (cb) => loadedRows.forEach(cb),
+      getServerSideSelectionState: () => ssState,
+      setServerSideSelectionState: vi.fn((next) => {
+        ssState = next;
+      }),
+      getSelectedNodes: () => [],
+    };
+
+    // Clicking the selection header selects only the 1 loaded bookmarked trace explicitly.
+    act(() => {
+      mocks.agGridProps.onColumnHeaderClicked({
+        column: { colId: APP_CONSTANTS.AG_GRID_SELECTION_COLUMN },
+        api,
+      });
+    });
+
+    expect(api.selectAll).not.toHaveBeenCalled();
+    expect(api.setServerSideSelectionState).toHaveBeenCalledWith({
+      selectAll: false,
+      toggledNodes: ["trace-bookmarked-1"],
+    });
+    expect(useTraceGridStore.getState()).toMatchObject({
+      selectAll: false,
+      toggledNodes: ["trace-bookmarked-1"],
+    });
+
+    // Even if AG Grid header checkbox fires onSelectionChanged with selectAll: true,
+    // TraceGrid converts it immediately to explicit loaded bookmarked IDs.
+    ssState = { selectAll: true, toggledNodes: [] };
+    act(() => {
+      mocks.agGridProps.onSelectionChanged({ api });
+    });
+
+    expect(api.setServerSideSelectionState).toHaveBeenLastCalledWith({
+      selectAll: false,
+      toggledNodes: ["trace-bookmarked-1"],
+    });
+    expect(useTraceGridStore.getState()).toMatchObject({
+      selectAll: false,
+      toggledNodes: ["trace-bookmarked-1"],
+    });
+
+    // Clicking the header a second time deselects all loaded bookmarked rows.
+    act(() => {
+      mocks.agGridProps.onColumnHeaderClicked({
+        column: { colId: APP_CONSTANTS.AG_GRID_SELECTION_COLUMN },
+        api,
+      });
+    });
+    expect(api.deselectAll).toHaveBeenCalled();
+    expect(useTraceGridStore.getState()).toMatchObject({
+      selectAll: false,
+      toggledNodes: [],
+    });
+  });
 });
 
-describe("OME-2231: LLMTracingView mounts Bookmarked filter, Score Analytics, and Bulk Export", () => {
+describe("LLMTracingView mounts Bookmarked filter, Score Analytics, and Bulk Export", () => {
   const renderTracingView = () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },

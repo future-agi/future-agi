@@ -1403,27 +1403,72 @@ const TraceGrid = React.forwardRef(
       },
       [columns, setColumns],
     );
-    const onSelectionChanged = useCallback((params) => {
-      if (!isGridApiLive(params.api)) return;
-      // In server-side row model, ssState.toggledNodes is authoritative —
-      // an empty array is a valid, meaningful state (e.g. when selectAll is
-      // true, [] means "no deselections, everything is selected"). Only
-      // fall back to getSelectedNodes() in client-side mode.
-      const isServerSide =
-        typeof params.api.getServerSideSelectionState === "function";
-      const ssState = isServerSide
-        ? params.api.getServerSideSelectionState() || {}
-        : {};
-      const selectedNodes = params.api.getSelectedNodes?.() || [];
-      const idsFromNodes = selectedNodes
-        .map((n) => n.data?.trace_id)
-        .filter(Boolean);
-      const toggled = isServerSide ? ssState.toggledNodes || [] : idsFromNodes;
-      useTraceGridStore.setState({
-        toggledNodes: toggled,
-        selectAll: !!ssState.selectAll,
+    const getLoadedRowIds = useCallback((api) => {
+      const ids = [];
+      api?.forEachNode?.((node) => {
+        if (node?.id && node.data?.trace_id) {
+          ids.push(node.id);
+        }
       });
+      return ids;
     }, []);
+
+    const syncExplicitBookmarkedSelection = useCallback(
+      (api, excludedIds = []) => {
+        const excluded = new Set(excludedIds || []);
+        const loadedIds = getLoadedRowIds(api).filter(
+          (id) => !excluded.has(id),
+        );
+        api?.setServerSideSelectionState?.({
+          selectAll: false,
+          toggledNodes: loadedIds,
+        });
+        setSelectedAll(loadedIds.length > 0);
+        useTraceGridStore.setState({
+          toggledNodes: loadedIds,
+          selectAll: false,
+        });
+      },
+      [getLoadedRowIds],
+    );
+
+    const onSelectionChanged = useCallback(
+      (params) => {
+        if (!isGridApiLive(params.api)) return;
+        // In server-side row model, ssState.toggledNodes is authoritative —
+        // an empty array is a valid, meaningful state (e.g. when selectAll is
+        // true, [] means "no deselections, everything is selected"). Only
+        // fall back to getSelectedNodes() in client-side mode.
+        const isServerSide =
+          typeof params.api.getServerSideSelectionState === "function";
+        const ssState = isServerSide
+          ? params.api.getServerSideSelectionState() || {}
+          : {};
+        // Filter-mode bulk endpoints (annotation queue & add-to-dataset) do not
+        // yet accept a `bookmarked` scope flag. While `bookmarkedOnly` is active,
+        // keep selection explicit to loaded bookmarked row IDs instead of
+        // inverted server-side select-all so non-bookmarked rows are never sent.
+        if (bookmarkedOnly && isServerSide && ssState.selectAll) {
+          syncExplicitBookmarkedSelection(params.api, ssState.toggledNodes);
+          return;
+        }
+        const selectedNodes = params.api.getSelectedNodes?.() || [];
+        const idsFromNodes = selectedNodes
+          .map((n) => n.data?.trace_id)
+          .filter(Boolean);
+        const toggled = isServerSide
+          ? ssState.toggledNodes || []
+          : idsFromNodes;
+        if (bookmarkedOnly && toggled.length === 0) {
+          setSelectedAll(false);
+        }
+        useTraceGridStore.setState({
+          toggledNodes: toggled,
+          selectAll: bookmarkedOnly ? false : !!ssState.selectAll,
+        });
+      },
+      [bookmarkedOnly, syncExplicitBookmarkedSelection],
+    );
 
     const handleCellClick = useCallback(
       (event) => {
@@ -1465,6 +1510,10 @@ const TraceGrid = React.forwardRef(
             const ssState = isServerSide
               ? event.api.getServerSideSelectionState() || {}
               : {};
+            if (bookmarkedOnly && isServerSide && ssState.selectAll) {
+              syncExplicitBookmarkedSelection(event.api, ssState.toggledNodes);
+              return;
+            }
             const nodes = event.api.getSelectedNodes?.() || [];
             const idsFromNodes = nodes
               .map((n) => n.data?.trace_id)
@@ -1474,7 +1523,7 @@ const TraceGrid = React.forwardRef(
               : idsFromNodes;
             useTraceGridStore.setState({
               toggledNodes: toggled,
-              selectAll: !!ssState.selectAll,
+              selectAll: bookmarkedOnly ? false : !!ssState.selectAll,
             });
           }, 0);
           return;
@@ -1500,7 +1549,14 @@ const TraceGrid = React.forwardRef(
 
         // trackEvent(Events.observeTraceidClicked);
       },
-      [filters, removeEvalFocus, setEvalFocus, setTraceDetailDrawerOpen],
+      [
+        bookmarkedOnly,
+        filters,
+        removeEvalFocus,
+        setEvalFocus,
+        setTraceDetailDrawerOpen,
+        syncExplicitBookmarkedSelection,
+      ],
     );
 
     const handleOpenPhoneTrace = useCallback(
@@ -1736,6 +1792,35 @@ const TraceGrid = React.forwardRef(
                 return;
               }
               if (!isGridApiLive(event.api)) return;
+
+              if (bookmarkedOnly) {
+                const currentState =
+                  typeof event.api.getServerSideSelectionState === "function"
+                    ? event.api.getServerSideSelectionState() || {}
+                    : {};
+                const loadedIds = getLoadedRowIds(event.api);
+                const currentSelected = new Set(
+                  currentState.toggledNodes || [],
+                );
+                const allLoadedSelected =
+                  loadedIds.length > 0 &&
+                  loadedIds.every((id) => currentSelected.has(id));
+                if (selectedAll || allLoadedSelected) {
+                  event.api.deselectAll();
+                  event.api.setServerSideSelectionState?.({
+                    selectAll: false,
+                    toggledNodes: [],
+                  });
+                  setSelectedAll(false);
+                  useTraceGridStore.setState({
+                    selectAll: false,
+                    toggledNodes: [],
+                  });
+                } else {
+                  syncExplicitBookmarkedSelection(event.api);
+                }
+                return;
+              }
 
               if (selectedAll) {
                 event.api.deselectAll();
