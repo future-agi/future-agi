@@ -124,7 +124,11 @@ def test_build_call_rows_includes_background_noise_fields() -> None:
         patch(
             "simulate.services.run_results_v3.derive_call_scoring",
             return_value=SimpleNamespace(
-                status="scored", csat_status="scored", csat_reason=None
+                status="scored",
+                csat_status="scored",
+                csat_reason=None,
+                evals={},
+                missing=(),
             ),
         ),
     ):
