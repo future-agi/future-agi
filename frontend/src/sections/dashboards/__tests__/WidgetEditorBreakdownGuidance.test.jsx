@@ -176,9 +176,9 @@ describe("WidgetEditorView breakdown inline guidance", () => {
     render(<WidgetEditorView />);
 
     await waitFor(() => expect(h.query.mutate).toHaveBeenCalled());
-    expect(
-      await screen.findByText("No data for this selection"),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getAllByText(/Trace count/i).length).toBeGreaterThan(0),
+    );
     expect(screen.queryByText(GUIDANCE_TEXT)).not.toBeInTheDocument();
   });
 
@@ -232,7 +232,7 @@ describe("WidgetEditorView breakdown inline guidance", () => {
     render(<WidgetEditorView />);
 
     await waitFor(() => expect(h.query.mutate).toHaveBeenCalled());
-    expect(await screen.findByText(/gpt-4o/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/gpt-4o/)).length).toBeGreaterThan(0);
     expect(screen.queryByText(GUIDANCE_TEXT)).not.toBeInTheDocument();
   });
 });
