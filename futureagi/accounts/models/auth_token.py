@@ -29,6 +29,7 @@ class AuthTokenQuerySet(models.QuerySet):
                 deleted=False,
                 auth_type=AuthTokenType.ACCESS.value,
             )
+            .order_by()
             .values_list("user_id", flat=True)
             .distinct()
         )
