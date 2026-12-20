@@ -47,6 +47,7 @@ from simulate.pydantic_schemas.agent_fix import (
     VerdictTier,
     VerdictTierPart,
     VerifyChangeSpec,
+    model_key,
 )
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
@@ -61,6 +62,7 @@ from simulate.selectors.agent_fix import (
     recheck_required_keys,
     reusable_recheck_baseline,
     scenario_results,
+    source_run_usage,
 )
 from simulate.selectors.agent_fix_outside import attempts_used
 from simulate.selectors.agent_fix_verify import (
@@ -265,9 +267,22 @@ def _exact_improvement_p(
     return p_value, cand_passed, cand_runs, base_passed, base_runs
 
 
-def _model_key(name: str) -> str:
-    """Canonical model identifier ignoring provider prefixes (e.g. ``openai/``)."""
-    return name.rsplit("/", 1)[-1].strip().lower()
+def _exact_regression_p(
+    base_judged: Sequence[str], cand_judged: Sequence[str]
+) -> float:
+    """One-sided exact hypergeometric p-value for a pass-rate drop on one case."""
+    m = len(base_judged)
+    k = len(cand_judged)
+    if m == 0 or k == 0:
+        return 1.0
+    x = sum(1 for o in cand_judged if o == "passed")
+    b = sum(1 for o in base_judged if o == "passed")
+    s = x + b
+    n = k + m
+    denom = math.comb(n, k)
+    return sum(
+        (math.comb(s, i) * math.comb(n - s, k - i)) / denom for i in range(x + 1)
+    )
 
 
 def _measured_median(values: Sequence[float | None]) -> float | None:
@@ -299,6 +314,7 @@ def _safe_read_usage(run: Any) -> tuple[dict[str, CallUsage], bool]:
 class _RunSpanMetrics:
     latency_by_call: dict[str, float | None] = field(default_factory=dict)
     repeat_latencies: dict[int, list[float | None]] = field(default_factory=dict)
+    call_trial_index: dict[str, int] = field(default_factory=dict)
     call_scenario_key: dict[str, str] = field(default_factory=dict)
     usage: dict[str, CallUsage] = field(default_factory=dict)
     usage_unreadable: bool = False
@@ -324,6 +340,7 @@ def _collect_run_span_metrics(run: Any, *, read_spans: bool) -> _RunSpanMetrics:
         latency_s = ms / 1000.0 if ms is not None and math.isfinite(ms) else None
         metrics.latency_by_call[call_id] = latency_s
         metrics.repeat_latencies.setdefault(execution.trial_index, []).append(latency_s)
+        metrics.call_trial_index[call_id] = execution.trial_index
         metrics.call_scenario_key[call_id] = execution.source_scenario.scenario_key
     if read_spans:
         metrics.usage, metrics.usage_unreadable = _safe_read_usage(run)
@@ -396,13 +413,41 @@ def _ceilings_tier(
     cand_metrics: _RunSpanMetrics,
 ) -> VerdictTier:
     """Build the ceilings tier (reply latency + agent cost) from run spans."""
-    base_lat = _measured_median(list(base_metrics.latency_by_call.values()))
+    cand_keys = set(cand_metrics.call_scenario_key.values())
+    if cand_keys and base_metrics.call_scenario_key:
+        base_call_ids = [
+            cid
+            for cid, key in base_metrics.call_scenario_key.items()
+            if key in cand_keys
+        ]
+        base_lat = _measured_median(
+            [
+                base_metrics.latency_by_call[cid]
+                for cid in base_call_ids
+                if cid in base_metrics.latency_by_call
+            ]
+        )
+        if base_metrics.call_trial_index:
+            scoped_repeats: dict[int, list[float | None]] = {}
+            for cid in base_call_ids:
+                if (
+                    cid in base_metrics.call_trial_index
+                    and cid in base_metrics.latency_by_call
+                ):
+                    scoped_repeats.setdefault(
+                        base_metrics.call_trial_index[cid], []
+                    ).append(base_metrics.latency_by_call[cid])
+        else:
+            scoped_repeats = base_metrics.repeat_latencies
+    else:
+        base_lat = _measured_median(list(base_metrics.latency_by_call.values()))
+        scoped_repeats = base_metrics.repeat_latencies
     cand_lat = _measured_median(list(cand_metrics.latency_by_call.values()))
     base_slowest_repeat: float | None = None
-    if base_lat is not None and base_metrics.repeat_latencies:
+    if base_lat is not None and scoped_repeats:
         rep_medians = [
             med
-            for vals in base_metrics.repeat_latencies.values()
+            for vals in scoped_repeats.values()
             if (med := _measured_median(vals)) is not None
         ]
         if rep_medians:
@@ -421,7 +466,8 @@ def _ceilings_tier(
     traced_keys = {
         key
         for call_id, key in base_metrics.call_scenario_key.items()
-        if (u := base_metrics.usage.get(call_id)) is not None
+        if (not cand_keys or key in cand_keys)
+        and (u := base_metrics.usage.get(call_id)) is not None
         and (u.llm_spans > 0 or u.partial)
     }
     spans_ok = (
@@ -504,13 +550,13 @@ def _model_lock_tier(
             status="skipped",
             detail="not verified: could not read the candidate run's spans",
         )
-    allowed = {_model_key(model) for model in req.allowed_models}
+    allowed = {model_key(model) for model in req.allowed_models}
     outside = sorted(
         {
             model
             for usage in cand_metrics.usage.values()
             for model in usage.models
-            if _model_key(model) not in allowed
+            if model_key(model) not in allowed
         }
     )
     if outside:
@@ -693,9 +739,15 @@ def start_verify_change(
     clean_summary = (summary or "").strip()[:OUTSIDE_SUMMARY_MAX]
     # Outside the transaction: usage check and span reads may contact external services.
     require_harness_call_usage(environment)
-    source_usage, _ = _safe_read_usage(source_run)
+    source_usage = source_run_usage(source_run)
     seen_models = models_called(source_usage)
     constraints = read_epoch_constraints(base_version.agent_definition)
+    approved_models = (
+        list(constraints.model.approved)
+        if constraints.model.mode == "approved"
+        else []
+    )
+    allowed_models = list(dict.fromkeys([*seen_models, *approved_models]))
     spread_pts = _baseline_spread_pts(target_keys, base_by_key)
     estimated_budget_usd = _estimated_verify_budget_usd(
         environment, len(all_keys), runs=trials
@@ -735,7 +787,7 @@ def start_verify_change(
             failing_sub_goals=split.failing_sub_goals,
             surfaces=[Surface.PROMPT],
             locked_paths=[],
-            allowed_models=seen_models,
+            allowed_models=allowed_models,
             reply_latency_margin_pct=constraints.reply_latency_margin_pct,
             cost_margin_pct=constraints.cost_margin_pct,
             observes_models=bool(seen_models),
@@ -1083,6 +1135,12 @@ def start_recheck_fix_run(
             failing_sub_goals=list(orig_req.failing_sub_goals),
             surfaces=list(orig_req.surfaces),
             locked_paths=list(orig_req.locked_paths),
+            allowed_models=list(orig_req.allowed_models),
+            reply_latency_margin_pct=orig_req.reply_latency_margin_pct,
+            cost_margin_pct=orig_req.cost_margin_pct,
+            cost_limit_usd=orig_req.cost_limit_usd,
+            observes_models=orig_req.observes_models,
+            meters_agent_cost=orig_req.meters_agent_cost,
             budget_usd=float(estimated_budget_usd),
             max_minutes=default_max_minutes(len(all_keys)),
             evidence=list(orig_req.evidence),
@@ -1880,9 +1938,11 @@ def _score_and_finish(
                     if cand_row.failing_sub_goals
                     else [f"{key}: failed"]
                 )
-                # Always-passed cases get no noise allowance; a case that only passed
-                # sometimes on the baseline is a regression only when it fails every trial.
-                if base_always or cand_passed_count == 0:
+                # Always-passed cases get no noise allowance; a flaky baseline case
+                # is within noise only when a one-sided exact drop test stays above
+                # the screen bar and the candidate still passes at least one trial.
+                drop_p = _exact_regression_p(base_judged, cand_judged)
+                if base_always or cand_passed_count == 0 or drop_p <= VERIFY_SCREEN_P:
                     must_pass_regressions.extend(labels)
                 else:
                     must_pass_within_noise.extend(labels)
@@ -1910,8 +1970,22 @@ def _score_and_finish(
             ),
             default=0,
         )
+        cand_fix_trials = max(
+            (
+                len(
+                    [
+                        o
+                        for o in cand_by_key[key].trial_outcomes
+                        if o in ("passed", "failed")
+                    ]
+                )
+                for key in to_fix
+                if key in cand_by_key
+            ),
+            default=0,
+        )
         noise_ok = True
-        if base_fix_trials >= 2:
+        if req.recheck is None and base_fix_trials >= 2 and cand_fix_trials >= 2:
             target_p, _, _, _, _ = _exact_improvement_p(
                 to_fix, base_by_key, cand_by_key
             )
@@ -1944,7 +2018,12 @@ def _score_and_finish(
     repeat_keys = held_keys or target_eval_keys
     cand_repeat_rates = _repeat_pass_rates(repeat_keys, cand_by_key)
     base_repeat_rates = _repeat_pass_rates(repeat_keys, base_by_key)
-    repeats_ok = held_ok if held_keys else target_ok
+    repeat_dropped = (
+        bool(cand_repeat_rates)
+        and bool(base_repeat_rates)
+        and min(cand_repeat_rates) < min(base_repeat_rates)
+    )
+    repeats_ok = (held_ok if held_keys else target_ok) and not repeat_dropped
     cand_rep_str = ", ".join(f"{round(r * 100)}%" for r in cand_repeat_rates) or "n/a"
     base_rep_str = ", ".join(f"{round(r * 100)}%" for r in base_repeat_rates) or "n/a"
     repeats_detail = (

@@ -351,3 +351,100 @@ def test_model_lock_tier_rejects_disallowed_model_and_allows_provider_prefix() -
     )
     assert lock_bad["status"] == "failed"
     assert "gpt-4o" in lock_bad["detail"]
+
+
+def test_must_pass_large_repeat_drops_are_regressions_not_noise() -> None:
+    req = _request(target_keys=["t"], protected_keys=["p"])
+    five_repeat = _run_score(
+        base_rows=[_trials("t", "fffff"), _trials("p", "ppppf")],
+        cand_rows=[_trials("t", "ppppp"), _trials("p", "pffff")],
+        req=req,
+    )
+    assert five_repeat.candidate.outcome == CandidateOutcome.REJECTED.value
+    assert five_repeat.candidate.verdict["must_pass_regressions"] == ["p: failed"]
+
+    ten_repeat = _run_score(
+        base_rows=[_trials("t", "f" * 10), _trials("p", "p" * 9 + "f")],
+        cand_rows=[_trials("t", "p" * 10), _trials("p", "p" + "f" * 9)],
+        req=req,
+    )
+    assert ten_repeat.candidate.outcome == CandidateOutcome.REJECTED.value
+    assert ten_repeat.candidate.verdict["must_pass_regressions"] == ["p: failed"]
+
+
+def test_ceilings_restrict_baseline_latency_and_cost_to_checked_scenarios() -> None:
+    req = _request(
+        target_keys=["a"],
+        reply_latency_margin_pct=20,
+        cost_margin_pct=20,
+        meters_agent_cost=True,
+    )
+    base_metrics = _RunSpanMetrics(
+        latency_by_call={"b1": 1.0, "other": 20.0},
+        repeat_latencies={0: [1.0, 20.0]},
+        call_trial_index={"b1": 0, "other": 0},
+        call_scenario_key={"b1": "a", "other": "unchecked"},
+        usage={
+            "b1": CallUsage(cost_usd=0.01, llm_spans=1, models=("gpt-4o",)),
+            "other": CallUsage(cost_usd=1.00, llm_spans=1, models=("gpt-4o",)),
+        },
+    )
+    cand_metrics = _RunSpanMetrics(
+        latency_by_call={"c1": 2.0},
+        repeat_latencies={0: [2.0]},
+        call_trial_index={"c1": 0},
+        call_scenario_key={"c1": "a"},
+        usage={"c1": CallUsage(cost_usd=0.02, llm_spans=1, models=("gpt-4o",))},
+    )
+    out = _run_score(
+        base_rows=[_trials("a", "fff")],
+        cand_rows=[_trials("a", "ppp")],
+        req=req,
+        base_metrics=base_metrics,
+        cand_metrics=cand_metrics,
+    )
+    assert out.candidate.outcome == CandidateOutcome.REJECTED.value
+    by_name = {t["name"]: t for t in out.candidate.verdict["tiers"]}
+    assert by_name["ceilings"]["status"] == "failed"
+    assert by_name["ceilings"]["latency"]["baseline"] == 1.0
+    assert by_name["ceilings"]["cost"]["baseline"] == 0.01
+
+
+def test_recheck_skips_target_noise_gate_and_single_trial_candidate_skips_noise() -> (
+    None
+):
+    from simulate.pydantic_schemas.agent_fix import RecheckSpec
+
+    recheck_req = _request(
+        target_keys=["a"],
+        recheck=RecheckSpec(
+            source_fix_run_id=uuid.uuid4(),
+            source_candidate_id=uuid.uuid4(),
+            target_agent_version_id=uuid.uuid4(),
+        ),
+    )
+    out = _run_score(
+        base_rows=[_trials("a", "ffp")],
+        cand_rows=[_trials("a", "pfp")],
+        req=recheck_req,
+    )
+    assert out.candidate.outcome == CandidateOutcome.WINNER.value
+
+    single_trial = _run_score(
+        base_rows=[_trials("a", "ffp")],
+        cand_rows=[_trials("a", "p")],
+        req=_request(target_keys=["a"]),
+    )
+    assert single_trial.candidate.outcome == CandidateOutcome.WINNER.value
+
+
+def test_repeats_tier_fails_when_candidate_repeat_drops_below_baseline_floor() -> None:
+    req = _request(target_keys=["a", "b"])
+    out = _run_score(
+        base_rows=[_trials("a", "pff"), _trials("b", "ffp")],
+        cand_rows=[_trials("a", "ppf"), _trials("b", "ppf")],
+        req=req,
+    )
+    by_name = {t["name"]: t for t in out.candidate.verdict["tiers"]}
+    assert by_name["repeats"]["status"] == "failed"
+    assert out.candidate.outcome == CandidateOutcome.REJECTED.value
