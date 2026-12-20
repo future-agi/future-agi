@@ -1063,3 +1063,76 @@ def test_root_tsconfig_json_counts_as_node_source_beside_rust():
     lang = _finding(result, "source.language")
     assert lang.status == "pass"
     assert "node" in lang.fields["languages"]
+
+
+def test_capped_fallback_over_go_mod_and_dockerfile_still_blocks(monkeypatch):
+    from simulate.services import harness_source_inspection as hsi
+
+    real_archive_paths = hsi._archive_paths
+
+    def _capped_archive_paths(raw, **kw):
+        return real_archive_paths(raw, max_members=3, deadline=kw.get("deadline"))
+
+    monkeypatch.setattr(hsi, "_archive_paths", _capped_archive_paths)
+
+    go_mod_archive = _tarball(
+        {
+            "go.mod": "module example.com/svc\n",
+            "package.json": '{"name": "tooling", "main": "index.js"}',
+            **{f"vendor/dep_{i}.go": "package dep\n" for i in range(5)},
+        }
+    )
+    go_res = inspect_source(go_mod_archive)
+    assert go_res.has_blocker is True
+    go_lang = _finding(go_res, "source.language")
+    assert go_lang.status == "block"
+    assert go_lang.reason_code == "language_unsupported"
+    assert go_lang.fields["language"] == "Go"
+
+    go_dist_archive = _tarball(
+        {
+            "go.mod": "module example.com/svc\n",
+            "package.json": '{"name": "tooling", "main": "dist/index.js"}',
+            **{f"vendor/dep_{i}.go": "package dep\n" for i in range(5)},
+        }
+    )
+    go_dist_res = inspect_source(go_dist_archive)
+    assert go_dist_res.has_blocker is True
+    go_dist_lang = _finding(go_dist_res, "source.language")
+    assert go_dist_lang.status == "block"
+    assert go_dist_lang.reason_code == "language_unsupported"
+    assert go_dist_lang.fields["language"] == "Go"
+
+    dockerfile_archive = _tarball(
+        {
+            "Dockerfile": 'FROM golang:1.22\nCMD ["./svc"]\n',
+            "package.json": '{"name": "tooling", "main": "index.js"}',
+            **{f"vendor/dep_{i}.go": "package dep\n" for i in range(5)},
+        }
+    )
+    df_res = inspect_source(dockerfile_archive)
+    assert df_res.has_blocker is True
+    df_lang = _finding(df_res, "source.language")
+    assert df_lang.status == "block"
+    assert df_lang.reason_code == "language_unsupported"
+    assert df_lang.fields["language"] == "Go"
+
+    # Skip the fallback entirely when the main scan was already truncated.
+    fallback_called = False
+
+    def _fail_if_called(*_args, **_kwargs):
+        nonlocal fallback_called
+        fallback_called = True
+        return None
+
+    def _truncated_scan(*_args, **kwargs):
+        truncated_out = kwargs.get("truncated_out")
+        if truncated_out is not None:
+            truncated_out.append(True)
+        yield "package.json", '{"name": "app", "main": "dist/index.js"}'
+
+    monkeypatch.setattr(hsi, "_archive_paths", _fail_if_called)
+    monkeypatch.setattr(hsi, "_source_texts", _truncated_scan)
+    trunc_res = inspect_source(go_mod_archive)
+    assert fallback_called is False
+    assert _finding(trunc_res, "source.language").status == "pass"

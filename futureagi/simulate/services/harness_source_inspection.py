@@ -1283,21 +1283,21 @@ def inspect_source(
     existing_pkg_entries = {
         ep for ep in package_json_entrypoints if ep in archive_files_in_scope
     }
-    if package_json_entrypoints and len(existing_pkg_entries) < len(
-        package_json_entrypoints
+    if (
+        not truncated
+        and package_json_entrypoints
+        and len(existing_pkg_entries) < len(package_json_entrypoints)
     ):
         fallback_deadline = max(
             started + DEFAULT_TIME_BUDGET_SECONDS,
-            time.monotonic() + 2.0,
+            time.monotonic() + 0.25,
         )
         archive_index = _archive_paths(
             archive,
             max_members=10_000,
             deadline=fallback_deadline,
         )
-        if archive_index is None:
-            truncated = True
-        else:
+        if archive_index is not None:
             raw_files, _raw_folders = archive_index
             existing_pkg_entries.update(
                 ep
