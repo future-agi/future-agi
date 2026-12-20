@@ -1461,9 +1461,7 @@ def test_the_hub_counts_a_linked_failing_part_as_the_topic_page_does(
     def lobes_for(project, lens, cluster_points, **_kw):
         mix = {"resolved": 3, "partial": 0, "escalated": 0, "unresolved": 6}
         return {
-            cid: [
-                {"id": f"{cid}:fail", "size": 9, "rule": link, "outcome_mix": mix}
-            ]
+            cid: [{"id": f"{cid}:fail", "size": 9, "rule": link, "outcome_mix": mix}]
         }
 
     parts = types.ModuleType("tracer.services.topics.map_lobes")

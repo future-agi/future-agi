@@ -471,7 +471,8 @@ describe("labels and marks", () => {
     const groups = Array.from({ length: 8 }, (_, i) =>
       group(String(i), 40 * i, 200, { size: 1000 - i }),
     );
-    groups.push(group("other", 500, 100, { kind: "other", size: 995 }));
+    // Other is the sixth biggest: between groups 4 (996) and 5 (995).
+    groups.push(group("other", 500, 100, { kind: "other", size: 995.5 }));
     const card = (extra = {}) =>
       labelCandidates({
         projected: groups,
