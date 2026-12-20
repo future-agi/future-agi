@@ -13,7 +13,10 @@ export const ROLLBACK_RELEASE = "rollback_release";
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
-const words = (text) => String(text ?? "").trim().replace(/\s+/g, " ");
+const words = (text) => {
+  const spaced = String(text ?? "").replace(/\s+/g, " ");
+  return spaced.trim();
+};
 
 /**
  * The release behind the cause and the one it replaced, `{ current,

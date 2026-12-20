@@ -216,6 +216,8 @@ VerdictAction.propTypes = {
     versionId: PropTypes.string,
     plan: PropTypes.object,
     done: PropTypes.bool,
+    // Restore for an agent release: `{ current, previous, at }`.
+    release: PropTypes.object,
     topic: PropTypes.shape({
       lens: PropTypes.string.isRequired,
       topicId: PropTypes.string.isRequired,
