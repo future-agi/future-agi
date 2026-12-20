@@ -2,10 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, fireEvent } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import StepConcurrencyControl from "../StepConcurrencyControl";
-import {
-  useAgentPlaygroundStore,
-  useWorkflowRunStore,
-} from "../../store";
+import { useAgentPlaygroundStore, useWorkflowRunStore } from "../../store";
 import {
   MAX_CONCURRENT_NODES_ERROR,
   MAX_CONCURRENT_NODES_SAVE_FAILED,
@@ -64,9 +61,9 @@ describe("StepConcurrencyControl", () => {
       { id: "g1", max_concurrent_nodes: 3 },
       expect.any(Object),
     );
-    expect(useAgentPlaygroundStore.getState().currentAgent.max_concurrent_nodes).toBe(
-      3,
-    );
+    expect(
+      useAgentPlaygroundStore.getState().currentAgent.max_concurrent_nodes,
+    ).toBe(3);
   });
 
   it("refuses zero and restores the previous value", () => {
@@ -76,9 +73,12 @@ describe("StepConcurrencyControl", () => {
     fireEvent.blur(input);
 
     expect(mockUpdateGraph).not.toHaveBeenCalled();
-    expect(mockEnqueueSnackbar).toHaveBeenCalledWith(MAX_CONCURRENT_NODES_ERROR, {
-      variant: "error",
-    });
+    expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
+      MAX_CONCURRENT_NODES_ERROR,
+      {
+        variant: "error",
+      },
+    );
     expect(input).toHaveValue(10);
   });
 
@@ -89,9 +89,12 @@ describe("StepConcurrencyControl", () => {
     fireEvent.blur(input);
 
     expect(mockUpdateGraph).not.toHaveBeenCalled();
-    expect(mockEnqueueSnackbar).toHaveBeenCalledWith(MAX_CONCURRENT_NODES_ERROR, {
-      variant: "error",
-    });
+    expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
+      MAX_CONCURRENT_NODES_ERROR,
+      {
+        variant: "error",
+      },
+    );
   });
 
   it("refuses a value too large to store", () => {

@@ -25,7 +25,7 @@ def validate_max_concurrent_nodes(value: Any) -> int:
         raise ValueError(MAX_CONCURRENT_NODES_ERROR)
     if value > MAX_CONCURRENT_NODES_LIMIT:
         raise ValueError(MAX_CONCURRENT_NODES_TOO_LARGE_ERROR)
-    return value
+    return int(value)
 
 
 # =============================================================================

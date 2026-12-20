@@ -89,7 +89,9 @@ describe("BuilderActions", () => {
       });
       render(<BuilderActions width="300px" hasNodes={true} />);
       expect(screen.getByText("Run Agent Workflow")).toBeInTheDocument();
-      expect(screen.getByTestId("step-concurrency-control")).toBeInTheDocument();
+      expect(
+        screen.getByTestId("step-concurrency-control"),
+      ).toBeInTheDocument();
     });
 
     it("opens save dialog when isDraft and clicked", () => {

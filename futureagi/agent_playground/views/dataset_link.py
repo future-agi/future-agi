@@ -371,9 +371,10 @@ class GraphDatasetViewSet(GenericViewSet):
 
             serializer = self.get_serializer(data=request.data)
             if not serializer.is_valid():
-                if serializer.errors.get("max_concurrent_nodes"):
+                errors = serializer.errors
+                if isinstance(errors, dict) and errors.get("max_concurrent_nodes"):
                     return self._gm.bad_request(
-                        max_concurrent_nodes_error_message(serializer.errors)
+                        max_concurrent_nodes_error_message(errors)
                     )
                 return self._gm.bad_request(serializer.errors)
 
