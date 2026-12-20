@@ -242,8 +242,16 @@ def test_enqueue_chunks_hosted_runner_jobs_and_keeps_org_task_independent(monkey
 
     assert mock_delay.call_args_list == [
         call(org_id),
-        call(org_id, include_org_prefixes=False, test_execution_ids=["exec-0", "exec-1"]),
-        call(org_id, include_org_prefixes=False, test_execution_ids=["exec-2", "exec-3"]),
+        call(
+            org_id,
+            include_org_prefixes=False,
+            test_execution_ids=["exec-0", "exec-1"],
+        ),
+        call(
+            org_id,
+            include_org_prefixes=False,
+            test_execution_ids=["exec-2", "exec-3"],
+        ),
         call(org_id, include_org_prefixes=False, test_execution_ids=["exec-4"]),
     ]
 
