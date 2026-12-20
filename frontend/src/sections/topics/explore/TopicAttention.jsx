@@ -323,7 +323,25 @@ function axisTicks(lo, hi, unit) {
   }));
 }
 
-function Trend({ topic, measure, units }) {
+// After Simulate has tried a fix, the lead's chart goes on past its last day
+// into a shaded test zone, with a dashed green line to the result in the
+// chart's own unit: the rate with the fix, or, for a story that counts, the
+// units a day that are left once the fix passes its share of them. Null
+// where the result has no such reading (a rate that is better lower).
+const FIX_DAYS = 4;
+const DAY_MS = 86400000;
+function fixReading(tried, unit, topic, measure) {
+  if (!tried || !Number.isFinite(tried.with_fix)) return null;
+  if (topic.countValue)
+    return unit === "count" && Number.isFinite(topic.countValue.now)
+      ? topic.countValue.now * (1 - tried.with_fix)
+      : null;
+  return unit === "pct" && measure.higher_is_better !== false
+    ? tried.with_fix
+    : null;
+}
+
+function Trend({ topic, measure, units, fix = null }) {
   const theme = useTheme();
   const [cursor, setCursor] = useState(null);
   const {
@@ -360,8 +378,11 @@ function Trend({ topic, measure, units }) {
         <OutcomeBar topic={topic} max={topic.sessions || 1} />
       </Stack>
     );
+  const fixValue = fixReading(fix, unit, topic, measure);
+  const fixed = fixValue != null;
   const values = points.map((p) => p.value);
   if (Number.isFinite(reference)) values.push(reference);
+  if (fixed) values.push(fixValue);
   const min = Math.min(...values);
   const max = Math.max(...values);
   const margin = (max - min) * 0.14 || Math.max(max * 0.1, 0.05);
@@ -384,11 +405,26 @@ function Trend({ topic, measure, units }) {
     .reduce((a, b) => (b.length > a.length ? b : a), "");
   const start = Date.parse(points[0].date),
     duration = Date.parse(points.at(-1).date) - start;
-  const x = (p) =>
-    duration ? (596 * (Date.parse(p.date) - start)) / duration + 2 : 300;
+  // The test zone takes FIX_DAYS more days on the right.
+  const reach = duration + (fixed ? FIX_DAYS * DAY_MS : 0);
+  const xAt = (time) => (reach ? (596 * (time - start)) / reach + 2 : 300);
+  const x = (p) => xAt(Date.parse(p.date));
   const y = (v) => 4 + 132 * (1 - (v - lo) / (hi - lo || 1));
   const coordinates = points.map((p) => [x(p), y(p.value)]);
   const last = points.length - 1;
+  const zoneX = x(points[last]);
+  // From the last reading to the result, easing in as the design draws it.
+  const fixPath = fixed
+    ? Array.from({ length: FIX_DAYS + 1 }, (_, k) => {
+        const from = points[last].value;
+        const eased = 1 - (1 - k / FIX_DAYS) ** 2;
+        return [
+          xAt(Date.parse(points[last].date) + k * DAY_MS),
+          y(from + (fixValue - from) * eased),
+        ];
+      })
+    : null;
+  const zoneRight = `${100 - (100 * zoneX) / 600}%`;
   const index = cursor == null ? last : Math.min(last, cursor);
   const active = points[index];
   // On a recorded release's day the readout names it, as the topic chart's
@@ -593,6 +629,16 @@ function Trend({ topic, measure, units }) {
                 vectorEffect="non-scaling-stroke"
               />
             ))}
+            {fixed && (
+              <rect
+                data-testid="hero-test-zone"
+                x={zoneX}
+                y="0"
+                width={600 - zoneX}
+                height="140"
+                fill={theme.palette.action.hover}
+              />
+            )}
             {peakSessions > 0 &&
               points.map((point) => {
                 if (!Number.isFinite(point.sessions) || point.sessions <= 0)
@@ -659,6 +705,19 @@ function Trend({ topic, measure, units }) {
               fill="none"
               vectorEffect="non-scaling-stroke"
             />
+            {fixed && (
+              <path
+                d={smoothPath(fixPath)}
+                data-testid="hero-fix-line"
+                data-value={fixValue}
+                stroke={theme.palette.success.main}
+                strokeWidth="2"
+                strokeDasharray="5 4"
+                strokeLinecap="round"
+                fill="none"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
             {cursor != null && (
               <line
                 x1={x(active)}
@@ -676,7 +735,8 @@ function Trend({ topic, measure, units }) {
               sx={{
                 ...caption,
                 position: "absolute",
-                right: 0,
+                // Before the test zone, which the goal line runs on into.
+                right: fixed ? zoneRight : 0,
                 top: `${(100 * goalY) / 140}%`,
                 transform: goalBelow
                   ? "translateY(3px)"
@@ -741,6 +801,21 @@ function Trend({ topic, measure, units }) {
               transform: "translate(-50%,-50%)",
             }}
           />
+          {fixed && (
+            <Box
+              aria-hidden
+              sx={{
+                position: "absolute",
+                width: 8,
+                height: 8,
+                borderRadius: "50%",
+                bgcolor: "success.main",
+                left: `${(100 * fixPath[FIX_DAYS][0]) / 600}%`,
+                top: `${(100 * fixPath[FIX_DAYS][1]) / 140}%`,
+                transform: "translate(-50%,-50%)",
+              }}
+            />
+          )}
           {/* The day read: its date, value, change on the day before and
               volume, in a tip beside the crosshair, as the design's chart
               does. The slider's value text says the same. */}
@@ -787,7 +862,8 @@ function Trend({ topic, measure, units }) {
       <Stack
         {...horizontal}
         justifyContent="space-between"
-        sx={{ ...caption, ml: 5 }}
+        // The days end where the test zone starts.
+        sx={{ ...caption, ml: 5, pr: fixed ? zoneRight : 0 }}
       >
         <span>{shortDay(points[0].date)}</span>
         {points.length > 4 && (
@@ -802,6 +878,8 @@ Trend.propTypes = {
   topic: PropTypes.object.isRequired,
   measure: PropTypes.object.isRequired,
   units: PropTypes.object.isRequired,
+  // What Simulate found for the lead's fix, once a run has a result.
+  fix: PropTypes.object,
 };
 
 // One narrow bar a day, spread across the card.
@@ -1850,7 +1928,13 @@ export default function TopicAttention({
               {lead.filteredNote}
             </Typography>
           )}
-          <Trend key={lead.id} topic={lead} measure={measure} units={units} />
+          <Trend
+            key={lead.id}
+            topic={lead}
+            measure={measure}
+            units={units}
+            fix={tried}
+          />
           <Stack
             {...horizontal}
             flexWrap="wrap"
