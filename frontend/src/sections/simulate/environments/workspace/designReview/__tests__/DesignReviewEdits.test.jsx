@@ -10,6 +10,7 @@ import {
   within,
 } from "src/utils/test-utils";
 import DesignReviewStage from "../DesignReviewStage";
+import RemoveImpactDialog from "../RemoveImpactDialog";
 import {
   MAX_RULE_LENGTH,
   REVIEW_COPY,
@@ -518,5 +519,126 @@ describe("DesignReviewStage remove impact warnings", () => {
         "Customer asks to cancel booking after checkout.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("opens the remove impact dialog when only a matching use case is affected", async () => {
+    review = {
+      ...base,
+      tools: [{ id: "t1", name: "cancel_booking", source: "agent_prompt" }],
+      rules: [],
+      use_cases: [
+        {
+          id: "u1",
+          text: "Customer asks to cancel booking after checkout.",
+          planned_scenarios: 1,
+        },
+        {
+          id: "u2",
+          text: "Customer checks store hours.",
+          planned_scenarios: 1,
+        },
+      ],
+    };
+    const user = userEvent.setup();
+    renderStage();
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: REVIEW_COPY.removeNamed("cancel_booking"),
+      }),
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(REVIEW_COPY.removeTitle("cancel_booking")),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText(REVIEW_COPY.agentStillCalls),
+    ).toBeNull();
+    expect(
+      within(dialog).getByText(REVIEW_COPY.removeAffectedUseCases(1)),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "Customer asks to cancel booking after checkout.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText("Customer checks store hours."),
+    ).toBeNull();
+    expect(axios.post).not.toHaveBeenCalled();
+
+    await user.click(
+      within(dialog).getByRole("button", { name: REVIEW_COPY.removeAnyway }),
+    );
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/edits/"),
+        expect.objectContaining({ op: "remove", kind: "tool", id: "t1" }),
+      ),
+    );
+  });
+
+  it("leaves out an unsupported agent-called tool without the contradictory agent warning when impact is empty", async () => {
+    review = {
+      ...base,
+      tools: [{ id: "t1", name: "charge_card", source: "agent_code" }],
+      unsupported: [{ tool: "charge_card", reaches: ["Stripe"] }],
+      use_cases: [{ id: "u1", text: "Greet the caller.", planned_scenarios: 1 }],
+    };
+    const user = userEvent.setup();
+    renderStage();
+
+    await user.click(
+      await screen.findByRole("button", { name: REVIEW_COPY.leaveOut }),
+    );
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/edits/"),
+        expect.objectContaining({ op: "remove", kind: "tool", id: "t1" }),
+      ),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("renders RemoveImpactDialog without React key warnings when rules omit id", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(vi.fn());
+    try {
+      render(
+        <RemoveImpactDialog
+          pending={{
+            name: "search_hotels",
+            impact: {
+              tools: [],
+              rules: [
+                { index: 0, text: "Only book listed hotels" },
+                { text: "Verify guest identity before booking" },
+              ],
+            },
+          }}
+          busy={false}
+          onClose={vi.fn()}
+          onConfirm={vi.fn()}
+        />,
+      );
+
+      const dialog = screen.getByRole("dialog");
+      expect(
+        within(dialog).getByText("Only book listed hotels"),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByText("Verify guest identity before booking"),
+      ).toBeInTheDocument();
+      const keyWarnings = errorSpy.mock.calls.filter((call) =>
+        call.some(
+          (arg) =>
+            String(arg).includes("unique") && String(arg).includes("key"),
+        ),
+      );
+      expect(keyWarnings).toHaveLength(0);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

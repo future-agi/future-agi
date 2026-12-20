@@ -55,22 +55,24 @@ function RemoveImpactContent({ impact }) {
       )}
       <ImpactList
         heading={REVIEW_COPY.removeAffectedTools(tools.length)}
-        items={tools.map((tool) => ({
-          key: tool.name,
+        items={tools.map((tool, index) => ({
+          key: String(tool.id ?? tool.index ?? `${tool.name}-${index}`),
           label: `${tool.name} — ${tool.reason}`,
         }))}
       />
       <ImpactList
         heading={REVIEW_COPY.removeAffectedRules(rules.length)}
-        items={rules.map((rule) => ({
-          key: rule.id,
+        items={rules.map((rule, index) => ({
+          key: String(rule.id ?? rule.index ?? `${rule.text}-${index}`),
           label: rule.text,
         }))}
       />
       <ImpactList
         heading={REVIEW_COPY.removeAffectedUseCases(useCases.length)}
-        items={useCases.map((useCase) => ({
-          key: useCase.id,
+        items={useCases.map((useCase, index) => ({
+          key: String(
+            useCase.id ?? useCase.index ?? `${useCase.text}-${index}`,
+          ),
           label: useCase.text,
         }))}
       />

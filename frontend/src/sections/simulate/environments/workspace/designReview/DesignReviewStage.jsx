@@ -211,8 +211,8 @@ export default function DesignReviewStage({
     });
   };
 
-  const remove = async (kind, item) => {
-    if (kind !== "tool" && kind !== "table") {
+  const remove = async (kind, item, { skipAgentWarning = false } = {}) => {
+    if (kind !== "tool") {
       commitRemove({ kind, item });
       return;
     }
@@ -229,7 +229,7 @@ export default function DesignReviewStage({
             .filter((useCase) => mentionsAny(useCase.text, affectedNames))
             .map((useCase) => ({ id: useCase.id, text: useCase.text }));
       const agentCalled =
-        kind === "tool" && AGENT_TOOL_SOURCES.has(item.source);
+        !skipAgentWarning && AGENT_TOOL_SOURCES.has(item.source);
       const fullImpact = {
         ...impact,
         use_cases: matchedUseCases,
@@ -308,7 +308,7 @@ export default function DesignReviewStage({
     );
   };
 
-  const removeTool = (tool) => remove("tool", tool);
+  const removeTool = (tool, options) => remove("tool", tool, options);
   const onApprove = () => {
     if (approving.current) return;
     approving.current = true;
@@ -709,7 +709,9 @@ export default function DesignReviewStage({
                       size="small"
                       variant="outlined"
                       disabled={busy}
-                      onClick={() => removeTool(tool)}
+                      onClick={() =>
+                        removeTool(tool, { skipAgentWarning: true })
+                      }
                       sx={actionSx}
                     >
                       {REVIEW_COPY.leaveOut}
