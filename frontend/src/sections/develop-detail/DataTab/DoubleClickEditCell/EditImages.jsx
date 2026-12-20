@@ -13,12 +13,14 @@ import GridIcon from "src/components/gridIcon/GridIcon";
 import {
   DndContext,
   closestCenter,
+  KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
 import {
   SortableContext,
+  sortableKeyboardCoordinates,
   useSortable,
   rectSortingStrategy,
   arrayMove,
@@ -48,8 +50,8 @@ const SortableImageItem = ({ id, url, index, onDelete }) => {
   return (
     <Box
       ref={setNodeRef}
+      className="sortable-image-item"
       style={style}
-      {...attributes}
       sx={{
         position: "relative",
         aspectRatio: "1",
@@ -65,16 +67,16 @@ const SortableImageItem = ({ id, url, index, onDelete }) => {
       <Box
         ref={setActivatorNodeRef}
         className="drag-handle"
-        role="button"
-        tabIndex={0}
+        {...attributes}
+        {...listeners}
         aria-label={`Reorder image ${index + 1}`}
         style={{ touchAction: "none" }}
-        {...listeners}
         sx={{
           position: "absolute",
           top: 4,
           left: 4,
           opacity: { xs: 1, sm: isDragging ? 1 : 0 },
+          "@media (hover: none)": { opacity: 1 },
           bgcolor: "background.paper",
           color: "text.primary",
           border: "1px solid",
@@ -161,6 +163,9 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
       activationConstraint: {
         distance: 5,
       },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
     }),
   );
 
