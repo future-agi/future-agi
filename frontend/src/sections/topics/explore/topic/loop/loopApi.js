@@ -126,13 +126,23 @@ export const deleteDataset = (id) =>
   });
 
 /**
- * Undo for Create eval: the live task stops answering and is deleted (a
- * running task is paused first, as the server asks).
+ * Undo for Create eval: the live task stops answering and is deleted. A
+ * running task is paused first, as the server asks; a pending one has not
+ * started, so the server deletes it as it is (and refuses to pause it). One
+ * that started since the page read it is paused, then deleted.
  */
 export async function deleteEvalTask(task) {
-  if (task.status === "running" || task.status === "pending")
-    await axios.post(endpoints.project.pauseEvalTask(task.id), {});
-  await axios.post(endpoints.project.markEvalsDeleted(), {
-    eval_task_ids: [task.id],
-  });
+  const pause = () => axios.post(endpoints.project.pauseEvalTask(task.id), {});
+  const remove = () =>
+    axios.post(endpoints.project.markEvalsDeleted(), {
+      eval_task_ids: [task.id],
+    });
+  if (task.status === "running") await pause();
+  try {
+    await remove();
+  } catch (failure) {
+    if (task.status === "running") throw failure;
+    await pause();
+    await remove();
+  }
 }
