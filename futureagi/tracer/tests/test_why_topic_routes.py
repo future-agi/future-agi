@@ -192,6 +192,80 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
     assert response.json()["result"]["moved"] == 4
 
 
+def test_the_moved_count_follows_the_lists_rules(observe_project):
+    """The same runs the list's test groups (whyList.test.js, "counts the
+    moves as the server's changes summary does"): "M moved your numbers"
+    counts the list's Moved cards. A run that named a cause counts though
+    it read no move, placed at its onset; a run made just before the window
+    whose days end inside it counts; a run with no time is a card of its
+    own; a topic's runs under other filters of the same count share a card,
+    as the page reads their scope."""
+    from tracer.services.why import lookup
+
+    now = timezone.now()
+    since = (now - timedelta(days=10)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+
+    def at(days=0, hours=0):
+        return (since + timedelta(days=days, hours=hours)).isoformat()
+
+    moving = {"delta": -31.0}
+    levels = [{"mean": 92.0}, {"mean": 61.0}]
+
+    def saved(measure, result, window_end=None, scope=None, **metric):
+        request = {"metric": {"type": "system_metric", "id": measure, **metric}}
+        if window_end:
+            request["window"] = {"end": window_end}
+        if scope is not None:
+            request["scope"] = scope
+        return WhyExplanation.no_workspace_objects.create(
+            project=observe_project,
+            organization_id=observe_project.organization_id,
+            workspace_id=observe_project.workspace_id,
+            status=COMPLETED,
+            request=request,
+            result={"family": "agent", **result},
+        )
+
+    # Named a cause, read no move: at its onset, a day in, so it is not the
+    # move found at the end of its days.
+    saved(
+        "error_rate",
+        {"change": {"onset": {"t": at(1)}}, "cause_event_id": "prompt:a"},
+        window_end=at(6),
+    )
+    saved(
+        "error_rate",
+        {"change": {"onset": {"t": at(6), **moving}, "segments": levels}},
+        window_end=at(6),
+    )
+    # Made two hours before the window; its days end inside it.
+    early = saved(
+        "latency_p95",
+        {"change": {"onset": {"t": at(0, 2)}}, "sources": [{"state": "cause"}]},
+        window_end=at(0, 20),
+    )
+    WhyExplanation.no_workspace_objects.filter(pk=early.pk).update(
+        created_at=since - timedelta(hours=2)
+    )
+    # No time at all.
+    saved("cost", {"change": None, "cause_event_id": "prompt:b"})
+    # One topic's number under two filters of the same count.
+    for filters, hours in ((["f1", "f2"], 0), (["f3", "f4"], 2)):
+        saved(
+            "resolution_rate",
+            {"change": {"onset": {"t": at(3, hours), **moving}, "segments": levels}},
+            window_end=at(6),
+            scope={"topic_filters": filters},
+            topic_id="t1",
+        )
+    # Normal ups and downs, and a run that read no number.
+    saved("span_count", {"family": "noise", "change": {"is_noise": True}})
+    saved("span_count", {"family": None, "change": None}, window_end=at(6))
+    assert lookup.moved_numbers(observe_project, now, since=since) == 5
+
+
 def test_runs_of_one_number_are_one_move_by_day_or_by_cause():
     """As What changed this week shows one card a move: one number's runs a
     day apart, or naming the same cause, are one move."""
