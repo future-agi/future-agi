@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { useInstantEvals } from "../useInstantEval";
+import { activeTime } from "./askFormat";
 
 // One Instant eval run as the Ask page reads it, at any size. The server
 // aggregates: one summary (progress, answer counts, the timeline and every
@@ -461,6 +462,28 @@ export function useAskRun({
       )
     : null;
 
+  // The time it has answered ticks between the server's minute steps and
+  // never goes back: not below the wall time shown before the first read
+  // had it, nor below an earlier tick. It ticks from when the server's
+  // value last changed, not from each read (a read every 2 s brings the
+  // same value most of the time).
+  const shownTime = useRef(0);
+  const activeSeen = useRef({ value: null, at: 0 });
+  const activeS = summary?.active_s ?? null;
+  if (activeSeen.current.value !== activeS)
+    activeSeen.current = {
+      value: activeS,
+      at: summaryQuery.dataUpdatedAt || Date.now(),
+    };
+  const activeMs = activeTime({
+    activeS,
+    changedAt: activeSeen.current.at,
+    now,
+    live,
+    floor: shownTime.current,
+  });
+  if (live) shownTime.current = activeMs ?? elapsedMs ?? shownTime.current;
+
   const window = useMemo(() => summaryWindow(summary), [summary]);
 
   // Read the summary now, joining a read already in flight rather than
@@ -503,6 +526,7 @@ export function useAskRun({
     creditsUsed: summary?.credits_used ?? null,
     startedAt,
     elapsedMs,
+    activeMs,
     window,
     tz: zone,
     unit,

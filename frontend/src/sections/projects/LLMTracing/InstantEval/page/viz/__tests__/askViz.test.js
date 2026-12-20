@@ -147,10 +147,15 @@ describe("answerState", () => {
   });
 });
 
+// Columns enough for a week an hour a column.
+const HOURLY_WEEK = 200;
+
 describe("timeline binning", () => {
-  it("picks columns to fit about 90: a day in 15 minutes, a week in 2 hours, a month in 8", () => {
+  // A week was 2-hour columns; the design (and the summary's bars) read it in
+  // 3-hour columns.
+  it("picks columns to fit 96 at most: a day in 15 minutes, a week in 3 hours, a month in 8", () => {
     expect(chooseBinMs(DAY)).toBe(15 * 60 * 1000);
-    expect(chooseBinMs(7 * DAY)).toBe(2 * HOUR);
+    expect(chooseBinMs(7 * DAY)).toBe(3 * HOUR);
     expect(chooseBinMs(30 * DAY)).toBe(8 * HOUR);
     expect(chooseBinMs(0)).toBe(60 * 1000);
     expect(binText(2 * HOUR)).toBe("2-hour columns");
@@ -164,19 +169,19 @@ describe("timeline binning", () => {
       question: QUESTIONS[0],
       window: run.window,
     });
-    expect(timeline.binMs).toBe(2 * HOUR);
-    // Six full days and today up to 6 PM, in 2-hour columns.
-    expect(timeline.columns).toHaveLength(6 * 12 + 9);
+    expect(timeline.binMs).toBe(3 * HOUR);
+    // Six full days and today up to 6 PM, in 3-hour columns.
+    expect(timeline.columns).toHaveLength(6 * 8 + 6);
     const placed = timeline.columns.reduce((sum, c) => sum + c.items.length, 0);
     expect(placed).toBe(run.records.length);
     expect(new Date(timeline.columns[0].start).getHours()).toBe(0);
-    // Empty night columns stay as gaps.
+    // Empty night columns (midnight to 6 AM, two a day) stay as gaps.
     expect(
       timeline.columns.filter((c) => !c.items.length).length,
-    ).toBeGreaterThan(20);
+    ).toBeGreaterThanOrEqual(14);
     expect(timeline.dayTicks).toHaveLength(7);
     expect(timeline.dayTicks.map((t) => t.at)).toEqual([
-      0, 12, 24, 36, 48, 60, 72,
+      0, 8, 16, 24, 32, 40, 48,
     ]);
   });
 
@@ -226,11 +231,14 @@ describe("timeline binning", () => {
     expect(new Set(states)).toEqual(
       new Set(["answered", "reading", "waiting"]),
     );
+    // Hourly columns, so the outage's own hours are columns of their own (a
+    // week reads in 3-hour columns otherwise).
     const done = buildTimeline({
       records: run.records,
       configId: RESOLVED,
       question: QUESTIONS[0],
       window: run.window,
+      maxColumns: HOURLY_WEEK,
     });
     const outage = done.columns.find(
       (column) =>
@@ -241,28 +249,30 @@ describe("timeline binning", () => {
   });
 
   it("selects a dragged range of columns and names it", () => {
+    // Hourly columns: the drag spans the outage's 2 PM to 5 PM.
     const timeline = buildTimeline({
       records: run.records,
       configId: RESOLVED,
       question: QUESTIONS[0],
       window: run.window,
+      maxColumns: HOURLY_WEEK,
     });
     const day = new Date(run.outage.day).getTime();
     const from = timeline.columns.findIndex((c) => c.start === day + 14 * HOUR);
     const { count, filter, label } = selectColumns(
       timeline.columns,
-      from + 1,
+      from + 2,
       from,
     );
     const expected = run.records
       .filter((r) => {
         const ms = new Date(r.time).getTime();
-        return ms >= day + 14 * HOUR && ms < day + 18 * HOUR;
+        return ms >= day + 14 * HOUR && ms < day + 17 * HOUR;
       })
       .map((r) => r.id);
     expect(filter).toEqual({
       time_from: new Date(day + 14 * HOUR).toISOString(),
-      time_to: new Date(day + 18 * HOUR).toISOString(),
+      time_to: new Date(day + 17 * HOUR).toISOString(),
     });
     expect(count).toBe(expected.length);
     const ids = run.records
@@ -270,8 +280,8 @@ describe("timeline binning", () => {
       .map((r) => r.id);
     expect(new Set(ids)).toEqual(new Set(expected));
     run.outage.ids.forEach((id) => expect(ids).toContain(id));
-    expect(label).toBe(`${rangeText(day + 14 * HOUR, day + 18 * HOUR)}`);
-    expect(label).toMatch(/, 2 PM – 6 PM$/);
+    expect(label).toBe(`${rangeText(day + 14 * HOUR, day + 17 * HOUR)}`);
+    expect(label).toMatch(/, 2 PM – 5 PM$/);
     expect(rangeText(day, day + 2 * DAY)).toMatch(/^\w+ \d+ – \w+ \d+$/);
   });
 });
@@ -572,6 +582,34 @@ describe("heatmap pivots", () => {
   const pad = (n) => String(n).padStart(2, "0");
   const dayKey = (date) =>
     `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+
+  // A window starting mid-day padded an empty first row ("Sat, Dec 12 –").
+  it("drops empty days at the window's edges but keeps a quiet day inside", () => {
+    const days = [
+      ...new Set(run.records.map((r) => dayKey(new Date(r.time)))),
+    ].sort();
+    const [firstDay, , middleDay] = days;
+    const lastDay = days[days.length - 1];
+    const kept = run.records.filter((r) => {
+      const day = dayKey(new Date(r.time));
+      return day !== firstDay && day !== lastDay && day !== middleDay;
+    });
+    const grid = buildTimeGrid({
+      summary: summarizeRecords({
+        records: kept,
+        questions: QUESTIONS,
+        window: run.window,
+      }),
+      question: QUESTIONS[0],
+      window: run.window,
+    });
+    const keys = grid.rows.map((row) => row.key);
+    expect(keys).not.toContain(firstDay);
+    expect(keys).not.toContain(lastDay);
+    expect(keys[0]).toBe(days[1]);
+    expect(keys[keys.length - 1]).toBe(days[days.length - 2]);
+    expect(keys).toContain(middleDay);
+  });
 
   it("lays out Day × Hour with the outage cells full of No", () => {
     const grid = buildTimeGrid({

@@ -82,7 +82,7 @@ import KeepAnswering from "../results/KeepAnswering";
 import { keepAnswering, stopAnswering } from "../results/liveAnswering";
 import { useJevAvailability } from "../useJevAvailability";
 import { AgreementChip, HubRunMenu, SplitCard } from "./AskOriginParts";
-import { originBack } from "./askOrigin";
+import { runBack } from "./askOrigin";
 import {
   agreement,
   useAskSplit,
@@ -1246,7 +1246,13 @@ export default function AskRunView({
   // split by version a change explanation asked for, and for a sample of a
   // "did it resolve?" question, how it stands against Topics.
   const origin = summary?.scope?.origin || null;
-  const back = inHub ? originBack(origin) : null;
+  // A topic's run that kept no origin (seeded, or from before origins were
+  // kept) still goes back to its topic.
+  const back = inHub
+    ? runBack(origin, askedTopic, (lens, topicId) =>
+        paths.dashboard.insightsHub.topic(projectId, lens, topicId),
+      )
+    : null;
   // The answer you want less of, for the charts' red ring and tones: what
   // the origin names ("Yes" to "Did this trace fail …?"), "No" for a "did it
   // resolve?" check, else none (a question typed here is neutral).
@@ -1909,7 +1915,9 @@ export default function AskRunView({
   });
   const here = `${globalThis.location?.pathname || ""}${globalThis.location?.search || ""}`;
   // The new question's way back names this run, and a toast says what was
-  // filled in, as the design does, in the hub's words (an agent's runs).
+  // filled in, as the design does, in the hub's words (an agent's runs):
+  // the composer gives it once it has counted the whole population
+  // (`sampleNotice`), so the toast can name it.
   const askOnSample = () => {
     const words = hubUnitMeta(unit, unitWord);
     navigate(
@@ -1918,6 +1926,7 @@ export default function AskRunView({
         {
           ...hubSeed({ filters: [], topic: undefined }),
           check: "resolution",
+          sampleNotice: 1000,
           origin: {
             kind: "ask",
             label: sourceRunLabel(run, words),
@@ -1926,9 +1935,6 @@ export default function AskRunView({
         },
         { target: HUB_TARGET },
       ),
-    );
-    enqueueSnackbar(
-      `Same question, on a random 1,000 of all ${words.plural}. Check it and press Ask.`,
     );
   };
   let larger = null;
@@ -2647,6 +2653,7 @@ export default function AskRunView({
               total={tableTotal}
               runTotal={run.total}
               loading={!selectedRecords && rows.isLoading}
+              counting={!selectedRecords && rows.isPlaceholder}
               // Rows land while Jev reads: until the run ends, no rows means
               // none read yet, not none matching. A paused or stalled run
               // reads nothing more until it is resumed, so it says so.

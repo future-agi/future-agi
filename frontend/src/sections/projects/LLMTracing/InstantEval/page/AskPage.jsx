@@ -19,6 +19,7 @@ import {
   ToggleButtonGroup,
   useMediaQuery,
 } from "@mui/material";
+import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
 import InsightsReplayScope from "src/components/insights-replay-scope";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
@@ -244,7 +245,11 @@ export default function AskPage() {
   const { observeId } = useParams();
   // The hub's word for the project's unit ("session", "run", "call"), not
   // the unitWord helper, which words a count of a unit.
-  const { inHub, unitWord: hubUnitWord } = useInsightsHub();
+  const {
+    inHub,
+    unitWord: hubUnitWord,
+    unitKnown: hubUnitKnown = true,
+  } = useInsightsHub();
   const { enqueueSnackbar } = useSnackbar();
   const railKey = inHub ? `hub-${RAIL_KEY}` : RAIL_KEY;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -254,8 +259,13 @@ export default function AskPage() {
   const seedKey = searchParams.get(ASK_SEED_PARAM);
   const unitParam = searchParams.get(ASK_UNIT_PARAM);
   const handedOff = useMemo(() => readHandoff(seedKey), [seedKey]);
-  const { data: projectDetail } = useGetProjectDetails(observeId, inHub);
+  const { data: projectDetail, isLoading: projectLoading } =
+    useGetProjectDetails(observeId, inHub);
   const voice = inHub && projectDetail?.source === PROJECT_SOURCE.SIMULATOR;
+  // Until the project is read (and, for a voice project, the hub's word for
+  // its unit), a voice project would be worded as traces with another
+  // project's examples: the composer waits for them.
+  const holdComposer = inHub && (projectLoading || (voice && !hubUnitKnown));
   const unitChoices = voice ? VOICE_UNIT_CHOICES : UNIT_CHOICES;
   // With no unit named, the project's own: an agent's runs and a voice
   // project's calls are its traces, anything else asks about sessions.
@@ -922,7 +932,19 @@ export default function AskPage() {
               {startError}
             </Alert>
           )}
-          {composer}
+          {composer && holdComposer ? (
+            <Box
+              data-testid="ask-composer-wait"
+              role="status"
+              aria-busy="true"
+              aria-label="Loading the project"
+              sx={{ px: 3, pt: 2.5, maxWidth: 1180, width: "100%", mx: "auto" }}
+            >
+              <ContentSkeleton variant="panel" />
+            </Box>
+          ) : (
+            composer
+          )}
           {content}
         </Box>
       </Box>

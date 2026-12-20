@@ -29,6 +29,9 @@ export function hubShortcutTarget(key, { projectId, source, tabs }) {
   }
   const view = OBSERVE_VIEW[letter];
   if (!view || !projectId) return null;
+  // Until the project is read (`source` undefined) it may be a voice
+  // project, which has no Sessions or Users: 2 and 3 wait for it.
+  if (letter !== "1" && source === undefined) return null;
   if (source === SIMULATOR_SOURCE && letter !== "1") return null;
   return `/dashboard/observe/${projectId}/${view}`;
 }

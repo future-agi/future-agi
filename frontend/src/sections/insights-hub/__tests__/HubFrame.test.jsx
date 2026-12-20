@@ -698,9 +698,23 @@ describe("the hub's keyboard shortcuts", () => {
     renderFrame({
       url: "/dashboard/insights/p1/reports",
       activeTab: "reports",
+      projectSource: "observe",
     });
     press(key);
     expect(location()).toBe(to);
+  });
+
+  // Until the project is read it may be a voice project, which has no
+  // Sessions or Users.
+  it("waits for the project before opening Sessions or Users", () => {
+    renderFrame({ url: "/dashboard/insights/p1/ask", activeTab: "ask" });
+    press("2");
+    press("3");
+    expect(location()).toBe("/dashboard/insights/p1/ask");
+    press("1");
+    expect(location()).toBe(
+      "/dashboard/observe/p1/llm-tracing?tab=traces&selectedTab=trace",
+    );
   });
 
   it("has no Sessions or Users to open on a voice project", () => {

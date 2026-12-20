@@ -35,6 +35,8 @@ import { useOrgOverview } from "src/sections/topics/explore/live/customize/custo
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
 import { ScopeChips } from "src/sections/topics/explore/TopicsScope";
 import RecentQuestions from "./RecentQuestions.jsx";
+import { pickOrder, pickTip } from "./pickCards";
+import { useRecentQuestions } from "./recentQuestions";
 import { useTopicsTabFlag } from "src/sections/topics/topicsTabFlag";
 
 // /dashboard/insights/{topics,ask,reports}: a tab with no project yet. Each
@@ -294,16 +296,27 @@ function ProjectCards({ projects, tab, headlines, measuring = false }) {
             gap: 2,
           }}
         >
-          {projects.map((project) => (
-            <Box component="li" key={project.id} sx={{ display: "flex" }}>
-              <ProjectCard
-                project={project}
-                tab={tab}
-                workspaceId={currentWorkspaceId}
-                headline={headlines?.get(String(project.id))}
-                measuring={measuring}
-              />
-            </Box>
+          {pickOrder(projects, headlines).map((project) => (
+            <CustomTooltip
+              key={project.id}
+              show
+              describeChild
+              title={pickTip(project, tab)}
+              placement="top"
+              arrow
+              size="small"
+              type="black"
+            >
+              <Box component="li" sx={{ display: "flex" }}>
+                <ProjectCard
+                  project={project}
+                  tab={tab}
+                  workspaceId={currentWorkspaceId}
+                  headline={headlines?.get(String(project.id))}
+                  measuring={measuring}
+                />
+              </Box>
+            </CustomTooltip>
           ))}
         </Box>
         {tab === HUB_TABS.ASK && <RecentQuestions />}
@@ -409,6 +422,15 @@ function orgMatchCount(filters, org) {
   };
 }
 
+// Ask's Recent questions, read beside the project list rather than after
+// it: the card under the project cards finds the read already under way.
+// Only once Instant eval is known to be on, as the card itself reads it.
+function RecentQuestionsEarly() {
+  const { allowed } = useFeatureAllowed(CAPABILITY.INSTANT_EVAL);
+  useRecentQuestions({ enabled: Boolean(allowed) });
+  return null;
+}
+
 function PickFrame({ tab, topics }) {
   const { state, projects, preview } = usePickState();
   // Each card's headline measure is Topics', so it needs Topics on, and it is
@@ -432,10 +454,8 @@ function PickFrame({ tab, topics }) {
   const onTopics = topics && tab === HUB_TABS.TOPICS && !preview;
   const org = useOrgOverview(range, onTopics && insightsOn, undefined, filters);
   const overview = onTopics && org.data?.projects?.some((p) => p.topics_live);
-  // No first-visit strip here: with no project its links could open
-  // nothing. It waits for the first project screen, where they work. While
-  // the overview loads the page shows its outline, not the pick cards it
-  // would then swap out.
+  // While the overview loads the page shows its outline, not the pick cards
+  // it would then swap out.
   const kinds = new Map(
     (projects.data ?? []).map((project) => [String(project.id), project.kind]),
   );
@@ -486,8 +506,22 @@ function PickFrame({ tab, topics }) {
     );
   else if (onTopics && org.isLoading)
     body = <ContentSkeleton variant="page" label="Loading All projects" />;
+  // The first-visit strip shows on whichever hub screen comes first, as the
+  // design's does, All projects and the pick page included (each column
+  // opens its tab: the overview or a pick page). Only once that screen's
+  // content shows: a loading, failed or empty page would use up its one
+  // showing.
+  const contentShows = body
+    ? Boolean(overview) && !filteredFailed
+    : state === "pick" && !preview;
   return (
-    <HubFrame projectId={null} activeTab={tab} tabs={hubTabsFor(null, topics)}>
+    <HubFrame
+      projectId={null}
+      activeTab={tab}
+      tabs={hubTabsFor(null, topics)}
+      firstVisitStrip={contentShows}
+    >
+      {tab === HUB_TABS.ASK && <RecentQuestionsEarly />}
       {body || (
         <Content
           state={state}

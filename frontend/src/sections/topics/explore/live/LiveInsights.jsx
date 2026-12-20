@@ -3423,7 +3423,9 @@ AskTopicButton.propTypes = {
 // Ask's hand-off is kept in session storage, where a cohort's filter values
 // never go, and dropping them would widen the question to every session in
 // the window, so it is offered only with no filters applied.
-function EvalsActions({ scope, lead, open }) {
+// `waiting`: the view has not loaded, so the topic to ask about is not known
+// yet; Ask waits rather than asking about every session.
+function EvalsActions({ scope, lead, open, waiting = false }) {
   const navigate = useNavigate();
   const location = useLocation();
   const client = useQueryClient();
@@ -3467,6 +3469,7 @@ function EvalsActions({ scope, lead, open }) {
           startIcon={<Iconify icon="solar:magic-stick-3-linear" width={16} />}
           endIcon={denied ? <EnterpriseMark compact /> : undefined}
           onClick={ask}
+          disabled={waiting}
           title={
             lead?.name
               ? `Ask a Yes/No question about every session in ${lead.name}`
@@ -3502,6 +3505,7 @@ EvalsActions.propTypes = {
   lead: PropTypes.object,
   // Opens a topic page with an action ("eval": its Create eval step).
   open: PropTypes.func,
+  waiting: PropTypes.bool,
 };
 
 const VIEWS = {
@@ -3769,6 +3773,7 @@ export default function LiveInsights({
             scope={scope}
             lead={rows.find((item) => item.topic_id)}
             open={open}
+            waiting={!data}
           />
         )}
         {view === "evals" && evals.length > 1 && (

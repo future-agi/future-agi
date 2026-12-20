@@ -10,8 +10,10 @@ export const InsightsHubContext = createContext({
   hasReports: false,
   setProject: () => {},
   // What one of the project's units is called in the hub: "session", "run"
-  // (an agent) or "call" (voice).
+  // (an agent) or "call" (voice), and whether that word is settled (false
+  // while the project list that names it is still read).
   unitWord: "session",
+  unitKnown: true,
 });
 
 // The width every hub date pill takes at least, live ("Past 30D") or inert

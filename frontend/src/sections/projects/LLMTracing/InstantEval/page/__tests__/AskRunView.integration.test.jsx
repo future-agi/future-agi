@@ -538,6 +538,24 @@ describe("a run inside the Insights hub", () => {
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });
 
+  it("leads back to its topic when it was scoped to one and kept no origin", async () => {
+    http.get.mockResolvedValue(response([], 0));
+    const run = sampled();
+    run.summary = {
+      ...run.summary,
+      scope: { topic: { lens: "want", topic_id: "t1", name: "Refund status" } },
+    };
+    renderRun(run, {}, { hub: true });
+    const back = screen.getByTitle("Back to Refund status");
+    expect(back).toHaveAttribute(
+      "href",
+      "/dashboard/insights/project-1/topics/want/t1",
+    );
+    expect(back).toHaveTextContent("Refund status");
+    expect(screen.queryByTitle("Back to a new question")).toBeNull();
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
   it("keeps Observe's way back to the view the rows came from", async () => {
     http.get.mockResolvedValue(response([], 0));
     renderRun(sampled());

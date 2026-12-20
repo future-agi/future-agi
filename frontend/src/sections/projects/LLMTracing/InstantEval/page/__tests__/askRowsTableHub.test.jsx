@@ -129,6 +129,16 @@ describe("the answers table inside the hub", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
     expect(onClearFilter).toHaveBeenCalledTimes(1);
   });
+
+  // The last selection's count is not the new one's: until its rows land the
+  // header says it is counting, with the filter it counts.
+  it("says it is counting while a new selection's rows are read", () => {
+    renderTable({ filterLabel: "No · Resolved?", counting: true });
+    expect(
+      screen.getByText(/Counting sessions… · No · Resolved\?/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/120 of 120 sessions/)).toBeNull();
+  });
 });
 
 describe("the answers table on Observe", () => {

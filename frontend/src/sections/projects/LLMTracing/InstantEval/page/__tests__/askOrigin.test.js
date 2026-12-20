@@ -4,6 +4,7 @@ import {
   originBack,
   originFromSeed,
   originProblem,
+  runBack,
   seedSplit,
   splitParam,
   splitSides,
@@ -117,6 +118,26 @@ describe("where a handed-over question came from", () => {
       label: "The explanation",
       href: WHY_PAGE,
     });
+  });
+
+  it("goes back to the topic a run was scoped to when it kept no origin", () => {
+    const topicHref = (lens, id) =>
+      `/dashboard/insights/p1/topics/${lens}/${id}`;
+    const topic = { lens: "want", topic_id: "t1", name: "Refund status" };
+    expect(runBack(null, topic, topicHref)).toEqual({
+      label: "Refund status",
+      href: TOPIC_PAGE,
+    });
+    // A kept origin wins over the topic.
+    const why = { kind: "why", label: "The explanation", href: WHY_PAGE };
+    expect(runBack(why, topic, topicHref)).toEqual({
+      label: "The explanation",
+      href: WHY_PAGE,
+    });
+    // No topic, or one without a name or lens: Ask's own way back.
+    expect(runBack(null, null, topicHref)).toBeNull();
+    expect(runBack(null, { ...topic, name: "" }, topicHref)).toBeNull();
+    expect(runBack(null, { ...topic, lens: undefined }, topicHref)).toBeNull();
   });
 });
 

@@ -1474,6 +1474,16 @@ describe("Evals vs users", () => {
     );
   });
 
+  // Before the view loads the topic to ask about is not known: a click then
+  // asked about every session instead.
+  it("keeps Ask these sessions off until the view has loaded", () => {
+    reads.views.evals = undefined;
+    setup("evals", { filters: [] });
+    expect(
+      screen.getByRole("button", { name: "Ask these sessions" }),
+    ).toBeDisabled();
+  });
+
   it("hands this window to Ask when no filters are applied", () => {
     reads.views.evals = empty;
     setup("evals", { config: { unit: "traces" }, filters: [] });

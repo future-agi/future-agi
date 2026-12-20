@@ -446,15 +446,18 @@ describe("the run's ⋯ menu in the hub", () => {
       "http://app.test",
     );
     const seed = readHandoff(where.searchParams.get("seed"));
-    // Its way back names the run it came from, and a toast says what was
-    // filled in, as the design does.
+    // Its way back names the run it came from. The toast that says what was
+    // filled in now comes from the composer once it has counted the whole
+    // population, so it can name it (askComposerHub covers it): it asks for
+    // that toast here instead of giving one without the count.
     expect(seed).toMatchObject({
       check: "resolution",
       filters: [],
+      sampleNotice: 1000,
       origin: { kind: "ask", label: "The run on 1,000 sessions" },
     });
-    expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "Same question, on a random 1,000 of all sessions. Check it and press Ask.",
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      expect.stringMatching(/^Same question, on a random 1,000/),
     );
   });
 

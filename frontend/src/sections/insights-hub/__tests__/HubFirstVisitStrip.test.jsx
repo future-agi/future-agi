@@ -448,35 +448,34 @@ describe("the hub's first-visit strip", () => {
     expect(strip()).toBeInTheDocument();
   });
 
-  it("waits through the pick page, then shows on the first project picked with live links", () => {
+  // The design shows it on whichever hub screen comes first, the pick page
+  // included (it waited for the first project screen before): each column
+  // opens its tab's page, and picking a project retires it.
+  it("shows on the pick page when it comes first, then retires on the project picked", () => {
     renderHub("/dashboard/insights/topics");
     expect(screen.getByText("Pick a project")).toBeInTheDocument();
-    expect(strip()).toBeNull();
-    expect(window.localStorage.getItem(seenKey("u1"))).toBeNull();
-
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
-    fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
-    expect(location()).toBe("/dashboard/insights/p1/topics");
-    expect(screen.getByText("topics page")).toBeInTheDocument();
     expect(strip()).toBeInTheDocument();
     const links = within(strip()).getAllByRole("link");
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/dashboard/insights/p1/topics",
-      "/dashboard/insights/p1/ask",
-      "/dashboard/insights/p1/reports",
+      "/dashboard/insights/topics",
+      "/dashboard/insights/ask",
+      "/dashboard/insights/reports",
     ]);
     links.forEach((link) => {
       expect(link).not.toHaveAttribute("aria-disabled");
     });
     expect(window.localStorage.getItem(seenKey("u1"))).toBe("1");
 
-    // Back on the picker it does not show, nor on the project again.
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
+    fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
+    expect(location()).toBe("/dashboard/insights/p1/topics");
+    expect(screen.getByText("topics page")).toBeInTheDocument();
+    expect(strip()).toBeNull();
+
+    // Back on the picker it does not show again.
     navigateTo(-1);
     expect(location()).toBe("/dashboard/insights/topics");
     expect(screen.getByText("Pick a project")).toBeInTheDocument();
-    expect(strip()).toBeNull();
-    navigateTo(1);
-    expect(location()).toBe("/dashboard/insights/p1/topics");
     expect(strip()).toBeNull();
   });
 
@@ -484,7 +483,6 @@ describe("the hub's first-visit strip", () => {
     ["while projects load", { data: undefined, isLoading: true }],
     ["when projects fail to load", { data: undefined, isError: true }],
     ["with no projects", { data: [] }],
-    ["with projects to pick", { data: [{ id: "p1", name: "Alpha" }] }],
   ])("is not shown, and records nothing, on the pick page %s", (_, list) => {
     state.projects = {
       isLoading: false,

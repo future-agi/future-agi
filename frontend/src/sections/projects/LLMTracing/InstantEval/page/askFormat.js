@@ -110,5 +110,27 @@ export function runTime(run, lead) {
   const idle = run.summary?.idle_s || 0;
   // A minute or so between answers is part of running, not a pause.
   const shown = idle >= 120 ? ` (idle ${formatElapsed(idle * 1000)})` : "";
-  return `${lead}${formatElapsed(active * 1000)}${shown}`;
+  const ms = run.activeMs ?? active * 1000;
+  return `${lead}${formatElapsed(ms)}${shown}`;
+}
+
+// The server's step of active time: a minute in which answers landed.
+const ACTIVE_STEP_MS = 60_000;
+
+/**
+ * The time a run has answered, in ms, as its status line shows it. The
+ * server counts a minute for each minute in which answers landed
+ * (`activeS`, last changed at `changedAt`), so while the run is live the
+ * time since that change is added, up to the minute it can stand for, so it
+ * ticks between the server's steps, never below what was already shown
+ * (`floor`). Null before the server says.
+ */
+export function activeTime({ activeS, changedAt, now, live, floor = 0 }) {
+  if (activeS == null) return null;
+  const server = activeS * 1000;
+  if (!live) return server;
+  const since = changedAt
+    ? Math.min(ACTIVE_STEP_MS, Math.max(0, now - changedAt))
+    : 0;
+  return Math.max(server + since, floor);
 }

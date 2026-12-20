@@ -15,7 +15,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
-import { unitMeta } from "./instantEvalUnits";
+import { askScopeWords, unitMeta } from "./instantEvalUnits";
 import { pillSx } from "../toolbarStyles";
 
 // Marks an action whose feature this deployment doesn't include. Rendered
@@ -48,6 +48,7 @@ export default function EvaluateMenu({
   onFindPatterns,
   onAddEvaluators,
   topicsHref,
+  count,
 }) {
   const [anchor, setAnchor] = useState(null);
   const menuId = useId();
@@ -62,7 +63,7 @@ export default function EvaluateMenu({
       detail: hub
         ? "AI judge answers it"
         : `Jev answers it for a sample or every ${meta.noun} in view; the first answers come in seconds.`,
-      tip: `Jev, the AI judge, answers it for a sample or every ${meta.noun} in view. Result: Insights › Ask`,
+      tip: `Jev, the AI judge, answers it for ${askScopeWords(count, meta.noun)}. Result: Insights › Ask`,
       feature: CAPABILITY.INSTANT_EVAL,
       onClick: onAsk,
     },
@@ -235,4 +236,6 @@ EvaluateMenu.propTypes = {
   onAddEvaluators: PropTypes.func,
   // The project's Topics in the Insights hub (shown with the hub on).
   topicsHref: PropTypes.string,
+  // How many rows are in view, when known: Ask's tip names them.
+  count: PropTypes.number,
 };

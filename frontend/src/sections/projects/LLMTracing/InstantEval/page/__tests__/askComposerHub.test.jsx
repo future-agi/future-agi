@@ -155,7 +155,7 @@ const STATUS = {
 };
 
 // The page's part: it keeps the scope, and "Narrow" adds a filter to it.
-function Stateful({ unit, onAsk }) {
+function Stateful({ unit, onAsk, seed }) {
   const [scope, setScope] = useState(SCOPES[unit]);
   return (
     <>
@@ -168,6 +168,7 @@ function Stateful({ unit, onAsk }) {
       <AskComposer
         projectId="project-1"
         unit={unit}
+        seed={seed}
         scope={scope}
         onScopeChange={setScope}
         onAsk={onAsk}
@@ -209,6 +210,7 @@ function renderComposer({
   onAsk = vi.fn(),
   serverHolds = false,
   recount,
+  seed,
 }) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -216,7 +218,7 @@ function renderComposer({
   const composer = serverHolds ? (
     <ServerHeld onAsk={onAsk} recount={recount} />
   ) : (
-    <Stateful unit={unit} onAsk={onAsk} />
+    <Stateful unit={unit} onAsk={onAsk} seed={seed} />
   );
   render(
     <AuthContext.Provider
@@ -839,6 +841,49 @@ describe("what Jev reads", () => {
     await typeQuestion();
     await clickAsk(HUB_ASK);
     expect(onAsk.mock.calls[0][0].reads).toBe("trace_tree");
+  });
+
+  // A run's "Ask on 1,000" asks for this toast; it names the whole count.
+  it("says the sample it was handed is of all N once it has counted", async () => {
+    fakes.estimate.mockResolvedValue({ ...SMALL, population: 55269 });
+    renderComposer({
+      hub: true,
+      unit: "sessions",
+      seed: { unit: "sessions", sampleNotice: 1000 },
+    });
+    await waitFor(() =>
+      expect(fakes.snackbar).toHaveBeenCalledWith(
+        "Same question, on a random 1,000 of all 55,269 sessions. Check it and press Ask.",
+      ),
+    );
+    expect(fakes.snackbar).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives no sample toast for a view no larger than the sample", async () => {
+    fakes.estimate.mockResolvedValue({ ...SMALL, population: 400 });
+    renderComposer({
+      hub: true,
+      unit: "sessions",
+      seed: { unit: "sessions", sampleNotice: 1000 },
+    });
+    await waitFor(() => expect(fakes.estimate).toHaveBeenCalled());
+    await settle();
+    expect(fakes.snackbar).not.toHaveBeenCalledWith(
+      expect.stringMatching(/^Same question, on a random/),
+    );
+  });
+
+  // The design's tip on the "Reads" label says what Jev looks at.
+  it("says on the Reads label what Jev looks at in each unit", async () => {
+    renderComposer({ hub: true, unit: "sessions" });
+    await screen.findByRole("button", { name: HUB_ASK });
+    // The label first (an outlined field repeats it in its notch).
+    fireEvent.mouseOver(screen.getAllByText("Reads")[0]);
+    expect(
+      await screen.findByText(
+        "What the AI reviewer (Jev) looks at in each session",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("offers a voice session's transcript only", async () => {
