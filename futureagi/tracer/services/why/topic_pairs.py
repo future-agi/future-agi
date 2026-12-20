@@ -301,7 +301,9 @@ def _marked(messages: list[dict], exchange: int | None) -> int | None:
 
 
 def _tool_of(message: dict) -> str | None:
-    return (message.get("tool") or {}).get("name") if message["role"] == "tool" else None
+    return (
+        (message.get("tool") or {}).get("name") if message["role"] == "tool" else None
+    )
 
 
 def _tool_answered(messages: list[dict], at: int) -> str | None:

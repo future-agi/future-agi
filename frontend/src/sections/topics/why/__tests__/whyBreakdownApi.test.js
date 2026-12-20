@@ -1904,7 +1904,11 @@ describe("the hand-off seeds", () => {
   it("asks about a number over all topics, but not a report sample's topic", () => {
     const asked = (metric, scope = {}) =>
       asksAboutChange({ request: { metric, scope } });
-    const topic = { type: "topic_measure", id: "resolution_rate", lens: "want" };
+    const topic = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      lens: "want",
+    };
     expect(asked({ type: "system_metric", id: "error_rate" })).toBe(true);
     // All topics of a grouping, and a live topic.
     expect(asked(topic)).toBe(true);

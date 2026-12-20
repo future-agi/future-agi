@@ -219,11 +219,15 @@ export function rescoreModel(explanation) {
 // The most characters of a reply or a request the example shows.
 const EXAMPLE_CHARS = 600;
 
+// How deep wordsOf reads: JSON text, its object, its message list, a
+// message and that message's content are five levels.
+const WORDS_DEPTH = 6;
+
 // The words of a span's input or output: text as it is, the content of the
 // last message of a message list, or a text field of an object; JSON text is
 // read as what it holds. "" with none.
 function wordsOf(value, depth = 0) {
-  if (depth > 3 || value === null || value === undefined) return "";
+  if (depth > WORDS_DEPTH || value === null || value === undefined) return "";
   if (typeof value === "string") {
     const text = value.trim();
     if (/^[[{"]/.test(text)) {
