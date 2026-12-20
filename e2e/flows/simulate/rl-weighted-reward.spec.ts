@@ -61,11 +61,11 @@ interface Refusal { error: string; message: string; retryable: boolean }
 const taskId = (body: string) => /^event: task_id\ndata: (\S+)$/m.exec(body)?.[1];
 
 test(
-  'SIM-E2E-108: a trainer opts a session into the weighted sub-goal reward and the RL access tab names it',
+  'SIM-E2E-109: a trainer opts a session into the weighted sub-goal reward and the RL access tab names it',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-108',
+      id: 'SIM-E2E-109',
       area: 'simulate',
       userGoal:
         'A trainer opening RL sessions on a locked, published environment asks for the weighted sub-goal reward on '
