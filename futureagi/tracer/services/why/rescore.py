@@ -513,7 +513,7 @@ def start(
     with transaction.atomic():
         # Two starts at once both passed a count; the organization's row lock
         # serializes them, as it does Instant eval's own starts.
-        Organization.objects.select_for_update().filter(id=org.id).first()
+        Organization.objects.select_for_update(no_key=True).filter(id=org.id).first()
         active = _active_runs(org)
         if len(active) >= max_active():
             raise Busy(active)
