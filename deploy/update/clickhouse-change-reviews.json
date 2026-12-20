@@ -945,8 +945,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/v2/schema/operator/_041_cdc_synced_at_default_eu.sql",
-      "before_sha256": null,
-      "after_sha256": "9e01bbbeca49330bde50fa6383eef6d6be3c5fabb8ebb7e052018dafdb7befb2",
+      "before_sha256": "9e01bbbeca49330bde50fa6383eef6d6be3c5fabb8ebb7e052018dafdb7befb2",
+      "after_sha256": "64f20771985b5e412d63ffbaaa63a2318de0e8c20fa6bbfb3bef6c34b95a260c",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -971,16 +971,16 @@
           "clickhouse:model_hub_prompttemplate",
           "clickhouse:model_hub_promptlabel"
         ],
-        "mitigation": "Operator-run on EU only, by name: ALTER TABLE ... MODIFY COLUMN _peerdb_synced_at DEFAULT now64(6) on the 17 landing tables. Default only: the column type is kept, no part is rewritten (metadata-only; the sidecar test asserts zero mutations), stored rows keep 1970-01-01, and new arrivals get their time. Rollback: MODIFY COLUMN ... REMOVE DEFAULT.",
-        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "mitigation": "Header comments only: the apply instructions now give the full replicated ch25_apply_schema command (--replicated, --cluster, --zk-table-path-prefix) and the single-node form. The ALTER ... MODIFY COLUMN _peerdb_synced_at DEFAULT now64(6) statements for EU are byte-for-byte unchanged, so nothing needs to be applied again and the original default-only, metadata-only change and its rollback (MODIFY COLUMN ... REMOVE DEFAULT) still hold.",
+        "review": "https://github.com/future-agi/future-agi/pull/13611#discussion_r4993929364",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/tracer/services/clickhouse/v2/schema/operator/_042_cdc_synced_at_default_us.sql",
-      "before_sha256": null,
-      "after_sha256": "0e31c6000309dc230929f2e14d9f21fa356b1a1743513cb4b05664c156dd5ae8",
+      "before_sha256": "0e31c6000309dc230929f2e14d9f21fa356b1a1743513cb4b05664c156dd5ae8",
+      "after_sha256": "b6f8325b04b105a237988b64f2978bc9242d88cc1a12092e47d7dd89e2ad70f7",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -989,8 +989,8 @@
         "tables": [
           "clickhouse:tracer_eval_logger"
         ],
-        "mitigation": "Operator-run on US only, by name: ALTER TABLE default.tracer_eval_logger MODIFY COLUMN _peerdb_synced_at DEFAULT now64(6). Default only, type kept, no part rewritten; the other US landing tables already have PeerDB DEFAULT now64() and are untouched. Stored rows keep 1970-01-01. Rollback: MODIFY COLUMN ... REMOVE DEFAULT.",
-        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "mitigation": "Header comments only: the apply instructions now give the full replicated ch25_apply_schema command (--replicated, --cluster, --zk-table-path-prefix) and the single-node form. The ALTER ... MODIFY COLUMN _peerdb_synced_at DEFAULT now64(6) statements for US are byte-for-byte unchanged, so nothing needs to be applied again and the original default-only, metadata-only change and its rollback (MODIFY COLUMN ... REMOVE DEFAULT) still hold.",
+        "review": "https://github.com/future-agi/future-agi/pull/13611#discussion_r4993929364",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
