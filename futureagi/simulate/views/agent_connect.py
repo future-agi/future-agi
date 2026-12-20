@@ -130,8 +130,8 @@ def _with_connected(scan: AgentScan, agents: list) -> list:
                 ),
                 "instrumentation": found.get("instrumentation") or "none",
                 "code_project": (
-                    found.get("code_project").strip() or None
-                    if isinstance(found.get("code_project"), str)
+                    (code_project.strip() or None)
+                    if isinstance((code_project := found.get("code_project")), str)
                     else None
                 ),
                 "entry_options": clean_entry_options(found.get("entry_options")),

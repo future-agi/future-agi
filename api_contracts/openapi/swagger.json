@@ -287992,11 +287992,11 @@
                     "default": "none"
                 },
                 "code_project": {
-                  "title": "Code project",
-                  "type": "string",
-                  "readOnly": true,
-                  "minLength": 1,
-                  "x-nullable": true
+                    "title": "Code project",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "connected_agent_id": {
                     "title": "Connected agent id",
