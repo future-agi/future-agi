@@ -22,11 +22,15 @@ from mcp_server.generated_registry import (
 )
 from mcp_server.models.usage import MCPUsageRecord
 from mcp_server.response_limits import bounded_response
+from mcp_server.tests.test_streamable_transport import (
+    protocol_client as protocol_client,
+)
 from model_hub.models.skills_hub import HubSkill, HubSkillUsageDaily, HubSkillVersion
 from model_hub.services.skills_hub.types import Actor
 from model_hub.services.skills_hub.versions import create_skill, publish_by_name
 
 SKILL_READS = {
+    "preview_skill_release_request",
     "list_skills",
     "get_skill",
     "read_skill_file",
@@ -38,7 +42,12 @@ SKILL_READS = {
     "get_skill_usage",
     "get_latest_skill_load",
 }
-SKILL_WRITES = {"publish_skill", "set_skill_label", "update_skill_tags"}
+SKILL_WRITES = {
+    "publish_skill",
+    "set_skill_label",
+    "update_skill_tags",
+    "submit_skill_release_request",
+}
 SKILLS = SKILL_READS | SKILL_WRITES
 
 
@@ -53,16 +62,36 @@ def test_skills_registry_count_and_default_group():
     manifest = json.loads(DEFAULT_MANIFEST_PATH.read_text(encoding="utf-8"))
     assert registry.count() == manifest["tool_count"] == len(manifest["tools"]) > 0
     assert {tool.name for tool in registry.list_by_groups(["skills"])} == SKILLS
-    assert len(SKILL_READS) == 10 and len(SKILL_WRITES) == 3
+    assert len(SKILL_READS) == 11 and len(SKILL_WRITES) == 4
     assert "skills" in TOOL_GROUPS and "skills" in DEFAULT_TOOL_GROUPS
     for name in SKILLS:
         tool = required_tool(registry, name)
         assert tool.annotations["readOnlyHint"] == (name in SKILL_READS)
         assert not tool.annotations["destructiveHint"]
         assert not tool.annotations["openWorldHint"]
-        # Reads are plain GETs; no tool maps a caller header such as If-Match.
-        assert (tool.request["method"] == "GET") == (name in SKILL_READS)
-        assert not tool.request["parameters"].get("header")
+        if name in {"preview_skill_release_request", "submit_skill_release_request"}:
+            preview = name == "preview_skill_release_request"
+            assert tool.request["method"] == "POST"
+            assert tool.request["path"] == "/model-hub/skills/release-requests/" + (
+                "preview/" if preview else ""
+            )
+            assert tool.annotations["idempotentHint"]
+            assert tool.request["parameters"].get("header", []) == (
+                [] if preview else ["Idempotency-Key"]
+            )
+            assert set(tool.input_schema["required"]) == (
+                {"resource_id", "kind", "candidate_version_id", "label"}
+                if preview
+                else {
+                    "packet",
+                    "expected_fingerprint",
+                    "recipient_ids",
+                    "Idempotency-Key",
+                }
+            )
+        else:
+            assert (tool.request["method"] == "GET") == (name in SKILL_READS)
+            assert not tool.request["parameters"].get("header")
     assert (
         required_tool(registry, "list_skills").input_schema["properties"]["page_size"][
             "maximum"
@@ -1238,3 +1267,216 @@ def test_usage_and_load_reads_never_report_a_fetch_as_a_load(
             context,
         )
     assert error.value.status_code == 400
+
+
+@pytest.fixture
+def release_reviewer(organization, workspace):
+    from accounts.tests.test_rbac_regressions import _make_workspace_user
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    return _make_workspace_user(
+        organization,
+        workspace,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_ADMIN,
+        ws_level=Level.WORKSPACE_ADMIN,
+        prefix="release-reviewer",
+    )
+
+
+@pytest.mark.django_db
+def test_skill_release_request_through_executor(
+    user, organization, workspace, release_reviewer
+):
+    from accounts.tests.test_rbac_regressions import _make_workspace_user
+    from mcp_server.tests.test_runtime_regressions import _org_member_with_own_workspace
+    from model_hub.services.skills_hub.v11.types import SkillPrincipal, SkillScope
+    from model_hub.tests.skills_hub.r3_l05.test_release_requests import text_run
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    registry = GeneratedToolRegistry.from_manifest()
+    executor = DjangoAPIExecutor()
+    context = MCPRequestContext(
+        user=user, organization=organization, workspace=workspace
+    )
+    preview = required_tool(registry, "preview_skill_release_request")
+    submit = required_tool(registry, "submit_skill_release_request")
+    publish = required_tool(registry, "publish_skill")
+    first = executor.execute_sync(
+        publish,
+        {
+            "files": [{"path": "SKILL.md", "content": FIRST_SKILL_CONTENT}],
+            "labels": ["production"],
+            "expected_release_revision": 0,
+        },
+        context,
+    )
+    skill = HubSkill.no_workspace_objects.get(pk=first["skill"]["id"])
+    second = executor.execute_sync(
+        publish,
+        {
+            "files": [
+                {"path": "SKILL.md", "content": FIRST_SKILL_CONTENT + "Check again.\n"}
+            ]
+        },
+        context,
+    )
+    args = {
+        "resource_id": str(skill.pk),
+        "kind": "skill",
+        "candidate_version_id": second["version"]["id"],
+        "label": "production",
+    }
+
+    def rejected(tool, body, status, actor=context, *, code=None):
+        with pytest.raises(APIExecutionError) as error:
+            executor.execute_sync(tool, body, actor)
+        assert error.value.status_code == status
+        if code:
+            assert error.value.data["code"] == code
+
+    rejected(preview, {}, 400)
+    rejected(preview, {**args, "label": "Invalid!"}, 400)
+    for field in ("resource_id", "candidate_version_id"):
+        rejected(preview, {**args, field: str(uuid4())}, 404)
+    member, other, _, _ = _org_member_with_own_workspace(organization, "release")
+    elsewhere = MCPRequestContext(
+        user=member, organization=organization, workspace=other
+    )
+    rejected(preview, args, 404, elsewhere)
+
+    assert preview.input_schema["properties"]["evidence"]["maxItems"] == 20
+    packet_schema = submit.input_schema["definitions"]["SkillsContextReleasePacket"]
+    assert packet_schema["properties"]["evidence"]["maxItems"] == 20
+    assert submit.input_schema["properties"]["Idempotency-Key"]["format"] == "uuid"
+    run = text_run(
+        SkillPrincipal(
+            SkillScope(organization.pk, workspace.pk), user.pk, None, "human"
+        ),
+        skill,
+        skill.versions.get(number=2),
+        baseline=skill.versions.get(number=1),
+    )
+    args["evidence"] = [
+        {"source": "skills_text", "source_id": str(run.pk), "annotation_revision": 0}
+    ]
+    review = executor.execute_sync(preview, args, context)
+    assert review["packet"]["evidence"][0]["configuration"]["text"]["judge"] is None
+    transition = review["packet"]["transition"]
+    assert transition["expected_version"] == 1
+    assert transition["version"] == 2
+    assert transition["expected_release_revision"] == skill.release_revision
+    requests = skill.hub_skill_release_requests
+    assert not requests.exists()
+
+    body = {
+        "packet": review["packet"],
+        "expected_fingerprint": review["fingerprint"],
+        "recipient_ids": [str(release_reviewer.pk)],
+    }
+    rejected(submit, body, 400)
+    rejected(submit, {**body, "Idempotency-Key": "invalid"}, 400)
+    body["Idempotency-Key"] = str(uuid4())
+    rejected(submit, {**body, "recipient_ids": []}, 400)
+    rejected(submit, {**body, "recipient_ids": [str(user.pk)]}, 400)
+    rejected(submit, {**body, "revision": -1}, 400)
+    rejected(
+        submit,
+        {**body, "expected_fingerprint": "sha256:" + "0" * 64},
+        409,
+        code="review_stale",
+    )
+    viewer = _make_workspace_user(
+        organization,
+        workspace,
+        org_role=OrganizationRoles.MEMBER_VIEW_ONLY,
+        org_level=Level.VIEWER,
+        ws_role=OrganizationRoles.WORKSPACE_VIEWER,
+        ws_level=Level.WORKSPACE_VIEWER,
+        prefix="release-viewer",
+    )
+    rejected(
+        submit,
+        body,
+        403,
+        MCPRequestContext(user=viewer, organization=organization, workspace=workspace),
+    )
+    assert not requests.exists()
+
+    receipt = executor.execute_sync(submit, body, context)
+    assert executor.execute_sync(submit, body, context) == receipt
+    request = requests.get()
+    assert receipt == {"id": str(request.pk), "revision": 1, "status": "pending"}
+    assert request.author_id == user.pk and request.status == "pending"
+    assert request.hub_skill_recipients.get().recipient_id == release_reviewer.pk
+    assert request.hub_skill_packets.get().packet == review["packet"]
+    update = {**body, "request_id": receipt["id"], "revision": 1}
+    rejected(
+        submit, update, 409, code="idempotency_conflict"
+    )  # Same key, different body.
+    revised = executor.execute_sync(
+        submit, {**update, "Idempotency-Key": str(uuid4())}, context
+    )
+    assert revised == {**receipt, "revision": 2}
+    rejected(
+        submit, {**update, "Idempotency-Key": str(uuid4())}, 409, code="review_conflict"
+    )
+    assert skill.labels.get(name="production").version.number == 1
+    assert skill.label_events.count() == 1
+
+    # A separate admin move invalidates the old preview for a fresh submission.
+    executor.execute_sync(
+        required_tool(registry, "set_skill_label"),
+        {
+            "skill_id": str(skill.pk),
+            "label": "production",
+            "version": 2,
+            "expected_version": 1,
+            "expected_release_revision": skill.release_revision,
+        },
+        context,
+    )
+    rejected(
+        submit, {**body, "Idempotency-Key": str(uuid4())}, 409, code="release_conflict"
+    )
+    assert requests.count() == 1
+
+
+@pytest.mark.e2e
+@pytest.mark.django_db(transaction=True)
+async def test_skill_release_request_over_mcp(protocol_client, release_reviewer):
+    async with protocol_client() as client:
+
+        async def call(name, arguments):
+            result = await client.call_tool(name, arguments)
+            assert not result.isError, result
+            return result.structuredContent
+
+        published = await call(
+            "publish_skill",
+            {"files": [{"path": "SKILL.md", "content": FIRST_SKILL_CONTENT}]},
+        )
+        preview = await call(
+            "preview_skill_release_request",
+            {
+                "resource_id": published["skill"]["id"],
+                "kind": "skill",
+                "label": "production",
+                "candidate_version_id": published["version"]["id"],
+            },
+        )
+        assert preview["packet"]["transition"]["expected_version"] is None
+        receipt = await call(
+            "submit_skill_release_request",
+            {
+                "packet": preview["packet"],
+                "expected_fingerprint": preview["fingerprint"],
+                "recipient_ids": [str(release_reviewer.pk)],
+                "Idempotency-Key": str(uuid4()),
+            },
+        )
+        assert receipt["status"] == "pending"
+        assert receipt["revision"] == 1
