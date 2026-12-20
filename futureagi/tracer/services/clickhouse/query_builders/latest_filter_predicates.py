@@ -2465,6 +2465,7 @@ def _input_output_search_plan(
         scope="any" if trace_mode else "span",
         raw_witness_predicate=seed_predicate,
         raw_witness_rank=10,
+        source_metric=INPUT_OUTPUT_SEARCH_COLUMN,
     )
 
 

@@ -60,6 +60,7 @@ from tracer.services.clickhouse.v2.saved_tags_overlay import saved_tags_select_s
 from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TRACE
 from tracer.services.simulation_recordings import recording_resource_path_sql
 from tracer.services.simulation_visibility import SIMULATION_FILTER_INCLUDE
+from tracer.utils.input_output_search import INPUT_OUTPUT_SEARCH_COLUMN
 
 # Columns the trace-list content replay adds when it carries the trace
 # rollup (``build_content_query(..., include_trace_rollup=True)``).
@@ -309,8 +310,16 @@ _ATTRIBUTE_REPLAY_COLUMNS = (
 
 
 def _replays_typed_attributes(plan: LatestFilterPredicate) -> bool:
-    """True when this plan reads a typed attribute Map or the JSON overflow."""
+    """True when this plan reads a typed attribute Map or the JSON overflow,
+    or full input/output text.
 
+    The toolbar input/output search reads strings at least as wide as the
+    attribute Maps, so it takes the same coordinate-pruned replay instead of
+    scanning payloads across whole partitions for each candidate batch.
+    """
+
+    if plan.source_metric == INPUT_OUTPUT_SEARCH_COLUMN:
+        return True
     return bool(plan.aggregates) and any(
         column in " ".join(plan.aggregates) for column in _ATTRIBUTE_REPLAY_COLUMNS
     )

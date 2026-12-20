@@ -73,9 +73,12 @@ test('OBS-E2E-078: search traces and spans by input or output text from the tool
       [projectName, actor.organizationId]);
     expect(projects).toHaveLength(1);
     const projectId = projects[0].id;
-    await expect.poll(async () => (await probe.ch<{ n: string }>(
-      'SELECT count() AS n FROM spans FINAL WHERE project_id={p:UUID} AND (input != \'\' OR output != \'\')',
-      { p: projectId }))[0]?.n, POLL.SPAN_VISIBLE).toBe('6');
+    await expect.poll(async () => {
+      const rows = await probe.ch<{ n: string }>(
+        'SELECT count() AS n FROM spans FINAL WHERE project_id={p:UUID} AND (input != \'\' OR output != \'\')',
+        { p: projectId });
+      return Number(rows[0]?.n ?? 0);
+    }, POLL.SPAN_VISIBLE).toBe(6);
 
     for (const mode of ['traces', 'spans'] as const) {
       const url = `/dashboard/observe/${projectId}/llm-tracing?tab=traces&selectedTab=${mode === 'traces' ? 'trace' : 'spans'}`;

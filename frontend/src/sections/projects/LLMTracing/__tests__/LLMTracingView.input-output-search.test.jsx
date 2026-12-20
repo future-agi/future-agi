@@ -331,16 +331,13 @@ const mountView = async () => {
 
 const toolbar = () => harness.toolbarProps.at(-1);
 
-// The first mount can render the toolbar in a pass that a lazy child then
-// suspends and discards, so retry on the latest committed props until the
-// search value reaches the toolbar.
-const search = (value) =>
-  waitFor(() => {
-    if (toolbar().inputOutputSearch !== value) {
-      act(() => toolbar().onInputOutputSearchChange(value));
-    }
-    expect(toolbar().inputOutputSearch).toBe(value);
-  });
+// Act only once the view has committed and its trace list is ready, then
+// change the search exactly once.
+const search = async (value, graph = "primary") => {
+  await waitFor(() => expect(harness.traceGrids[graph]?.enabled).toBe(true));
+  act(() => toolbar().onInputOutputSearchChange(value));
+  await waitFor(() => expect(toolbar().inputOutputSearch).toBe(value));
+};
 
 describe("LLMTracingView input/output search", () => {
   beforeEach(() => {
@@ -351,6 +348,7 @@ describe("LLMTracingView input/output search", () => {
     harness.toolbarProps = [];
     harness.traceGrids = {};
     harness.selectedTraceRowIds = [];
+    harness.observeHeader.activeViewConfig = null;
     window.localStorage.clear();
   });
 
@@ -395,12 +393,11 @@ describe("LLMTracingView input/output search", () => {
         filter_value: "model-a",
       },
     };
-    await waitFor(() => {
-      if (harness.traceGrids.primary?.extraFilters?.length !== 1) {
-        act(() => toolbar().onApplyExtraFilters([model]));
-      }
-      expect(harness.traceGrids.primary.extraFilters).toEqual([model]);
-    });
+    await waitFor(() => expect(harness.traceGrids.primary?.enabled).toBe(true));
+    act(() => toolbar().onApplyExtraFilters([model]));
+    await waitFor(() =>
+      expect(harness.traceGrids.primary.extraFilters).toEqual([model]),
+    );
 
     await search("needle");
     expect(harness.traceGrids.primary.extraFilters).toEqual([
@@ -412,13 +409,53 @@ describe("LLMTracingView input/output search", () => {
     expect(harness.traceGrids.primary.extraFilters).toEqual([model]);
   });
 
+  it("saves the search with the view's filters", async () => {
+    await mountView();
+    await search("Saved Text");
+    await waitFor(() => {
+      const getConfig = harness.observeHeader.registerGetViewConfig.mock.calls
+        .map(([fn]) => fn)
+        .filter((fn) => typeof fn === "function")
+        .at(-1);
+      expect(searchLeaves(getConfig().extra_filters)).toEqual([
+        expect.objectContaining({
+          filter_config: expect.objectContaining({
+            filter_value: "Saved Text",
+          }),
+        }),
+      ]);
+    });
+  });
+
+  it("restores the search from a saved view's filters", async () => {
+    harness.observeHeader.activeViewConfig = {
+      display: {},
+      filters: [],
+      extra_filters: [
+        {
+          column_id: "input_output",
+          display_name: "Input or output",
+          filter_config: {
+            col_type: "SYSTEM_METRIC",
+            filter_type: "text",
+            filter_op: "contains",
+            filter_value: "From View",
+          },
+        },
+      ],
+    };
+    await mountView();
+    await waitFor(() => expect(toolbar().inputOutputSearch).toBe("From View"));
+    expect(searchLeaves(harness.traceGrids.primary.extraFilters)).toHaveLength(1);
+  });
+
   it("edits the comparison graph's filters while its pane is selected", async () => {
     harness.urlParams.set("showCompare", true);
     harness.urlParams.set("selectedGraph", "compare");
     await mountView();
     expect(toolbar().inputOutputSearchTarget).toBe("compare");
 
-    await search("compare text");
+    await search("compare text", "compare");
     expect(searchLeaves(harness.traceGrids.compare.extraFilters)).toEqual([
       expect.objectContaining({
         filter_config: expect.objectContaining({

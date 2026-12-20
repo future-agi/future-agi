@@ -9,6 +9,7 @@ to 1,024 UTF-8 bytes before any compiler sees it.
 from datetime import datetime, timedelta
 
 import pytest
+from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
 from tracer.serializers.filters import FilterItemField
@@ -21,9 +22,13 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
+from tracer.services.clickhouse.v2.query_builders.span_list import (
+    SpanListQueryBuilderV2,
+)
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
+from tracer.utils.filters import FilterEngine
 from tracer.utils.input_output_search import validate_input_output_search
 
 PROJECT = "11111111-1111-1111-1111-111111111111"
@@ -236,12 +241,81 @@ def test_plans_refuse_a_reshaped_leaf(compiler):
         compiler([search_filter(filter_op="equals")])
 
 
+# ── the bounded list path: no wide-text scan before LIMIT ───────────────────
+
+
 @pytest.mark.unit
-def test_trace_list_match_query_carries_the_search():
+def test_span_seed_never_reads_content_and_replay_is_scoped_to_seeded_rows():
+    builder = SpanListQueryBuilderV2(
+        project_id=PROJECT,
+        filters=[window(), search_filter()],
+        bounded_internal_scan=True,
+    )
+    row = {
+        "project_id": PROJECT,
+        "trace_id": "trace",
+        "id": "span",
+        "observation_type": "span",
+        "service_name": "service-a",
+        "start_time": START,
+        "_version": 1,
+    }
+    seed_sql, seed_params = builder.build_filter_seed_page(
+        slice_start=START,
+        slice_end=START + timedelta(hours=1),
+        limit=26,
+    )
+    match_sql, match_params = builder.build_filter_match_query_from_seed_rows([row])
+
+    # Without an indexed sibling the seed is a bounded identity superset: it
+    # never reads or compares the wide input/output strings before LIMIT.
+    assert "input" not in seed_sql and "output" not in seed_sql
+    assert "positionUTF8" not in seed_sql
+    assert "needle" not in seed_params.values()
+    assert "LIMIT %(filter_seed_limit)s" in seed_sql
+    assert seed_params["filter_seed_limit"] == 26
+
+    # The full predicate is replayed only for the seeded physical identities.
+    assert "positionUTF8" in match_sql
+    assert "input" in match_sql and "output" in match_sql
+    assert "needle" in match_params.values()
+    assert "%(project_id)s" in match_sql
+
+
+@pytest.mark.unit
+def test_trace_search_uses_coordinate_pruned_replay():
     builder = TraceListQueryBuilderV2(
         project_id=PROJECT, filters=[window(), search_filter("needle")]
     )
+    assert builder._uses_attribute_coordinate_replay()
     sql, params = builder.build_filter_match_query(["trace"])
     assert "countIf(" in sql and " OR " in sql
     assert "positionUTF8(" in sql
     assert "needle" in params.values()
+
+
+# ── the Postgres filter engine (eval tasks and other ORM readers) ───────────
+
+
+@pytest.mark.unit
+def test_postgres_engine_applies_the_search_as_input_or_output_icontains():
+    q = FilterEngine.get_filter_conditions_for_system_metrics(
+        [search_filter("50%_off")]
+    )
+    assert q == Q(input__icontains="50%_off") | Q(output__icontains="50%_off")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "item,field_map",
+    [
+        (search_filter(filter_op="equals"), None),
+        (search_filter("x" * 1025), None),
+        (search_filter(), {"trace_name": "trace_name"}),
+    ],
+)
+def test_postgres_engine_never_widens_on_a_leaf_it_cannot_apply(item, field_map):
+    q = FilterEngine.get_filter_conditions_for_system_metrics(
+        [item], field_map=field_map
+    )
+    assert q == Q(pk__isnull=True)
