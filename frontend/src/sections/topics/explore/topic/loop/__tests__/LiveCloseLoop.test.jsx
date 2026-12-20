@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   createDataset: vi.fn(),
   deleteDataset: vi.fn(),
   deleteTask: vi.fn(),
+  cancelRuns: vi.fn(),
   estimate: vi.fn(),
   start: vi.fn(),
   find: vi.fn(),
@@ -59,6 +60,7 @@ vi.mock("../loopApi", async (importOriginal) => ({
   createTopicDataset: (...args) => h.createDataset(...args),
   deleteDataset: (...args) => h.deleteDataset(...args),
   deleteEvalTask: (...args) => h.deleteTask(...args),
+  cancelEvalRuns: (...args) => h.cancelRuns(...args),
 }));
 vi.mock("../../closeLoopApi", () => ({
   evalPlan: (estimate) =>
@@ -217,6 +219,7 @@ beforeEach(() => {
   h.createDataset.mockResolvedValue("d1");
   h.deleteDataset.mockResolvedValue(undefined);
   h.deleteTask.mockResolvedValue(undefined);
+  h.cancelRuns.mockResolvedValue(0);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -603,6 +606,13 @@ describe("Create eval", () => {
     fireEvent.click(within(view).getByRole("button", { name: "Remove" }));
     await waitFor(() =>
       expect(h.deleteTask).toHaveBeenCalledWith(
+        expect.objectContaining({ id: TASK }),
+      ),
+    );
+    // The run it started on the topic's sessions is cancelled too.
+    await waitFor(() =>
+      expect(h.cancelRuns).toHaveBeenCalledWith(
+        "p1",
         expect.objectContaining({ id: TASK }),
       ),
     );

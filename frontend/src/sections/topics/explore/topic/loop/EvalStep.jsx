@@ -28,7 +28,7 @@ import { createdNotice, sessionsText, stepError } from "../CloseLoop";
 import ConfirmStepDrawer from "../ConfirmStepDrawer";
 import { evalPlan } from "../closeLoopApi";
 import { UNIT, createSessionTask, findSessionTask } from "../sessionTasks";
-import { deleteEvalTask, loopKeys } from "./loopApi";
+import { cancelEvalRuns, deleteEvalTask, loopKeys } from "./loopApi";
 import {
   defaultPassesWhen,
   evalPrefix,
@@ -108,7 +108,7 @@ export default function EvalStep({
   // cause changed (?passes=); otherwise the topic's own default.
   const [params] = useSearchParams();
   const [passesWhen, setPassesWhen] = useState(
-    () => seededPassesWhen(params) || defaultPassesWhen(topic),
+    () => seededPassesWhen(params) || defaultPassesWhen(topic, lens),
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -249,6 +249,8 @@ export default function EvalStep({
 
   const undo = async () => {
     await deleteEvalTask(saved);
+    // The run it started on the topic's sessions stops too.
+    await cancelEvalRuns(projectId, saved);
     await queryClient.invalidateQueries({ queryKey: readKey });
     enqueueSnackbar(
       `Undone. The eval for “${topic.name}” was removed from Evals.`,
