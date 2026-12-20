@@ -55,9 +55,7 @@ def test_fetch_users_affected_batch_chunks_trace_ids_and_deduplicates_users() ->
 
     assert len(seen_chunks) == 3
     assert all(len(c) <= 2 for c in seen_chunks)
-    assert sorted(tid for c in seen_chunks for tid in c) == sorted(
-        str(t) for t in tids
-    )
+    assert sorted(tid for c in seen_chunks for tid in c) == sorted(str(t) for t in tids)
     # c1 has u1, u2, u3; c2 has u3, u4, u5.
     assert counts == {str(c1): 3, str(c2): 3}
 
