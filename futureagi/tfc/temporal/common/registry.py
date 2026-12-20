@@ -1009,8 +1009,8 @@ def _ensure_activities_registered() -> None:
         from simulate.temporal.activities.hosted_harness_gateway import (
             acquire_hosted_harness_slot,
             cancel_hosted_harness_attempt,
-            deferred_cancel_hosted_harness_attempt,
             cancel_waiting_hosted_harness_job,
+            deferred_cancel_hosted_harness_attempt,
             launch_hosted_harness_job,
             poll_hosted_harness_attempt,
             record_hosted_harness_launch_failure,

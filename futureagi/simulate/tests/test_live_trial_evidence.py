@@ -38,7 +38,6 @@ from simulate.models import (
     HostedHarnessEvent,
     HostedHarnessExecution,
     HostedHarnessJob,
-    HostedHarnessManifest,
     SimulateEvalConfig,
 )
 from simulate.models import (

@@ -5459,9 +5459,7 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
     return locked
 
 
-def _record_stop_and_refresh_live_view(
-    locked: HostedHarnessJob, reason: str
-) -> None:
+def _record_stop_and_refresh_live_view(locked: HostedHarnessJob, reason: str) -> None:
     """Record the stop the cancel requested and drop the run's cached live snapshot."""
     from simulate.selectors.live_run import invalidate_live_run_snapshot
     from simulate.services.harness_cancel import record_stop_request

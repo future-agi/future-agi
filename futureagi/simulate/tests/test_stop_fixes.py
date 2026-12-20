@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
 import threading
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -13,7 +12,6 @@ from unittest.mock import patch
 import pytest
 import structlog
 from asgiref.sync import sync_to_async
-from django.db import DatabaseError
 from temporalio import activity
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
@@ -44,7 +42,6 @@ from simulate.services.harness_cancel import (
     stop_summary,
 )
 from simulate.services.hosted_harness import (
-    HostedHarnessError,
     canonical_digest,
     create_hosted_job,
     delete_environment,
@@ -646,7 +643,6 @@ class TestThresholdsAndBoundedCleanupT11:
 class TestCancelDuringLaunchAndSignalSafetyB19:
     """B19: 15s cancel detection during launch + no inline sandbox deletion on signal failure."""
 
-
     def test_test_execution_cancel_signal_failure_does_not_delete_sandbox_inline(
         self, organization, monkeypatch
     ):
@@ -916,7 +912,6 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         defer_cancel.assert_called_once_with(
             str(env_job.id), reason="environment_deleted"
         )
-
 
     def test_deferred_cancel_task_retries_signal_first_then_falls_back_in_worker(
         self, organization
