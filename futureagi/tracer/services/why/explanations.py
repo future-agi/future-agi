@@ -698,7 +698,15 @@ def _chart_breaks(project, config_id, points, since, until, found, settings_sinc
                 versions.remove(rollout)
                 continue
         if start <= event["at"] <= end:
-            breaks.append({"at": event["at"], "version": event["diff"].get("version")})
+            # The eval's own name and version ("Tone v4"), as the chart labels
+            # the break.
+            breaks.append(
+                {
+                    "at": event["at"],
+                    "version": event["diff"].get("version"),
+                    "label": event.get("label") or "",
+                }
+            )
     return {"config_id": config_id, "points": breaks}
 
 

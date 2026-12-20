@@ -383,7 +383,8 @@ def test_snapshot_keeps_earlier_chart_breaks_out_of_the_cause_search(
     assert row.result["eval_breaks"] == {
         "config_id": str(config.id),
         "points": [
-            {"at": (early + HOUR).isoformat(), "version": 3},
+            # Labelled with the eval's own name, as the chart draws the break.
+            {"at": (early + HOUR).isoformat(), "version": 3, "label": "Tone v3"},
         ],
     }
 
@@ -437,8 +438,12 @@ def test_chart_associates_hashes_across_the_cause_window_boundary(
     row.refresh_from_db()
     assert row.result["events_window"]["end"] == boundary.isoformat()
     assert row.result["eval_breaks"]["points"] == [
-        {"at": released.isoformat(), "version": 2},
-        {"at": (boundary + HOUR).isoformat(), "version": None},
+        {"at": released.isoformat(), "version": 2, "label": "Tone v2"},
+        {
+            "at": (boundary + HOUR).isoformat(),
+            "version": None,
+            "label": "Tone settings",
+        },
     ]
 
 

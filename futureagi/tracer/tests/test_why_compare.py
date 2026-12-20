@@ -1409,9 +1409,9 @@ def test_compare_api_compares_an_agent_release_by_the_release_its_spans_name(
     candidate, balance_on = asked[0]
     assert candidate == {"kind": sql.RELEASE, "value": "Agent 1.9"}
     assert balance_on == ["day", "model"]
-    # Its own lane still cannot be balanced on.
-    own = {**request, "balance_on": ["day", "release"]}
-    assert auth_client.post(COMPARE, own, format="json").status_code == 400
+    # Any other kind is still refused.
+    other = {**request, "candidate": {"kind": "tool", "value": "refund.create"}}
+    assert auth_client.post(COMPARE, other, format="json").status_code == 400
 
 
 @pytest.mark.django_db
