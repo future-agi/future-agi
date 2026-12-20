@@ -93,13 +93,17 @@ class CallSnapshotReferenceTests(unittest.TestCase):
     def test_container_programs_compile_against_source_inventory(self):
         for program in (reference.PREPARE, reference.CHUNK, reference.VERIFY):
             compile(shipping.DJANGO_PREFIX + program, '<call-snapshot-product-operation>', 'exec')
-            self.assertNotIn('customer_call_id', program)
         # The released snapshot inventory includes the customer cost fields
         # (simulate 0129), but the fixture never writes them: they stay empty.
         self.assertLessEqual({'customer_cost_cents', 'customer_cost_breakdown'}, set(reference.SNAPSHOT_FIELDS))
         for program in (reference.ROWS, reference.CHUNK, reference.VERIFY):
             self.assertNotIn('customer_cost_cents', program)
             self.assertNotIn('customer_cost_breakdown', program)
+        # The unreleased customer_call_id column (simulate 0202) is only in dev's
+        # reviewed shape: the fixture never seeds or reads it.
+        self.assertNotIn('customer_call_id', reference.SNAPSHOT_FIELDS)
+        for program in (reference.ROWS, reference.CHUNK, reference.VERIFY):
+            self.assertNotIn('customer_call_id', program)
         self.assertIn('mapped==columns', reference.PREPARE)
         self.assertIn('SET TRANSACTION READ ONLY', reference.VERIFY)
 
