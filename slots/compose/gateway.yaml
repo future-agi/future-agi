@@ -12,6 +12,11 @@ services:
     environment:
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
+      # The gateway refuses the published defaults above unless this opt-in is
+      # set. A slot gateway publishes no host port: it is reachable only on the
+      # slots network and through the 127.0.0.1-bound router, so the local
+      # defaults are acceptable here. Real tokens from .env still take effect.
+      AGENTCC_ALLOW_INSECURE_ADMIN_TOKEN: "true"
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GEMINI_API_KEY: ${GOOGLE_API_KEY:-}

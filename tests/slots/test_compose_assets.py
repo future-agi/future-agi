@@ -187,6 +187,9 @@ def test_private_frontend_backend_and_provider_templates_are_present() -> None:
 
     gateway = load("compose/gateway.yaml")["services"]["gateway"]
     assert gateway["healthcheck"] == {"disable": True}
+    # Dev's gateway refuses its published default tokens without this opt-in.
+    assert gateway["environment"]["AGENTCC_ALLOW_INSECURE_ADMIN_TOKEN"] == "true"
+    assert "ports" not in gateway
     assert (
         gateway["environment"]["AGENTCC_REDIS_DB"]
         == "${SLOT_REDIS_DB:?SLOT_REDIS_DB is required}"
@@ -201,12 +204,13 @@ def test_private_frontend_backend_and_provider_templates_are_present() -> None:
         == "${SLOT_REDIS_DB:?SLOT_REDIS_DB is required}"
     )
     assert "provider-bound database number" in collector_text
-    assert (
-        "--healthcheck"
-        in load("compose/collector.yaml")["services"]["collector"]["healthcheck"][
-            "test"
-        ]
-    )
+    # Dev's collector exits when REDIS_URL and FI_AUTH_REDIS_DB disagree.
+    assert load("compose/collector.yaml")["services"]["collector"]["environment"][
+        "REDIS_URL"
+    ].endswith("/${SLOT_REDIS_DB:?SLOT_REDIS_DB is required}")
+    assert load("compose/collector.yaml")["services"]["collector"]["healthcheck"][
+        "test"
+    ] == ["CMD", "/usr/local/bin/healthcheck", "http://127.0.0.1:9464/healthz"]
     assert (
         load("compose/observability.yaml")["services"]["observability"]["image"]
         == "jaegertracing/all-in-one:1.65.0"
