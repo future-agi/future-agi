@@ -768,7 +768,13 @@ class TestVerifyRepeatedTrials:
         verdict = fix_run.candidates.get().verdict
         assert fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
         assert verdict["held_back_pass_rate"] is None
-        assert [tier["name"] for tier in verdict["tiers"]] == ["target", "must-pass"]
+        assert [tier["name"] for tier in verdict["tiers"]] == [
+            "target",
+            "must-pass",
+            "repeats",
+            "ceilings",
+            "model-lock",
+        ]
         assert verdict["tiers"][0]["status"] == "failed"
 
     def test_a_held_back_case_the_candidate_breaks_fails_the_held_back_check(

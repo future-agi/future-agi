@@ -1,9 +1,10 @@
 import uuid
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Q
 from rest_framework import status
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -209,7 +210,7 @@ class TestBulkDeleteEvalsView:
         eval_qs = MagicMock()
         eval_qs.filter.return_value = [eval_a]
         mock_exp = MagicMock()
-        mock_exp.user_eval_template_ids.filter.return_value.count.return_value = 1
+        mock_exp.user_eval_template_ids.filter.return_value.count.side_effect = [1, 1]
 
         with (
             patch(
@@ -225,14 +226,22 @@ class TestBulkDeleteEvalsView:
                 return_value=eval_qs,
             ),
             patch(
+                "model_hub.views.bulk_delete_evals.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
                 "model_hub.views.bulk_delete_evals.ExperimentsTable.objects.filter"
             ) as mock_exp_filter,
         ):
-            mock_exp_filter.return_value.first.return_value = mock_exp
+            locked_qs = mock_exp_filter.return_value.select_for_update.return_value
+            locked_qs.first.return_value = mock_exp
             response = BulkDeleteEvalsView.as_view()(request, dataset_id=dataset_id)
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "last evaluation" in str(response.data["result"]).lower()
+        mock_exp_filter.return_value.select_for_update.assert_called_once_with(
+            of=("self",)
+        )
 
     def test_bulk_delete_empty_eval_ids_rejected(self):
         factory = APIRequestFactory()
@@ -267,6 +276,26 @@ class TestBulkDeleteEvalsView:
         ds_qs.filter.return_value.first.return_value = dataset
         eval_qs = MagicMock()
         eval_qs.filter.return_value = [eval_a]
+        events = []
+        on_commit_callbacks = []
+
+        @contextmanager
+        def fake_atomic():
+            events.append("atomic_enter")
+            try:
+                yield
+            except Exception:
+                events.append("atomic_rollback")
+                raise
+            events.append("atomic_exit")
+            for callback in on_commit_callbacks:
+                callback()
+
+        def record_mark_stopped(*args, **kwargs):
+            events.append("mark_stopped")
+
+        def record_cancel(*args, **kwargs):
+            events.append("request_cancel")
 
         with (
             patch(
@@ -283,7 +312,11 @@ class TestBulkDeleteEvalsView:
             ),
             patch(
                 "model_hub.views.bulk_delete_evals.transaction.atomic",
-                return_value=nullcontext(),
+                side_effect=fake_atomic,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.transaction.on_commit",
+                side_effect=on_commit_callbacks.append,
             ),
             patch(
                 "model_hub.views.bulk_delete_evals.Column.objects.filter",
@@ -292,9 +325,11 @@ class TestBulkDeleteEvalsView:
             patch("model_hub.views.bulk_delete_evals.UserEvalMetric.objects.filter"),
             patch("tfc.utils.distributed_state.evaluation_tracker") as mock_tracker,
             patch(
-                "model_hub.utils.eval_cell_status.mark_eval_cells_stopped"
+                "model_hub.utils.eval_cell_status.mark_eval_cells_stopped",
+                side_effect=record_mark_stopped,
             ) as mock_mark_stopped,
         ):
+            mock_tracker.request_cancel.side_effect = record_cancel
             response = BulkDeleteEvalsView.as_view()(request, dataset_id=dataset_id)
 
         assert response.status_code == status.HTTP_200_OK
@@ -302,6 +337,91 @@ class TestBulkDeleteEvalsView:
             eval_a.id, reason="eval_deleted"
         )
         mock_mark_stopped.assert_called_once()
+        assert events == [
+            "atomic_enter",
+            "mark_stopped",
+            "atomic_exit",
+            "request_cancel",
+        ]
+
+    def test_bulk_delete_rollback_skips_deferred_runner_cancel(self):
+        factory = APIRequestFactory()
+        user, org = _make_user()
+        dataset_id = uuid.uuid4()
+        dataset = SimpleNamespace(id=dataset_id, organization=org)
+        eval_a = SimpleNamespace(id=uuid.uuid4(), status=StatusType.RUNNING.value)
+
+        request = factory.post(
+            f"/model-hub/develops/{dataset_id}/bulk_delete_user_evals/",
+            {"eval_ids": [str(eval_a.id)], "delete_column": True},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        ds_qs = MagicMock()
+        ds_qs.filter.return_value.first.return_value = dataset
+        eval_qs = MagicMock()
+        eval_qs.filter.return_value = [eval_a]
+        events = []
+        on_commit_callbacks = []
+
+        @contextmanager
+        def fake_atomic():
+            events.append("atomic_enter")
+            try:
+                yield
+            except Exception:
+                events.append("atomic_rollback")
+                raise
+            events.append("atomic_exit")
+            for callback in on_commit_callbacks:
+                callback()
+
+        def record_mark_stopped(*args, **kwargs):
+            events.append("mark_stopped")
+
+        with (
+            patch(
+                "model_hub.views.bulk_delete_evals._request_organization",
+                return_value=org,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_dataset_queryset",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_scoped_user_eval_metric_queryset",
+                return_value=eval_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.transaction.atomic",
+                side_effect=fake_atomic,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.transaction.on_commit",
+                side_effect=on_commit_callbacks.append,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.Column.objects.filter",
+                return_value=[],
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.UserEvalMetric.objects.filter",
+                side_effect=RuntimeError("db write failed"),
+            ),
+            patch("tfc.utils.distributed_state.evaluation_tracker") as mock_tracker,
+            patch(
+                "model_hub.utils.eval_cell_status.mark_eval_cells_stopped",
+                side_effect=record_mark_stopped,
+            ) as mock_mark_stopped,
+        ):
+            response = BulkDeleteEvalsView.as_view()(request, dataset_id=dataset_id)
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        mock_mark_stopped.assert_called_once()
+        mock_tracker.request_cancel.assert_not_called()
+        assert on_commit_callbacks == []
+        assert events == ["atomic_enter", "mark_stopped", "atomic_rollback"]
 
     def test_bulk_delete_experiment_columns_enforces_org_and_workspace_scope(self):
         factory = APIRequestFactory()
@@ -330,7 +450,7 @@ class TestBulkDeleteEvalsView:
         eval_qs = MagicMock()
         eval_qs.filter.return_value = [eval_a]
         mock_exp = MagicMock()
-        mock_exp.user_eval_template_ids.filter.return_value.count.return_value = 2
+        mock_exp.user_eval_template_ids.filter.return_value.count.side_effect = [2, 1]
         mock_col_qs = MagicMock()
         mock_col_qs.filter.return_value = []
 
@@ -360,7 +480,8 @@ class TestBulkDeleteEvalsView:
             ),
             patch("model_hub.views.bulk_delete_evals.UserEvalMetric.objects.filter"),
         ):
-            mock_exp_filter.return_value.first.return_value = mock_exp
+            locked_qs = mock_exp_filter.return_value.select_for_update.return_value
+            locked_qs.first.return_value = mock_exp
             response = BulkDeleteEvalsView.as_view()(request, dataset_id=dataset_id)
 
         assert response.status_code == status.HTTP_200_OK
@@ -368,10 +489,102 @@ class TestBulkDeleteEvalsView:
             Q(dataset_id=dataset_id) | Q(snapshot_dataset_id=dataset_id),
             id=experiment_id,
         )
+        mock_exp_filter.return_value.select_for_update.assert_called_once_with(
+            of=("self",)
+        )
         _, filter_kwargs = mock_col_qs.filter.call_args
         assert filter_kwargs["deleted"] is False
         assert filter_kwargs["dataset__organization"] is org
         assert filter_kwargs["dataset__workspace_id"] == workspace_id
+
+    def test_bulk_delete_experiment_locks_row_and_counts_matched_experiment_evals(self):
+        factory = APIRequestFactory()
+        user, org = _make_user()
+        dataset_id = uuid.uuid4()
+        experiment_id = uuid.uuid4()
+        dataset = SimpleNamespace(id=dataset_id, organization=org)
+        eval_in_exp = SimpleNamespace(
+            id=uuid.uuid4(), status=StatusType.COMPLETED.value
+        )
+        eval_outside_exp = SimpleNamespace(
+            id=uuid.uuid4(), status=StatusType.COMPLETED.value
+        )
+
+        request = factory.post(
+            f"/model-hub/develops/{dataset_id}/bulk_delete_user_evals/",
+            {
+                "eval_ids": [str(eval_in_exp.id), str(eval_outside_exp.id)],
+                "delete_column": True,
+                "experiment_id": str(experiment_id),
+            },
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        ds_qs = MagicMock()
+        ds_qs.filter.return_value.first.return_value = dataset
+        eval_qs = MagicMock()
+        eval_qs.filter.return_value = [eval_in_exp, eval_outside_exp]
+        mock_exp = MagicMock()
+        mock_exp.user_eval_template_ids.filter.return_value.count.side_effect = [2, 1]
+        mock_col_qs = MagicMock()
+        mock_col_qs.filter.return_value = []
+        events = []
+
+        @contextmanager
+        def fake_atomic():
+            events.append("atomic_enter")
+            yield
+            events.append("atomic_exit")
+
+        def lock_self(*, of):
+            events.append(("select_for_update", of))
+            locked_qs = MagicMock()
+            locked_qs.first.return_value = mock_exp
+            return locked_qs
+
+        with (
+            patch(
+                "model_hub.views.bulk_delete_evals._request_organization",
+                return_value=org,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_dataset_queryset",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_scoped_user_eval_metric_queryset",
+                return_value=eval_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.transaction.atomic",
+                side_effect=fake_atomic,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.ExperimentsTable.objects.filter"
+            ) as mock_exp_filter,
+            patch(
+                "model_hub.views.bulk_delete_evals.Column.objects.select_related",
+                return_value=mock_col_qs,
+            ),
+            patch("model_hub.views.bulk_delete_evals.UserEvalMetric.objects.filter"),
+        ):
+            mock_exp_filter.return_value.select_for_update.side_effect = lock_self
+            response = BulkDeleteEvalsView.as_view()(request, dataset_id=dataset_id)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert events == [
+            "atomic_enter",
+            ("select_for_update", ("self",)),
+            "atomic_exit",
+        ]
+        assert mock_exp.user_eval_template_ids.filter.call_count == 2
+        first_call, second_call = mock_exp.user_eval_template_ids.filter.call_args_list
+        assert first_call.kwargs == {"deleted": False}
+        assert second_call.kwargs == {
+            "deleted": False,
+            "id__in": [eval_in_exp.id, eval_outside_exp.id],
+        }
 
     def test_bulk_delete_experiment_snapshot_dataset_enforces_last_eval_guard(self):
         factory = APIRequestFactory()
@@ -397,7 +610,7 @@ class TestBulkDeleteEvalsView:
         eval_qs = MagicMock()
         eval_qs.filter.return_value = [eval_a]
         mock_exp = MagicMock()
-        mock_exp.user_eval_template_ids.filter.return_value.count.return_value = 1
+        mock_exp.user_eval_template_ids.filter.return_value.count.side_effect = [1, 1]
 
         with (
             patch(
@@ -413,10 +626,15 @@ class TestBulkDeleteEvalsView:
                 return_value=eval_qs,
             ),
             patch(
+                "model_hub.views.bulk_delete_evals.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
                 "model_hub.views.bulk_delete_evals.ExperimentsTable.objects.filter"
             ) as mock_exp_filter,
         ):
-            mock_exp_filter.return_value.first.return_value = mock_exp
+            locked_qs = mock_exp_filter.return_value.select_for_update.return_value
+            locked_qs.first.return_value = mock_exp
             response = BulkDeleteEvalsView.as_view()(
                 request, dataset_id=snapshot_dataset_id
             )
@@ -427,6 +645,9 @@ class TestBulkDeleteEvalsView:
             Q(dataset_id=snapshot_dataset_id)
             | Q(snapshot_dataset_id=snapshot_dataset_id),
             id=experiment_id,
+        )
+        mock_exp_filter.return_value.select_for_update.assert_called_once_with(
+            of=("self",)
         )
 
     @pytest.mark.django_db
@@ -552,6 +773,83 @@ class TestBulkDeleteEvalsView:
         )
         assert cross_ws_res.status_code == status.HTTP_404_NOT_FOUND
 
+    @pytest.mark.django_db
+    def test_bulk_delete_completes_when_mark_eval_cells_stopped_hits_database_error_db(
+        self, auth_client, organization, workspace
+    ):
+        from django.db import DatabaseError, connection
+
+        from model_hub.models.choices import (
+            CellStatus,
+            DataTypeChoices,
+            SourceChoices,
+        )
+        from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+        from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+
+        ds = Dataset.no_workspace_objects.create(
+            name="bulk-delete-savepoint-ds",
+            organization=organization,
+            workspace=workspace,
+        )
+        tpl = EvalTemplate.no_workspace_objects.create(
+            name="bulk-delete-savepoint-tpl",
+            organization=organization,
+            workspace=workspace,
+            config={"required_keys": ["output"]},
+            eval_type="llm",
+        )
+        running_eval = UserEvalMetric.no_workspace_objects.create(
+            name="bulk-delete-savepoint-eval",
+            dataset=ds,
+            organization=organization,
+            workspace=workspace,
+            template=tpl,
+            status=StatusType.RUNNING.value,
+            config={},
+        )
+        col = Column.objects.create(
+            name="eval-col",
+            data_type=DataTypeChoices.TEXT.value,
+            dataset=ds,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(running_eval.id),
+        )
+        row = Row.objects.create(dataset=ds, order=0)
+        Cell.objects.create(
+            dataset=ds,
+            column=col,
+            row=row,
+            status=CellStatus.RUNNING.value,
+        )
+
+        def fail_cell_write(*args, **kwargs):
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1 / 0")
+            raise DatabaseError("simulated cell write error")
+
+        with (
+            patch(
+                "model_hub.utils.eval_cell_status.Cell.objects.bulk_update",
+                side_effect=fail_cell_write,
+            ) as mock_bulk_update,
+            patch("tfc.utils.distributed_state.evaluation_tracker"),
+        ):
+            res = auth_client.post(
+                f"/model-hub/develops/{ds.id}/bulk_delete_user_evals/",
+                {"eval_ids": [str(running_eval.id)], "delete_column": True},
+                format="json",
+            )
+
+        assert res.status_code == status.HTTP_200_OK
+        assert res.data["result"]["deleted_ids"] == [str(running_eval.id)]
+        assert res.data["result"]["failed"] == []
+        mock_bulk_update.assert_called_once()
+        running_eval.refresh_from_db()
+        col.refresh_from_db()
+        assert running_eval.deleted is True
+        assert col.deleted is True
+
 
 class TestBulkDeletePromptEvalConfigs:
     """Unit tests for PromptTemplateViewSet.bulk_delete_evaluation_configs."""
@@ -648,3 +946,30 @@ class TestBulkDeletePromptEvalConfigs:
 
         assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
         assert "internal-db-detail-xyz" not in str(response.data)
+
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            DjangoValidationError("invalid uuid"),
+            ValueError("badly formed hexadecimal UUID string"),
+        ],
+    )
+    def test_bulk_delete_prompt_eval_configs_invalid_pk_returns_404(self, exc):
+        factory = APIRequestFactory()
+        user, _ = _make_user()
+        bad_pk = "not-a-uuid"
+        request = factory.post(
+            f"/model-hub/prompt-templates/{bad_pk}/bulk-delete-evaluation-configs/",
+            {"eval_ids": [str(uuid.uuid4())]},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        view = PromptTemplateViewSet.as_view({"post": "bulk_delete_evaluation_configs"})
+        mock_qs = MagicMock()
+        mock_qs.filter.side_effect = exc
+        with patch.object(PromptTemplateViewSet, "get_queryset", return_value=mock_qs):
+            response = view(request, pk=bad_pk)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        mock_qs.filter.assert_called_once_with(id=bad_pk)
