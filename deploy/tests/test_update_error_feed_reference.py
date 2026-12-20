@@ -359,7 +359,7 @@ class ErrorFeedReferenceTests(unittest.TestCase):
     def test_chunk_marks_post_0117_groups_manual_so_the_escalation_sweep_skips_them(self):
         self.assertIn("dict(status_origin='manual') if 'status_origin' in", s.ERROR_FEED_REFERENCE_CHUNK)
         self.assertIn('**group_origin,', s.ERROR_FEED_REFERENCE_CHUNK)
-        self.assertIn("'status origin drift'", s.ERROR_FEED_REFERENCE_PREPARE)
+        self.assertIn("'error_feed_reference: status origin drift'", s.ERROR_FEED_REFERENCE_PREPARE)
 
 
 if __name__ == '__main__':
