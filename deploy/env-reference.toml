@@ -614,6 +614,12 @@ for verifying workspace deployment ownership before linking Observe monitors.
     setups = ["S", "D", "H"]
     text = "Shared bearer/service token authenticating internal deployment-ownership checks and service-to-service ensure requests with Omega EE. Helm: `secrets.omegaEeInternalToken` (or `secrets.extra.OMEGA_EE_INTERNAL_TOKEN`)."
 
+    [[part.section.row]]
+    keys = ["OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"]
+    default = "redis://redis:6379/0 in the distributed Omega overlay; empty in Standalone"
+    setups = ["S", "D", "H"]
+    text = 'Dedicated Django auth-revocation Redis URL (`redis://` or `rediss://`) used by `omega-gateway` to verify the Django revocation heartbeat and enable API-key assertion pooling. Defaults to the stack Redis DB 0 (`redis://redis:6379/0`) in `deploy/docker-compose.omega.distributed.yml` and to `futureagi.redis.url` (DB 0) in Helm only when it uses `rediss://` or `OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on` is set (`omega.gateway.authRevocationRedis.existingSecret` overrides; left unset on non-TLS stack Redis so cloud-mode gateway pods boot with pooling off).'
+
   [[part.section]]
   heading = "Agent simulations in hosted sandboxes"
   body = '''
