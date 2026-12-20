@@ -2108,6 +2108,8 @@ def _score_and_finish(
             reasons.append("held-back pass rate regressed")
         if not must_pass_ok:
             reasons.append(f"{len(must_pass_regressions)} must-pass regression(s)")
+        if not repeats_ok:
+            reasons.append("candidate repeat dropped below baseline floor")
         if not ceilings_ok:
             reasons.append("latency or cost ceiling exceeded")
         if not model_lock_ok:

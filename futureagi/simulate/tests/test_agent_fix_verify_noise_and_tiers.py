@@ -12,6 +12,7 @@ from simulate.pydantic_schemas.agent_fix import (
     CandidateOutcome,
     FixRequest,
     LaunchScenario,
+    RecheckSpec,
     Surface,
     VerifyChangeSpec,
 )
@@ -49,6 +50,7 @@ def _request(
     reply_latency_margin_pct: int = 25,
     cost_margin_pct: int = 25,
     cost_limit_usd: float | None = None,
+    recheck: RecheckSpec | None = None,
 ) -> FixRequest:
     held = list(held_back_keys or [])
     all_targets = list(dict.fromkeys([*target_keys, *held]))
@@ -66,11 +68,16 @@ def _request(
         cost_limit_usd=cost_limit_usd,
         budget_usd=15.0,
         max_minutes=60,
-        verify_change=VerifyChangeSpec(
-            candidate_agent_version_id=uuid.uuid4(),
-            candidate_version_number=8,
-            summary="Verify candidate",
-            number=1,
+        recheck=recheck,
+        verify_change=(
+            None
+            if recheck is not None
+            else VerifyChangeSpec(
+                candidate_agent_version_id=uuid.uuid4(),
+                candidate_version_number=8,
+                summary="Verify candidate",
+                number=1,
+            )
         ),
     )
 
@@ -361,7 +368,9 @@ def test_must_pass_large_repeat_drops_are_regressions_not_noise() -> None:
         req=req,
     )
     assert five_repeat.candidate.outcome == CandidateOutcome.REJECTED.value
-    assert five_repeat.candidate.verdict["must_pass_regressions"] == ["p: failed"]
+    assert five_repeat.candidate.verdict["must_pass_regressions"] == [
+        "p: policy_followed"
+    ]
 
     ten_repeat = _run_score(
         base_rows=[_trials("t", "f" * 10), _trials("p", "p" * 9 + "f")],
@@ -369,7 +378,9 @@ def test_must_pass_large_repeat_drops_are_regressions_not_noise() -> None:
         req=req,
     )
     assert ten_repeat.candidate.outcome == CandidateOutcome.REJECTED.value
-    assert ten_repeat.candidate.verdict["must_pass_regressions"] == ["p: failed"]
+    assert ten_repeat.candidate.verdict["must_pass_regressions"] == [
+        "p: policy_followed"
+    ]
 
 
 def test_ceilings_restrict_baseline_latency_and_cost_to_checked_scenarios() -> None:
@@ -385,8 +396,8 @@ def test_ceilings_restrict_baseline_latency_and_cost_to_checked_scenarios() -> N
         call_trial_index={"b1": 0, "other": 0},
         call_scenario_key={"b1": "a", "other": "unchecked"},
         usage={
-            "b1": CallUsage(cost_usd=0.01, llm_spans=1, models=("gpt-4o",)),
-            "other": CallUsage(cost_usd=1.00, llm_spans=1, models=("gpt-4o",)),
+            "b1": CallUsage(cost_usd=0.01, llm_spans=1, models=["gpt-4o"]),
+            "other": CallUsage(cost_usd=1.00, llm_spans=1, models=["gpt-4o"]),
         },
     )
     cand_metrics = _RunSpanMetrics(
@@ -394,7 +405,7 @@ def test_ceilings_restrict_baseline_latency_and_cost_to_checked_scenarios() -> N
         repeat_latencies={0: [2.0]},
         call_trial_index={"c1": 0},
         call_scenario_key={"c1": "a"},
-        usage={"c1": CallUsage(cost_usd=0.02, llm_spans=1, models=("gpt-4o",))},
+        usage={"c1": CallUsage(cost_usd=0.02, llm_spans=1, models=["gpt-4o"])},
     )
     out = _run_score(
         base_rows=[_trials("a", "fff")],
@@ -411,8 +422,6 @@ def test_ceilings_restrict_baseline_latency_and_cost_to_checked_scenarios() -> N
 
 
 def test_recheck_and_single_trial_skip_target_noise_gate() -> None:
-    from simulate.pydantic_schemas.agent_fix import RecheckSpec
-
     recheck_req = _request(
         target_keys=["a"],
         recheck=RecheckSpec(
@@ -446,3 +455,5 @@ def test_repeats_tier_fails_when_candidate_repeat_drops_below_baseline_floor() -
     by_name = {t["name"]: t for t in out.candidate.verdict["tiers"]}
     assert by_name["repeats"]["status"] == "failed"
     assert out.candidate.outcome == CandidateOutcome.REJECTED.value
+    reason = out.candidate.verdict["reason"]
+    assert "candidate repeat dropped below baseline floor" in reason
