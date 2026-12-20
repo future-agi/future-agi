@@ -439,7 +439,6 @@ def test_cleanup_conversation_runtime_reads_spend_before_deleting_chat_only_sand
     conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
     lease = HostedHarnessConversationLease.no_workspace_objects.create(
         conversation=conversation,
-        organization=organization,
         provider_ref="sbx-chat-cleanup",
         control_only=True,
         state=HostedHarnessConversationLease.State.ACTIVE,
