@@ -9,6 +9,7 @@ import pytest
 from tracer.models.observability_provider import ProviderChoices
 from tracer.services.observability_providers import ObservabilityService
 from tracer.utils.bland import normalize_bland_data
+from tracer.utils.eleven_labs import normalize_eleven_labs_data
 from tracer.utils.twilio_calls import normalize_twilio_data
 
 BLAND_CALL = {
@@ -482,3 +483,198 @@ def test_process_raw_logs_empty_normalizes_attribute_cost(cost_attrs, expected):
         span_attributes=cost_attrs,
     )
     assert out["cost_cents"] == expected
+
+
+_ELEVEN_LABS_CALL = {
+    "conversation_id": "conv-el-123",
+    "status": "done",
+    "metadata": {
+        "start_time_unix_secs": 1781035200,
+        "call_duration_secs": 42,
+        "cost": 0.05,
+    },
+    "transcript": [
+        {"role": "agent", "message": "Hello from ElevenLabs."},
+        {"role": "user", "message": "Hi there."},
+    ],
+}
+_ELEVEN_LABS_RECORDING_URL = (
+    "https://api.elevenlabs.io/v1/convai/conversations/conv-el-123/audio"
+)
+_DURABLE_ELEVEN_LABS_URL = (
+    "https://fi-customer-data.s3.amazonaws.com/call-recordings/project-1/"
+    "eleven_labs/conv-el-123/mono_combined.mp3"
+)
+_TWILIO_RECORDING_URL = (
+    "https://api.twilio.com/2010-04-01/Accounts/AC123/Recordings/RE123.mp3"
+)
+_DURABLE_TWILIO_URL = (
+    "https://fi-customer-data.s3.amazonaws.com/call-recordings/project-1/"
+    "twilio/CA0123/mono_combined.mp3"
+)
+
+
+@pytest.mark.unit
+def test_eleven_labs_rehosts_combined_recording_with_provider_and_project_scope():
+    log = {**_ELEVEN_LABS_CALL, "recording_url": _ELEVEN_LABS_RECORDING_URL}
+    with patch(
+        "tracer.utils.eleven_labs.convert_audio_url_to_s3_sync",
+        return_value=(_DURABLE_ELEVEN_LABS_URL, 240),
+    ) as mock_convert:
+        result = normalize_eleven_labs_data(log, project_id="project-1")
+
+    attrs = result["span_attributes"]
+    assert attrs["conversation.recording.mono.combined"] == _DURABLE_ELEVEN_LABS_URL
+    assert result["rehost_uploads"] == {"mono_combined": 240}
+    assert result["rehost_bytes_uploaded"] == 240
+    kwargs = mock_convert.call_args.kwargs
+    assert kwargs["provider"] == "eleven_labs"
+    assert kwargs["url_type"] == "mono_combined"
+    assert kwargs["artifact_type"] == "mono_combined"
+    assert kwargs["project_id"] == "project-1"
+    assert kwargs["call_id"] == "conv-el-123"
+
+
+@pytest.mark.unit
+def test_eleven_labs_no_project_or_no_recording_skips_rehost():
+    with patch("tracer.utils.eleven_labs.convert_audio_url_to_s3_sync") as mock_convert:
+        no_project = normalize_eleven_labs_data(
+            {**_ELEVEN_LABS_CALL, "recording_url": _ELEVEN_LABS_RECORDING_URL}
+        )
+        no_url = normalize_eleven_labs_data(
+            {**_ELEVEN_LABS_CALL}, project_id="project-1"
+        )
+
+    mock_convert.assert_not_called()
+    assert no_project["rehost_uploads"] == {}
+    assert (
+        no_project["span_attributes"]["conversation.recording.mono.combined"]
+        == _ELEVEN_LABS_RECORDING_URL
+    )
+    assert "conversation.recording.mono.combined" not in no_url["span_attributes"]
+
+
+@pytest.mark.unit
+def test_eleven_labs_already_owned_or_combined_recording_is_idempotent():
+    owned_log = {**_ELEVEN_LABS_CALL, "recording_url": _DURABLE_ELEVEN_LABS_URL}
+    combined_log = {
+        **_ELEVEN_LABS_CALL,
+        "recording_url": _ELEVEN_LABS_RECORDING_URL,
+        "recording": {"combined": _DURABLE_ELEVEN_LABS_URL},
+    }
+    with patch("tracer.utils.eleven_labs.convert_audio_url_to_s3_sync") as mock_convert:
+        owned_res = normalize_eleven_labs_data(owned_log, project_id="project-1")
+        combined_res = normalize_eleven_labs_data(combined_log, project_id="project-1")
+
+    mock_convert.assert_not_called()
+    assert (
+        owned_res["span_attributes"]["conversation.recording.mono.combined"]
+        == _DURABLE_ELEVEN_LABS_URL
+    )
+    assert (
+        combined_res["span_attributes"]["conversation.recording.mono.combined"]
+        == _DURABLE_ELEVEN_LABS_URL
+    )
+    assert owned_res["rehost_uploads"] == {}
+    assert combined_res["rehost_uploads"] == {}
+
+
+@pytest.mark.unit
+def test_eleven_labs_rehost_failure_preserves_source_and_does_not_raise():
+    log = {**_ELEVEN_LABS_CALL, "recording_url": _ELEVEN_LABS_RECORDING_URL}
+    with patch(
+        "tracer.utils.eleven_labs.convert_audio_url_to_s3_sync",
+        side_effect=RuntimeError("download failed"),
+    ):
+        result = normalize_eleven_labs_data(log, project_id="project-1")
+
+    assert (
+        result["span_attributes"]["conversation.recording.mono.combined"]
+        == _ELEVEN_LABS_RECORDING_URL
+    )
+    assert result["rehost_uploads"] == {}
+    assert result["rehost_bytes_uploaded"] == 0
+
+
+@pytest.mark.unit
+def test_twilio_rehosts_combined_recording_with_provider_and_project_scope():
+    log = {**TWILIO_CALL, "recording_url": _TWILIO_RECORDING_URL}
+    with patch(
+        "tracer.utils.twilio_calls.convert_audio_url_to_s3_sync",
+        return_value=(_DURABLE_TWILIO_URL, 320),
+    ) as mock_convert:
+        result = normalize_twilio_data(log, project_id="project-1")
+
+    attrs = result["span_attributes"]
+    assert attrs["conversation.recording.mono.combined"] == _DURABLE_TWILIO_URL
+    assert result["rehost_uploads"] == {"mono_combined": 320}
+    assert result["rehost_bytes_uploaded"] == 320
+    kwargs = mock_convert.call_args.kwargs
+    assert kwargs["provider"] == "twilio"
+    assert kwargs["url_type"] == "mono_combined"
+    assert kwargs["artifact_type"] == "mono_combined"
+    assert kwargs["project_id"] == "project-1"
+    assert kwargs["call_id"] == "CA0123"
+
+
+@pytest.mark.unit
+def test_twilio_no_project_or_no_recording_skips_rehost():
+    with patch(
+        "tracer.utils.twilio_calls.convert_audio_url_to_s3_sync"
+    ) as mock_convert:
+        no_project = normalize_twilio_data(
+            {**TWILIO_CALL, "recording_url": _TWILIO_RECORDING_URL}
+        )
+        no_url = normalize_twilio_data({**TWILIO_CALL}, project_id="project-1")
+
+    mock_convert.assert_not_called()
+    assert no_project["rehost_uploads"] == {}
+    assert (
+        no_project["span_attributes"]["conversation.recording.mono.combined"]
+        == _TWILIO_RECORDING_URL
+    )
+    assert "conversation.recording.mono.combined" not in no_url["span_attributes"]
+
+
+@pytest.mark.unit
+def test_twilio_already_owned_or_combined_recording_is_idempotent():
+    owned_log = {**TWILIO_CALL, "recording_url": _DURABLE_TWILIO_URL}
+    combined_log = {
+        **TWILIO_CALL,
+        "recording_url": _TWILIO_RECORDING_URL,
+        "recording": {"combined": _DURABLE_TWILIO_URL},
+    }
+    with patch(
+        "tracer.utils.twilio_calls.convert_audio_url_to_s3_sync"
+    ) as mock_convert:
+        owned_res = normalize_twilio_data(owned_log, project_id="project-1")
+        combined_res = normalize_twilio_data(combined_log, project_id="project-1")
+
+    mock_convert.assert_not_called()
+    assert (
+        owned_res["span_attributes"]["conversation.recording.mono.combined"]
+        == _DURABLE_TWILIO_URL
+    )
+    assert (
+        combined_res["span_attributes"]["conversation.recording.mono.combined"]
+        == _DURABLE_TWILIO_URL
+    )
+    assert owned_res["rehost_uploads"] == {}
+    assert combined_res["rehost_uploads"] == {}
+
+
+@pytest.mark.unit
+def test_twilio_rehost_failure_preserves_source_and_does_not_raise():
+    log = {**TWILIO_CALL, "recording_url": _TWILIO_RECORDING_URL}
+    with patch(
+        "tracer.utils.twilio_calls.convert_audio_url_to_s3_sync",
+        side_effect=RuntimeError("download failed"),
+    ):
+        result = normalize_twilio_data(log, project_id="project-1")
+
+    assert (
+        result["span_attributes"]["conversation.recording.mono.combined"]
+        == _TWILIO_RECORDING_URL
+    )
+    assert result["rehost_uploads"] == {}
+    assert result["rehost_bytes_uploaded"] == 0
