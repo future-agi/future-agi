@@ -20,6 +20,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.services.agent_fix_runs import refuse_outside_the_epoch
+from simulate.services.harness_agent_changes import change_agent_source
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import store_source_archive
 
@@ -499,4 +500,96 @@ class TestEpochShipGuardContentDigest:
         refuse_outside_the_epoch(
             organization_id=organization.id,
             agent_version_id=reupload_version.id,
+        )
+
+    def test_upload_path_refuses_same_agent_and_environment_reupload_and_scopes_env(
+        self, organization, workspace
+    ):
+        digest = "5" * 64
+        def_b, fix_run_b, _ = _make_refused_candidate(
+            organization,
+            workspace,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+        )
+        new_upload_id = str(uuid4())
+        with (
+            patch(
+                "simulate.services.hosted_harness_gateway.stored_upload_fingerprint",
+                return_value=digest,
+            ),
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            refuse_outside_the_epoch(
+                organization_id=organization.id,
+                archive_artifact_id=new_upload_id,
+                agent_definition_id=def_b.id,
+                environment_id=fix_run_b.environment_id,
+            )
+        assert refused.value.status_code == 409
+        assert refused.value.code == "fix_candidate_not_shippable"
+
+        # Same agent definition but a different environment does not match the
+        # environment-scoped digest refusal.
+        with patch(
+            "simulate.services.hosted_harness_gateway.stored_upload_fingerprint",
+            return_value=digest,
+        ):
+            refuse_outside_the_epoch(
+                organization_id=organization.id,
+                archive_artifact_id=new_upload_id,
+                agent_definition_id=def_b.id,
+                environment_id=uuid4(),
+            )
+
+    def test_change_agent_source_refuses_rezipped_refused_tree_with_scope_args(
+        self, organization, workspace
+    ):
+        digest = "6" * 64
+        def_b, fix_run_b, _ = _make_refused_candidate(
+            organization,
+            workspace,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+        )
+        environment = fix_run_b.environment
+        environment.agent_version = fix_run_b.base_agent_version
+        environment.save(update_fields=["agent_version"])
+
+        rezip_id = uuid4()
+        with (
+            patch(
+                "simulate.services.harness_versioning.versions.versioning_enabled",
+                return_value=True,
+            ),
+            patch(
+                "simulate.services.harness_versioning.assembly.certify_enabled",
+                return_value=True,
+            ),
+            patch(
+                "simulate.services.harness_versioning.archives.archive_exists",
+                return_value=True,
+            ),
+            patch(
+                "simulate.services.hosted_harness_gateway.stored_upload_fingerprint",
+                return_value=digest,
+            ),
+            patch(
+                "simulate.services.agent_fix_runs.refuse_outside_the_epoch",
+                wraps=refuse_outside_the_epoch,
+            ) as guard_spy,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            change_agent_source(
+                environment,
+                archive_artifact_id=rezip_id,
+                make_default=True,
+            )
+        assert refused.value.status_code == 409
+        assert refused.value.code == "fix_candidate_not_shippable"
+        guard_spy.assert_called_once_with(
+            organization_id=environment.organization_id,
+            archive_artifact_id=rezip_id,
+            agent_definition_id=def_b.id,
+            environment_id=environment.id,
         )
