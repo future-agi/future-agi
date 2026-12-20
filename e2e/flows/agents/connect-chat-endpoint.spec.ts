@@ -40,11 +40,11 @@ interface RuntimeRow {
 }
 
 test(
-  'AGENT-E2E-023: connecting a chat endpoint from the Agents page saves the agent with a version a build can use',
+  'AGENT-E2E-024: connecting a chat endpoint from the Agents page saves the agent with a version a build can use',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'AGENT-E2E-023',
+      id: 'AGENT-E2E-024',
       area: 'agents',
       userGoal:
         'A developer connects an OpenAI-compatible chat endpoint from the Agents page, and the agent is saved with a first version a build can use',
