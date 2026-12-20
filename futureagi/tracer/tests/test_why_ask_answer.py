@@ -13,6 +13,7 @@ written here.
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import numpy as np
 import pytest
 from django.utils import timezone
 from rest_framework import status
@@ -633,6 +634,10 @@ def _sparse_by_day(auth_client, project, eval_template, monkeypatch, day):
     )
 
     def detect(points, same_weekday=True):
+        # Each side's segment as the series test keeps it, from the days'
+        # own shares.
+        values = np.array([float(p["value"]) for p in points])
+        bounds = [(0, day), (day, len(points))]
         return {
             "onset": {
                 "t": points[day]["t"],
@@ -640,7 +645,9 @@ def _sparse_by_day(auth_client, project, eval_template, monkeypatch, day):
                 "delta": -7.0,
                 "p": 0.003,
             },
-            "segments": [],
+            "segments": [
+                change_points._segment(points, values, lo, hi) for lo, hi in bounds
+            ],
             "normal_band": change_points.NO_BAND,
             "is_noise": False,
         }
