@@ -1067,11 +1067,25 @@ export function MapView({
     return out;
   }, [added, fromReview]);
   // A merge made in the Review drawer draws as the map's own does: the
-  // island's dots in the target's colour, "Moving into <topic>".
-  const shownMoves = useMemo(() => {
-    const drawer = drawerMoves(sources, fromReview.mergedInto, moves);
-    return drawer.length ? [...moves, ...drawer] : moves;
-  }, [sources, fromReview, moves]);
+  // island's dots in the target's colour, "Moving into <topic>". It is kept
+  // with the map's own moves, so it outlasts the read that leaves the
+  // island out, until the sort run moves its dots.
+  const drawerMerged = useMemo(
+    () => drawerMoves(sources, fromReview.mergedInto, moves),
+    [sources, fromReview, moves],
+  );
+  useEffect(() => {
+    if (!drawerMerged.length) return;
+    setMoves((now) => {
+      const kept = new Set(now.map((move) => move.island));
+      const more = drawerMerged.filter((move) => !kept.has(move.island));
+      return more.length ? [...now, ...more] : now;
+    });
+  }, [drawerMerged]);
+  const shownMoves = useMemo(
+    () => (drawerMerged.length ? [...moves, ...drawerMerged] : moves),
+    [moves, drawerMerged],
+  );
   // The islands merged here: their sessions go to the target, not Other.
   const mergedIslands = useMemo(
     () =>

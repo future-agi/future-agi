@@ -13,11 +13,12 @@ import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import MapCard, { AnswerLine } from "../MapCard";
 
-const reads = vi.hoisted(() => ({ map: null, asked: [] }));
+const reads = vi.hoisted(() => ({ map: null, full: null, asked: [] }));
 vi.mock("../liveApi", () => ({
   useLiveRead: (kind, params, enabled) => {
     reads.asked.push({ kind, params, enabled });
-    return reads.map;
+    // `full`, when set, answers the card-size read alone.
+    return params?.max_points === 6000 && reads.full ? reads.full : reads.map;
   },
 }));
 vi.mock("../../api/reviewApi", () => ({
@@ -112,6 +113,7 @@ class OnScreen {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  reads.full = null;
 });
 
 describe("the map's Explore card", () => {
@@ -162,6 +164,20 @@ describe("the map's Explore card", () => {
     expect(asked.kind).toBe("map");
     expect(asked.enabled).toBe(true);
     expect(asked.params).toMatchObject({ lens: "want", max_points: 6000 });
+  });
+
+  // QA: under load the small read's "1 dot ≈ 1,991" showed for a while
+  // with no note. Until the card-size read lands, its foot says so.
+  it("says it is a preview while the card-size read is on its way", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    reads.map = { data: payload, isLoading: false, isError: false };
+    reads.full = { data: undefined, isLoading: true, isError: false };
+    card();
+    expect(
+      screen.getByText("Preview with fewer dots · the full map is loading"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/refreshed nightly/)).toBeNull();
+    reads.full = null;
   });
 
   it("draws another grouping from Map of, and says when it has no map yet", () => {
