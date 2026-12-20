@@ -8820,22 +8820,12 @@ class SandboxHarnessProvider:
 
     @staticmethod
     def _extract_environment_values(data: dict[str, Any]) -> dict[str, str]:
-        raw = data.pop("credential_values", None) or {}
-        values = {
+        raw = data.get("credential_values") or {}
+        return {
             str(alias): str(secret_value)
             for alias, secret_value in raw.items()
             if secret_value
         }
-        if values:
-            agent = data.get("agent")
-            if isinstance(agent, dict):
-                existing_refs = agent.get("secret_refs") or {}
-                agent["secret_refs"] = {
-                    alias: ref
-                    for alias, ref in existing_refs.items()
-                    if alias not in values
-                }
-        return values
 
     @staticmethod
     def _flatten_source(
@@ -8846,18 +8836,12 @@ class SandboxHarnessProvider:
         source = data["source"]
         agent = data["agent"]
         env_values = dict(environment_values or {})
-        raw_refs = agent.get("secret_refs", {}) or {}
-        secret_refs = (
-            {alias: ref for alias, ref in raw_refs.items() if alias not in env_values}
-            if env_values
-            else raw_refs
-        )
         flat: dict[str, Any] = {
             "scenario_count": data.get("scenario_count", 10),
             "seed": data.get("seed"),
             "connector": agent.get("connector", "auto"),
             "connector_config": agent.get("config", {}) or {},
-            "secret_refs": secret_refs,
+            "secret_refs": agent.get("secret_refs", {}) or {},
             "platform_run_id": data.get("platform_run_id"),
             "metadata": data.get("metadata", {}) or {},
         }
@@ -8908,13 +8892,13 @@ class SandboxHarnessProvider:
                 build_error_envelope("an organization is required"),
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        refused = _refuse_browser_on_sandbox(request.validated_data)
+        environment_values = self._extract_environment_values(request.validated_data)
+        refused = _refuse_browser_on_sandbox(
+            request.validated_data
+        ) or _mint_sandbox_values(request)
         if refused is not None:
             return refused
         try:
-            environment_values = self._extract_environment_values(
-                request.validated_data
-            )
             payload = self._flatten_source(
                 request.validated_data, environment_values=environment_values
             )

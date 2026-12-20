@@ -5828,9 +5828,9 @@ def test_sandbox_create_forwards_typed_credentials_as_environment_values(user):
                     "key": "OPENAI_API_KEY",
                     "purpose": "target_provider",
                 },
-                "MOUNTED_CERT": {
-                    "manager": "mounted",
-                    "key": "MOUNTED_CERT",
+                "OTHER_REF": {
+                    "manager": "environment",
+                    "key": "OTHER_REF",
                     "purpose": "target_provider",
                 },
             },
@@ -5846,21 +5846,21 @@ def test_sandbox_create_forwards_typed_credentials_as_environment_values(user):
     assert response.status_code == 202, response.content
     forwarded = submit.call_args.args[0]
     assert forwarded["environment_values"] == {"OPENAI_API_KEY": "sk-sandbox-test-key"}
-    assert "OPENAI_API_KEY" not in forwarded["secret_refs"]
-    assert forwarded["secret_refs"] == {
-        "MOUNTED_CERT": {
-            "manager": "mounted",
-            "key": "MOUNTED_CERT",
-            "purpose": "target_provider",
-        }
+    assert set(forwarded["secret_refs"]) == {"OPENAI_API_KEY", "OTHER_REF"}
+    assert forwarded["secret_refs"]["OTHER_REF"] == {
+        "manager": "environment",
+        "key": "OTHER_REF",
+        "purpose": "target_provider",
     }
-    assert HostedHarnessSecret.all_objects.count() == 0
+    assert HostedHarnessSecret.all_objects.filter(
+        organization=user.organization
+    ).exists()
     assert HarnessEnvironmentCredentials.no_workspace_objects.filter(
         harness_job_id="job-creds-1"
     ).exists()
 
 
-def test_sandbox_flatten_source_includes_env_values_and_strips_conflicting_refs():
+def test_sandbox_flatten_source_includes_env_values_and_preserves_refs():
     base = {
         "source": {"kind": "github", "repository": "acme/agent"},
         "agent": {
@@ -5872,7 +5872,7 @@ def test_sandbox_flatten_source_includes_env_values_and_strips_conflicting_refs(
                     "purpose": "target_provider",
                 },
                 "KEEP_REF": {
-                    "manager": "mounted",
+                    "manager": "environment",
                     "key": "KEEP_REF",
                     "purpose": "target_provider",
                 },
@@ -5888,4 +5888,4 @@ def test_sandbox_flatten_source_includes_env_values_and_strips_conflicting_refs(
         base, environment_values={"OPENAI_API_KEY": "sk-test"}
     )
     assert with_env["environment_values"] == {"OPENAI_API_KEY": "sk-test"}
-    assert set(with_env["secret_refs"]) == {"KEEP_REF"}
+    assert set(with_env["secret_refs"]) == {"OPENAI_API_KEY", "KEEP_REF"}
