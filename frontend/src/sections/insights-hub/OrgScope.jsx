@@ -108,6 +108,9 @@ export default function OrgScope({
             onClose={() => onAnchor(null)}
             onApply={(next) => onApply(next ?? [])}
             properties={properties}
+            // A read with no fields yet, the first or a Retry: the panel
+            // says it is loading, not "No properties found".
+            catalogLoading={fields.isLoading}
             catalogError={fields.isError}
             catalogErrorText={orgFieldsError(fields)}
             onCatalogRetry={() => fields.refetch()}

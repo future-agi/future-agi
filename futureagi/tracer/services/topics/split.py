@@ -2105,11 +2105,12 @@ def _covered(key: str, stored: str):
 
 def _key_coverage(
     project, *, lens: str, unit: str, window, unit_ids, topic_ids
-) -> tuple[Counter, dict, Counter]:
+) -> tuple[Counter, dict, Counter, bool]:
     """Over the scope's newest SUGGEST_MAX_UNITS units (as the unit reads
     take them: by their assignments, then their facts): each attribute key's
-    units holding a value (``_norm``), the types of its values, and its
-    distinct stored values. One grouped read of the units' stored keys.
+    units holding a value (``_norm``), the types of its values, its distinct
+    stored values, and whether older units were left out. One grouped read
+    of the units' stored keys.
 
     A key whose values are never read back (``reserved_value_key``) is left
     out of the read. A value that may hold skill file-read evidence
@@ -2121,7 +2122,7 @@ def _key_coverage(
 
     from tracer.services.topics import store
 
-    fact_topic, _ = _fact_topics(
+    fact_topic, truncated = _fact_topics(
         project,
         lens=lens,
         window=window,
@@ -2133,7 +2134,7 @@ def _key_coverage(
     observed: dict[str, set] = defaultdict(set)
     distinct: Counter = Counter()
     if not fact_topic:
-        return coverage, observed, distinct
+        return coverage, observed, distinct, truncated
     facts = store.facts(project, unit=unit, window=window)
     inner = facts.order_by().values(g_id=F("id"), g_attrs=F("attrs"))
     inner_sql, params = store.sql_of(inner)
@@ -2185,12 +2186,12 @@ def _key_coverage(
         distinct[key] += int(values)
     for key, values in cleaned.items():
         distinct[key] += len(values)
-    return coverage, observed, distinct
+    return coverage, observed, distinct, truncated
 
 
 def _kept_coverage(
     project, *, lens: str, unit: str, window, unit_ids, topic_ids, fresh=False
-) -> tuple[Counter, dict, Counter]:
+) -> tuple[Counter, dict, Counter, bool]:
     """``_key_coverage``, kept KEYS_KEPT_S for the same scope, so the
     suggestions and the attribute list of one picker read the keys once.
     ``fresh`` reads them again (the suggestions do), and keeps that."""
@@ -2214,7 +2215,7 @@ def _kept_coverage(
     ).hexdigest()
     key = f"{KEYS_PREFIX}:{digest}"
     kept = None if fresh else cache.get(key)
-    if isinstance(kept, tuple) and len(kept) == 3:
+    if isinstance(kept, tuple) and len(kept) == 4:
         return kept
     found = _key_coverage(
         project,
@@ -2232,9 +2233,23 @@ def attribute_keys(project, *, lens: str, window, unit_ids, topic_id=None) -> li
     """The attribute keys the scope's newest units hold, most held first (at
     most ATTRIBUTE_KEYS_MAX): ``[{key, value_type, distinct, units}]``, so a
     picker lists the attributes Topics can split by even where the property
-    catalog lists none. The keys suggestions read (``_key_coverage``), with
-    the server's own split keys and annotations left out."""
-    coverage, observed, distinct = _kept_coverage(
+    catalog lists none (``attribute_keys_read``)."""
+    found, _ = attribute_keys_read(
+        project, lens=lens, window=window, unit_ids=unit_ids, topic_id=topic_id
+    )
+    return found
+
+
+def attribute_keys_read(
+    project, *, lens: str, window, unit_ids, topic_id=None
+) -> tuple[list, bool]:
+    """``attribute_keys``, and whether they are every key the scope's units
+    hold: read from all of its units (a split reads up to SPLIT_MAX_UNITS,
+    the keys only the newest SUGGEST_MAX_UNITS) and not cut at
+    ATTRIBUTE_KEYS_MAX. Only then does a key missing from them hold no value
+    in the scope. The keys suggestions read (``_key_coverage``), with the
+    server's own split keys and annotations left out."""
+    coverage, observed, distinct, truncated = _kept_coverage(
         project,
         lens=lens,
         unit=_config_unit(project),
@@ -2259,7 +2274,8 @@ def attribute_keys(project, *, lens: str, window, unit_ids, topic_id=None) -> li
         )
         if len(found) >= ATTRIBUTE_KEYS_MAX:
             break
-    return found
+    # A list at its cap may leave keys out, as may a read of the newest units.
+    return found, not truncated and len(found) < ATTRIBUTE_KEYS_MAX
 
 
 def _suggest_live(
@@ -2270,7 +2286,7 @@ def _suggest_live(
     suggestion's gap is the one Split view shows. Counted in the database:
     the keys in one grouped read, then every key's values in another."""
     unit = _config_unit(project)
-    coverage, observed, distinct = _kept_coverage(
+    coverage, observed, distinct, _ = _kept_coverage(
         project,
         lens=lens,
         unit=unit,

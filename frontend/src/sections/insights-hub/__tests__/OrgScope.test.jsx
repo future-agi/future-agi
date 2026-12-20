@@ -132,16 +132,14 @@ describe("the All projects Filter", () => {
   });
 
   it("says why the fields failed in the server's words, with Retry", async () => {
-    const refused = Object.assign(new Error("503"), {
-      response: {
-        status: 503,
-        data: {
-          status: false,
-          code: "org_filter_fields_unavailable",
-          message: "Filter fields could not load. Try again.",
-        },
-      },
-    });
+    // As the app's axios rejects: the server's body, flattened.
+    const refused = {
+      status: false,
+      code: "org_filter_fields_unavailable",
+      message: "Filter fields could not load. Try again.",
+      statusCode: 503,
+      transportCode: "ERR_BAD_RESPONSE",
+    };
     state.get.mockReset().mockRejectedValue(refused);
     render(<Harness onApply={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
@@ -154,30 +152,73 @@ describe("the All projects Filter", () => {
       { timeout: 5000 },
     );
     expect(state.panels.at(-1).catalogError).toBe(true);
+    expect(state.panels.at(-1).catalogLoading).toBe(false);
     const calls = state.get.mock.calls.length;
-    state.get.mockResolvedValue({
-      data: { status: true, result: { fields: FIELDS } },
-    });
+    let answer;
+    state.get.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
     state.panels.at(-1).onCatalogRetry();
     await waitFor(() => expect(state.get.mock.calls.length).toBe(calls + 1));
-    await waitFor(() =>
-      expect(state.panels.at(-1).catalogErrorText).toBeNull(),
-    );
+    // While Retry reads, the panel is told it is loading.
+    await waitFor(() => expect(state.panels.at(-1).catalogLoading).toBe(true));
+    expect(state.panels.at(-1).catalogErrorText).toBeNull();
+    answer({ data: { status: true, result: { fields: FIELDS } } });
+    await waitFor(() => expect(state.panels.at(-1).catalogLoading).toBe(false));
+    expect(state.panels.at(-1).catalogErrorText).toBeNull();
+    expect(state.panels.at(-1).properties.map((p) => p.id)).toEqual([
+      "model",
+      "latency",
+      "tag",
+    ]);
   });
 });
 
 describe("orgFieldsError", () => {
   it("is the server's sentence, else the designed one, and null until a failure", () => {
     expect(orgFieldsError({ isError: false })).toBeNull();
+    // As the app's axios rejects: the server's error body, flattened.
     expect(
       orgFieldsError({
         isError: true,
-        error: { response: { data: { message: "Narrow the window." } } },
+        error: {
+          status: false,
+          code: "org_filter_fields_unavailable",
+          message: "Narrow the window.",
+          statusCode: 503,
+          transportCode: "ERR_BAD_RESPONSE",
+        },
       }),
     ).toBe("Narrow the window.");
     expect(orgFieldsError({ isError: true, error: new Error("") })).toBe(
       ORG_FIELDS_FAILED,
     );
+  });
+
+  it("is the designed sentence when no server body came, never axios's text", () => {
+    const failed = (error) => orgFieldsError({ isError: true, error });
+    // No response at all.
+    expect(
+      failed({ message: "Network Error", transportCode: "ERR_NETWORK" }),
+    ).toBe(ORG_FIELDS_FAILED);
+    // The request timed out.
+    expect(
+      failed({
+        message: "timeout of 30000ms exceeded",
+        transportCode: "ECONNABORTED",
+      }),
+    ).toBe(ORG_FIELDS_FAILED);
+    // A 502 from the proxy with an empty body.
+    expect(
+      failed({
+        message: "Request failed with status code 502",
+        statusCode: 502,
+        transportCode: "ERR_BAD_RESPONSE",
+      }),
+    ).toBe(ORG_FIELDS_FAILED);
   });
 });
 

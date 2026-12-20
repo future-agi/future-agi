@@ -39,12 +39,19 @@ export const ORG_FIELDS_FAILED = "Filter fields could not load. Try again.";
 
 /**
  * The panel's line for a failed field read: the server's own sentence
- * ("Filter fields could not load. Try again."), else the same words. Null
- * while the read has not failed.
+ * ("Filter fields could not load. Try again."), else the same words. Only
+ * the server's error body (`status: false`) carries a sentence for people:
+ * a network error, a timeout or a 5xx without one reads as the designed
+ * line, not the transport's text ("Network Error"). Null while the read has
+ * not failed.
  */
 export function orgFieldsError(query) {
   if (!query?.isError) return null;
-  return errorMessage(query.error, ORG_FIELDS_FAILED);
+  const error = query.error;
+  const body = error?.response?.data ?? error;
+  if (!body || typeof body !== "object" || body.status !== false)
+    return ORG_FIELDS_FAILED;
+  return errorMessage(error, ORG_FIELDS_FAILED);
 }
 
 /**

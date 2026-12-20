@@ -667,6 +667,22 @@ describe("a field list that failed to read", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(onCatalogRetry).toHaveBeenCalledTimes(1);
   });
+
+  it("says it is loading while Retry reads again, not 'No properties found'", () => {
+    panel({
+      properties: [],
+      designedPicker: true,
+      catalogLoading: true,
+      onCatalogRetry: vi.fn(),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    expect(screen.queryByText("No properties found")).toBeNull();
+    const loading = screen.getAllByText("Loading properties…");
+    expect(loading.length).toBeGreaterThan(0);
+    loading.forEach((line) => expect(line).toBeVisible());
+    // The read is running: no Retry to press twice.
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
 });
 
 describe("a heading", () => {

@@ -2707,6 +2707,9 @@ export function PropertyPicker({
   // The caller's sentence for a failed properties read (the server's own
   // words), and how to read them again. Without them the generic line shows.
   catalogErrorText = null,
+  // The caller's own properties are still being read (the first read or a
+  // Retry): the list says so rather than "No properties found".
+  catalogPending = false,
   onCatalogRetry,
   hasNextCatalogPage = false,
   catalogContinuationKey = null,
@@ -4207,7 +4210,20 @@ export function PropertyPicker({
                 !canLoadNextAttributePage &&
                 !effectiveAttributeLoading &&
                 !unifiedCatalogSearchLoading &&
-                !(effectiveCatalogError && catalogErrorText) && (
+                !(effectiveCatalogError && catalogErrorText) &&
+                (catalogPending ? (
+                  <Typography
+                    role="status"
+                    sx={{
+                      p: 2,
+                      textAlign: "center",
+                      fontSize: 12,
+                      color: "text.secondary",
+                    }}
+                  >
+                    Loading properties…
+                  </Typography>
+                ) : (
                   <Typography
                     sx={{
                       p: 2,
@@ -4218,7 +4234,7 @@ export function PropertyPicker({
                   >
                     No properties found
                   </Typography>
-                )}
+                ))}
               {filtered.length === 0 &&
                 !manualAttributeProperty &&
                 canLoadNextAttributePage &&
@@ -5660,6 +5676,7 @@ function FilterRow({
   catalogLoading = false,
   catalogError = false,
   catalogErrorText = null,
+  catalogPending = false,
   onCatalogRetry,
   hasNextCatalogPage = false,
   catalogContinuationKey = null,
@@ -6280,6 +6297,7 @@ function FilterRow({
         catalogLoading={catalogLoading}
         catalogError={catalogError}
         catalogErrorText={catalogErrorText}
+        catalogPending={catalogPending}
         onCatalogRetry={onCatalogRetry}
         hasNextCatalogPage={hasNextCatalogPage}
         catalogContinuationKey={catalogContinuationKey}
@@ -6465,9 +6483,11 @@ const TraceFilterPanel = ({
   isSpansView = false,
   attributeSource: attributeSourceOverride,
   catalogError: externalCatalogError = false,
-  // With `properties`: the read's failure in the server's words, and Retry.
+  // With `properties`: the read's failure in the server's words, and Retry;
+  // and whether the read (the first or a Retry) is still running.
   catalogErrorText,
   onCatalogRetry,
+  catalogLoading: externalCatalogLoading = false,
   hasNextCatalogPage: externalHasNextCatalogPage = false,
   catalogContinuationKey: externalCatalogContinuationKey = null,
   isFetchingNextCatalogPage: externalIsFetchingNextCatalogPage = false,
@@ -6586,7 +6606,9 @@ const TraceFilterPanel = ({
     skillTraces,
     excludeFieldIds,
   ]);
-  const propsLoading = skipDynamicProperties ? false : dynamicPropsLoading;
+  const propsLoading = skipDynamicProperties
+    ? Boolean(externalCatalogLoading)
+    : dynamicPropsLoading;
   const hasSkillProperties = useMemo(
     () => properties.some((property) => property.category === "skills"),
     [properties],
@@ -7844,6 +7866,7 @@ const TraceFilterPanel = ({
                   catalogErrorText={
                     skipDynamicProperties ? catalogErrorText : null
                   }
+                  catalogPending={skipDynamicProperties && propsLoading}
                   onCatalogRetry={
                     skipDynamicProperties ? onCatalogRetry : undefined
                   }
@@ -8122,6 +8145,7 @@ TraceFilterPanel.propTypes = {
   catalogError: PropTypes.bool,
   catalogErrorText: PropTypes.string,
   onCatalogRetry: PropTypes.func,
+  catalogLoading: PropTypes.bool,
   hasNextCatalogPage: PropTypes.bool,
   catalogContinuationKey: PropTypes.oneOfType([
     PropTypes.string,

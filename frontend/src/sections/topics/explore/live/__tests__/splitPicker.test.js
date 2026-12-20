@@ -11,8 +11,12 @@ import {
 } from "../splitPicker";
 
 describe("an attribute the topics hold no values for", () => {
-  const read = (keys, extra = {}) => ({
-    data: { attributes: keys.map((key) => ({ key, value_type: "string" })) },
+  // The server's key list, read from every unit of the scope (whole).
+  const read = (keys, extra = {}, whole = true) => ({
+    data: {
+      attributes: keys.map((key) => ({ key, value_type: "string" })),
+      attributes_whole: whole,
+    },
     isError: false,
     ...extra,
   });
@@ -62,6 +66,15 @@ describe("an attribute the topics hold no values for", () => {
     expect(recordedAttributeKeys(read([]))).toBeNull();
     const many = Array.from({ length: RECORDED_KEYS_MAX }, (_, i) => `k${i}`);
     expect(recordedAttributeKeys(read(many))).toBeNull();
+    // Keys read from the newest units only (a split reads many more), or
+    // from a server that doesn't say: a key older units hold may be absent.
+    expect(recordedAttributeKeys(read(["a"], {}, false))).toBeNull();
+    expect(
+      recordedAttributeKeys({
+        data: { attributes: [{ key: "a", value_type: "string" }] },
+        isError: false,
+      }),
+    ).toBeNull();
     const { usable } = splitPickerProperties([userId], null);
     expect(usable.map((p) => p.id)).toEqual(
       expect.arrayContaining(["user.id"]),

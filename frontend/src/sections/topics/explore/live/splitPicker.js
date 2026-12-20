@@ -52,10 +52,14 @@ export const NO_VALUES_REASON = "No values recorded: can’t be split";
 /**
  * The attribute keys the scope's topics hold values for (E15's
  * `attributes`), or null when that list is unread, failed or may be cut
- * short: then no attribute is ruled out for having no values.
+ * short: then no attribute is ruled out for having no values. The server
+ * reads the keys from the scope's newest units, a split from many more, so
+ * only a list it marks whole (`attributes_whole`: read from every unit, not
+ * cut at its cap) can say a key holds no value.
  */
 export function recordedAttributeKeys(suggestions) {
   if (!suggestions || suggestions.isError) return null;
+  if (suggestions.data?.attributes_whole !== true) return null;
   const attributes = suggestions.data?.attributes;
   // None listed reads the same as a list not kept (a cached answer, a
   // filter that matches nothing): it rules nothing out.
