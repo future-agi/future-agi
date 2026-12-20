@@ -11,9 +11,7 @@ from typing import Any, Optional
 # Default used when a graph has no user-set step concurrency.
 # Keep this as the single source of truth; callers and models import it.
 DEFAULT_MAX_CONCURRENT_NODES = 10
-MAX_CONCURRENT_NODES_ERROR = (
-    "Step concurrency must be an integer greater than zero."
-)
+MAX_CONCURRENT_NODES_ERROR = "Step concurrency must be an integer greater than zero."
 # The column is a PostgreSQL integer, so larger values cannot be stored.
 MAX_CONCURRENT_NODES_LIMIT = 2_147_483_647
 MAX_CONCURRENT_NODES_TOO_LARGE_ERROR = (

@@ -328,9 +328,7 @@ class TestExecuteRows:
         assert result == [fake_exec_id]
         assert mock_start.call_args[1]["max_concurrent_nodes"] == 4
 
-    def test_rejects_non_positive_max_concurrent_nodes(
-        self, graph_version, dataset
-    ):
+    def test_rejects_non_positive_max_concurrent_nodes(self, graph_version, dataset):
         """Zero/negative values are refused before any run is started."""
         with patch(self.START_EXEC_PATH) as mock_start:
             with pytest.raises(ValueError, match="greater than zero"):

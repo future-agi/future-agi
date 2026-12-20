@@ -555,9 +555,7 @@ class TestGraphPartialUpdate:
         graph.refresh_from_db()
         assert graph.max_concurrent_nodes == 10
 
-    def test_create_rejects_too_large_max_concurrent_nodes(
-        self, authenticated_client
-    ):
+    def test_create_rejects_too_large_max_concurrent_nodes(self, authenticated_client):
         url = reverse("graph-list")
         response = authenticated_client.post(
             url,

@@ -55,9 +55,7 @@ def test_insert_without_the_column_uses_the_default(organization, workspace, use
     ]
     columns = ", ".join(connection.ops.quote_name(f.column) for f in fields)
     placeholders = ", ".join(["%s"] * len(fields))
-    values = [
-        f.get_db_prep_save(getattr(draft, f.attname), connection) for f in fields
-    ]
+    values = [f.get_db_prep_save(getattr(draft, f.attname), connection) for f in fields]
     table = connection.ops.quote_name(Graph._meta.db_table)
     with connection.cursor() as cursor:
         cursor.execute(

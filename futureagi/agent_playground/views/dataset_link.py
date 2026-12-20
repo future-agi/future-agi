@@ -379,9 +379,7 @@ class GraphDatasetViewSet(GenericViewSet):
 
             row_ids = serializer.validated_data.get("row_ids")
             task_queue = serializer.validated_data.get("task_queue")
-            max_concurrent_nodes = serializer.validated_data.get(
-                "max_concurrent_nodes"
-            )
+            max_concurrent_nodes = serializer.validated_data.get("max_concurrent_nodes")
             dataset = graph_dataset.dataset
 
             if row_ids is not None:

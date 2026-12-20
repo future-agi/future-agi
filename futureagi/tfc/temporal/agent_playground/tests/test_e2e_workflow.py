@@ -113,7 +113,12 @@ def _move_to_other_org(graph_id, user):
 # =============================================================================
 
 
-async def run_workflow(env, graph_version, input_payload=None, max_concurrent_nodes=DEFAULT_MAX_CONCURRENT_NODES):
+async def run_workflow(
+    env,
+    graph_version,
+    input_payload=None,
+    max_concurrent_nodes=DEFAULT_MAX_CONCURRENT_NODES,
+):
     """Helper to run the GraphExecutionWorkflow and return its result."""
     if input_payload is None:
         input_payload = {}
