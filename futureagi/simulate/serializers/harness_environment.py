@@ -2545,11 +2545,10 @@ class HarnessReadyReleaseSerializer(serializers.Serializer):
     test = serializers.IntegerField(allow_null=True)
 
 
-class HarnessLockedVersionSerializer(serializers.Serializer):
+class HarnessLockedVersionSerializer(_Labelled):
     """A locked environment and suite version pair, with its split counts."""
 
     id = serializers.UUIDField()
-    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as DRF Field's own
     environment_version_id = serializers.UUIDField()
     environment_label = serializers.CharField(allow_null=True)
     suite_version_id = serializers.UUIDField()

@@ -628,3 +628,14 @@ class CallExecutionReferenceTests(unittest.TestCase):
         ):
             self.seed(driver)
         self.assertEqual(driver.calls, [])
+
+    def test_call_source_inventory_separates_v1_67_0_and_post_0171_fields(self):
+        self.assertNotIn("surface_measurement_status", reference.CALL_EXECUTION_FIELDS)
+        self.assertEqual(
+            reference.CALL_EXECUTION_OPTIONAL_FIELDS,
+            ("surface_measurement_status",),
+        )
+        self.assertIn("CALL_EXECUTION_OPTIONAL_FIELDS", reference.CALL_PREPARE)
+        self.assertIn(
+            "set(CALL_EXECUTION_FIELDS)<=actual_fields", reference.CALL_PREPARE
+        )

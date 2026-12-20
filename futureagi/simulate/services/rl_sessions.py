@@ -1916,7 +1916,7 @@ def _lock_organization_claims(organization_id) -> None:
     from accounts.models.organization import Organization
 
     list(
-        Organization.objects.select_for_update()
+        Organization.objects.select_for_update(no_key=True)
         .filter(id=organization_id)
         .values_list("id", flat=True)
     )

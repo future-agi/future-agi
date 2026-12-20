@@ -323,9 +323,15 @@ describe("HostedSandboxesPricingSection tabbed rate card", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/\$99\/mo/i)).toBeNull();
     expect(screen.queryByText(/\$100 one-time/i)).toBeNull();
-    expect(
-      screen.getByText(/Active sandbox compute \+ model credits/i),
-    ).toBeInTheDocument();
+    const rateCardHeader = screen.getByText(
+      /Simulate is billed as active sandbox time plus model credits\./i,
+    );
+    expect(rateCardHeader).toBeInTheDocument();
+    // The header covers every tab, so it must not read as pricing Simulate
+    // at provider cost or carry any markup figure.
+    expect(rateCardHeader.textContent).not.toMatch(
+      /at cost|pass.through|markup|list (price|rate)|%|\d×/i,
+    );
     expect(screen.queryByText(/pass through at cost/i)).toBeNull();
 
     // Tab 2: AI Gateway & MCP

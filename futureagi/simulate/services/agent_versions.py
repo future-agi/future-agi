@@ -977,6 +977,19 @@ def _configured_payload(
     )
 
 
+def _has_runtime_version(definition: AgentDefinition) -> bool:
+    """Return True when any non-deleted version of ``definition`` already carries
+    an active (non-failed, non-discarded) runtime side row."""
+    return (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version__agent_definition=definition,
+            agent_version__deleted=False,
+        )
+        .exclude(preflight_status__in=(Status.FAILED, Status.DISCARDED))
+        .exists()
+    )
+
+
 def manual_version(
     definition: AgentDefinition,
     *,
@@ -985,7 +998,8 @@ def manual_version(
     user: Any = None,
 ) -> AgentVersion:
     """A version from an edited prompt or settings, or the parent when they are the
-    ones it already has."""
+    ones it already has (except when a legacy configured agent has no active runtime
+    version yet, in which case an unchanged save backfills one draft)."""
     from simulate.services.harness_agent_changes import edit_agent_config
 
     parent = _parent(definition)
@@ -1032,7 +1046,7 @@ def manual_version(
         settings=settings,
         settings_field="settings",
     )
-    if not edit.changed:
+    if not edit.changed and (runtime is not None or _has_runtime_version(definition)):
         return parent
     changes: dict[str, Any] = {}
     if runtime is None:

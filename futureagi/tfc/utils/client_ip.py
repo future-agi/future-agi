@@ -1,4 +1,4 @@
-"""Resolve the client address of a request through configured proxies.
+"""Resolve the client address and proxy trust of a request through configured proxies.
 
 ``AUTH_TRUSTED_PROXY_CIDRS`` lists the addresses (CIDRs, comma-separated) of
 the reverse proxies in front of the API, plus every proxy that appends to
@@ -7,9 +7,14 @@ X-Forwarded-For on the way.
 - Set: the client address comes from X-Forwarded-For only on connections from
   those proxies. The header is walked from the right through listed addresses,
   and the first unlisted entry is the client. Any other connection is keyed on
-  its own address.
-- Unset or empty: no proxy is listed, so X-Forwarded-For is ignored and every
-  request is keyed on the address of its connection (REMOTE_ADDR).
+  its own address. ``AUTH_TRUSTED_PROXY_CIDRS`` also governs
+  ``X-Forwarded-Proto`` trust: listed proxies must overwrite
+  ``X-Forwarded-Proto``, and on connections from a listed peer the rightmost
+  non-empty ``X-Forwarded-Proto`` value ``https`` upgrades the HTTP ASGI scope
+  scheme to ``https``.
+- Unset or empty: no proxy is listed, so X-Forwarded-For and
+  X-Forwarded-Proto are ignored and every request is keyed on the address of
+  its connection (REMOTE_ADDR).
 """
 
 import ipaddress
@@ -159,6 +164,23 @@ def _forwarded_address(value):
     if text.startswith("[") and ":" not in host:
         raise ValueError("Brackets are only for IPv6 addresses")
     return _address(host)
+
+
+def is_trusted_proxy_peer(peer_addr) -> bool:
+    """Whether ``peer_addr`` belongs to a configured AUTH_TRUSTED_PROXY_CIDRS network.
+
+    Used by proxy-aware middleware (including ASGI ``X-Forwarded-Proto`` scheme
+    handling, where listed proxies must overwrite ``X-Forwarded-Proto`` and the
+    rightmost value ``https`` from a listed peer upgrades the request scheme).
+    """
+    if not peer_addr:
+        return False
+    try:
+        peer = _address(peer_addr)
+    except ValueError:
+        return False
+    trusted = trusted_proxy_networks()
+    return any(peer.version == net.version and peer in net for net in trusted)
 
 
 def _trusted_client_address(request):

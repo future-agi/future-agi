@@ -328,10 +328,18 @@ def test_poll_targets_per_user_and_end_user_and_tenancy_exclusions():
     assert len(targets) == 2
 
     by_account = {t["account"]: t for t in targets}
-    assert set(by_account.keys()) == {str(cred_member.pk), str(cred_end_user.pk)}
+    expected_member_account = f"user:{active_member.pk}"
+    expected_end_user_account = "user:customer-a-1"
+    assert set(by_account.keys()) == {
+        expected_member_account,
+        expected_end_user_account,
+    }
 
-    member_target = by_account[str(cred_member.pk)]
+    member_target = by_account[expected_member_account]
     assert member_target["org_id"] == str(org_a.pk)
+    assert member_target["endpoint_id"] == f"poll-gmail-user:{active_member.pk}"
+    assert member_target["key_epoch"] == f"user-{active_member.pk}"
+    assert member_target["cursor_key"] == f"poll-gmail-{cred_member.pk}"
     assert member_target["poll_interval_seconds"] == 10
     assert member_target["metadata"] == {
         "server_id": "gmail-personal",
@@ -339,8 +347,11 @@ def test_poll_targets_per_user_and_end_user_and_tenancy_exclusions():
         "user_id": str(active_member.pk),
     }
 
-    end_user_target = by_account[str(cred_end_user.pk)]
+    end_user_target = by_account[expected_end_user_account]
     assert end_user_target["org_id"] == str(org_a.pk)
+    assert end_user_target["endpoint_id"] == "poll-gmail-user:customer-a-1"
+    assert end_user_target["key_epoch"] == "user-customer-a-1"
+    assert end_user_target["cursor_key"] == f"poll-gmail-{cred_end_user.pk}"
     assert end_user_target["metadata"] == {
         "server_id": "gmail-personal",
         "scope": "end_user",
@@ -440,7 +451,10 @@ def test_poll_targets_key_epoch_stable_across_oauth_refresh_and_changes_on_recon
     shared_before = before_by_server["gmail"]
     user_before = before_by_server["gmail-personal"]
     assert shared_before["key_epoch"] == f"cred-{shared_cred.pk}"
-    assert user_before["key_epoch"] == f"cred-{user_cred.pk}"
+    assert user_before["account"] == f"user:{active_member.pk}"
+    assert user_before["endpoint_id"] == f"poll-gmail-user:{active_member.pk}"
+    assert user_before["key_epoch"] == f"user-{active_member.pk}"
+    assert user_before["cursor_key"] == f"poll-gmail-{user_cred.pk}"
 
     # Simulate OAuth access-token refresh via mcp_upstream_tokens._refreshed
     # (bumping credential.version and rotated_at on both shared and user rows).
@@ -479,7 +493,7 @@ def test_poll_targets_key_epoch_stable_across_oauth_refresh_and_changes_on_recon
     assert after_by_server["gmail"] == shared_before
     assert after_by_server["gmail"]["key_epoch"] == f"cred-{shared_cred.pk}"
     assert after_by_server["gmail-personal"] == user_before
-    assert after_by_server["gmail-personal"]["key_epoch"] == f"cred-{user_cred.pk}"
+    assert after_by_server["gmail-personal"]["key_epoch"] == f"user-{active_member.pk}"
 
     # Revoking the shared credential drops it from the poll-targets feed.
     shared_cred.status = AgentccMCPCredential.Status.REVOKED
@@ -515,3 +529,130 @@ def test_poll_targets_key_epoch_stable_across_oauth_refresh_and_changes_on_recon
     }
     assert reconnected_by_server["gmail"]["key_epoch"] == f"cred-{reconnected_cred.pk}"
     assert reconnected_by_server["gmail"]["key_epoch"] != shared_before["key_epoch"]
+
+
+def test_poll_targets_per_user_revision_matches_gateway_key_epoch():
+    org = Organization.objects.create(name="Gmail Revision Org")
+    ws = Workspace.objects.create(organization=org, name="Rev WS")
+    active_member, _ = member(org, ws)
+
+    cred = _make_oauth_credential(
+        org=org,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.USER,
+        user=active_member,
+    )
+    _make_org_config(
+        org,
+        {
+            "gmail-personal": {
+                "url": GMAIL_URL,
+                "catalog_ref": GMAIL_CATALOG_REF,
+                "credential": {"mode": "per_user", "revision": 3},
+            }
+        },
+    )
+
+    client = Client()
+    resp = client.get(POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET)
+    assert resp.status_code == 200
+    targets = resp.json()["targets"]
+    assert len(targets) == 1
+    assert targets[0]["account"] == f"user:{active_member.pk}"
+    assert targets[0]["endpoint_id"] == f"poll-gmail-user:{active_member.pk}"
+    assert targets[0]["key_epoch"] == f"user-{active_member.pk}-r3"
+    assert targets[0]["cursor_key"] == f"poll-gmail-{cred.pk}"
+
+
+def test_poll_targets_drops_colliding_member_and_end_user_endpoint_identities(caplog):
+    """Fail closed when a member user_id collides with an end_user external_user_id."""
+    org = Organization.objects.create(name="Gmail Collision Org")
+    ws = Workspace.objects.create(organization=org, name="Collision WS")
+    colliding_member, _ = member(org, ws)
+    safe_member, _ = member(org, ws)
+
+    colliding_end_user = AgentccEndUser.objects.create(
+        organization=org, external_user_id=str(colliding_member.pk)
+    )
+    safe_end_user = AgentccEndUser.objects.create(
+        organization=org, external_user_id="customer-safe-1"
+    )
+
+    member_collision_cred = _make_oauth_credential(
+        org=org,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.USER,
+        user=colliding_member,
+        access_token="secret-member-collision-token",
+    )
+    end_user_collision_cred = _make_oauth_credential(
+        org=org,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.END_USER,
+        end_user=colliding_end_user,
+        access_token="secret-end-user-collision-token",
+    )
+    safe_member_cred = _make_oauth_credential(
+        org=org,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.USER,
+        user=safe_member,
+    )
+    safe_end_user_cred = _make_oauth_credential(
+        org=org,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.END_USER,
+        end_user=safe_end_user,
+    )
+    _make_org_config(
+        org,
+        {
+            "gmail-personal": {
+                "url": GMAIL_URL,
+                "catalog_ref": GMAIL_CATALOG_REF,
+                "credential": {"mode": "per_user"},
+            }
+        },
+    )
+
+    client = Client()
+    with caplog.at_level("WARNING", logger="agentcc.services.mcp_poll_targets"):
+        resp = client.get(POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET)
+    assert resp.status_code == 200
+    targets = resp.json()["targets"]
+
+    colliding_endpoint = f"poll-gmail-user:{colliding_member.pk}"
+    returned_endpoints = {t["endpoint_id"] for t in targets}
+    returned_cursors = {t["cursor_key"] for t in targets}
+
+    # Fail closed: neither the member nor the colliding end user is emitted.
+    assert colliding_endpoint not in returned_endpoints
+    assert f"poll-gmail-{member_collision_cred.pk}" not in returned_cursors
+    assert f"poll-gmail-{end_user_collision_cred.pk}" not in returned_cursors
+
+    # Non-colliding principals on the same server remain unaffected.
+    assert returned_endpoints == {
+        f"poll-gmail-user:{safe_member.pk}",
+        "poll-gmail-user:customer-safe-1",
+    }
+    assert returned_cursors == {
+        f"poll-gmail-{safe_member_cred.pk}",
+        f"poll-gmail-{safe_end_user_cred.pk}",
+    }
+
+    # Warning log records IDs only, never secret tokens.
+    warning_messages = [rec.getMessage() for rec in caplog.records]
+    assert any(
+        "mcp_poll_target_endpoint_collision_dropped" in msg
+        and str(org.pk) in msg
+        and "gmail-personal" in msg
+        and colliding_endpoint in msg
+        and str(member_collision_cred.pk) in msg
+        and str(end_user_collision_cred.pk) in msg
+        for msg in warning_messages
+    ), f"missing collision warning in {warning_messages}"
+    assert not any(
+        "secret-member-collision-token" in msg
+        or "secret-end-user-collision-token" in msg
+        for msg in warning_messages
+    )

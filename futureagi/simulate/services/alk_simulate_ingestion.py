@@ -106,7 +106,12 @@ RESULT_SINK_KEY = "result_sink"
 SDK_RESULT_SINK = "sdk"
 HOSTED_RUNNER_RESULT_SINK = "hosted_runner"
 HOSTED_HARNESS_RESULT_SINK = "hosted_harness"
-PLATFORM_RESULT_SINKS = (HOSTED_RUNNER_RESULT_SINK, HOSTED_HARNESS_RESULT_SINK)
+NATIVE_TEMPORAL_RESULT_SINK = "native_temporal"
+PLATFORM_RESULT_SINKS = (
+    HOSTED_RUNNER_RESULT_SINK,
+    HOSTED_HARNESS_RESULT_SINK,
+    NATIVE_TEMPORAL_RESULT_SINK,
+)
 _ALK_BATCH_CLAIMED_KEY = "alk_batch_claimed"
 # Most an SDK caller's reported duration may differ from its start and end times.
 _DURATION_TIMES_TOLERANCE_SECONDS = 5
@@ -2102,11 +2107,14 @@ def _build_expected_call_executions(
         simulator_agent = _resolve_simulator_agent(scenario, run_test, selected_version)
         base_prompt = simulator_agent.prompt
         if scenario.dataset:
-            for row_id in test_executor._parse_dataset_scenario(scenario):
+            scenario_row_ids = list(test_executor._parse_dataset_scenario(scenario))
+            prefetched_rows = test_executor.prefetch_row_data(scenario_row_ids)
+            for row_id in scenario_row_ids:
                 row_data_info = test_executor._get_row_data_and_generate_prompt(
                     row_id=row_id,
                     base_prompt=base_prompt,
                     agent_version=selected_version,
+                    prefetched_rows=prefetched_rows,
                 )
                 expected_calls.append(
                     _build_call_execution(
@@ -2241,6 +2249,12 @@ def _build_manifest_call_executions(
     if not isinstance(run_persona, dict):
         run_persona = None
     test_executor = TestExecutor(initialize_voice_service=False)
+    manifest_row_ids = [
+        entry["dataset_row_id"]
+        for entry in execution_manifest
+        if entry.get("dataset_row_id")
+    ]
+    prefetched_rows = test_executor.prefetch_row_data(manifest_row_ids)
     expected: list[CallExecution] = []
     for entry in execution_manifest:
         scenario = scenarios[str(entry["scenario_id"])]
@@ -2252,6 +2266,7 @@ def _build_manifest_call_executions(
                 row_id=row_id,
                 base_prompt=base_prompt,
                 agent_version=selected_version,
+                prefetched_rows=prefetched_rows,
             )
             if row_id
             else None

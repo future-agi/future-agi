@@ -59,3 +59,14 @@ def schedule_sandbox_key_revoke_retry(job_id: str, run_id: str, key_id: str) -> 
         )
         return False
     return True
+
+
+@temporal_activity(time_limit=120, max_retries=0, queue="default")
+def sweep_expired_sandbox_gateway_keys() -> dict[str, int]:
+    """Retire expired sandbox gateway keys and retry any unconfirmed revokes."""
+    from simulate.services.sandbox_ephemeral_key import sweep_sandbox_ephemeral_keys
+
+    stats = sweep_sandbox_ephemeral_keys()
+    if stats["revoked"] or stats["failed"] or stats.get("dropped"):
+        logger.info("hosted_harness_sandbox_key_sweep_completed", **stats)
+    return stats

@@ -22,6 +22,11 @@ CHART = ROOT / "deploy/helm/futureagi"
 RENDERED_CHECKS_PATH = CHART / "hack/rendered_checks.py"
 
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
+# chart refuses to render without one ("API key pepper" in the chart README).
+RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+
+
 def _load_rendered_checks():
     spec = importlib.util.spec_from_file_location(
         "helm_rendered_checks", RENDERED_CHECKS_PATH
@@ -48,6 +53,7 @@ def _render_bundled_kind_smoke() -> list[dict]:
             str(CHART / "ci/telemetry-loopback.yaml"),
             "--set",
             "bootstrap.admin.existingSecret=smoke-admin",
+            *RENDER_ONLY_PEPPER,
         ],
         capture_output=True,
         text=True,
@@ -78,6 +84,7 @@ class HelmKindInstallReadinessTests(unittest.TestCase):
                 str(CHART / "ci/telemetry-loopback.yaml"),
                 "--set",
                 "bootstrap.admin.existingSecret=smoke-admin",
+                *RENDER_ONLY_PEPPER,
             ],
             capture_output=True,
             text=True,

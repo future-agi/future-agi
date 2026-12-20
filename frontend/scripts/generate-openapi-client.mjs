@@ -1963,13 +1963,15 @@ export type ${jsonAlias} = JsonValueApi;`,
     }
     // A locked version always has a label: undo the version rows' label rewrite on it, in
     // every versions response that carries locked versions (the drafts read carries none).
+    // The label can sit anywhere among the locked version's fields (the serializer adds it
+    // in get_fields, so it comes last), so match it at any position inside that one object.
     for (const response of VERSIONS_RESPONSES.filter(
       (name) => name !== "SimulateApiHarnessEnvironmentsDraftsResponse",
     )) {
       zod = assertReplaceRegexInNamedBlock(
         zod,
         `export const ${response} =`,
-        /("locked_versions": zod\.array\(\s*zod\.object\(\{\s*"id": zod\.uuid\(\),\s*"label": zod\.string\(\)\.min\(1\))\.nullable\(\)/,
+        /("locked_versions": zod\.array\(\s*zod\.object\(\{(?:(?!"label":)[^{}]|\{[^{}]*\})*"label": zod\.string\(\)\.min\(1\))\.nullable\(\)/,
         "$1",
         `${response}.locked_versions.label required`,
       );

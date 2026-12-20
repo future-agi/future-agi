@@ -3,9 +3,14 @@ package connectortriggers
 import (
 	"bytes"
 	"context"
+	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -485,4 +490,278 @@ func TestControlPlaneResolveResolveEndpointSigningKeyAndTenancy(t *testing.T) {
 	if !reflect.DeepEqual(orgs, wantOrgs) {
 		t.Fatalf("Organizations = %v, want %v (must retain org-a after revocation/removal)", orgs, wantOrgs)
 	}
+}
+
+func TestControlPlaneInternalDeliverySigningKeyAndPerUserGmailPollIdentity(t *testing.T) {
+	cat := controlPlaneTestCatalog()
+	tenants := tenant.NewStore()
+	enabled := true
+	if err := tenants.Set("org-vec", &tenant.OrgConfig{
+		MCP: &tenant.MCPOrgConfig{
+			Enabled: true,
+			Servers: map[string]*tenant.MCPServerOrgConfig{
+				"gmail-personal": {
+					URL:        "https://gmail.googleapis.com/mcp",
+					CatalogRef: "gmail/futureagi-rest@2.0.0",
+					Enabled:    &enabled,
+					Credential: &tenant.MCPServerCredential{
+						Mode:  "per_user",
+						State: "active",
+					},
+				},
+				"gmail-personal-rev": {
+					URL:        "https://gmail.googleapis.com/mcp",
+					CatalogRef: "gmail/futureagi-rest@2.0.0",
+					Enabled:    &enabled,
+					Credential: &tenant.MCPServerCredential{
+						Mode:     "per_user",
+						State:    "active",
+						Revision: 3,
+					},
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		goldenSecret = "synthetic-connector-trigger-channel-secret-32b"
+		goldenKeyHex = "357f167725b3fd433d74e0fc2e901a93a541363d1d4581e950e9eba7e7004ef5"
+		goldenSigHex = "22431a5aec071bd06e0995fd9a50ae58b8a867e80d7bf0e44063d166a2fd7375"
+		goldenBody   = `{"connectorId":"gmail-personal","data":{"id":"msg-1"},"event":"new_email","occurredAt":"2026-12-19T20:00:00Z"}`
+		adminTok     = "synthetic-admin-token-0123456789abcdef0123456789"
+	)
+
+	// Reject short DeliverySigningSecret and secret equal to admin token.
+	if _, err := NewControlPlane(ControlPlaneOptions{
+		Tenants:               tenants,
+		Catalog:               cat,
+		Index:                 newMemoryControlPlaneIndex(),
+		StateKeys:             []string{"state-key-0123456789abcdef0123456789abcdef"},
+		DeliveryBaseURL:       "https://control-plane.example.com",
+		DeliverySigningSecret: "too-short",
+	}); err == nil {
+		t.Fatal("NewControlPlane accepted DeliverySigningSecret shorter than 32 bytes")
+	}
+	if _, err := NewControlPlane(ControlPlaneOptions{
+		Tenants:               tenants,
+		Catalog:               cat,
+		Index:                 newMemoryControlPlaneIndex(),
+		StateKeys:             []string{"state-key-0123456789abcdef0123456789abcdef"},
+		DeliveryBaseURL:       "https://control-plane.example.com",
+		DeliverySigningSecret: adminTok,
+		AdminTokens:           func() []string { return []string{adminTok} },
+	}); err == nil {
+		t.Fatal("NewControlPlane accepted DeliverySigningSecret equal to admin token")
+	}
+
+	cp, err := NewControlPlane(ControlPlaneOptions{
+		Tenants:               tenants,
+		Catalog:               cat,
+		Index:                 newMemoryControlPlaneIndex(),
+		StateKeys:             []string{"state-key-0123456789abcdef0123456789abcdef"},
+		DeliveryBaseURL:       "https://control-plane.example.com",
+		DeliverySigningSecret: goldenSecret,
+		AdminTokens:           func() []string { return []string{adminTok} },
+	})
+	if err != nil {
+		t.Fatalf("NewControlPlane failed: %v", err)
+	}
+
+	ctx := context.Background()
+	// 1. Per-user Gmail poll identity matches Django mcp_poll_targets.py exactly.
+	bPersonal, err := cp.Resolve(ctx, Scope{Org: "org-vec", Agent: "agent-vec", Actor: "42"}, "gmail-personal", "new_email", "sub-vec")
+	if err != nil {
+		t.Fatalf("Resolve gmail-personal failed: %v", err)
+	}
+	wantEp := Endpoint{
+		Org:         "org-vec",
+		Account:     "user:42",
+		ConnectorID: "gmail-personal",
+		ProviderID:  "gmail",
+		ID:          "poll-gmail-user:42",
+		KeyEpoch:    "user-42",
+		Event:       "new_email",
+	}
+	if bPersonal.Endpoint != wantEp {
+		t.Fatalf("per-user Gmail endpoint = %+v, want %+v", bPersonal.Endpoint, wantEp)
+	}
+	bPersonalRev, err := cp.Resolve(ctx, Scope{Org: "org-vec", Agent: "agent-vec", Actor: "42"}, "gmail-personal-rev", "new_email", "sub-rev")
+	if err != nil {
+		t.Fatalf("Resolve gmail-personal-rev failed: %v", err)
+	}
+	if bPersonalRev.Endpoint.KeyEpoch != "user-42-r3" {
+		t.Fatalf("per-user Gmail revision key_epoch = %q, want user-42-r3", bPersonalRev.Endpoint.KeyEpoch)
+	}
+
+	// 2. Internal delivery SigningKey & signedRequest match Python golden vector byte-for-byte.
+	key, err := cp.SigningKey(ctx, bPersonal)
+	if err != nil {
+		t.Fatalf("SigningKey failed: %v", err)
+	}
+	if hex.EncodeToString(key) != goldenKeyHex {
+		t.Fatalf("derived internal delivery key = %s, want %s", hex.EncodeToString(key), goldenKeyHex)
+	}
+	req, err := signedRequest(ctx, bPersonal.Destination, "sub-vec", "deliv-vec", []byte(goldenBody), key, time.Unix(1797710400, 0).UTC())
+	if err != nil {
+		t.Fatalf("signedRequest failed: %v", err)
+	}
+	if got := req.Header.Get("X-Omega-Trigger-Signature"); got != goldenSigHex {
+		t.Fatalf("signedRequest signature = %s, want %s", got, goldenSigHex)
+	}
+
+	// 3. Combined end-to-end flow: Poller -> Service.Accept (per-user target) -> Worker -> Sender -> receiver verifying HKDF+HMAC -> 202 + runId receipt!
+	store := &syncTriggerStore{rows: map[string][]byte{}}
+	svc := &Service{
+		Store:    store,
+		Codec:    &subscriptionCodec{},
+		Resolver: cp,
+		Now:      func() time.Time { return time.Unix(1797710400, 0).UTC() },
+	}
+	sub, err := svc.Create(ctx, Scope{Org: "org-vec", Agent: "agent-vec", Actor: "42"}, []byte(`{"connectorId":"gmail-personal","event":"new_email"}`))
+	if err != nil {
+		t.Fatalf("Service.Create per-user Gmail trigger failed: %v", err)
+	}
+
+	// Simulated Django poll-targets payload for per-user Gmail matching mcp_poll_targets.py.
+	target := PollTarget{
+		Endpoint: Endpoint{
+			Org:         "org-vec",
+			Account:     "user:42",
+			ConnectorID: "gmail-personal",
+			ProviderID:  "gmail",
+			ID:          "poll-gmail-user:42",
+			KeyEpoch:    "user-42",
+			Event:       "new_email",
+		},
+		Delivery:  "poll",
+		CursorKey: "poll-gmail-99",
+		Metadata: map[string]string{
+			"server_id": "gmail-personal",
+			"scope":     "user",
+			"user_id":   "42",
+		},
+	}
+
+	adapterCalls := 0
+	poller := &Poller{
+		Service: svc,
+		Adapters: map[string]PollAdapter{
+			"gmail/new_email": pollAdapterFunc(func(_ context.Context, got PollTarget, cursor string) (PollBatch, error) {
+				adapterCalls++
+				if cursor == "" {
+					return PollBatch{NextCursor: "100", Seeded: true}, nil
+				}
+				return PollBatch{
+					NextCursor: "101",
+					Events: []VerifiedEvent{{
+						ID:           "gmail-msg-1",
+						Digest:       strings.Repeat("a", 64),
+						Envelope:     []byte(goldenBody),
+						StickyReplay: true,
+					}},
+				}, nil
+			}),
+		},
+		Now: func() time.Time { return time.Unix(1797710400, 0).UTC() },
+	}
+	// Seed cursor
+	seedRes, err := poller.PollOnce(ctx, target)
+	if err != nil || seedRes.SkippedUnbound || !seedRes.Seeded {
+		t.Fatalf("seed PollOnce = (%+v, %v), want seeded & bound", seedRes, err)
+	}
+	// Advance clock past interval and poll new_email -> Service.Accept
+	poller.Now = func() time.Time { return time.Unix(1797710460, 0).UTC() }
+	pollRes, err := poller.PollOnce(ctx, target)
+	if err != nil || pollRes.SkippedUnbound || pollRes.Accepted != 1 {
+		t.Fatalf("event PollOnce = (%+v, %v), want Accepted=1 & bound", pollRes, err)
+	}
+	if adapterCalls != 2 {
+		t.Fatalf("adapterCalls = %d, want 2", adapterCalls)
+	}
+
+	// Deliver via real Sender.Send to in-process receiver checking exact Django HKDF+HMAC contract.
+	var persistedBody []byte
+	var persistedPath string
+	receiverSender := &Sender{
+		client: &http.Client{
+			Transport: triggerTransport(func(r *http.Request) (*http.Response, error) {
+				raw, err := io.ReadAll(r.Body)
+				if err != nil {
+					return nil, err
+				}
+				persistedPath = r.URL.Path
+				if r.URL.Path != "/agentcc/internal/connector-triggers/deliveries/org-vec/agent-vec" {
+					t.Errorf("unexpected delivery path: %s", r.URL.Path)
+				}
+				// Recompute key purely from goldenSecret + (org, agent, "trig-" + subscription header)
+				master, err := hkdf.Key(sha256.New, []byte(goldenSecret), []byte(deliveryKeyHKDFSalt), deliveryKeyHKDFInfo, 32)
+				if err != nil {
+					return nil, err
+				}
+				subHdr := r.Header.Get("X-Omega-Trigger-Subscription")
+				recvKey, err := hkdf.Key(sha256.New, master, []byte(deliveryKeyHKDFSalt), string(lengthPrefixed("org-vec", "agent-vec", "trig-"+subHdr)), 32)
+				if err != nil {
+					return nil, err
+				}
+				digest := sha256.Sum256(raw)
+				fields := []string{
+					r.Header.Get("X-Omega-Trigger-Version"),
+					r.Header.Get("X-Omega-Trigger-Timestamp"),
+					subHdr,
+					r.Header.Get("X-Omega-Trigger-Delivery"),
+					hex.EncodeToString(digest[:]),
+				}
+				var frame []byte
+				for _, f := range fields {
+					frame = binary.BigEndian.AppendUint32(frame, uint32(len(f)))
+					frame = append(frame, f...)
+				}
+				mac := hmac.New(sha256.New, recvKey)
+				_, _ = mac.Write(frame)
+				wantSig := hex.EncodeToString(mac.Sum(nil))
+				if r.Header.Get("X-Omega-Trigger-Signature") != wantSig || r.Header.Get("X-Omega-Signature") != wantSig {
+					return &http.Response{
+						StatusCode: http.StatusUnauthorized,
+						Body:       io.NopCloser(strings.NewReader(`{"error":"invalid_signature"}`)),
+						Header:     make(http.Header),
+					}, nil
+				}
+				persistedBody = append([]byte(nil), raw...)
+				respBody, _ := json.Marshal(map[string]any{"status": "accepted", "runId": "trig-per-user-run-1"})
+				return &http.Response{
+					StatusCode: http.StatusAccepted,
+					Body:       io.NopCloser(bytes.NewReader(respBody)),
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+				}, nil
+			}),
+		},
+	}
+
+	worker := &Worker{Service: svc, Keys: cp, Sender: receiverSender}
+	progressed, err := worker.Step(ctx, "org-vec")
+	if err != nil || !progressed {
+		t.Fatalf("worker.Step = (%v, %v), want (true, nil)", progressed, err)
+	}
+	if persistedPath != "/agentcc/internal/connector-triggers/deliveries/org-vec/agent-vec" {
+		t.Fatalf("delivery receiver did not receive request at expected path: %q", persistedPath)
+	}
+	if !bytes.Equal(persistedBody, []byte(goldenBody)) {
+		t.Fatalf("persisted body = %s, want %s", persistedBody, goldenBody)
+	}
+	snap, err := svc.Snapshot(ctx, "org-vec")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipts := snap.Receipts[sub.ID]
+	if len(receipts) != 1 || receipts[0].Status != "delivered" || receipts[0].RunID != "trig-per-user-run-1" {
+		t.Fatalf("unexpected delivery receipts: %+v", receipts)
+	}
+}
+
+type pollAdapterFunc func(context.Context, PollTarget, string) (PollBatch, error)
+
+func (f pollAdapterFunc) Poll(ctx context.Context, target PollTarget, cursor string) (PollBatch, error) {
+	return f(ctx, target, cursor)
 }

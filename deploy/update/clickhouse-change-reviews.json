@@ -51,8 +51,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_native_bootstrap.py",
-      "before_sha256": "10accacc01d7a4b7bdde3041f4a0e33d24937393d102e471dc14279e3f9bdc5c",
-      "after_sha256": "95c188442ee7fd386d433e1ba774c0870e69c921c43608883baf5bdd2280ca41",
+      "before_sha256": "95c188442ee7fd386d433e1ba774c0870e69c921c43608883baf5bdd2280ca41",
+      "after_sha256": "44bf2b4b9de999a6473600b220c20c41bc8af72c2fd0eb7fa773a623ea5f0609",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -87,8 +87,8 @@
           "clickhouse:trajectory_items",
           "clickhouse:saved_tags"
         ],
-        "mitigation": "Combined round-7 integration row. Both PRs change this file against dev blob 10accacc. (1) #9905 (pull/9905#discussion_r4910126816): one named retained-layout upgrade, native:040_trajectory_store, runs only the packaged 040 statements still missing, database-qualified (CREATE TABLE IF NOT EXISTS trajectory_items when absent, then the six-column ALTER TABLE spans ADD COLUMN IF NOT EXISTS with constant defaults); other column types/defaults are refused and nothing else in a retained layout is written; fresh spans carry the same six columns. Rehearsed on ClickHouse 25.3.14.14 with 10M spans: upgrade 0.98 s with writers stopped and 0.30 s with a previous-release writer inserting (26/26 batches ok); spans checksum, parts and bytes unchanged, 0 mutations, rerun a no-op, and the previous inspector accepts the upgraded layout. (2) #10824 (pull/10824#discussion_r4961812140): 041 saved_tags is the last native CREATE TABLE IF NOT EXISTS, TTL stripped; an install whose only missing objects are the additive tables (saved_tags, trajectory_items) is not refused over retained rows, and any other missing object still refuses; no existing table, dictionary or view statement changes. Rehearsed on ClickHouse 25.3.14 over 2,000,000 retained spans: with only saved_tags missing it was created alone in 2.1 s (spans rows and parts unchanged, 0 mutations); with a dictionary also missing it refused and created nothing. Merged: a missing trajectory_items next to spans goes to the 040 upgrade, and a missing saved_tags alone skips the refusal. The spans contract refusal keeps the BootstrapError detail, as dev's other native errors do. No POPULATE, no automatic DDL rollback. Rollback: the previous release boots on the upgraded layout while no span references items (collector dormant-mode refusal); turn FI_SAVED_TAGS_ENABLED off and drop saved_tags only if stored tag edits may be discarded; for a failed transition use the sealed cold backup, not blanket drops.",
-        "review": "https://github.com/future-agi/future-agi/pull/12539#discussion_r4964081129",
+        "mitigation": "This pull request's change to the file (dev blob to merged blob): the main -> dev merge brings main's packaged 039 spans statements (native_spans_upgrade_statements: ADD COLUMN IF NOT EXISTS environment/release with constant defaults, MODIFY COLUMN DEFAULT expressions, ADD INDEX IF NOT EXISTS idx_environment/idx_release; database-qualified, file order) into dev's native bootstrap. A retained pre-028 spans without environment/release is no longer refused: _check_spans accepts the two absent columns, _inspect reports them as spans.environment/spans.release, bootstrap_native runs the four statements once before the 040 trajectory-store steps, and the postflight requires both. dev's 040 and 041 behaviour is unchanged; the installer's native write boundary admits only these four extra packaged statements. All are metadata-only: no DROP, POPULATE, mutation or part rewrite. Rehearsed on ClickHouse 25.3.14.14 over 2,000,000 retained spans rows in 43 parts: 039 + 040 applied in 0.56-0.72 s; rows, sorting-key hash, parts, bytes on disk and system.mutations unchanged; a rerun was a no-op. The release-span review (v1.68.0 blob to this blob) is the previous version of this row. Rollback: the previous release accepts environment/release present; no automatic DDL rollback; for a failed transition use the sealed cold backup.",
+        "review": "https://github.com/future-agi/future-agi/pull/13282#discussion_r4990165741",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -418,8 +418,8 @@
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/compaction_ranges.py",
-      "before_sha256": "16137f64ab245ba2dea629ccae0a4b18356bea75c9b694ee742aee4b519050e5",
-      "after_sha256": "9c99453cacaf5ad5bca6e3736a54d24b2e02e84b89ffdeff559630e62ed8a257",
+      "before_sha256": "9c99453cacaf5ad5bca6e3736a54d24b2e02e84b89ffdeff559630e62ed8a257",
+      "after_sha256": "d55aade470b18184061f0d94f0b16a7d2b146ae621b9c30d9c9d993170056271",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -443,8 +443,8 @@
           "clickhouse:query_log",
           "clickhouse:processes"
         ],
-        "mitigation": "On a proven local ReplacingMergeTree destination, reconcile the original send, persist the cleanup intent, synchronously delete only its org/project/attempt/generation and sealed key range, then prove zero rows before replay. Ambiguous mutations block replay; do not assume disconnect or missing log proves completion. Only an unpublished namespace is deleted; shared parts can still incur rewrite I/O. Abort/replan from the committed parent; a DELETE has no inverse.",
-        "review": "https://github.com/future-agi/future-agi/pull/4303#discussion_r4657582442",
+        "mitigation": "PostgreSQL Organization row-lock mode change only (FOR UPDATE to FOR NO KEY UPDATE); no ClickHouse statement text, table, mutation, or data layout changed. Rollback: revert the PostgreSQL lock-mode change; no ClickHouse state is altered.",
+        "review": "https://github.com/future-agi/future-agi/pull/13283#discussion_r4991618223",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -540,8 +540,8 @@
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/refresh.py",
-      "before_sha256": "223c473756882d3261f0a40aa2873ab17264200edcb2c913985fc23224621d0a",
-      "after_sha256": "5e525434594dd879de75471fc3ac1e025bc6dc0ef501e479e430820eb0897990",
+      "before_sha256": "5e525434594dd879de75471fc3ac1e025bc6dc0ef501e479e430820eb0897990",
+      "after_sha256": "0cf5a1fc2342a5c6523a2d2a50603ddb6208fdb66986e8a0433f0d39fb07a3da",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -566,16 +566,16 @@
           "clickhouse:tracer_eval_logger",
           "clickhouse:tracer_eval_logger_v2"
         ],
-        "mitigation": "RefreshWriter.begin's erasure fence now reads writer_fences(org): an outstanding erasure request, or a completed one certified as never installed, blocks a new writer for the same organization/project scope exactly as before; the metric/version branch still fences only while running. No ClickHouse statement in this file is added, removed or edited, and no table, mutation or setting changes. Rollback is a code revert; no stored state changes.",
-        "review": "https://github.com/future-agi/future-agi/pull/4722#discussion_r4730308624",
+        "mitigation": "PostgreSQL Organization row-lock mode change only (FOR UPDATE to FOR NO KEY UPDATE); no ClickHouse statement text, table, mutation, or data layout changed. Rollback: revert the PostgreSQL lock-mode change; no ClickHouse state is altered.",
+        "review": "https://github.com/future-agi/future-agi/pull/13283#discussion_r4991618223",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/retention.py",
-      "before_sha256": "75aa69f17cc5d419d25a87970360ada0aa2b2e7ca75add1eb4163d772069b820",
-      "after_sha256": "e84c785657c9d967ed4af454e82c9f0b77417ff186a296967206cdf48387e868",
+      "before_sha256": "e84c785657c9d967ed4af454e82c9f0b77417ff186a296967206cdf48387e868",
+      "after_sha256": "ba9bc3767160588679325d9559ccb7f25c9a0e5a92be8ba9bd3c09ae2cdc1610",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -585,16 +585,16 @@
           "clickhouse:metric_field_values",
           "clickhouse:metric_field_values_checkpoint"
         ],
-        "mitigation": "Read-only change to the span-owner cleanup probe: its span input selects one winner per logical key across the allowlisted committed field-value branches and the frozen draft capture instead of collapsing twice. Tenant, project and generation/attempt fences, the owner relation, the dependency probe and standalone expiry are unchanged; no DDL, insert, delete or setting change, and the 512 MiB per-query cap is unchanged. Million-field native CI measured the probe at 309 MB versus 534 MB before. Rollback is a code revert; no stored state changes.",
-        "review": "https://github.com/future-agi/future-agi/pull/4374#discussion_r4688903614",
+        "mitigation": "PostgreSQL Organization row-lock mode change only (FOR UPDATE to FOR NO KEY UPDATE); no ClickHouse statement text, table, mutation, or data layout changed. Rollback: revert the PostgreSQL lock-mode change; no ClickHouse state is altered.",
+        "review": "https://github.com/future-agi/future-agi/pull/13283#discussion_r4991618223",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
     },
     {
       "path": "futureagi/tracer/services/derived_metrics/service.py",
-      "before_sha256": "c8bd82efc797252b92b271bee285f01cf17f53e8c346ad174a5dfa6d6b22fe79",
-      "after_sha256": "44302f30e2e3bae3a3120be7403a2f2465da5d34fbc79ed03b46411c158a954f",
+      "before_sha256": "44302f30e2e3bae3a3120be7403a2f2465da5d34fbc79ed03b46411c158a954f",
+      "after_sha256": "500d1381b75544db75909388274421c11277daf205aee77fbaf8218340bf2a93",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -610,8 +610,8 @@
           "clickhouse:derived_metric_results",
           "clickhouse:derived_metric_commits"
         ],
-        "mitigation": "When a preview has eval inputs or requests evidence, materialize reduced rows once into a UUID-named Memory relation on the leased connection. Scoped reads, admission/cancellation and a shared 15s budget limit the preview. DROP TEMPORARY IF EXISTS is repeatable; disconnect on drop failure so private rows cannot return to the pool. Preview itself writes no persisted result; the separate legacy run path keeps its attempt/commit publication.",
-        "review": "https://github.com/future-agi/future-agi/pull/4303#discussion_r4657582442",
+        "mitigation": "PostgreSQL DerivedMetricRun row-lock mode change only (FOR UPDATE to FOR NO KEY UPDATE); no ClickHouse statement text, table, mutation, or data layout changed. Rollback: revert the PostgreSQL lock-mode change; no ClickHouse state is altered.",
+        "review": "https://github.com/future-agi/future-agi/pull/13283#discussion_r4991618223",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -811,7 +811,7 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py",
-      "before_sha256": "9e0957d23fe99b4861b636bea4a7f69b6b973a5d0fcb169e4d8a94b39ed04b41",
+      "before_sha256": "35108df1b4591fab977eeb29e4cca47b86cd085a71615a0a2c7a9b4f1911f2b1",
       "after_sha256": "3feb4448b87f6191fd9c1cf255c6e5f709e5bbafa78db20aad5c0448fda8bbe6",
       "declaration": {
         "schema_version": 1,

@@ -1,0 +1,236 @@
+# Reviewed REST tool overlay for harbor-registry/futureagi-rest (connector-gen/rest-overlay/v1).
+# Self-hosted connector: requires customer-supplied X-Harbor-URL base URL.
+# Mirrors tools.generated.json against https://goharbor.io/docs/main/build-customize-contribute/configure-swagger/.
+schema: connector-gen/rest-overlay/v1
+server: https://harbor.your-company.com
+serverSource: https://goharbor.io/docs/main/build-customize-contribute/configure-swagger/
+tools:
+- name: list_harbor_projects
+  title: List Harbor projects
+  description: Retrieve a paginated list of harbor projects from Harbor.
+  operation:
+    method: GET
+    path: /api/v2.0/projects
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: get_harbor_project
+  title: Get Harbor project
+  description: Fetch full details for one Harbor project by project_name.
+  operation:
+    method: GET
+    path: /api/v2.0/projects/{project_name}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: create_harbor_project
+  title: Create Harbor project
+  description: Create a new harbor project record in Harbor.
+  operation:
+    method: POST
+    path: /api/v2.0/projects
+  annotations:
+    readOnlyHint: false
+    destructiveHint: false
+    idempotentHint: false
+    openWorldHint: true
+  posture: ask
+- name: update_harbor_project
+  title: Update Harbor project
+  description: Update fields on an existing Harbor project.
+  operation:
+    method: PATCH
+    path: /api/v2.0/projects/{project_name}
+  annotations:
+    readOnlyHint: false
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: ask
+- name: delete_harbor_project
+  title: Delete Harbor project
+  description: Permanently delete a harbor project from Harbor.
+  operation:
+    method: DELETE
+    path: /api/v2.0/projects/{project_name}
+  annotations:
+    readOnlyHint: false
+    destructiveHint: true
+    idempotentHint: false
+    openWorldHint: true
+  posture: deny
+- name: list_harbor_artifacts
+  title: List Harbor artifacts
+  description: Retrieve a paginated list of harbor artifacts from Harbor.
+  operation:
+    method: GET
+    path: /api/v2.0/projects/{project_name}/repositories/{repo_name}/artifacts
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: get_harbor_artifact
+  title: Get Harbor artifact
+  description: Fetch full details for one Harbor artifact by reference.
+  operation:
+    method: GET
+    path: /api/v2.0/projects/{project_name}/repositories/{repo_name}/artifacts/{reference}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: delete_harbor_artifact
+  title: Delete Harbor artifact
+  description: Permanently delete a harbor artifact from Harbor.
+  operation:
+    method: DELETE
+    path: /api/v2.0/projects/{project_name}/repositories/{repo_name}/artifacts/{reference}
+  annotations:
+    readOnlyHint: false
+    destructiveHint: true
+    idempotentHint: false
+    openWorldHint: true
+  posture: deny
+- name: list_harbor_repl_policies
+  title: List Harbor repl policies
+  description: Retrieve a paginated list of harbor repl policies from Harbor.
+  operation:
+    method: GET
+    path: /api/v2.0/replication/policies
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: get_harbor_repl_policy
+  title: Get Harbor repl policy
+  description: Fetch full details for one Harbor repl policy by policy_id.
+  operation:
+    method: GET
+    path: /api/v2.0/replication/policies/{policy_id}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: create_harbor_repl_policy
+  title: Create Harbor repl policy
+  description: Create a new harbor repl policy record in Harbor.
+  operation:
+    method: POST
+    path: /api/v2.0/replication/policies
+  annotations:
+    readOnlyHint: false
+    destructiveHint: false
+    idempotentHint: false
+    openWorldHint: true
+  posture: ask
+- name: update_harbor_repl_policy
+  title: Update Harbor repl policy
+  description: Update fields on an existing Harbor repl policy.
+  operation:
+    method: PATCH
+    path: /api/v2.0/replication/policies/{policy_id}
+  annotations:
+    readOnlyHint: false
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: ask
+- name: delete_harbor_repl_policy
+  title: Delete Harbor repl policy
+  description: Permanently delete a harbor repl policy from Harbor.
+  operation:
+    method: DELETE
+    path: /api/v2.0/replication/policies/{policy_id}
+  annotations:
+    readOnlyHint: false
+    destructiveHint: true
+    idempotentHint: false
+    openWorldHint: true
+  posture: deny
+- name: list_harbor_robots
+  title: List Harbor robots
+  description: Retrieve a paginated list of harbor robots from Harbor.
+  operation:
+    method: GET
+    path: /api/v2.0/robots
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: get_harbor_robot
+  title: Get Harbor robot
+  description: Fetch full details for one Harbor robot by robot_id.
+  operation:
+    method: GET
+    path: /api/v2.0/robots/{robot_id}
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+- name: create_harbor_robot
+  title: Create Harbor robot
+  description: Create a new harbor robot record in Harbor.
+  operation:
+    method: POST
+    path: /api/v2.0/robots
+  annotations:
+    readOnlyHint: false
+    destructiveHint: false
+    idempotentHint: false
+    openWorldHint: true
+  posture: ask
+- name: delete_harbor_robot
+  title: Delete Harbor robot
+  description: Permanently delete a harbor robot from Harbor.
+  operation:
+    method: DELETE
+    path: /api/v2.0/robots/{robot_id}
+  annotations:
+    readOnlyHint: false
+    destructiveHint: true
+    idempotentHint: false
+    openWorldHint: true
+  posture: deny
+- name: scan_harbor_artifact
+  title: Scan Harbor OCI artifact
+  description: Trigger an on-demand Trivy CVE and SBOM scan on a Harbor container
+    image.
+  operation:
+    method: POST
+    path: /api/v2.0/projects/{project_name}/repositories/{repo_name}/artifacts/{reference}/scan
+  annotations:
+    readOnlyHint: false
+    destructiveHint: false
+    idempotentHint: false
+    openWorldHint: true
+  posture: ask
+- name: start_harbor_gc
+  title: Start Harbor garbage collection
+  description: Schedule registry blob garbage collection to reclaim unreferenced layers.
+  operation:
+    method: POST
+    path: /api/v2.0/system/gc/schedule
+  annotations:
+    readOnlyHint: false
+    destructiveHint: false
+    idempotentHint: false
+    openWorldHint: true
+  posture: ask

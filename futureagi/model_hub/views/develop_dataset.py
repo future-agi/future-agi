@@ -10020,13 +10020,15 @@ class AddUserEvalView(CreateAPIView):
             # The knowledge base is checked before the template copy below, so
             # a refusal leaves no copied template behind.
             kb_id = validated_data.get("kb_id", None)
-            if (
-                kb_id
-                and not KnowledgeBaseFile.no_workspace_objects.filter(
-                    id=kb_id, organization=organization
-                ).exists()
-            ):
-                return self._gm.bad_request("Knowledge base not found")
+            if kb_id:
+                from model_hub.utils.workspace_scope import workspace_filter
+
+                if not KnowledgeBaseFile.no_workspace_objects.filter(
+                    workspace_filter(getattr(request, "workspace", None)),
+                    id=kb_id,
+                    organization=organization,
+                ).exists():
+                    return self._gm.bad_request("Knowledge base not found")
 
             # Checked before the template copy below, so a same-name retry
             # does not leave a copied template behind.
@@ -10038,93 +10040,15 @@ class AddUserEvalView(CreateAPIView):
             ).exists():
                 return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
 
-            if save_as_template:
-                try:
-                    if (
-                        EvalTemplate.objects.filter(
-                            name=validated_data.get("name"),
-                            organization=organization,
-                            deleted=False,
-                        ).exists()
-                        or EvalTemplate.no_workspace_objects.filter(
-                            name=validated_data.get("name"),
-                            owner=OwnerChoices.SYSTEM.value,
-                            deleted=False,
-                        ).exists()
-                    ):
-                        return self._gm.bad_request(
-                            get_error_message("EVAL_NAME_EXISTS")
-                        )
-
-                    template = (
-                        _request_eval_template_queryset(request)
-                        .filter(id=validated_data.get("template_id"))
-                        .first()
-                    )
-                    if not template:
-                        return self._gm.not_found("Eval template not found")
-                    new_template = EvalTemplate(
-                        name=validated_data.get("name"),
-                        description=template.description,
-                        config=template.config,
-                        eval_tags=template.eval_tags,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
-                        workspace=getattr(request, "workspace", None),
-                        owner=OwnerChoices.USER.value,
-                        criteria=template.criteria,
-                        choices=template.choices,
-                        multi_choice=template.multi_choice,
-                        error_localizer_enabled=template.error_localizer_enabled,
-                        output_type_normalized=template.output_type_normalized,
-                        choice_scores=template.choice_scores,
-                        pass_threshold=template.pass_threshold,
-                    )
-                    new_config = template.config
-                    runtime_config = normalize_eval_runtime_config(
-                        template.config, validated_data.get("config", {})
-                    )
-                    input_config = runtime_config.get("config", {})
-                    input_params = runtime_config.get("params", {})
-                    for key in input_config:
-                        if key in new_config.get("config", {}):
-                            new_config["config"][key]["default"] = input_config[key]
-                    if has_function_params_schema(new_config):
-                        for key, value in input_params.items():
-                            if key in new_config.get("function_params_schema", {}):
-                                new_config["function_params_schema"][key]["default"] = (
-                                    value
-                                )
-                    new_template.config = new_config
-                    with transaction.atomic():
-                        new_template.save()
-                        audit_eval_template_change(
-                            request,
-                            new_template,
-                            eval_template_audit.CREATED,
-                            organization=new_template.organization,
-                            route="dataset-add-save-as-template",
-                            related_ids={
-                                "source_template_id": template.id,
-                                "dataset_id": dataset.id,
-                            },
-                        )
-                    template_id = new_template.id
-                except ValidationError as e:
-                    return self._gm.bad_request(", ".join(e.messages))
-                except ValueError as e:
-                    return self._gm.bad_request(str(e))
-                except Exception:
-                    logger.exception("Error creating template")
-                    return self._gm.bad_request(
-                        get_error_message("FAILED_TO_CREATE_TEMPLATE")
-                    )
-
             template = (
                 _request_eval_template_queryset(request).filter(id=template_id).first()
             )
             if not template:
                 return self._gm.not_found("Eval template not found")
+
+            # Validate JEV binding, required mapping keys, and runtime config
+            # before any save-as-template copy is written, so a refused request
+            # leaves no orphan template behind to block a same-name retry.
             from model_hub.utils.jev_templates import validate_jev_binding
 
             jev_error = validate_jev_binding(
@@ -10135,22 +10059,6 @@ class AddUserEvalView(CreateAPIView):
             if jev_error is not None:
                 return jev_error
 
-            # Inherit template-level enablement unless caller explicitly overrides.
-            if "error_localizer" in request.data:
-                error_localizer = self._coerce_bool(
-                    request_data.get("error_localizer", False)
-                )
-            else:
-                error_localizer = bool(
-                    getattr(template, "error_localizer_enabled", False)
-                )
-
-            # Validate required mapping keys. System evals stay strict —
-            # every required key must be mapped. Custom evals allow
-            # partial mappings; the shared validator at run time decides
-            # whether to fail (all empty) or run with a warning. Composite
-            # parents are always strict because their required keys live on
-            # child templates, not on the parent config.
             from model_hub.utils.eval_validators import (
                 get_required_mapping_keys_for_template,
                 validate_required_key_mapping,
@@ -10172,11 +10080,95 @@ class AddUserEvalView(CreateAPIView):
                     )
 
             try:
-                validated_data["config"] = normalize_eval_runtime_config(
+                normalized_runtime_config = normalize_eval_runtime_config(
                     template.config, validated_data.get("config", {})
                 )
             except ValueError as e:
                 return self._gm.bad_request(str(e))
+
+            if save_as_template:
+                try:
+                    if (
+                        EvalTemplate.objects.filter(
+                            name=validated_data.get("name"),
+                            organization=organization,
+                            deleted=False,
+                        ).exists()
+                        or EvalTemplate.no_workspace_objects.filter(
+                            name=validated_data.get("name"),
+                            owner=OwnerChoices.SYSTEM.value,
+                            deleted=False,
+                        ).exists()
+                    ):
+                        return self._gm.bad_request(
+                            get_error_message("EVAL_NAME_EXISTS")
+                        )
+
+                    new_config = copy.deepcopy(template.config or {})
+                    input_config = normalized_runtime_config.get("config", {})
+                    input_params = normalized_runtime_config.get("params", {})
+                    for key in input_config:
+                        if key in new_config.get("config", {}):
+                            new_config["config"][key]["default"] = input_config[key]
+                    if has_function_params_schema(new_config):
+                        for key, value in input_params.items():
+                            if key in new_config.get("function_params_schema", {}):
+                                new_config["function_params_schema"][key]["default"] = (
+                                    value
+                                )
+                    new_template = EvalTemplate(
+                        name=validated_data.get("name"),
+                        description=template.description,
+                        config=new_config,
+                        eval_tags=template.eval_tags,
+                        organization=getattr(request, "organization", None)
+                        or request.user.organization,
+                        workspace=getattr(request, "workspace", None),
+                        owner=OwnerChoices.USER.value,
+                        criteria=template.criteria,
+                        choices=template.choices,
+                        multi_choice=template.multi_choice,
+                        error_localizer_enabled=template.error_localizer_enabled,
+                        output_type_normalized=template.output_type_normalized,
+                        choice_scores=template.choice_scores,
+                        pass_threshold=template.pass_threshold,
+                    )
+                    with transaction.atomic():
+                        new_template.save()
+                        audit_eval_template_change(
+                            request,
+                            new_template,
+                            eval_template_audit.CREATED,
+                            organization=new_template.organization,
+                            route="dataset-add-save-as-template",
+                            related_ids={
+                                "source_template_id": template.id,
+                                "dataset_id": dataset.id,
+                            },
+                        )
+                    template_id = new_template.id
+                    template = new_template
+                except ValidationError as e:
+                    return self._gm.bad_request(", ".join(e.messages))
+                except ValueError as e:
+                    return self._gm.bad_request(str(e))
+                except Exception:
+                    logger.exception("Error creating template")
+                    return self._gm.bad_request(
+                        get_error_message("FAILED_TO_CREATE_TEMPLATE")
+                    )
+
+            # Inherit template-level enablement unless caller explicitly overrides.
+            if "error_localizer" in request.data:
+                error_localizer = self._coerce_bool(
+                    request_data.get("error_localizer", False)
+                )
+            else:
+                error_localizer = bool(
+                    getattr(template, "error_localizer_enabled", False)
+                )
+
+            validated_data["config"] = normalized_runtime_config
 
             # Default reason_column to True for single-eval creation so the
             # paired EVALUATION_REASON column is always materialized (matches

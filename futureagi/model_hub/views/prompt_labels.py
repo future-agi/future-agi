@@ -531,7 +531,7 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 if actor_kind == PromptLabelEventActorKind.SYSTEM_KEY
                 else request_actor(request)
             )
-            assign_labels_to_version(
+            changes = assign_labels_to_version(
                 template_version_id,
                 label_ids,
                 request.user,
@@ -539,8 +539,19 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 actor=actor,
                 actor_kind=actor_kind,
             )
+            moved_from_versions: dict[str, list[str]] = {}
+            for ch in changes:
+                if ch.from_version and ch.to_version:
+                    moved_from_versions.setdefault(ch.label.name, []).append(
+                        ch.from_version.template_version
+                    )
 
-            return self.gm.success_response("Labels assigned successfully")
+            return self.gm.success_response(
+                {
+                    "message": "Labels assigned successfully",
+                    "moved_from_versions": moved_from_versions,
+                }
+            )
 
         except ValueError as e:
             return self.gm.bad_request(f"Value Error: {str(e)}")
