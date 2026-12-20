@@ -1026,9 +1026,7 @@ def scenario_page(
                     rollup_outcomes=[
                         rollup_trial_outcome(
                             row["result_outcome"],
-                            environment_error=bool(
-                                row.get("result_environment_error")
-                            ),
+                            environment_error=bool(row.get("result_environment_error")),
                         )
                         for row in sorted(
                             rows, key=lambda r: trial_number(r["result_trial_index"])

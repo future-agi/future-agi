@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict, overload
 
 from django.db.models import (
     BooleanField,
@@ -57,6 +57,16 @@ RUN_ENDED_STATUSES = frozenset({"completed", "failed", "cancelled"})
 
 def run_ended(execution: Any) -> bool:
     return getattr(execution, "status", None) in RUN_ENDED_STATUSES
+
+
+@overload
+def rollup_trial_outcome(outcome: str, *, environment_error: bool = False) -> str: ...
+
+
+@overload
+def rollup_trial_outcome(
+    outcome: None, *, environment_error: bool = False
+) -> None: ...
 
 
 def rollup_trial_outcome(
