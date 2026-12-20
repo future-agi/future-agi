@@ -22528,10 +22528,7 @@ export const ModelHubAnnotationQueuesExportFieldsResponse = zod.object({
  * Status of a background export, carrying the link once it is ready.
  */
 export const ModelHubAnnotationQueuesExportJobParams = zod.object({
-  id: zod
-    .string()
-    .uuid()
-    .describe("A UUID string identifying this annotation queue."),
+  id: zod.guid().describe("A UUID string identifying this annotation queue."),
   job_id: zod.string(),
 });
 
@@ -22542,23 +22539,17 @@ export const ModelHubAnnotationQueuesExportJobResponse = zod.object({
     .boolean()
     .default(modelHubAnnotationQueuesExportJobResponseStatusDefault),
   result: zod.object({
-    job_id: zod.string().uuid(),
-    queue_id: zod.string().uuid(),
+    job_id: zod.guid(),
+    queue_id: zod.guid(),
     status: zod.string().min(1),
     export_format: zod.string().min(1),
     item_count: zod.union([zod.number(), zod.null()]),
     file_url: zod.union([zod.string().min(1), zod.null()]),
     file_name: zod.union([zod.string().min(1), zod.null()]),
     error: zod.union([zod.string().min(1), zod.null()]),
-    created_at: zod.string().datetime({ offset: true }),
-    started_at: zod.union([
-      zod.string().datetime({ offset: true }),
-      zod.null(),
-    ]),
-    finished_at: zod.union([
-      zod.string().datetime({ offset: true }),
-      zod.null(),
-    ]),
+    created_at: zod.iso.datetime({ offset: true }),
+    started_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+    finished_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
   }),
 });
 
@@ -22567,10 +22558,7 @@ export const ModelHubAnnotationQueuesExportJobResponse = zod.object({
  */
 export const ModelHubAnnotationQueuesExportJobsExportDownloadParams =
   zod.object({
-    id: zod
-      .string()
-      .uuid()
-      .describe("A UUID string identifying this annotation queue."),
+    id: zod.guid().describe("A UUID string identifying this annotation queue."),
     job_id: zod.string(),
   });
 
