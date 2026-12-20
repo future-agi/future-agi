@@ -35,6 +35,7 @@ from accounts.services.hard_erase_lifecycle import lifecycle_lock, require_held
 from accounts.services.hard_erase_sql import (
     guarded_raw_delete,
     install_sql_guard,
+    scoped_sql_guard,
     sql_authority,
 )
 
@@ -113,8 +114,14 @@ def _root_rows(model, ids, using):
     return list(rows.only(*_root_fields(model)))
 
 
+class _UnfilteredCollector(Collector):
+    """Collector scoped to hard-erase preflight that never filters related rows."""
+
+    related_objects = unfiltered_related_objects
+
+
 def _collect_groups(groups, using, origin):
-    collector = Collector(using=using, origin=origin)
+    collector = _UnfilteredCollector(using=using, origin=origin)
     live_roots = []
     for model, ids in groups.items():
         current = _root_rows(model, ids, using)
@@ -269,7 +276,7 @@ def locked_preflight(roots, *, using, origin=None):
     configured_scope = _SCOPE.get()
     if configured_scope is not None and configured_scope[0] != using:
         _refuse("explicit scope belongs to a different database alias")
-    with force_primary(), transaction.atomic(using=using):
+    with force_primary(), transaction.atomic(using=using), scoped_sql_guard(using):
         if isinstance(roots, models.QuerySet):
             roots_db = getattr(roots, "_db", None)
             if roots_db is not None and roots_db != using:

@@ -32,6 +32,7 @@ from accounts.models.waitlist import (
     WaitlistStatus,
 )
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.hard_erase_admin import HardEraseAdminMixin
 from accounts.services.sos_service import build_sos_handoff_url
 from accounts.waitlist import services as waitlist_services
 from accounts.waitlist.gate import waitlist_env_enabled
@@ -139,7 +140,7 @@ class CustomUserAdminChangeForm(UserChangeForm):
 
 
 @admin.register(Organization)
-class OrganizationAdmin(admin.ModelAdmin):
+class OrganizationAdmin(HardEraseAdminMixin, admin.ModelAdmin):
     list_display = [
         "name",
         "display_name",
@@ -178,7 +179,7 @@ class OrganizationAdmin(admin.ModelAdmin):
 
 
 @admin.register(User)
-class CustomUserAdmin(UserAdmin):
+class CustomUserAdmin(HardEraseAdminMixin, UserAdmin):
     form = CustomUserAdminChangeForm
     list_display = [
         "email",
