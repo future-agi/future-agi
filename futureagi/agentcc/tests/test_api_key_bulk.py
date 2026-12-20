@@ -137,7 +137,8 @@ class TestAPIKeyBulkPayload:
         body = admin_client.get("/agentcc/api-keys/bulk/").json()
 
         for item in body["result"]:
-            assert set(item) == set(APIKeyBulkItemSerializer().fields)
+            assert set(item) == set(APIKeyBulkItemSerializer().fields) - {"key_type"}
+            assert "key_type" not in item
         assert set(body) <= set(APIKeyBulkResponseSerializer().fields)
         response = APIKeyBulkResponseSerializer(data=body)
         assert response.is_valid(), response.errors
@@ -167,7 +168,8 @@ class TestAPIKeyBulkPayload:
 
         assert set(BulkKeyRow.__slots__) == set(BULK_KEY_VALUE_FIELDS)
         payload = gateway_key_payload(row)
-        assert set(payload) == set(APIKeyBulkItemSerializer().fields)
+        assert set(payload) == set(APIKeyBulkItemSerializer().fields) - {"key_type"}
+        assert "key_type" not in payload
         assert payload["metadata"]["org_id"] == str(org_id)
         assert payload["metadata"]["user_id"] == str(user_id)
         assert payload["metadata_enforcement"] == "reject"

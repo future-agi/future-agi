@@ -666,3 +666,56 @@ def test_unmetered_chat_turn_redelivered_after_retry_is_billed_once(
     assert harness_usage.builder_turn_credit_totals([job.id])[job.id] == (
         pytest.approx(events[0].amount)
     )
+
+
+def test_import_keys_omits_key_type_for_customer_and_sends_internal_for_authoring(
+    bound, monkeypatch
+):
+    from unittest.mock import MagicMock
+
+    from agentcc.services import auth_bridge
+    from agentcc.services.gateway_client import GatewayClient
+
+    _, authoring_key, _, _, _ = bound
+    customer_payload = auth_bridge.gateway_key_payload(
+        auth_bridge.BulkKeyRow(
+            id=uuid4(),
+            gateway_key_id="gw-customer-key",
+            name="customer",
+            owner="",
+            key_hash="c" * 64,
+            key_prefix="sk-agentcc-c...",
+            allowed_models=[],
+            allowed_providers=[],
+            metadata={},
+            metadata_enforcement="off",
+            created_at=None,
+            expires_at=None,
+            organization_id=uuid4(),
+            user_id=uuid4(),
+            previous_key_hash="",
+            previous_key_expires_at=None,
+            is_platform_key=False,
+        )
+    )
+    authoring_payload = meter.key_payload(authoring_key)
+    assert "key_type" not in customer_payload
+    assert authoring_payload["key_type"] == "internal"
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.content = b'{"received":2,"loaded":2}'
+    mock_resp.json.return_value = {"received": 2, "loaded": 2}
+    mock_http = MagicMock()
+    mock_http.__enter__.return_value = mock_http
+    mock_http.__exit__.return_value = False
+    mock_http.request.return_value = mock_resp
+    monkeypatch.setattr(
+        "agentcc.services.gateway_client.httpx.Client", lambda **kw: mock_http
+    )
+
+    client = GatewayClient("http://localhost:8080", "token")
+    client.import_keys([customer_payload, authoring_payload])
+    sent_keys = mock_http.request.call_args.kwargs["json"]["keys"]
+    assert "key_type" not in sent_keys[0]
+    assert sent_keys[1]["key_type"] == "internal"
