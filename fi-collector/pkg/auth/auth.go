@@ -91,6 +91,10 @@ type Authenticator struct {
 	// Auth refusals of the HTTP middleware and the gRPC interceptor, by
 	// transport and reason (AuthSnapshot).
 	refusals authRefusals
+
+	// Per-workspace negative cache of project names confirmed to have no
+	// Experiment project so experiment-typed spans do not keep hitting PG.
+	noExperiment noExperimentCache
 }
 
 // OnProjectInvalidate registers a callback invoked whenever a project ID is
@@ -156,10 +160,10 @@ type projectRequest struct {
 	// name has no cached Experiment project, so the name is looked up even
 	// when it is cached.
 	lookup bool
-	// noExperiment: set by resolveProjectsForKey, for this request only, when
-	// the type-scoped lookup and the writer read have both answered that the
-	// name has no Experiment project. The name's experiment resources then
-	// take the name's own project (experimentProjectID).
+	// noExperiment: set from the per-workspace negative cache or by
+	// resolveProjectsForKey when the type-scoped lookup and the writer read
+	// have both answered that the name has no Experiment project. The name's
+	// experiment resources then take the name's own project (experimentProjectID).
 	noExperiment bool
 }
 
@@ -604,6 +608,11 @@ func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey stri
 	if !a.publishProjectLookup(cacheKey, result, lookup, epoch) {
 		return &ProjectAuthChangedError{}
 	}
+	for _, name := range missing {
+		if _, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, name, ProjectTypeExperiment); ok {
+			a.clearNoExperimentProject(result.WorkspaceID, name)
+		}
+	}
 
 	// The read pool may lag the writer. The Experiment projects that resources
 	// ask for and the read pool does not show yet are read once more, on the
@@ -613,13 +622,15 @@ func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey stri
 	// noExperiment.
 	var unconfirmed []string
 	for _, name := range missing {
-		if !requestFor(requests, name).experiment {
+		req := requestFor(requests, name)
+		if !req.experiment || req.noExperiment {
 			continue
 		}
 		if _, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, name, ProjectTypeExperiment); !ok {
 			unconfirmed = append(unconfirmed, name)
 		}
 	}
+	checkedNoExperiment := make(map[string]bool)
 	if primary, ok := resolver.(primaryProjectResolver); ok && len(unconfirmed) > 0 {
 		found, foundByType, err := primary.ResolveProjectsByTypeOnPrimary(ctx, result.OrgID, result.WorkspaceID, unconfirmed)
 		if err != nil {
@@ -632,10 +643,12 @@ func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey stri
 		n := 0
 		for _, name := range unconfirmed {
 			if _, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, name, ProjectTypeExperiment); ok {
+				a.clearNoExperimentProject(result.WorkspaceID, name)
 				n++
 			} else if req, listed := requests[name]; listed && typeScoped && !isReservedProjectName(name) {
 				req.noExperiment = true
 				requests[name] = req
+				checkedNoExperiment[name] = true
 			}
 		}
 		a.logger().Info("typed project lookup read the writer", "names", len(unconfirmed), "found", n)
@@ -705,6 +718,27 @@ func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey stri
 			return result.SetProjectsInWorkspace(result.WorkspaceID, created)
 		}) {
 			return &ProjectAuthChangedError{}
+		}
+	}
+
+	// Remember per workspace that a name with its own project has no
+	// Experiment project so subsequent experiment-typed spans do not keep
+	// hitting the read pool and writer. Names with no project at all are never
+	// negatively cached and continue to retry below.
+	for _, name := range missing {
+		if isReservedProjectName(name) || failed[name] {
+			continue
+		}
+		if checkedNoExperiment[name] {
+			if _, hasOwn := result.GetProjectInWorkspace(result.WorkspaceID, name); hasOwn {
+				if !a.markNoExperimentProject(cacheKey, result, name, epoch) {
+					return &ProjectAuthChangedError{}
+				}
+			}
+		} else if req := requestFor(requests, name); req.experiment && req.noExperiment {
+			if _, hasOwn := result.GetProjectInWorkspace(result.WorkspaceID, name); !hasOwn {
+				a.clearNoExperimentProject(result.WorkspaceID, name)
+			}
 		}
 	}
 

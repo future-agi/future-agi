@@ -54,6 +54,7 @@ LEGACY_ENV_EXAMPLE_KEYS: dict[str, str] = {}
 # ("KEY"), shell and config files on the bare word.
 PYTHON_READER_ROOT = ROOT / "futureagi"
 GO_READER_ROOTS = (ROOT / "fi-collector", ROOT / "agentcc-gateway")
+JS_READER_ROOTS = (ROOT / "services" / "omega-gateway" / "src",)
 WORD_READER_FILES = (
     "bin/install",
     "bin/install.ps1",
@@ -149,6 +150,9 @@ def read_keys() -> frozenset[str]:
     sources += [
         (path, quoted) for root in GO_READER_ROOTS for path in _walk(root, ".go")
     ]
+    sources += [
+        (path, quoted) for root in JS_READER_ROOTS for path in _walk(root, ".mjs")
+    ]
     sources += [(ROOT / name, word) for name in WORD_READER_FILES]
     sources += [
         (path, word)
@@ -230,10 +234,13 @@ def test_ephemeral_sandbox_key_requirement_is_documented() -> None:
         for row in env_reference.rows(reference())
         if "AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY" in row["keys"]
     ]
-    assert row["default"] == "`false`"
+    assert row["default"].startswith("`false` on self-hosted installs")
+    cloud_default = "`true` when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region"
+    assert cloud_default in row["default"]
     assert set(row["setups"]) == {"S", "D", "H"}
     assert "503" in row["text"]
     assert "sandbox_ephemeral_key_unavailable" in row["text"]
+    assert "`false` turns it off on Cloud" in row["text"]
     assert "AGENTCC_HARNESS_API_KEY" in row["text"]
 
 

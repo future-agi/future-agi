@@ -401,6 +401,7 @@ MARKETPLACE_ROUTES = {
     "aws-marketplace/signup/",
     "aws-marketplace/launch-software/",
     "aws-marketplace/launch-claim/",
+    "aws-marketplace/onboarding-exchange/",
     "gcp-marketplace/verify-token/",
     "gcp-marketplace/signup/",
 }

@@ -936,6 +936,11 @@ class StaticEntryPointTests(unittest.TestCase):
                 else:
                     history.assert_not_called()
 
+    def test_static_cli_logs_resolved_base_on_stderr(self):
+        code, _, err = self.run_changes([], {})
+        self.assertEqual(code, 0, err)
+        self.assertIn("update-safety: comparing against base merge-base", err)
+
     migration = 'futureagi/tracer/migrations/existing.py'
     migration_source = ('from django.db import migrations\n\n'
                         'def forwards(apps, schema_editor):\n    pass\n\n'

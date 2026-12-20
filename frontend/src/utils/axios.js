@@ -1936,6 +1936,75 @@ export const endpoints = {
       runControl: (runId) =>
         apiPath("/model-hub/r4/runs/{run_id}/control/", { run_id: runId }),
     },
+    // Dataset collaboration, review corrections, invites and public review links
+    // (api/develop/row-collab.js, api/develop/review.js, api/develop/review-links.js).
+    w4: {
+      datasetComments: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/comments/", {
+          dataset_id: datasetId,
+        }),
+      rowComments: (datasetId, rowId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/rows/{row_id}/comments/", {
+          dataset_id: datasetId,
+          row_id: rowId,
+        }),
+      rowComment: (datasetId, rowId, commentId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/rows/{row_id}/comments/{comment_id}/",
+          {
+            dataset_id: datasetId,
+            row_id: rowId,
+            comment_id: commentId,
+          },
+        ),
+      assignments: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/assignments/", {
+          dataset_id: datasetId,
+        }),
+      assignment: (datasetId, assignmentId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/assignments/{assignment_id}/",
+          {
+            dataset_id: datasetId,
+            assignment_id: assignmentId,
+          },
+        ),
+      translate: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/translate/", {
+          dataset_id: datasetId,
+        }),
+      corrections: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/corrections/", {
+          dataset_id: datasetId,
+        }),
+      correction: (datasetId, correctionId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/corrections/{correction_id}/",
+          {
+            dataset_id: datasetId,
+            correction_id: correctionId,
+          },
+        ),
+      invites: (queueId) =>
+        apiPath("/model-hub/annotation-queues/{queue_id}/invites/", {
+          queue_id: queueId,
+        }),
+      invite: (queueId, inviteId) =>
+        apiPath(
+          "/model-hub/annotation-queues/{queue_id}/invites/{invite_id}/",
+          {
+            queue_id: queueId,
+            invite_id: inviteId,
+          },
+        ),
+      reviewLink: (token) =>
+        apiPath("/model-hub/review-links/{token}/", { token }),
+      reviewLinkItem: (token, itemId) =>
+        apiPath("/model-hub/review-links/{token}/items/{item_id}/", {
+          token,
+          item_id: itemId,
+        }),
+    },
     w7: {
       // Decision trees: POST create, GET · PATCH, Test on a row, a run's paths
       createDag: apiPath("/model-hub/eval-templates/create-dag/"),
@@ -2379,6 +2448,10 @@ export const endpoints = {
         "/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/patches/",
         { agent_id: id, version_id: version },
       ),
+    versionDiff: (id) =>
+      apiPath("/simulate/agent-definitions/{agent_id}/versions/diff/", {
+        agent_id: id,
+      }),
     environmentAgentPolicy: (environmentId) =>
       apiPath("/simulate/api/harness-environments/{id}/agent-policy/", {
         id: environmentId,
@@ -3389,6 +3462,7 @@ export const endpoints = {
   },
   orgPolicy: {
     twoFactor: apiPath("/accounts/organization/2fa-policy/"),
+    affectedKeys: apiPath("/accounts/organization/2fa-policy/affected-keys/"),
   },
   falconAI: {
     conversations: apiPath("/falcon-ai/conversations/"),

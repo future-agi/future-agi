@@ -226,7 +226,10 @@ import {
   traceRefsFromGridRowIds,
 } from "./traceGridRowId";
 import { normalizeVoiceCallSavedFilters } from "./voiceCallFilterFields";
-import { serializeTraceFiltersForPersistence } from "./filter_persistence";
+import {
+  removeExtraFiltersAndSyncStorage,
+  serializeTraceFiltersForPersistence,
+} from "./filter_persistence";
 import useProjectFilterField from "../UsersView/useProjectFilterField";
 import FilterChips from "./FilterChips";
 import {
@@ -2829,9 +2832,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   const handleChipRemoveFilter = useCallback(
     (idx) => {
       startObserveFilterTimer("chip_remove");
-      setExtraFilters((prev) => prev.filter((_, i) => i !== idx));
+      const next = removeExtraFiltersAndSyncStorage(
+        extraFilters,
+        [idx],
+        filtersStorageKey,
+      );
+      setExtraFilters(next);
     },
-    [setExtraFilters],
+    [extraFilters, setExtraFilters, filtersStorageKey],
   );
   const handleChipClearFilters = useCallback(() => {
     startObserveFilterTimer("chip_clear", 0);
@@ -4258,10 +4266,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           }}
           onRemoveFilters={(indices) => {
             // A Skill chip is one correlation group of several items.
-            const remove = new Set(indices);
             setExternalFilterAnchor(null);
             startObserveFilterTimer("chip_remove");
-            setExtraFilters((prev) => prev.filter((_, i) => !remove.has(i)));
+            const next = removeExtraFiltersAndSyncStorage(
+              extraFilters,
+              indices,
+              filtersStorageKey,
+            );
+            setExtraFilters(next);
           }}
           onClearAll={() => {
             setExternalFilterAnchor(null);

@@ -417,10 +417,11 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # support, less the 3 the 18 Dec round-14 integration made run, less the 1
         # the QA land super-batch (#13023, #12941's managed_models) made run,
         # less the 1 batch r33 made run (#12955's hard_erase), plus the 3 live
-        # ClickHouse opt-in tests #13091 added on 19 Dec.
+        # ClickHouse opt-in tests #13091 added on 19 Dec, less the 3 Slice F
+        # tests whose fixture now seeds an Organization (#12733).
         # Each is under an exact, ticketed, owned and expiring rule.
         # The SIDECAR files' 2 skips are left out (see SIDECAR).
-        self.assertEqual(self.MEASURED["total"], 621)
+        self.assertEqual(self.MEASURED["total"], 618)
         self.assertEqual(
             sum(pair["tests"] for pair in self.MEASURED["pairs"]),
             self.MEASURED["total"],
@@ -449,7 +450,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # kept is exactly what #4296's landing merge group measured, file by
         # file: 274 skips (artifact backend-runtime-skips 14893650282), less
         # the SIDECAR files' 2 since.
-        self.assertEqual(self.MEASURED_OSS["total"], 1818)
+        self.assertEqual(self.MEASURED_OSS["total"], 1815)
         retired = set(self.RETIRED["files"])
         self.assertEqual(len(retired), 46)
         self.assertNotIn(self.HOURLY, retired)
@@ -488,10 +489,11 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # more run, and the QA land super-batch ships
         # agentcc.serializers.managed_models (#12941), so 1 more runs. On 19 Dec
         # batch r33 ships accounts.services.hard_erase (#12955), so 1 more runs.
+        # The Slice F fixture seeds its Organization (#12733), so 3 more run.
         # Their files may keep other rules, so the skip itself, by
         # file and reason, must be unexpected again.
         retired = self.MEASURED["retired"]["pairs"]
-        self.assertEqual(sum(pair["tests"] for pair in retired), 349)
+        self.assertEqual(sum(pair["tests"] for pair in retired), 352)
         self.assertFalse(
             {(p["file"], p["reason"]) for p in retired}
             & {(p["file"], p["reason"]) for p in self.MEASURED["pairs"]}
@@ -505,7 +507,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             files={pair["file"] for pair in retired},
             partial=True,
         )
-        self.assertEqual(len(report["tests"]), 349)
+        self.assertEqual(len(report["tests"]), 352)
         self.assertEqual(report["allowed"], [])
 
     def test_rules_are_exactly_the_measured_files_and_counts(self):

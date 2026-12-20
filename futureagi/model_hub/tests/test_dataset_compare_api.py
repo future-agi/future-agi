@@ -2191,7 +2191,7 @@ def preview_rows_evaluated(monkeypatch):
     """The rows the compare preview sends for evaluation. No evaluation runs."""
     rows = []
 
-    def evaluate(runner, user, row, mapping, *args):
+    def evaluate(runner, user, row, mapping, *args, **kwargs):
         rows.append(row.id)
         return {"row_id": str(row.id)}
 
@@ -2307,7 +2307,7 @@ def preview_runner_class(monkeypatch):
     )
     monkeypatch.setattr(
         "model_hub.views.develop_dataset.process_eval_for_single_row",
-        lambda runner, user, row, *args: {"row_id": str(row.id)},
+        lambda runner, user, row, *args, **kwargs: {"row_id": str(row.id)},
     )
     return runner_class
 

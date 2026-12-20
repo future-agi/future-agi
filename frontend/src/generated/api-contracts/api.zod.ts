@@ -348,6 +348,19 @@ export const AccountsAwsMarketplaceLaunchClaimCreateResponse = zod.object({
 });
 
 /**
+ * Exchange a short-lived AWS onboarding redirect code for a body-only form attempt.
+ */
+
+export const AccountsAwsMarketplaceOnboardingExchangeCreateBody = zod.object({
+  code: zod.string().min(1),
+});
+
+export const AccountsAwsMarketplaceOnboardingExchangeCreateResponse =
+  zod.object({
+    onboarding_attempt: zod.string().min(1),
+  });
+
+/**
  * This endpoint is called after token verification to create a new user account
 for an AWS Marketplace customer.
  * @summary Complete AWS Marketplace customer signup
@@ -683,6 +696,19 @@ export const AccountsKeysListResponse = zod.object({
   }),
 });
 
+export const AccountsKeysCreateBody = zod.object({});
+
+export const AccountsKeysCreateResponse = zod.object({
+  status: zod.string().min(1),
+  data: zod.object({
+    id: zod.guid(),
+    api_key: zod.string().min(1),
+    secret_key: zod.string().min(1),
+    previous_key_id: zod.guid(),
+    rotated_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
 export const AccountsLogoutCreateBody = zod.object({
   refresh: zod.string().optional(),
 });
@@ -861,13 +887,16 @@ export const AccountsOrganization2faPolicyUpdateResponse = zod.object({
 
 /**
  * Lists the organization's usable personal API keys whose user has no second
-factor (no confirmed authenticator app and no passkey), with that user.
-Once the grace period ends these keys get ``2fa_required`` on the REST API
-and over Langfuse Basic auth; machine keys are never listed. Keys are listed
-whether or not the policy is on, so admins can preview it. Organization
-admins and owners only, from an organization-wide caller: a workspace-bound
-key and a support session cannot read it.
- * @summary GET /accounts/organization/2fa-policy/affected-keys/ - Keys the policy stops.
+factor (no confirmed authenticator app and no passkey) in ``keys``, along
+with machine keys (system, coding_agent, rl_trainer) created or read
+without a second factor (or legacy system keys with no audit history) in
+``machine_keys`` and non-2FA reads of the active system key in
+``system_key_reads``. Once the grace period ends personal keys get
+``2fa_required`` on the REST API and over Langfuse Basic auth. Keys are
+listed whether or not the policy is on, so admins can preview it.
+Organization admins and owners only, from an organization-wide caller: a
+workspace-bound key and a support session cannot read it.
+ * @summary GET /accounts/organization/2fa-policy/affected-keys/ - 2FA affected keys.
  */
 
 export const AccountsOrganization2faPolicyAffectedKeysListResponse = zod.object(
@@ -890,6 +919,39 @@ export const AccountsOrganization2faPolicyAffectedKeysListResponse = zod.object(
         user_email: zod.string().min(1),
       }),
     ),
+    machine_keys: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+        type: zod.enum(["system", "coding_agent", "rl_trainer"]),
+        api_key: zod.string().min(1).describe("The key's public part, masked."),
+        workspace_id: zod.guid(),
+        workspace_name: zod.string(),
+        created_at: zod.iso.datetime({ offset: true }),
+        expires_at: zod.iso.datetime({ offset: true }),
+        minted_by_id: zod.guid(),
+        minted_by_name: zod.string(),
+        minted_by_email: zod.string(),
+        reason: zod.enum([
+          "minted_without_2fa",
+          "read_without_2fa",
+          "untraced_history",
+        ]),
+        can_rotate: zod.boolean(),
+      }),
+    ),
+    system_key_reads: zod.array(
+      zod.object({
+        id: zod.guid(),
+        key_id: zod.guid(),
+        api_key: zod.string().min(1).describe("The key's public part, masked."),
+        read_at: zod.iso.datetime({ offset: true }),
+        user_id: zod.guid(),
+        user_name: zod.string(),
+        user_email: zod.string(),
+      }),
+    ),
+    has_active_system_key: zod.boolean(),
   },
 );
 
@@ -4230,9 +4292,6 @@ export const AgentccAccountPoolsListResponse = zod.object({
         .default(agentccAccountPoolsListResponseAccountsItemDefault),
     )
     .default(agentccAccountPoolsListResponseAccountsDefault),
-  oauth_providers: zod.array(zod.record(zod.string(), zod.string())).optional(),
-  codex_subscription_enabled: zod.boolean().optional(),
-  codex_oauth_configured: zod.boolean().optional(),
   rehydrated: zod.boolean().optional(),
   source: zod.string().optional(),
 });
@@ -4852,7 +4911,6 @@ export const AgentccAccountPoolsOauthExchangeCreateBody = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
   provider: zod.string().optional(),
-  oauth_provider: zod.string().optional(),
   label: zod.string().optional(),
   scope: zod
     .string()
@@ -4926,7 +4984,6 @@ export const agentccAccountPoolsOauthStartCreateBodyScopeDefault = `personal`;
 
 export const AgentccAccountPoolsOauthStartCreateBody = zod.object({
   provider: zod.string().optional(),
-  oauth_provider: zod.string().optional(),
   label: zod.string().optional(),
   scope: zod
     .string()
@@ -4950,6 +5007,7 @@ export const AgentccAccountPoolsPolicyListResponse = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
   source: zod.string().optional(),
 });
 
@@ -4960,6 +5018,7 @@ export const AgentccAccountPoolsPolicyCreateBody = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
 });
 
 export const AgentccAccountPoolsPolicyCreateResponse = zod.object({
@@ -4969,6 +5028,7 @@ export const AgentccAccountPoolsPolicyCreateResponse = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
   source: zod.string().optional(),
 });
 
@@ -4979,6 +5039,7 @@ export const AgentccAccountPoolsPolicyUpdateBody = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
 });
 
 export const AgentccAccountPoolsPolicyUpdateResponse = zod.object({
@@ -4988,6 +5049,7 @@ export const AgentccAccountPoolsPolicyUpdateResponse = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
   source: zod.string().optional(),
 });
 
@@ -5839,40 +5901,44 @@ export const AgentccApiKeysListQueryParams = zod.object({
     .describe("Number of results to return per page."),
 });
 
-export const agentccApiKeysListResponseResultsItemNameMax = 255;
+export const agentccApiKeysListResponseResultItemGatewayKeyIdMax = 255;
 
-export const agentccApiKeysListResponseResultsItemOwnerMax = 255;
+export const agentccApiKeysListResponseResultItemKeyPrefixMax = 20;
+
+export const agentccApiKeysListResponseResultItemNameMax = 255;
+
+export const agentccApiKeysListResponseResultItemOwnerMax = 255;
 
 export const AgentccApiKeysListResponse = zod.object({
-  count: zod.number(),
-  next: zod.url().optional(),
-  previous: zod.url().optional(),
-  results: zod.array(
+  status: zod.boolean(),
+  result: zod.array(
     zod.object({
-      id: zod.guid().optional(),
-      project: zod.guid().optional(),
-      user: zod.guid().optional(),
-      gateway_key_id: zod.string().min(1).optional(),
-      key_prefix: zod.string().min(1).optional(),
+      id: zod.guid(),
+      project: zod.union([zod.guid(), zod.null()]),
+      user: zod.union([zod.guid(), zod.null()]),
+      gateway_key_id: zod
+        .string()
+        .min(1)
+        .max(agentccApiKeysListResponseResultItemGatewayKeyIdMax),
+      key_prefix: zod
+        .string()
+        .max(agentccApiKeysListResponseResultItemKeyPrefixMax),
       name: zod
         .string()
         .min(1)
-        .max(agentccApiKeysListResponseResultsItemNameMax),
-      owner: zod
-        .string()
-        .max(agentccApiKeysListResponseResultsItemOwnerMax)
-        .optional(),
-      status: zod.enum(["active", "revoked", "expired"]).optional(),
-      allowed_models: zod.looseObject({}).optional(),
-      allowed_providers: zod.looseObject({}).optional(),
-      metadata: zod.looseObject({}).optional(),
-      metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
-      last_used_at: zod.iso.datetime({ offset: true }).optional(),
-      expires_at: zod.iso.datetime({ offset: true }).optional(),
-      organization: zod.guid().optional(),
-      workspace: zod.guid().optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      updated_at: zod.iso.datetime({ offset: true }).optional(),
+        .max(agentccApiKeysListResponseResultItemNameMax),
+      owner: zod.string().max(agentccApiKeysListResponseResultItemOwnerMax),
+      status: zod.enum(["active", "revoked", "expired"]),
+      allowed_models: zod.array(zod.string().min(1)),
+      allowed_providers: zod.array(zod.string().min(1)),
+      metadata: zod.looseObject({}),
+      metadata_enforcement: zod.enum(["off", "log_only", "reject"]),
+      last_used_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+      expires_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+      organization: zod.guid(),
+      workspace: zod.union([zod.guid(), zod.null()]),
+      created_at: zod.iso.datetime({ offset: true }),
+      updated_at: zod.iso.datetime({ offset: true }),
     }),
   ),
 });
@@ -30042,6 +30108,194 @@ export const ModelHubDatasetsAddVectorDbColumnCreateResponse = zod.object({
     message: zod.string().min(1),
     new_column_id: zod.guid(),
     new_column_name: zod.string().min(1),
+  }),
+});
+
+export const DatasetAssignmentsListParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const datasetAssignmentsListQueryAssigneeDefault = `anyone`;
+
+export const datasetAssignmentsListQueryStatusDefault = `open`;
+export const datasetAssignmentsListQueryTimezoneDefault = `UTC`;
+export const datasetAssignmentsListQueryTimezoneMax = 100;
+
+export const DatasetAssignmentsListQueryParams = zod.object({
+  assignee: zod
+    .string()
+    .min(1)
+    .default(datasetAssignmentsListQueryAssigneeDefault),
+  status: zod.string().default(datasetAssignmentsListQueryStatusDefault),
+  run_id: zod.string().optional(),
+  timezone: zod
+    .string()
+    .min(1)
+    .max(datasetAssignmentsListQueryTimezoneMax)
+    .default(datasetAssignmentsListQueryTimezoneDefault),
+});
+
+export const DatasetAssignmentsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    assignments: zod.array(
+      zod.object({
+        id: zod.guid(),
+        dataset_id: zod.guid(),
+        row_id: zod.guid(),
+        example_id: zod.guid(),
+        run_id: zod.guid(),
+        assignee: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+        assigned_by: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+        note: zod.string(),
+        due_at: zod.iso.datetime({ offset: true }),
+        status: zod.enum(["open", "done"]),
+        batch_id: zod.string().min(1),
+        created_at: zod.iso.datetime({ offset: true }),
+        updated_at: zod.iso.datetime({ offset: true }),
+        done_at: zod.iso.datetime({ offset: true }),
+        done_by: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+      }),
+    ),
+    row_ids: zod.array(zod.guid()),
+    counts: zod.object({
+      open: zod.number(),
+      overdue: zod.number(),
+      done: zod.number(),
+      unassigned: zod.number(),
+    }),
+    open_rows: zod.number(),
+    people: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+        open: zod.number(),
+        rows: zod.number(),
+      }),
+    ),
+    limits: zod.object({
+      max_rows: zod.number(),
+    }),
+    members: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+        email: zod.email().min(1),
+        can_view: zod.boolean(),
+      }),
+    ),
+    me: zod.object({
+      id: zod.guid(),
+      name: zod.string(),
+      perms: zod.object({
+        view: zod.boolean(),
+        edit: zod.boolean(),
+      }),
+    }),
+  }),
+});
+
+export const DatasetAssignmentsCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const datasetAssignmentsCreateBodyNoteDefault = ``;
+
+export const DatasetAssignmentsCreateBody = zod.object({
+  row_ids: zod.array(zod.guid()),
+  assignee_id: zod.guid(),
+  run_id: zod.guid().optional(),
+  note: zod.string().default(datasetAssignmentsCreateBodyNoteDefault),
+  due_at: zod.iso.datetime({ offset: true }).optional(),
+});
+
+export const DatasetAssignmentPatchParams = zod.object({
+  dataset_id: zod.string(),
+  assignment_id: zod.string(),
+});
+
+export const DatasetAssignmentPatchBody = zod.object({
+  status: zod.enum(["open", "done"]).optional(),
+  assignee_id: zod.guid().optional(),
+  due_at: zod.iso.datetime({ offset: true }).optional(),
+  unassign: zod.boolean().optional(),
+});
+
+export const DatasetAssignmentPatchResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    assignment: zod.object({
+      id: zod.guid(),
+      dataset_id: zod.guid(),
+      row_id: zod.guid(),
+      example_id: zod.guid(),
+      run_id: zod.guid(),
+      assignee: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
+      assigned_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
+      note: zod.string(),
+      due_at: zod.iso.datetime({ offset: true }),
+      status: zod.enum(["open", "done"]),
+      batch_id: zod.string().min(1),
+      created_at: zod.iso.datetime({ offset: true }),
+      updated_at: zod.iso.datetime({ offset: true }),
+      done_at: zod.iso.datetime({ offset: true }),
+      done_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
+    }),
+    reassigned: zod
+      .object({
+        id: zod.guid(),
+        name: zod.string(),
+        email: zod.email().min(1),
+        can_view: zod.boolean(),
+      })
+      .optional(),
+    unassigned: zod.boolean().optional(),
+    removed: zod
+      .object({
+        id: zod.guid(),
+        dataset_id: zod.guid(),
+        row_id: zod.guid(),
+        example_id: zod.guid(),
+        run_id: zod.guid(),
+        assignee: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+        assigned_by: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+        note: zod.string(),
+        due_at: zod.iso.datetime({ offset: true }),
+        status: zod.enum(["open", "done"]),
+        batch_id: zod.string().min(1),
+        created_at: zod.iso.datetime({ offset: true }),
+        updated_at: zod.iso.datetime({ offset: true }),
+        done_at: zod.iso.datetime({ offset: true }),
+        done_by: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+      })
+      .optional(),
   }),
 });
 
@@ -57371,6 +57625,10 @@ export const modelHubSkillsListQueryPageDefault = 1;
 export const modelHubSkillsListQueryPageSizeDefault = 25;
 export const modelHubSkillsListQueryPageSizeMax = 100;
 
+export const modelHubSkillsListQueryTagMax = 20;
+
+export const modelHubSkillsListQueryLabelMax = 20;
+
 export const modelHubSkillsListQuerySortDefault = `updated`;
 export const modelHubSkillsListQueryOrderDefault = `desc`;
 export const modelHubSkillsListQueryContentSearchMin = 3;
@@ -57393,8 +57651,20 @@ export const ModelHubSkillsListQueryParams = zod.object({
     .max(modelHubSkillsListQueryPageSizeMax)
     .default(modelHubSkillsListQueryPageSizeDefault),
   search: zod.string().optional(),
-  tag: zod.string().optional(),
-  label: zod.string().optional(),
+  tag: zod
+    .array(zod.string())
+    .max(modelHubSkillsListQueryTagMax)
+    .optional()
+    .describe(
+      "One tag or several (repeated query key or a list); any matches.",
+    ),
+  label: zod
+    .array(zod.string())
+    .max(modelHubSkillsListQueryLabelMax)
+    .optional()
+    .describe(
+      "One label or several (repeated query key or a list); any matches.",
+    ),
   sort: zod
     .enum(["updated", "name", "created"])
     .default(modelHubSkillsListQuerySortDefault),
@@ -58280,6 +58550,10 @@ export const modelHubSkillsContextsListQueryPageDefault = 1;
 export const modelHubSkillsContextsListQueryPageSizeDefault = 25;
 export const modelHubSkillsContextsListQueryPageSizeMax = 100;
 
+export const modelHubSkillsContextsListQueryTagMax = 20;
+
+export const modelHubSkillsContextsListQueryLabelMax = 20;
+
 export const modelHubSkillsContextsListQuerySortDefault = `updated`;
 export const modelHubSkillsContextsListQueryOrderDefault = `desc`;
 
@@ -58291,8 +58565,20 @@ export const ModelHubSkillsContextsListQueryParams = zod.object({
     .max(modelHubSkillsContextsListQueryPageSizeMax)
     .default(modelHubSkillsContextsListQueryPageSizeDefault),
   search: zod.string().optional(),
-  tag: zod.string().optional(),
-  label: zod.string().optional(),
+  tag: zod
+    .array(zod.string())
+    .max(modelHubSkillsContextsListQueryTagMax)
+    .optional()
+    .describe(
+      "One tag or several (repeated query key or a list); any matches.",
+    ),
+  label: zod
+    .array(zod.string())
+    .max(modelHubSkillsContextsListQueryLabelMax)
+    .optional()
+    .describe(
+      "One label or several (repeated query key or a list); any matches.",
+    ),
   sort: zod
     .enum(["updated", "name", "created"])
     .default(modelHubSkillsContextsListQuerySortDefault),
@@ -80650,6 +80936,73 @@ export const ModelHubSkillsVersionsFilesByHashListResponse = zod.object({
   }),
 });
 
+/**
+ * Make the labels on one version exactly the supplied list, atomically.
+ */
+
+export const ModelHubSkillsVersionsLabelsUpdateParams = zod.object({
+  skill_id: zod.guid(),
+  number: zod.number().min(1),
+});
+
+export const modelHubSkillsVersionsLabelsUpdateBodyLabelsItemRegExp =
+  new RegExp("^[a-z0-9][a-z0-9-]{0,39}$");
+export const modelHubSkillsVersionsLabelsUpdateBodyLabelsMax = 20;
+
+export const modelHubSkillsVersionsLabelsUpdateBodyExpectedReleaseRevisionMin = 0;
+
+export const modelHubSkillsVersionsLabelsUpdateBodyExpectedDigestRegExp =
+  new RegExp("^sha256:[0-9a-f]{64}$");
+export const modelHubSkillsVersionsLabelsUpdateBodyNoteDefault = ``;
+export const modelHubSkillsVersionsLabelsUpdateBodyNoteMax = 500;
+
+export const ModelHubSkillsVersionsLabelsUpdateBody = zod.object({
+  labels: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .regex(modelHubSkillsVersionsLabelsUpdateBodyLabelsItemRegExp),
+    )
+    .max(modelHubSkillsVersionsLabelsUpdateBodyLabelsMax)
+    .describe("The complete list of labels this version should have."),
+  expected_release_revision: zod
+    .number()
+    .min(modelHubSkillsVersionsLabelsUpdateBodyExpectedReleaseRevisionMin),
+  expected_digest: zod
+    .string()
+    .min(1)
+    .regex(modelHubSkillsVersionsLabelsUpdateBodyExpectedDigestRegExp)
+    .optional(),
+  note: zod
+    .string()
+    .max(modelHubSkillsVersionsLabelsUpdateBodyNoteMax)
+    .default(modelHubSkillsVersionsLabelsUpdateBodyNoteDefault),
+});
+
+export const ModelHubSkillsVersionsLabelsUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    version: zod.object({
+      id: zod.guid(),
+      number: zod.number(),
+      digest: zod.string().min(1),
+    }),
+    labels: zod.array(zod.string().min(1)),
+    added: zod.array(zod.string().min(1)),
+    moved: zod.array(
+      zod.object({
+        label: zod.string().min(1),
+        from_version: zod.number(),
+      }),
+    ),
+    removed: zod.array(zod.string().min(1)),
+    unchanged: zod.array(zod.string().min(1)),
+    release_revision: zod.number(),
+    changed: zod.boolean(),
+  }),
+});
+
 export const ModelHubSkillsVersionsRestoreCreateParams = zod.object({
   skill_id: zod.guid(),
   number: zod.number().min(1),
@@ -82630,6 +82983,7 @@ export const Saml2AuthCompleteListQueryParams = zod.object({
 export const Saml2AuthGithubCallbackListQueryParams = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
+  error: zod.string().optional(),
 });
 
 export const Saml2AuthGithubReadParams = zod.object({
@@ -82639,6 +82993,7 @@ export const Saml2AuthGithubReadParams = zod.object({
 export const Saml2AuthGithubReadQueryParams = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
+  error: zod.string().optional(),
 });
 
 export const Saml2AuthIdpLoginListQueryParams = zod.object({
@@ -82787,6 +83142,7 @@ export const Saml2AuthReadResponse = zod.object({
 export const Saml2AuthMicrosoftCallbackListQueryParams = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
+  error: zod.string().optional(),
 });
 
 export const Saml2AuthMicrosoftReadParams = zod.object({
@@ -82796,6 +83152,7 @@ export const Saml2AuthMicrosoftReadParams = zod.object({
 export const Saml2AuthMicrosoftReadQueryParams = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
+  error: zod.string().optional(),
 });
 
 export const sdkApiV1ConfigureEvaluationsCreateBodyEvalConfigConfigDefault = {};
@@ -108630,6 +108987,18 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                         zod.string().min(1),
                         zod.null(),
                       ]),
+                      background_noise: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      background_noise_label: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      background_noise_on: zod.union([
+                        zod.boolean(),
+                        zod.null(),
+                      ]),
                       diff: zod.union([
                         zod
                           .object({
@@ -109223,7 +109592,7 @@ export const SimulateApiHarnessEnvironmentsDesignReviewResponse = zod.object({
   edits: zod.array(
     zod.object({
       edit_id: zod.string().min(1),
-      op: zod.enum(["remove", "edit"]),
+      op: zod.enum(["remove", "edit", "add"]),
       kind: zod.enum(["table", "tool", "rule", "use_case"]),
       id: zod.string().min(1),
       text: zod.string().min(1).optional(),
@@ -109428,7 +109797,7 @@ export const SimulateApiHarnessEnvironmentsDesignReviewApproveResponse =
     edits: zod.array(
       zod.object({
         edit_id: zod.string().min(1),
-        op: zod.enum(["remove", "edit"]),
+        op: zod.enum(["remove", "edit", "add"]),
         kind: zod.enum(["table", "tool", "rule", "use_case"]),
         id: zod.string().min(1),
         text: zod.string().min(1).optional(),
@@ -109584,7 +109953,7 @@ export const SimulateApiHarnessEnvironmentsDesignReviewDiscardResponse =
     edits: zod.array(
       zod.object({
         edit_id: zod.string().min(1),
-        op: zod.enum(["remove", "edit"]),
+        op: zod.enum(["remove", "edit", "add"]),
         kind: zod.enum(["table", "tool", "rule", "use_case"]),
         id: zod.string().min(1),
         text: zod.string().min(1).optional(),
@@ -109618,12 +109987,12 @@ export const simulateApiHarnessEnvironmentsDesignReviewEditBodyIdMax = 255;
 export const simulateApiHarnessEnvironmentsDesignReviewEditBodyTextMax = 2000;
 
 export const SimulateApiHarnessEnvironmentsDesignReviewEditBody = zod.object({
-  op: zod.enum(["remove", "edit"]),
+  op: zod.enum(["remove", "edit", "add"]),
   kind: zod.enum(["table", "tool", "rule", "use_case"]),
   id: zod
     .string()
-    .min(1)
-    .max(simulateApiHarnessEnvironmentsDesignReviewEditBodyIdMax),
+    .max(simulateApiHarnessEnvironmentsDesignReviewEditBodyIdMax)
+    .optional(),
   text: zod
     .string()
     .min(1)
@@ -109753,7 +110122,7 @@ export const SimulateApiHarnessEnvironmentsDesignReviewEditResponse =
     edits: zod.array(
       zod.object({
         edit_id: zod.string().min(1),
-        op: zod.enum(["remove", "edit"]),
+        op: zod.enum(["remove", "edit", "add"]),
         kind: zod.enum(["table", "tool", "rule", "use_case"]),
         id: zod.string().min(1),
         text: zod.string().min(1).optional(),
@@ -109905,7 +110274,7 @@ export const SimulateApiHarnessEnvironmentsDesignReviewUndoResponse =
     edits: zod.array(
       zod.object({
         edit_id: zod.string().min(1),
-        op: zod.enum(["remove", "edit"]),
+        op: zod.enum(["remove", "edit", "add"]),
         kind: zod.enum(["table", "tool", "rule", "use_case"]),
         id: zod.string().min(1),
         text: zod.string().min(1).optional(),
@@ -146558,6 +146927,9 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
     "trainer",
   ]),
   failure_code: zod.string().min(1),
+  background_noise: zod.string().min(1),
+  background_noise_label: zod.string().min(1),
+  background_noise_on: zod.boolean(),
 });
 
 /**
@@ -149839,6 +150211,9 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
             "trainer",
           ]),
           failure_code: zod.string().min(1),
+          background_noise: zod.string().min(1),
+          background_noise_label: zod.string().min(1),
+          background_noise_on: zod.boolean(),
         })
         .describe(
           "The page's calls; with rows=scenarios, every trial of its scenarios, scenario by scenario.",
@@ -184422,9 +184797,6 @@ export const tracerProjectGetUsersAggregateGraphDataBodyFiltersItemGroupMax = 21
 export const tracerProjectGetUsersAggregateGraphDataBodyFiltersDefault = [];
 export const tracerProjectGetUsersAggregateGraphDataBodyPropertyDefault = `average`;
 
-export const tracerProjectGetUsersAggregateGraphDataBodyReqDataConfigDefault =
-  {};
-
 export const TracerProjectGetUsersAggregateGraphDataBody = zod.object({
   project_id: zod.guid(),
   interval: zod
@@ -184520,7 +184892,10 @@ export const TracerProjectGetUsersAggregateGraphDataBody = zod.object({
         .describe("Stable Property Registry identity."),
       source: zod.enum(["traces", "sessions"]).optional(),
     })
-    .default(tracerProjectGetUsersAggregateGraphDataBodyReqDataConfigDefault),
+    .optional()
+    .describe(
+      "Omit to use the active_users system metric. If provided, include id and type.",
+    ),
 });
 
 export const tracerProjectGetUsersAggregateGraphDataResponseStatusDefault =
@@ -189777,7 +190152,13 @@ export const TracerSharedReadResponse = zod.object({
     "error_feed_issue",
     "session",
   ]),
-  resource_id: zod.string().min(1),
+  resource_id: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Identifier of the resolved resource; omitted for dashboard links.",
+    ),
   access_type: zod.enum(["public", "restricted"]),
   data: zod.object({
     trace: zod

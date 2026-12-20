@@ -20,9 +20,13 @@ def revoke_personal_keys(user_id, organization_id=None, *, using: str = "default
 
     revoke_person_grants(user_id, organization_id, using=using)
 
-    keys = OrgApiKey._base_manager.using(using).filter(
-        Q(user_id=user_id) | Q(minted_by_id=user_id),
-        enabled=True,
+    keys = (
+        OrgApiKey._base_manager.using(using)
+        .filter(
+            Q(user_id=user_id) | Q(minted_by_id=user_id),
+            enabled=True,
+        )
+        .exclude(type="system")
     )
     if organization_id is not None:
         keys = keys.filter(organization_id=organization_id)
