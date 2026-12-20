@@ -10,7 +10,7 @@ import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import SvgColor from "../../../components/svg-color/svg-color";
 import { ShowComponent } from "src/components/show";
-import { withStockDensity } from "src/theme/stock-density";
+import { StockDensity } from "src/theme/stock-density";
 
 const textStatusMapper = {
   "default-synthetic": {
@@ -33,7 +33,7 @@ const textStatusMapper = {
   },
 };
 
-function DatasetLoader({
+function DatasetLoaderContent({
   icon = "/assets/icons/action_buttons/ic_configure.svg",
   onAction = () => {},
   status = "default-synthetic",
@@ -203,4 +203,8 @@ DatasetLoader.propTypes = {
   failureReason: PropTypes.string,
 };
 
-export default withStockDensity(DatasetLoader);
+// DevelopDataV2 calls this as a plain function as well as rendering it, so it
+// stays a plain function: the content renders inside StockDensity either way.
+export default function DatasetLoader(props) {
+  return <StockDensity>{DatasetLoaderContent(props)}</StockDensity>;
+}
