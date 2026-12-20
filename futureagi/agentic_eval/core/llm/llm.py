@@ -3219,7 +3219,11 @@ class LLM:
                 "messages": prompt,
                 "temperature": self.temperature,
             }
-            if not getattr(self, "api_key", None):
+            # A provider key leaves max_tokens to the provider unless the
+            # caller set one explicitly (a judge binding's model params).
+            if not getattr(self, "api_key", None) or getattr(
+                self, "max_tokens_explicit", False
+            ):
                 payload["max_tokens"] = self.max_tokens
             if response_format:
                 payload["response_format"] = response_format

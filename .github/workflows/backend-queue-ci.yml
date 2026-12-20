@@ -113,6 +113,8 @@ jobs:
     # The called workflow's queue-pool answer (no extra API reads here). Empty
     # when that job skipped or wrote nothing, which keeps the hosted label.
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || (needs.backend.outputs.pool == 'blacksmith' && '"blacksmith-4vcpu-ubuntu-2404"' || '"ubuntu-latest"')) }}
+    # A verdict over the backend result only: seconds.
+    timeout-minutes: 5
     steps:
       - env:
           BACKEND_RESULT: ${{ needs.backend.result }}

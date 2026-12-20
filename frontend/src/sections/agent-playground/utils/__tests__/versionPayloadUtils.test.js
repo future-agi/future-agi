@@ -80,6 +80,84 @@ describe("buildVersionPayload", () => {
     expect(result.nodes[0].ports[0].key).toBe("response");
   });
 
+  it("derives prompt output port schemas from the response format while serializing versions", () => {
+    const responseSchema = {
+      type: "object",
+      properties: { answer: { type: "string" } },
+    };
+    const nodes = [
+      {
+        id: "p-json",
+        type: "llm_prompt",
+        position: { x: 0, y: 0 },
+        data: {
+          label: "Prompt json",
+          node_template_id: "tpl-prompt",
+          ports: [
+            {
+              temp_id: "p-json-out",
+              key: "response",
+              display_name: "response",
+              direction: "output",
+              data_schema: { type: "string" },
+              required: true,
+            },
+          ],
+          config: {
+            outputFormat: "json",
+            modelConfig: {
+              model: "gpt-4o-mini",
+              responseSchema,
+            },
+            messages: [],
+          },
+        },
+      },
+    ];
+
+    const result = buildVersionPayload(nodes, []);
+
+    // A JSON output format alone does not make the node return an object:
+    // it runs as text, so the port stays a string and the engine gets "string".
+    expect(result.nodes[0].ports[0].data_schema).toEqual({ type: "string" });
+    expect(result.nodes[0].prompt_template.output_format).toBe("string");
+  });
+
+  it.each(["json", "json_object", "audio"])(
+    "sends output_format string to the engine for an imported %s prompt",
+    (outputFormat) => {
+      const nodes = [
+        {
+          id: "p-fmt",
+          type: "llm_prompt",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Prompt fmt",
+            node_template_id: "tpl-prompt",
+            ports: [],
+            config: {
+              outputFormat,
+              modelConfig: { model: "gpt-4o-mini", responseFormat: "json" },
+              messages: [
+                { role: "user", content: [{ type: "text", text: "Hi" }] },
+              ],
+              payload: {
+                promptConfig: [
+                  { configuration: { output_format: outputFormat } },
+                ],
+              },
+            },
+          },
+        },
+      ];
+
+      const [apiNode] = buildVersionPayload(nodes, []).nodes;
+
+      expect(apiNode.prompt_template.output_format).toBe("string");
+      expect(apiNode.prompt_template.response_format).toBe("json");
+    },
+  );
+
   it("converts edges to node_connections with source_node_id/target_node_id", () => {
     const sourceNode = createPromptNode("s1");
     const targetNode = createPromptNode("t1");

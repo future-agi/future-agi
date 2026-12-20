@@ -20,9 +20,6 @@ const gatewayException = (reason) =>
     next: NEXT_GATEWAY_API_STEP,
   });
 
-const GATEWAY_MCP = gatewayException(
-  "AI Gateway MCP management, approvals, credentials, tool calls, and registry API; backend Swagger regeneration pending.",
-);
 const GATEWAY_MODELS_LOGS = gatewayException(
   "AI Gateway managed models, playground stream, account pools analytics, and request-log volume API; backend Swagger regeneration pending.",
 );
@@ -59,7 +56,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     reason: "Agent workspace session-exchange endpoint; backend PR pending.",
     next: NEXT_WORKSPACE_API_STEP,
   }),
-  "/agentcc/gateways/{id}/mcp-served-tools/": GATEWAY_MCP,
   "/agentcc/mcp-oauth/.well-known/openid-configuration": Object.freeze({
     group: "agentcc",
     status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
