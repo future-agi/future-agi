@@ -5926,26 +5926,6 @@ export const AgentccApiKeysListResponse = zod.object({
       name: zod
         .string()
         .min(1)
-        .max(agentccApiKeysListResponseResultsItemNameMax),
-      owner: zod
-        .string()
-        .max(agentccApiKeysListResponseResultsItemOwnerMax)
-        .optional(),
-      status: zod.enum(["active", "revoked", "expired"]).optional(),
-      allowed_models: zod.looseObject({}).optional(),
-      allowed_providers: zod.looseObject({}).optional(),
-      metadata: zod.looseObject({}).optional(),
-      metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
-      last_used_at: zod.iso.datetime({ offset: true }).optional(),
-      expires_at: zod.iso.datetime({ offset: true }).optional(),
-      previous_key_prefix: zod.string().min(1).optional(),
-      previous_key_expires_at: zod.iso.datetime({ offset: true }).optional(),
-      previous_secret_active: zod.string().optional(),
-      secret_rotated_at: zod.iso.datetime({ offset: true }).optional(),
-      organization: zod.guid().optional(),
-      workspace: zod.guid().optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      updated_at: zod.iso.datetime({ offset: true }).optional(),
         .max(agentccApiKeysListResponseResultItemNameMax),
       owner: zod.string().max(agentccApiKeysListResponseResultItemOwnerMax),
       status: zod.enum(["active", "revoked", "expired"]),
