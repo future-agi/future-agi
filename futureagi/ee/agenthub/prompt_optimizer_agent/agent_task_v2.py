@@ -26,6 +26,9 @@ try:
     from ee.usage.utils.usage_entries import log_api_call
 except ImportError:
     # Usage metering is not installed (OSS build): evaluations run unlogged.
+    structlog.get_logger(__name__).info(
+        "usage_metering_unavailable", step="optimization_evaluation"
+    )
     log_api_call = None
 from evaluations.engine.refusals import input_too_large_refusal
 
@@ -299,11 +302,7 @@ class PromptOptimizer:
 
                 # Usage logging needs the EE usage service; without it the
                 # evaluation still runs and is scored, just not logged.
-                if log_api_call is None:
-                    logger.info(
-                        "usage_metering_unavailable", step="optimization_evaluation"
-                    )
-                else:
+                if log_api_call is not None:
                     cols = Column.objects.filter(
                         id__in=user_eval_metric_config["mapping"].values(),
                         dataset=dataset,

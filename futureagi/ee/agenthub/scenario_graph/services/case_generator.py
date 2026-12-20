@@ -106,11 +106,10 @@ def generate_cases_for_intent(
             from ee.usage.services.metering import check_usage
         except ImportError:
             # Usage metering is not installed (OSS build): generate unmetered.
+            logger.info("usage_metering_unavailable", step="case_generation_precheck")
             check_usage = None
 
-        if check_usage is None:
-            logger.info("usage_metering_unavailable", step="case_generation_precheck")
-        else:
+        if check_usage is not None:
             usage_check = check_usage(
                 org_id, APICallTypeChoices.SYNTHETIC_DATA_GENERATION.value
             )
