@@ -156717,7 +156717,7 @@ export const TracerDashboardResolveWorkspaceParams = zod.object({
 });
 
 export const TracerDashboardResolveWorkspaceResponse = zod.object({
-  workspace_id: zod.string().uuid(),
+  workspace_id: zod.guid(),
   workspace_name: zod.string(),
 });
 
