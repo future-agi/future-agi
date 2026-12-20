@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -41,6 +42,13 @@ class _DeferredExecution:
                 "execution_metadata must not be detoasted via deferred load"
             )
         return self._metadata
+
+
+def _status_reasons(
+    executions: list[_DeferredExecution],
+) -> dict[Any, UnfinishedReason | None]:
+    """status_reasons over stand-ins for rows loaded with .only()."""
+    return run_resume.status_reasons(cast("list[Any]", executions))
 
 
 def test_execution_summaries_query_excludes_execution_metadata():
@@ -97,7 +105,7 @@ def test_status_reasons_skips_metadata_query_when_completed_or_hosted():
         patch.object(run_resume, "_settled_job_rows", return_value=job_rows),
         patch.object(run_resume.TestExecution, "no_workspace_objects") as mock_mgr,
     ):
-        reasons = run_resume.status_reasons([completed, hosted_failed])
+        reasons = _status_reasons([completed, hosted_failed])
 
     assert reasons == {
         "exec-1": None,
@@ -150,9 +158,7 @@ def test_status_reasons_batches_deferred_fallback_json_keys_without_detoast():
         patch.object(run_resume.TestExecution, "no_workspace_objects") as mock_mgr,
     ):
         mock_mgr.filter.return_value = fake_qs
-        reasons = run_resume.status_reasons(
-            [timed_out, usage_limit, check_err, no_reason]
-        )
+        reasons = _status_reasons([timed_out, usage_limit, check_err, no_reason])
 
     assert reasons == {
         "exec-to": UnfinishedReason.TIMED_OUT,
@@ -180,7 +186,7 @@ def test_status_reasons_still_reads_loaded_execution_metadata_in_memory():
         patch.object(run_resume, "_settled_job_rows", return_value=[]),
         patch.object(run_resume.TestExecution, "no_workspace_objects") as mock_mgr,
     ):
-        reasons = run_resume.status_reasons([loaded])
+        reasons = _status_reasons([loaded])
 
     assert reasons == {"exec-loaded": UnfinishedReason.USAGE_LIMIT}
     mock_mgr.filter.assert_not_called()
