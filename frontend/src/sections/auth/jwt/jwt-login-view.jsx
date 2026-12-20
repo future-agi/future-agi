@@ -82,6 +82,38 @@ const NO_ACCOUNT =
   "No account found with this email. Please sign up to create one";
 const INVALID = "Enter a valid Email and password combination";
 
+const OAUTH_DENIAL_TRANSLATION_KEYS = {
+  [OAUTH_DENIAL.workEmailRequired]: "auth.oauthDenialWorkEmailRequired",
+  [OAUTH_DENIAL.callbackFailed]: "auth.oauthDenialCallbackFailed",
+  [OAUTH_DENIAL.cancelled]: "auth.oauthDenialCancelled",
+  [OAUTH_DENIAL.codeRejected]: "auth.oauthDenialCodeRejected",
+  [OAUTH_DENIAL.emailUnverified]: "auth.oauthDenialEmailUnverified",
+  [OAUTH_DENIAL.accountInactive]: "auth.oauthDenialAccountInactive",
+  [OAUTH_DENIAL.accountExists]: "auth.oauthDenialAccountExists",
+  [OAUTH_DENIAL.accountAmbiguous]: "auth.oauthDenialAccountAmbiguous",
+  [OAUTH_DENIAL.marketplaceExpired]: "auth.oauthDenialMarketplaceExpired",
+};
+
+const LOGIN_ERROR_TRANSLATION_KEYS = {
+  [INVALID]: "auth.invalidCredentials",
+  "Account temporarily blocked due to too many failed attempts.":
+    "auth.accountBlocked",
+  "reCAPTCHA verification failed. Please try again.": "auth.recaptchaFailed",
+  "Your account has been deactivated. Please contact your organization admin.":
+    "auth.accountDeactivated",
+  "An unexpected error occurred": "auth.unexpectedError",
+  "Login failed": "auth.loginFailed",
+  "Access Denied": "auth.accessDenied",
+};
+
+const LOGIN_NOTICE_TRANSLATION_KEYS = {
+  "Passkey sign-in was cancelled.": "auth.passkeyCancelled",
+  "Failed to accept invitation": "auth.inviteAcceptFailed",
+};
+
+const BLOCKED_MINUTES_PATTERN =
+  /^Account temporarily blocked\. Please try again in (\d+) minutes\.$/;
+
 export default function JwtLoginView() {
   const { t } = useAuthTranslate();
   const { login } = useAuthContext();
@@ -619,6 +651,34 @@ export default function JwtLoginView() {
   // The refusal whose own next step the banner offers.
   const nextStep = marketplaceRefusal ? null : shownDenial;
 
+  const translateErrorMessage = (msg) => {
+    if (!msg) return msg;
+    if (shownDenial && OAUTH_DENIAL_TRANSLATION_KEYS[shownDenial]) {
+      return t(OAUTH_DENIAL_TRANSLATION_KEYS[shownDenial], {
+        defaultValue: msg,
+      });
+    }
+    if (Object.hasOwn(LOGIN_ERROR_TRANSLATION_KEYS, msg)) {
+      return t(LOGIN_ERROR_TRANSLATION_KEYS[msg], { defaultValue: msg });
+    }
+    const blockedMatch =
+      typeof msg === "string" ? msg.match(BLOCKED_MINUTES_PATTERN) : null;
+    if (blockedMatch) {
+      return t("auth.accountBlockedMinutes", {
+        defaultValue:
+          "Account temporarily blocked. Please try again in {{minutes}} minutes.",
+      }).replace("{{minutes}}", blockedMatch[1]);
+    }
+    return msg;
+  };
+
+  const translateNoticeText = (text) => {
+    if (text && Object.hasOwn(LOGIN_NOTICE_TRANSLATION_KEYS, text)) {
+      return t(LOGIN_NOTICE_TRANSLATION_KEYS[text], { defaultValue: text });
+    }
+    return text;
+  };
+
   const noAccount = errorMsg === NO_ACCOUNT;
   const showPasskey = browserSupportsWebAuthn();
   const showSso = showSocial;
@@ -718,14 +778,22 @@ export default function JwtLoginView() {
       </div>
       <RegionSelect />
       {renderProviders}
-      {notice && <Alert kind={notice.kind}>{notice.text}</Alert>}
+      {notice && (
+        <Alert kind={notice.kind}>{translateNoticeText(notice.text)}</Alert>
+      )}
       {!!errorMsg && !noAccount && (
         <Alert kind={/different tab/i.test(errorMsg) ? "warn" : "bad"}>
           {/* Own element, so the refusal text stays a whole match apart from
               the next-step line below it. */}
-          <span className="sg-alert-line">{errorMsg}</span>
+          <span className="sg-alert-line">
+            {translateErrorMessage(errorMsg)}
+          </span>
           {marketplaceRefusal && (
-            <span className="sg-alert-line">{MARKETPLACE_LINK_NOTICE}</span>
+            <span className="sg-alert-line">
+              {t("auth.marketplaceLinkNotice", {
+                defaultValue: MARKETPLACE_LINK_NOTICE,
+              })}
+            </span>
           )}
           {nextStep === OAUTH_DENIAL.callbackFailed && (
             <span className="sg-alert-line">
@@ -752,7 +820,11 @@ export default function JwtLoginView() {
           {nextStep === OAUTH_DENIAL.workEmailRequired && (
             <>
               {retryProvider === "github" && (
-                <span className="sg-alert-line">{GITHUB_WORK_EMAIL_HINT}</span>
+                <span className="sg-alert-line">
+                  {t("auth.githubWorkEmailHint", {
+                    defaultValue: GITHUB_WORK_EMAIL_HINT,
+                  })}
+                </span>
               )}
               <span className="sg-alert-line">
                 <LinkBtn
@@ -829,7 +901,11 @@ export default function JwtLoginView() {
       {/* With no banner to hold it, the Marketplace next step shows on its
           own. */}
       {marketplaceRefusal && !errorMsg && (
-        <Alert kind="info">{MARKETPLACE_LINK_NOTICE}</Alert>
+        <Alert kind="info">
+          {t("auth.marketplaceLinkNotice", {
+            defaultValue: MARKETPLACE_LINK_NOTICE,
+          })}
+        </Alert>
       )}
       {recaptchaFailed && (
         <RecaptchaAlert onRetry={onSubmit} disabled={isSubmitting} />

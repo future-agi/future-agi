@@ -112,7 +112,11 @@ export default function LanguagePopover() {
               width={20}
               sx={{ borderRadius: 0.5, flexShrink: 0 }}
             />
-            <Typography component="span" sx={{ typography: "s2", color: "inherit" }}>
+            <Typography
+              component="span"
+              lang={option.value === "cn" ? "zh" : option.value}
+              sx={{ typography: "s2", color: "inherit" }}
+            >
               {option.label}
             </Typography>
           </MenuItem>

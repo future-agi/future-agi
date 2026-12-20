@@ -170,6 +170,29 @@ const readMarketplaceDenial = () => {
   return params.get("onboarding_gcp_token") ? getOAuthDenial(params) : null;
 };
 
+const OAUTH_DENIAL_TRANSLATION_KEYS = {
+  [OAUTH_DENIAL.workEmailRequired]: "auth.oauthDenialWorkEmailRequired",
+  [OAUTH_DENIAL.callbackFailed]: "auth.oauthDenialCallbackFailed",
+  [OAUTH_DENIAL.cancelled]: "auth.oauthDenialCancelled",
+  [OAUTH_DENIAL.codeRejected]: "auth.oauthDenialCodeRejected",
+  [OAUTH_DENIAL.emailUnverified]: "auth.oauthDenialEmailUnverified",
+  [OAUTH_DENIAL.accountInactive]: "auth.oauthDenialAccountInactive",
+  [OAUTH_DENIAL.accountExists]: "auth.oauthDenialAccountExists",
+  [OAUTH_DENIAL.accountAmbiguous]: "auth.oauthDenialAccountAmbiguous",
+  [OAUTH_DENIAL.marketplaceExpired]: "auth.oauthDenialMarketplaceExpired",
+};
+
+const REGISTER_ERROR_TRANSLATION_KEYS = {
+  [SIGNUP_NETWORK_ERROR_MESSAGE]: "auth.signupNetworkError",
+  [SIGNUP_GENERIC_ERROR_MESSAGE]: "auth.signupGenericError",
+};
+
+const MARKETPLACE_NOTICE_TRANSLATION_KEYS = {
+  [MARKETPLACE_RESUME_NOTICE]: "auth.marketplaceResumeNotice",
+  [MARKETPLACE_OTHER_ACCOUNT_NOTICE]: "auth.marketplaceOtherAccountNotice",
+  [MARKETPLACE_UNVERIFIED_NOTICE]: "auth.marketplaceUnverifiedNotice",
+};
+
 export default function JwtRegisterView() {
   const { t } = useAuthTranslate();
   const { register, login, marketplaceRegister } = useAuthContext();
@@ -220,6 +243,28 @@ export default function JwtRegisterView() {
     marketplaceDenial && errorMsg === marketplaceDenial.message
       ? marketplaceDenial.kind
       : null;
+
+  const translateRegisterError = (msg) => {
+    if (!msg) return msg;
+    if (
+      shownMarketplaceDenial &&
+      OAUTH_DENIAL_TRANSLATION_KEYS[shownMarketplaceDenial]
+    ) {
+      return t(OAUTH_DENIAL_TRANSLATION_KEYS[shownMarketplaceDenial], {
+        defaultValue: msg,
+      });
+    }
+    if (Object.hasOwn(REGISTER_ERROR_TRANSLATION_KEYS, msg)) {
+      return t(REGISTER_ERROR_TRANSLATION_KEYS[msg], { defaultValue: msg });
+    }
+    return msg;
+  };
+
+  const translateMarketplaceStep = (kind) => {
+    const fallback = marketplaceNextStep(kind);
+    const key = MARKETPLACE_NOTICE_TRANSLATION_KEYS[fallback];
+    return key ? t(key, { defaultValue: fallback }) : fallback;
+  };
 
   const RegisterSchema = Yup.object().shape({
     fullName: Yup.string()
@@ -762,10 +807,12 @@ export default function JwtRegisterView() {
         <Alert>
           {/* Own element, so the refusal text stays a whole match apart from
               the next-step line below it. */}
-          <span className="sg-alert-line">{errorMsg}</span>
+          <span className="sg-alert-line">
+            {translateRegisterError(errorMsg)}
+          </span>
           {shownMarketplaceDenial && (
             <span className="sg-alert-line">
-              {marketplaceNextStep(shownMarketplaceDenial)}
+              {translateMarketplaceStep(shownMarketplaceDenial)}
             </span>
           )}
           {/already exists/i.test(errorMsg) && (
@@ -794,7 +841,11 @@ export default function JwtRegisterView() {
       {/* The sign-in link leaves a Google Marketplace onboarding token
           behind, so leaving this page for it is never silent. */}
       {onboarding_gcp_token && (
-        <p className="sg-foot">{MARKETPLACE_SIGN_IN_NOTICE}</p>
+        <p className="sg-foot">
+          {t("auth.marketplaceSignInNotice", {
+            defaultValue: MARKETPLACE_SIGN_IN_NOTICE,
+          })}
+        </p>
       )}
       <p className="sg-foot">
         {t("auth.alreadyHaveAccount", {

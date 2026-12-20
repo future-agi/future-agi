@@ -381,4 +381,61 @@ describe("LanguagePopover on real auth views", () => {
       screen.getByRole("button", { name: "Volver al registro" }),
     ).toBeInTheDocument();
   });
+
+  it("tags each language option with its own BCP-47 lang attribute and translates server error alerts at render time in es", async () => {
+    mocks.post.mockRejectedValueOnce({
+      result: { error: "Invalid credentials" },
+    });
+
+    renderAuthRoute("/auth/jwt/login", <JwtLoginView />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Language: English" }));
+    expect(screen.getByText("Español")).toHaveAttribute("lang", "es");
+    expect(screen.getByText("中文")).toHaveAttribute("lang", "zh");
+    expect(screen.getByText("العربية")).toHaveAttribute("lang", "ar");
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Español" }));
+
+    fireEvent.change(screen.getByLabelText("Correo electrónico"), {
+      target: { value: "user@example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("Contraseña"), {
+      target: { value: "wrong-password" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar sesión" }));
+
+    expect(
+      await screen.findByText(
+        "Ingresa una combinación válida de correo electrónico y contraseña",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("translates both headline and next-step OAuth denial lines in es at render time", () => {
+    setAuthLangCode("es");
+    window.history.replaceState(
+      {},
+      "",
+      "/auth/jwt/login?denied=true&reason_code=email_unverified",
+    );
+
+    renderAuthRoute("/auth/jwt/login", <JwtLoginView />);
+
+    expect(
+      screen.getByText(
+        "Tu proveedor no ha verificado la dirección de correo electrónico de esta cuenta, por lo que no podemos iniciar sesión con ella.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Verifica la dirección con tu proveedor e inténtalo de nuevo, o/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", {
+        name: "regístrate con tu correo electrónico",
+      }),
+    ).toBeInTheDocument();
+    window.history.replaceState({}, "", "/");
+  });
 });
