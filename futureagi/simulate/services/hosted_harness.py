@@ -700,7 +700,7 @@ def create_selected_harness_run(
     )
     existing = same_key.first()
     if existing is not None and _replayed_run(existing, environment, request):
-        _refuse_if_saved_telephony_paused(existing.payload or {})
+        _refuse_if_saved_telephony_paused(getattr(existing, "payload", None) or {})
         return existing, False
     from simulate.services.harness_provider import _refuse_paused_run
 
