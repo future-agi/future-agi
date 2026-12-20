@@ -857,7 +857,30 @@ export function rolloutOf(ramp, until) {
   const from = compared[0].t;
   // A change at its peak in its first hour still gets that hour's width.
   const to = Math.max(reached.t, from + HOUR_MS);
-  return { from, to, share: peak };
+  return { from, to, share: settledShare(compared) ?? peak };
+}
+
+// The hours of a UTC day a settled share is read from.
+const SETTLED_MIN_HOURS = 12;
+
+// Where the rollout settled: the mean share of the last UTC day with
+// SETTLED_MIN_HOURS hours or more, as the readout's day-by-day share reads
+// it (one busy hour's 91% is not where a rollout settled at 87%). Null
+// without such a day, or one under MIN_SHARE (a change rolled back), whose
+// label keeps the peak it reached.
+function settledShare(hours) {
+  const days = new Map();
+  hours.forEach(({ t, share }) => {
+    const day = Math.floor(t / (24 * HOUR_MS));
+    days.set(day, [...(days.get(day) ?? []), share]);
+  });
+  const full = [...days.entries()]
+    .filter(([, shares]) => shares.length >= SETTLED_MIN_HOURS)
+    .sort(([a], [b]) => b - a);
+  if (!full.length) return null;
+  const [, shares] = full[0];
+  const mean = shares.reduce((sum, s) => sum + s, 0) / shares.length;
+  return mean >= MIN_SHARE ? mean : null;
 }
 
 /**
@@ -1892,6 +1915,9 @@ export function formatPart(value, unit, digits, fixed = false) {
 }
 
 const STEP_KINDS = ["step", "joint"];
+// The decimals a rate split by kind of request is written with, as its
+// title writes a move under 10 points.
+const MIX_DECIMALS = 1;
 const LEAD_STATES = [STATE.NOT_TESTED, STATE.AFTER];
 const isRow = (row) => Boolean(row) && typeof row === "object";
 const listOf = (value) => (Array.isArray(value) ? value : []);
@@ -1984,7 +2010,12 @@ export function waterfallModel(result) {
   // the whole percents the title writes, as the design's waterfall does
   // ("92% → −30 → −1 → 61%").
   const whole = wholePoints(before, after, unit);
-  const digits = whole === null ? waterfallDigits(delta, explained) : 0;
+  // A rate split by kind of request counts no points in its headline
+  // ("explains 58%"), so its bars take the title's tenth ("↓5.1"): "75.2%
+  // −3.0 −2.2 +0.1 70.1%", as the design writes "−2.5" and "−1.9".
+  const mix = result?.verdict?.kind === "mix" && unit === "%";
+  const digits =
+    whole !== null ? 0 : mix ? MIX_DECIMALS : waterfallDigits(delta, explained);
   const total = whole ?? roundLikeHeadline(delta, digits);
   // In whole points every part, the cause too, shares the rounding, so a
   // cause of −31.5 in a 31-point change reads −31, not −32 beside a "+1"
@@ -2887,8 +2918,10 @@ export function causeRows(
       const single = column.kind === "step";
       const eventId = single ? column.eventIds[0] ?? null : null;
       const event = eventById(result, eventId);
+      // The time its chip's title gives it (the release's, when one shipped
+      // this version).
       const landed = single
-        ? { at: event?.at ?? null, until: null }
+        ? { at: landedAt(event) ?? null, until: null }
         : landedSpan(result, column.eventIds);
       return {
         key: column.key,
@@ -2923,8 +2956,29 @@ export function causeRows(
         shares: single ? mixShares(result, eventId) : [],
         // The part's own explanation (a topic's), to open from its row.
         explanationId: column.explanationId ?? null,
+        // Changes that landed together: each one, so their shared row
+        // opens to what each changed and when.
+        members: single ? [] : jointMembers(result, column.eventIds),
       };
     });
+}
+
+// The changes one row of changes that landed together stands for, in the
+// order the server named them: `{ id, label, lane, at, detail, notes }`,
+// each with its gateway rule or document (laneDetail) and its release
+// notes. A change the snapshot does not hold is left out.
+function jointMembers(result, eventIds) {
+  return listOf(eventIds)
+    .map((id) => eventById(result, id))
+    .filter((event) => isRow(event) && isText(event.id))
+    .map((event) => ({
+      id: event.id,
+      label: textOf(event.label) || LANE_LABEL[event.kind] || "This change",
+      lane: LANES.includes(event.kind) ? event.kind : null,
+      at: landedAt(event),
+      detail: laneDetail(event),
+      notes: releaseNotes(event),
+    }));
 }
 
 // ---- Different requests: a number over every topic, split by who asked ---
@@ -3079,8 +3133,34 @@ export function releasedAs(event) {
   if (!isRow(release) || !isText(release.label)) return "";
   const when = formatWhen(release.at);
   const name = release.label.trim();
-  if (when === formatWhen(event.at) && name === textOf(event.label)) return "";
+  if (when === formatWhen(landedAt(event)) && name === textOf(event.label)) {
+    return "";
+  }
   return when ? `Released as ${name} · ${when}` : `Released as ${name}`;
+}
+
+// How long before a change's own time the release of the same name may
+// land and still be that change: the change's time is the start of the
+// bucket it was read in (Dec 13, 00:00 for a release at Dec 12, 23:59).
+const RELEASE_BUCKET_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * When a change landed, as every title on the page writes it: the release
+ * of the same name when it shipped it within the bucket before the
+ * change's own time (a version read by the hour or day starts its bucket
+ * after the release), else the change's time. So a chip, its row and the
+ * markers give the change one time.
+ */
+export function landedAt(event) {
+  const at = event?.at ?? null;
+  const release = event?.release;
+  if (!isRow(release) || !isText(release.label)) return at;
+  const own = timeOf(at);
+  const shipped = timeOf(release.at);
+  if (own === null || shipped === null) return at;
+  const same = release.label.trim() === textOf(event.label);
+  const gap = own - shipped;
+  return same && gap >= 0 && gap <= RELEASE_BUCKET_MS ? release.at : at;
 }
 
 // A version's own name at the end of a prompt change's label: "v2.4" from
@@ -4196,9 +4276,23 @@ export function splitErrorText(error) {
   return "Could not load this split";
 }
 
+// Attributes a split cannot use, by the design's rule (attrs.js
+// splitReason): an ID holds one value per session or user ("session.id",
+// "user.id", "shop.store_id"), a date one per moment ("created_at",
+// "shop.account_created"). Read from the name, as the catalog says no more.
+const ID_NAME = /(?:^|[._])(?:id|uuid|[a-z0-9]+_id)$/i;
+const DATE_NAME =
+  /(?:^|[._])(?:[a-z0-9]+_)?(?:created|updated|date|time|timestamp)(?:_at)?$|_at$/i;
+
+/** Whether a split by the attribute `name` can say anything. */
+export const splittableName = (name) =>
+  !ID_NAME.test(name) && !DATE_NAME.test(name);
+
 /**
  * The keys the picker lists, `{ key, label }`: the service, then each
- * attribute the property catalog names, once each, as `attr:<name>`.
+ * attribute the property catalog names, once each, as `attr:<name>`, by
+ * its raw key as tracing names it (the design's attrs.js). IDs and dates
+ * are left out: one value per session splits nothing.
  */
 export function splitOptions(metrics) {
   const options = [{ key: SERVICE_NAME, label: segmentWord(SERVICE_NAME) }];
@@ -4212,6 +4306,7 @@ export function splitOptions(metrics) {
     if (typeof name !== "string" || name === "") return;
     if (!Array.isArray(types) || types.length !== 1) return;
     if (types[0] !== "string") return;
+    if (!splittableName(name)) return;
     const key = ATTRIBUTE_PREFIX + name;
     if (seen.has(key)) return;
     seen.add(key);

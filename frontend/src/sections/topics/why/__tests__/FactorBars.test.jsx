@@ -385,16 +385,18 @@ describe("FactorBars", () => {
       screen.getAllByTestId("why-factor-lane").map((chip) => chip.textContent),
     ).toEqual(["Prompt", "Gateway"]);
     expect(rows[0]).toHaveAccessibleName("Tokens per run, Prompt, +9%");
-    // The names keep room beside their chips, every track starting level.
+    // The names keep room beside their chips, every track starting level;
+    // the room holds "Tokens per session" beside a chip.
     for (const name of screen.getAllByTestId("why-factor-name")) {
-      expect(name).toHaveStyle({ flexBasis: "184px" });
+      expect(name).toHaveStyle({ flexBasis: "208px" });
     }
   });
 
   it("keeps a name alone to its own room when no row has a chip", () => {
+    // Room for "Tokens per session" whole (it was cut at 104 px).
     renderBars(costFactorsModel(costOverlapExplanation()));
     for (const name of screen.getAllByTestId("why-factor-name")) {
-      expect(name).toHaveStyle({ flexBasis: "104px" });
+      expect(name).toHaveStyle({ flexBasis: "124px" });
     }
   });
 
@@ -479,7 +481,7 @@ describe("FactorBars", () => {
     factorRows().forEach((row) => {
       // No room is held for a chip that is not there.
       const name = within(row).getByTestId("why-factor-name");
-      expect(name).toHaveStyle({ flexShrink: "1", flexBasis: "104px" });
+      expect(name).toHaveStyle({ flexShrink: "1", flexBasis: "124px" });
       expect(name.children).toHaveLength(1);
       expect(within(row).getByTestId("why-factor-track")).toHaveStyle({
         minWidth: "32px",

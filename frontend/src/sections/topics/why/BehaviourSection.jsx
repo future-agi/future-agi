@@ -38,7 +38,9 @@ function acrossText(behaviour, model) {
   if (behaviour?.across !== "project") return null;
   if (behaviour?.pairs_across !== "topic") return ACROSS_EVERY_TOPIC;
   if (model?.rows?.length) return pairsInTopic("Rows");
-  return model?.path ? pairsInTopic("Paths") : pairsInTopic("Read");
+  return model?.path
+    ? pairsInTopic("Paths")
+    : "Across every topic's runs; pairs from this topic";
 }
 
 export default function BehaviourSection({

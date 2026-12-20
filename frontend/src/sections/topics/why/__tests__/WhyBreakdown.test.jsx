@@ -32,7 +32,7 @@ import { setTopicsTabOverride } from "../../topicsTabFlag";
 import { setWhyExplainerOverride } from "../whyExplainerFlag";
 import { countWords, waterfallModel } from "../whyApi";
 import AskAboutChange from "../AskAboutChange";
-import Waterfall, { waterfallCaption } from "../Waterfall";
+import Waterfall, { leadTip, waterfallCaption } from "../Waterfall";
 import WhyPage from "../WhyPage";
 import { behaviour } from "./whyBehaviourFixtures";
 import {
@@ -640,6 +640,29 @@ describe("What caused how much", () => {
   });
 });
 
+describe("leadTip", () => {
+  it("names the open sources and asks to check those not checked", () => {
+    const result = {
+      sources: [
+        {
+          source: "model",
+          state: "not_tested",
+          word: "Default model: claude-sonnet-5-5, Dec 12, not checked",
+        },
+        { source: "tool", state: "after", word: "" },
+      ],
+    };
+    expect(leadTip({ state: "not_tested", lanes: ["model"] }, result)).toBe(
+      "Default model: claude-sonnet-5-5, Dec 12, not checked. Click to check it.",
+    );
+    // A source with no words reads by its lane; one that came after is not
+    // offered a check.
+    expect(leadTip({ state: "after", lanes: ["tool"] }, result)).not.toMatch(
+      /Click to check it/,
+    );
+  });
+});
+
 describe("The cause rows", () => {
   const toggle = () =>
     screen.getByRole("button", {
@@ -792,8 +815,6 @@ describe("The cause rows", () => {
     expect(within(row).getByTestId("why-cause-points")).toHaveTextContent(
       /^−31$/,
     );
-    // Changes that landed together have nothing of their own to open.
-    expect(within(row).queryByRole("button")).toBeNull();
     // They show when the first and the last of them landed, and so does
     // the tooltip.
     expect(within(row).getByTestId("why-cause-when")).toHaveTextContent(
@@ -803,6 +824,15 @@ describe("The cause rows", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Prompts + Model & provider · Nov 24, 22:10 – Nov 26, 09:00 UTC",
     );
+    // The row opens to each change that landed together (its bar and name
+    // opened nothing before), and is found by its first change.
+    expect(row).toHaveAttribute("data-event", PROMPT_EVENT);
+    fireEvent.click(within(row).getByTestId("why-cause-name"));
+    const members = within(row).getAllByTestId("why-joint-member");
+    expect(members.map((member) => member.textContent)).toEqual([
+      "Prompt v2.4Nov 24, 22:10 UTC",
+      "claude-haiku-5-5Nov 26, 09:00 UTC",
+    ]);
   });
 
   it("shows when the change landed beside its name, inside the control", () => {

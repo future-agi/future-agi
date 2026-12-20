@@ -1337,6 +1337,28 @@ function nearOnset(model, t, width = null) {
   return (Math.abs(t - model.onset) / span) * px < RELEASE_ROOM;
 }
 
+// The room the "Marked as expected" note (drawn left of its line) and an
+// eval break's label (drawn right of its line, "Eval v4") need side by side,
+// in px at the chart's 11px type.
+const MARKED_NOTE_ROOM = 170;
+// How far a crowded note drops: one line of 11px type.
+export const MARKED_NOTE_DROP = 14;
+
+/**
+ * Whether the "Marked as expected" note would run into an eval break's
+ * label: a break just left of the note's line, its label reaching right
+ * into the note, on a plot `width` px wide. The note then drops a line.
+ */
+export function markedNoteCrowded(model, width = null) {
+  const span = model?.to - model?.from;
+  if (!isNumber(model?.markedAt) || !(span > 0)) return false;
+  const px = isNumber(width) && width > 0 ? width : PLOT_WIDTH_GUESS;
+  return (model.breaks ?? []).some((step) => {
+    const gap = model.markedAt - step.t;
+    return gap >= 0 && (gap / span) * px < MARKED_NOTE_ROOM;
+  });
+}
+
 // "Before" and "After", above the plot either side of the onset. A label is
 // left out when its side is too narrow for it, so the two never overlap, and
 // "After" gives way to a release labelled beside the onset.
@@ -1949,7 +1971,14 @@ export default function ForkChart({
                     ? "transparent"
                     : theme.palette.text.secondary,
                 strokeDashArray: 3,
-                label: lineLabel(theme, MARKED_NOTE, "end", -4),
+                // Beside an eval break's label it drops a line, so the
+                // two never print over each other.
+                label: {
+                  ...lineLabel(theme, MARKED_NOTE, "end", -4),
+                  ...(markedNoteCrowded(model, plot?.width)
+                    ? { offsetY: MARKED_NOTE_DROP }
+                    : {}),
+                },
               },
             ]
           : []),

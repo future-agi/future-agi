@@ -21,12 +21,7 @@ vi.mock("../whyApi", async (importOriginal) => ({
 }));
 
 import AskWhyLink from "../AskWhyLink";
-import {
-  askAnswered,
-  askStep,
-  askStepWords,
-  askWhyAnswer,
-} from "../askWhy";
+import { askAnswered, askStep, askStepWords, askWhyAnswer } from "../askWhy";
 import { startExplanation } from "../whyApi";
 
 const theme = createTheme({ palette: palette("light") });

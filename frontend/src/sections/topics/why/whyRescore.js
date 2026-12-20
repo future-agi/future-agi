@@ -331,7 +331,7 @@ export function rescoredResult(explanation) {
     split.reported !== 0 &&
     split.eval / split.reported >= BACKED_SHARE;
   const text =
-    `Before the change, sessions score ${formatValue(before.old, "%")} ` +
+    `Before the change, ${model.noun} score ${formatValue(before.old, "%")} ` +
     `under ${model.old} and ${formatValue(before.new, "%")} under ` +
     `${model.new}.`;
   const checks = (Array.isArray(result.checks) ? result.checks : []).map(

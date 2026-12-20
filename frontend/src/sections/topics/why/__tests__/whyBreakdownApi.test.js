@@ -17,6 +17,7 @@ import {
   formatSpan,
   httpLink,
   keptWhereModel,
+  landedAt,
   largestRemainder,
   notItReason,
   partDigits,
@@ -439,6 +440,38 @@ describe("waterfallModel", () => {
     expect(parts.map((c) => text(c.shown))).toEqual(["−10.45", "+0.65"]);
   });
 
+  it("writes a rate split by kind of request in the title's tenths", () => {
+    // All topics: 75.17% → 70.06% beside the title's "↓5.1" read
+    // "75.17% −2.98 −2.18 +0.05 70.06%"; one rounding now, a tenth.
+    const model = waterfallModel(
+      resultWith({
+        verdict: { kind: "mix" },
+        cause_event_id: "traffic:cancel",
+        waterfall: waterfall(
+          75.17,
+          70.06,
+          [
+            step("Cancel subscription", -2.98, "traffic:cancel", "traffic"),
+            step("Refund status", -2.18, "traffic:refund", "traffic"),
+          ],
+          0.05,
+        ),
+      }),
+    );
+    expect(model.digits).toBe(1);
+    const text = (c) =>
+      c.kind === "anchor"
+        ? formatLevel(c.shown, model.unit, model.digits)
+        : formatPart(c.shown, model.unit, model.partDecimals, true);
+    const shown = model.columns.map(text);
+    expect(shown[0]).toBe("75.2%");
+    expect(shown[1]).toBe("−3.0");
+    expect(shown.at(-1)).toBe("70.1%");
+    // Every part at one decimal, adding up to the title's −5.1.
+    shown.slice(1, -1).forEach((part) => expect(part).toMatch(/^[−+]\d\.\d$/));
+    expect(model.total).toBe(-5.1);
+  });
+
   it("pads a part to the decimals another part needs", () => {
     // −10.4 beside +0.65: "−10.40", not "−10.4".
     const model = waterfallModel(
@@ -773,6 +806,16 @@ describe("causeRows", () => {
     expect(row.eventId).toBeNull();
     expect(row.at).toBe("2026-11-24T22:10:00+00:00");
     expect(row.until).toBe("2026-11-26T09:00:00+00:00");
+  });
+
+  it("lists each change that landed together, so their row can open", () => {
+    // The joint row had no body: its bar and name opened nothing.
+    const row = jointRow([PROMPT_EVENT, MODEL_EVENT, "missing:1"]);
+    expect(row.members.map((m) => [m.id, m.label, m.lane, m.at])).toEqual([
+      [PROMPT_EVENT, "Prompt v2.4", "prompt", "2026-11-24T22:10:00+00:00"],
+      [MODEL_EVENT, "claude-haiku-5-5", "model", "2026-11-26T09:00:00+00:00"],
+    ]);
+    expect(causeRows(resultWith({}))[0].members).toEqual([]);
   });
 
   it("leaves changes that landed together undated when none is saved", () => {
@@ -1241,6 +1284,35 @@ describe("ruledOutRows", () => {
         at: "2026-12-10T23:59:00+00:00",
       }),
     ).toBe("");
+  });
+
+  it("gives a change the time of the release that shipped it, within its bucket", () => {
+    // The version read by the hour starts its bucket at Dec 13, 00:00; its
+    // release of the same name shipped it at Dec 12, 23:59. Every title
+    // gives the one time, and "Released as" is not said twice.
+    const event = {
+      kind: "prompt",
+      label: "Prompt v2.4",
+      at: "2026-12-13T00:00:00+00:00",
+      release: {
+        kind: "agent",
+        label: "Prompt v2.4",
+        at: "2026-12-12T23:59:00+00:00",
+      },
+    };
+    expect(landedAt(event)).toBe("2026-12-12T23:59:00+00:00");
+    expect(releasedAs(event)).toBe("");
+    // A release of another name, or days earlier, keeps the change's time.
+    expect(
+      landedAt({ ...event, release: { ...event.release, label: "v9" } }),
+    ).toBe(event.at);
+    expect(
+      landedAt({
+        ...event,
+        release: { ...event.release, at: "2026-12-10T23:59:00+00:00" },
+      }),
+    ).toBe(event.at);
+    expect(landedAt({ ...event, release: null })).toBe(event.at);
   });
 
   it("says why a compared change is not it, and only the sides when nothing moved", () => {

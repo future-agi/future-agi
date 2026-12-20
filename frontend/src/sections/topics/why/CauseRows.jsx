@@ -68,6 +68,56 @@ function partWorse(shown, delta, worse) {
   return shown * delta > 0 ? worse : !worse;
 }
 
+// The changes a row of changes that landed together stands for, one line
+// each: its lane's icon, its name and when it landed, then its gateway
+// rule or document and its release notes. The page cannot split the part
+// between them, so each has no points of its own.
+function JointMembers({ members, noun }) {
+  return (
+    <Stack gap={1} data-testid="why-joint-members">
+      <Typography variant="s3" sx={{ color: "text.secondary" }}>
+        These changes landed together, so their parts cannot be told apart.
+      </Typography>
+      {members.map((member) => (
+        <Stack key={member.id} gap={0.5} data-testid="why-joint-member">
+          <Stack direction="row" alignItems="center" gap={1}>
+            <Iconify
+              icon={LANE_ICON[member.lane] ?? "solar:info-circle-linear"}
+              width={14}
+              aria-hidden
+              sx={{ color: "text.secondary", flexShrink: 0 }}
+            />
+            <Typography variant="s1" sx={{ fontWeight: 500 }}>
+              {member.label}
+            </Typography>
+            {member.at && (
+              <Typography variant="s3" sx={{ color: "text.tertiary" }}>
+                {formatSpan(member.at)}
+              </Typography>
+            )}
+          </Stack>
+          <LaneDetail detail={member.detail ?? null} noun={noun} />
+          <ReleaseNotes notes={member.notes ?? []} />
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
+JointMembers.propTypes = {
+  members: PropTypes.arrayOf(
+    PropTypes.shape({
+      id: PropTypes.string.isRequired,
+      label: PropTypes.string.isRequired,
+      lane: PropTypes.string,
+      at: PropTypes.string,
+      detail: PropTypes.object,
+      notes: PropTypes.array,
+    }),
+  ).isRequired,
+  noun: PropTypes.string,
+};
+
 function CauseRow({
   row,
   unit,
@@ -89,7 +139,11 @@ function CauseRow({
   const dose = row.dose ?? null;
   const shares = row.shares ?? [];
   const detail = row.detail ?? null;
+  // Changes that landed together: what each one is, when it landed, and
+  // its rule, document or notes.
+  const members = row.members ?? [];
   const expandable =
+    members.length > 0 ||
     diff.length > 0 ||
     alsoMoved.length > 0 ||
     Boolean(table) ||
@@ -134,7 +188,9 @@ function CauseRow({
     <Box
       ref={ref}
       data-testid="why-cause-row"
-      data-event={row.eventId ?? undefined}
+      // A row of changes that landed together is found by its first, so
+      // its waterfall bar opens it as a single change's bar does.
+      data-event={row.eventId ?? row.eventIds?.[0] ?? undefined}
       data-open={expandable && open ? "true" : undefined}
       data-flash={flash ? "true" : undefined}
       sx={{
@@ -258,6 +314,7 @@ function CauseRow({
           data-testid="why-cause-body"
           sx={{ pl: 3.5, pb: 1.5 }}
         >
+          {members.length > 0 && <JointMembers members={members} noun={noun} />}
           {diff.length > 0 && (
             <PromptDiff
               lines={diff}

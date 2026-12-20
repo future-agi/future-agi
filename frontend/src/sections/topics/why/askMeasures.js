@@ -20,8 +20,7 @@ function answeredRows(run, configId) {
   const counts = run?.counts?.[configId];
   if (counts && typeof counts === "object") {
     const rows = Object.entries(counts).reduce(
-      (sum, [label, n]) =>
-        label.startsWith("__") || !(n > 0) ? sum : sum + n,
+      (sum, [label, n]) => (label.startsWith("__") || !(n > 0) ? sum : sum + n),
       0,
     );
     if (rows > 0) return rows;

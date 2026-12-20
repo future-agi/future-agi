@@ -333,7 +333,8 @@ describe("What the re-score found", () => {
     const done = rescoredResult({ ...saved, rescore: RESCORE });
     expect(done.checks[1]).toMatchObject({
       state: "pass",
-      text: "Before the change, sessions score 91% under Tone v3 and 79% under Tone v4.",
+      // In the re-score's own word for what it scored (traces here).
+      text: "Before the change, traces score 91% under Tone v3 and 79% under Tone v4.",
     });
     expect(done.confidence).toBe("likely");
     // Share copies the word the page shows, not the saved "Only timing so

@@ -60,6 +60,7 @@ import {
   restorePromptAction,
   rolloutFor,
   rolloutOf,
+  rolloutText,
   saveExplanation,
   setDefaultPromptVersion,
   shortQuestionOf,
@@ -2526,6 +2527,19 @@ describe("forkChartModel", () => {
     expect(model.rollout).toEqual({ from: hour(0), to: hour(2), share: 0.86 });
   });
 
+  it("labels where the rollout settled, not its busiest hour", () => {
+    // A day of hours around 87% with one hour at 91%: the readout's share
+    // that day is 87%, and so is the label (it read "91% rolled out").
+    const day = Array.from({ length: 24 }, (_, i) => (i === 5 ? 0.91 : 0.868));
+    const until = hour(80);
+    const ramp = [0.2, 0.5, ...day].map((share, i) => ({
+      t: new Date(hour(i)).toISOString(),
+      share,
+    }));
+    expect(rolloutOf(ramp, until).share).toBeCloseTo(0.8697, 3);
+    expect(rolloutText(rolloutOf(ramp, until).share)).toBe("87% rolled out");
+  });
+
   it("gives a change at its peak in its first hour that hour's width", () => {
     const model = forkChartModel(withRamp([0.9, 0.9, 0]));
     expect(model.rollout).toEqual({ from: hour(0), to: hour(1), share: 0.9 });
@@ -2556,14 +2570,17 @@ describe("forkChartModel", () => {
     // 06:00 inside that last day, within the compared days.
     const result = withRamp([0.2, ...Array(31).fill(0.5), 0.95]);
     expect(hour(32)).toBe(Date.parse("2026-11-26T06:00:00+00:00"));
+    // The band runs to the 95% hour, but the label says where the rollout
+    // settled, Nov 25's 50% (its last full day), as the readout's day-by-day
+    // share reads it: one busy hour is not the share the change reached.
     expect(rolloutFor(result, PROMPT_EVENT)).toEqual({
       from: hour(0),
       to: hour(32),
-      share: 0.95,
+      share: 0.5,
     });
     expect(
       waterfallModel({ ...result, waterfall: PROMPT_WATERFALL }).columns[1],
-    ).toMatchObject({ label: "Prompt v2.4", rollout: 0.95 });
+    ).toMatchObject({ label: "Prompt v2.4", rollout: 0.5 });
     // The chart ends at Nov 26 00:00, six hours before the 95% hour: its
     // band is labelled with the 50% the change had reached by then.
     expect(forkChartModel(result).rollout).toEqual({

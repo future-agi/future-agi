@@ -40,6 +40,7 @@ import {
   gridMeasure,
   interactionGridOf,
   isMarkedChange,
+  landedAt,
   laneLabelFor,
   lowerIsWorse,
   originText,
@@ -734,15 +735,16 @@ export default function ChipPopover({
     source?.lane === "tool" &&
     !compared &&
     ![STATE.AFTER, STATE.NOT_CONNECTED].includes(source.state)
-      ? toolProofOf(result, source.eventId)
+      ? toolProofOf(result, source.eventId, gridMeasure(explanation))
       : null;
   // A tool change ruled out with nothing to draw still says why.
   const toolReason =
     source?.lane === "tool" && source.state === STATE.NOT_IT && !toolProof
       ? source.reason
       : null;
+  // One time per change: the release's when it shipped this version.
   const title = event
-    ? [event.label, formatWhen(event.at)].filter(Boolean).join(" · ")
+    ? [event.label, formatWhen(landedAt(event))].filter(Boolean).join(" · ")
     : source
       ? `${laneLabelFor(source.lane, voice)} · ${STATE_WORD[source.state]}`
       : "";

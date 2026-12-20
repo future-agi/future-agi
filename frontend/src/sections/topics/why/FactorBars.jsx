@@ -19,9 +19,10 @@ import { LANE_ICON, LANE_WORD } from "./whyApi";
 // before and after sit in each row's tooltip.
 
 // Where each row's track starts (px): after a name alone, or after a name
-// and its lane's chip.
-const NAME_ONLY = 104;
-const NAME_WITH_CHIP = 184;
+// and its lane's chip. Room for the longest name, "Tokens per session",
+// whole at the body size, and beside a "Prompt" chip.
+const NAME_ONLY = 124;
+const NAME_WITH_CHIP = 208;
 
 // The bars' colour: the failure colour when cost per run rose, the success
 // colour when it fell, none when it held.

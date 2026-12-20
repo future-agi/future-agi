@@ -830,6 +830,30 @@ describe("splitOptions and splitErrorText", () => {
     ]);
   });
 
+  it("leaves out IDs and dates, which split nothing", () => {
+    // The whole-project picker listed session.id, user.id and
+    // shop.account_created beside the attributes a split can use.
+    const names = [
+      "channel",
+      "session.id",
+      "user.id",
+      "shop.store_id",
+      "trace_id",
+      "shop.account_created",
+      "created_at",
+      "plan_tier",
+      "tool.name",
+      "gen_ai.request.model",
+    ];
+    expect(splitOptions(names.map((name) => attribute(name)))).toEqual([
+      { key: "service_name", label: "service" },
+      { key: "attr:channel", label: "channel" },
+      { key: "attr:plan_tier", label: "plan_tier" },
+      { key: "attr:tool.name", label: "tool.name" },
+      { key: "attr:gen_ai.request.model", label: "gen_ai.request.model" },
+    ]);
+  });
+
   it.each([
     [{ response: { status: 400 } }, "Can't split by this key"],
     [{ statusCode: 503 }, "Could not be read for this window"],

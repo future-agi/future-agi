@@ -313,16 +313,17 @@ export function groupExplanations(rows, since = null, snapshots = null) {
     } else if (snapshot && !readMove(snapshot)) {
       groups[GROUP.UNFINISHED].push(row);
     } else {
-      const cause = snapshot?.result?.cause_event_id;
+      const cause = causeName(snapshot);
       moved.push({
         row,
         key: numberKey(row, snapshot),
         day: moveDay(at),
-        cause: isText(cause) ? cause : null,
-        rank: (row.saved_at ? 2 : 0) + (isText(cause) || row.family ? 1 : 0),
+        cause,
+        rank: (row.saved_at ? 2 : 0) + (cause || row.family ? 1 : 0),
       });
     }
   });
+  groups[GROUP.NOISE] = oneNoiseCard(groups[GROUP.NOISE], snapshots);
   // One card a move: runs of one number whose onsets are a day apart or
   // less, or that name the same change as the cause, read the same move.
   // The card shows the saved run, else one that named a cause (a newer
@@ -365,6 +366,40 @@ export function groupExplanations(rows, since = null, snapshots = null) {
   return groups;
 }
 
+// The change a run named as its cause, by its kind and name ("prompt ·
+// Prompt v2.4"): a change's id carries the hour it was read at, so two
+// runs that split the days apart name the same change by different ids.
+// Null with no cause.
+function causeName(snapshot) {
+  const result = snapshot?.result;
+  const id = result?.cause_event_id;
+  if (!isText(id)) return null;
+  const events = Array.isArray(result?.events) ? result.events : [];
+  const event = events.find((one) => one?.id === id);
+  return isText(event?.label) ? `${event.kind} · ${event.label.trim()}` : id;
+}
+
+// "Not a real change": runs of one number over days that end within a day
+// of each other found the same normal range, and show once, the newest
+// (the list's first).
+function oneNoiseCard(rows, snapshots) {
+  const kept = [];
+  const seen = new Map();
+  rows.forEach((row) => {
+    const snapshot = snapshots?.get?.(String(row.id));
+    const end = timeOf(snapshot?.request?.window?.end ?? row?.window?.end);
+    const key = numberOf(row, snapshot);
+    const day = moveDay(end);
+    const days = seen.get(key) ?? [];
+    if (day !== null && days.some((d) => Math.abs(d - day) <= SAME_MOVE)) {
+      return;
+    }
+    seen.set(key, day === null ? days : [...days, day]);
+    kept.push(row);
+  });
+  return kept;
+}
+
 // A run's measure, as the same number's runs share it: its kind, id,
 // topic and lens (and a saved report's run).
 const METRIC_KEYS = ["type", "id", "topic_id", "lens", "run_id"];
@@ -393,6 +428,11 @@ function moveDay(at) {
 export function numberKey(row, snapshot = null) {
   const at = movedAt(row, snapshot);
   if (at === null) return JSON.stringify(["run", String(row?.id ?? "")]);
+  return numberOf(row, snapshot);
+}
+
+// The number itself: its measure, scope and filters.
+function numberOf(row, snapshot) {
   const metric = snapshot?.request?.metric ?? row?.metric ?? {};
   const request = snapshot?.request ?? {};
   return JSON.stringify([
