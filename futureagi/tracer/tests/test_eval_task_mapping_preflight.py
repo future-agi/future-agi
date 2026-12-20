@@ -185,8 +185,179 @@ def test_an_all_empty_custom_mapping_is_refused(auth_client, seeded, workspace):
 
 def test_no_spans_to_sample_means_no_opinion(auth_client, project, workspace, ch_seed):
     cfg = _config(project, workspace, "empty-config", {"input": "anything.at.all"})
-    response = _post(auth_client, project, cfg)
+    response = _post(auth_client, project, cfg, filters={"observation_type": ["agent"]})
     assert response.status_code == 200, response.content
+
+
+def _seed_five_agent_then_five_llm(project, ch_seed):
+    """Five newest spans are agent (no raw.input); five older are llm (with raw.input)."""
+    trace = Trace.objects.create(project=project, name="t-multi-type")
+    now = timezone.now()
+    spans = []
+    for i in range(5):
+        spans.append(
+            ObservationSpan(
+                id=f"newest-agent-{i}-{uuid.uuid4().hex[:8]}",
+                project=project,
+                trace=trace,
+                name="support.conversation",
+                observation_type="agent",
+                start_time=now - timedelta(seconds=10 + i),
+                end_time=now - timedelta(seconds=9 + i),
+                created_at=now,
+                input={"value": "where is my booking"},
+                output={"value": "it departs at 09:40"},
+                span_attributes={},
+                status="OK",
+            )
+        )
+    for i in range(5):
+        spans.append(
+            ObservationSpan(
+                id=f"older-llm-{i}-{uuid.uuid4().hex[:8]}",
+                project=project,
+                trace=trace,
+                name="ChatCompletion",
+                observation_type="llm",
+                start_time=now - timedelta(seconds=100 + i),
+                end_time=now - timedelta(seconds=99 + i),
+                created_at=now - timedelta(seconds=90),
+                span_attributes={"raw": {"input": "[...]", "output": "{...}"}},
+                status="OK",
+            )
+        )
+    ch_seed(spans)
+    return project
+
+
+def test_unscoped_task_is_allowed_when_older_span_type_carries_mapping(
+    auth_client, project, workspace, ch_seed
+):
+    _seed_five_agent_then_five_llm(project, ch_seed)
+    cfg = _config(
+        project,
+        workspace,
+        "unscoped-raw-config",
+        {"input": "raw.input"},
+        custom_eval=True,
+    )
+    response = _post(auth_client, project, cfg, filters={})
+    assert response.status_code == 200, response.content
+
+
+def test_multi_observation_type_task_is_allowed_when_older_type_carries_mapping(
+    auth_client, project, workspace, ch_seed
+):
+    _seed_five_agent_then_five_llm(project, ch_seed)
+    cfg = _config(
+        project,
+        workspace,
+        "multi-type-raw-config",
+        {"input": "raw.input"},
+        custom_eval=True,
+    )
+    response = _post(
+        auth_client,
+        project,
+        cfg,
+        filters={"observation_type": ["agent", "llm"]},
+    )
+    assert response.status_code == 200, response.content
+
+
+def test_single_string_observation_type_is_still_checked(
+    auth_client, seeded, workspace
+):
+    cfg = _config(
+        seeded,
+        workspace,
+        "single-str-raw-config",
+        {"input": "raw.input"},
+        custom_eval=True,
+    )
+    response = _post(auth_client, seeded, cfg, filters={"observation_type": "agent"})
+    assert response.status_code == 400, response.content
+    assert "single-str-raw-config" in response.content.decode()
+
+
+def test_dated_task_with_iso_z_strings_is_still_checked(auth_client, seeded, workspace):
+    now = timezone.now()
+    start_iso = (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    end_iso = (now + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    cfg = _config(
+        seeded,
+        workspace,
+        "dated-raw-config",
+        {"input": "raw.input"},
+        custom_eval=True,
+    )
+    r_range = _post(
+        auth_client,
+        seeded,
+        cfg,
+        filters={
+            "observation_type": ["agent"],
+            "date_range": [start_iso, end_iso],
+        },
+    )
+    assert r_range.status_code == 400, r_range.content
+
+    r_created = _post(
+        auth_client,
+        seeded,
+        cfg,
+        filters={
+            "observation_type": ["agent"],
+            "created_at": start_iso,
+        },
+    )
+    assert r_created.status_code == 400, r_created.content
+
+
+def test_reuse_existing_returns_live_task_before_mapping_refusal(
+    auth_client, seeded, workspace, monkeypatch
+):
+    cfg = _config(
+        seeded,
+        workspace,
+        "reuse-raw-config",
+        {"input": "raw.input"},
+        custom_eval=True,
+    )
+    existing_id = str(uuid.uuid4())
+    monkeypatch.setattr(
+        "tracer.views.eval_task._locked_matching_live_task",
+        lambda *_args, **_kwargs: (existing_id, "running"),
+    )
+
+    response = _post(
+        auth_client,
+        seeded,
+        cfg,
+        name="existing-live-task",
+        filters={"observation_type": ["agent"]},
+        reuse_existing=True,
+    )
+    assert response.status_code == 200, response.content
+    assert response.json()["result"] == {
+        "id": existing_id,
+        "matched_status": "running",
+    }
+
+    # When no matching live task exists, reuse_existing=True still refuses.
+    monkeypatch.setattr(
+        "tracer.views.eval_task._locked_matching_live_task",
+        lambda *_args, **_kwargs: None,
+    )
+    miss = _post(
+        auth_client,
+        seeded,
+        cfg,
+        name="missing-live-task",
+        filters={"observation_type": ["agent"]},
+        reuse_existing=True,
+    )
+    assert miss.status_code == 400, miss.content
 
 
 def test_a_continuous_task_is_not_checked(auth_client, seeded, workspace):

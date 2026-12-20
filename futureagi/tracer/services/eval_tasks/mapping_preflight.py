@@ -18,9 +18,12 @@ sample, or when the sample cannot be read.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from tracer.models.eval_task import RowType, RunType
 
@@ -36,10 +39,46 @@ _SAMPLED_FILTER_KEYS = frozenset(
 _LIST_FILTER_KEYS = frozenset({"filters", "span_attributes_filters"})
 
 
-def _sample_matches_task(filters: Any) -> bool:
-    if filters is None:
-        return True
+def _single_observation_type(filters: Any) -> str | None:
+    """Return the pinned span type when ``filters`` targets exactly one type.
+
+    A 5-span sample is only representative when every sampled span is of the
+    same type. When the task has no ``observation_type`` filter or names more
+    than one type, the 5 newest spans can all belong to a type that lacks the
+    mapped path while older spans in the run's set carry it.
+    """
     if not isinstance(filters, dict):
+        return None
+    otypes = filters.get("observation_type")
+    if isinstance(otypes, str):
+        return otypes.strip() or None
+    if isinstance(otypes, list | tuple | set):
+        if len(otypes) != 1:
+            return None
+        only = next(iter(otypes))
+        if isinstance(only, str):
+            return only.strip() or None
+    return None
+
+
+def _parse_ch_datetime(value: Any) -> datetime | None:
+    """Parse an ISO-8601 string or datetime into a UTC-aware datetime for CH."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value if timezone.is_aware(value) else timezone.make_aware(value, UTC)
+    if isinstance(value, str):
+        parsed = parse_datetime(value)
+        if parsed is None:
+            raise ValueError(f"Invalid datetime filter: {value!r}")
+        return parsed if timezone.is_aware(parsed) else timezone.make_aware(parsed, UTC)
+    raise TypeError(f"Unsupported datetime filter type: {type(value).__name__}")
+
+
+def _sample_matches_task(filters: Any) -> bool:
+    if not isinstance(filters, dict):
+        return False
+    if not _single_observation_type(filters):
         return False
     for key, value in filters.items():
         if key in _LIST_FILTER_KEYS:
@@ -59,13 +98,20 @@ def _sample_spans(project_id: str, filters: dict | None) -> list:
     from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 
     ch_filters = CHSpanReader.parsing_evaltask_filters_for_ch(filters or {})
+    created_at_gte = _parse_ch_datetime(ch_filters.get("created_at_gte"))
+    raw_range = ch_filters.get("created_at_range")
+    created_at_range = (
+        (_parse_ch_datetime(raw_range[0]), _parse_ch_datetime(raw_range[1]))
+        if raw_range is not None
+        else None
+    )
     with get_reader() as reader:
         ids = reader.recent_ids_with_filters(
             project_id=project_id,
             limit=SAMPLE_SIZE,
             observation_type=ch_filters.get("observation_type"),
-            created_at_gte=ch_filters.get("created_at_gte"),
-            created_at_range=ch_filters.get("created_at_range"),
+            created_at_gte=created_at_gte,
+            created_at_range=created_at_range,
         )
         rows = reader.list_by_ids(ids, project_id=project_id) if ids else []
     spans = []

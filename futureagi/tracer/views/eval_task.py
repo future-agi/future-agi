@@ -2398,9 +2398,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         "Eval configs not found for project: "
                         + ", ".join(invalid_eval_ids)
                     )
-                refusal = _unresolved_mapping_refusal(serializer.validated_data)
-                if refusal:
-                    return self._gm.bad_request(refusal)
+                if not reuse_existing:
+                    refusal = _unresolved_mapping_refusal(serializer.validated_data)
+                    if refusal:
+                        return self._gm.bad_request(refusal)
 
                 def can_see_project(locked_id):
                     # Read again on the primary, under the project lock. A
@@ -2445,6 +2446,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         return self._gm.success_response(
                             {"id": existing_id, "matched_status": existing_status}
                         )
+                    if reuse_existing:
+                        refusal = _unresolved_mapping_refusal(serializer.validated_data)
+                        if refusal:
+                            return self._gm.bad_request(refusal)
                     eval_task = serializer.save()
 
         except ValidationError as exc:
