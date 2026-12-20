@@ -26,8 +26,10 @@ import ForkChart, {
   placeEndLabels,
   plotScale,
   readoutAt,
+  referenceLevel,
   valueScale,
   withCounterfactual,
+  withReference,
 } from "../ForkChart";
 import { countWords, formatValue } from "../whyApi";
 import { PROMPT_EVENT, explanation } from "./whyFixtures";
@@ -2099,5 +2101,60 @@ describe("A users verdict's what-if", () => {
     const level = counterfactualLevel({ value: 73.2, from: 1, to: 2 }, "%");
     expect(level).toMatchObject({ role: "counterfactual", ci: null, to: 2 });
     expect(level.tip).toMatch(/^73.*% if requests matched last week$/);
+  });
+});
+
+describe("A group comparison's reference line", () => {
+  // Spanish sessions, with English ones at 90% as the group they are held
+  // against over the same days: no change is compared.
+  const grouped = (reference = { label: "English", level: 90, points: [] }) => {
+    const base = explanation().result;
+    return {
+      ...base,
+      comparisons: {},
+      series: { ...base.series, reference },
+    };
+  };
+  const hourly = (result) => forkChartModel(result, { bucket: "hour" });
+
+  it("draws the other group dashed and flat at its level, named by it", () => {
+    const model = hourly(grouped());
+    expect(model.reference).toEqual({
+      value: 90,
+      name: "English",
+      from: model.from,
+      to: model.to,
+    });
+    expect(chartLabel(model)).toContain("against English, the other group");
+    renderChart(grouped());
+    const { series, options } = state.apex.at(-1);
+    const index = series.findIndex((s) => s.name === "English");
+    expect(index).toBeGreaterThan(0);
+    expect(series[index].data.every((point) => point.y === 90)).toBe(true);
+    expect(series[index].data).toHaveLength(model.path.length);
+    expect(options.stroke.dashArray[index]).toBe(4);
+    measure();
+    const label = screen
+      .getAllByTestId("why-fork-end-label")
+      .find((element) => element.dataset.role === "reference");
+    expect(within(label).getByTestId("why-fork-end-name")).toHaveTextContent(
+      "English",
+    );
+    expect(within(label).getByTestId("why-fork-end-value")).toHaveTextContent(
+      /^90/,
+    );
+  });
+
+  it("draws none for any other explanation", () => {
+    expect(hourly(explanation().result).reference).toBeNull();
+    expect(hourly(grouped({ label: " ", level: 90 })).reference).toBeNull();
+    const plain = [{ role: "overall", data: [] }];
+    expect(withReference(plain, { reference: null })).toBe(plain);
+    const level = referenceLevel(
+      { value: 90, name: "English", from: 1, to: 2 },
+      "%",
+    );
+    expect(level).toMatchObject({ role: "reference", ci: null, to: 2 });
+    expect(level.tip).toBe("English 90% · the other group, same days");
   });
 });

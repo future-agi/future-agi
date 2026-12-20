@@ -636,6 +636,7 @@ export function forkChartModel(
     cohorts,
     onset,
     counterfactual,
+    reference: referenceOf(result, from, end),
     rollout,
     // A daily point holds a whole day; the ramp's shares are hours.
     ramp: forkLines.length && bucket === "hour" ? rampOf(event?.ramp) : [],
@@ -667,6 +668,9 @@ export function chartLabel(model) {
       : "The number over time",
     ...(model?.counterfactual
       ? ["with what it would be had last week's kinds of requests come in"]
+      : []),
+    ...(model?.reference
+      ? [`against ${model.reference.name}, the other group`]
       : []),
     ...(model?.breaks ?? []).map((step) => `${step.label} break`),
     ...(isNumber(model?.markedAt) ? [MARKED_NOTE] : []),
@@ -820,7 +824,7 @@ function roleColor(theme, role, worse) {
         : theme.palette.text.primary;
   if (role === "with" || role === "withRange" || role === "movement")
     return hot;
-  if (role === "without" || role === "withoutRange") {
+  if (role === "without" || role === "withoutRange" || role === "reference") {
     return theme.palette.text.secondary;
   }
   if (role === "recovery") return theme.palette.status.success.solid;
@@ -929,6 +933,57 @@ export function withCounterfactual(series, model) {
   ];
 }
 
+/**
+ * A group comparison's other group as a reference line: flat at its level
+ * over the days the chart plots, named by the group ("English"), as the
+ * design draws the group the line is held against. Null for any other
+ * explanation.
+ */
+function referenceOf(result, from, to) {
+  const saved = result?.series?.reference;
+  const name = typeof saved?.label === "string" ? saved.label.trim() : "";
+  if (!name || !isNumber(saved?.level)) return null;
+  return { value: saved.level, name, from, to };
+}
+
+/**
+ * The reference line's level label, "English 90%", its tooltip saying it
+ * is the other group over the same days.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function referenceLevel(reference, unit) {
+  const value = formatValue(reference.value, unit);
+  return {
+    role: "reference",
+    name: reference.name,
+    value: reference.value,
+    ci: null,
+    from: reference.from,
+    to: reference.to,
+    tip: `${reference.name} ${value} · the other group, same days`,
+  };
+}
+
+/**
+ * `series` with a group comparison's reference line (model.reference) as
+ * one more line, flat at the other group's level on the same time grid as
+ * the others; `series` unchanged without one.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function withReference(series, model) {
+  const reference = model?.reference;
+  if (!reference) return series;
+  return [
+    ...series,
+    {
+      name: reference.name,
+      role: "reference",
+      type: "line",
+      data: model.path.map((point) => ({ x: point.x, y: reference.value })),
+    },
+  ];
+}
+
 // A re-score's two rulers: the same sessions scored by the version before
 // and the version after the eval's change.
 // eslint-disable-next-line react-refresh/only-export-components
@@ -983,9 +1038,12 @@ const isRuler = (role) => role === RULER_ROLES.OLD || role === RULER_ROLES.NEW;
 // Lines drawn thinner than the change's own, and lines always dashed: the
 // old version's ruler, never the re-scored one.
 const thinLine = (role) =>
-  role === "overall" || role === "counterfactual" || isRuler(role);
+  role === "overall" ||
+  role === "counterfactual" ||
+  role === "reference" ||
+  isRuler(role);
 const dashedLine = (role) =>
-  role === "counterfactual" || role === RULER_ROLES.OLD;
+  role === "counterfactual" || role === "reference" || role === RULER_ROLES.OLD;
 
 // The lines that draw what the chart reported, before and after the change.
 const REPORTED_ROLES = ["overall", "movement"];
@@ -1652,10 +1710,13 @@ export default function ForkChart({
   const unit = unitOf(result);
   const series = heldRateSeries(
     withRulers(
-      withCounterfactual(
-        observedSeries(
+      withReference(
+        withCounterfactual(
+          observedSeries(
+            model,
+            recovered?.kind === "recovery" ? timeOf(recovered.at) : null,
+          ),
           model,
-          recovered?.kind === "recovery" ? timeOf(recovered.at) : null,
         ),
         model,
       ),
@@ -1692,11 +1753,15 @@ export default function ForkChart({
   };
   const down = plot && rows ? rows : null;
   const placed = plot && scale ? scale : null;
-  // The levels: the groups', and a users verdict's what-if ("Same requests
-  // 73%").
-  const levels = model.counterfactual
-    ? [...model.forkLines, counterfactualLevel(model.counterfactual, unit)]
-    : model.forkLines;
+  // The levels: the groups', a users verdict's what-if ("Same requests
+  // 73%"), and a group comparison's other group ("English 90%").
+  const levels = [
+    ...model.forkLines,
+    ...(model.counterfactual
+      ? [counterfactualLevel(model.counterfactual, unit)]
+      : []),
+    ...(model.reference ? [referenceLevel(model.reference, unit)] : []),
+  ];
   // Only levels that run to the plot's right end are labelled there; levels
   // that end earlier stay in the legend.
   const reaching =

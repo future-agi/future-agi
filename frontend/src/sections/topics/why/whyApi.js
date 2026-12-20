@@ -1317,33 +1317,102 @@ export function metricLabel(explanation) {
   return measure ? `${topic} · ${measure}` : topic;
 }
 
-// A group comparison: the number on one group's sessions against the
-// rest's over the same days, split as a report's compare is (its `split`,
-// `{ lane, value, label }`: a prompt version or a model), instead of the
-// days after a change against the days before. The request says
-// `compare: "groups"`; the change reads the rest's level as `before` and
-// the group's as `after`. The design writes such a comparison with "vs".
+// A group comparison: the number on one group of sessions against another
+// over the same days ("Spanish vs English"), instead of the days after a
+// change against the days before. The request keeps `compare: { mode:
+// "groups" }` and its `split`, `{ key, a, b }`: an attribute and two of its
+// values, `a` the group asked about and `b` the one it is held against. The
+// change reads `b`'s level as `before` and `a`'s as `after`. The design
+// writes such a comparison with "vs".
 export const COMPARE_GROUPS = "groups";
 
 /**
- * The two groups of a group comparison, `{ a, b }`: the group's name
- * ("Prompt v2.4") and the rest's ("Other versions"); null for any other
+ * The two groups of a group comparison, `{ a, b, key }`: the group asked
+ * about ("Spanish"), the group it is held against ("English") and the
+ * attribute they differ by ("attr:language"); null for any other
  * explanation.
  */
 export function compareGroups(explanation) {
   const request = explanation?.request;
   const split = request?.split;
-  if (request?.compare !== COMPARE_GROUPS || !isRow(split)) return null;
-  const b = OTHER_GROUP[split.lane];
-  const a = isText(split.label) ? split.label.trim() : textOf(split.value);
-  return a && b ? { a, b } : null;
+  if (request?.compare?.mode !== COMPARE_GROUPS || !isRow(split)) return null;
+  const a = textOf(split.a);
+  const b = textOf(split.b);
+  return a && b ? { a, b, key: textOf(split.key) } : null;
+}
+
+/**
+ * Whether Compare can ask `explanation`'s number as two groups: a system
+ * metric, split by a span attribute, or a live topic's measure, split by a
+ * session attribute. An eval, an Ask answer and a saved report cannot be.
+ */
+export function canCompareGroups(explanation) {
+  const metric = explanation?.request?.metric ?? explanation?.metric;
+  if (metric?.type === "system_metric") return true;
+  return metric?.type === "topic_measure" && !isText(metric.run_id);
+}
+
+/**
+ * The split key an attribute typed into Compare names: "language" is the
+ * attribute "attr:language"; "attr:language" and "service_name" stay as
+ * typed. "" for nothing typed.
+ */
+export function groupKey(text) {
+  const key = textOf(text);
+  if (!key || key === "service_name" || key.startsWith("attr:")) return key;
+  return `attr:${key}`;
+}
+
+/**
+ * `body`, a request that asks a question again (Compare's "When it
+ * started"), as a group comparison of `a` against `b`, two values of the
+ * attribute `key` ("attr:language"). A scope's filters stay, except one on
+ * the same key; a release, a split day and a topic's live filters go, as
+ * the server refuses them with groups. Null without two different groups.
+ */
+export function groupsRequest(body, { key, a, b } = {}) {
+  const [one, other] = [textOf(a), textOf(b)];
+  if (!body || !textOf(key) || !one || !other) return null;
+  if (one.toLowerCase() === other.toLowerCase()) return null;
+  const asked = {
+    ...body,
+    compare: COMPARE_GROUPS,
+    split: { key: textOf(key), a: one, b: other },
+  };
+  delete asked.marker_id;
+  delete asked.split_at;
+  delete asked.topic_filters;
+  delete asked.filters_from;
+  const filters = listOf(body.scope?.filters).filter(
+    (item) => isRow(item) && item.key !== asked.split.key,
+  );
+  if (filters.length) asked.scope = { filters };
+  else delete asked.scope;
+  return asked;
+}
+
+/**
+ * The two sides of a group comparison as the design writes them, each
+ * group with the days both were read over: `{ before, after }`, e.g.
+ * "English sessions, Nov 25 – Dec 1" and "Spanish sessions, Nov 25 –
+ * Dec 1". A topic's groups are sessions; any other number's are named
+ * alone. Null for any other explanation.
+ */
+export function groupSides(explanation) {
+  const groups = compareGroups(explanation);
+  if (!groups) return null;
+  const metric = explanation?.request?.metric ?? explanation?.metric;
+  const unit = metric?.type === "topic_measure" ? " sessions" : "";
+  const days = windowLabel(explanation?.request);
+  const side = (name) => `${name}${unit}${days ? `, ${days}` : ""}`;
+  return { before: side(groups.b), after: side(groups.a) };
 }
 
 /**
  * The page title: the question, with the level before and after when
  * something moved, e.g. "Why did error rate rise from 2.1% to 35%?". A
  * group comparison asks about the gap: "Why is Refund status lower on
- * Prompt v2.4 than on other versions?".
+ * Spanish than on English?".
  */
 export function questionOf(explanation) {
   const result = explanation?.result;
@@ -1352,7 +1421,12 @@ export function questionOf(explanation) {
   if (groups && change) {
     const label = metricLabel(explanation) || "this number";
     const side = change.delta < 0 ? "lower" : "higher";
-    return `Why is ${label} ${side} on ${groups.a} than on ${groups.b.toLowerCase()}?`;
+    return `Why is ${label} ${side} on ${groups.a} than on ${groups.b}?`;
+  }
+  if (groups && result?.change) {
+    // Read, and no real gap between them.
+    const label = metricLabel(explanation) || "this number";
+    return `Is ${label} different on ${groups.a} and ${groups.b}?`;
   }
   if (!change) return shortQuestionOf(explanation);
   const label = metricLabel(explanation) || "this number";
@@ -1375,6 +1449,7 @@ export function shortQuestionOf(explanation) {
   if (groups && change) {
     return `Why is ${label} ${change.delta < 0 ? "lower" : "higher"} on ${groups.a}?`;
   }
+  if (groups && result?.change) return `Is ${label} different on ${groups.a}?`;
   if (change) return `Why did ${label} ${change.delta < 0 ? "drop" : "rise"}?`;
   // The change point ran and found nothing that moved.
   if (result?.change) return `Did ${label} change?`;
@@ -1421,6 +1496,12 @@ export function dayRange(first, last) {
 export function changeDayWindows(explanation) {
   const result = explanation?.result;
   if (!changeOf(result)) return null;
+  if (compareGroups(explanation)) {
+    // Two groups read over the same days: both sides are the window, and
+    // nothing changed at a time.
+    const days = windowLabel(explanation?.request);
+    return days ? { before: days, after: days, from: "" } : null;
+  }
   const segments = Array.isArray(result.change.segments)
     ? result.change.segments
     : [];
@@ -1483,14 +1564,13 @@ export function deltaTip(explanation) {
   const change = changeOf(result);
   if (!change) return "";
   const unit = unitOf(result);
-  const groups = compareGroups(explanation);
-  if (groups) {
-    // The rest against the group, same days: "91% vs 55% · Other versions
-    // vs Prompt v2.4, Dec 12–18".
+  const sides = groupSides(explanation);
+  if (sides) {
+    // The group held against, then the group asked about, same days, as
+    // the design writes it: "90% vs 55% · English sessions, Dec 6 – 19 vs
+    // Spanish sessions, Dec 6 – 19".
     const pair = formatPair(change.before, change.after, unit).join(" vs ");
-    const days = windowLabel(explanation?.request);
-    const sides = `${groups.b} vs ${groups.a}${days ? `, ${days}` : ""}`;
-    return `${pair} · ${sides}`;
+    return `${pair} · ${sides.before} vs ${sides.after}`;
   }
   const levels = formatPair(change.before, change.after, unit).join(" → ");
   const windows = changeDayWindows(explanation);
@@ -2020,11 +2100,16 @@ export function waterfallModel(result) {
   head.head = true;
   const beforeShown = Number(before.toFixed(digits)) + 0;
   const afterShown = Number((beforeShown + total).toFixed(digits)) + 0;
+  // A group comparison names its ends by the groups ("English",
+  // "Spanish"), as the design's waterfall does, never Before and After.
+  const endLabel = (row, fallback) =>
+    isText(row?.group) && isText(row?.label) ? row.label.trim() : fallback;
+  const lastAnchor = anchors.length > 1 ? anchors[anchors.length - 1] : null;
   const columns = [
     {
       key: "before",
       kind: "anchor",
-      label: "Before",
+      label: endLabel(anchors[0], "Before"),
       value: before,
       shown: beforeShown,
     },
@@ -2045,7 +2130,7 @@ export function waterfallModel(result) {
   columns.push({
     key: "after",
     kind: "anchor",
-    label: "After",
+    label: endLabel(lastAnchor, "After"),
     value: after,
     shown: afterShown,
   });

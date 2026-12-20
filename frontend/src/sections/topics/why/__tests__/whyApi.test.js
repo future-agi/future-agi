@@ -34,7 +34,9 @@ import {
   familyWord,
   formatValue,
   forwardedState,
+  groupSides,
   groupSources,
+  groupsRequest,
   checkedFooter,
   headlineOf,
   heldRange,
@@ -2794,38 +2796,133 @@ describe("verdictSentence", () => {
 });
 
 describe("A group comparison", () => {
-  // The number on Prompt v2.4's sessions against other versions', same
-  // days: the request names the split as a report's compare does.
-  const grouped = (split = { lane: "prompt", value: "v24", label: "v2.4" }) => {
+  // Spanish sessions against English ones, same days. The engine keeps the
+  // request as `compare: { mode: "groups" }` with the split's key and its
+  // two values (it replaced the earlier sketch of a group against "the
+  // rest" by prompt or model, which no request ever held).
+  const SPLIT = { key: "attr:language", a: "Spanish", b: "English" };
+  const grouped = (split = SPLIT, metric = null) => {
     const base = explanation();
     return {
       ...base,
-      request: { ...base.request, compare: "groups", split },
+      request: {
+        ...base.request,
+        ...(metric ? { metric } : {}),
+        compare: { mode: "groups" },
+        split,
+      },
     };
   };
 
-  it("names its two groups, the group and the rest", () => {
+  it("names its two groups and the attribute they differ by", () => {
     expect(compareGroups(grouped())).toEqual({
-      a: "v2.4",
-      b: "Other versions",
+      a: "Spanish",
+      b: "English",
+      key: "attr:language",
     });
-    expect(
-      compareGroups(grouped({ lane: "model", value: "claude-haiku-5-5" })),
-    ).toEqual({ a: "claude-haiku-5-5", b: "Other models" });
     expect(compareGroups(explanation())).toBeNull();
-    expect(compareGroups(grouped({ lane: "tool", value: "x" }))).toBeNull();
+    expect(compareGroups(grouped({ key: "attr:language", a: "x" }))).toBeNull();
+    // A release comparison is not a group comparison.
+    const released = grouped();
+    released.request.compare = { mode: "before_marker" };
+    expect(compareGroups(released)).toBeNull();
   });
 
   it("asks about the gap, and writes the two levels with vs", () => {
     expect(questionOf(grouped())).toBe(
-      "Why is Task completion lower on v2.4 than on other versions?",
+      "Why is Task completion lower on Spanish than on English?",
     );
     expect(shortQuestionOf(grouped())).toBe(
-      "Why is Task completion lower on v2.4?",
+      "Why is Task completion lower on Spanish?",
     );
+    // The group held against first, as the design's tooltip writes it.
     expect(deltaTip(grouped())).toBe(
-      "92% vs 61% · Other versions vs v2.4, Nov 18 – Dec 1",
+      "92% vs 61% · English, Nov 18 – Dec 1 vs Spanish, Nov 18 – Dec 1",
     );
+    const topic = { type: "topic_measure", id: "resolution_rate" };
+    expect(groupSides(grouped(SPLIT, topic))).toEqual({
+      before: "English sessions, Nov 18 – Dec 1",
+      after: "Spanish sessions, Nov 18 – Dec 1",
+    });
+    expect(groupSides(explanation())).toBeNull();
+  });
+
+  it("asks whether the groups differ when no real gap was found", () => {
+    const base = grouped();
+    const flat = {
+      ...base,
+      result: {
+        ...base.result,
+        change: { onset: null, segments: [], is_noise: true },
+      },
+    };
+    expect(questionOf(flat)).toBe(
+      "Is Task completion different on Spanish and English?",
+    );
+    expect(shortQuestionOf(flat)).toBe(
+      "Is Task completion different on Spanish?",
+    );
+  });
+
+  it("reads both groups over the same days, with no day it started", () => {
+    expect(changeDayWindows(grouped())).toEqual({
+      before: "Nov 18 – Dec 1",
+      after: "Nov 18 – Dec 1",
+      from: "",
+    });
+  });
+
+  it("names the waterfall's ends by the groups", () => {
+    const model = waterfallModel({
+      cause_event_id: null,
+      verdict: { kind: "cause" },
+      series: { unit: "%" },
+      waterfall: [
+        { kind: "anchor", label: "English", value: 90, group: "b" },
+        { kind: "step", label: "Model m-new", d: -32, event_id: null },
+        { kind: "rest", label: "Not explained", d: -3, leads: null },
+        { kind: "anchor", label: "Spanish", value: 55, group: "a" },
+      ],
+    });
+    const labels = model.columns.map((column) => column.label);
+    expect(labels).toEqual([
+      "English",
+      "Model m-new",
+      "Not explained",
+      "Spanish",
+    ]);
+  });
+
+  it("asks a question again as two groups, without a release or a day", () => {
+    const body = {
+      project_id: "p1",
+      metric: { type: "system_metric", id: "error_rate" },
+      start: "2026-11-18T00:00:00Z",
+      end: "2026-12-02T00:00:00Z",
+      bucket: "day",
+      compare: "before_marker",
+      marker_id: "m1",
+      split_at: "2026-11-25T00:00:00Z",
+      scope: {
+        filters: [
+          { key: "attr:language", op: "eq", value: "German" },
+          { key: "service_name", op: "eq", value: "api" },
+        ],
+      },
+    };
+    expect(groupsRequest(body, { ...SPLIT, a: " Spanish " })).toEqual({
+      project_id: "p1",
+      metric: { type: "system_metric", id: "error_rate" },
+      start: "2026-11-18T00:00:00Z",
+      end: "2026-12-02T00:00:00Z",
+      bucket: "day",
+      compare: "groups",
+      split: SPLIT,
+      scope: { filters: [{ key: "service_name", op: "eq", value: "api" }] },
+    });
+    expect(groupsRequest(body, { ...SPLIT, b: "spanish" })).toBeNull();
+    expect(groupsRequest(body, { ...SPLIT, key: "" })).toBeNull();
+    expect(groupsRequest(null, SPLIT)).toBeNull();
   });
 });
 

@@ -785,6 +785,88 @@ describe("Custom", () => {
   });
 });
 
+describe("Two groups", () => {
+  const SPLIT = { key: "attr:language", a: "Spanish", b: "English" };
+  const errors = () => {
+    const base = explanation();
+    return explanation({
+      request: {
+        ...base.request,
+        metric: { type: "system_metric", id: "error_rate" },
+      },
+    });
+  };
+  const grouped = () => {
+    const base = errors();
+    return {
+      ...base,
+      request: { ...base.request, compare: { mode: "groups" }, split: SPLIT },
+    };
+  };
+
+  it("compares one group of sessions with another over the same days", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e5", status: "pending" } },
+    });
+    renderMenu("Member", errors());
+    fireEvent.click(compareButton());
+    fireEvent.click(await screen.findByTestId("why-compare-groups"));
+    const go = await screen.findByTestId("why-compare-groups-go");
+    // Off until two different groups of one attribute are typed.
+    expect(go).toBeDisabled();
+    fireEvent.change(screen.getByTestId("why-compare-groups-key"), {
+      target: { value: "language" },
+    });
+    fireEvent.change(screen.getByTestId("why-compare-groups-a"), {
+      target: { value: "Spanish" },
+    });
+    fireEvent.change(screen.getByTestId("why-compare-groups-b"), {
+      target: { value: "spanish" },
+    });
+    expect(go).toBeDisabled();
+    fireEvent.change(screen.getByTestId("why-compare-groups-b"), {
+      target: { value: "English" },
+    });
+    expect(go).toBeEnabled();
+    fireEvent.click(go);
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(axios.post).toHaveBeenCalledWith("/tracer/why/explanations/", {
+      project_id: "p1",
+      metric: { type: "system_metric", id: "error_rate" },
+      start: "2026-11-18T00:00:00+00:00",
+      end: "2026-12-02T00:00:00+00:00",
+      bucket: "hour",
+      compare: "groups",
+      split: SPLIT,
+    });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Comparing Spanish with English over the same days.",
+      { variant: "info" },
+    );
+    expect(await screen.findByText("opened e5")).toBeInTheDocument();
+  });
+
+  it("is not offered for an eval, which the server cannot split", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    renderMenu();
+    fireEvent.click(compareButton());
+    await screen.findByTestId("why-compare-auto");
+    expect(screen.queryByTestId("why-compare-groups")).toBeNull();
+  });
+
+  it("names the two groups it compares, with their days on hover", () => {
+    expect(compareValue(grouped())).toBe("Spanish vs English");
+    expect(compareTip(grouped())).toBe(
+      "English, Nov 18 – Dec 1 vs Spanish, Nov 18 – Dec 1",
+    );
+  });
+});
+
 describe("recentMarkers", () => {
   it("keeps the 10 newest from the last 30 days, latest first", () => {
     const now = Date.parse("2026-12-07T00:00:00Z");
