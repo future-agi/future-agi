@@ -23,7 +23,10 @@ from typing import Any
 
 import structlog
 from django.core.cache import cache
+from django.core.exceptions import ImproperlyConfigured
 from django.utils import timezone
+
+from tfc.ee_loader import is_cloud_env
 
 logger = structlog.get_logger(__name__)
 
@@ -90,12 +93,29 @@ def _ephemeral_keys_enabled() -> bool:
     return _env_truthy("AGENTCC_SANDBOX_EPHEMERAL_KEYS", default=True)
 
 
+def _cloud_deployment() -> str:
+    try:
+        from django.conf import settings
+
+        return str(getattr(settings, "CLOUD_DEPLOYMENT", "") or "")
+    except ImproperlyConfigured:
+        return os.environ.get("CLOUD_DEPLOYMENT", "")
+
+
 def _ephemeral_keys_required() -> bool:
-    # Off by default: non-calling launches switch to a per-run
-    # ``reading_model_credentials`` token on ``None``, while calling launches
-    # fall back to ``AGENTCC_HARNESS_API_KEY`` unless this flag is enabled to
-    # fail closed with HTTP 503.
-    return _env_truthy("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", default=False)
+    """Whether a sandbox launch must refuse (HTTP 503) rather than fall back to
+    the shared ``AGENTCC_HARNESS_API_KEY`` when its per-run key cannot be minted.
+
+    ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` decides when it is set to a
+    non-blank value, in either direction (``false`` is the Cloud rollback).
+    Unset or blank, it is on when ``CLOUD_DEPLOYMENT`` names a Future AGI Cloud
+    region and off on a self-hosted install, where no platform organization may
+    resolve and every calling launch would be refused.
+    """
+    raw = (os.environ.get("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY") or "").strip()
+    if raw:
+        return raw.lower() in {"1", "true", "yes", "on"}
+    return is_cloud_env(_cloud_deployment())
 
 
 def _sandbox_key_max_spend_usd(override: float | None = None) -> float:
@@ -739,8 +759,9 @@ def issue_ephemeral_sandbox_key(
     control-plane key ownership checks without claiming a person UUID identity.
     ``speech_relay`` and ``platform_funded`` are explicit server-side flags; any
     reserved keys in ``extra_metadata`` are stripped.
-    Returns ``None`` when the key cannot be created and
-    ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` is not true (the default);
+    Returns ``None`` when the key cannot be created and per-run keys are not
+    required (``_ephemeral_keys_required``: off by default on a self-hosted
+    install, on by default on Future AGI Cloud);
     non-calling sandbox launches switch to a per-run ``reading_model_credentials``
     token on ``None`` while calling launches keep the deployment's
     ``AGENTCC_HARNESS_API_KEY``. Raises ``HostedHarnessError`` (503) directly
