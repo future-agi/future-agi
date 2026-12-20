@@ -64,10 +64,6 @@ ENVIRONMENT_STORAGE_PREFIXES: tuple[str, ...] = (
 NON_ENVIRONMENT_PRIVATE_PREFIXES: dict[str, str] = {
     "agent-fix/": "Agent fix-run artifacts owned by the agent-fix service.",
     "code-archives/": "Connected repository and uploaded agent code archives.",
-    "compare/": (
-        "Dataset comparison page snapshots owned by model_hub, keyed by "
-        "comparison id, removed by compare_cleanup after COMPARE_MAX_AGE_SECONDS."
-    ),
     "falcon-ai/": "Falcon AI assistant uploads owned by ee.falcon_ai.",
     "agent-contracts/": "Agent contract artifacts owned by agent contracts.",
     "knowledge-base/": "Knowledge base documents owned by model_hub.",
