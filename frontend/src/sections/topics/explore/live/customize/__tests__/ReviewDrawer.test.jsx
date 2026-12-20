@@ -43,6 +43,7 @@ import ReviewDrawer from "../ReviewDrawer";
 import {
   dailySpan,
   mergeTargets,
+  reviewMergedText,
   reviewTotals,
   sharedSpan,
 } from "../reviewModel";
@@ -305,5 +306,19 @@ describe("reviewModel", () => {
     });
     expect(sharedSpan([a, { ...a, daily_end: "2026-12-16" }])).toBeNull();
     expect(sharedSpan([])).toBeNull();
+  });
+
+  // "Its 1 calls move there" read wrong: one unit is counted in the singular.
+  it("says how many units a merge moves, one or many", () => {
+    const units = { one: "call", many: "calls" };
+    const topic = { name: "Book an appointment" };
+    const one = reviewMergedText({ name: "Records", sessions: 1 }, topic, units);
+    const many = reviewMergedText({ name: "Lab", sessions: 12 }, topic, units);
+    expect(one).toBe(
+      "Merged “Records” into “Book an appointment”. Its 1 call moves there after the next sort run, in about 10 minutes.",
+    );
+    expect(many).toBe(
+      "Merged “Lab” into “Book an appointment”. Its 12 calls move there after the next sort run, in about 10 minutes.",
+    );
   });
 });

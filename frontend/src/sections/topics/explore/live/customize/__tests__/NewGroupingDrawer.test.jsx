@@ -43,6 +43,7 @@ import {
   attributePicks,
   failedText,
   groupByOptions,
+  groupingBody,
   groupingName,
   groupingPicks,
   previewGroups,
@@ -50,6 +51,7 @@ import {
   readyText,
   seedLabels,
   sortingPct,
+  splitAttribute,
   useLensReady,
 } from "../lensModel";
 
@@ -77,6 +79,7 @@ beforeEach(() => {
   h.preview = { data: undefined };
   h.pricing = { data: undefined };
   h.start.mockResolvedValue({ preview_id: "pv1" });
+  h.rows.mockResolvedValue({ rows: [] });
   h.create.mockResolvedValue({ lens_id: "area", status: "sorting" });
 });
 
@@ -105,8 +108,11 @@ describe("New grouping", () => {
     const create = screen.getByRole("button", { name: "Create grouping" });
     expect(screen.getByText("No credits on this deployment")).toBeVisible();
     expect(create).toBeDisabled();
-    expect(create).toHaveAttribute(
-      "title",
+    // Why it waits is a tooltip on the button's wrapper (a disabled button
+    // gets no hover), not a bare title on the button.
+    expect(create).not.toHaveAttribute("title");
+    fireEvent.mouseOver(create.parentElement);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Preview the grouping first: it is created once you have seen its groups",
     );
     // A preview still running keeps it off.
@@ -180,14 +186,135 @@ describe("New grouping", () => {
       await screen.findByRole("button", { name: "Show examples" }),
     );
     expect(await screen.findByText("“Where is my invoice?”")).toBeVisible();
+    // Examples come from the finished preview's groups, with no model.
     expect(h.rows).toHaveBeenCalledWith({
       project_id: "p1",
       question: "Which product area is it about?",
       mode: "auto",
       labels: [],
       sample_size: 5,
+      preview_id: "pv1",
+      page: 0,
     });
-    expect(screen.getByRole("button", { name: "More examples" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "More examples" }));
+    await waitFor(() => expect(h.rows).toHaveBeenCalledTimes(2));
+    expect(h.rows.mock.calls[1][0]).toMatchObject({ page: 1 });
+  });
+
+  // Examples that can't be read say why under the preview, which stays;
+  // a later change of the groups still says the preview is stale.
+  it("says why examples failed under the preview, keeping it", async () => {
+    h.preview = {
+      data: {
+        status: "done",
+        sampled: 500,
+        topics: [
+          { lens: "preview", name: "Billing", sessions: 300 },
+          { lens: "preview", name: "Shipping", sessions: 200 },
+        ],
+      },
+    };
+    h.rows.mockRejectedValue({
+      response: {
+        data: {
+          message:
+            "Examples need a model, and this deployment can't reach one. Preview the grouping to see its groups.",
+        },
+      },
+    });
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: /Product area/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show examples" }),
+    );
+    expect(
+      await screen.findByText(/Examples need a model, and this deployment/),
+    ).toBeVisible();
+    expect(screen.getByText("Product area · 2 groups")).toBeVisible();
+    expect(screen.queryByText(/Try again shortly/)).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Use my list" }));
+    expect(
+      screen.getByText(
+        "Your groups changed. Preview again to see them on a sample of 500 sessions.",
+      ),
+    ).toBeVisible();
+  });
+
+  // The design's split plan: an attribute pick makes one group per value,
+  // read from what units store, so its preview and Create carry the key.
+  it("splits an attribute pick by its values in the preview and Create", async () => {
+    h.pricing = {
+      data: {
+        suggested: [
+          {
+            key: "repo.language",
+            label: "Repo language",
+            type: "attribute",
+            distinct: 4,
+          },
+        ],
+      },
+    };
+    h.preview = {
+      data: {
+        status: "done",
+        sampled: 500,
+        topics: [
+          { lens: "preview", name: "python", sessions: 220 },
+          { lens: "preview", name: "go", sessions: 140 },
+          { lens: "preview", name: "rust", sessions: 90 },
+          { lens: "preview", name: "java", sessions: 50 },
+        ],
+      },
+    };
+    const { onClose } = setup();
+    fireEvent.click(screen.getByRole("button", { name: /Repo language/ }));
+    await waitFor(() => expect(h.start).toHaveBeenCalledTimes(1));
+    expect(h.start).toHaveBeenCalledWith({
+      project_id: "p1",
+      name: "Repo language",
+      question: "Which Repo language is it?",
+      mode: "auto",
+      labels: [],
+      attribute: "repo.language",
+    });
+    expect(await screen.findByText("Repo language · 4 groups")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Create grouping" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(h.create).toHaveBeenCalledWith({
+      project_id: "p1",
+      name: "Repo language",
+      question: "Which Repo language is it?",
+      mode: "auto",
+      labels: [],
+      attribute: "repo.language",
+    });
+  });
+
+  // "Use my list" groups by your list, as the design's plan does, so the
+  // attribute is not sent.
+  it("drops the attribute when you use your own list", async () => {
+    h.pricing = {
+      data: {
+        suggested: [
+          { key: "plan", label: "Plan", type: "attribute", distinct: 3 },
+        ],
+      },
+    };
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: /Plan/ }));
+    await waitFor(() => expect(h.start).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("radio", { name: "Use my list" }));
+    const box = screen.getByRole("textbox", { name: "Add a group" });
+    fireEvent.change(box, { target: { value: "Free" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(h.start).toHaveBeenCalledTimes(2));
+    expect(h.start.mock.calls[1][0]).not.toHaveProperty("attribute");
+    expect(h.start.mock.calls[1][0]).toMatchObject({
+      mode: "list",
+      labels: ["Free"],
+    });
   });
 
   it("uses your own list of groups, typed as chips", async () => {
@@ -307,8 +434,8 @@ describe("New grouping", () => {
     expect(screen.queryByText(/Try again/)).toBeNull();
     const create = screen.getByRole("button", { name: "Create grouping" });
     expect(create).toBeDisabled();
-    expect(create).toHaveAttribute(
-      "title",
+    fireEvent.mouseOver(create.parentElement);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "This grouping sorts with a model, and none can be reached",
     );
   });
@@ -501,6 +628,7 @@ describe("lensModel", () => {
       {
         id: "attr:plan",
         name: "plan",
+        attribute: "plan",
         question: "Which plan is it?",
         icon: "solar:tag-linear",
         meta: "4 values",
@@ -509,6 +637,7 @@ describe("lensModel", () => {
       {
         id: "attr:ide",
         name: "IDE",
+        attribute: "ide",
         question: "Which IDE is it?",
         icon: "solar:tag-linear",
         meta: null,
@@ -539,6 +668,31 @@ describe("lensModel", () => {
         { name: "Shipping" },
       ]),
     ).toEqual(["Billing", "Shipping"]);
+  });
+  it("splits by a pick's attribute only while Topics finds the groups", () => {
+    const pick = { id: "attr:plan", attribute: "plan" };
+    expect(splitAttribute(pick, "auto")).toBe("plan");
+    expect(splitAttribute(pick, "list")).toBeNull();
+    expect(splitAttribute({ id: "area" }, "auto")).toBeNull();
+    expect(splitAttribute(null, "auto")).toBeNull();
+    const base = { projectId: "p1", question: "Which plan is it?" };
+    expect(
+      groupingBody({ ...base, mode: "auto", chips: ["x"], attribute: "plan" }),
+    ).toEqual({
+      project_id: "p1",
+      question: "Which plan is it?",
+      mode: "auto",
+      labels: [],
+      attribute: "plan",
+    });
+    expect(
+      groupingBody({ ...base, mode: "list", chips: ["Free"], attribute: null }),
+    ).toEqual({
+      project_id: "p1",
+      question: "Which plan is it?",
+      mode: "list",
+      labels: ["Free"],
+    });
   });
   it("never lists a suggestion named like a fixed pick twice", () => {
     const picks = attributePicks({

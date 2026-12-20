@@ -485,6 +485,63 @@ def test_a_new_grouping_merges_into_stored_readings(project, config, world):
     assert fact.reads == 1
 
 
+# ─── A grouping split by an attribute ────────────────────────────────────────
+PLAN_LENS = {
+    "id": "plan",
+    "name": "Plan",
+    "question": "Which Plan is it?",
+    "mode": "list",
+    "labels": ["pro", "free"],
+    "attribute": "plan",
+}
+
+
+@pytest.mark.django_db
+def test_a_new_attribute_grouping_sorts_stored_units_with_no_reading(
+    project, config, world
+):
+    TopicConfig.objects.filter(pk=config.pk).update(lenses=["want", PLAN_LENS])
+    pro = Topic.objects.create(project=project, lens="plan", name="pro")
+    store.upsert_fact(project, "sessions", "s1", attrs={"plan": "Pro"})
+    store.upsert_fact(project, "sessions", "s2", attrs={"plan": "enterprise"})
+    world.billing = Billing(cap=True)
+
+    result = drain.drain_units(
+        str(project.id), ["s1", "s2"], reason="backfill", lenses=["plan"]
+    )
+
+    assert result["read"] == 2
+    assert result["paused"] is False
+    # Nothing is loaded, read with a model, or charged.
+    assert world.loaded == []
+    assert world.read_calls == []
+    assert world.billing.charged == []
+    assert _fact(project, "s1").lens_readings["plan"] == {
+        "answer": "Pro",
+        "label": "pro",
+    }
+    assert _fact(project, "s2").lens_readings["plan"]["label"] == "Other"
+    rows = TopicAssignment.objects.filter(project=project, lens="plan")
+    placed = dict(rows.values_list("unit_id", "topic_id"))
+    assert placed == {"s1": pro.pk, "s2": None}
+
+
+@pytest.mark.django_db
+def test_the_sweep_labels_an_attribute_grouping_by_the_units_value(
+    project, config, world
+):
+    TopicConfig.objects.filter(pk=config.pk).update(lenses=["want", PLAN_LENS])
+    pro = Topic.objects.create(project=project, lens="plan", name="pro")
+
+    drain.drain_units(str(project.id), ["s3"], reason="backfill")
+
+    # The model said "On the pro plan"; the unit stores plan "pro".
+    fact = _fact(project, "s3")
+    assert fact.lens_readings["plan"] == {"answer": "pro", "label": "pro"}
+    assignment = TopicAssignment.objects.get(project=project, lens="plan", fact=fact)
+    assert assignment.topic_id == pro.pk
+
+
 # ─── Pieces ──────────────────────────────────────────────────────────────────
 def test_enabled_lenses():
     custom = {"id": "c1", "question": "Which plan?", "enabled": True}
