@@ -310,7 +310,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("model_hub", "0145_automation_rule_destinations_and_receipts"),
+        ("model_hub", "0147_merge_skills_assist_revise_and_webhooks"),
     ]
 
     operations = [
