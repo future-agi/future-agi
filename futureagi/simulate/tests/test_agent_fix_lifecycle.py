@@ -1601,11 +1601,13 @@ def test_drop_variation_rows_locks_suite_version_and_rechecks_newer_epoch():
     mock_sv_qs.filter.return_value.first.side_effect = lambda: events.append("lock_sv")
 
     mock_run_qs = MagicMock()
+
     def check_newer(**kwargs):
         events.append("check_newer")
         res = MagicMock()
         res.exists.return_value = True
         return res
+
     mock_run_qs.filter.side_effect = check_newer
 
     with (

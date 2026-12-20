@@ -17,11 +17,11 @@ from django.utils import timezone
 
 from model_hub.models.develop_dataset import Row
 from simulate.models import (
-    HarnessSuiteVersion,
     AgentFixCandidate,
     AgentFixRun,
     HarnessAgentVersionRuntime,
     HarnessSuiteMember,
+    HarnessSuiteVersion,
     HostedHarnessJob,
     HostedHarnessScenario,
     Scenarios,
