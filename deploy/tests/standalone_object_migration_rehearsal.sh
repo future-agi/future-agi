@@ -189,6 +189,10 @@ stop_container() {
 # container name: TO's [program:objects] command line on $VOLUME, as the
 # objects user, listening on its own loopback (127.0.0.1:9007).
 start_to_store() {
+  # bin/start creates the versioning directory before the store starts; this helper runs the store
+  # command directly, and --restore-legacy moves the directory aside, so create it here the same way.
+  docker run --rm --label "$LABEL=$ID" --network none --user 0:0 -v "$VOLUME:/data" --entrypoint sh "$TO_IMAGE" \
+    -c "install -d -m 0700 -o 18061 -g 18061 /data/objects-versions"
   docker run -d --name "$1" --label "$LABEL=$ID" --network none --user 18061:18061 \
     -e HOME=/nonexistent --env-file "$WORK/store.env" -v "$VOLUME:/data" \
     --entrypoint "${objects_cmd[0]}" "$TO_IMAGE" "${objects_cmd[@]:1}" >/dev/null
