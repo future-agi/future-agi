@@ -180,9 +180,7 @@ def _run_batched_clear(
 
     def _chat_by_call(chunk_ids):
         counts["chat_fetch"] += 1
-        return {
-            cid: [dict(row) for row in chat_rows.get(cid, [])] for cid in chunk_ids
-        }
+        return {cid: [dict(row) for row in chat_rows.get(cid, [])] for cid in chunk_ids}
 
     class _FakeSDKSendModel:
         class objects:
