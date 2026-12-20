@@ -907,7 +907,12 @@ def diagnose_build_failure(
         seed_decision,
     )
 
-    seed_fields = seed_decision(failure)
+    stored_public_code = str(failure.get("public_code") or "").strip()
+    seed_fields = (
+        None
+        if stored_public_code and stored_public_code != "world_seed_failed"
+        else seed_decision(failure)
+    )
     if seed_fields is not None:
         return {
             "owner": "environment",

@@ -937,6 +937,21 @@ _SEED_FIELDS = {
             {},
             "agent_crashed_on_start",
         ),
+        (
+            "exit_code_2_refusal_excluded",
+            {
+                "domain": "environment",
+                "stage": "validating_environment",
+                "code": "seed_failed",
+                "cause": "unknown",
+                "details": {"process_logs": _SEED_LINE},
+            },
+            2,
+            None,
+            False,
+            {},
+            "internal_error",
+        ),
     ],
 )
 def test_seed_decision_parity_across_gateway_attribution_and_diagnosis(
@@ -1061,3 +1076,32 @@ def test_attribute_has_no_legacy_joined_log_seed_fallback():
     )
     assert verdict.attribution == Attribution.PLATFORM_INTERNAL
     assert verdict.code == "internal_error"
+
+
+def test_diagnose_honours_stored_non_seed_public_code_without_exit_code():
+    preexisting_exit_2_row = {
+        "domain": "environment",
+        "stage": "validating_environment",
+        "code": "seed_failed",
+        "cause": "unknown",
+        "public_code": "internal_error",
+        "details": {"process_logs": _SEED_LINE},
+    }
+    diag = diagnose_build_failure(preexisting_exit_2_row)
+    assert diag is not None
+    assert diag["code"] != "world_seed_failed"
+    assert diag["cause"] != "world_seed_failed"
+    assert "starting data" not in diag["message"].lower()
+    assert "starting data" not in diag["action_hint"].lower()
+
+    gated_row = {
+        "domain": "environment",
+        "stage": "generating_environment",
+        "code": "authoring_failed",
+        "public_code": "world_seed_failed",
+        "details": {"process_logs": _SEED_LINE},
+    }
+    gated_diag = diagnose_build_failure(gated_row)
+    assert gated_diag is not None
+    assert gated_diag["code"] != "world_seed_failed"
+    assert gated_diag["cause"] != "world_seed_failed"

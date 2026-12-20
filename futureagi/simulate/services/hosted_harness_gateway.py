@@ -4324,6 +4324,7 @@ def _apply_failure_attribution(
     else:
         attempt.incident_ref = None
     base_failure = strip_untrusted_public_keys(attempt.terminal_failure)
+    base_failure.pop("exit_code", None)
     persisted_reason_code = (
         effective_guest.reason_code
         if effective_guest is not None
@@ -4346,6 +4347,11 @@ def _apply_failure_attribution(
         "public_code": verdict.code,
         **({"public_fields": verdict.fields} if verdict.fields else {}),
         **({"public_language": verdict.language} if verdict.language else {}),
+        **(
+            {"exit_code": exit_code}
+            if isinstance(exit_code, int) and not isinstance(exit_code, bool)
+            else {}
+        ),
         **(
             {"reason_code": persisted_reason_code}
             if persisted_reason_code

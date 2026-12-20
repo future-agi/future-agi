@@ -1654,7 +1654,17 @@ def seed_decision(
     """
     if not isinstance(failure, Mapping) or not failure:
         return None
-    if exit_code == 2:
+    raw_exit_code = failure.get("exit_code")
+    effective_exit_code = (
+        exit_code
+        if exit_code is not None
+        else (
+            raw_exit_code
+            if isinstance(raw_exit_code, int) and not isinstance(raw_exit_code, bool)
+            else None
+        )
+    )
+    if effective_exit_code == 2:
         return None
 
     raw_code = str(failure.get("code") or "").strip() or None
@@ -2131,6 +2141,16 @@ def _verdict_from_failure_dict(
 ) -> FailureVerdict:
     # Strip any untrusted platform-reserved keys before deriving a verdict.
     safe_failure = strip_untrusted_public_keys(failure)
+    raw_exit_code = safe_failure.get("exit_code")
+    effective_exit_code = (
+        exit_code
+        if exit_code is not None
+        else (
+            raw_exit_code
+            if isinstance(raw_exit_code, int) and not isinstance(raw_exit_code, bool)
+            else None
+        )
+    )
     raw_code = str(safe_failure.get("code") or "").strip() or None
     raw_cause = str(safe_failure.get("cause") or "").strip() or None
     raw_guest_cause = str(safe_failure.get("guest_cause") or "").strip() or None
@@ -2160,7 +2180,7 @@ def _verdict_from_failure_dict(
             is_harness_owned and raw_cause in _GUEST_V1_CAUSE_MAP
         ):
             return attribute(
-                exit_code=exit_code,
+                exit_code=effective_exit_code,
                 platform_cause=raw_cause,
                 guest=None,
                 preflight_reason=raw_preflight,
@@ -2186,7 +2206,7 @@ def _verdict_from_failure_dict(
     ):
         # Direct PublicFailureCode stored on failure dict (e.g. from preflight or adaptation).
         return attribute(
-            exit_code=exit_code,
+            exit_code=effective_exit_code,
             platform_cause=None,
             guest=None,
             preflight_reason=raw_code,
@@ -2198,7 +2218,7 @@ def _verdict_from_failure_dict(
     guest = enrich_guest_from_failure_dict(guest, safe_failure)
 
     return attribute(
-        exit_code=exit_code,
+        exit_code=effective_exit_code,
         platform_cause=platform_cause,
         guest=guest,
         preflight_reason=raw_preflight,
