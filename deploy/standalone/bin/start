@@ -47,7 +47,7 @@ OBJECTS_COMMAND='/opt/futureagi/bin/objects-store versitygw --port 127.0.0.1:900
 # bin/objects-store makes). Such a tree stays exactly as it is, ownership and
 # modes included, until deploy/standalone/migrate-object-store moves it: the
 # release it came from reads it as it was. bin/objects-store runs as
-# `objects`, which may not be able to look inside it (v1.66 and earlier ran
+# `objects`, which may not be able to look inside it (v1.67 and earlier ran
 # MinIO as root on a 0700 directory), so the flag tells it.
 detect_legacy_minio() {
   local dir="$1"

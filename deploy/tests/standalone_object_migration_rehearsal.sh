@@ -7,7 +7,7 @@
 # FROM is futureagi/standalone:v1.68.0, pinned by digest (or
 # OBJECT_MIGRATION_FROM_IMAGE, any release that bundles MinIO): its bundled
 # MinIO writes the objects, through FROM's own storage code, and runs as FROM
-# runs it (as root on a root-owned /data/objects up to v1.66, as `objects` on
+# runs it (as root on a root-owned /data/objects up to v1.67, as `objects` on
 # an objects-owned one later). TO is the image under
 # test (default futureagi/standalone:local, the image the job built). Every
 # container, network and volume is the rehearsal's own and is removed at the
@@ -159,8 +159,8 @@ on_volume() {
     --entrypoint sh "$TO_IMAGE" -c "$2"
 }
 
-# The uid:gid FROM runs its MinIO as: `objects` (18061) when its
-# [program:objects] says user=objects, else root (v1.66 and earlier).
+# The uid:gid FROM runs its MinIO as: its `objects` user when its
+# [program:objects] says user=objects, else root (v1.67 and earlier).
 FROM_OWNER=0:0
 # volume, container name: FROM's MinIO on the volume, as FROM runs it (as
 # FROM_OWNER on a 0700 /data/objects of that owner; /data 0700 root, or 0710
@@ -236,7 +236,9 @@ read -r -a objects_cmd <<<"$cmd"
   || fail "TO's [program:objects] does not start through bin/objects-store: $cmd"
 if docker run --rm --label "$LABEL=$ID" --network none --entrypoint sh "$FROM_IMAGE" -c \
     "sed -n '/^\\[program:objects\\]/,/^\\[/p' /etc/futureagi/supervisord.conf | grep -qx user=objects"; then
-  FROM_OWNER=18061:18061
+  # FROM's own `objects` user and group (v1.68.0: 18061 with gid 998).
+  FROM_OWNER=$(docker run --rm --label "$LABEL=$ID" --network none --entrypoint sh "$FROM_IMAGE" \
+    -c 'printf "%s:%s" "$(id -u objects)" "$(id -g objects)"')
 fi
 log "FROM runs its MinIO as $FROM_OWNER"
 
@@ -257,7 +259,7 @@ tree "$VOLUME" objects --skip .minio.sys > "$WORK/legacy-data.txt"
 
 # ---- (a) the guard ----------------------------------------------------------
 # The object store program runs as `objects`, which cannot look inside a
-# root-owned 0700 /data/objects (v1.66 and earlier): only bin/start, which
+# root-owned 0700 /data/objects (v1.67 and earlier): only bin/start, which
 # finds .minio.sys as root, can tell it to refuse.
 [ "$(root_row "$WORK/legacy-tree.txt")" = "$(printf '0o700\t%s' "$FROM_OWNER")" ] \
   || fail "(a) FROM did not leave /data/objects owned by $FROM_OWNER with mode 0700"

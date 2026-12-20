@@ -349,7 +349,7 @@ class StandaloneObjectsStoreWrapperTests(unittest.TestCase):
 
     def test_the_flag_from_bin_start_refuses_a_root_it_cannot_look_inside(self):
         # bin/start finds the marker as root and sets the flag: the `objects`
-        # user cannot see inside a root-owned 0700 /data/objects (v1.66 and earlier).
+        # user cannot see inside a root-owned 0700 /data/objects (v1.67 and earlier).
         root = self.make_root()
         self.assert_refused(root, {"FI_OBJECTS_LEGACY_MINIO": "true"})
 

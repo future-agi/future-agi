@@ -393,8 +393,14 @@ migrate() {
 
   docker network create --internal --label "$LABEL=network" "$NET" >/dev/null
   network_made=1
+  # The old MinIO runs as the owner of its tree (root up to v1.67, the
+  # `objects` user of those images, uid 18061 with its own gid, later). Once
+  # this release has started on the volume, /data is mode 0710 for the new
+  # store's group (18061), so the old MinIO gets that group too, to reach
+  # /data/objects.
   docker run -d --name "$SOURCE" --label "$LABEL=source" --label "$LABEL.volume=$VOLUME" \
-    --network "$NET" --network-alias minio --user "$owner" --env-file "$WORK/store.env" \
+    --network "$NET" --network-alias minio --user "$owner" \
+    --group-add "${OBJECTS_USER#*:}" --env-file "$WORK/store.env" \
     -e MINIO_BROWSER=off -e MINIO_SCANNER_SPEED=slowest -e HOME=/tmp \
     -v "$VOLUME:/data" --entrypoint "$SOURCE_BIN" \
     "$SOURCE_IMAGE" server /data/objects --address :9000 --certs-dir /tmp/minio-certs \
