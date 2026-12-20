@@ -26,6 +26,7 @@ import {
   SLOW_POLL_MS,
   SUMMARY_POLL_MS,
   allSettled,
+  isClosing,
   livePollMs,
   markRunDeleted,
   runStatus,
@@ -290,6 +291,21 @@ describe("useAskRun", () => {
       false,
     );
     expect(allSettled(summary({ total: 0 }))).toBe(false);
+    // Just after Read more: the 3 rows answered are all the server holds of
+    // the 6 it now reads, so the run is still answering.
+    const readingMore = summary({ answered: 3 });
+    expect(
+      runStatus({
+        ...readingMore,
+        sample: { ...readingMore.sample, requested: 6 },
+      }),
+    ).toBe("running");
+    // A user question waits for the server to close it.
+    expect(runStatus({ ...summary({ answered: 3 }), unit: "users" })).toBe(
+      "running",
+    );
+    expect(isClosing({ status: "done", taskStatus: "running" })).toBe(true);
+    expect(isClosing({ status: "done", taskStatus: "completed" })).toBe(false);
   });
 
   it("stops polling a summary that keeps failing, until a retry", async () => {

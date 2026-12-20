@@ -2334,6 +2334,17 @@ describe("a cancelled run, and controls the server refuses", () => {
     );
   });
 
+  // Every row answered, the server still closing the run: it shows
+  // finished, and Run again waits until the server has closed it.
+  it("holds Run again until the server closes a finished run", () => {
+    fakes.askRuns["task-sessions"] = {
+      ...runOf({ status: "done" }),
+      taskStatus: "running",
+    };
+    renderAt(OPEN);
+    expect(screen.getByRole("button", { name: "Run again" })).toBeDisabled();
+  });
+
   it("says why a control was refused, inline", async () => {
     fakes.askRuns["task-sessions"] = runOf({
       status: "paused",

@@ -119,6 +119,7 @@ import { downloadRowsCsv, fetchRowIds, useAskRows } from "./useAskRows";
 import {
   RERUNNABLE_STATES,
   SUMMARY_POLL_MS,
+  isClosing,
   isNotFound,
   isUnavailable,
   markRunDeleted,
@@ -1069,6 +1070,9 @@ export default function AskRunView({
   const navigate = useNavigate();
   const runPlace = useLocation();
   const canRun = useCanStartRuns();
+  // Every row answered, but the server has yet to close the run (it still
+  // holds one of the organization's run slots): Run again waits for it.
+  const closing = isClosing(run);
   // Run again needs Jev, as Ask does: without a key it is disabled and says
   // why, rather than failing after the press.
   const jev = useJevAvailability();
@@ -2121,6 +2125,7 @@ export default function AskRunView({
                   }
                   disabled={
                     !canRun ||
+                    closing ||
                     !jev.available ||
                     jev.isLoading ||
                     rerunning ||

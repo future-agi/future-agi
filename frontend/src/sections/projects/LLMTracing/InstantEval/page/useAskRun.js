@@ -240,14 +240,27 @@ export const RERUNNABLE_STATES = new Set(["done", "cancelled", "failed"]);
  * answers are final, though the server still closes the run after the last
  * one lands (seconds, or a minute on a busy server). The page shows it
  * finished at once, as the design does, and reads on until the server says
- * so (its finish time, credits used, Read more).
+ * so (its finish time, credits used, Read more). Only when every row it
+ * asked for is stored: just after Read more the rows already answered are
+ * all the server holds. A user question (its rows are users' sessions) waits
+ * for the server.
  */
 export function allSettled(summary) {
   if (!summary || !LIVE.has(summary.status) || summary.preparing) return false;
+  if (summary.unit === "users") return false;
   const total = summary.total ?? 0;
+  const requested = summary.sample?.requested;
+  if (requested == null || total < requested) return false;
   const settled = (summary.answered ?? 0) + (summary.failed ?? 0);
   return total > 0 && !summary.pending && settled >= total;
 }
+
+/**
+ * A run the page shows finished whose task the server has yet to close:
+ * starting it again waits until it has.
+ */
+export const isClosing = (run) =>
+  run.status === "done" && LIVE.has(run.taskStatus);
 
 /** The page's status word for a summary. */
 export function runStatus(summary) {

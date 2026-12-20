@@ -11,6 +11,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { retireHubFirstVisitStrip } from "src/sections/insights-hub/hubStripMemory";
 import { paths } from "src/routes/paths";
 import InsightsReplayScope from "src/components/insights-replay-scope";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
@@ -155,6 +156,16 @@ export default function InsightsView() {
       go({ [REPORT_PARAM]: configId, [RUN_PARAM]: nextRunId }, options),
     [go],
   );
+  // The viewer's own move that replaces the URL on the same pathname (a
+  // report started or deleted): the hub's first-visit strip retires, as on
+  // any navigation.
+  const replaceAfterAction = useCallback(
+    (params) => {
+      retireHubFirstVisitStrip();
+      go(params, { replace: true });
+    },
+    [go],
+  );
   const newReport = useCallback(
     (nextLens) =>
       go({
@@ -253,7 +264,10 @@ export default function InsightsView() {
           onCancel={() => go(reportId ? { [REPORT_PARAM]: reportId } : {})}
           // Replace the new-report entry so Back from the report skips it.
           onStarted={(configId, nextRunId) =>
-            showRun(configId, nextRunId, { replace: true })
+            replaceAfterAction({
+              [REPORT_PARAM]: configId,
+              [RUN_PARAM]: nextRunId,
+            })
           }
         />
       </Box>
@@ -269,7 +283,7 @@ export default function InsightsView() {
         exampleId={exampleId}
         onSelectRun={(nextRunId) => showRun(reportId, nextRunId)}
         onView={setView}
-        onDeleted={() => go({}, { replace: true })}
+        onDeleted={() => replaceAfterAction({})}
         onStarted={(configId, nextRunId) => showRun(configId, nextRunId)}
         projectPending={configs.isLoading}
       />
@@ -327,7 +341,7 @@ export default function InsightsView() {
           onOpen={openReport}
           onRerun={setRerunConfig}
           onDeleted={(id) => {
-            if (id === reportId) go({}, { replace: true });
+            if (id === reportId) replaceAfterAction({});
           }}
         />
         <Box
