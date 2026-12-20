@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "qovery"
-version: "1.0.0"
+version: "1.0.1"
 name: "Qovery"
 description: "Automate Qovery cloud environments, preview clones, microservices, and managed cloud clusters."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api-doc.qovery.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api-doc.qovery.com/"

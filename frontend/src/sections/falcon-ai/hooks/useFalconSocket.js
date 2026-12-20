@@ -452,8 +452,9 @@ export const useFalconSocket = ({
       if (socketRef.current !== ws) return;
       socketRef.current = null;
 
-      // Refusals - do NOT retry
+      // Refusals - do NOT retry; end any active client stream before returning
       if (FALCON_NO_RETRY_CLOSE_CODES.has(event.code)) {
+        setStreaming(false);
         return;
       }
 

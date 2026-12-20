@@ -140,6 +140,7 @@ func (l *MemoryLedger) finish(org, holdID string, rec Settlement, spend int64) (
 	o.release(holdID)
 	missing := !o.acct.Exists
 	clamped := false
+	var platformLoss int64
 	if !missing {
 		spend = max(spend, 0)
 		if rec.Kind == KindSpend && rec.Product != "" {
@@ -147,7 +148,8 @@ func (l *MemoryLedger) finish(org, holdID string, rec Settlement, spend int64) (
 			// released (the redis settle script's rule): the cut is the
 			// platform's loss, on the record.
 			if room := max(o.acct.GrantedMicros-o.acct.SpentMicros-o.acct.HeldMicros, 0); spend > room {
-				rec.PlatformLossMicros += spend - room
+				platformLoss = spend - room
+				rec.PlatformLossMicros += platformLoss
 				rec.BilledMicros, spend, clamped = room, room, true
 			}
 		}
@@ -156,7 +158,7 @@ func (l *MemoryLedger) finish(org, holdID string, rec Settlement, spend int64) (
 	o.outbox = append(o.outbox, rec.FieldMap())
 	o.settled[holdID] = now.Add(SettledMarkerTTL)
 	l.outboxOrgs[org] = true
-	return SettleResult{Applied: true, AccountMissing: missing, Clamped: clamped, Account: o.acct}, nil
+	return SettleResult{Applied: true, AccountMissing: missing, Clamped: clamped, PlatformLossMicros: platformLoss, Account: o.acct}, nil
 }
 
 // Grant implements Ledger.

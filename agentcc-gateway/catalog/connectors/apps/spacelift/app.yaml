@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "spacelift"
-version: "1.0.0"
+version: "1.0.1"
 name: "Spacelift"
 description: "Automate Spacelift Terraform and OpenTofu stacks, runs, OPA policies, contexts, and drift schedules."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.spacelift.io/integrations/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.spacelift.io/integrations/api"

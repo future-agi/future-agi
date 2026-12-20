@@ -10,6 +10,7 @@ from urllib.parse import unquote, urlparse
 from uuid import UUID
 
 import litellm
+import openai
 import structlog
 
 from tfc.ee_stub import _ee_stub
@@ -69,6 +70,8 @@ from accounts.models import User
 from accounts.models.organization import Organization
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.run_prompt.litellm_models import (
+    LiteLLMModelManager,
+    MissingProviderKeyError,
     UnavailableModelError,
     unavailable_model_message,
 )
@@ -79,6 +82,7 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from common.utils.page_limits import API_MAX_PAGE_SIZE
 from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.engine.refusals import (
@@ -103,7 +107,7 @@ from model_hub.models.develop_dataset import (
     KnowledgeBaseFile,
     Row,
 )
-from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.models.openai_tools import openai_tool_envelope
 from model_hub.models.prompt_base_template import PromptBaseTemplate
 from model_hub.models.prompt_folders import PromptFolder
@@ -111,6 +115,10 @@ from model_hub.models.run_prompt import (
     PromptEvalConfig,
     PromptTemplate,
     PromptVersion,
+)
+from model_hub.serializers.bulk_delete_evals import (
+    BulkDeletePromptEvalConfigsRequestSerializer,
+    BulkDeleteUserEvalsResponseSerializer,
 )
 from model_hub.serializers.contracts import (
     MODEL_HUB_ERROR_RESPONSES,
@@ -156,10 +164,16 @@ from model_hub.services.prompt_service import (
     delete_prompt_template,
     set_default_prompt_version,
 )
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
 )
+from model_hub.utils.prompt_config import (
+    canonical_template_format,
+    resolve_prompt_template_format,
+)
+from model_hub.utils.run_prompt_errors import RunPromptValidationError
 from model_hub.utils.utils import (
     get_model_mode,
     remove_empty_text_from_messages,
@@ -190,7 +204,10 @@ from tfc.utils.base_viewset import (
 from tfc.utils.db_deadlock import DEADLOCK_PARTIAL_RETRY_MESSAGE, is_deadlock
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
-from tfc.utils.pagination import ExtendedPageNumberPagination
+from tfc.utils.pagination import (
+    ExtendedPageNumberPagination,
+    StableCursorPagination,
+)
 from tfc.utils.parse_errors import parse_serialized_errors
 from tfc.utils.storage import (
     MediaToolUnavailable,
@@ -405,13 +422,57 @@ def is_valid_uuid(value):
         return False
 
 
+_MEDIA_CONTENT_TYPES = frozenset({"image_url", "audio_url", "pdf_url"})
+
+
+def _messages_have_media(messages: Any) -> bool:
+    for message in messages or ():
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            continue
+        for item in content:
+            if isinstance(item, dict) and item.get("type") in _MEDIA_CONTENT_TYPES:
+                return True
+    return False
+
+
+def _ensure_prompt_model_available(
+    model_name: Any,
+    organization_id: Any = None,
+    workspace_id: Any = None,
+) -> None:
+    resolved_organization_id = _coerce_organization_id(organization_id)
+    model_manager = LiteLLMModelManager(
+        model_name, organization_id=resolved_organization_id
+    )
+    model_manager.get_provider(
+        model_name=model_name,
+        organization_id=resolved_organization_id,
+        workspace_id=workspace_id,
+    )
+
+
+def _prepare_result_slots(existing: Any, size: int) -> list[Any]:
+    if isinstance(existing, list):
+        slots: list[Any] = list(existing)
+    elif existing:
+        slots = [existing]
+    else:
+        slots = []
+    if len(slots) < size:
+        slots.extend([None] * (size - len(slots)))
+    return slots
+
+
 def handle_media(item: dict, model_name: str):
     """
     Handle media files in messages.
     """
     if item["type"] == "image_url":
         if not litellm.utils.supports_vision(model=model_name):
-            raise ValueError(f"Model {model_name} does not support image input.")
+            raise RunPromptValidationError(
+                f"Model {model_name} does not support image input."
+            )
         if "url" in item["image_url"]:
             if item["image_url"]["url"].startswith("http://") or item["image_url"][
                 "url"
@@ -510,7 +571,7 @@ def replace_variables(
     """
     from model_hub.views.run_prompt import TEMPLATE_FORMAT_JINJA2, render_template
 
-    use_jinja = template_format in ("jinja", "jinja2")
+    use_jinja = canonical_template_format(template_format) == TEMPLATE_FORMAT_JINJA2
 
     if use_jinja:
         # Parse JSON strings into native types so Jinja2 can iterate/access them.
@@ -923,8 +984,26 @@ def _clear_binding_results(binding: PromptEvalConfig) -> None:
             )
 
 
+def _is_expected_row_failure(exc):
+    """Whether a failed prompt row is an expected user/provider failure.
+
+    RunPrompt re-raises provider errors as a plain ``Exception`` carrying a
+    concise message, so the original error is looked up on the cause/context
+    chain. Expected failures are a missing provider key and any provider API
+    error (litellm's errors all derive from ``openai.APIError``: auth, rate
+    limit, bad request, timeout, ...). Anything else is a bug.
+    """
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, (MissingProviderKeyError, openai.APIError)):
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
-    queryset = PromptTemplate.objects.all()
+    queryset = PromptTemplate.no_workspace_objects.all()
     serializer_class = PromptTemplateSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = ExtendedPageNumberPagination
@@ -974,6 +1053,20 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             workspace=getattr(self.request, "workspace", None),
             created_by=self.request.user,
         )
+
+    @property
+    def paginator(self):
+        if not hasattr(self, "_paginator"):
+            self._paginator: StableCursorPagination | ExtendedPageNumberPagination = (
+                StableCursorPagination()
+                if (
+                    getattr(self, "action", None) == "list"
+                    and self.request is not None
+                    and "cursor" in self.request.query_params
+                )
+                else self.pagination_class()
+            )
+        return self._paginator
 
     @validated_request(query_serializer=PromptTemplateListQuerySerializer)
     def list(self, request, *args, **kwargs):
@@ -1746,6 +1839,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 }
 
             return self._gm.success_response(response)
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error retrieving evaluations: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -2343,31 +2438,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         f"run_index {run_index} is out of bounds. Valid range: 0 to {max_len - 1}"
                     )
 
-            # Initialize responses and value_infos with existing data if run_index is specified.
-            # Always pre-size to max_len for indexed runs, including when execution.output is
-            # None or [], so both success and error paths can assign responses[i] safely.
+            # Initialize responses and value_infos for indexed runs (including
+            # first runs with no prior output) so index assignment never fails.
             if run_index is not None:
-                if execution.output:
-                    responses = (
-                        list(execution.output)
-                        if isinstance(execution.output, list)
-                        else [execution.output]
-                    )
-                else:
-                    responses = []
-                if execution.metadata:
-                    value_infos = (
-                        list(execution.metadata)
-                        if isinstance(execution.metadata, list)
-                        else [execution.metadata]
-                    )
-                else:
-                    value_infos = []
-                # Ensure lists are long enough
-                while len(responses) < max_len:
-                    responses.append(None)
-                while len(value_infos) < max_len:
-                    value_infos.append(None)
+                responses = _prepare_result_slots(execution.output, max_len)
+                value_infos = _prepare_result_slots(execution.metadata, max_len)
             else:
                 responses = []
                 value_infos = []
@@ -2392,13 +2467,19 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     if parsed_placeholder_messages:
                         prompt_messages[:0] = parsed_placeholder_messages
 
+                    model_name = config.get("configuration", {}).get("model")
+                    if is_run == "prompt" and _messages_have_media(prompt_messages):
+                        _ensure_prompt_model_available(
+                            model_name,
+                            organization_id=organization_id,
+                            workspace_id=workspace.id if workspace else None,
+                        )
+
                     messages_with_replacement = replace_variables(
                         prompt_messages,
                         variable_combination,
-                        config.get("configuration", {}).get("model"),
-                        template_format=config.get("configuration", {}).get(
-                            "template_format"
-                        ),
+                        model_name,
+                        template_format=resolve_prompt_template_format(config),
                     )
                     messages_with_replacement = remove_empty_text_from_messages(
                         messages_with_replacement
@@ -2439,6 +2520,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         ),
                         ws_manager=ws_manager,
                         workspace_id=workspace.id if workspace else None,
+                        run_id=str(execution.id) if execution else None,
+                        source="prompt_playground",
                     )
 
                     # Get the response and value info
@@ -2533,8 +2616,34 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     execution.metadata = value_infos
                     execution.is_draft = False
                     execution.updated_at = timezone.now()
+                except RunPromptValidationError as exc:
+                    logger.warning("prompt_validation_error", result_index=i)
+                    message = str(exc)
+                    cache.set(run_error_key, message, timeout=3600)
+                    if not is_sdk:
+                        ws_manager.send_error_message(
+                            template_id=str(template.id),
+                            version=execution.template_version,
+                            error=message,
+                            result_index=i,
+                            num_results=max_len,
+                        )
+                    if run_index is not None:
+                        responses[i] = message
+                        value_infos[i] = {"error": message}
+                    else:
+                        responses.append(message)
+                        value_infos.append({"error": message})
+                    execution.output = responses
+                    execution.metadata = value_infos
+                    execution.is_draft = False
+                    execution.updated_at = timezone.now()
                 except Exception as e:
-                    logger.exception(f"Error for index {i}: {e}")
+                    if _is_expected_row_failure(e):
+                        # Handled: stored as the row's output and sent to the UI.
+                        logger.warning("Error for index", index=i, error=str(e))
+                    else:
+                        logger.exception("Error for index", index=i)
                     from model_hub.utils.run_prompt_errors import (
                         safe_prompt_run_error,
                     )
@@ -2695,6 +2804,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         "eval_group": (
                             config.eval_group.name if config.eval_group else None
                         ),
+                        "pinned_version_id": (
+                            str(config.pinned_version_id)
+                            if config.pinned_version_id
+                            else None
+                        ),
                     }
                 )
 
@@ -2785,6 +2899,19 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     ),
                 },
             )
+            pinned_version_id = new_config.get("pinned_version_id")
+            if pinned_version_id:
+                # The pin must be a live version of the eval template being
+                # bound here; never accept a version id from another template
+                # (or another organization's template).
+                if not EvalTemplateVersion.objects.filter(
+                    id=pinned_version_id,
+                    eval_template_id=eval_template.id,
+                    deleted=False,
+                ).exists():
+                    return self._gm.bad_request(
+                        "Pinned version does not belong to this evaluation template."
+                    )
             if user_eval_id:
                 try:
                     with transaction.atomic():
@@ -2803,6 +2930,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         prompt_eval.error_localizer = new_config.get(
                             "error_localizer", False
                         )
+                        prompt_eval.pinned_version_id = pinned_version_id
                         prompt_eval.save(
                             update_fields=[
                                 "name",
@@ -2811,6 +2939,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                 "config",
                                 "kb",
                                 "error_localizer",
+                                "pinned_version",
                                 "updated_at",
                             ]
                         )
@@ -2828,6 +2957,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     user=request.user,
                     kb=kb,
                     error_localizer=new_config.get("error_localizer", False),
+                    pinned_version_id=pinned_version_id,
                 )
 
             # If is_run is true, run evaluations on specified versions
@@ -2935,6 +3065,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 {
                     "message": "Evaluation configuration updated successfully",
                     "prompt_eval_config_id": str(prompt_eval.id),
+                    "pinned_version_id": (
+                        str(prompt_eval.pinned_version_id)
+                        if prompt_eval.pinned_version_id
+                        else None
+                    ),
                 }
             )
 
@@ -2992,6 +3127,64 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             logger.exception(f"Error deleting evaluation config: {str(e)}")
             return self._gm.bad_request(
                 f"Failed to delete evaluation configuration: {str(e)}"
+            )
+
+    @action(
+        detail=True,
+        methods=["post", "delete"],
+        url_path="bulk-delete-evaluation-configs",
+    )
+    @validated_request(
+        request_serializer=BulkDeletePromptEvalConfigsRequestSerializer,
+        responses={
+            200: BulkDeleteUserEvalsResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+    )
+    def bulk_delete_evaluation_configs(self, request, pk=None):
+        """Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction."""
+        try:
+            try:
+                template = self.get_queryset().filter(id=pk).first()
+            except (DjangoValidationError, ValueError):
+                return self._gm.not_found("Prompt template not found")
+            if not template:
+                return self._gm.not_found("Prompt template not found")
+
+            raw_ids = request.validated_data["eval_ids"]
+            unique_ids = list(dict.fromkeys(str(eid) for eid in raw_ids))
+
+            existing = list(
+                PromptEvalConfig.objects.filter(
+                    id__in=unique_ids,
+                    prompt_template=template,
+                    deleted=False,
+                ).values_list("id", flat=True)
+            )
+            existing_set = {str(eid) for eid in existing}
+            deleted_ids = [eid for eid in unique_ids if eid in existing_set]
+            failed = [
+                {"id": eid, "error": "Evaluation configuration not found"}
+                for eid in unique_ids
+                if eid not in existing_set
+            ]
+
+            if existing:
+                now = timezone.now()
+                with transaction.atomic():
+                    PromptEvalConfig.objects.filter(
+                        id__in=existing,
+                        prompt_template=template,
+                        deleted=False,
+                    ).update(deleted=True, deleted_at=now)
+
+            return self._gm.success_response(
+                {"deleted_ids": deleted_ids, "failed": failed}
+            )
+        except Exception as e:
+            logger.exception("Error bulk deleting evaluation configs: %s", e)
+            return self._gm.internal_server_error_response(
+                "Failed to delete evaluation configurations"
             )
 
     @action(detail=True, methods=["post"], url_path="run-evals-on-multiple-versions")
@@ -3146,8 +3339,19 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         try:
             eval_template = None
             try:
+                scope_template = (
+                    template
+                    if template is not None
+                    else getattr(evaluation, "prompt_template", None)
+                )
+                scope_workspace = getattr(scope_template, "workspace", None)
+                scope_org_id = organization_id or getattr(
+                    scope_template, "organization_id", None
+                )
                 eval_template = EvalTemplate.no_workspace_objects.get(
-                    id=evaluation.eval_template.id, deleted=False
+                    visible_eval_template_q(scope_org_id, scope_workspace),
+                    id=evaluation.eval_template.id,
+                    deleted=False,
                 )
 
             except EvalTemplate.DoesNotExist:
@@ -3669,7 +3873,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 config.get("messages"),
                 variable_combination,
                 model_name=config.get("configuration", {}).get("model"),
-                template_format=config.get("configuration", {}).get("template_format"),
+                template_format=resolve_prompt_template_format(config),
             )
             response = (
                 execution.output[i]
@@ -3885,7 +4089,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def set_default(self, request, pk=None):
         """
-        Set a specific version of a prompt template as default
+        Set a specific version of a prompt template as default, named by
+        version_name ("v3") or by version_id. A version of another template
+        answers 400.
         """
         template = self.get_object()
         serializer = VersionDefaultSerializer(data=request.data)
@@ -3904,6 +4110,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 ).first()
                 version_obj = set_default_prompt_version(
                     template=template,
+                    version_id=validated_data.get("version_id"),
                     version_name=validated_data.get("version_name"),
                 )
 
@@ -4150,6 +4357,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 {"generation_id": generation_payload.get("generation_id")}
             )
 
+        except APIException:
+            raise
         except Exception as e:
             logger.exception(f"Error in generation of prompt: {str(e)}")
             traceback.print_exc()
@@ -4499,6 +4708,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 }
             )
 
+        except APIException:
+            raise
         except Exception as e:
             logger.exception(f"Error in analyzing the prompt: {str(e)}")
             traceback.print_exc()
@@ -4623,6 +4834,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             return self._gm.success_response({"variables": variables_dict})
 
+        except APIException:
+            raise
         except Exception as e:
             logger.exception(f"Error in generating variable values: {str(e)}")
             traceback.print_exc()
@@ -4789,7 +5002,7 @@ class ColumnValuesAPIView(APIView):
 
 
 class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSet):
-    queryset = PromptTemplate.objects.all()
+    queryset = PromptTemplate.no_workspace_objects.all()
     serializer_class = PromptExecutionSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = ExtendedPageNumberPagination
@@ -4871,7 +5084,12 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
 
             if page_size:
                 try:
-                    self.paginator.page_size = int(page_size)
+                    # Clamped to the paginator's cap, like ``limit``.
+                    self.paginator.page_size = min(
+                        int(page_size),
+                        getattr(self.paginator, "max_page_size", None)
+                        or API_MAX_PAGE_SIZE,
+                    )
                 except (ValueError, TypeError):
                     logger.warning(f"Invalid page_size parameter: {page_size}")
                     pass
@@ -4884,7 +5102,11 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
                 paginator = self.pagination_class()
                 if page_size:
                     try:
-                        paginator.page_size = int(page_size)
+                        paginator.page_size = min(
+                            int(page_size),
+                            getattr(paginator, "max_page_size", None)
+                            or API_MAX_PAGE_SIZE,
+                        )
                     except (ValueError, TypeError):
                         pass
 
@@ -5029,7 +5251,7 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
 class PromptHistoryExecutionViewSet(
     BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSet
 ):
-    queryset = PromptVersion.objects.all()
+    queryset = PromptVersion.no_workspace_objects.none()
     serializer_class = PromptHistoryExecutionSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = ExtendedPageNumberPagination

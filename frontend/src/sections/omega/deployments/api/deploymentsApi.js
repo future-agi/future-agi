@@ -5,7 +5,8 @@ import {
 } from "src/sections/omega/shared";
 
 import { toBase64 } from "../lib/bundle";
-import { autoInjectedOtlpVars } from "../lib/scalingTracing";
+import { autoInjectedOtlpVars, normalizeTracing } from "../lib/scalingTracing";
+import { newIdempotencyKey } from "./idempotency";
 
 /**
  * Client for EE's customer project deployments
@@ -32,7 +33,6 @@ export const deploymentRoutes = {
   logs: (id) => `${ROOT}/${segment(id)}/logs`,
   revisions: (id) => `${ROOT}/${segment(id)}/revisions`,
   invoke: (id) => `${ROOT}/${segment(id)}/invoke`,
-  rollbackLive: (id) => `${ROOT}/${segment(id)}/rollback`,
   token: (id) => `${ROOT}/${segment(id)}/access-token`,
   rollback: (id, revision) => {
     if (!Number.isSafeInteger(revision) || revision < 1)
@@ -53,6 +53,7 @@ export const deploymentRoutes = {
   playgroundInvoke: (id) => `${ROOT}/${segment(id)}/playground/invoke`,
   scaling: (id) => `${ROOT}/${segment(id)}/scaling`,
   tracing: (id) => `${ROOT}/${segment(id)}/tracing`,
+  observe: (id) => `${ROOT}/${segment(id)}/observe`,
 };
 
 /**
@@ -95,10 +96,53 @@ function serializeScale(scale, scaling) {
 }
 
 /**
+ * The create-time Observe setting for the wizard's tracing choice. EE applies
+ * it directly to revision 1 (`parseCreateObserveSetting`, `observe-setting.ts`);
+ * without it EE starts revision 1 with tracing and content capture enabled,
+ * regardless of what Review showed. Content is captured only while tracing is
+ * enabled, and preserves a redeployed deployment's stored setting.
+ */
+export function observeSettingOf(tracing) {
+  const normalized = normalizeTracing(tracing);
+  const rawCapture =
+    tracing &&
+    typeof tracing === "object" &&
+    typeof tracing.captureContent === "boolean"
+      ? tracing.captureContent
+      : normalized.captureContent;
+  return {
+    enabled: normalized.enabled,
+    captureContent: normalized.enabled && rawCapture !== false,
+  };
+}
+
+function serializeObserve(observe, tracing) {
+  if (
+    observe &&
+    typeof observe === "object" &&
+    typeof observe.enabled === "boolean"
+  ) {
+    const enabled = observe.enabled;
+    const captureContent =
+      typeof observe.captureContent === "boolean"
+        ? enabled && observe.captureContent
+        : enabled;
+    return { enabled, captureContent };
+  }
+  if (tracing && typeof tracing === "object") {
+    return observeSettingOf(tracing);
+  }
+  return undefined;
+}
+
+/**
  * The `omega-deploy/1` create body for a bundle (lib/bundle.js) and settings.
  * Matches EE's strict `parseCreateRequest` (`additionalProperties: false`):
  * - `scaling` UI state maps to `scale: { min, max }` (no `scaling` root key).
- * - Enabled `tracing` UI state injects `FI_*` OTLP env vars (no `tracing` root key).
+ * - `tracing` / `observe` maps to create-time `observe: { enabled, captureContent }`
+ *   (no `tracing` root key) so revision 1 starts with the setting shown in Review.
+ *   When tracing is enabled it also sets the `FI_*` OTLP env vars the relay leaves
+ *   to the deployment (omitting `FI_PROJECT_NAME`, which the relay injects).
  */
 export function createBody({
   name,
@@ -108,15 +152,20 @@ export function createBody({
   studio,
   scale,
   scaling,
+  observe,
   tracing,
 }) {
   const mergedEnv = { ...env };
   for (const { key, value } of autoInjectedOtlpVars(tracing)) {
+    // FI_PROJECT_NAME is reserved by EE's Observe relay injector on create;
+    // the relay derives and injects it for the deployment.
+    if (key === "FI_PROJECT_NAME") continue;
     if (!Object.prototype.hasOwnProperty.call(mergedEnv, key)) {
       mergedEnv[key] = value;
     }
   }
   const normalizedScale = serializeScale(scale, scaling);
+  const normalizedObserve = serializeObserve(observe, tracing);
 
   return {
     protocol: "omega-deploy/1",
@@ -132,6 +181,7 @@ export function createBody({
     env: mergedEnv,
     secretRefs: [...secretRefs].sort(),
     serve: { studio: studio !== false },
+    ...(normalizedObserve ? { observe: normalizedObserve } : {}),
     ...(normalizedScale ? { scale: normalizedScale } : {}),
   };
 }
@@ -194,37 +244,55 @@ export function createDeploymentsApi({
         method: "POST",
         json: payload,
       }).then((body) => body?.deployment || body),
-    redeployLive: (id, payload = {}) =>
-      omegaJson(deploymentRoutes.redeploy(id), {
-        method: "POST",
-        json: payload,
-      }).then((body) => body?.deployment || body),
-    rollbackLive: (id, revision, reason) =>
-      omegaJson(deploymentRoutes.rollbackLive(id), {
-        method: "POST",
-        json: { revision, ...(reason ? { reason } : {}) },
-      }).then((body) => body?.deployment || body),
-    updateScaling: (id, scaling) =>
-      omegaJson(deploymentRoutes.scaling(id), {
+    updateScaling: (
+      id,
+      { min, max, expectedGeneration } = {},
+      { idempotencyKey } = {},
+    ) => {
+      if (
+        !Number.isSafeInteger(min) ||
+        min < 0 ||
+        !Number.isSafeInteger(max) ||
+        max < 1 ||
+        max < min
+      ) {
+        throw new TypeError(
+          "Scaling bounds require non-negative integer min and max >= max(1, min).",
+        );
+      }
+      if (!Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0) {
+        throw new TypeError("expectedGeneration must be a non-negative integer.");
+      }
+      return omegaJson(deploymentRoutes.scaling(id), {
         method: "PUT",
-        json: scaling,
-      }).then((body) => body?.deployment || body),
-    updateTracing: (id, tracing) =>
-      omegaJson(deploymentRoutes.tracing(id), {
-        method: "PATCH",
+        json: { min, max, expectedGeneration },
+        headers: keyed(idempotencyKey),
+      }).then((body) => body?.deployment || body);
+    },
+    updateTracing: (id, tracing, { idempotencyKey } = {}) => {
+      const key =
+        typeof idempotencyKey === "string" && idempotencyKey.trim()
+          ? idempotencyKey.trim()
+          : newIdempotencyKey("observe");
+      return omegaJson(deploymentRoutes.observe(id), {
+        method: "PUT",
         json: tracing,
-      }).then((body) => body?.deployment || body),
+        headers: keyed(key),
+      }).then((body) => body?.deployment || body);
+    },
     rollback: (
       id,
       revision,
-      { expectedRevision, reason },
-      { idempotencyKey },
-    ) =>
-      omegaJson(deploymentRoutes.rollback(id, revision), {
+      { expectedRevision, reason } = {},
+      { idempotencyKey } = {},
+    ) => {
+      const text = typeof reason === "string" ? reason.trim() : "";
+      return omegaJson(deploymentRoutes.rollback(id, revision), {
         method: "POST",
-        json: reason ? { expectedRevision, reason } : { expectedRevision },
+        json: text ? { expectedRevision, reason: text } : { expectedRevision },
         headers: keyed(idempotencyKey),
-      }),
+      });
+    },
     /** -> detail (status "stopped", `stopped` {at, by, reason}) */
     stop: (id, { reason } = {}, { idempotencyKey }) =>
       omegaJson(deploymentRoutes.stop(id), {

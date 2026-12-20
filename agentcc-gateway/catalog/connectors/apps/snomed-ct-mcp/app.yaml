@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "snomed-ct-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "SNOMED CT MCP"
 description: "Search SNOMED CT clinical concepts, ECL hierarchies, and ICD-10 crosswalks via SNOMED MCP."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.snomed.org/snomed-ct-specifications/snomed-ct-fhir-api"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.snomed.org/snomed-ct-specifications/snomed-ct-fhir-api"

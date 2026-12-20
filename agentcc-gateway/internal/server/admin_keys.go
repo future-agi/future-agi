@@ -15,6 +15,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
+	"github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -41,6 +42,37 @@ type KeyHandlers struct {
 	adminToken          string
 	adminAuth           adminBearerCheck
 	revocationPublisher KeyRevocationPublisher // nil = single-instance mode
+	spend               *keyscope.Spend        // the keyscope plugin's; nil = budgets not wired
+}
+
+// SetKeyScopeSpend attaches the spend store the keyscope plugin enforces key
+// budgets with, so GetKey reports a budgeted key's spend.
+func (h *KeyHandlers) SetKeyScopeSpend(spend *keyscope.Spend) {
+	h.spend = spend
+}
+
+// budgetReport is a budgeted key's budget and its spend this period.
+// State is "ok" with SpentUSD, "unreadable" when the spend store cannot be
+// read, or "invalid" when the key's budget entries do not parse.
+func (h *KeyHandlers) budgetReport(key *auth.APIKey) (gatewayadmin.KeyBudgetReport, bool) {
+	b, ok := keyscope.ParseBudget(key.Metadata)
+	if !ok {
+		return gatewayadmin.KeyBudgetReport{}, false
+	}
+	report := gatewayadmin.KeyBudgetReport{Period: b.Period, State: "invalid"}
+	if !b.Valid() {
+		return report, true
+	}
+	limit := float64(b.LimitMicros) / 1_000_000
+	report.LimitUSD, report.State = &limit, "unreadable"
+	if h.spend == nil {
+		return report, true
+	}
+	if spent := h.spend.Spent(key.Metadata["org_id"], key.ID, b, time.Now()); spent != keyscope.SpentUnreadable {
+		usd := float64(spent) / 1_000_000
+		report.SpentUSD, report.State = &usd, "ok"
+	}
+	return report, true
 }
 
 // NewKeyHandlers creates key admin handlers.
@@ -291,6 +323,9 @@ func (h *KeyHandlers) GetKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(key.Metadata) > 0 {
 		resp["metadata"] = key.Metadata
+	}
+	if budget, ok := h.budgetReport(key); ok {
+		resp["budget"] = budget
 	}
 	json.NewEncoder(w).Encode(resp)
 }

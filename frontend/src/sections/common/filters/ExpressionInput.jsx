@@ -227,7 +227,7 @@ const ExpressionInput = ({
               sx={{ py: 0.4, px: 1.25, gap: 1 }}
             >
               <Typography
-                sx={{ fontFamily: MONO, fontSize: 12.5, flex: 1, minWidth: 0 }}
+                sx={{ fontFamily: MONO, fontSize: 12, flex: 1, minWidth: 0 }}
                 noWrap
               >
                 {item.label}

@@ -96,7 +96,7 @@ def _credential(org, provider_name="custom", models=None):
 @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
 @patch("agentcc.services.config_push._assemble_providers", return_value={})
 class TestLastBulkSyncTruthfulness:
-    def test_cache_miss_is_unknown_and_push_reports_not_synced(
+    def test_cache_miss_is_unknown_and_push_reports_synced(
         self, _providers, _policies, _routing
     ):
         org_id = str(uuid.uuid4())
@@ -105,12 +105,12 @@ class TestLastBulkSyncTruthfulness:
         with override_settings(CACHES=_locmem_cache()), patch(CLIENT) as client:
             assert org_in_last_bulk(org_id) is None
             assert org_left_out_of_last_bulk(org_id) is False
-            assert push_org_config(org_id, config) is False
+            assert push_org_config(org_id, config) is True
             assert push_org_config(org_id, config, replica_only=True) is True
 
         assert client.return_value.set_org_config.call_count == 2
 
-    def test_one_hour_expiry_is_unknown_and_push_reports_not_synced(
+    def test_one_hour_expiry_drops_a_left_out_record(
         self, _providers, _policies, _routing
     ):
         org_id = str(uuid.uuid4())
@@ -119,19 +119,19 @@ class TestLastBulkSyncTruthfulness:
 
         with override_settings(CACHES=_locmem_cache()), patch(CLIENT):
             with patch("time.time", return_value=start):
-                assert remember_last_bulk_sync([org_id], org_sizes={org_id: 200})
-                assert org_in_last_bulk(org_id) is True
-                assert push_org_config(org_id, config) is True
+                assert remember_last_bulk_sync([], [org_id])
+                assert org_in_last_bulk(org_id) is False
+                assert push_org_config(org_id, config) is False
 
             with patch("time.time", return_value=start + 3599):
-                assert org_in_last_bulk(org_id) is True
-                assert push_org_config(org_id, config) is True
+                assert org_left_out_of_last_bulk(org_id) is True
+                assert push_org_config(org_id, config) is False
 
             with patch("time.time", return_value=start + 3601):
                 assert org_in_last_bulk(org_id) is None
-                assert push_org_config(org_id, config) is False
+                assert push_org_config(org_id, config) is True
 
-    def test_cache_failure_is_unknown_and_push_reports_not_synced(
+    def test_cache_failure_is_unknown_and_push_reports_synced(
         self, _providers, _policies, _routing
     ):
         org_id = str(uuid.uuid4())
@@ -151,7 +151,7 @@ class TestLastBulkSyncTruthfulness:
             )
             push_logger.warning.reset_mock()
 
-            assert push_org_config(org_id, config) is False
+            assert push_org_config(org_id, config) is True
             push_logger.warning.assert_called_once_with(
                 "org_config_bulk_record_failed", error_type="RuntimeError"
             )
@@ -165,7 +165,7 @@ class TestLastBulkSyncTruthfulness:
             {"served": ["org-a"], "unbuilt": [], "org_sizes": {"org-a": -1}},
         ],
     )
-    def test_malformed_cache_record_is_unknown_and_not_synced(
+    def test_malformed_cache_record_is_unknown_and_synced(
         self, _providers, _policies, _routing, corrupt_value
     ):
         org_id = "org-a"
@@ -174,9 +174,9 @@ class TestLastBulkSyncTruthfulness:
         with override_settings(CACHES=_locmem_cache()), patch(CLIENT):
             cache.set(_LAST_BULK_SYNC_KEY, corrupt_value, 60)
             assert org_in_last_bulk(org_id) is None
-            assert push_org_config(org_id, config) is False
+            assert push_org_config(org_id, config) is True
 
-    def test_push_reports_synced_only_for_orgs_served_in_last_bulk_within_budget(
+    def test_push_reports_not_synced_for_orgs_left_out_or_over_budget(
         self, _providers, _policies, _routing
     ):
         served_id = str(uuid.uuid4())
@@ -201,12 +201,16 @@ class TestLastBulkSyncTruthfulness:
 
             assert push_org_config(served_id, served_cfg) is True
             assert push_org_config(omitted_id, omitted_cfg) is False
-            assert push_org_config(newcomer_id, newcomer_cfg) is False
+            # Not seen by the last sync yet: the next sync serves it, since
+            # it fits next to the orgs that sync served.
+            assert push_org_config(newcomer_id, newcomer_cfg) is True
 
-            # Even a served org reports not synced once its rendered payload no
-            # longer fits alongside the other served orgs in the shared budget.
+            # A served org, or one not seen yet, reports not synced once its
+            # rendered payload no longer fits next to the other served orgs
+            # in the shared budget.
             with patch(PUSH_BUDGET, 410):
                 assert push_org_config(served_id, served_cfg) is False
+                assert push_org_config(newcomer_id, newcomer_cfg) is False
 
 
 @pytest.mark.integration
@@ -420,6 +424,31 @@ class TestWriteTimeSharedBudgetFairness:
         assert not AgentccOrgConfig.no_workspace_objects.filter(
             organization=organization
         ).exists()
+
+    def test_first_org_config_save_before_the_next_sync_reports_synced(
+        self, auth_client, organization
+    ):
+        # The last bulk sync ran before this org had a config, so it served
+        # only the peer. The org's first save fits the shared budget, and the
+        # next sync serves it.
+        peer = Organization.objects.create(name="First Save Peer Org")
+        _active_config(peer, model_map=_model_map("peer", 2))
+        assert _bulk_get().status_code == status.HTTP_200_OK
+        assert org_in_last_bulk(organization.id) is False
+        assert org_left_out_of_last_bulk(organization.id) is False
+
+        with patch(CLIENT) as client:
+            response = auth_client.post(
+                ORG_CONFIGS_URL,
+                {"model_map": _model_map("first", 2)},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        result = response.json()["result"]
+        assert result["gateway_synced"] is True
+        assert "gateway_warning" not in result
+        client.return_value.set_org_config.assert_called_once()
 
     def test_provider_write_refuses_growth_over_budget_but_allows_rotate_and_shrink(
         self, auth_client, organization

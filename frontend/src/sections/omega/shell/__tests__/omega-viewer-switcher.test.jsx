@@ -73,12 +73,13 @@ vi.mock("src/layouts/dashboard/config-navigation", () => ({
   useNavUpgradeData: () => [],
   useNavSettingsData: () => [],
   useNavDashBoardData: () => [],
+  useNavGatewayData: () => [],
   useWorkspaceSettingsNav: () => null,
 }));
 
 vi.mock("src/layouts/dashboard/states", () => ({
   useSettingsOpen: () => ({ settingOpen: false, setSettingOpen: vi.fn() }),
-  useGatewayOpen: () => ({ gatewayOpen: false, setGatewayOpen: vi.fn() }),
+  syncSettingsOpen: vi.fn(),
 }));
 
 beforeEach(() => {

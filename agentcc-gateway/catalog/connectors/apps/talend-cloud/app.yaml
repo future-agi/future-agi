@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "talend-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Talend Cloud"
 description: "Cloud data integration pipelines, trust scores, and data preparation MCP server."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://help.talend.com"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.talend.com"

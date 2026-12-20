@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "nhost"
-version: "1.0.0"
+version: "1.0.1"
 name: "Nhost"
 description: "Automate Nhost PostgreSQL projects, Hasura GraphQL backends, storage, and serverless services."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.nhost.io/reference/overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.nhost.io/reference/overview"

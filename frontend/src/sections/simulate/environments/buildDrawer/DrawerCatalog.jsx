@@ -370,6 +370,7 @@ const SHOW_MCP_WORLD = false;
 export default function DrawerCatalog({
   items,
   availabilityNote,
+  availabilityHint,
   covered = false,
   onPick,
   onBrowseWorlds,
@@ -395,6 +396,7 @@ export default function DrawerCatalog({
       <ConnectSection
         items={items}
         availabilityNote={availabilityNote}
+        availabilityHint={availabilityHint}
         onPick={onPick}
         onPickMcp={SHOW_MCP_WORLD ? () => onPick(MCP_ITEM) : undefined}
         uploadSlot={(slot) => <DrawerUploadZone {...slot} disabled={covered} />}
@@ -414,6 +416,7 @@ YourAgentsSection.propTypes = {
 DrawerCatalog.propTypes = {
   items: PropTypes.array,
   availabilityNote: PropTypes.string,
+  availabilityHint: PropTypes.string,
   covered: PropTypes.bool,
   onPick: PropTypes.func.isRequired,
   onBrowseWorlds: PropTypes.func.isRequired,

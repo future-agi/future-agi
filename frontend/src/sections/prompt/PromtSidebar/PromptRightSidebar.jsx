@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Box, Button, Drawer, Typography } from "@mui/material";
+import { Box, Button, Typography } from "@mui/material";
 import { useNavigate } from "react-router";
 import Iconify from "src/components/iconify";
 import { useMutation } from "@tanstack/react-query";
@@ -11,7 +11,7 @@ import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
 import GeneratePrompt from "../PromptDrawer/GeneratePrompt";
 import ImprovePromptDrawer from "../NewPrompt/ImprovePrompt/ImprovePrompt";
 import logger from "src/utils/logger";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const PROMPT_MANAGEMENT_CARD = [
   {
@@ -160,8 +160,6 @@ const PromptRightSidebar = () => {
     setIsDirty(dirty);
   };
 
-  const covered = useDrawerCovered(openImprovePrompt);
-  const coveredSecond = useDrawerCovered(open);
   return (
     <Box
       sx={{
@@ -263,10 +261,9 @@ const PromptRightSidebar = () => {
           </Button>
         ))}
       </Box>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="lg"
         open={openImprovePrompt}
-        sx={coveredDrawerSx(covered)}
         onClose={handleClose}
         PaperProps={{
           sx: {
@@ -274,8 +271,6 @@ const PromptRightSidebar = () => {
             width: "calc(100% - 450px)",
             position: "fixed",
             zIndex: 1,
-            borderRadius: "8px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -289,11 +284,10 @@ const PromptRightSidebar = () => {
           onApply={handleApply}
           setIsDirty={handleSetIsDirty}
         />
-      </Drawer>
-      <Drawer
-        anchor="right"
+      </SideDrawer>
+      <SideDrawer
+        size="lg"
         open={open}
-        sx={coveredDrawerSx(coveredSecond)}
         onClose={handleClose}
         PaperProps={{
           sx: {
@@ -301,8 +295,6 @@ const PromptRightSidebar = () => {
             width: "calc(100% - 450px)",
             position: "fixed",
             zIndex: 1,
-            borderRadius: "8px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -317,7 +309,7 @@ const PromptRightSidebar = () => {
           onApply={handleApply}
           setIsDirty={handleSetIsDirty}
         />
-      </Drawer>
+      </SideDrawer>
       <ConfirmDialog
         content="Are you sure you want to proceed?"
         action={

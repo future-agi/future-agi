@@ -30,6 +30,9 @@ if os.environ.get("E2E_SKILLS_FIXTURES") == "1":
     SKILLS_TESTING_ENABLED = True
     SKILLS_GITHUB_ENABLED = True
     SKILLS_VERIFIED_MODELS = ["gpt-4o-mini"]
+    # Paid assistance (revise from failures, SKILLS-E2E-155) against the same fake;
+    # production keeps SKILLS_ASSIST_ENABLED off until its own qualification.
+    SKILLS_ASSIST_ENABLED = True
 
     # J6: exercise purpose-bound reporting on the isolated managed stack.
     # This is not qualification of a production SDK, runtime or application.
@@ -59,8 +62,19 @@ from tfc.capabilities import service as _capability_service
 # (tfc/ee_gates.py insights_turing_denied), so a licence that includes
 # Insights includes turing_models too. EVAL-E2E-011 runs on an ordinary org
 # and still sees Turing models denied.
+# Audit Logs is licensed here so SET-E2E-013 can list an organization's audit
+# events; ordinary organizations keep it locked for SET-E2E-009 (see also
+# E2EAuditLogsPathMiddleware below).
 E2E_LICENSED_FEATURES = frozenset(
-    {"instant_eval", "insights", "turing_models", "fix_my_agent", "error_feed"}
+    {
+        "instant_eval",
+        "insights",
+        "turing_models",
+        "fix_my_agent",
+        "error_feed",
+        "falcon_ai",
+        "audit_logs",
+    }
 )
 E2E_LICENSED_EMAIL_PREFIX = "e2e-licensed-"
 _product_check_self_hosted_ee = _capability_service._check_self_hosted_ee
@@ -84,20 +98,40 @@ def _e2e_check_self_hosted_ee(feature, org_id):
 
 _capability_service._check_self_hosted_ee = _e2e_check_self_hosted_ee
 
+# The Topics fault switch (tracer/services/topics/faults.py): a recording arms
+# `manage.py topics_fault` to make the overview, changes or an Explore view
+# fail and show its error states. Production settings keep it off and never
+# read it; the switch also stays shut unless ENV_TYPE is local or test and the
+# install is not hosted. Off unless the backend container sets
+# TOPICS_FAULT_SWITCH=1.
+TOPICS_FAULT_SWITCH = os.environ.get("TOPICS_FAULT_SWITCH", "").strip() == "1"
+
 # Google fixture endpoints exist only in this E2E image. Production settings
 # and accepted Google issuer policy are unchanged. The callback module imports
 # these legacy constants directly from tfc.settings.settings.
-from tfc.settings import settings as product_settings
-
-product_settings.AUTH0_DOMAIN = AUTH0_DOMAIN = "mock-google:28443"
-product_settings.AUTH0_CLIENT_ID = AUTH0_CLIENT_ID = "e2e-google-client"
-product_settings.AUTH0_CLIENT_SECRET = AUTH0_CLIENT_SECRET = "e2e-google-secret"
+production_settings.AUTH0_DOMAIN = AUTH0_DOMAIN = "mock-google:28443"
+production_settings.AUTH0_CLIENT_ID = AUTH0_CLIENT_ID = "e2e-google-client"
+production_settings.AUTH0_CLIENT_SECRET = AUTH0_CLIENT_SECRET = "e2e-google-secret"
 GOOGLE_OAUTH_JWKS_URL = "https://mock-google:28443/certs"
+
+# Standalone can bind-mount these settings without the distributed byte store.
+# When attachments are enabled, a missing fixture must fail startup, not fall
+# back to the production storage registry.
+if getattr(production_settings, "FI_ATTACHMENTS_ENABLED", False):
+    import e2e_attachment_storage
+
+    FI_ATTACHMENTS_STORAGE_REGISTRY = e2e_attachment_storage
 
 # Connecting a Vapi agent reads its assistant from Vapi first. mock-llm answers
 # 404 to every route it does not serve, as Vapi does for an unknown assistant,
 # so AGENT-E2E-007 sees the refusal without a real Vapi account.
 VAPI_API_BASE_URL = "http://mock-llm:8080/vapi"
+
+# Agent evaluations on this unlicensed stack take the direct-provider path
+# (ee/evals/llm/agent_evaluator/evaluator.py), which sends the organization's
+# saved OpenAI key to OpenAI's API. Here that path reaches mock-llm instead,
+# still with the key the organization saved, so SIM-E2E-081 saves one first.
+AGENT_EVAL_DIRECT_PROVIDER_URLS = {"openai": "http://mock-llm:8080"}
 
 # Standalone E2E runs the slim backend image (no optional `sandbox` extra and no
 # mock-daytona container). Satisfy hosted-runner preflight settings and SDK
@@ -198,7 +232,30 @@ class E2ECloudBillingMiddleware:
             _e2e_cloud_billing_active.reset(token)
 
 
+class E2EAuditLogsPathMiddleware:
+    """Leave /api/audit-logs/ to the view's per-organization licence check.
+
+    EEFeatureMiddleware gates that prefix before authentication, so it checks
+    the licence with no organization, which the per-organization licence above
+    cannot answer. AuditLogListView checks audit_logs again for the selected
+    organization, so an ordinary organization still gets 402 there.
+    """
+
+    def __init__(self, get_response):
+        try:
+            from ee.usage.middleware import ee as _ee_middleware
+        except ImportError:
+            pass
+        else:
+            _ee_middleware.EE_FEATURE_PATHS.pop("/api/audit-logs/", None)
+        self.get_response = get_response
+
+    def __call__(self, request):
+        return self.get_response(request)
+
+
 MIDDLEWARE = [
     "tfc.settings.e2e.E2ECloudBillingMiddleware",
+    "tfc.settings.e2e.E2EAuditLogsPathMiddleware",
     *production_settings.MIDDLEWARE,
 ]

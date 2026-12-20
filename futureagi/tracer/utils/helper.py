@@ -10,6 +10,7 @@ from rest_framework import serializers
 from model_hub.models.choices import AnnotationTypeChoices, DataTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
+from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.utils.constants import (
     LIST_OPS,
     NO_VALUE_OPS,
@@ -620,13 +621,19 @@ def get_project_eval_configs(
     project_id,
 ) -> tuple[list[CustomEvalConfig], list[str]]:
     """Non-deleted eval configs for a project, read from PG (no ClickHouse).
+    A Why re-score's own pinned copies (configs holding the re-score key) are
+    left out.
 
     Replaces the CH ``dictGet('trace_dict',...)`` discovery scan on the voice
     endpoints. Uses the ``(project, created_at)`` index. Returns
     ``(eval_configs, eval_config_ids)``.
     """
+    from django.db.models import Q
+
     qs = CustomEvalConfig.objects.filter(
-        project_id=project_id, deleted=False
+        Q(config__isnull=True) | ~Q(config__has_key=RESCORE_CONFIG_KEY),
+        project_id=project_id,
+        deleted=False,
     ).select_related("eval_template")
     configs = list(qs)
     return configs, [str(c.id) for c in configs]

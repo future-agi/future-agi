@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sonarcloud-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "SonarQube Cloud MCP"
 description: "Remote MCP server for SonarQube Cloud quality gate checks, code smells, and reliability issues."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.sonarsource.com/sonarqube-cloud/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.sonarsource.com/sonarqube-cloud/"

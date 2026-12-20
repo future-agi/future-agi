@@ -411,14 +411,16 @@ func holdResponsesTail(held *heldStream, n int) {
 // guardrail's error; any other gets apiErr's error event after what it sent,
 // as endCutAnthropicStream ends a Messages stream.
 func endFailedResponsesStream(w http.ResponseWriter, flusher http.Flusher, held *heldStream, rc *models.RequestContext, apiErr *models.APIError) {
-	if settleHeldStream(held, rc, responsesStreamErrorEvent) {
+	if settleHeldStream(held, rc, func(err *models.APIError) []byte {
+		return responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(err))
+	}) {
 		return
 	}
 	if held != nil {
 		// Released: the event follows the answer on the client's writer.
 		w, flusher = held.w, held.flusher
 	}
-	if _, err := w.Write(responsesStreamErrorEvent(withErrorClass(apiErr))); err != nil {
+	if _, err := w.Write(responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(withErrorClass(apiErr)))); err != nil {
 		slog.Warn("error writing the responses stream's error event", "request_id", rc.RequestID, "error", err)
 		return
 	}

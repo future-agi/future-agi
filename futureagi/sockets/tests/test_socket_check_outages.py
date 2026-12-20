@@ -28,6 +28,7 @@ from sockets.tests.test_membership_revalidation import (  # noqa: F401 - fixture
     closed,
     create_member,
     create_organization,
+    create_template,
     frames,
     notify_membership_changed,
     open_direct_socket,
@@ -306,7 +307,7 @@ def test_subscription_sent_during_a_pending_check_is_answered_after_it(answered_
     org, _, workspace, _ = create_organization()
     member = create_member(org, workspace)
     database, membership = membership_outage()
-    target = str(uuid4())
+    target = create_template(org, workspace)
 
     async def run():
         socket = await open_direct_socket(member, org, saml=False)
@@ -352,7 +353,10 @@ def test_subscriptions_kept_during_a_pending_check_are_bounded():
     org, _, workspace, _ = create_organization()
     member = create_member(org, workspace)
     database, membership = membership_outage()
-    targets = [str(uuid4()) for _ in range(MAX_PENDING_SUBSCRIPTION_FRAMES + 4)]
+    targets = [
+        create_template(org, workspace)
+        for _ in range(MAX_PENDING_SUBSCRIPTION_FRAMES + 4)
+    ]
 
     async def run():
         socket = await open_direct_socket(member, org, saml=False)
@@ -655,7 +659,7 @@ def test_window_check_recovery_answers_kept_subscriptions(settings):
     org, _, workspace, _ = create_organization()
     member = create_member(org, workspace)
     credential = Credential()
-    target = str(uuid4())
+    target = create_template(org, workspace)
     recovered = _recovery_finished()
 
     async def run():
@@ -889,7 +893,7 @@ def test_window_recovery_stops_answering_when_a_new_check_is_pending(settings):
         side_effect=chain([None, OperationalError("synthetic outage")], repeat(None))
     )
     database, membership = membership_outage()
-    first, second = str(uuid4()), str(uuid4())
+    first, second = create_template(org, workspace), create_template(org, workspace)
     blocked = _BlockedGroupAdd(f"ws2.{org.pk}.{first}")
     changed = _Finished(DataConsumer, "membership_changed")
     received = _Finished(DataConsumer, "receive")
@@ -956,7 +960,7 @@ def test_frames_kept_meanwhile_are_answered_when_the_forced_check_succeeds(setti
     org, _, workspace, _ = create_organization()
     member = create_member(org, workspace)
     credential = Credential()
-    first, second = str(uuid4()), str(uuid4())
+    first, second = create_template(org, workspace), create_template(org, workspace)
     blocked = _BlockedGroupAdd(f"ws2.{org.pk}.{first}")
     forced_check = _Finished(
         MembershipSocketGuard,
@@ -1005,7 +1009,7 @@ def test_window_recovery_joins_no_group_after_disconnect(settings):
     org, _, workspace, _ = create_organization()
     member = create_member(org, workspace)
     credential = Credential()
-    target = str(uuid4())
+    target = create_template(org, workspace)
     group = f"ws2.{org.pk}.{target}"
     blocked = _BlockedGroupAdd(group)
     recovered = _recovery_finished()

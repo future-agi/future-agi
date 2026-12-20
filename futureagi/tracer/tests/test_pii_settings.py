@@ -582,6 +582,138 @@ class TestProjectWritesClearTheCachedSetting:
             assert _setting("support", org_id, workspace_id) is False
 
 
+def _legacy_project(organization, workspace, trace_type, enabled):
+    """A live "support" project without a workspace, created in *workspace*."""
+    from tracer.models.project import Project
+
+    project = _project(organization, workspace, trace_type, enabled, newer=True)
+    Project.no_workspace_objects.filter(pk=project.pk).update(workspace=None)
+    return project
+
+
+@pytest.mark.django_db
+class TestWorkspaceFlagsClearTheCachedSetting:
+    """The active default workspace decides batches and projects without one."""
+
+    def test_a_new_default_workspace_applies_its_setting_at_once(
+        self,
+        organization,
+        workspace,
+        other_workspace,
+        django_capture_on_commit_callbacks,
+    ):
+        from tracer.utils.pii_settings import NULL_WORKSPACE
+
+        _legacy_project(organization, other_workspace, "observe", False)
+        _project(organization, other_workspace, "experiment", True, newer=False)
+        org_id = str(organization.id)
+        batch = {("support", "observe")}
+        # Cached while the workspace with redaction on is not the default one.
+        assert _redacts(batch, org_id, NULL_WORKSPACE) is False
+        assert _redacts(batch, org_id) is False
+
+        with django_capture_on_commit_callbacks(execute=True):
+            workspace.is_default = False
+            workspace.save()
+            other_workspace.is_default = True
+            other_workspace.save()
+
+        assert _redacts(batch, org_id, NULL_WORKSPACE) is True
+        assert _redacts(batch, org_id) is True
+
+    def test_a_demoted_default_workspace_stops_deciding_on_commit(
+        self,
+        organization,
+        workspace,
+        other_workspace,
+        django_capture_on_commit_callbacks,
+    ):
+        from tracer.utils.pii_settings import NULL_WORKSPACE
+
+        _legacy_project(organization, other_workspace, "observe", False)
+        _project(organization, workspace, "experiment", True, newer=False)
+        org_id = str(organization.id)
+        batch = {("support", "observe")}
+        assert _redacts(batch, org_id, NULL_WORKSPACE) is True  # now cached
+        assert _redacts(batch, org_id) is True
+        workspaces = ("null", "default")
+        keys = [_key("support", workspace=ws, org=org_id) for ws in workspaces]
+
+        with django_capture_on_commit_callbacks(execute=True):
+            workspace.is_default = False
+            workspace.save()
+            # Nothing is cleared before the write commits.
+            assert [cache.get(key) for key in keys] == [True, True]
+
+        assert [cache.get(key) for key in keys] == [None, None]
+        assert _redacts(batch, org_id, NULL_WORKSPACE) is False
+        assert _redacts(batch, org_id) is False
+
+    @pytest.mark.parametrize("active", [True, False])
+    def test_an_active_flag_change_applies_at_once(
+        self,
+        organization,
+        workspace,
+        other_workspace,
+        django_capture_on_commit_callbacks,
+        active,
+    ):
+        from accounts.models.workspace import Workspace
+        from tracer.utils.pii_settings import NULL_WORKSPACE
+
+        _legacy_project(organization, other_workspace, "observe", False)
+        _project(organization, workspace, "experiment", True, newer=False)
+        if active:
+            Workspace.objects.filter(pk=workspace.pk).update(is_active=False)
+            workspace.refresh_from_db()
+        org_id = str(organization.id)
+        batch = {("support", "observe")}
+        # Cached under the flag before the change.
+        assert _redacts(batch, org_id, NULL_WORKSPACE) is (not active)
+        assert _redacts(batch, org_id) is (not active)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            workspace.is_active = active
+            workspace.save()
+
+        assert _redacts(batch, org_id, NULL_WORKSPACE) is active
+        assert _redacts(batch, org_id) is active
+
+    def test_a_change_in_another_organization_clears_only_its_entries(
+        self, organization, workspace, user, django_capture_on_commit_callbacks
+    ):
+        from accounts.models import Organization
+        from accounts.models.workspace import Workspace
+        from tracer.utils.pii_settings import NULL_WORKSPACE
+
+        other_org = Organization.objects.create(name="Other Organization")
+        other_default = Workspace.objects.create(
+            name="Other Default",
+            organization=other_org,
+            created_by=user,
+            is_default=True,
+        )
+        _project(organization, workspace, "observe", True, newer=True)
+        _project(other_org, other_default, "observe", True, newer=True)
+        org_id, other_org_id = str(organization.id), str(other_org.id)
+        batch = {("support", "observe")}
+        for org in (org_id, other_org_id):  # now cached for both organizations
+            assert _redacts(batch, org, NULL_WORKSPACE) is True
+            assert _redacts(batch, org) is True
+        workspaces = ("null", "default")
+        kept = [_key("support", workspace=ws, org=org_id) for ws in workspaces]
+        cleared = [_key("support", workspace=ws, org=other_org_id) for ws in workspaces]
+
+        with django_capture_on_commit_callbacks(execute=True):
+            other_default.is_active = False
+            other_default.save()
+
+        assert [cache.get(key) for key in cleared] == [None, None]
+        assert [cache.get(key) for key in kept] == [True, True]
+        assert _redacts(batch, other_org_id, NULL_WORKSPACE) is False
+        assert _redacts(batch, org_id, NULL_WORKSPACE) is True
+
+
 class TestInvalidatePiiCache:
     def test_invalidate_clears_every_entry_for_the_name(self):
         from tracer.utils.pii_settings import invalidate_pii_cache

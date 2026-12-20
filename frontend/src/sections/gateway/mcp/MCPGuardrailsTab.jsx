@@ -18,6 +18,7 @@ import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import { useUpdateMCPGuardrails } from "./hooks/useMCPConfig";
 import { getMCPServerId } from "./utils";
+import { GATEWAY_MONO } from "../utils/fonts";
 
 const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
   const updateMutation = useUpdateMCPGuardrails();
@@ -308,7 +309,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
                   <Typography
                     variant="body2"
                     fontWeight={600}
-                    sx={{ fontFamily: "monospace", fontSize: 12, flex: 1 }}
+                    sx={{ fontFamily: GATEWAY_MONO, fontSize: 12, flex: 1 }}
                   >
                     {tool}
                   </Typography>

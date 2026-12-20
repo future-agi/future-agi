@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "imanage"
-version: "1.0.0"
+version: "1.0.1"
 name: "iManage Work"
 description: "Enterprise legal document and email management system with matter workspaces and ethical walls."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.imanage.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.imanage.com/"

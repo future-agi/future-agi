@@ -45,3 +45,28 @@ export function deleteTracesAction({ count, canDelete, allSelected = false }) {
     disabledReason,
   };
 }
+
+/**
+ * The trace list's Actions menu entry for a selection, as a list of zero or
+ * one action. Delete takes the picked trace ids of one project, so the
+ * cross-project user view (no project) offers none. A header select-all or
+ * an "all matching" selection is counted but refused: its grid state lists
+ * the rows left out, not the rows picked. Otherwise the count is the number
+ * of picked ids, the same ids the delete sends.
+ */
+export function traceListDeleteActions({
+  projectId,
+  pickedIds,
+  selectAll = false,
+  selectAllCount = 0,
+  canDelete,
+}) {
+  if (!projectId) return [];
+  return [
+    deleteTracesAction({
+      count: selectAll ? selectAllCount : (pickedIds || []).length,
+      canDelete,
+      allSelected: selectAll,
+    }),
+  ];
+}

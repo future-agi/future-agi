@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "aweber"
-version: "1.0.0"
+version: "1.0.1"
 name: "AWeber"
 description: "Email marketing platform for creators and small businesses managing lists and broadcasts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.aweber.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.aweber.com/"

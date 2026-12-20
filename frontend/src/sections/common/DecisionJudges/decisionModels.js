@@ -1,14 +1,13 @@
 import { formatExactMoney } from "src/sections/common/format/money";
-import {
-  PROVIDERS,
-  PRICES,
-  RESOLVED,
-} from "src/test-fixtures/build-data/decisionPreset";
 
 const PROTOTYPE_BUILD =
   import.meta.env.VITE_ENVIRONMENT === "local" &&
   import.meta.env.VITE_PROTOTYPE_MODE === "true";
 const INCLUDE_PREVIEW = PROTOTYPE_BUILD || import.meta.env.MODE === "test";
+
+const PREVIEW_PRESET = INCLUDE_PREVIEW
+  ? await import("src/test-fixtures/build-data/decisionPreset")
+  : { PROVIDERS: {}, PRICES: {}, RESOLVED: {} };
 
 // Decision-model judges (PR #3289 parity; parity plan the capability contract, the interface contract).
 // One pure module the evaluator picker, Test on one row and the mock world's
@@ -56,7 +55,7 @@ export const DECISION_PROVIDERS = {
     format: FORMAT_SYSTEM_ONE,
     models: ["pplx-decider-v1.1-27b", "pplx-decider-v1-27b"],
   },
-  ...(INCLUDE_PREVIEW ? PROVIDERS : {}),
+  ...(INCLUDE_PREVIEW ? PREVIEW_PRESET.PROVIDERS : {}),
 };
 
 /**
@@ -69,13 +68,13 @@ export const DECISION_PRICES = {
   "jev-latest": 0.042,
   "pplx-decider-v1.1-27b": 0.02,
   "pplx-decider-v1-27b": 0.02,
-  ...(INCLUDE_PREVIEW ? PRICES : {}),
+  ...(INCLUDE_PREVIEW ? PREVIEW_PRESET.PRICES : {}),
 };
 
 /** The model a vendor reports having used (jev-latest tracks the release). */
 export const RESOLVED_MODEL = {
   "jev-latest": "jev-1.14.0",
-  ...(INCLUDE_PREVIEW ? RESOLVED : {}),
+  ...(INCLUDE_PREVIEW ? PREVIEW_PRESET.RESOLVED : {}),
 };
 
 const bareOf = (id) => {

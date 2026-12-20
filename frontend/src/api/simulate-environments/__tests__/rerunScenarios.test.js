@@ -164,8 +164,26 @@ describe("useRerunCallsInRun", () => {
     });
     const wrapper = ({ children }) =>
       React.createElement(QueryClientProvider, { client }, children);
-    return renderHook(() => useRerunCallsInRun("ex1"), { wrapper });
+    return {
+      ...renderHook(() => useRerunCallsInRun("ex1"), { wrapper }),
+      client,
+    };
   };
+
+  it("drops the previous diagnosis only for the re-run execution", async () => {
+    const { client, result } = renderRerun();
+    const previous = { status: "completed" };
+    client.setQueryData(["debug-analysis", "ex1"], previous);
+    client.setQueryData(["debug-analysis", "ex2"], previous);
+    client.setQueryData(["optimizer-analysis", "ex1"], previous);
+    axios.post.mockResolvedValueOnce({ data: {} });
+    await act(async () => {
+      await result.current.mutateAsync(["c1"]);
+    });
+    expect(client.getQueryData(["debug-analysis", "ex1"])).toBeUndefined();
+    expect(client.getQueryData(["debug-analysis", "ex2"])).toEqual(previous);
+    expect(client.getQueryData(["optimizer-analysis", "ex1"])).toBeUndefined();
+  });
 
   it("tells the user once why the run refused the re-run", async () => {
     axios.post.mockRejectedValueOnce({
@@ -202,17 +220,23 @@ describe("useRerunEvalsInRun", () => {
     });
     const wrapper = ({ children }) =>
       React.createElement(QueryClientProvider, { client }, children);
-    return renderHook(() => useRerunEvalsInRun("ex1"), { wrapper });
+    return {
+      ...renderHook(() => useRerunEvalsInRun("ex1"), { wrapper }),
+      client,
+    };
   };
 
   it("asks for an eval-only re-run of exactly these calls", async () => {
     axios.post.mockResolvedValueOnce({ data: { success_count: 2 } });
-    const { result } = renderRegrade();
+    const { result, client } = renderRegrade();
+    const analysis = { status: "completed" };
+    client.setQueryData(["debug-analysis", "ex1"], analysis);
 
     await act(async () => {
       await result.current.mutateAsync(["c1", "c2"]);
     });
 
+    expect(client.getQueryData(["debug-analysis", "ex1"])).toEqual(analysis);
     expect(axios.post).toHaveBeenCalledWith(
       endpoints.testExecutions.rerunExecution("ex1"),
       { rerun_type: "eval_only", call_execution_ids: ["c1", "c2"] },

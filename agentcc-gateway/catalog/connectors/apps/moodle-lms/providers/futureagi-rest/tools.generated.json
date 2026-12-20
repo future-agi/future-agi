@@ -7,7 +7,7 @@
   "tools": [
     {
       "name": "list_moodle_courses",
-      "title": "List Moodle moodle courses",
+      "title": "List Moodle courses",
       "description": "Retrieve a paginated list of moodle courses from Moodle.",
       "annotations": {
         "readOnlyHint": true,
@@ -39,8 +39,8 @@
     },
     {
       "name": "get_moodle_course",
-      "title": "Get Moodle moodle course",
-      "description": "Fetch full details for one Moodle moodle course by course_id.",
+      "title": "Get Moodle course",
+      "description": "Fetch full details for one Moodle course by course_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -72,8 +72,8 @@
     },
     {
       "name": "search_moodle_courses",
-      "title": "Search Moodle moodle courses",
-      "description": "Search and filter Moodle moodle courses by query criteria.",
+      "title": "Search Moodle courses",
+      "description": "Search and filter Moodle courses by query criteria.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -105,7 +105,7 @@
     },
     {
       "name": "create_moodle_course",
-      "title": "Create Moodle moodle course",
+      "title": "Create Moodle course",
       "description": "Create a new moodle course record in Moodle.",
       "annotations": {
         "readOnlyHint": false,
@@ -148,8 +148,8 @@
     },
     {
       "name": "update_moodle_course",
-      "title": "Update Moodle moodle course",
-      "description": "Update fields on an existing Moodle moodle course.",
+      "title": "Update Moodle course",
+      "description": "Update fields on an existing Moodle course.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -193,7 +193,7 @@
     },
     {
       "name": "delete_moodle_course",
-      "title": "Delete Moodle moodle course",
+      "title": "Delete Moodle course",
       "description": "Permanently delete a moodle course from Moodle.",
       "annotations": {
         "readOnlyHint": false,

@@ -9,27 +9,23 @@ import CustomModalKeyCard from "src/components/custom-model-dropdown/CustomModal
 import CloudProviderCard from "src/components/custom-model-dropdown/CloudProviderCard";
 import PropTypes from "prop-types";
 import { filterAndSortProviders } from "../../../../components/custom-model-dropdown/KeysHelper";
-import { useQuery } from "@tanstack/react-query";
-import axios, { endpoints } from "src/utils/axios";
 import {
   useDeleteApiKey,
   DELETE_MODAL_TYPE,
 } from "src/hooks/use-delete-api-key";
+import { ConfirmDialog } from "src/components/custom-dialog";
+import { LoadingButton } from "@mui/lab";
+import SvgColor from "src/components/svg-color";
+import ModelRoutes from "../../ModelRoutes";
+import { useCustomModels } from "../../useModelRoutes";
+import ErrorState from "src/sections/common/ux/ErrorState";
 
 const KeySection = ({ setCurrentLabel }) => {
   const navigate = useNavigate();
-  const { data, isFetching } = useApiKeysStatus({});
+  const { data, isFetching, isError, error, refetch } = useApiKeysStatus({});
+  const providersFailed = !data && isError;
 
-  const { data: filteredCustomModels } = useQuery({
-    queryKey: ["customModals"],
-    queryFn: async () => {
-      const { data } = await axios.get(
-        endpoints.settings.customModal.getCustomModal,
-      );
-      return data;
-    },
-    select: (d) => d?.results || [],
-  });
+  const { data: filteredCustomModels } = useCustomModels();
 
   const defaultModelProviders = useMemo(() => {
     return filterAndSortProviders(data, "text", "").filter(
@@ -41,10 +37,10 @@ const KeySection = ({ setCurrentLabel }) => {
     return filterAndSortProviders(data, "json", "");
   }, [data]);
   const {
-    openDeleteModal: _openDeleteModal,
+    openDeleteModal,
     setOpenDeleteModal,
-    handleDeleteApiKey: _handleDeleteApiKey,
-    isDeleting: _isDeleting,
+    handleDeleteApiKey,
+    isDeleting,
   } = useDeleteApiKey();
 
   return (
@@ -70,89 +66,130 @@ const KeySection = ({ setCurrentLabel }) => {
           <Button
             variant="text"
             size="small"
+            sx={{ color: "text.secondary" }}
             onClick={() => setCurrentLabel("createFirstDataset")}
           >
             Skip
           </Button>
         </Stack>
       </Box>
+      <ModelRoutes
+        inKeyCards
+        sentence="Your organization has Future AGI credits, so there are two ways to call models."
+      />
       <Box
         sx={{
           border: "1px solid",
-          borderBottom: "0px",
           borderColor: "divider",
-          borderRadius: "8px 8px 0px 0px",
-
+          borderRadius: "8px",
           padding: "13px",
           marginTop: "20px",
           display: "grid",
-          gridTemplateColumns: "1fr 1fr",
+          // One card a row on a phone, two side by side from sm up.
+          gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
           gap: "18px 13px",
           overflow: "auto",
           height: "330px",
         }}
       >
-        {defaultModelProviders?.map((d) => (
-          <KeyCard
-            key={d.provider}
-            data={d}
-            onClose={() => {}}
-            isFetching={isFetching}
-            onDeleteClick={() =>
-              setOpenDeleteModal({
-                id: d.id,
-                type: DELETE_MODAL_TYPE.NORMAL,
-              })
-            }
+        {providersFailed ? (
+          <ErrorState
+            compact
+            thing="providers"
+            error={error}
+            onRetry={() => refetch()}
+            sx={{ gridColumn: "1 / -1" }}
           />
-        ))}
-        {(filteredCustomModels || [])?.map((model) => (
-          <CustomModalKeyCard
-            key={model.id}
-            data={model}
-            onDeleteClick={() =>
-              setOpenDeleteModal({
-                id: model?.id,
-                type: DELETE_MODAL_TYPE.CUSTOM,
-              })
-            }
-          />
-        ))}
-        {cloudProviders.map((provider) =>
-          provider.type === "json" ? (
-            <CloudProviderCard
-              key={provider.provider}
-              provider={provider}
-              showJsonField={false}
-              onDeleteClick={() =>
-                setOpenDeleteModal({
-                  id: provider.id,
-                  type: DELETE_MODAL_TYPE.NORMAL,
-                })
-              }
-            />
-          ) : (
-            <KeyCard
-              key={provider.provider}
-              data={provider}
-              onClose={() => {}}
-              isFetching={isFetching}
-              onDeleteClick={() =>
-                setOpenDeleteModal({
-                  id: provider.id,
-                  type: DELETE_MODAL_TYPE.NORMAL,
-                })
-              }
-            />
-          ),
+        ) : (
+          <>
+            {defaultModelProviders?.map((d) => (
+              <KeyCard
+                key={d.provider}
+                data={d}
+                onClose={() => {}}
+                isFetching={isFetching}
+                onDeleteClick={() =>
+                  setOpenDeleteModal({
+                    id: d.id,
+                    type: DELETE_MODAL_TYPE.NORMAL,
+                  })
+                }
+              />
+            ))}
+            {(filteredCustomModels || [])?.map((model) => (
+              <CustomModalKeyCard
+                key={model.id}
+                data={model}
+                onDeleteClick={() =>
+                  setOpenDeleteModal({
+                    id: model?.id,
+                    type: DELETE_MODAL_TYPE.CUSTOM,
+                  })
+                }
+              />
+            ))}
+            {cloudProviders.map((provider) =>
+              provider.type === "json" ? (
+                <CloudProviderCard
+                  key={provider.provider}
+                  provider={provider}
+                  showJsonField={false}
+                  onDeleteClick={() =>
+                    setOpenDeleteModal({
+                      id: provider.id,
+                      type: DELETE_MODAL_TYPE.NORMAL,
+                    })
+                  }
+                />
+              ) : (
+                <KeyCard
+                  key={provider.provider}
+                  data={provider}
+                  onClose={() => {}}
+                  isFetching={isFetching}
+                  onDeleteClick={() =>
+                    setOpenDeleteModal({
+                      id: provider.id,
+                      type: DELETE_MODAL_TYPE.NORMAL,
+                    })
+                  }
+                />
+              ),
+            )}
+          </>
         )}
       </Box>
+      <ConfirmDialog
+        content="Are you sure you want to delete this API key?"
+        action={
+          <LoadingButton
+            loading={isDeleting}
+            size="small"
+            variant="contained"
+            color="error"
+            onClick={() => handleDeleteApiKey()}
+            sx={{ color: "common.white" }}
+            startIcon={
+              <SvgColor
+                width={16}
+                sx={{ mt: -0.5 }}
+                src={"/assets/icons/ic_delete.svg"}
+              />
+            }
+          >
+            Delete
+          </LoadingButton>
+        }
+        open={!!openDeleteModal}
+        onClose={() => setOpenDeleteModal(null)}
+        title="Delete API key"
+      />
     </Box>
   );
 };
 
-export default KeySection;
-
 KeySection.propTypes = {
   setCurrentLabel: PropTypes.func,
 };
+
+export default KeySection;

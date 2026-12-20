@@ -105,7 +105,7 @@ const ExperimentBarDataRightSection = ({
         {
           id: "diff",
           label: "Diff",
-          icon: "mdi:vector-difference",
+          icon: "solar:transfer-horizontal-linear",
           priority: 1,
           shortcut: "diffToggle",
           keywords: ["diff", target, "highlight changes", "compare output"],
@@ -117,7 +117,7 @@ const ExperimentBarDataRightSection = ({
         {
           id: "review",
           label: "Review rows",
-          icon: "mdi:account-check-outline",
+          icon: "solar:user-check-linear",
           priority: 1,
           keywords: ["pairwise", "rubric", "annotate", "judge"],
           run: () => reviewRef.current?.querySelector("button")?.click(),
@@ -161,7 +161,7 @@ const ExperimentBarDataRightSection = ({
         isExperiment && {
           id: "edit",
           label: "Edit",
-          icon: "mdi:pencil-outline",
+          icon: "solar:pen-2-linear",
           priority: 3,
           keywords: ["edit experiment", "change runs", "settings"],
           disabled: readOnly,
@@ -184,7 +184,7 @@ const ExperimentBarDataRightSection = ({
           Boolean(experimentId) && {
             id: "frozenSnapshots",
             label: "Frozen snapshots",
-            icon: "mdi:lock-outline",
+            icon: "solar:lock-linear",
             priority: 3,
             keywords: [
               "freeze",

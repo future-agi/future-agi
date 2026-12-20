@@ -25,6 +25,9 @@ vi.mock("src/routes/hooks", async (importOriginal) => ({
   ...(await importOriginal()),
   useRouter: () => mocks.router,
 }));
+vi.mock("src/hooks/useDeploymentMode", () => ({
+  useDeploymentMode: () => ({ isOSS: false }),
+}));
 
 const SIGNED_IN = { authenticated: true, loading: false, user: {} };
 

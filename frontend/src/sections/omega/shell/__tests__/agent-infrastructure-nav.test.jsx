@@ -39,6 +39,27 @@ describe("withAgentInfrastructure", () => {
     const sections = withAgentInfrastructure([{ items: [] }], true);
     expect(sections.at(-1).subheader).toBe(AGENT_INFRASTRUCTURE_SUBHEADER);
   });
+
+  it("attaches the Set up badge only to listed items where needsSetup is true", () => {
+    const sections = withAgentInfrastructure(HOST_SECTIONS, true, () => true, {
+      needsSetup: (product) =>
+        product === "sandboxes" || product === "deployments",
+    });
+    const group = sections.find(
+      (s) => s.subheader === AGENT_INFRASTRUCTURE_SUBHEADER,
+    );
+    const byTitle = Object.fromEntries(
+      group.items.map((item) => [item.title, item]),
+    );
+    expect(byTitle.Sandboxes.path).toBe("/dashboard/sandboxes");
+    expect(byTitle.Sandboxes.info?.props?.["data-testid"]).toBe(
+      "nav-setup-badge",
+    );
+    expect(byTitle.Sandboxes.info?.props?.children).toBe("Set up");
+    expect(byTitle.Deployments.info?.props?.children).toBe("Set up");
+    expect(byTitle.Studio.info).toBeUndefined();
+    expect(byTitle.Hub.info).toBeUndefined();
+  });
 });
 
 // With the switch off each of these paths shows the not-enabled page in the

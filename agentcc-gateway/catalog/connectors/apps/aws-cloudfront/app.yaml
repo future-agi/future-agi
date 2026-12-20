@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "aws-cloudfront"
-version: "1.0.0"
+version: "1.0.1"
 name: "Amazon CloudFront"
 description: "Manage Amazon CloudFront CDN distributions, cache policies, edge functions, and invalidations."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.aws.amazon.com/cloudfront/latest/APIReference/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.aws.amazon.com/cloudfront/latest/APIReference/"

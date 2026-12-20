@@ -20,6 +20,9 @@ on:
       - "scripts/test_sync_connector_catalog.py"
       - ".github/workflows/agentcc-gateway-ci.yml"
       - ".github/actions/pull-pinned-buildkit/**"
+  schedule:
+    # Weekly live DNS/HTTP liveness sweep across the served connector catalog.
+    - cron: "15 5 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -74,7 +77,7 @@ jobs:
 
     services:
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7
         ports:
           - 6379:6379
         options: >-
@@ -106,13 +109,28 @@ jobs:
         working-directory: agentcc-gateway
         run: go mod download
 
+      - name: Run govulncheck
+        working-directory: agentcc-gateway
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
       # The duplicate-app and REST spec hygiene checks run here, not in the
       # runtime loader, so a catalog finding never stops the gateway loading
       # its catalog. The committed catalog still holds known findings; the
       # ceilings fail any new one. Lower them as the data is cleaned up.
       - name: Audit the connector catalog
         working-directory: agentcc-gateway
-        run: go run ./cmd/agentcc-catalog audit --strict --max-duplicates 118 --max-rest-spec-issues 8044
+        run: |
+          go run ./cmd/agentcc-catalog check --sources-only
+          go run ./cmd/agentcc-catalog check
+          go run ./cmd/agentcc-catalog audit --strict --max-duplicates 50 --max-rest-spec-issues 0
+          go run ./cmd/agentcc-catalog audit --bundle catalog/connectors/dist/catalog.json.gz --strict --max-duplicates 50 --max-rest-spec-issues 0
+
+      - name: Scheduled live catalog liveness sweep
+        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        working-directory: agentcc-gateway
+        run: go run ./cmd/agentcc-catalog audit --bundle catalog/connectors/dist/catalog.json.gz --check-dns --probe-http --strict --max-duplicates 50 --max-rest-spec-issues 0
 
       - name: Check generated Go formatting
         working-directory: agentcc-gateway
@@ -129,12 +147,14 @@ jobs:
       # racing Close only -race checks. internal/auth, internal/config,
       # internal/redisstate and cmd/agentcc are gated too, so any test there
       # that exercises concurrent key sync runs under it. Scoped rather than
-      # `make test-race` because internal/server has an unrelated pre-existing
-      # race in the A2A
-      # cancel path; widen this once that is fixed.
+      # `make test-race`: the full suite under -race took 68-84 min on a
+      # hosted runner and ran internal/server, connectorcatalog/manifest and
+      # connectorcatalog/restmcp past their 30 min -timeout (catalogue tests
+      # run about 17x slower under the detector), with no race reported.
+      # Widen this once the race build of those packages fits.
       - name: Run gateway tests under the race detector
         working-directory: agentcc-gateway
-        run: go test -race -count=1 ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/... ./internal/auth/... ./internal/config/... ./internal/redisstate/... ./cmd/agentcc/...
+        run: go test -race -count=1 -timeout 30m ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/... ./internal/auth/... ./internal/config/... ./internal/redisstate/... ./internal/connectorcatalog/liveness/... ./cmd/agentcc/...
 
       - name: Pull pinned BuildKit image (mirror, then Docker Hub)
         uses: ./.github/actions/pull-pinned-buildkit

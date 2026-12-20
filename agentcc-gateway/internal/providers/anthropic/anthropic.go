@@ -148,7 +148,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		apiErr := parseAnthropicError(resp.StatusCode, respBody)
+		apiErr := parseAnthropicError(resp.StatusCode, respBody, p.apiKey)
 		if apiErr != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
 			if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
 				apiErr.RetryAfter = ra
@@ -229,7 +229,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("anthropic: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			apiErr := parseAnthropicError(resp.StatusCode, respBody)
+			apiErr := parseAnthropicError(resp.StatusCode, respBody, p.apiKey)
 			if apiErr != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
 				if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
 					apiErr.RetryAfter = ra

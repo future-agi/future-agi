@@ -129,7 +129,7 @@ export default function CompositeChildControls({
         size="small"
         variant="text"
         startIcon={
-          <Iconify icon="mdi:account-multiple-plus-outline" width={14} />
+          <Iconify icon="solar:user-plus-linear" width={14} />
         }
         onClick={() => onChildrenChange(addSeat(rows, child))}
         disabled={disabled}

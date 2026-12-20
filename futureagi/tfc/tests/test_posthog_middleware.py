@@ -357,6 +357,7 @@ def test_authenticated_200_api_request_is_unchanged(monkeypatch):
         "duration_ms": 12.5,
         "content_type": "application/json",
         "environment": "test-env",
+        "request_id": request.META["HTTP_X_REQUEST_ID"],
         "organization_id": "org-1",
         "workspace_id": "ws-1",
     }

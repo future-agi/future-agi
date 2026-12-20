@@ -151,6 +151,9 @@ Renders nothing when the values are consistent.
 {{- if and $v.frontend.tls.enabled (hasPrefix "http://" (lower $appUrl)) (eq (include "futureagi.isLocalUrl" $appUrl) "") -}}
 {{- $errors = append $errors "frontend.tls.enabled needs an HTTPS urls.app: CORS and CSRF allow only that origin, so the API would refuse the HTTPS dashboard. While frontend.tls.httpEnabled=true, add the http:// origin to config.extraCsrfOrigins for users still on the HTTP listener" -}}
 {{- end -}}
+{{- /* No wildcard Host or origin once the URLs are public, and a production
+install on an external database states where it is reached: without a public
+URL it would only answer localhost and the in-cluster names. */ -}}
 {{- $apiIsPublic := and (ne $apiUrl "") (eq (include "futureagi.isLocalUrl" $apiUrl) "") -}}
 {{- $appIsPublic := and (ne $appUrl "") (eq (include "futureagi.isLocalUrl" $appUrl) "") -}}
 {{- $allowedHostsVal := trim (toString ($v.config.allowedHosts | default "")) -}}
@@ -196,6 +199,40 @@ schema has already matched the syntax; sum its number-and-unit elements. */ -}}
 {{- $errors = append $errors "agentccGateway runs more than one replica without Redis, so each replica would count rate limits and budgets on its own, and it cannot use redis.external over TLS (the gateway has no Redis TLS): set AGENTCC_REDIS_ADDRESS in agentccGateway.extraEnv to a Redis without TLS, or run one replica with agentccGateway.redis.enabled=false" -}}
 {{- else -}}
 {{- $errors = append $errors "agentccGateway runs more than one replica without Redis, so each replica would count rate limits and budgets on its own: set agentccGateway.redis.enabled=true (or auto), set AGENTCC_REDIS_ADDRESS in agentccGateway.extraEnv, or run one replica" -}}
+{{- end -}}
+{{- end -}}
+{{- /* The admin tokens come from the app Secret only: an extraEnv entry would
+put a token in the pod spec as a plain value. Names are compared trimmed, as
+the rendered env name is (YAML drops a plain scalar's outer spaces). */ -}}
+{{- $appSecretName := include "futureagi.appSecretName" . -}}
+{{- range $source := concat (list $v.config $v.backend $v.worker $gw $v.frontend $v.fiCollector $v.serving $v.codeExecutor) ($v.worker.queues | default list) -}}
+{{- range $name, $value := $source.extraEnv | default dict -}}
+{{- $key := trim (toString $name) -}}
+{{- if has $key (list "AGENTCC_ADMIN_TOKEN" "AGENTCC_ADMIN_TOKEN_PREVIOUS") -}}
+{{- $errors = append $errors (printf "put %s in the app Secret %s, not in extraEnv" $key $appSecretName) -}}
+{{- else if eq $key "AGENTCC_CONTROL_PLANE_TOKEN" -}}
+{{- $errors = append $errors (printf "remove AGENTCC_CONTROL_PLANE_TOKEN from extraEnv: with agentccGateway.controlPlaneSync the gateway reads it from AGENTCC_ADMIN_TOKEN in the app Secret %s, and otherwise it belongs in a Secret listed in agentccGateway.extraEnvFrom" $appSecretName) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and $v.secrets.existingSecret (hasKey $v.secrets.extra "AGENTCC_ADMIN_TOKEN_PREVIOUS") -}}
+{{- $errors = append $errors "put AGENTCC_ADMIN_TOKEN_PREVIOUS in the Secret named by secrets.existingSecret and remove secrets.extra.AGENTCC_ADMIN_TOKEN_PREVIOUS" -}}
+{{- end -}}
+{{- if and $v.secrets.existingSecret (hasKey $v.secrets.extra "AGENTCC_ADMIN_TOKEN") -}}
+{{- $errors = append $errors "put AGENTCC_ADMIN_TOKEN in the Secret named by secrets.existingSecret and remove secrets.extra.AGENTCC_ADMIN_TOKEN" -}}
+{{- end -}}
+{{- /* FI_API_SECRET_PEPPER keys every stored API key hash, so it must never
+change. Without secrets.existingSecret or an inline value, secret.yaml
+generates one once and reads it back with `lookup` on every later render. A
+render that cannot read the cluster (helm template, as Argo CD runs it, or a
+client-side dry run) would generate a new one each time, and every stored API
+key would then stop authenticating: refuse it instead. A list of the release
+namespace's Secrets tells the two apart: on a cluster it is always an object
+(empty when the namespace does not exist yet), without one it is empty. */ -}}
+{{- if and (not $v.secrets.existingSecret) (not $v.secrets.apiSecretPepper) (not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPER")) -}}
+{{- $storedApp := lookup "v1" "Secret" $.Release.Namespace (include "futureagi.secretName" $) -}}
+{{- if and (not $storedApp) (not (lookup "v1" "Secret" $.Release.Namespace "")) -}}
+{{- $errors = append $errors "secrets.apiSecretPepper or secrets.existingSecret is required when the chart is rendered without cluster access (helm template, Argo CD, --dry-run=client): FI_API_SECRET_PEPPER cannot be read back there, so a new one would be generated on every render and every stored API key would stop authenticating. Put FI_API_SECRET_PEPPER (at least 32 characters, e.g. openssl rand -hex 32) in the Secret named by secrets.existingSecret (with the other application keys: \"Secrets\" in the chart README), or set secrets.apiSecretPepper. On an install that already runs, copy the current value out of the chart's Secret first. To only inspect the output, render with --dry-run=server" -}}
 {{- end -}}
 {{- end -}}
 {{- if and $v.config.recaptcha (not (hasKey $v.secrets.extra "RECAPTCHA_SECRET_KEY")) (not (hasKey $v.config.extraEnv "RECAPTCHA_SECRET_KEY")) (not $v.config.extraEnvFrom) -}}
@@ -304,7 +341,51 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- $errors = append $errors "fiCollector.persistence with accessMode ReadWriteOnce allows one collector replica: set fiCollector.replicas=1 and fiCollector.autoscaling.enabled=false, or use a ReadWriteMany volume (accessMode=ReadWriteMany)" -}}
 {{- end -}}
 {{- end -}}
+{{- $poolPv := dig "poolStore" "persistence" (dict) $gw -}}
+{{- $poolMounted := or $poolPv.enabled (ne (toString ($poolPv.existingClaim | default "")) "") -}}
+{{- if $poolMounted -}}
+{{- $poolMode := $poolPv.accessMode | default "ReadWriteOnce" -}}
+{{- if not (has $poolMode (list "ReadWriteOnce" "ReadWriteMany")) -}}
+{{- $errors = append $errors (printf "agentccGateway.poolStore.persistence.accessMode must be ReadWriteOnce or ReadWriteMany (got %q)" $poolMode) -}}
+{{- else if and (eq $poolMode "ReadWriteOnce") (or $gw.autoscaling.enabled (gt (int $gw.replicas) 1)) -}}
+{{- $errors = append $errors "agentccGateway.poolStore.persistence with accessMode ReadWriteOnce allows one gateway replica: set agentccGateway.replicas=1 and agentccGateway.autoscaling.enabled=false, or use ReadWriteMany" -}}
+{{- end -}}
+{{- end -}}
+{{- /* Trajectory store: this release ships it dormant. Its collector stops
+at startup on any dedup mode other than off, so the chart never renders one.
+The rules after this one describe what dedup will need once it can be turned
+on. */ -}}
+{{- $trajMode := include "futureagi.trajectory.mode" . -}}
+{{- $trajRead := include "futureagi.trajectory.readMode" . -}}
+{{- $traj := dig "trajectory" dict ($v.fiCollector | default dict) -}}
+{{- if ne $trajMode "off" -}}
+{{- $errors = append $errors (printf "fiCollector.trajectory.dedupMode=%s: this release's collector refuses any dedup mode other than off at startup (the trajectory store ships dormant), so leave it off; dedup arrives with the next release" $trajMode) -}}
+{{- end -}}
+{{- /* Dedup writes rows only readers that hydrate can show in full, so it
+never renders with readers off: readMode false, or empty (unset, which the
+backend reads as off). */ -}}
+{{- if and (ne $trajMode "off") (has $trajRead (list "" "false")) -}}
+{{- $errors = append $errors (printf "fiCollector.trajectory.dedupMode=%s needs backend.trajectoryStore.readMode auto or true: with readers off (readMode empty or false), deduplicated spans would show only their previews" $trajMode) -}}
+{{- end -}}
+{{- if and (eq $trajMode "canary") (not (dig "canaryProjects" "" $traj | toString | trim)) -}}
+{{- $errors = append $errors "fiCollector.trajectory.dedupMode=canary needs fiCollector.trajectory.canaryProjects: the project UUIDs to deduplicate" -}}
+{{- end -}}
+{{- if and (eq $trajMode "off") (eq (dig "billDedupedBytes" "" $traj | toString | lower) "true") -}}
+{{- $errors = append $errors "fiCollector.trajectory.billDedupedBytes=true does nothing with dedupMode=off, and this collector refuses it at startup: leave it empty (false, the billing kill switch, is accepted)" -}}
+{{- end -}}
+{{- /* The collector has no Redis with redis.external.tls today, so it
+neither enforces quotas nor meters usage. Dedup gives it that Redis (for the
+gate key and the seen store), which turns both on: never as a side effect. */ -}}
+{{- if and (ne $trajMode "off") (eq $v.redis.mode "external") $v.redis.external.tls (ne (dig "acceptCollectorRedisMetering" false $traj | toString) "true") -}}
+{{- $errors = append $errors (printf "fiCollector.trajectory.dedupMode=%s with redis.external.tls gives the collector a Redis connection, which also turns on its quota enforcement and usage metering (off on this install today): set fiCollector.trajectory.acceptCollectorRedisMetering=true to accept that" $trajMode) -}}
+{{- end -}}
+{{- if and (eq $trajMode "off") (dig "trajectoryStore" "canaryReportProjects" "" ($v.backend | default dict) | toString | trim) -}}
+{{- $errors = append $errors "backend.trajectoryStore.canaryReportProjects needs fiCollector.trajectory.dedupMode canary or on: with dedup off there is no collector /healthz to read, so every hourly report would alert" -}}
+{{- end -}}
 {{- $gwCloudVal := trim (toString (dig "CLOUD_DEPLOYMENT" (dig "CLOUD_DEPLOYMENT" "" ($v.config.extraEnv | default dict)) ($gw.extraEnv | default dict))) -}}
+{{- if and $gwCloudVal (ne (include "futureagi.gateway.redis" .) "true") (not (hasKey ($gw.extraEnv | default dict) "AGENTCC_REDIS_ADDRESS")) (not (dig "redis" "address" "" ($gw.config | default dict))) (not $poolMounted) -}}
+{{- $errors = append $errors "hosted/cloud gateway requires a durable Connected Accounts store: enable agentccGateway.redis, set AGENTCC_REDIS_ADDRESS, or enable agentccGateway.poolStore.persistence" -}}
+{{- end -}}
 {{- if and $gwCloudVal $v.secrets.existingSecret (not $v.secrets.gatewayPoolMasterKey) (not (hasKey ($gw.extraEnv | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
 {{- $liveAppSecret := lookup "v1" "Secret" $.Release.Namespace $v.secrets.existingSecret -}}
 {{- if and $liveAppSecret (not (hasKey ($liveAppSecret.data | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
@@ -323,6 +404,7 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- $errors = concat $errors (include "futureagi.omega.errors" . | fromJsonArray) -}}
 {{- if $errors -}}
 {{- fail (printf "\n\nFuture AGI chart: fix these values\n  - %s\n\n%s\n" (join "\n  - " $errors) $hint) -}}
 {{- end -}}

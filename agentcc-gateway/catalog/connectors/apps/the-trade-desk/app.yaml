@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "the-trade-desk"
-version: "1.0.0"
+version: "1.0.1"
 name: "The Trade Desk"
 description: "Enterprise demand-side platform (DSP) for programmatic display, CTV, audio, and bid lists."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://partner.thetradedesk.com/v3/portal/api/doc/ApiUseCases"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://partner.thetradedesk.com/v3/portal/api/doc/ApiUseCases"

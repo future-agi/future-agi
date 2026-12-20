@@ -25,7 +25,7 @@ from evaluations.engine.formatting import (
     extract_raw_result,
     format_eval_value,
 )
-from evaluations.engine.instance import create_eval_instance
+from evaluations.engine.instance import create_eval_instance, with_version_config
 from evaluations.engine.params import prepare_run_params
 from evaluations.engine.registry import get_eval_class
 
@@ -43,10 +43,14 @@ class EvalRequest:
     runtime_config: dict | None = None  # Per-run config overrides
     organization_id: str | None = None
     workspace_id: str | None = None
+    actor_user_id: str | None = None
     version_number: int | None = None  # Specific template version
     use_working_copy: bool = (
         False  # Grade from live template row without resolving a version
     )
+    # An EvalTemplateVersion the caller already resolved (a binding's live
+    # pin). When set, it runs instead of a lookup by version_number.
+    pinned_version: Any = None
 
     # Advanced options
     config_overrides: dict = field(default_factory=dict)  # Extra config for instance
@@ -61,6 +65,13 @@ class EvalRequest:
     # Both paths use Protect models and call_type, so those cannot distinguish
     # runtime verdicts from evaluation grades.
     protect_runtime: bool = False
+
+    # Internal caller context for the agent evaluator's Data Injection
+    # handling. Eval tasks pass False while AGENT_EVAL_CONTEXT_DIGEST_TASKS is
+    # off, so the evaluator keeps its earlier context handling: toggled
+    # contexts load only when the prompt references none, and a requested but
+    # absent context is skipped without a note. Other evaluators ignore it.
+    agent_context_evidence: bool = True
 
     def __post_init__(self) -> None:
         if self.use_working_copy and self.version_number is not None:
@@ -191,8 +202,15 @@ def run_eval(request: EvalRequest) -> EvalResult:
     )
 
     eval_template = request.eval_template
+    # The template create_eval_instance builds from: it reads a pin off the
+    # row itself, so a pinned run hands it the row and keeps the pinned copy
+    # for the reads below.
+    instance_template = eval_template
     resolved_version_kwargs: dict[str, Any] = {}
-    if (
+    if request.pinned_version is not None and not request.use_working_copy:
+        eval_template = with_version_config(eval_template, request.pinned_version)
+        resolved_version_kwargs["resolved_version"] = request.pinned_version
+    elif (
         build_from_version_enabled()
         and not request.use_working_copy
         and not is_template_version_copy(eval_template)
@@ -208,6 +226,7 @@ def run_eval(request: EvalRequest) -> EvalResult:
             eval_template, request.version_number, org
         )
         eval_template = template_as_of_version(eval_template, resolved_version)
+        instance_template = eval_template
         resolved_version_kwargs["resolved_version"] = resolved_version
 
     eval_type_id = (eval_template.config or {}).get("eval_type_id")
@@ -231,13 +250,14 @@ def run_eval(request: EvalRequest) -> EvalResult:
     config = dict(request.config_overrides)
     eval_instance, criteria = create_eval_instance(
         eval_class=eval_class,
-        eval_template=eval_template,
+        eval_template=instance_template,
         config=config,
         model=request.model,
         kb_id=request.kb_id,
         runtime_config=request.runtime_config,
         organization_id=request.organization_id,
         workspace_id=request.workspace_id,
+        actor_user_id=request.actor_user_id,
         version_number=request.version_number,
         is_futureagi=is_futureagi,
         use_working_copy=request.use_working_copy,
@@ -281,6 +301,12 @@ def run_eval(request: EvalRequest) -> EvalResult:
 
     # 4. Execute. Caller context chooses an explicit entry point; it never
     # becomes a mapped input or an override on a reusable evaluator instance.
+    # The instance is new for this request, so the setting cannot leak into
+    # another run.
+    if not request.agent_context_evidence and hasattr(
+        eval_instance, "context_evidence"
+    ):
+        eval_instance.context_evidence = False
     start_time = time.time()
     if eval_type_id == "AgentEvaluator" and request.protect_runtime:
         raw_result = eval_instance.run_protect_runtime(run_params)

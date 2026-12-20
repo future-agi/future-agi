@@ -20,6 +20,8 @@ const FOUND_AGENT = 'support_agent';
 // field's label is not linked to its input, so its placeholder is the only stable handle.
 const NAME_PLACEHOLDER = 'Support agent';
 const UI_READY = 60_000;
+// simulate/models/agent_scan.py: the states a scan ends in other than found.
+const SCAN_ENDED = ['none', 'error', 'failed'];
 
 interface PreflightResponse {
   ready_to_submit: boolean;
@@ -87,6 +89,18 @@ test(
 
     await test.step('the agent in the folder is listed under it, then continue', async () => {
       await expect(page.getByRole('button', { name: 'Find agents' })).toHaveCount(0);
+      // The upload's scan, read in storage: an ended scan never lists the agent, so stop at
+      // once and name its failure instead of waiting out the page.
+      await expect.poll(async () => {
+        const [scan] = await probe.pg<{ status: string; code: string | null }>(
+          `SELECT status, failure->>'code' AS code FROM simulate_agent_scan
+            WHERE organization_id = $1 AND source->>'archive_artifact_id' = $2`,
+          [actor.organizationId, sourceId]);
+        if (scan && SCAN_ENDED.includes(scan.status)) {
+          throw new Error(`scan of ${sourceId} ended ${scan.status}: ${scan.code ?? 'no failure code'}`);
+        }
+        return scan?.status;
+      }, POLL.ASYNC_JOB).toBe('found');
       await expect(page.getByText('We found 1 agent')).toBeVisible({ timeout: UI_READY });
       await expect(page.getByTestId('connect-upload-dropzone')).toBeVisible();
       await page.getByText(FOUND_AGENT, { exact: true }).click();

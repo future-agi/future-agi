@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "mulesoft"
-version: "1.0.0"
+version: "1.0.1"
 name: "MuleSoft Anypoint"
 description: "Enterprise API management and CloudHub integration runtime orchestration."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.mulesoft.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.mulesoft.com"

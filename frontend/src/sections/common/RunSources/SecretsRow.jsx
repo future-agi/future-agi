@@ -165,7 +165,7 @@ export default function SecretsRow({
   const head = (
     <Stack direction="row" gap={0.75} alignItems="center">
       <Iconify
-        icon="mdi:key-outline"
+        icon="solar:key-minimalistic-linear"
         width={16}
         sx={{ color: "text.secondary" }}
       />

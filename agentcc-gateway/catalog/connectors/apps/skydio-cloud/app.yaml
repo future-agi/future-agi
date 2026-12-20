@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "skydio-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Skydio Cloud"
 description: "Manage autonomous Skydio drone fleets, Dock remote missions, flight telemetry, and inspection media."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://apidocs.skydio.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://apidocs.skydio.com/"

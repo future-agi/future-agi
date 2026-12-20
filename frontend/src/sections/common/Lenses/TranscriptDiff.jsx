@@ -96,7 +96,7 @@ export function ToolChip({ tool }) {
             maxWidth: "100%",
           }}
         >
-          <Iconify icon="mdi:tools" width={12} sx={{ flexShrink: 0 }} />
+          <Iconify icon="solar:toolbox-linear" width={12} sx={{ flexShrink: 0 }} />
           <Box
             component="span"
             sx={{
@@ -226,7 +226,7 @@ AgentLine.propTypes = {
   greeting: PropTypes.bool,
 };
 
-const ROLE_TAG = { caller: "mdi:account-voice", agent: "mdi:headset" };
+const ROLE_TAG = { caller: "solar:user-speak-linear", agent: "solar:headphones-round-linear" };
 
 function TurnBlock({ role, focused, onClick, n, children, dataStep }) {
   return (

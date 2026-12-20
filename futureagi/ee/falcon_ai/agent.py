@@ -1,9 +1,11 @@
 import asyncio
+import hashlib
 import json
 import re
 import traceback
 import uuid
 from collections.abc import Callable, Coroutine
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing
 from typing import Any
 
@@ -13,10 +15,20 @@ from channels.db import database_sync_to_async
 from ai_tools.base import ToolContext, ToolResult
 from ai_tools.registry import registry as tool_registry
 from ee.falcon_ai._compat import acts_in_organization
+from ee.falcon_ai.access_change_gate import (
+    PENDING_REFUSED_ACCESS_KEY,
+    build_access_change_effects,
+    effects_match,
+    format_access_change_refusal,
+    is_access_change_tool,
+    merge_effect_lists,
+    user_message_authorizes_effect,
+)
 from ee.falcon_ai.context_manager import (
     ContextManager,
     PromptBudgetExceededError,
     frame_tool_result,
+    summary_has_stored_content,
 )
 from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.modes import (
@@ -29,6 +41,7 @@ from ee.falcon_ai.prompt_builder import REPLAYED_BLOCK_NOTICE, PromptBuilder
 from ee.falcon_ai.tool_scope import authenticated_tool_scope, workspace_access_allowed
 from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import ManagedServiceError
+from mcp_server.usage_helpers import redact_params
 
 logger = structlog.get_logger(__name__)
 
@@ -63,6 +76,38 @@ def _is_destructive_tool(tool: Any) -> bool:
     if isinstance(annotations, dict) and annotations.get("destructiveHint") is True:
         return True
     return getattr(tool, "destructive", False) is True
+
+
+def _is_connector_write_tool(tool: Any) -> bool:
+    """Return True when an external MCP connector tool is not explicitly read-only."""
+    if tool is None or getattr(tool, "category", "") != "mcp_external":
+        return False
+    annotations = getattr(tool, "annotations", None)
+    if isinstance(annotations, dict) and annotations.get("readOnlyHint") is True:
+        return annotations.get("destructiveHint") is True
+    return True
+
+
+def _is_internal_write_tool(tool: Any) -> bool:
+    """Return True when an internal tool explicitly declares mutating behavior."""
+    if tool is None or getattr(tool, "category", "") == "mcp_external":
+        return False
+    if getattr(tool, "name", "") == "submit_trace_finding":
+        return False
+    annotations = getattr(tool, "annotations", None)
+    if isinstance(annotations, dict) and annotations.get("readOnlyHint") is False:
+        return True
+    if getattr(tool, "is_read_only", None) is False:
+        return True
+    return getattr(tool, "mutating", False) is True
+
+
+def _requires_turn_confirmation(tool: Any, *, outside_content: bool) -> bool:
+    """Return True when a tool call requires explicit user confirmation."""
+    return _is_destructive_tool(tool) or (
+        outside_content
+        and (_is_connector_write_tool(tool) or _is_internal_write_tool(tool))
+    )
 
 
 def _canonical_tool_args(args: Any) -> str:
@@ -135,6 +180,13 @@ def _parse_tool_arguments(raw_arguments: object) -> dict[str, Any]:
     return parsed
 
 
+_FALCON_DB_TOOL_MAX_WORKERS = 16
+_FALCON_DB_TOOL_EXECUTOR = ThreadPoolExecutor(
+    max_workers=_FALCON_DB_TOOL_MAX_WORKERS,
+    thread_name_prefix="falcon-db-tool",
+)
+
+
 class AgentLoop:
     # Pure safety circuit breaker — should never be hit.
     MAX_ITERATIONS = 200
@@ -181,6 +233,8 @@ class AgentLoop:
         self._pending_dataset_appends: dict[str, dict[str, Any]] = {}
         self._confirmed_destructive_calls: set[tuple[str, str]] = set()
         self._pending_destructive_confirmations: list[dict[str, Any]] = []
+        self._pending_refused_access_changes: list[dict[str, str]] = []
+        self._pending_updates: dict[str, Any] | None = None
 
     async def _conversation_deleted(self):
         """Whether the chat was deleted while this turn ran (sticky once seen)."""
@@ -224,6 +278,52 @@ class AgentLoop:
         else:
             updated_metadata.pop(_PENDING_DESTRUCTIVE_KEY, None)
         self.conversation.metadata = updated_metadata
+        if isinstance(self._pending_updates, dict):
+            self._pending_updates["metadata"] = dict(updated_metadata)
+
+        from ee.falcon_ai.models import Conversation
+
+        if isinstance(self.conversation, Conversation) and self.conversation.pk:
+
+            @database_sync_to_async
+            def _persist():
+                Conversation.no_workspace_objects.filter(
+                    pk=self.conversation.pk
+                ).update(metadata=updated_metadata)
+
+            await _persist()
+
+    def _read_pending_refused_access_changes(self) -> list[dict[str, str]]:
+        if self.conversation is None:
+            return [dict(item) for item in self._pending_refused_access_changes]
+        metadata = getattr(self.conversation, "metadata", None)
+        if not isinstance(metadata, dict):
+            return []
+        pending = metadata.get(PENDING_REFUSED_ACCESS_KEY)
+        if not isinstance(pending, list):
+            return []
+        return [
+            {str(k): str(v) for k, v in item.items()}
+            for item in pending
+            if isinstance(item, dict)
+        ]
+
+    async def _write_pending_refused_access_changes(
+        self, pending: list[dict[str, str]]
+    ) -> None:
+        cleaned = [dict(item) for item in pending if isinstance(item, dict)]
+        self._pending_refused_access_changes = list(cleaned)
+        if self.conversation is None:
+            return
+        metadata = getattr(self.conversation, "metadata", None)
+        updated_metadata = dict(metadata) if isinstance(metadata, dict) else {}
+        if cleaned:
+            updated_metadata[PENDING_REFUSED_ACCESS_KEY] = list(cleaned)
+        else:
+            updated_metadata.pop(PENDING_REFUSED_ACCESS_KEY, None)
+        self.conversation.metadata = updated_metadata
+        if isinstance(self._pending_updates, dict):
+            self._pending_updates["metadata"] = dict(updated_metadata)
 
         from ee.falcon_ai.models import Conversation
 
@@ -307,14 +407,24 @@ class AgentLoop:
     @database_sync_to_async
     def _load_mcp_tools_sync(self):
         """Load MCP connector tools (sync, called via database_sync_to_async)."""
-        from ee.falcon_ai.mcp_tools import load_mcp_tools
+        from ee.falcon_ai.mcp_tools import (
+            disambiguate_mcp_tool_names,
+            load_gateway_mcp_tools,
+            load_mcp_tools,
+        )
 
         with authenticated_tool_scope(self.tool_context):
-            return load_mcp_tools(
+            falcon_tools = load_mcp_tools(
                 organization=self.tool_context.organization,
                 workspace=self.tool_context.workspace,
                 user=self.tool_context.user,
             )
+            gateway_tools = load_gateway_mcp_tools(
+                organization=self.tool_context.organization,
+                workspace=self.tool_context.workspace,
+                user=self.tool_context.user,
+            )
+            return disambiguate_mcp_tool_names([*falcon_tools, *gateway_tools])
 
     async def _load_mcp_tools(self):
         """Load external MCP connector tools for this org/workspace."""
@@ -339,6 +449,7 @@ class AgentLoop:
         raise_on_stream_error: bool = False,
         one_time_callback=None,
         pending_updates=None,
+        initial_outside_content: bool = False,
     ):
         from ee.falcon_ai._compat import analysis_transport_scope
 
@@ -358,6 +469,7 @@ class AgentLoop:
                 raise_on_stream_error=raise_on_stream_error,
                 one_time_callback=one_time_callback,
                 pending_updates=pending_updates,
+                initial_outside_content=initial_outside_content,
             )
 
     async def _run(
@@ -375,6 +487,7 @@ class AgentLoop:
         raise_on_stream_error: bool = False,
         one_time_callback=None,
         pending_updates=None,
+        initial_outside_content: bool = False,
     ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
 
@@ -400,16 +513,45 @@ class AgentLoop:
 
         # Evaluate any pending destructive-tool confirmation strictly from this
         # explicit user message (never from tool-role results appended mid-loop).
+        self._pending_updates = (
+            pending_updates if isinstance(pending_updates, dict) else None
+        )
+        turn_has_live_outside_content = bool(
+            initial_outside_content or file_images or precontent_blocks
+        )
+        turn_has_outside_content = (
+            turn_has_live_outside_content
+            or summary_has_stored_content(self.conversation)
+        )
+        active_refused_access_effects = self._read_pending_refused_access_changes()
+        persisted_refused_access_effects = list(active_refused_access_effects)
+        if (
+            persisted_refused_access_effects
+            and _classify_confirmation_reply(user_message) == "cancel"
+        ):
+            persisted_refused_access_effects = []
+            await self._write_pending_refused_access_changes([])
         pending_confirmations = self._read_pending_destructive_confirmations()
         self._confirmed_destructive_calls = set()
         if pending_confirmations:
             if _classify_confirmation_reply(user_message) == "confirm":
-                self._confirmed_destructive_calls = {
-                    (item["tool_name"], item["args_canonical"])
-                    for item in pending_confirmations
-                    if isinstance(item.get("tool_name"), str)
-                    and isinstance(item.get("args_canonical"), str)
-                }
+                confirmed: set[tuple[str, str]] = set()
+                for item in pending_confirmations:
+                    tool_name = item.get("tool_name")
+                    if not isinstance(tool_name, str):
+                        continue
+                    if isinstance(item.get("args_digest"), str):
+                        confirmed.add((tool_name, item["args_digest"]))
+                    elif isinstance(item.get("args_canonical"), str):
+                        confirmed.add(
+                            (
+                                tool_name,
+                                hashlib.sha256(
+                                    item["args_canonical"].encode("utf-8")
+                                ).hexdigest(),
+                            )
+                        )
+                self._confirmed_destructive_calls = confirmed
             await self._write_pending_destructive_confirmations([])
 
         # 0. Cluster-RCA delegation. When the cluster-rca skill is active on the
@@ -580,6 +722,8 @@ class AgentLoop:
             self.llm_client,
             pending_updates=pending_updates,
         )
+        if summary_has_stored_content(self.conversation):
+            turn_has_outside_content = True
         # Fold summary completion token usage into turn totals exactly once.
         summary_in = int(getattr(self.llm_client, "_simple_input_tokens", 0) or 0)
         summary_out = int(getattr(self.llm_client, "_simple_output_tokens", 0) or 0)
@@ -1053,6 +1197,8 @@ class AgentLoop:
                 )
                 exec_info["tool_description"] = tool_description
 
+                safe_params = redact_params(exec_info["args"])
+                exec_info["safe_params"] = safe_params
                 await send_callback(
                     {
                         "type": "tool_call_start",
@@ -1061,30 +1207,117 @@ class AgentLoop:
                             "call_id": exec_info["call_id"],
                             "tool_name": exec_info["tool_name"],
                             "tool_description": tool_description,
-                            "params": exec_info["args"],
+                            "params": safe_params,
                             "step": exec_info["step"],
                         },
                     }
                 )
 
-            # Server-side confirmation gate for destructive tools: suspend
+            # Effect-keyed hold for access-changing tools when outside/stored
+            # content is active or when a previously refused change is retried
+            # without an explicit user message naming target and role.
+            newly_refused_access_effects: list[dict[str, str]] = []
+            cleared_prior_refusal = False
+            for exec_info in tool_executions:
+                if exec_info["tool"] is None or not is_access_change_tool(
+                    exec_info["tool"], exec_info["tool_name"]
+                ):
+                    continue
+                candidate_effects = await database_sync_to_async(
+                    build_access_change_effects
+                )(exec_info["tool_name"], exec_info["args"], self.tool_context)
+                matches_prior_refusal = any(
+                    effects_match(pend, cand)
+                    for pend in active_refused_access_effects
+                    for cand in candidate_effects
+                )
+                explicitly_authorized = (
+                    not turn_has_live_outside_content
+                    and bool(candidate_effects)
+                    and all(
+                        user_message_authorizes_effect(user_message, cand)
+                        for cand in candidate_effects
+                    )
+                )
+                if matches_prior_refusal and not explicitly_authorized:
+                    exec_info["refused_access_change"] = format_access_change_refusal(
+                        exec_info["tool"],
+                        exec_info["tool_name"],
+                        exec_info["args"],
+                        follow_up=True,
+                    )
+                    newly_refused_access_effects = merge_effect_lists(
+                        newly_refused_access_effects, candidate_effects
+                    )
+                elif turn_has_outside_content and not explicitly_authorized:
+                    exec_info["refused_access_change"] = format_access_change_refusal(
+                        exec_info["tool"],
+                        exec_info["tool_name"],
+                        exec_info["args"],
+                        follow_up=False,
+                    )
+                    newly_refused_access_effects = merge_effect_lists(
+                        newly_refused_access_effects, candidate_effects
+                    )
+                elif matches_prior_refusal and explicitly_authorized:
+                    active_refused_access_effects = [
+                        pend
+                        for pend in active_refused_access_effects
+                        if not any(
+                            effects_match(pend, cand) for cand in candidate_effects
+                        )
+                    ]
+                    persisted_refused_access_effects = [
+                        pend
+                        for pend in persisted_refused_access_effects
+                        if not any(
+                            effects_match(pend, cand) for cand in candidate_effects
+                        )
+                    ]
+                    cleared_prior_refusal = True
+
+            if newly_refused_access_effects:
+                active_refused_access_effects = merge_effect_lists(
+                    active_refused_access_effects, newly_refused_access_effects
+                )
+                persisted_refused_access_effects = merge_effect_lists(
+                    persisted_refused_access_effects, newly_refused_access_effects
+                )
+                await self._write_pending_refused_access_changes(
+                    persisted_refused_access_effects
+                )
+            elif cleared_prior_refusal:
+                await self._write_pending_refused_access_changes(
+                    persisted_refused_access_effects
+                )
+
+            # Server-side confirmation gate for destructive tools and connector
+            # write tools in turns carrying attached or fetched content: suspend
             # execution and persist the exact proposed call until a subsequent
             # user turn explicitly confirms the same tool and arguments.
             suspended_destructive_calls: list[dict[str, Any]] = []
             for exec_info in tool_executions:
-                if not _is_destructive_tool(exec_info["tool"]):
+                if exec_info.get("refused_access_change"):
+                    continue
+                if not _requires_turn_confirmation(
+                    exec_info["tool"], outside_content=turn_has_outside_content
+                ):
                     continue
                 canonical_args = _canonical_tool_args(exec_info["args"])
-                call_key = (exec_info["tool_name"], canonical_args)
+                args_digest = hashlib.sha256(canonical_args.encode("utf-8")).hexdigest()
+                call_key = (exec_info["tool_name"], args_digest)
                 if call_key in self._confirmed_destructive_calls:
                     self._confirmed_destructive_calls.discard(call_key)
                     continue
                 exec_info["requires_confirmation"] = True
+                safe_params = exec_info.get(
+                    "safe_params", redact_params(exec_info["args"])
+                )
                 suspended_destructive_calls.append(
                     {
                         "tool_name": exec_info["tool_name"],
-                        "args": exec_info["args"],
-                        "args_canonical": canonical_args,
+                        "args": safe_params,
+                        "args_digest": args_digest,
                     }
                 )
 
@@ -1101,7 +1334,9 @@ class AgentLoop:
                                     "message_id": assistant_message_id,
                                     "call_id": exec_info["call_id"],
                                     "tool_name": exec_info["tool_name"],
-                                    "params": exec_info["args"],
+                                    "params": exec_info.get(
+                                        "safe_params", redact_params(exec_info["args"])
+                                    ),
                                     "step": exec_info["step"],
                                 },
                             }
@@ -1111,9 +1346,14 @@ class AgentLoop:
             async def _run_tool(exec_info):
                 if background_guard is not None:
                     self.tool_context = await background_guard.checkpoint()
+                if exec_info.get("refused_access_change"):
+                    return exec_info["refused_access_change"], True
                 if exec_info.get("requires_confirmation"):
                     proposed_args = json.dumps(
-                        exec_info["args"] or {}, sort_keys=True, default=str
+                        exec_info.get("safe_params", redact_params(exec_info["args"]))
+                        or {},
+                        sort_keys=True,
+                        default=str,
                     )
                     return (
                         f"Confirmation required before executing destructive tool "
@@ -1204,6 +1444,14 @@ class AgentLoop:
                 )
 
             # Process results and send tool_call_result events
+            if any(
+                not ei.get("requires_confirmation")
+                and not ei.get("refused_access_change")
+                and ei.get("tool") is not None
+                for ei in tool_executions
+            ):
+                turn_has_outside_content = True
+                turn_has_live_outside_content = True
             for exec_info, result in zip(tool_executions, results, strict=False):
                 if isinstance(result, Exception):
                     logger.error(
@@ -1278,7 +1526,9 @@ class AgentLoop:
                         "call_id": exec_info["call_id"],
                         "tool_name": exec_info["tool_name"],
                         "tool_description": exec_info["tool_description"],
-                        "params": exec_info["args"],
+                        "params": exec_info.get(
+                            "safe_params", redact_params(exec_info["args"])
+                        ),
                         "status": "error" if is_error else "completed",
                         "result_summary": result_summary,
                         "result_full": result_text[:2000],
@@ -1364,7 +1614,7 @@ class AgentLoop:
 
             if suspended_destructive_calls:
                 proposals = "\n".join(
-                    f"- `{item['tool_name']}` with parameters `{item['args_canonical']}`"
+                    f"- `{item['tool_name']}` with parameters `{_canonical_tool_args(item['args'])}`"
                     for item in suspended_destructive_calls
                 )
                 confirmation_prompt = (
@@ -1885,19 +2135,16 @@ class AgentLoop:
             with authenticated_tool_scope(dispatch_context):
                 return tool.run(params, dispatch_context)
         except Exception as e:
-            logger.error(
+            logger.exception(
                 "tool_execution_error",
                 tool=tool.name,
                 error=str(e),
-                exc_info=True,
+                error_type=type(e).__name__,
             )
-            return ToolResult.error(
-                f"Tool {tool.name} failed: {e}",
-                error_code="tool_execution_error",
-            )
+            # Same masking as a database tool: never return raw exception text.
+            return AgentLoop._sanitize_tool_exception(e)
 
-    @database_sync_to_async
-    def _execute_db_tool(self, tool, params):
+    def _run_db_tool_sync(self, tool, params):
         """Execute a tool synchronously (tools use Django ORM)."""
         from accounts.models.user import User
         from ee.falcon_ai.mcp_tools import MCPToolWrapper
@@ -1965,6 +2212,12 @@ class AgentLoop:
                 exc_info=True,
             )
             return AgentLoop._sanitize_tool_exception(e)
+
+    _execute_db_tool = database_sync_to_async(
+        _run_db_tool_sync,
+        thread_sensitive=False,
+        executor=_FALCON_DB_TOOL_EXECUTOR,
+    )
 
     # Preserve the synchronous `.func` accessor for callers that invoke the
     # underlying database-tool body directly inside a synchronous transaction.

@@ -1,5 +1,24 @@
 import { create } from "src/utils/zustand";
 
+// Matches the WidgetPosition defaults of the render_widget tool.
+const DEFAULT_WIDGET_POSITION = { row: 0, col: 0, colSpan: 6, rowSpan: 1 };
+
+// A widget after a Falcon update; each tab applies it to its own widgets (see
+// ImagineTab). An update changes only the fields it carries, so an absent
+// position keeps the stored one and a null position clears it. A position
+// update merges per key: the keys it does not send keep their stored values,
+// or take the tool's defaults when no position is stored.
+export const mergeWidgetUpdate = (widget, updates) => {
+  const next = { ...widget, ...updates };
+  if (updates.position) {
+    next.position = {
+      ...(widget.position ?? DEFAULT_WIDGET_POSITION),
+      ...updates.position,
+    };
+  }
+  return next;
+};
+
 // One analysis per saved view, trace and widget: two saved views can ask
 // different questions of the same widget id on the same trace.
 export const analysisKey = (savedViewId, traceId, widgetId) =>
@@ -14,38 +33,79 @@ const newOwnerToken = (viewKey) => {
 const useImagineStore = create((set, get) => ({
   isLoading: false,
   conversationId: null,
+  // Per-drawer and per-project Falcon conversation IDs, keyed by
+  // `${projectId}::${viewKey}::${drawerToken}` so concurrent drawers and
+  // different projects never share one conversation thread.
+  conversationsByKey: {},
   // Bumped by reset() so an open unsaved Imagine tab starts a new, empty draft.
   // Each tab keeps its own widgets; see ImagineTab.
   draftId: 0,
-  // A copy of the unsaved draft's widgets ({ draftId, widgets }), so the same
-  // draft gets them back when its host unmounts and remounts the tab (while
-  // it shows a loading state, say). reset() drops it.
+  // A copy of the unsaved draft's widgets ({ draftId, projectId, traceId, widgets }),
+  // scoped to the trace and project that authored it so a host remount restores
+  // the same drawer's draft without leaking across traces or projects. reset() drops it.
   draft: null,
   // The last request each view's chat sent ({ conversationId, traceId,
-  // projectId }), by view key. Kept here, not in the chat panel, so a reply
+  // projectId, owner }), by view key. Kept here, not in the chat panel, so a reply
   // the server replays after the chat is hidden and shown again still gets
   // the trace and project that asked for it. reset() drops them.
   requests: {},
-  // The tab whose chat owns each view's requests ({ token, mounted }), by view
-  // key. A request records its tab's token, and only that tab applies the
-  // reply. A tab that remounts takes its token back, so a reply replayed to
-  // it is still its own; a second tab showing the same view at the same time
-  // gets a token of its own, so neither applies the other's replies.
-  // reset() drops them.
+  // Active tab owner per view key ({ token, mounted }). Each mounting drawer
+  // receives a fresh unique token and never inherits a released token from an
+  // unmounted drawer. reset() drops them.
   viewOwners: {},
 
   // Analysis cache: { "savedViewId::traceId::widgetId": { content, timestamp } }
   analysisCache: {},
 
-  setConversationId: (conversationId) => set({ conversationId }),
+  getConversationId: (scopeKey) => {
+    if (!scopeKey) return get().conversationId;
+    const byKey = get().conversationsByKey;
+    return Object.prototype.hasOwnProperty.call(byKey, scopeKey)
+      ? byKey[scopeKey]
+      : null;
+  },
+
+  setConversationId: (conversationId, scopeKey) =>
+    set((s) =>
+      scopeKey
+        ? {
+            conversationId,
+            conversationsByKey: {
+              ...s.conversationsByKey,
+              [scopeKey]: conversationId,
+            },
+          }
+        : { conversationId },
+    ),
 
   setLoading: (isLoading) => set({ isLoading }),
 
-  keepDraft: (draftId, widgets) => set({ draft: { draftId, widgets } }),
+  keepDraft: (draftId, widgets, scope = {}) =>
+    set({
+      draft: {
+        draftId,
+        projectId: scope.projectId ?? null,
+        traceId: scope.traceId ?? null,
+        widgets,
+      },
+    }),
 
-  getDraft: (draftId) => {
+  getDraft: (draftId, scope = {}) => {
     const { draft } = get();
-    return draft?.draftId === draftId ? draft.widgets : null;
+    if (!draft || draft.draftId !== draftId) return null;
+    if (
+      scope.projectId !== undefined &&
+      draft.projectId !== (scope.projectId ?? null)
+    ) {
+      return null;
+    }
+    if (
+      scope.traceId !== undefined &&
+      draft.traceId !== (scope.traceId ?? null)
+    ) {
+      return null;
+    }
+    return draft.widgets;
   },
 
   getRequest: (viewKey) => get().requests[viewKey] ?? null,
@@ -53,25 +113,28 @@ const useImagineStore = create((set, get) => ({
   setRequest: (viewKey, request) =>
     set((s) => ({ requests: { ...s.requests, [viewKey]: request } })),
 
-  // A mounting tab's token for its view's requests; see viewOwners.
+  // Each mounting drawer receives its own fresh owner token; a released token
+  // is never handed to the next drawer that mounts.
   claimViewOwner: (viewKey) => {
+    const token = newOwnerToken(viewKey);
     const owner = get().viewOwners[viewKey];
-    if (owner?.mounted) return newOwnerToken(viewKey);
-    const token = owner?.token ?? newOwnerToken(viewKey);
-    set((s) => ({
-      viewOwners: { ...s.viewOwners, [viewKey]: { token, mounted: true } },
-    }));
+    if (!owner?.mounted) {
+      set((s) => ({
+        viewOwners: { ...s.viewOwners, [viewKey]: { token, mounted: true } },
+      }));
+    }
     return token;
   },
 
-  // An unmounting tab leaves its token for the tab that mounts next.
+  // Releasing a view owner clears it rather than passing the token to the next
+  // drawer that mounts.
   releaseViewOwner: (viewKey, token) =>
     set((s) => {
       const owner = s.viewOwners[viewKey];
       if (owner?.token !== token) return {};
-      return {
-        viewOwners: { ...s.viewOwners, [viewKey]: { token, mounted: false } },
-      };
+      const next = { ...s.viewOwners };
+      delete next[viewKey];
+      return { viewOwners: next };
     }),
 
   // Analysis cache methods
@@ -101,6 +164,7 @@ const useImagineStore = create((set, get) => ({
     set((s) => ({
       isLoading: false,
       conversationId: null,
+      conversationsByKey: {},
       analysisCache: {},
       draftId: s.draftId + 1,
       draft: null,

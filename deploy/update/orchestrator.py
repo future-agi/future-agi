@@ -33,11 +33,36 @@ class GuardRefused(Blocked):
         super().__init__(self.reason_code.value)
 
 
+class PrerequisiteRefused(GuardRefused):
+    """A refusal that also says which setup prerequisite failed.
+
+    The reason code stays the public one. `prerequisite` is fixed text written
+    at the raise site, never exception text, paths or env values, so setup can
+    print it on the terminal.
+    """
+
+    def __init__(self, reason_code: ReasonCode, prerequisite: str):
+        super().__init__(reason_code)
+        self.prerequisite = prerequisite
+
+
 class StageConfigurationChanged(GuardRefused):
     """Manual stage only. Keep all host paths and config values out of the guard."""
 
     def __init__(self):
         super().__init__(ReasonCode.IMMUTABLE_RELEASE_CHANGED)
+
+
+class NotCovered(GuardRefused):
+    """unsupported_installation for services automatic updates do not cover yet.
+
+    Carries only service names from the fixed layout file (automatic_unsupported), never
+    exception text, paths or env values, so setup can say why and which manual updates work.
+    """
+
+    def __init__(self, services):
+        super().__init__(ReasonCode.UNSUPPORTED_INSTALLATION)
+        self.not_covered = tuple(sorted(services))
 
 
 def require(ok, reason=ReasonCode.CONFIGURATION_CHANGED):
@@ -295,7 +320,14 @@ class ScheduledGuard:
             # any other bytes (an edit adopted as its baseline) must not be normalized back into the baseline.
             require(self.approved_env_sha256 is not None
                     and record['env_recovery']['before_sha256'] == self.approved_env_sha256, ReasonCode.ENV_CONFLICT)
-            fresh.overlay_env(record['found_values'])
+            overlay = dict(record['found_values'])
+            pepper_found = getattr(engine, '_pending_pepper_found', None)
+            if pepper_found:
+                overlay.update(pepper_found)
+            executor_token_found = getattr(engine, '_pending_executor_token_found', None)
+            if executor_token_found:
+                overlay.update(executor_token_found)
+            fresh.overlay_env(overlay)
         config, profile, deployment = fingerprints(fresh)
         require((config, profile, deployment) == (self.prepared.config_fingerprint,
                                                  self.prepared.profile_fingerprint,

@@ -11,6 +11,7 @@ import React, { useRef } from "react";
 import Iconify from "src/components/iconify";
 import { ShowComponent } from "src/components/show/ShowComponent";
 import SvgColor from "src/components/svg-color";
+import { EvalColumnStatusIcon } from "src/sections/common/EvalColumnStatusIcon";
 import { getUniqueColorPalette } from "src/utils/utils";
 import { useRerunColumnInExperimentStoreShallow } from "./states";
 import { EXPERIMENT_COLUMN_STATUS } from "./constants";
@@ -70,9 +71,9 @@ export const CustomExperimentColumnHeader = (props) => {
       );
     } else if (originType === "evaluation") {
       return (
-        <Iconify
-          icon="solar:check-circle-linear"
-          sx={{ color: "info.success" }}
+        <EvalColumnStatusIcon
+          col={col}
+          defaultIcon="solar:check-circle-linear"
         />
       );
     } else if (
@@ -94,10 +95,10 @@ export const CustomExperimentColumnHeader = (props) => {
     } else if (dataType === "integer") {
       return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
     } else if (dataType === "float") {
-      return <Iconify icon="tabler:decimal" sx={iconStyle} />;
+      return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
     } else if (dataType === "boolean") {
       return (
-        <Iconify icon="material-symbols:toggle-on-outline" sx={iconStyle} />
+        <Iconify icon="solar:tuning-2-linear" sx={iconStyle} />
       );
     } else if (dataType === "datetime") {
       return <Iconify icon="solar:calendar-linear" sx={iconStyle} />;
@@ -414,7 +415,7 @@ export const ResultPreferenceColumnHeader = ({
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         <Iconify
           icon={
-            source === "judge" ? "mdi:robot-outline" : "mdi:account-outline"
+            source === "judge" ? "solar:cpu-bolt-linear" : "solar:user-linear"
           }
           width={14}
           sx={{ color: "text.secondary" }}

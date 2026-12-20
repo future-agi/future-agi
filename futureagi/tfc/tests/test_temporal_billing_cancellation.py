@@ -74,6 +74,9 @@ def _cloud_invoice_loop(monkeypatch, do_work):
             organization_id=org_id,
             organization=SimpleNamespace(display_name="Synthetic organization"),
             plan=PlanChoices.PAYG,
+            # Billing V2 reads this before it invoices (no Stripe subscription
+            # here, so no V2 meter close either).
+            is_marketplace_billed=False,
         )
         for org_id in ORG_IDS
     )

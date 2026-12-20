@@ -6,29 +6,51 @@ remaining, and undecryptable counts.
 Covers every store sharing this key set across installed apps:
 - Raw-Fernet ``BinaryField`` columns:
   - ``integrations.IntegrationConnection.encrypted_credentials``
+  - ``model_hub.RemoteEvalConfig.encrypted_credentials``
+  - ``model_hub.RemoteEvalJob.encrypted_credentials``
+  - ``model_hub.VersionEvaluation.encrypted_credential``
+  - ``agentcc.AgentccAPIKey.encrypted_raw_key``
   - ``agentcc.AgentccProviderCredential.encrypted_credentials``
   - ``agentcc.AgentccGuardrailPolicy.encrypted_check_configs``
   - ``agentcc.AgentccEmailAlert.encrypted_config``
   - ``agentcc.AgentccAccountPoolOAuthConfig.encrypted_client_secret``
   - ``agentcc.AgentccAccountPoolRecord.encrypted_credentials``
+  - ``agentcc.AgentccSIEMDestination.encrypted_secret``
+  - ``agentcc.AgentccWebhook.encrypted_headers`` and ``encrypted_secret``
+  - ``agentcc.AgentccMCPCredential.encrypted_secret`` and ``encrypted_refresh``
+  - ``agentcc.AgentccMCPConnectState.encrypted_verifier``
+  - ``agentcc.AgentccMCPVendorBinding.encrypted_bearer``
+  - ``agentcc.AgentccMCPVendorConnection.encrypted_session`` and ``encrypted_endpoint``
+  - ``agentcc.AgentccMCPVendorCleanup.encrypted_session``
 - ``enc::``-prefixed ``TextField`` columns encrypted via
   ``agentcc.services.credential_manager.encrypt_token``:
+  - ``agentcc.AgentccMCPOAuthSigningKey.encrypted_private``
   - ``simulate.ProviderCredentials.api_key`` and ``api_secret``
   - ``simulate.HarnessCredentialFile.encrypted_content``
   - ``simulate.HarnessEnvironmentCredentials.encrypted_environment``
   - ``simulate.HostedHarnessSecret.encrypted_value``
   - ``simulate.HarnessAgentVersionRuntime.credential_blob``
   - ``simulate.RlSession.sandbox_token``
+  - ``model_hub.ApiKey.key`` and ``model_hub.SecretModel.key``
   - ``falcon_ai.MCPConnector.auth_header_value``, ``oauth_client_secret``,
     ``oauth_access_token``, and ``oauth_refresh_token`` (when ``ee.falcon_ai``
     is installed)
-- ``enc:v1:``-prefixed ``EncryptedDeliveryField`` columns:
-  - ``tracer.UserAlertMonitor.slack_webhook_url`` and ``webhook_url``
+- ``enc::``-prefixed auto-decrypting token/secret columns (read and rewritten
+  at the SQL level because ``from_db_value`` decrypts on ORM read):
+  - ``simulate.AgentDefinition.api_key`` (``EncryptedTokenField``)
+  - ``accounts.OrgApiKey.secret_key`` (``SealedSecretKeyField``)
+  - any other installed ``EncryptedTokenField`` or ``SealedSecretKeyField`` column
+- ``enc::``-prefixed secrets stored inside ``JSONField`` trees:
+  - ``model_hub.ApiKey.config_json`` and ``model_hub.CustomAIModel.key_config``
+- ``enc:v1:``-prefixed ``EncryptedDeliverySecretField`` columns (including
+  the ``EncryptedDeliveryField`` URL subclass):
+  - ``tracer.UserAlertMonitor.slack_webhook_url``, ``webhook_url``,
+    ``pagerduty_routing_key``, and ``dynatrace_api_token``
 - ``enc:v1:``-prefixed secrets stored inside ``JSONField`` columns:
   - ``tracer.ExternalEvalConfig.credentials["langfuse_secret_key"]``
 - Any additional installed ``BinaryField``, ``TextField``, ``CharField``
-  columns prefixed with ``encrypted_`` or using ``EncryptedDeliveryField``
-  that share this key set.
+  columns prefixed with ``encrypted_``, or using ``EncryptedDeliverySecretField``
+  or ``EncryptedTokenField``, that share this key set.
 
 A retired key may be removed from ``INTEGRATION_ENCRYPTION_KEYS`` /
 ``INTEGRATION_ENCRYPTION_PREVIOUS_KEYS`` ONLY once ``remaining`` is 0 and
@@ -46,19 +68,37 @@ from django.apps import apps
 from django.db import connections, models, router, transaction
 from psycopg import sql
 
+from accounts.models.user import OrgApiKey
+from accounts.services.org_api_key_secret import SealedSecretKeyField
 from agentcc.models.account_pool import (
     AgentccAccountPoolOAuthConfig,
     AgentccAccountPoolRecord,
 )
+from agentcc.models.api_key import AgentccAPIKey
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.mcp_credential import AgentccMCPCredential
+from agentcc.models.mcp_oauth import AgentccMCPOAuthSigningKey
+from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
+from agentcc.models.mcp_vendor import (
+    AgentccMCPVendorBinding,
+    AgentccMCPVendorCleanup,
+    AgentccMCPVendorConnection,
+)
 from agentcc.models.provider_credential import AgentccProviderCredential
+from agentcc.models.siem import AgentccSIEMDestination
+from agentcc.models.webhook import AgentccWebhook
 from integrations.models import IntegrationConnection
 from integrations.services.credentials import (
     CredentialManager,
     UnreadableCredentials,
 )
-from simulate.models.agent_definition import ProviderCredentials
+from model_hub.models.api_key import ApiKey, SecretModel
+from model_hub.models.custom_models import CustomAIModel
+from model_hub.models.remote_eval import RemoteEvalConfig, RemoteEvalJob
+from model_hub.models.version_evaluations import VersionEvaluation
+from simulate.models.agent_definition import AgentDefinition, ProviderCredentials
+from simulate.models.fields import EncryptedTokenField
 from simulate.models.harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
@@ -69,7 +109,7 @@ from simulate.models.rl_session import RlSession
 from tracer.models.bulk_export import BulkExportJob
 from tracer.models.export_schedule import ExportSchedule
 from tracer.models.external_eval_config import ExternalEvalConfig
-from tracer.models.monitor import EncryptedDeliveryField, UserAlertMonitor
+from tracer.models.monitor import EncryptedDeliverySecretField, UserAlertMonitor
 from tracer.models.otlp_forwarding import ProjectOtlpForwarding
 
 log = logging.getLogger("integrations.reencrypt")
@@ -79,11 +119,20 @@ ENC_V1_PREFIX = "enc:v1:"
 
 COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (IntegrationConnection, ("encrypted_credentials",)),
+    (AgentccAPIKey, ("encrypted_raw_key",)),
     (AgentccProviderCredential, ("encrypted_credentials",)),
     (AgentccGuardrailPolicy, ("encrypted_check_configs",)),
     (AgentccEmailAlert, ("encrypted_config",)),
     (AgentccAccountPoolOAuthConfig, ("encrypted_client_secret",)),
     (AgentccAccountPoolRecord, ("encrypted_credentials",)),
+    (AgentccSIEMDestination, ("encrypted_secret",)),
+    (AgentccWebhook, ("encrypted_headers", "encrypted_secret")),
+    (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
+    (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
+    (AgentccMCPConnectState, ("encrypted_verifier",)),
+    (AgentccMCPVendorBinding, ("encrypted_bearer",)),
+    (AgentccMCPVendorConnection, ("encrypted_session", "encrypted_endpoint")),
+    (AgentccMCPVendorCleanup, ("encrypted_session",)),
     (ProviderCredentials, ("api_key", "api_secret")),
     (HarnessCredentialFile, ("encrypted_content",)),
     (HarnessEnvironmentCredentials, ("encrypted_environment",)),
@@ -93,6 +142,11 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (BulkExportJob, ("encrypted_credentials",)),
     (ExportSchedule, ("encrypted_credentials",)),
     (ProjectOtlpForwarding, ("headers_encrypted",)),
+    (ApiKey, ("key",)),
+    (SecretModel, ("key",)),
+    (RemoteEvalConfig, ("encrypted_credentials",)),
+    (RemoteEvalJob, ("encrypted_credentials",)),
+    (VersionEvaluation, ("encrypted_credential",)),
 )
 
 # Optional EE/feature-gated models whose columns hold ``enc::`` ciphertexts.
@@ -109,16 +163,40 @@ OPTIONAL_MODEL_COLUMNS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ),
 )
 
-# Auto-decrypting EncryptedDeliveryField columns (``enc:v1:`` raw Fernet tokens)
+# Auto-decrypting EncryptedDeliverySecretField columns (``enc:v1:`` raw Fernet tokens)
 # that must be read and updated at the SQL level so from_db_value never masks
 # whether a row is still encrypted under a retired key.
 DELIVERY_COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
-    (UserAlertMonitor, ("slack_webhook_url", "webhook_url")),
+    (
+        UserAlertMonitor,
+        (
+            "slack_webhook_url",
+            "webhook_url",
+            "pagerduty_routing_key",
+            "dynatrace_api_token",
+        ),
+    ),
+)
+
+# Auto-decrypting EncryptedTokenField / SealedSecretKeyField columns
+# (``enc::`` CredentialManager tokens). Like DELIVERY_COLUMNS they are read and
+# updated at the SQL level: from_db_value decrypts on load and would hide rows
+# encrypted under a retired key.
+TOKEN_COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
+    (AgentDefinition, ("api_key",)),
+    (OrgApiKey, ("secret_key",)),
 )
 
 # JSONField columns storing ``enc:v1:`` Fernet tokens under specific secret keys.
 JSON_KEY_COLUMNS: tuple[tuple[type[models.Model], str, tuple[str, ...]], ...] = (
     (ExternalEvalConfig, "credentials", ("langfuse_secret_key",)),
+)
+
+# JSONField columns whose string leaves (recursively across dicts and lists)
+# are stored as ``enc::`` Fernet tokens.
+ENC_JSON_COLUMNS: tuple[tuple[type[models.Model], str], ...] = (
+    (ApiKey, "config_json"),
+    (CustomAIModel, "key_config"),
 )
 
 CHUNK = 500
@@ -193,7 +271,14 @@ def discover_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]
                 if isinstance(
                     field, (models.BinaryField, models.TextField, models.CharField)
                 )
-                and not isinstance(field, EncryptedDeliveryField)
+                and not isinstance(
+                    field,
+                    (
+                        EncryptedDeliverySecretField,
+                        EncryptedTokenField,
+                        SealedSecretKeyField,
+                    ),
+                )
                 and field.name.startswith("encrypted_")
                 and field.name not in seen.get(installed_model, ())
             ]
@@ -202,10 +287,11 @@ def discover_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]
     return tuple((m, tuple(seen[m])) for m in order)
 
 
-def discover_delivery_columns() -> tuple[
-    tuple[type[models.Model], tuple[str, ...]], ...
-]:
-    """Return ``DELIVERY_COLUMNS`` plus any other installed EncryptedDeliveryField columns."""
+def _discover_field_columns(
+    static: tuple[tuple[type[models.Model], tuple[str, ...]], ...],
+    field_class: type[models.Field] | tuple[type[models.Field], ...],
+) -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]:
+    """Return ``static`` plus any other installed column of ``field_class``."""
     seen: dict[type[models.Model], list[str]] = {}
     order: list[type[models.Model]] = []
 
@@ -217,7 +303,7 @@ def discover_delivery_columns() -> tuple[
             if col not in seen[model]:
                 seen[model].append(col)
 
-    for model, cols in DELIVERY_COLUMNS:
+    for model, cols in static:
         _register(model, cols)
 
     if apps.ready:
@@ -227,12 +313,31 @@ def discover_delivery_columns() -> tuple[
             extra = [
                 field.name
                 for field in installed_model._meta.local_fields
-                if isinstance(field, EncryptedDeliveryField)
+                if isinstance(field, field_class)
                 and field.name not in seen.get(installed_model, ())
             ]
             if extra:
                 _register(installed_model, extra)
     return tuple((m, tuple(seen[m])) for m in order)
+
+
+def discover_delivery_columns() -> tuple[
+    tuple[type[models.Model], tuple[str, ...]], ...
+]:
+    """Return ``DELIVERY_COLUMNS`` plus any other installed EncryptedDeliverySecretField columns."""
+    return _discover_field_columns(DELIVERY_COLUMNS, EncryptedDeliverySecretField)
+
+
+_DEFAULT_TOKEN_COLUMNS = TOKEN_COLUMNS
+
+
+def discover_token_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]:
+    """Return ``TOKEN_COLUMNS`` plus any installed EncryptedTokenField/SealedSecretKeyField columns."""
+    if TOKEN_COLUMNS != _DEFAULT_TOKEN_COLUMNS:
+        return TOKEN_COLUMNS
+    return _discover_field_columns(
+        TOKEN_COLUMNS, (EncryptedTokenField, SealedSecretKeyField)
+    )
 
 
 def _use_default_extra_targets(columns) -> bool:
@@ -275,7 +380,7 @@ def _column_name(model, col: str) -> str:
 
 
 def _raw_delivery_rows(model, cols, after, chunk: int, *, using: str):
-    """Fetch raw database strings for EncryptedDeliveryField columns with row locks."""
+    """Fetch raw database strings for auto-decrypting columns with row locks."""
     conn = connections[using]
     tbl_ident = sql.Identifier(model._meta.db_table)
     pk_ident = sql.Identifier(model._meta.pk.column)
@@ -309,8 +414,17 @@ def _count_delivery_columns(
     undecryptable: dict[str, int],
     *,
     using: str | None = None,
+    targets=None,
+    prefix: str = ENC_V1_PREFIX,
 ) -> None:
-    for model, cols in discover_delivery_columns():
+    """Count raw ``prefix`` ciphertexts in auto-decrypting columns via SQL.
+
+    ``targets`` defaults to the EncryptedDeliverySecretField columns; pass the
+    EncryptedTokenField columns with ``prefix=ENC_PREFIX`` for those.
+    """
+    if targets is None:
+        targets = discover_delivery_columns()
+    for model, cols in targets:
         alias = using or router.db_for_read(model)
         conn = connections[alias]
         tbl_ident = sql.Identifier(model._meta.db_table)
@@ -326,9 +440,7 @@ def _count_delivery_columns(
                     )
                 )
                 for (value,) in cursor.fetchall():
-                    kind, raw = _inspect_prefixed_text(
-                        value, ENC_V1_PREFIX, "enc_v1_text"
-                    )
+                    kind, raw = _inspect_prefixed_text(value, prefix, "raw_text")
                     if kind == "skip":
                         continue
                     if kind == "undecryptable" or raw is None:
@@ -345,11 +457,18 @@ def _count_delivery_columns(
 
 
 def _rotate_delivery_columns(
-    chunk: int, *, using: str | None = None
+    chunk: int,
+    *,
+    using: str | None = None,
+    targets=None,
+    prefix: str = ENC_V1_PREFIX,
 ) -> tuple[int, int]:
+    """Rotate raw ``prefix`` ciphertexts in auto-decrypting columns via SQL."""
+    if targets is None:
+        targets = discover_delivery_columns()
     migrated = 0
     skipped = 0
-    for model, cols in discover_delivery_columns():
+    for model, cols in targets:
         alias = using or router.db_for_write(model)
         conn = connections[alias]
         tbl_ident = sql.Identifier(model._meta.db_table)
@@ -364,9 +483,7 @@ def _rotate_delivery_columns(
                     pk = row[0]
                     updates: dict[str, str] = {}
                     for col, value in zip(cols, row[1:], strict=True):
-                        kind, raw = _inspect_prefixed_text(
-                            value, ENC_V1_PREFIX, "enc_v1_text"
-                        )
+                        kind, raw = _inspect_prefixed_text(value, prefix, "raw_text")
                         if kind == "skip":
                             skipped += 1
                             continue
@@ -379,7 +496,7 @@ def _rotate_delivery_columns(
                             rotated = CredentialManager.rotate_credentials(raw)
                         except UnreadableCredentials:
                             continue
-                        updates[col] = ENC_V1_PREFIX + rotated.decode("utf-8")
+                        updates[col] = prefix + rotated.decode("utf-8")
                     if updates:
                         assignment_parts: list[sql.Composable] = [
                             sql.SQL("{col} = %s").format(
@@ -492,6 +609,125 @@ def _rotate_json_key_columns(
     return migrated, skipped
 
 
+def _count_enc_json_node(node) -> tuple[int, int]:
+    if isinstance(node, dict):
+        rem, undec = 0, 0
+        for value in node.values():
+            r, u = _count_enc_json_node(value)
+            rem += r
+            undec += u
+        return rem, undec
+    if isinstance(node, list):
+        rem, undec = 0, 0
+        for item in node:
+            r, u = _count_enc_json_node(item)
+            rem += r
+            undec += u
+        return rem, undec
+    if not isinstance(node, str):
+        return 0, 0
+    kind, raw = _inspect_prefixed_text(node, ENC_PREFIX, "enc_json")
+    if kind == "skip":
+        return 0, 0
+    if kind == "undecryptable" or raw is None:
+        return 0, 1
+    if CredentialManager.on_newest_key(raw):
+        return 0, 0
+    if CredentialManager.needs_reencryption(raw):
+        return 1, 0
+    return 0, 1
+
+
+def _rotate_enc_json_node(node) -> tuple[object, int, int]:
+    if isinstance(node, dict):
+        updated = {}
+        changed, skipped = 0, 0
+        for k, v in node.items():
+            nv, c, s = _rotate_enc_json_node(v)
+            updated[k] = nv
+            changed += c
+            skipped += s
+        return updated, changed, skipped
+    if isinstance(node, list):
+        updated_list = []
+        changed, skipped = 0, 0
+        for item in node:
+            nv, c, s = _rotate_enc_json_node(item)
+            updated_list.append(nv)
+            changed += c
+            skipped += s
+        return updated_list, changed, skipped
+    if not isinstance(node, str):
+        return node, 0, 0
+    kind, raw = _inspect_prefixed_text(node, ENC_PREFIX, "enc_json")
+    if kind == "skip":
+        return node, 0, 1
+    if kind == "undecryptable" or raw is None:
+        return node, 0, 0
+    if CredentialManager.on_newest_key(raw):
+        return node, 0, 1
+    try:
+        rotated = CredentialManager.rotate_credentials(raw)
+    except UnreadableCredentials:
+        return node, 0, 0
+    return ENC_PREFIX + rotated.decode("ascii"), 1, 0
+
+
+def _count_enc_json_columns(
+    chunk: int,
+    remaining: dict[str, int],
+    undecryptable: dict[str, int],
+    *,
+    using: str | None = None,
+) -> None:
+    for model, col in ENC_JSON_COLUMNS:
+        alias = using or router.db_for_read(model)
+        key_name = f"{model._meta.db_table}.{col}"
+        rem_count = 0
+        undec_count = 0
+        values = (
+            model._base_manager.using(alias)
+            .filter(**{f"{col}__isnull": False})
+            .values_list(col, flat=True)
+            .iterator(chunk_size=chunk)
+        )
+        for doc in values:
+            r, u = _count_enc_json_node(doc)
+            rem_count += r
+            undec_count += u
+        remaining[key_name] = rem_count
+        undecryptable[key_name] = undec_count
+
+
+def _rotate_enc_json_columns(
+    chunk: int, *, using: str | None = None
+) -> tuple[int, int]:
+    migrated = 0
+    skipped = 0
+    for model, col in ENC_JSON_COLUMNS:
+        alias = using or router.db_for_write(model)
+        after = None
+        while True:
+            with transaction.atomic(using=alias):
+                rows = _rows(model, (col,), after, chunk, using=alias)
+                if not rows:
+                    break
+                for row in rows:
+                    doc = getattr(row, col)
+                    if not isinstance(doc, (dict, list)):
+                        skipped += 1
+                        continue
+                    updated_doc, changed, row_skipped = _rotate_enc_json_node(doc)
+                    skipped += row_skipped
+                    if changed:
+                        model._base_manager.using(alias).filter(pk=row.pk).update(
+                            **{col: updated_doc}
+                        )
+                        migrated += changed
+                after = rows[-1].pk
+    return migrated, skipped
+
+
 def count_status(
     chunk: int = CHUNK, columns=None, *, using: str | None = None
 ) -> dict[str, dict[str, int]]:
@@ -533,7 +769,15 @@ def count_status(
             undecryptable[key_name] = undec_count
     if include_extras:
         _count_delivery_columns(remaining, undecryptable, using=using)
+        _count_delivery_columns(
+            remaining,
+            undecryptable,
+            using=using,
+            targets=discover_token_columns(),
+            prefix=ENC_PREFIX,
+        )
         _count_json_key_columns(chunk, remaining, undecryptable, using=using)
+        _count_enc_json_columns(chunk, remaining, undecryptable, using=using)
     remaining["total"] = sum(remaining.values())
     undecryptable["total"] = sum(undecryptable.values())
     return {"remaining": remaining, "undecryptable": undecryptable}
@@ -555,8 +799,9 @@ def run(
 ) -> dict:
     """Re-encrypt stored credentials under the newest key.
 
-    Covers BinaryField, ``enc::`` TextField, ``enc:v1:`` EncryptedDeliveryField,
-    and ``enc:v1:`` JSONField secret columns. Resumable and idempotent:
+    Covers BinaryField, ``enc::`` TextField, ``enc::`` EncryptedTokenField,
+    ``enc:v1:`` EncryptedDeliveryField, and ``enc:v1:`` JSONField secret
+    columns. Resumable and idempotent:
     processes rows in primary-key order in atomic chunks with
     ``SELECT ... FOR UPDATE SKIP LOCKED`` (when supported), skips empty/
     disconnected/plaintext values and values already encrypted under the newest
@@ -613,9 +858,19 @@ def run(
             deliv_migrated, deliv_skipped = _rotate_delivery_columns(chunk, using=using)
             migrated += deliv_migrated
             skipped += deliv_skipped
+            token_migrated, token_skipped = _rotate_delivery_columns(
+                chunk, using=using, targets=discover_token_columns(), prefix=ENC_PREFIX
+            )
+            migrated += token_migrated
+            skipped += token_skipped
             json_migrated, json_skipped = _rotate_json_key_columns(chunk, using=using)
             migrated += json_migrated
             skipped += json_skipped
+            enc_json_migrated, enc_json_skipped = _rotate_enc_json_columns(
+                chunk, using=using
+            )
+            migrated += enc_json_migrated
+            skipped += enc_json_skipped
     status = count_status(chunk=chunk, columns=columns, using=using)
     remaining = status["remaining"]["total"]
     undecryptable = status["undecryptable"]["total"]

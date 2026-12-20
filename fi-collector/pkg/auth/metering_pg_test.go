@@ -66,3 +66,43 @@ func TestPostgresPlanLookupErrorDoesNotCacheFallback(t *testing.T) {
 		t.Fatalf("cached plan = %q, err = %v; want enterprise", plan, err)
 	}
 }
+
+func TestPostgresPlanReadErrorDoesNotFallbackWhenPostgresAnswers(t *testing.T) {
+	pool := routingDatabase(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `CREATE VIEW usage_organizationsubscription AS
+		SELECT organization_id, plan, false AS deleted
+		FROM (VALUES ('org', 'enterprise')) AS plans(organization_id, plan)`); err != nil {
+		t.Fatal(err)
+	}
+
+	rdb := newTestRedis(t)
+	planKey := "plan:org"
+	if err := rdb.HSet(ctx, planKey, "plan", "enterprise").Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	m := NewMetering(rdb, pool, slog.Default())
+	got := m.CheckUsage(ctx, "org", "tracing_event", 50001)
+	if !got.Allowed || !got.Unchecked || got.Unavailable {
+		t.Fatalf("plan cache read error with live postgres: got %+v, want allowed unchecked (fail open)", got)
+	}
+	if keyType, err := rdb.Type(ctx, planKey).Result(); err != nil || keyType != "hash" {
+		t.Fatalf("plan key type = %q, err = %v; want hash unchanged", keyType, err)
+	}
+	if val, err := rdb.HGet(ctx, planKey, "plan").Result(); err != nil || val != "enterprise" {
+		t.Fatalf("plan hash value = %q, err = %v; want enterprise unchanged", val, err)
+	}
+
+	// Deleting only the corrupt Redis key turns the next check into a genuine
+	// cache miss, which loads and caches the enterprise plan from PostgreSQL.
+	if err := rdb.Del(ctx, planKey).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.CheckUsage(ctx, "org", "tracing_event", 50001); !got.Allowed || got.Unavailable {
+		t.Fatalf("after deleting corrupt plan key: got %+v, want allowed", got)
+	}
+	if plan, err := rdb.Get(ctx, planKey).Result(); err != nil || plan != "enterprise" {
+		t.Fatalf("cached plan = %q, err = %v; want enterprise", plan, err)
+	}
+}

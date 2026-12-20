@@ -585,6 +585,52 @@ def test_the_same_launch_sent_twice_at_once_saves_one_ask(
 
 
 @pytest.mark.django_db
+def test_a_repeated_launch_with_the_same_key_returns_the_first_ask_at_the_running_cap(
+    auth_client, run, calls, gate_passes, queued
+):
+    """At MAX_RUNNING_ASKS_PER_ORG, repeating a launch with the same launch_key
+    returns the first ask (both on direct lookup and on concurrent insert race)
+    while a new launch with a different key is refused with too_many_running."""
+    from simulate.views import run_asks as view
+
+    limit = engine.MAX_RUNNING_ASKS_PER_ORG
+    key = uuid.uuid4()
+    first = _launch(auth_client, run, requested=3, launch_key=key)
+    assert first.status_code == status.HTTP_201_CREATED, first.data
+    for _ in range(limit - 1):
+        extra = _launch(auth_client, run, requested=3, launch_key=uuid.uuid4())
+        assert extra.status_code == status.HTTP_201_CREATED, extra.data
+
+    # A new launch with a different key is refused at the cap.
+    refused = _launch(auth_client, run, requested=3, launch_key=uuid.uuid4())
+    assert refused.status_code == status.HTTP_409_CONFLICT, refused.data
+    assert refused.data["code"] == "too_many_running"
+
+    # Direct repeat with the same key returns the first ask.
+    again = _launch(auth_client, run, requested=3, launch_key=key)
+    assert again.status_code == status.HTTP_200_OK, again.data
+    assert again.data["id"] == first.data["id"]
+
+    # Concurrent repeat that misses the initial earlier_launch lookup is still
+    # excluded from the running-ask cap by launch_key and returns first.
+    real = view.earlier_launch
+    looked = []
+
+    def miss_first_time(*args, **kwargs):
+        looked.append(1)
+        return None if len(looked) == 1 else real(*args, **kwargs)
+
+    with patch.object(view, "earlier_launch", side_effect=miss_first_time):
+        raced = _launch(auth_client, run, requested=3, launch_key=key)
+
+    assert raced.status_code == status.HTTP_200_OK, raced.data
+    assert raced.data["id"] == first.data["id"]
+    assert len(looked) == 2
+    assert SimulateAsk.objects.count() == limit
+    assert queued.call_count == limit
+
+
+@pytest.mark.django_db
 def test_a_launch_key_already_used_on_another_run_is_refused(
     auth_client,
     organization,

@@ -861,6 +861,14 @@ def test_ruling1_and_3_build_does_no_writes_with_real_resolver_and_calls_no_clie
     )
 
     sel = _selection_for(execution, calls, user)
+    # Billing V2 creates an org's subscription row on its first admission read;
+    # create it first so the measured build writes nothing of its own.
+    try:
+        from ee.cloud.billing import billing_v2_views
+    except ImportError:
+        billing_v2_views = None
+    if billing_v2_views is not None:
+        billing_v2_views._subscription(organization)
 
     def _forbidden(*args, **kwargs):
         raise AssertionError("must not be called while building evaluator")

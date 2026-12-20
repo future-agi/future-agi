@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "mend-io"
-version: "1.0.0"
+version: "1.0.1"
 name: "Mend.io AppSec"
 description: "Enterprise SCA, SAST, and open-source license governance platform with automated remediation."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.mend.io/bundle/mend-api-2-0/page/index.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.mend.io/bundle/mend-api-2-0/page/index.html"

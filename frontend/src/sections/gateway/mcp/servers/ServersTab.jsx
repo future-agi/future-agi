@@ -15,6 +15,12 @@ import {
   useMCPTools,
   useRemoveMCPServer,
 } from "../hooks/useMCPConfig";
+import {
+  HOSTED_UNAVAILABLE_MESSAGE,
+  HOSTED_UNAVAILABLE_TITLE,
+  isHostedClosed,
+  useOptionalGatewayContext,
+} from "../hooks/hostedAvailability";
 import FilterSelect from "../components/FilterSelect";
 import McpIcon from "../components/McpIcon";
 import { hasStoredCredential, stripSecrets } from "../utils";
@@ -53,7 +59,19 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
     isError,
     refetch,
   } = useGatewayConfig(gatewayId);
-  const { data: mcpStatus, isError: statusError } = useMCPStatus(gatewayId);
+  const gwCtx = useOptionalGatewayContext();
+  const {
+    data: mcpStatus,
+    isError: statusError,
+    isLoading: statusLoading,
+  } = useMCPStatus(gatewayId);
+  const hostedClosed = isHostedClosed({
+    status: mcpStatus,
+    isError: statusError,
+    isLoading: statusLoading,
+    gatewayHosted: gwCtx?.hosted,
+    deploymentModeConfirmed: gwCtx?.deploymentModeConfirmed,
+  });
   const {
     data: mcpTools,
     isLoading: toolsLoading,
@@ -104,7 +122,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
   const open = rows.find((row) => row.id === openId) || null;
 
   const openAdd = () => {
-    if (!canEdit) return;
+    if (!canEdit || hostedClosed) return;
     setEditServer(null);
     setPrefill(null);
     setDialogOpen(true);
@@ -117,7 +135,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
   const registryEntry = location.state?.[REGISTRY_PREFILL_STATE] || null;
   useEffect(() => {
     if (!wantsAdd) return;
-    if (canEdit) {
+    if (canEdit && !hostedClosed) {
       setEditServer(null);
       setPrefill(registryEntry);
       setDialogOpen(true);
@@ -212,6 +230,14 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         ))}
       </Box>
     );
+  } else if (hostedClosed) {
+    body = (
+      <GatewayEmptyState
+        icon="mcp"
+        title={HOSTED_UNAVAILABLE_TITLE}
+        description={HOSTED_UNAVAILABLE_MESSAGE}
+      />
+    );
   } else if (empty) {
     body = (
       <GatewayEmptyState
@@ -255,17 +281,19 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
           onSearchChange={set("search")}
           searchPlaceholder="Search servers"
           actions={
-            <GatewayAdminOnly allowed={canEdit}>
-              <Button
-                variant="contained"
-                color="primary"
-                startIcon={<McpIcon name="plus" size={16} />}
-                onClick={openAdd}
-                disabled={!canEdit}
-              >
-                Add server
-              </Button>
-            </GatewayAdminOnly>
+            !hostedClosed ? (
+              <GatewayAdminOnly allowed={canEdit}>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  startIcon={<McpIcon name="plus" size={16} />}
+                  onClick={openAdd}
+                  disabled={!canEdit}
+                >
+                  Add server
+                </Button>
+              </GatewayAdminOnly>
+            ) : undefined
           }
         >
           <FilterSelect

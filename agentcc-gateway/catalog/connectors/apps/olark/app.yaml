@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "olark"
-version: "1.0.0"
+version: "1.0.1"
 name: "Olark"
 description: "Accessible live chat platform offering real-time visitor messaging, groups, and transcripts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.olark.com/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.olark.com/api"

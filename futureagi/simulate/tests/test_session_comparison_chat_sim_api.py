@@ -395,6 +395,53 @@ class TestSessionComparisonChatSimAPI:
         session_reader.aggregate_by_session_ids.assert_not_called()
         session_reader.count_with_filters.assert_not_called()
 
+    def test_chat_trace_replay_excludes_valid_session_intent_distinct_from_no_session(
+        self,
+        auth_client,
+        completed_text_call_execution,
+        dataset_row,
+        trace_session,
+        base_trace,
+        observation_spans,
+        assistant_chat_message,
+        session_id,
+        session_reader,
+    ):
+        # Even when intent_id matches a real TraceSession with ClickHouse data,
+        # a trace-replay link must exclude intent_id before session lookup
+        # (returning 400 without querying ClickHouse); switching the same link
+        # to a session replay succeeds with 200, proving the 400 came from the
+        # trace-replay exclusion rather than missing session data.
+        dataset_row.metadata = {"intent_id": session_id}
+        dataset_row.save(update_fields=["metadata"])
+        scenario = completed_text_call_execution.scenario
+        scenario.metadata = {
+            "created_from": "replay_session",
+            "project_id": str(base_trace.project_id),
+        }
+        scenario.save(update_fields=["metadata"])
+        replay = ReplaySession.objects.create(
+            project=base_trace.project,
+            scenario=scenario,
+            replay_type=ReplayType.TRACE,
+            ids=[session_id],
+        )
+
+        call_id = completed_text_call_execution.pk
+        url = f"/simulate/call-executions/{call_id}/session-comparison/"
+        refused = auth_client.get(url)
+
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        assert refused.json()["result"] == "No session ID found for comparison"
+        session_reader.aggregate_by_session_ids.assert_not_called()
+
+        replay.replay_type = ReplayType.SESSION
+        replay.save(update_fields=["replay_type"])
+        allowed = auth_client.get(url)
+
+        assert allowed.status_code == status.HTTP_200_OK
+        session_reader.aggregate_by_session_ids.assert_called_once()
+
     def test_chat_all_sessions_replay_rejects_intent_without_session_data(
         self,
         auth_client,

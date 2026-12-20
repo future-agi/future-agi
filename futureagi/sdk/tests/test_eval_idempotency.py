@@ -116,10 +116,10 @@ def billing(monkeypatch, standalone_eval_result):
 def workflow():
     with patch("tfc.temporal.evaluations.start_evaluation_workflow") as start:
 
-        def _start_batch(*, evaluation_ids, max_concurrent=None):
+        def _start_batch(*, evaluation_ids, max_concurrent=None, workflow_id=None):
             for eval_id in evaluation_ids:
                 start(evaluation_id=eval_id)
-            return "batch-wf-id"
+            return workflow_id or "batch-wf-id"
 
         with patch(
             "tfc.temporal.evaluations.start_evaluation_batch_workflow",

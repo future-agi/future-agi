@@ -14,8 +14,13 @@ REPO = Path(__file__).resolve().parents[2]
 CHART = REPO / "deploy" / "helm" / "futureagi"
 
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
+# chart refuses to render without one ("API key pepper" in the chart README).
+RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+
+
 def _render(*args: str) -> list[dict[str, Any]]:
-    cmd = ["helm", "template", "futureagi", str(CHART), *args]
+    cmd = ["helm", "template", "futureagi", str(CHART), *RENDER_ONLY_PEPPER, *args]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
     return [doc for doc in yaml.safe_load_all(proc.stdout) if doc]
 
@@ -96,6 +101,9 @@ class HelmLaunchHardeningTests(unittest.TestCase):
 
         allowed = _code_executor_allowed_callers(docs)
         expected = _rendered_backend_and_worker_components(docs)
+        # `helm test` (component "test") checks code-executor health.
+        self.assertIn("test", allowed)
+        allowed = allowed - {"test"}
         self.assertEqual(
             allowed,
             {"backend", "worker", "worker-exact-aggregation", "worker-sql-workbench"},
@@ -121,6 +129,8 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         )
         allowed = _code_executor_allowed_callers(docs)
         rendered_callers = _rendered_backend_and_worker_components(docs)
+        self.assertIn("test", allowed)
+        allowed = allowed - {"test"}
         self.assertEqual(allowed, rendered_callers)
         self.assertEqual(
             allowed,
@@ -183,6 +193,8 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         )
         allowed = _code_executor_allowed_callers(docs)
         rendered_callers = _rendered_backend_and_worker_components(docs)
+        self.assertIn("test", allowed)
+        allowed = allowed - {"test"}
         self.assertEqual(allowed, rendered_callers)
         self.assertEqual(
             allowed,

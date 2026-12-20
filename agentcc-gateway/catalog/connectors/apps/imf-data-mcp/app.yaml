@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "imf-data-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "IMF Data Portal MCP"
 description: "Query IMF World Economic Outlook forecasts, balance of payments, and FX reserves via IMF MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://datahelp.imf.org/knowledgebase/articles/667681"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://datahelp.imf.org/knowledgebase/articles/667681"

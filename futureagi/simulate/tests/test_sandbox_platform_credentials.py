@@ -16,7 +16,9 @@ With it unset a sandbox may still fall back to the internal key; one test pins t
 
 The in-attempt chat, the agent reading and the reviewed scenario writer already
 copied only named AgentCC and ALK values from the shared material; their sweeps are
-regression guards for that.
+regression guards for that. The agent reading and the scenario writer get no harness
+key at all: their model calls go through the platform's endpoint on a token of their
+run's own (test_reading_model_credentials).
 
 Platform telephony goes only to a launch whose steps may place a call. Validation
 launches are driven in their reading-only variant (``certify_only`` with
@@ -158,6 +160,7 @@ _AGENTS: dict[str, dict[str, Any]] = {
         "config": {"agent_name": "support"},
     },
     "retell_chat": {"connector": "retell_chat", "config": {}},
+    "hosted_agent": {"connector": "hosted_agent", "config": {}},
     "auto": {"connector": "auto", "config": {}},
 }
 _LIVEKIT_JOBS = frozenset({"phone", "vapi_phone", "vapi_web", "retell_web"})
@@ -674,6 +677,7 @@ def test_a_launch_sends_only_the_credentials_its_job_needs(
     # A run whose simulated caller uses platform telephony still gets it.
     _assert_simulator_file_holds(handed, expected)
     _assert_harness_key_interim(handed)
+    _assert_absent(handed, ("AGENTCC_HARNESS_API_KEY",))
 
 
 _STAGED = object()
@@ -949,7 +953,8 @@ def test_a_launch_through_each_provider_adapter_sends_only_what_its_job_needs(
 
 
 @pytest.mark.django_db
-def test_authoring_gets_no_telephony_even_for_a_phone_job(monkeypatch):
+def test_authoring_gets_no_telephony_even_for_a_phone_job(monkeypatch, settings):
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     handed = _Handed()
     client = _Client(handed, _Sandbox(handed, stop_at="authoring_entrypoint"))
     monkeypatch.setattr(f"{_GATEWAY}._mark_stage", lambda *_: None)
@@ -974,7 +979,7 @@ def test_authoring_gets_no_telephony_even_for_a_phone_job(monkeypatch):
 
     # The authoring command was handed its environment before the stop.
     assert handed.envs
-    _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
+    _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY, "AGENTCC_HARNESS_API_KEY"))
     _assert_harness_key_interim(handed)
 
 
@@ -1052,7 +1057,10 @@ def test_a_chat_sandbox_of_its_own_gets_no_telephony(
 
 
 @pytest.mark.django_db
-def test_an_agent_reading_gets_no_telephony_even_for_a_phone_agent(monkeypatch):
+def test_an_agent_reading_gets_no_telephony_even_for_a_phone_agent(
+    monkeypatch, settings
+):
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     handed = _Handed()
     client = _Client(handed, _Sandbox(handed))
     monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: client)
@@ -1064,16 +1072,22 @@ def test_an_agent_reading_gets_no_telephony_even_for_a_phone_agent(monkeypatch):
         args=agent_reading_sandbox.READ_ARGS,
         labels={},
         collect=lambda run: run,
+        organization_id=str(uuid.uuid4()),
     )
 
     assert run.exit_code == 0
     assert handed.envs
     _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
     _assert_harness_key_interim(handed)
+    # Its model calls go through the platform's endpoint on its run's own token.
+    _assert_absent(handed, ("AGENTCC_HARNESS_API_KEY",))
 
 
 @pytest.mark.django_db
-def test_the_reviewed_scenario_writer_gets_no_telephony(monkeypatch):
+def test_the_reviewed_scenario_writer_gets_no_telephony(
+    monkeypatch, settings, organization
+):
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     files = {"manifest.json": b"{}", "scenarios.json": b"[]"}
     handed = _Handed()
 
@@ -1092,6 +1106,7 @@ def test_the_reviewed_scenario_writer_gets_no_telephony(monkeypatch):
     monkeypatch.setattr(hosted_harness_gateway, "_alk_source_overlay", lambda: None)
     owner = SimpleNamespace(
         pk="owner-1",
+        organization_id=organization.id,
         payload={
             "runtime": {"cpu_units": 2, "memory_mb": 2048},
             "agent": _AGENTS["phone"],
@@ -1103,3 +1118,5 @@ def test_the_reviewed_scenario_writer_gets_no_telephony(monkeypatch):
     assert handed.envs
     _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
     _assert_harness_key_interim(handed)
+    # Its model calls go through the platform's endpoint on its run's own token.
+    _assert_absent(handed, ("AGENTCC_HARNESS_API_KEY",))

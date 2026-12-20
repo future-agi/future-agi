@@ -26,7 +26,11 @@ from .alk_idempotency import ALKSimulateIdempotency
 from .ask import SimulateAsk
 from .call_log_entry import CallLogEntry
 from .chat_message import ChatMessageModel
-from .chat_simulator import ChatSimulatorAssistant, ChatSimulatorSession
+from .chat_simulator import (
+    ChatSimulatorAssistant,
+    ChatSimulatorSession,
+    SDKPromptChatSend,
+)
 from .code_archive import CodeArchive
 from .component_evaluation import ComponentEvaluation
 from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
@@ -104,6 +108,7 @@ from .readiness_fix import ReadinessFixRun
 from .rl_evaluation import RlEvaluation, RlEvaluationTrial
 from .rl_session import RlSession
 from .rl_training_run import RlTrainingRun
+from .run_calibration import RunVerdictOverride
 from .run_policy import SimulationRunPolicy
 from .run_test import RunTest
 from .sandbox_slot import SandboxSlot
@@ -210,6 +215,7 @@ __all__ = [
     "ChatMessageModel",
     "ChatSimulatorAssistant",
     "ChatSimulatorSession",
+    "SDKPromptChatSend",
     "TrialItemResult",
     "HostedHarnessArtifact",
     "HostedHarnessAttempt",
@@ -231,4 +237,14 @@ __all__ = [
     "ReadinessFixRun",
     "SandboxSlot",
     "SimulationRunPolicy",
+    "RunVerdictOverride",
 ]
+
+from .suite_schedule import SuiteSchedule, SuiteScheduleRun  # noqa: E402
+
+__all__ += ["SuiteSchedule", "SuiteScheduleRun"]
+
+from .harness_release import ReleaseVisibility  # noqa: E402
+from .harness_release_publishing import HarnessEnvironmentInstall  # noqa: E402
+
+__all__ += ["ReleaseVisibility", "HarnessEnvironmentInstall"]

@@ -162,7 +162,7 @@ function AttemptRow({ attempt, maxLatency }) {
           )}
           <Typography
             variant="body2"
-            sx={{ fontFamily: GATEWAY_MONO, fontSize: "0.8rem", flex: 1 }}
+            sx={{ fontFamily: GATEWAY_MONO, fontSize: 13, flex: 1 }}
           >
             {[provider, model].filter(Boolean).join(" / ") || "—"}
           </Typography>

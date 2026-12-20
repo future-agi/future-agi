@@ -319,7 +319,6 @@ def test_producer_refuses_legacy_project_without_disclosing_scope(
 @pytest.fixture
 def queued_trace_pair(project, settings, outside_workspace):
     """Two real CH roots and an existing competing claim; do not enqueue a job in setup."""
-    from django.core.cache import cache
     from django.utils import timezone
 
     from ee.usage.deployment import _detect_mode
@@ -354,11 +353,13 @@ def queued_trace_pair(project, settings, outside_workspace):
         assert deep_analysis_state.set_running(other)
         yield assigned, other, ctx, outside_workspace
     finally:
+        from tracer.tests._falcon_analysis import clear_owned_falcon_redis_state
+
         _detect_mode.cache_clear()
-        cache.delete(f"deep_analysis:running:{other}")
-        for tid in (assigned, other):
-            deep_analysis_state.clear(tid)
-        delete_ch_spans([row["id"] for row in roots])
+        clear_owned_falcon_redis_state(
+            org_ids=[project.organization_id], trace_ids=(assigned, other)
+        )
+        delete_ch_spans([row["id"] for row in roots], project_ids=[project_id])
 
 
 def assert_queued_pair_refused(project_id, pair):

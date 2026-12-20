@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "builder-io"
-version: "1.0.0"
+version: "1.0.1"
 name: "Builder.io"
 description: "Visual headless CMS for drag-and-drop storefront pages, sections, and audience-targeted content."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.builder.io/c/docs/write-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.builder.io/c/docs/write-api"

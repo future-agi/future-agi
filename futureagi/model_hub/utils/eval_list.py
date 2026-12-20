@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 from django.db.models import Count, Q, QuerySet
 
+from model_hub.models.choices import CellStatus, StatusType
+
 _RUN_CONFIG_DEFAULTS: dict = {
     "agent_mode": "agent",
     "check_internet": False,
@@ -23,6 +25,19 @@ _RUN_CONFIG_DEFAULTS: dict = {
     "knowledge_bases": [],
     "tools": {},
 }
+
+
+def instance_description_from_config(config) -> str:
+    """Instance note stored beside mapping/reason_column on UserEvalMetric.config.
+
+    UserEvalMetric has no description column. The runtime config JSON already
+    persists instance-specific values, and add/edit serializers accept that
+    object as-is. Template description stays on EvalTemplate.description.
+    """
+    if not isinstance(config, dict):
+        return ""
+    raw = config.get("description", "")
+    return raw if isinstance(raw, str) else ""
 
 
 def build_run_config_view(eval_config) -> dict:
@@ -335,6 +350,7 @@ def build_user_eval_list_items(
             "eval_required_keys": (template.config or {}).get("required_keys", []),
             "eval_template_tags": template.eval_tags,
             "description": template.description,
+            "instance_description": instance_description_from_config(user_eval.config),
             "config": user_eval.config or {},
             "model": run_config_raw.get("model")
             or (user_eval.config or {}).get("config", {}).get("model", ""),
@@ -686,3 +702,49 @@ def compute_thirty_day_data(
         current += timedelta(days=1)
 
     return chart_data, error_data, run_count
+
+
+# Column statuses an evaluation run ends with when some or all of its cells
+# errored.
+ERRORED_EVAL_COLUMN_STATUSES = (
+    StatusType.FAILED.value,
+    StatusType.PARTIAL_COMPLETED.value,
+)
+
+
+def grid_eval_column_status(metric_status, column_status):
+    """Return the grid header status for an evaluation column.
+
+    Evaluations record cell errors per row and finish the metric COMPLETED (or
+    remain ExperimentEvaluation for experiment-scoped metrics), while the column
+    itself ends FAILED when every cell errored and PARTIAL_COMPLETED when some
+    did. Once not actively running/queued/failed on the metric, surface the
+    column error state; active reruns keep showing the metric status.
+    """
+    if (
+        metric_status
+        in (
+            StatusType.COMPLETED.value,
+            StatusType.EXPERIMENT_EVALUATION.value,
+        )
+        and column_status in ERRORED_EVAL_COLUMN_STATUSES
+    ):
+        return column_status
+    return metric_status
+
+
+def get_errored_eval_cell_counts(column_ids):
+    """Return {column_id: {"total": N, "error": M}} for errored eval columns."""
+    from model_hub.models.develop_dataset import Cell
+
+    if not column_ids:
+        return {}
+    return {
+        row["column_id"]: row
+        for row in Cell.objects.filter(column_id__in=column_ids, deleted=False)
+        .values("column_id")
+        .annotate(
+            total=Count("id"),
+            error=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+        )
+    }

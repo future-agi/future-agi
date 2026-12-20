@@ -44,6 +44,15 @@ import {
 } from "../hooks/useEvalVersions";
 import useErrorLocalizerPoll from "../hooks/useErrorLocalizerPoll";
 import EvalResultDisplay from "./EvalResultDisplay";
+import {
+  clearDatasetPreviewSnapshot,
+  loadDatasetPreviewSnapshot,
+  PREVIEW_DATASET_ID_PARAM,
+  PREVIEW_DATASET_NAME_PARAM,
+  PREVIEW_SOURCE_PARAM,
+  readDatasetPreviewParams,
+  saveDatasetPreviewSnapshot,
+} from "./datasetPreviewHistory";
 import { buildCompositeRuntimeConfig } from "../Helpers/compositeRuntimeConfig";
 import VersionBadge from "./VersionBadge";
 import { useAuthContext } from "src/auth/hooks";
@@ -666,6 +675,8 @@ const TestPlayground = React.forwardRef(
       instructions = "",
       evalName = "",
       evalType,
+      // The evaluator the template runs (config.eval_type_id), if known.
+      evalTypeId = null,
       model = "turing_large",
       requiredKeys = NO_REQUIRED_KEYS,
       showVersions,
@@ -694,8 +705,27 @@ const TestPlayground = React.forwardRef(
     },
     ref,
   ) => {
+    const [searchParams, setSearchParams] = useSearchParams();
+    const initialDatasetPreview = readDatasetPreviewParams(searchParams);
     const [activeMainTab, setActiveMainTab] = useState("test"); // "test" or "versions"
-    const [activeTab, setActiveTab] = useState("Custom");
+    const [activeTab, setActiveTab] = useState(() =>
+      initialDatasetPreview.isDatasetSource ? "Dataset" : "Custom",
+    );
+    const [urlDatasetId, setUrlDatasetId] = useState(
+      () => initialDatasetPreview.datasetId,
+    );
+    const [urlDatasetName, setUrlDatasetName] = useState(
+      () => initialDatasetPreview.datasetName,
+    );
+    const [restoredDatasetResult, setRestoredDatasetResult] = useState(() =>
+      initialDatasetPreview.datasetId
+        ? loadDatasetPreviewSnapshot(
+            templateId,
+            initialDatasetPreview.datasetId,
+          )?.result ?? null
+        : null,
+    );
+    const [datasetResultLive, setDatasetResultLive] = useState(false);
     const { data: versionsData } = useEvalVersions(templateId);
     const setDefaultVersion = useSetDefaultVersion(templateId);
     const { enqueueSnackbar } = useSnackbar();
@@ -724,7 +754,108 @@ const TestPlayground = React.forwardRef(
     const [hoveredVersionId, setHoveredVersionId] = useState(null);
     const [menuVersion, setMenuVersion] = useState(null);
     const [selectedVersionId, setSelectedVersionId] = useState(null);
-    const [searchParams] = useSearchParams();
+    // Sync URL changes (Browser Back / Forward / deep link navigation) into
+    // Dataset preview selection and cached result state.
+    const previewParamsKey = `${searchParams.get(PREVIEW_SOURCE_PARAM) || ""}|${
+      searchParams.get(PREVIEW_DATASET_ID_PARAM) || ""
+    }|${searchParams.get(PREVIEW_DATASET_NAME_PARAM) || ""}`;
+    useEffect(() => {
+      const parsed = readDatasetPreviewParams(searchParams);
+      if (parsed.isDatasetSource) {
+        setActiveTab("Dataset");
+        setUrlDatasetId(parsed.datasetId);
+        setUrlDatasetName(parsed.datasetName);
+        if (parsed.datasetId) {
+          const snap = loadDatasetPreviewSnapshot(templateId, parsed.datasetId);
+          setRestoredDatasetResult(snap?.result ?? null);
+          if (snap?.datasetName && !parsed.datasetName) {
+            setUrlDatasetName(snap.datasetName);
+          }
+          setDatasetResultLive(false);
+        }
+      }
+    }, [previewParamsKey, templateId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const handleDatasetSelect = useCallback(
+      (selection) => {
+        const nextId = (selection?.id || "").trim();
+        const nextName = (selection?.name || "").trim();
+        setUrlDatasetId(nextId);
+        setUrlDatasetName(nextName);
+        if (nextId) {
+          const snap = loadDatasetPreviewSnapshot(templateId, nextId);
+          setRestoredDatasetResult(snap?.result ?? null);
+          if (snap?.datasetName && !nextName) {
+            setUrlDatasetName(snap.datasetName);
+          }
+          setDatasetResultLive(false);
+        } else {
+          setRestoredDatasetResult(null);
+          setDatasetResultLive(false);
+        }
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev);
+            next.set(PREVIEW_SOURCE_PARAM, "dataset");
+            if (nextId) {
+              next.set(PREVIEW_DATASET_ID_PARAM, nextId);
+              if (nextName) {
+                next.set(PREVIEW_DATASET_NAME_PARAM, nextName);
+              } else {
+                next.delete(PREVIEW_DATASET_NAME_PARAM);
+              }
+            } else {
+              next.delete(PREVIEW_DATASET_ID_PARAM);
+              next.delete(PREVIEW_DATASET_NAME_PARAM);
+            }
+            return next;
+          },
+          { replace: true },
+        );
+      },
+      [templateId, setSearchParams],
+    );
+
+    const handleDatasetTestResult = useCallback(
+      (success, nextResult) => {
+        if (success && nextResult && typeof nextResult === "object") {
+          setDatasetResultLive(true);
+          setRestoredDatasetResult(nextResult);
+          const activeDatasetId =
+            urlDatasetId || datasetTestRef.current?.selectedDatasetId || "";
+          const activeDatasetName =
+            urlDatasetName || datasetTestRef.current?.selectedDatasetName || "";
+          if (activeDatasetId) {
+            saveDatasetPreviewSnapshot(templateId, activeDatasetId, {
+              datasetName: activeDatasetName,
+              result: nextResult,
+            });
+          }
+        }
+        onTestResult?.(success, nextResult);
+      },
+      [onTestResult, templateId, urlDatasetId, urlDatasetName],
+    );
+
+    const handleResetRestoredDataset = useCallback(() => {
+      if (urlDatasetId) {
+        clearDatasetPreviewSnapshot(templateId, urlDatasetId);
+      }
+      setUrlDatasetId("");
+      setUrlDatasetName("");
+      setRestoredDatasetResult(null);
+      setDatasetResultLive(false);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete(PREVIEW_DATASET_ID_PARAM);
+          next.delete(PREVIEW_DATASET_NAME_PARAM);
+          return next;
+        },
+        { replace: true },
+      );
+      onClearResult?.();
+    }, [templateId, urlDatasetId, setSearchParams, onClearResult]);
 
     const urlVersionParam = searchParams.get("v");
     useEffect(() => {
@@ -1292,6 +1423,24 @@ const TestPlayground = React.forwardRef(
                   setError(null);
                   setResult(null);
                   setInputValues({});
+                  setSearchParams(
+                    (prev) => {
+                      const next = new URLSearchParams(prev);
+                      if (val === "Dataset") {
+                        next.set(PREVIEW_SOURCE_PARAM, "dataset");
+                      } else {
+                        setUrlDatasetId("");
+                        setUrlDatasetName("");
+                        setRestoredDatasetResult(null);
+                        setDatasetResultLive(false);
+                        next.delete(PREVIEW_SOURCE_PARAM);
+                        next.delete(PREVIEW_DATASET_ID_PARAM);
+                        next.delete(PREVIEW_DATASET_NAME_PARAM);
+                      }
+                      return next;
+                    },
+                    { replace: true },
+                  );
                   onSourceTabChange?.();
                 }}
                 sx={{ width: "fit-content" }}
@@ -1485,22 +1634,84 @@ const TestPlayground = React.forwardRef(
               )}
 
               {activeTab === "Dataset" && (
-                <DatasetTestMode
-                  ref={datasetTestRef}
-                  templateId={templateId}
-                  model={evalType === "code" ? "" : model}
-                  variables={variables}
-                  codeParams={codeParams}
-                  runConfig={runConfig}
-                  onTestResult={onTestResult}
-                  onColumnsLoaded={onColumnsLoaded}
-                  onClearResult={onClearResult}
-                  errorLocalizerEnabled={errorLocalizerEnabled}
-                  onReadyChange={handleDatasetReady}
-                  isComposite={isComposite}
-                  compositeAdhocConfig={compositeAdhocConfig}
-                  useWorkingCopy={useWorkingCopy}
-                />
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
+                  {urlDatasetId && (
+                    <Box
+                      data-testid="dataset-preview-restored-bar"
+                      sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 1,
+                        px: 1.25,
+                        py: 0.75,
+                        borderRadius: 1,
+                        border: "1px solid",
+                        borderColor: "divider",
+                        bgcolor: "background.neutral",
+                      }}
+                    >
+                      <Typography variant="caption" color="text.secondary">
+                        Dataset:{" "}
+                        <Box
+                          component="strong"
+                          sx={{ color: "text.primary", fontWeight: 600 }}
+                        >
+                          {urlDatasetName || urlDatasetId}
+                        </Box>
+                      </Typography>
+                      <Button
+                        size="small"
+                        variant="text"
+                        data-testid="dataset-preview-change-dataset"
+                        onClick={handleResetRestoredDataset}
+                        sx={{ minWidth: 0, py: 0 }}
+                      >
+                        Change dataset
+                      </Button>
+                    </Box>
+                  )}
+                  <DatasetTestMode
+                    key={urlDatasetId || "picker"}
+                    ref={datasetTestRef}
+                    templateId={templateId}
+                    initialDatasetId={urlDatasetId || undefined}
+                    onDatasetSelect={handleDatasetSelect}
+                    model={evalType === "code" ? "" : model}
+                    variables={variables}
+                    codeParams={codeParams}
+                    runConfig={runConfig}
+                    onTestResult={handleDatasetTestResult}
+                    onColumnsLoaded={onColumnsLoaded}
+                    onClearResult={onClearResult}
+                    errorLocalizerEnabled={errorLocalizerEnabled}
+                    onReadyChange={handleDatasetReady}
+                    isComposite={isComposite}
+                    compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={useWorkingCopy}
+                  />
+                  {urlDatasetId && !datasetResultLive && restoredDatasetResult && (
+                    <Box
+                      data-testid="dataset-preview-restored-result"
+                      sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}
+                    >
+                      <Typography variant="caption" color="text.secondary">
+                        Restored preview result
+                      </Typography>
+                      <EvalResultDisplay result={restoredDatasetResult} />
+                    </Box>
+                  )}
+                  {urlDatasetId && !datasetResultLive && !restoredDatasetResult && (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      data-testid="dataset-preview-recoverable-notice"
+                    >
+                      Dataset selection restored from URL. Run preview to
+                      generate a fresh result.
+                    </Typography>
+                  )}
+                </Box>
               )}
 
               {activeTab === "Tracing" && (
@@ -1519,6 +1730,8 @@ const TestPlayground = React.forwardRef(
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
                   useWorkingCopy={useWorkingCopy}
+                  evalType={evalType}
+                  evalTypeId={evalTypeId}
                   hostsFilter
                 />
               )}
@@ -1960,6 +2173,7 @@ TestPlayground.propTypes = {
   instructions: PropTypes.string,
   evalName: PropTypes.string,
   evalType: PropTypes.string,
+  evalTypeId: PropTypes.string,
   requiredKeys: PropTypes.array,
   showVersions: PropTypes.bool,
   onTestResult: PropTypes.func,

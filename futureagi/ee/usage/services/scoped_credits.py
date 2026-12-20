@@ -125,7 +125,9 @@ def consume_scoped_credits(
         if org_pk is not None:
             from accounts.models.organization import Organization
 
-            Organization.objects.select_for_update().filter(pk=org_pk).first()
+            Organization.objects.select_for_update(no_key=True).filter(
+                pk=org_pk
+            ).first()
 
         # Check idempotent replay first (handles both single-grant and split multi-grant keys)
         existing_entries = list(
@@ -254,7 +256,52 @@ def refill_monthly_scoped_credits(
     now = now or timezone.now()
 
     with transaction.atomic():
+        # Match mark_contract_invoice_paid / apply_startup_plan_preset lock order:
+        # read contract_id without a lock, lock OrganizationBillingContract first,
+        # then lock ScopedCreditGrant and re-check contract_id.
+        unlocked_contract_id = (
+            ScopedCreditGrant.objects.filter(pk=grant.pk)
+            .values_list("contract_id", flat=True)
+            .first()
+        )
+        contract = None
+        if unlocked_contract_id is not None:
+            contract = (
+                OrganizationBillingContract.objects.select_for_update()
+                .filter(pk=unlocked_contract_id)
+                .first()
+            )
         locked = ScopedCreditGrant.objects.select_for_update().get(pk=grant.pk)
+        contract_id = getattr(locked, "contract_id", None)
+        if contract_id is not None:
+            if contract_id != unlocked_contract_id:
+                contract = OrganizationBillingContract.objects.filter(
+                    pk=contract_id
+                ).first()
+            if (
+                contract is None
+                or contract.deleted
+                or contract.organization_id != locked.organization_id
+                or contract.status != ContractStatusChoices.ACTIVE
+            ):
+                return {
+                    "refilled": False,
+                    "reason": "contract_inactive",
+                    "grant_id": locked.id,
+                    "balance_after_usd": locked.remaining_balance_usd,
+                    "months_granted": locked.months_granted,
+                }
+            today = now.date()
+            if (
+                contract.contract_start_date and today < contract.contract_start_date
+            ) or (contract.contract_end_date and today > contract.contract_end_date):
+                return {
+                    "refilled": False,
+                    "reason": "contract_out_of_window",
+                    "grant_id": locked.id,
+                    "balance_after_usd": locked.remaining_balance_usd,
+                    "months_granted": locked.months_granted,
+                }
         if not locked.active:
             return {
                 "refilled": False,
@@ -359,8 +406,25 @@ def refill_due_monthly_scoped_credits(
     ``refill_monthly_scoped_credits``.
     """
     now = now or timezone.now()
+    today = now.date()
     due_grants = list(
         ScopedCreditGrant.objects.filter(active=True)
+        .filter(
+            Q(contract__isnull=True)
+            | (
+                Q(contract__deleted=False)
+                & Q(contract__status=ContractStatusChoices.ACTIVE)
+                & Q(contract__organization_id=F("organization_id"))
+                & (
+                    Q(contract__contract_start_date__isnull=True)
+                    | Q(contract__contract_start_date__lte=today)
+                )
+                & (
+                    Q(contract__contract_end_date__isnull=True)
+                    | Q(contract__contract_end_date__gte=today)
+                )
+            )
+        )
         .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
         .filter(Q(starts_at__isnull=True) | Q(starts_at__lte=now))
         .filter(Q(next_refill_at__isnull=True) | Q(next_refill_at__lte=now))
@@ -588,7 +652,7 @@ def mark_contract_invoice_paid(
 
     with transaction.atomic():
         locked_inv = (
-            CustomContractInvoice.objects.select_for_update()
+            CustomContractInvoice.objects.select_for_update(of=("self",))
             .select_related("contract", "organization")
             .get(pk=invoice.pk)
         )

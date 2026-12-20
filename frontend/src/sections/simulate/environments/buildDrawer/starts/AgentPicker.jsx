@@ -185,7 +185,7 @@ export default function AgentPicker({
               ? `Your ${typeWord} agents. This world is for ${typeWord} agents.`
               : "The environment belongs to this agent in Agents.")}
         </Typography>
-        <Button
+        <Button variant="outlined"
           size="small"
           disabled={disabled}
           {...(connectHref

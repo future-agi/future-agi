@@ -110,7 +110,7 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
     ).not.toMatch(UNREPORTED_COPY);
   });
 
-  it("renders AnyAgentFrameworkPanel with 13 frameworks, live auto-detect, controlled tracing, and informational capabilities", () => {
+  it("renders AnyAgentFrameworkPanel with its framework grid, live auto-detect, controlled tracing, and informational capabilities", () => {
     const onSelect = vi.fn();
     const onToggleTracing = vi.fn();
     render(
@@ -125,6 +125,10 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
     expect(screen.getByTestId("framework-tile-langgraph-py")).toBeTruthy();
     expect(screen.getByTestId("framework-tile-crewai")).toBeTruthy();
     expect(screen.getByTestId("framework-tile-mcp-server")).toBeTruthy();
+    const tileCount = screen.getAllByTestId(/^framework-tile-/).length;
+    expect(
+      screen.getByText(`Supported runtimes & frameworks (${tileCount})`),
+    ).toBeTruthy();
     expect(screen.getByText(/omega deploy --project \./)).toBeTruthy();
 
     // Only the wired tracing checkbox is interactive; unsupported managed add-ons are informational.

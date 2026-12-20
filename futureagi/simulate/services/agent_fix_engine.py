@@ -37,7 +37,6 @@ from simulate.models import (
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
     SimulateEvalConfig,
-    TestExecution,
 )
 from simulate.pydantic_schemas.agent_fix import (
     CandidateOutcome,
@@ -71,7 +70,7 @@ from simulate.services.hosted_harness import (
     FIX_SIBLING_CANCEL_REASON,
     HostedHarnessError,
     create_selected_harness_run,
-    fail_unscheduled,
+    fail_unscheduled_run,
     request_cancellation,
     run_idempotency_key,
 )
@@ -80,6 +79,7 @@ from simulate.services.hosted_harness_gateway import (
     source_link_member,
     validate_source_links,
 )
+from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
 from simulate.utils.websocket_notifications import (
     notify_epoch_update,
@@ -198,8 +198,7 @@ def store_outside_trees(
     organization_id: Any, fix_run_id: Any, *, base: bytes, submitted: ArchiveTree
 ) -> None:
     """Keep an outside attempt's base and submitted tree before its fix exists, so its
-    engine reads the base the submission was checked on. An object no fix points at is
-    harmless."""
+    engine reads the base the submission was checked on."""
     _put(
         fix_object_key(organization_id, fix_run_id, BASE_SOURCE),
         base,
@@ -210,6 +209,12 @@ def store_outside_trees(
         pack_tree(submitted.files, submitted.links),
         "application/gzip",
     )
+
+
+def delete_outside_trees(organization_id: Any, fix_run_id: Any) -> None:
+    """Best-effort cleanup of staged outside-attempt trees after a refused submission."""
+    for name in (BASE_SOURCE, SUBMITTED_SOURCE):
+        _remove(fix_object_key(organization_id, fix_run_id, name))
 
 
 def pack_tree(files: dict[str, bytes], links: dict[str, str] | None = None) -> bytes:
@@ -226,11 +231,20 @@ def pack_tree(files: dict[str, bytes], links: dict[str, str] | None = None) -> b
 
 
 def candidate_patch(
-    base: dict[str, bytes], files: dict[str, bytes], locked_paths: list[str]
+    base: dict[str, bytes],
+    files: dict[str, bytes],
+    locked_paths: list[str],
+    *,
+    subfolder: str | None = None,
 ) -> bytes:
     """The files' change on the base as a git patch, refusing a change git cannot write,
-    a change to a locked path and a patch over the size limit."""
+    a change to CI/automation configuration or paths outside a declared agent subfolder,
+    a change to a locked path, and a patch over the size limit."""
     refuse_unwritable(base, files)
+    changed = [
+        path for path in base.keys() | files.keys() if base.get(path) != files.get(path)
+    ]
+    refuse_disallowed_paths(changed, subfolder=subfolder)
     _refuse_locked_changes(locked_paths, base, files)
     patch = _patch(base, files)
     if len(patch) > MAX_PATCH_BYTES:
@@ -377,7 +391,10 @@ def add_candidate(
     base = archive_tree(source_archive(fix_run))
     proposed = upload.with_pinned_links(base.links)
     patch = candidate_patch(
-        base.files, proposed.files, fix_run.request.get("locked_paths") or []
+        base.files,
+        proposed.files,
+        fix_run.request.get("locked_paths") or [],
+        subfolder=_declared_agent_subfolder(fix_run),
     )
     patch_key = _patch_key(fix_run, attempt, patch)
     created = False
@@ -458,6 +475,110 @@ def _is_utf8(path: str) -> bool:
     except UnicodeEncodeError:
         return False
     return True
+
+
+DISALLOWED_AUTOMATION_DIRS = frozenset({".github", ".circleci", ".buildkite"})
+DISALLOWED_AUTOMATION_FILES = frozenset(
+    {
+        ".gitlab-ci.yml",
+        "jenkinsfile",
+        ".azure-pipelines.yml",
+        "azure-pipelines.yml",
+        ".travis.yml",
+    }
+)
+
+
+def _normalize_tree_path(path: str) -> str | None:
+    """Normalize a repository-relative path, returning None for non-UTF-8,
+    absolute, empty, or parent-traversing paths."""
+    if not _is_utf8(path):
+        return None
+    normalized = path.replace("\\", "/")
+    if normalized.startswith("/"):
+        return None
+    parts: list[str] = []
+    for part in normalized.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            return None
+        parts.append(part)
+    if not parts:
+        return None
+    return "/".join(parts)
+
+
+def _normalize_subfolder(subfolder: str | None) -> str | None:
+    if not isinstance(subfolder, str):
+        return None
+    cleaned = subfolder.strip()
+    if not cleaned or cleaned in (".", "/"):
+        return None
+    return _normalize_tree_path(cleaned)
+
+
+def _is_disallowed_automation_path(path: str) -> bool:
+    normalized = _normalize_tree_path(path)
+    if normalized is None:
+        return True
+    parts = [part.lower() for part in normalized.split("/")]
+    if any(part in DISALLOWED_AUTOMATION_DIRS for part in parts):
+        return True
+    return parts[-1] in DISALLOWED_AUTOMATION_FILES
+
+
+def _declared_agent_subfolder(fix_run: Any) -> str | None:
+    """Return the normalized agent source subfolder if declared on the fix run
+    or its base agent runtime source metadata, else None."""
+    if fix_run is None:
+        return None
+    request = getattr(fix_run, "request", None)
+    if isinstance(request, dict):
+        for key in ("source_subfolder", "subfolder", "subdir"):
+            sub = _normalize_subfolder(request.get(key))
+            if sub is not None:
+                return sub
+    base_version = getattr(fix_run, "base_agent_version", None)
+    runtime = getattr(base_version, "harness_runtime", None) if base_version else None
+    source = getattr(runtime, "source", None) if runtime else None
+    if isinstance(source, dict):
+        for key in ("subfolder", "subdir", "source_subfolder", "directory"):
+            sub = _normalize_subfolder(source.get(key))
+            if sub is not None:
+                return sub
+    return None
+
+
+def refuse_disallowed_paths(paths: Any, *, subfolder: str | None = None) -> None:
+    """Refuse changed paths targeting CI/automation configuration files,
+    parent-traversing paths, or paths outside a declared agent subfolder."""
+    path_list = list(paths)
+    disallowed = sorted(
+        path.encode("utf-8", "backslashreplace").decode()
+        for path in path_list
+        if _is_disallowed_automation_path(path)
+    )
+    if disallowed:
+        raise HostedHarnessError(
+            "fix_automation_path_changed",
+            f"the candidate changes disallowed configuration paths: {', '.join(disallowed[:10])}",
+            status_code=422,
+        )
+    norm_sub = _normalize_subfolder(subfolder)
+    if norm_sub is not None:
+        outside = sorted(
+            path
+            for path in path_list
+            if (norm := _normalize_tree_path(path)) is None
+            or (norm != norm_sub and not norm.startswith(f"{norm_sub}/"))
+        )
+        if outside:
+            raise HostedHarnessError(
+                "fix_outside_agent_subfolder",
+                f"the candidate changes paths outside the agent subfolder ({norm_sub}): {', '.join(outside[:10])}",
+                status_code=422,
+            )
 
 
 def _candidate_upload(fix_run: AgentFixRun, attempt: int, tree: bytes) -> ArchiveTree:
@@ -904,7 +1025,6 @@ def _finished_earlier(
 def dispatch_run(run: HostedHarnessJob) -> None:
     """Start the check run's workflow; if it cannot start, the run fails at once instead of
     waiting queued for a workflow that will never come."""
-    from simulate.services.hosted_harness_ingress import public_base_url
 
     retry = run.payload["retry"]
     try:
@@ -915,21 +1035,11 @@ def dispatch_run(run: HostedHarnessJob) -> None:
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
         )
+    except HostedHarnessError as exc:
+        fail_unscheduled_run(run, exc.message, code=exc.code)
     except Exception:
         logger.exception("agent_fix_check_run_dispatch_failed", run=str(run.id))
-        _fail_unscheduled(run)
-
-
-def _fail_unscheduled(run: HostedHarnessJob) -> None:
-    message = "the check run could not be scheduled"
-    with transaction.atomic():
-        now = fail_unscheduled(run, message)
-        if now is not None:
-            TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
-                status=TestExecution.ExecutionStatus.FAILED,
-                completed_at=now,
-                error_reason=message,
-            )
+        fail_unscheduled_run(run, "the check run could not be scheduled")
 
 
 def _require_budget(fix_run: AgentFixRun, executions: int) -> None:
@@ -1299,3 +1409,26 @@ def _put(key: str, body: bytes, content_type: str) -> None:
         length=len(body),
         content_type=content_type,
     )
+
+
+def _remove(key: str) -> None:
+    try:
+        client: Any = get_storage_client()
+        remove_fn = getattr(client, "remove_object", None)
+        if remove_fn is None:
+            return
+        remove_fn(bucket_name=UPLOAD_BUCKET_NAME, object_name=key)
+    except S3Error as exc:
+        if exc.code == "NoSuchKey":
+            return
+        logger.warning(
+            "agent_fix_outside_tree_cleanup_failed",
+            object_key=key,
+            error_type=type(exc).__name__,
+        )
+    except Exception as exc:  # noqa: BLE001 - cleanup must not mask refusal
+        logger.warning(
+            "agent_fix_outside_tree_cleanup_failed",
+            object_key=key,
+            error_type=type(exc).__name__,
+        )

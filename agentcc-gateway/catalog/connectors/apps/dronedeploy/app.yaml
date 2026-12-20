@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dronedeploy"
-version: "1.0.0"
+version: "1.0.1"
 name: "DroneDeploy"
 description: "Process UAV aerial orthomosaics, 3D point clouds, flight plans, and inspections in DroneDeploy."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.dronedeploy.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.dronedeploy.com/"

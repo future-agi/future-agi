@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "withings"
-version: "1.0.0"
+version: "1.0.1"
 name: "Withings"
 description: "Collect cellular RPM blood pressure, 6-lead ECG, scale weight, and sleep mat telemetry via Withings."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.withings.com/api-reference/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.withings.com/api-reference/"

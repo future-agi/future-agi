@@ -2,6 +2,7 @@ import json
 import math
 import time
 import traceback
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -51,12 +52,22 @@ from tfc.settings.settings import (
     BUSINESS_YEARLY_STRIPE_PRICE_IDS_ALL,
 )
 from tfc.utils.error_codes import get_error_message
-from tfc.utils.lazy_extras import av
-from tfc.utils.storage import download_audio_from_url, upload_audio_to_s3
+from tfc.utils.lazy_extras import av, is_missing_extra
+from tfc.utils.ssrf_guard import safe_fetch
+from tfc.utils.storage import (
+    MAX_AUDIO_FILE_SIZE,
+    download_audio_from_url,
+    names_own_storage,
+    read_own_storage_media,
+    upload_audio_to_s3,
+)
+from tfc.utils.storage_client import storage_endpoint_address
 from tracer.models.project import ProjectSourceChoices
 
 logger = structlog.get_logger(__name__)
 User = get_user_model()
+# Per-operation timeout for fetching a caller's audio URL in process_audio.
+_AUDIO_URL_TIMEOUT_SECONDS = 100
 
 DATASET_LIMIT_REACHED_MESSAGE = "Dataset limit reached. \
       Please delete existing datasets or upgrade to a higher tier to \
@@ -1468,6 +1479,41 @@ def _connect_usage_databases(api_call_type):
                 time.sleep(_CONNECT_TIMEOUT_RETRY_DELAY_SECONDS)
 
 
+_DETECTED_MAPPING_MODALITIES: ContextVar[set[str] | None] = ContextVar(
+    "_DETECTED_MAPPING_MODALITIES", default=None
+)
+_API_CALL_TYPE_TO_ROUTABLE_TURING_MODEL: dict[str, str] = {
+    APICallTypeChoices.TURING_FLASH_EVALUATOR.value: "turing_flash",
+    APICallTypeChoices.TURING_SMALL_EVALUATOR.value: "turing_small",
+}
+
+
+def _resolve_api_call_type_for_modalities(
+    api_call_type: str,
+    detected_modalities: set[str],
+    config: dict[str, Any],
+) -> str:
+    """Promote flash/small Turing call types when audio/PDF inputs route to Large."""
+    model_name = _API_CALL_TYPE_TO_ROUTABLE_TURING_MODEL.get(api_call_type)
+    if not model_name or config.get("inputs_as_text"):
+        return api_call_type
+    from agentic_eval.core.utils.model_config import ModelConfigs
+    from sdk.utils.helpers import _detect_routable_modalities
+
+    media_map = _detect_routable_modalities(
+        config.get("mappings"),
+        runtime_config=config,
+        inputs_as_text=bool(config.get("inputs_as_text")),
+        required_keys=config.get("required_keys"),
+    )
+    for idx, modality in enumerate(sorted(detected_modalities)):
+        media_map[f"detected_{idx}"] = modality
+    resolved = ModelConfigs.resolve_turing_model_for_modalities(model_name, media_map)
+    if resolved == ModelConfigs.TURING_LARGE.model_name:
+        return APICallTypeChoices.TURING_LARGE_EVALUATOR.value
+    return api_call_type
+
+
 # Function to log api call request in APICallLog table
 def log_and_deduct_cost_for_api_request(
     organization,
@@ -1489,7 +1535,15 @@ def log_and_deduct_cost_for_api_request(
         source_id = str(source_id)
 
     try:
-        has_audio, audio_second = check_audio_in_mappings(config)
+        detected_modalities: set[str] = set()
+        modalities_token = _DETECTED_MAPPING_MODALITIES.set(detected_modalities)
+        try:
+            has_audio, audio_second = check_audio_in_mappings(config, organization)
+        finally:
+            _DETECTED_MAPPING_MODALITIES.reset(modalities_token)
+        api_call_type = _resolve_api_call_type_for_modalities(
+            api_call_type, detected_modalities, config
+        )
         _connect_usage_databases(api_call_type)
         api_call_type_instance = APICallType.objects.get(name=api_call_type)
 
@@ -1790,6 +1844,33 @@ def log_and_deduct_cost_for_resource_request(
             logger.debug("emit_resource_event_failed", api_call_type=api_call_type)
 
 
+def get_eval_api_call_price(
+    api_call_type_instance,
+    organization=None,
+    organization_subscription=None,
+) -> Decimal | None:
+    """Return the per-call price for an evaluation APICallType, or None."""
+    pricing = None
+    if organization is not None:
+        sub = organization_subscription
+        if sub is None:
+            sub = (
+                OrganizationSubscription.objects.select_related("subscription_tier")
+                .filter(organization=organization)
+                .first()
+            )
+        tier = getattr(sub, "subscription_tier", None)
+        if getattr(tier, "name", None) == SubscriptionTierChoices.CUSTOM.value:
+            pricing = Pricing.objects.filter(
+                api_call_type=api_call_type_instance, organization=organization
+            ).first()
+    if pricing is None:
+        pricing = Pricing.objects.filter(
+            api_call_type=api_call_type_instance, organization=None
+        ).first()
+    return pricing.price_per_call if pricing is not None else None
+
+
 # Function to deduct cost for api call or resource request
 def deduct_cost_for_request(
     organization,
@@ -1975,21 +2056,12 @@ def deduct_cost_for_request(
             "protect_evaluator",
             "protect_flash_evaluator",
         ]:
-            pricing = None
-            cost = 0
-
-            if (
-                organization_subscription.subscription_tier.name
-                == SubscriptionTierChoices.CUSTOM.value
-            ):
-                pricing = Pricing.objects.filter(
-                    api_call_type=api_call_type_instance, organization=organization
-                ).first()
-            if pricing is None:
-                pricing = Pricing.objects.filter(
-                    api_call_type=api_call_type_instance, organization=None
-                ).first()
-            cost += pricing.price_per_call
+            price = get_eval_api_call_price(
+                api_call_type_instance,
+                organization=organization,
+                organization_subscription=organization_subscription,
+            )
+            cost = price if price is not None else Decimal(0)
 
         elif (
             api_call_type == "error_localizer"
@@ -2694,16 +2766,51 @@ def check_if_kb_creation_is_allowed(organization):
         return False, detail
 
 
-def process_audio(value):
+def _fetch_audio_url(url: str) -> bytes:
+    """The body at a caller's audio ``url``, fetched through the URL guard
+    (``safe_fetch``): the connection goes to the address that was checked,
+    every redirect hop is checked again, no hop connects to a private,
+    link-local or metadata address or to a storage endpoint's address, and
+    the body is bounded by ``MAX_AUDIO_FILE_SIZE``."""
+    response = safe_fetch(
+        url,
+        method="GET",
+        timeout=_AUDIO_URL_TIMEOUT_SECONDS,
+        max_bytes=MAX_AUDIO_FILE_SIZE,
+        refuse_address=storage_endpoint_address,
+    )
+    if response.status_code != 200:
+        raise ValueError(f"Audio URL answered HTTP {response.status_code}")
+    return bytes(response.content)
+
+
+def process_audio(value, organization_id=None):
+    if is_missing_extra(av):
+        logger.warning(
+            "audio_duration_skipped_missing_extra",
+            extras_group="audio",
+            module="av",
+        )
+        return 0.0
     if isinstance(value, str) and value.startswith(("http://", "https://")):
-        container_source = value
-    else:
-        if isinstance(value, (bytes, bytearray)):
-            audio_bytes = bytes(value)
+        # PyAV gets the bytes, never the URL: given a URL, FFmpeg would
+        # resolve and follow it itself, outside the guard. A URL into our
+        # own bucket is read by key for this organization, never over HTTP.
+        if names_own_storage(value):
+            audio_bytes = read_own_storage_media(value, organization_id)
         else:
-            audio_url = upload_audio_to_s3(value)
-            audio_bytes = download_audio_from_url(audio_url)
-        container_source = BytesIO(audio_bytes)
+            audio_bytes = _fetch_audio_url(value)
+    elif isinstance(value, (bytes, bytearray)):
+        audio_bytes = bytes(value)
+    else:
+        audio_url = upload_audio_to_s3(value)
+        # audio_url is the return value of our own upload just above, so
+        # it may be on the storage endpoint's address. A value the upload
+        # returns unchanged is the caller's own URL and gets no opt-out.
+        audio_bytes = download_audio_from_url(
+            audio_url, allow_storage_address=audio_url != value
+        )
+    container_source = BytesIO(audio_bytes)
 
     # Get audio duration using PyAV
     with av.open(container_source) as container:
@@ -2723,12 +2830,19 @@ def process_audio(value):
     return duration_seconds
 
 
-def check_audio_in_mappings(config):
+def _record_detected_modality(collector: set[str] | None, kind: Any) -> None:
+    if collector is not None and kind in ("audio", "pdf"):
+        collector.add(kind)
+
+
+def check_audio_in_mappings(config, organization=None):
     """
     Check config mappings for audio content and calculate total audio length.
 
     Args:
         config (dict): Configuration dictionary containing mappings
+        organization: the request's organization; audio in our own bucket is
+            read only for it
 
     Returns:
         tuple: (bool, float) - (has_audio, total_audio_length_in_seconds)
@@ -2743,6 +2857,13 @@ def check_audio_in_mappings(config):
         mappings = config["mappings"]
         has_audio = False
         total_audio_length = 0.0
+        collector = _DETECTED_MAPPING_MODALITIES.get()
+        raw_required_keys = config.get("required_keys")
+        required_key_set = (
+            {str(k) for k in raw_required_keys if isinstance(k, str) and k}
+            if isinstance(raw_required_keys, list | tuple | set) and raw_required_keys
+            else None
+        )
 
         for key, value in mappings.items():
             # Detect input type for the current value
@@ -2752,12 +2873,17 @@ def check_audio_in_mappings(config):
             input_type = detect_input_type(value)
 
             if isinstance(input_type, dict):
+                detected_kind = input_type.get("type")
+                if isinstance(value, str | list) and (
+                    required_key_set is None or str(key) in required_key_set
+                ):
+                    _record_detected_modality(collector, detected_kind)
                 # Check if audio type is detected
-                if input_type.get("type") == "audio":
+                if detected_kind == "audio":
                     has_audio = True
                     # Download and process audio to get length
                     try:
-                        total_audio_length += process_audio(value)
+                        total_audio_length += process_audio(value, organization)
 
                     except Exception as e:
                         logger.exception(
@@ -2776,7 +2902,9 @@ def check_audio_in_mappings(config):
                             ):
                                 has_audio = True
                                 try:
-                                    total_audio_length += process_audio(item)
+                                    total_audio_length += process_audio(
+                                        item, organization
+                                    )
                                 except Exception as e:
                                     logger.exception(
                                         f"Error processing audio in list: {str(e)}"
@@ -2791,7 +2919,9 @@ def check_audio_in_mappings(config):
                             ):
                                 has_audio = True
                                 try:
-                                    total_audio_length += process_audio(sub_value)
+                                    total_audio_length += process_audio(
+                                        sub_value, organization
+                                    )
                                 except Exception as e:
                                     logger.exception(
                                         f"Error processing audio in dict: {str(e)}"

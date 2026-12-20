@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "debugbear"
-version: "1.0.0"
+version: "1.0.1"
 name: "DebugBear"
 description: "Automate DebugBear Lighthouse monitoring, CI build audits, CrUX metrics, and perf budgets."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.debugbear.com/docs/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.debugbear.com/docs/api/"

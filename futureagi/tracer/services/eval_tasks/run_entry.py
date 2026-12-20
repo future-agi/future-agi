@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from django.utils import timezone
 
+from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger, EvalTargetType
@@ -41,6 +42,23 @@ RECLAIMED = "reclaimed"
 # Prefix of the skip reason recorded when billing refuses an entry's evaluator
 # call; billing's error code and its own message follow it.
 USAGE_LIMIT_SKIP = "usage_limit"
+
+
+def usage_limit_refusal_message(skipped_reason: str | None) -> str | None:
+    """Extract billing's refusal message from a ``USAGE_LIMIT_SKIP`` reason."""
+    if not skipped_reason:
+        return None
+    prefix = f"{USAGE_LIMIT_SKIP}:"
+    if not skipped_reason.startswith(prefix):
+        return None
+    rest = skipped_reason[len(prefix) :].strip()
+    if not rest:
+        return None
+    if ":" in rest:
+        _, message = rest.split(":", 1)
+        message = message.strip()
+        return message or None
+    return rest
 
 
 def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
@@ -158,7 +176,7 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
             from django.core.exceptions import ObjectDoesNotExist
 
             from tfc.utils.safe_traceback import sanitized_exception_traceback
-            from tracer.utils.eval import _run_failure_text
+            from tracer.utils.eval import _denial_metadata, _run_failure_text
 
             # The class and frame locations only: the text can quote a judge's
             # reply. A row the run could not find keeps its own text, which
@@ -169,15 +187,28 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
                 type(e).__name__,
                 extra={"exception_traceback": sanitized_exception_traceback(e)},
             )
+            sandbox_cause = code_sandbox_cause(e)
             reason = (
-                str(e) if isinstance(e, ObjectDoesNotExist) else _run_failure_text(e)
+                sandbox_cause["reason"]
+                if sandbox_cause
+                else (
+                    str(e)
+                    if isinstance(e, ObjectDoesNotExist)
+                    else _run_failure_text(e)
+                )
             )
+            denial = _denial_metadata(e)
+            metadata = None
+            if denial:
+                current = fresh.output_metadata
+                metadata = {**(current if isinstance(current, dict) else {}), **denial}
             landed = mark_terminal(
                 fresh,
                 EvalEntryStatus.ERRORED,
                 config_hash=config_hash,
                 error=True,
                 error_message=reason,
+                output_metadata=metadata,
                 epoch=run_epoch,
             )
             return EvalEntryStatus.ERRORED if landed else RECLAIMED
@@ -299,6 +330,7 @@ def _run_for_target(
         _execute_evaluation_for_session,
         _execute_evaluation_for_trace,
         _find_anchor_span,
+        _mapping_template_for,
         _process_mapping,
         _write_eval_logger,
         resolve_session_mapping_lean_first,
@@ -306,7 +338,6 @@ def _run_for_target(
     )
 
     task_id = entry.eval_task_id
-    template_id = config.eval_template_id
 
     with (
         eval_read_source("clickhouse"),
@@ -315,6 +346,9 @@ def _run_for_target(
             output_metadata=entry.output_metadata,
         ),
     ):
+        # The template id, or for a pinned run the template as its version
+        # saw it, so the mapping reads the optional keys of the version that runs.
+        template_id = _mapping_template_for(config)
         if entry.target_type == EvalTargetType.SPAN:
             span = get_observation_span(
                 entry.observation_span_id,

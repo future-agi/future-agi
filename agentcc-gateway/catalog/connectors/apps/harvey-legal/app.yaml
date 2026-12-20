@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "harvey-legal"
-version: "1.0.0"
+version: "1.0.1"
 name: "Harvey Legal AI"
 description: "Domain-specific legal AI workspace for M&A due diligence, contract review, and legal research."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.harvey.ai/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.harvey.ai/"

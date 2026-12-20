@@ -68,7 +68,7 @@ export function trajectoryMarkers(spanTree, marks = {}, retries = []) {
   add(firstWrongSpanId, {
     tone: "error",
     label: "First wrong step",
-    icon: "mdi:triangle",
+    icon: "solar:danger-triangle-bold",
   });
   const end = endStateSpanId(spanTree);
   (marks?.failedChecks ?? []).forEach((c) => {
@@ -76,14 +76,18 @@ export function trajectoryMarkers(spanTree, marks = {}, retries = []) {
     add(at ?? end, {
       tone: "error",
       label: c.key ?? c.name,
-      icon: "mdi:close",
+      icon: "solar:close-linear",
     });
   });
   const highlightSpanIds = [];
   (retries ?? []).forEach((r) =>
     (r.spanIds ?? []).slice(1).forEach((id, i) => {
       if (!id) return;
-      add(id, { tone: "warning", label: `retry ${i + 2}`, icon: "mdi:replay" });
+      add(id, {
+        tone: "warning",
+        label: `retry ${i + 2}`,
+        icon: "solar:restart-linear",
+      });
       highlightSpanIds.push(id);
     }),
   );

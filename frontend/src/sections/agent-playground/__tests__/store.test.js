@@ -422,6 +422,127 @@ describe("useAgentPlaygroundStore", () => {
         false,
       );
     });
+
+    it("queues overlapping callers and confirms every pending edit", async () => {
+      const order = [];
+      const cancelA = vi.fn();
+      const cancelB = vi.fn();
+      const promiseA = new Promise((resolve) => {
+        useAgentPlaygroundStore.getState().openDraftConfirmDialog(
+          () => {
+            order.push("confirmA");
+            resolve(true);
+          },
+          "First prompt message",
+          () => {
+            cancelA();
+            resolve(false);
+          },
+        );
+      });
+      const promiseB = new Promise((resolve) => {
+        useAgentPlaygroundStore.getState().openDraftConfirmDialog(
+          () => {
+            order.push("confirmB");
+            resolve(true);
+          },
+          "Second prompt message",
+          () => {
+            cancelB();
+            resolve(false);
+          },
+        );
+      });
+
+      const dialog = useAgentPlaygroundStore.getState().draftConfirmDialog;
+      expect(dialog.open).toBe(true);
+      expect(dialog.message).toBe("First prompt message");
+
+      useAgentPlaygroundStore.getState().confirmDraftDialog();
+
+      await expect(Promise.all([promiseA, promiseB])).resolves.toEqual([
+        true,
+        true,
+      ]);
+      expect(order).toEqual(["confirmA", "confirmB"]);
+      expect(cancelA).not.toHaveBeenCalled();
+      expect(cancelB).not.toHaveBeenCalled();
+      expect(useAgentPlaygroundStore.getState().draftConfirmDialog.open).toBe(
+        false,
+      );
+      expect(
+        useAgentPlaygroundStore.getState().draftConfirmDialog.pending,
+      ).toEqual([]);
+    });
+
+    it("cancels every overlapping caller so all pending edits restore and settle", async () => {
+      const order = [];
+      const confirmA = vi.fn();
+      const confirmB = vi.fn();
+      const promiseA = new Promise((resolve) => {
+        useAgentPlaygroundStore.getState().openDraftConfirmDialog(
+          () => {
+            confirmA();
+            resolve(true);
+          },
+          "Discard unsaved edits?",
+          () => {
+            order.push("cancelA");
+            resolve(false);
+          },
+        );
+      });
+      const promiseB = new Promise((resolve) => {
+        useAgentPlaygroundStore.getState().openDraftConfirmDialog(
+          () => {
+            confirmB();
+            resolve(true);
+          },
+          null,
+          () => {
+            order.push("cancelB");
+            resolve(false);
+          },
+        );
+      });
+
+      useAgentPlaygroundStore.getState().closeDraftConfirmDialog();
+
+      await expect(Promise.all([promiseA, promiseB])).resolves.toEqual([
+        false,
+        false,
+      ]);
+      expect(order).toEqual(["cancelA", "cancelB"]);
+      expect(confirmA).not.toHaveBeenCalled();
+      expect(confirmB).not.toHaveBeenCalled();
+      expect(useAgentPlaygroundStore.getState().draftConfirmDialog.open).toBe(
+        false,
+      );
+    });
+
+    it("starts fresh on sequential reuse and settles remaining callers if one throws", () => {
+      const firstConfirm = vi.fn(() => {
+        throw new Error("boom");
+      });
+      const secondConfirm = vi.fn();
+      const laterConfirm = vi.fn();
+
+      useAgentPlaygroundStore.getState().openDraftConfirmDialog(firstConfirm);
+      useAgentPlaygroundStore.getState().openDraftConfirmDialog(secondConfirm);
+
+      expect(() =>
+        useAgentPlaygroundStore.getState().confirmDraftDialog(),
+      ).toThrow("boom");
+      expect(firstConfirm).toHaveBeenCalledOnce();
+      expect(secondConfirm).toHaveBeenCalledOnce();
+
+      useAgentPlaygroundStore.getState().openDraftConfirmDialog(laterConfirm);
+      useAgentPlaygroundStore.getState().confirmDraftDialog();
+
+      expect(laterConfirm).toHaveBeenCalledOnce();
+      expect(firstConfirm).toHaveBeenCalledOnce();
+      expect(secondConfirm).toHaveBeenCalledOnce();
+    });
   });
 
   describe("loadVersion", () => {

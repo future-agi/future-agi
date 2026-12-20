@@ -46,7 +46,7 @@ vi.mock("ag-grid-react", () => ({
   },
 }));
 
-describe("OME-1517 unmocked 404 view and ResultsGrid behavior", () => {
+describe("unmocked 404 view and ResultsGrid behavior", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.lastGridProps = null;

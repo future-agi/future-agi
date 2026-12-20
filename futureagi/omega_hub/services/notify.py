@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import structlog
 from django.conf import settings
+from django.core.cache import cache
 from django.core.mail import send_mail
 from django.template.loader import render_to_string
 
@@ -154,17 +155,25 @@ def ops_recipients() -> list[str]:
     return sorted({*maintainer_emails(), *conf.ops_alert_emails()})
 
 
+UNROUTED_LOG_COOLDOWN_SECONDS = 3600
+
+
 def ops_alert(alert: dict) -> bool:
     recipients = ops_recipients()
     if not recipients:
-        # Until maintainers are granted (`omega_hub_maintainer grant`) or OMEGA_HUB_OPS_ALERT_EMAILS is
-        # set, a page has nobody to reach: say so on every check rather than drop it silently. The
-        # caller retries next check.
-        logger.error(
-            "omega_hub_ops_alert_unrouted",
-            alert=alert.get("id"),
-            reason="no active hub_maintainer and no OMEGA_HUB_OPS_ALERT_EMAILS",
-        )
+        # Until maintainers are granted (`omega_hub_maintainer grant`) or
+        # OMEGA_HUB_OPS_ALERT_EMAILS is set, a page has nobody to reach.
+        # Log at WARNING with a per-alert hourly cooldown so unconfigured
+        # environments do not emit repeated error events, while returning
+        # False so the caller retries once recipients are configured.
+        alert_id = alert.get("id") or "operations"
+        cooldown_key = f"omega_hub:alert-unrouted-logged:{alert_id}"
+        if cache.add(cooldown_key, True, timeout=UNROUTED_LOG_COOLDOWN_SECONDS):
+            logger.warning(
+                "omega_hub_ops_alert_unrouted",
+                alert=alert.get("id"),
+                reason="no active hub_maintainer and no OMEGA_HUB_OPS_ALERT_EMAILS",
+            )
         return False
     subject = f"Omega Hub alert: {alert.get('id', 'operations')}"
     body = f"{alert.get('message', 'Hub operations alert')}\n\n{alert}"

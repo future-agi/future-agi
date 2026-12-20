@@ -304,7 +304,7 @@ export default function RunConnectionStrip({
               variant="outlined"
               disabled={Boolean(writeReason) || control.isPending}
               onClick={() => setConfirm(true)}
-              startIcon={<Iconify icon="mdi:stop" width={16} />}
+              startIcon={<Iconify icon="solar:stop-linear" width={16} />}
             >
               Stop
             </Button>
@@ -318,7 +318,7 @@ export default function RunConnectionStrip({
               variant="outlined"
               disabled={Boolean(writeReason) || control.isPending}
               onClick={resume}
-              startIcon={<Iconify icon="mdi:play" width={16} />}
+              startIcon={<Iconify icon="solar:play-bold" width={16} />}
             >
               {resumeLabel(a)}
             </Button>
@@ -365,7 +365,11 @@ export default function RunConnectionStrip({
             }}
           >
             <Iconify
-              icon={open ? "mdi:chevron-down" : "mdi:chevron-right"}
+              icon={
+                open
+                  ? "solar:alt-arrow-down-linear"
+                  : "solar:alt-arrow-right-linear"
+              }
               width={16}
             />
             Details
@@ -381,7 +385,7 @@ export default function RunConnectionStrip({
           data-reload-line
         >
           <Iconify
-            icon="mdi:file-document-edit-outline"
+            icon="solar:document-text-linear"
             width={16}
             sx={{ color: "info.main" }}
           />

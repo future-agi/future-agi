@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "aws-opensearch"
-version: "1.0.0"
+version: "1.0.1"
 name: "Amazon OpenSearch Service"
 description: "Provision Amazon OpenSearch domains, Serverless collections, packages, and cross-cluster links."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.aws.amazon.com/opensearch-service/latest/APIReference/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.aws.amazon.com/opensearch-service/latest/APIReference/"

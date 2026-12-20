@@ -9,6 +9,7 @@ default to Failed and Protect Flash to Passed.
 No model is called: the gateway completion is replaced by a fake response.
 """
 
+import importlib
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -156,6 +157,13 @@ def _gateway(content):
     )
 
 
+# Evaluator modules the endpoint imports lazily that subclass LLM at import time.
+_LLM_SUBCLASS_MODULES = (
+    "ee.evals.llm.jev_evaluator.evaluator",
+    "ee.decisions.evaluator",
+)
+
+
 @pytest.fixture
 def gateway():
     """Replace the single Protect gateway call and alias lookup only.
@@ -167,6 +175,15 @@ def gateway():
     from agentic_eval.core.llm.llm import LLM
 
     state = {"content": None, "calls": 0}
+    # Import them while LLM is still the real class. A module first imported
+    # under the patch below keeps the mock for good: its
+    # ``class TypedDecisionEvaluator(LLM)`` becomes a mock whose calls run out,
+    # and every later test in the process that builds a Jev evaluator fails.
+    for name in _LLM_SUBCLASS_MODULES:
+        try:
+            importlib.import_module(name)
+        except ImportError:
+            pass
 
     def complete(payload, **_kwargs):
         state["calls"] += 1

@@ -230,10 +230,15 @@ class VoiceServiceBlueprint(ABC):
     def _is_url_reachable(self, url: str, timeout: int = 5) -> bool:
         """Lightweight reachability check using the shared outbound URL guard."""
         from tfc.utils.ssrf_guard import BodyTooLarge, safe_fetch
+        from tfc.utils.storage_client import storage_endpoint_address
 
         try:
             resp = safe_fetch(
-                url, method="HEAD", timeout=timeout, follow_redirects=True
+                url,
+                method="HEAD",
+                timeout=timeout,
+                follow_redirects=True,
+                refuse_address=storage_endpoint_address,
             )
             if resp.status_code < 400:
                 return True
@@ -246,6 +251,7 @@ class VoiceServiceBlueprint(ABC):
                     follow_redirects=True,
                     headers={"Range": "bytes=0-0"},
                     max_bytes=64 * 1024,
+                    refuse_address=storage_endpoint_address,
                 )
                 return bool(resp.status_code < 400)
             except BodyTooLarge:

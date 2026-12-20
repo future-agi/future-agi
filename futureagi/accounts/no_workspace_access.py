@@ -52,6 +52,15 @@ NO_WORKSPACE_ALLOWED_URL_NAMES = frozenset(
         "2fa_verify_totp",
         "2fa_recovery_codes",
         "2fa_recovery_regenerate",
+        # Step-up re-authentication of the caller's own session: its status,
+        # the password and passkey checks, and the SSO start. Each stamps only
+        # the session the request carries.
+        "step_up_status",
+        "step_up_password",
+        "step_up_passkey_options",
+        "step_up_passkey",
+        "step_up_passkey_verify",
+        "step_up_sso_start",
         # Signing out.
         "user-logout",
         # Health checks.
@@ -85,6 +94,12 @@ NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES = frozenset(
         "2fa_totp_disable",
         "2fa_verify_totp",
         "2fa_recovery_regenerate",
+        # Step-up re-authentication of the caller's own session.
+        "step_up_password",
+        "step_up_passkey_options",
+        "step_up_passkey",
+        "step_up_passkey_verify",
+        "step_up_sso_start",
         # Signing out.
         "user-logout",
     }
@@ -98,7 +113,6 @@ _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 #: names is on it.
 SOCKET_ROUTE_NAMES = {
     "/ws/connect/": "socket-connect",
-    "/ws/graphs/": "socket-graphs",
     "/ws/prompt-stream/": "socket-prompt-stream",
     "/ws/simulation-updates/": "socket-simulation-updates",
     "/ws/falcon-ai/": "socket-falcon-ai",

@@ -493,9 +493,7 @@ def _invite_workspace_access(
         ]
     if not workspace_access_provided:
         return None
-    default_ws_level = (
-        Level.WORKSPACE_MEMBER if new_level >= Level.MEMBER else Level.WORKSPACE_VIEWER
-    )
+    default_ws_level = Level.get_default_ws_level(new_level)
     return [
         {
             "workspace_id": str(entry["workspace_id"]),
@@ -825,9 +823,7 @@ def _apply_workspace_access(
     also_keep_ws_id: Optional[UUID],
     changes: dict[str, Any],
 ) -> None:
-    default_ws_level = (
-        Level.WORKSPACE_MEMBER if new_level >= Level.MEMBER else Level.WORKSPACE_VIEWER
-    )
+    default_ws_level = Level.get_default_ws_level(new_level)
     explicit_ws_ids: set = set()
     for ws_entry in workspace_access:
         ws_id = ws_entry.get("workspace_id")
@@ -917,9 +913,18 @@ def _apply_workspace_access(
         if revoking and also_keep_ws_id is None and not kept.exists():
             raise MemberRoleUpdateError("CANNOT_REMOVE_LAST_WS")
 
+    revoked_ws_ids = list(revoke_qs.values_list("workspace_id", flat=True))
     revoked = revoke_qs.update(is_active=False, deleted=True, deleted_at=timezone.now())
     if revoked:
         changes["revoked_workspaces"] = revoked
+        if revoked_ws_ids:
+            from accounts.signals.membership_signals import (
+                schedule_virtual_bundle_group_resync,
+            )
+
+            schedule_virtual_bundle_group_resync(
+                organization.id, workspace_ids=revoked_ws_ids
+            )
 
 
 def _revocable_workspace_ids(
@@ -959,6 +964,28 @@ def _apply_ws_level_change(
     ws_level: int,
 ) -> int | None:
     """Set one seat's level in the role edit transaction and return its old level."""
+    if actor_level < Level.ADMIN:
+        if ws_level >= Level.WORKSPACE_ADMIN:
+            raise MemberRoleUpdateError("WS_ROLE_ASSIGN_FORBIDDEN", status_code=403)
+        locked_seats = list(
+            WorkspaceMembership._base_manager.select_for_update(of=("self",))
+            .filter(
+                workspace_id=workspace_id,
+                user_id__in=[actor.pk, target_membership.user_id],
+            )
+            .order_by("pk")
+        )
+        actor_seat = next(
+            (
+                row
+                for row in locked_seats
+                if row.user_id == actor.pk and row.is_active and not row.deleted
+            ),
+            None,
+        )
+        if actor_seat is None or not seat_admits_workspace_admin(actor_seat):
+            raise MemberRoleUpdateError("WS_ADMIN_REQUIRED", status_code=403)
+
     defaults = _active_ws_membership_defaults(ws_level, target_membership, actor)
     # Include deleted seats and seats outside the request's current workspace.
     # get_or_create retries on the same locking queryset if another insert wins.

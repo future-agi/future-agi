@@ -21,7 +21,11 @@ export default function InlineBuildCatalog({
   covered = false,
 }) {
   const [view, setView] = useState("catalog");
-  const { items: availableItems, note: availabilityNote } = useConnectWays();
+  const {
+    items: availableItems,
+    note: availabilityNote,
+    operatorHint: availabilityHint,
+  } = useConnectWays();
   const {
     worlds,
     isLoading: worldsLoading,
@@ -123,6 +127,7 @@ export default function InlineBuildCatalog({
           <DrawerCatalog
             items={availableItems}
             availabilityNote={availabilityNote}
+            availabilityHint={availabilityHint}
             covered={covered}
             onPick={pick}
             onBrowseWorlds={onBrowseCatalogue || (() => setView("worlds"))}

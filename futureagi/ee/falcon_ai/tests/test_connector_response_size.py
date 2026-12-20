@@ -406,7 +406,11 @@ def test_authenticate_reads_oauth_replies_but_no_redirect_body(
     assert oauth.encodings == {"identity"}
     assert oauth.probe_body.pulled == oauth.redirect_body.pulled == 0
     connector.refresh_from_db()
-    assert connector.oauth_server_metadata == METADATA
+    assert {
+        k: v
+        for k, v in connector.oauth_server_metadata.items()
+        if k != "_registered_redirect_uri"
+    } == METADATA
     assert connector.oauth_client_id == "synthetic-client"
 
 
@@ -471,6 +475,14 @@ def test_oauth_callback_refuses_an_oversized_or_encoded_token_reply(
     oauth = OAuthServer(refuse="token", kind=kind)
     server.handler = oauth
 
+    from ee.falcon_ai.views_connectors import (
+        bind_oauth_browser,
+        oauth_browser_cookie_name,
+    )
+
+    auth_client.cookies[oauth_browser_cookie_name()] = bind_oauth_browser(
+        connector.id, STATE
+    )
     response = auth_client.get(
         f"/falcon-ai/mcp-connectors/{connector.id}/oauth/callback/",
         {"code": "synthetic-code", "state": STATE},

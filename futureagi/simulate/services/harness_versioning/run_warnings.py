@@ -21,8 +21,8 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.services.harness_scenario_lifecycle import (
-    RUNNABLE_STATES,
     lifecycle_counts,
+    runnable,
     scenario_lifecycle,
 )
 from simulate.services.harness_versioning.assembly import bundle_key, certify_enabled
@@ -159,8 +159,9 @@ def _not_measured_warnings(
     """The checks of the cases that run which the run will read Not measured: those their proof never verified, as the
     run's grading reads them (`never_verified`), with the tools the proof could only assume."""
     from simulate.services.hosted_harness_ingestion import (
+        calls_seen,
         case_proofs_for_versions,
-        never_verified,
+        unverified_pair,
     )
 
     entries = case_proofs_for_versions(
@@ -169,15 +170,18 @@ def _not_measured_warnings(
         keys,
         agent_version_id=agent_version_id,
     )
-    affected: list[str] = []
+    by_readiness, by_captured = unverified_pair(
+        entries, calls_seen(suite_version.id, environment_version.id, entries)
+    )
+    affected = list(by_readiness)
     checks: set[str] = set()
+    # Read Not measured only on a call that captures no tool calls (the run's grading reads each call's own).
+    calls_only: set[str] = set()
     tools: set[str] = set()
-    for key, entry in entries.items():
-        unverified = never_verified(entry)
-        if unverified:
-            affected.append(key)
-            checks.update(unverified)
-            tools.update(str(one) for one in entry.get("assumed") or [])
+    for key, unverified in by_readiness.items():
+        checks.update(unverified)
+        calls_only.update(set(unverified) - set(by_captured.get(key) or ()))
+        tools.update(str(one) for one in entries[key].get("assumed") or [])
     if not affected:
         return []
     count = len(affected)
@@ -187,15 +191,20 @@ def _not_measured_warnings(
         if tools
         else "validation couldn't confirm them before the run"
     )
-    return [
-        _warning(
-            "checks_not_measured",
-            f"{_names(sorted(checks))} will read Not measured in {count}"
-            f" scenario{'s' if count != 1 else ''}: {why}",
-            "suite",
-            scenario_keys=affected,
+    # A check that reads the calls alone is scored on a call that captures some, so it is not promised unmeasured.
+    always = sorted(checks - calls_only)
+    message = (
+        f"{_names(always or sorted(calls_only))} {'will' if always else 'may'} read Not measured in {count}"
+        f" scenario{'s' if count != 1 else ''}: {why}."
+    )
+    if always and calls_only:
+        message += (
+            f" {_names(sorted(calls_only))} may read Not measured too, unless the call captures the agent's"
+            " tool calls."
         )
-    ]
+    elif calls_only:
+        message += " A call that captures the agent's tool calls scores them."
+    return [_warning("checks_not_measured", message, "suite", scenario_keys=affected)]
 
 
 def _credential_warnings(runtime: HarnessAgentVersionRuntime) -> list[dict[str, Any]]:
@@ -349,11 +358,7 @@ def run_warnings(
         _not_measured_warnings(
             environment_version,
             suite_version,
-            [
-                key
-                for key, view in lifecycle.items()
-                if view["state"] in RUNNABLE_STATES
-            ],
+            [key for key, view in lifecycle.items() if runnable(view)],
             agent_version.id if agent_version is not None else None,
         )
     )

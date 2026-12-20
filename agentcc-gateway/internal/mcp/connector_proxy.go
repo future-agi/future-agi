@@ -16,6 +16,9 @@ func (s *Server) ConnectorProxyCredential(r *http.Request, id string, declared f
 		return refuse(401, "proxy_unauthorized")
 	}
 	caller, failure := s.resolveCaller(r)
+	if failure != nil && failure.code == AuthStoreUnavailable {
+		return refuse(http.StatusServiceUnavailable, AuthStoreUnavailable)
+	}
 	if failure != nil || caller == nil || caller.anonymous || caller.principal.OrgID == "" || caller.principal.UserID == "" || (caller.principal.Kind != PrincipalKey && caller.principal.Kind != PrincipalOAuth) {
 		return refuse(401, "proxy_unauthorized")
 	}

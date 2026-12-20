@@ -8,7 +8,7 @@ import {
 
 // Stand-in for the AG Grid theme builder: keeps the params a factory passes so
 // the test can read them back.
-vi.mock("ag-grid-enterprise", () => {
+vi.mock("ag-grid-community", () => {
   const themeQuartz = {
     withPart: () => themeQuartz,
     withParams: (params) => ({ params }),

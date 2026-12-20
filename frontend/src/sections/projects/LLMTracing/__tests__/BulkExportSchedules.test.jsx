@@ -1,0 +1,283 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
+import BulkExportButton from "../BulkExportButton";
+
+const { post, get, patch, del, enqueueSnackbar } = vi.hoisted(() => ({
+  post: vi.fn(),
+  get: vi.fn(),
+  patch: vi.fn(),
+  del: vi.fn(),
+  enqueueSnackbar: vi.fn(),
+}));
+// Scheduled export controls follow the integrations role; act as an admin.
+vi.mock("src/sections/settings/integrations/access", async (original) => ({
+  ...(await original()),
+  useCanManageIntegrations: () => true,
+}));
+vi.mock("src/utils/axios", async (original) => ({
+  ...(await original()),
+  default: { post, get, patch, delete: del },
+}));
+vi.mock("notistack", async (original) => ({
+  ...(await original()),
+  enqueueSnackbar,
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  get.mockReset();
+  post.mockReset();
+  patch.mockReset();
+  del.mockReset();
+});
+
+const columns = [
+  { id: "trace_id", name: "Trace Id" },
+  { id: "trace_name", name: "Trace Name" },
+];
+
+const daily = {
+  id: "sched /1",
+  project_id: "project",
+  row_type: "traces",
+  filters: { filters: [] },
+  format: "csv",
+  fields: [],
+  compression: "none",
+  destination: {
+    bucket: "daily-bucket",
+    prefix: "walk/",
+    region: "us-east-1",
+  },
+  interval: "daily",
+  last_run_at: null,
+  enabled: true,
+  created_at: "2026-11-01T00:00:00Z",
+  updated_at: "2026-11-01T00:00:00Z",
+};
+const hourly = {
+  ...daily,
+  id: "sched-2",
+  row_type: "spans",
+  format: "parquet",
+  interval: "hourly",
+  enabled: false,
+  last_run_at: "2026-11-17T10:00:00Z",
+  destination: { bucket: "hourly-bucket", prefix: "", region: "eu-west-1" },
+};
+const detailPath = "/tracer/export-schedules/sched%20%2F1/";
+
+function renderButton() {
+  render(
+    <BulkExportButton projectId="project" rowType="traces" filters={[]} />,
+  );
+}
+
+async function openSchedules(results = [daily, hourly]) {
+  get.mockResolvedValueOnce({ data: { results } });
+  renderButton();
+  fireEvent.click(screen.getByRole("button", { name: "Manage schedules" }));
+  return screen.findByRole("dialog", { name: "Export schedules" });
+}
+
+function rowFor(bucket) {
+  return screen
+    .getAllByRole("listitem")
+    .find((item) => within(item).queryByText(new RegExp(bucket)));
+}
+
+describe("export schedule management", () => {
+  it("lists the project's schedules without credentials", async () => {
+    const dialog = await openSchedules();
+    expect(get).toHaveBeenCalledWith("/tracer/export-schedules/", {
+      params: { project_id: "project" },
+    });
+    await within(dialog).findByText(/daily-bucket\/walk\//);
+    const first = rowFor("daily-bucket");
+    expect(first).toHaveTextContent(/traces/i);
+    expect(first).toHaveTextContent(/daily/i);
+    expect(first).toHaveTextContent(/csv/i);
+    expect(first).toHaveTextContent(/never/i);
+    expect(
+      within(first).getByRole("switch", { name: /enabled/i }),
+    ).toBeChecked();
+    const second = rowFor("hourly-bucket");
+    expect(second).toHaveTextContent(/spans/i);
+    expect(second).toHaveTextContent(/hourly/i);
+    expect(second).toHaveTextContent(/parquet/i);
+    expect(
+      within(second).getByRole("switch", { name: /enabled/i }),
+    ).not.toBeChecked();
+    expect(dialog).not.toHaveTextContent(/secret|access key/i);
+  });
+
+  it("shows the empty state", async () => {
+    const dialog = await openSchedules([]);
+    expect(
+      await within(dialog).findByText("No export schedules yet."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a loading state, then an error with retry", async () => {
+    let reject;
+    get.mockImplementationOnce(
+      () =>
+        new Promise((_, rejectRequest) => {
+          reject = rejectRequest;
+        }),
+    );
+    renderButton();
+    fireEvent.click(screen.getByRole("button", { name: "Manage schedules" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Export schedules",
+    });
+    expect(within(dialog).getByRole("status")).toHaveTextContent(/loading/i);
+    reject(new Error("down"));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      /could not load export schedules/i,
+    );
+    get.mockResolvedValueOnce({ data: { results: [daily] } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
+    await within(dialog).findByText(/daily-bucket\/walk\//);
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it("toggles enabled with a PATCH", async () => {
+    await openSchedules();
+    await screen.findByText(/daily-bucket\/walk\//);
+    patch.mockResolvedValueOnce({ data: { ...daily, enabled: false } });
+    const toggle = within(rowFor("daily-bucket")).getByRole("switch", {
+      name: /enabled/i,
+    });
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith(detailPath, { enabled: false }),
+    );
+    await waitFor(() => expect(toggle).not.toBeChecked());
+  });
+
+  it("edits only changed fields, keeps the prefix slash and toasts", async () => {
+    await openSchedules();
+    await screen.findByText(/daily-bucket\/walk\//);
+    fireEvent.click(
+      within(rowFor("daily-bucket")).getByRole("button", { name: /edit/i }),
+    );
+    const prefix = await screen.findByLabelText("Prefix");
+    expect(prefix).toHaveValue("walk/");
+    expect(screen.getByLabelText("Bucket")).toHaveValue("daily-bucket");
+    expect(screen.getByLabelText("Access key ID")).toHaveValue("");
+    expect(screen.getByLabelText("Secret access key")).toHaveValue("");
+    fireEvent.change(prefix, { target: { value: "walk/next/" } });
+    patch.mockResolvedValueOnce({
+      data: {
+        ...daily,
+        destination: { ...daily.destination, prefix: "walk/next/" },
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith(detailPath, {
+        destination: {
+          bucket: "daily-bucket",
+          region: "us-east-1",
+          prefix: "walk/next/",
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Export schedule updated",
+        expect.objectContaining({ variant: "success" }),
+      ),
+    );
+    expect(await screen.findByText(/daily-bucket\/walk\/next\//)).toBeVisible();
+  });
+
+  it("sends new credentials only when both are entered", async () => {
+    await openSchedules();
+    await screen.findByText(/daily-bucket\/walk\//);
+    fireEvent.click(
+      within(rowFor("daily-bucket")).getByRole("button", { name: /edit/i }),
+    );
+    await screen.findByLabelText("Interval");
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Interval" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Hourly" }));
+    fireEvent.change(screen.getByLabelText("Access key ID"), {
+      target: { value: "new-id" },
+    });
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Secret access key"), {
+      target: { value: "new-secret" },
+    });
+    patch.mockResolvedValueOnce({ data: { ...daily, interval: "hourly" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith(detailPath, {
+        interval: "hourly",
+        credentials: {
+          aws_access_key_id: "new-id",
+          aws_secret_access_key: "new-secret",
+        },
+      }),
+    );
+    await screen.findByText(/daily-bucket\/walk\//);
+    expect(screen.queryByDisplayValue("new-secret")).not.toBeInTheDocument();
+  });
+
+  it("deletes a schedule after confirming", async () => {
+    await openSchedules();
+    await screen.findByText(/daily-bucket\/walk\//);
+    fireEvent.click(
+      within(rowFor("daily-bucket")).getByRole("button", { name: /delete/i }),
+    );
+    expect(del).not.toHaveBeenCalled();
+    const confirm = await screen.findByRole("dialog", {
+      name: /delete export schedule/i,
+    });
+    del.mockResolvedValueOnce({ status: 204 });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(del).toHaveBeenCalledWith(detailPath));
+    await waitFor(() =>
+      expect(screen.queryByText(/daily-bucket/)).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText(/hourly-bucket/)).toBeInTheDocument();
+  });
+});
+
+describe("schedule creation", () => {
+  it("posts the prefix exactly as typed and shows a success toast", async () => {
+    get.mockResolvedValue({ data: { fields: columns } });
+    post.mockResolvedValueOnce({ data: { ...daily } });
+    renderButton();
+    fireEvent.click(screen.getByRole("button", { name: "Schedule export" }));
+    await screen.findByLabelText("Trace Name");
+    for (const [label, value] of [
+      ["Bucket", "export-bucket"],
+      ["Region", "us-east-1"],
+      ["Prefix", "walk/"],
+      ["Access key ID", "test-id"],
+      ["Secret access key", "test-secret"],
+    ]) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Create schedule" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    const [url, body] = post.mock.calls[0];
+    expect(url).toBe("/tracer/export-schedules/");
+    expect(body.destination.prefix).toBe("walk/");
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Export schedule created",
+        expect.objectContaining({ variant: "success" }),
+      ),
+    );
+  });
+});

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "avigilon-alta"
-version: "1.0.0"
+version: "1.0.1"
 name: "Avigilon Alta"
 description: "Control Motorola Avigilon Alta cloud door entries, lockdown plans, mobile credentials, and zones."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://openpath.readme.io/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://openpath.readme.io/"

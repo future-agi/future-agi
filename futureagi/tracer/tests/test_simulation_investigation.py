@@ -720,6 +720,16 @@ def test_debug_groups_a_run_once_every_call_is_read(
     # The whole run is one cohort, so a failure shared across calls meets its peers.
     assert len(claim["pending_snapshots"]) == 2
 
+    from simulate.services.call_rerun import clear_call_for_rerun
+    from tracer.models.trace_grouping import GroupingWorkState, TraceGroupingWork
+
+    job = TraceInvestigationJob.objects.get(pk=first["job_id"])
+    clear_call_for_rerun(job.call_execution, clear_metadata=False)
+    assert (
+        TraceGroupingWork.objects.get(report_id=job.current_report_id).state
+        == GroupingWorkState.SUPERSEDED
+    )
+
 
 @override_settings(
     ERROR_FEED_GROUPING_ENABLED=True,

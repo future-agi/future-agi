@@ -30,6 +30,7 @@ from typing import (
 
 from .envfile import _VALUE_RE as TAG_VALUE_RE
 from .envfile import example_keys
+from .gateway_order import check_gateway_version_order
 from .install import (
     COMPONENT_VARIABLES,
     PRODUCTION_ENV,
@@ -853,46 +854,45 @@ def build_plan(
     # Every printed bin/update command starts with this: it works pasted in the shell that ran bin/update.
     command = install_command(installation)
 
-    def apply_command(*extra: str, release_options: Sequence[str] = options) -> str:
-        return install_command(
-            installation, " ".join(["apply", *extra]), release_options
-        )
+    def apply_command(*extra: str) -> str:
+        return install_command(installation, " ".join(["apply", *extra]), options)
 
     def other_release(record: Mapping[str, Any]) -> Tuple[str, str, str]:
         """How to finish `record`, an update of another release than this manifest's: (checkout, jobs, apply).
 
         Its images run with its own compose files, so the checkout goes back
-        to that release first. A production install runs its initialization
-        jobs next: this manifest does not tell whether that release has any,
-        so they are named anyway. The apply names that release's manifest
-        (GitHub's latest/download URL turned into the release's own) and,
-        when this install follows another channel, the channel its receipt
-        records; none of this run's release options, which name this manifest.
+        to that release first. In production its updater describes the jobs
+        that release needs. Both check and apply name that release's manifest
+        (GitHub's latest/download URL turned into the release's own). They
+        name the receipt's channel if it differs from the current channel or
+        the current channel was selected on the command line.
         """
 
         version = str(record.get("target_version") or "") or "?"
         source = _manifest_of(record, settings)
         channel = str(record.get("channel") or "")
-        own_channel = (
-            ("--channel", shlex.quote(channel))
-            if channel and channel != settings.channel
-            else ()
-        )
-        finish = apply_command(
-            "--manifest",
-            shlex.quote(source) if source else f"<the manifest of {version}>",
-            *own_channel,
-            release_options=(),
-        )
+        manifest_arg = shlex.quote(source) if source else f"<the manifest of {version}>"
+        release_args = f"--manifest {manifest_arg}"
+        if channel and (
+            channel != settings.channel
+            or settings.sources.get("FUTURE_AGI_UPDATE_CHANNEL") == "command line"
+        ):
+            release_args += f" --channel {shlex.quote(channel)}"
+        finish = install_command(installation, f"apply {release_args}")
         checkout = (
-            f"check out {version} with `{cd_prefix(installation)}git checkout {shlex.quote(version)}`, or at "
-            "least its deployment files (your env file stays as it is), "
+            f"check out {version} with "
+            f"`{cd_prefix(installation)}git checkout {shlex.quote(version)}`"
         )
-        jobs = (
-            f"run its initialization jobs with {jobs_text(installation)} if they have not run yet, "
-            if installation.production
-            else ""
-        )
+        if not installation.production:
+            checkout += ", or at least its deployment files"
+        checkout += " (your env file stays as it is), "
+        jobs = ""
+        if installation.production:
+            check = install_command(installation, f"check {release_args}")
+            jobs = (
+                f"run `{check}` and follow that release's initialization instructions "
+                "if the jobs have not run yet, "
+            )
         return checkout, jobs, finish
 
     if history is None:
@@ -1588,6 +1588,26 @@ def build_plan(
     for variable, tags in needed.items():
         if variable in env_changes and len(tags) > 1:
             reasons.append(f"{variable} would need two values ({', '.join(tags)})")
+
+    # Gateway-first upgrade order: refuse moving or running backend ahead of an
+    # older planned gateway release (only when a Compose service uses it).
+    planned_by_component = {item["component"]: item for item in planned}
+    backend_item = planned_by_component.get("backend")
+    gateway_item = planned_by_component.get("agentcc_gateway")
+    if backend_item is not None and gateway_item is not None:
+        backend_tag = (
+            backend_item["current_tags"][0]
+            if backend_item["action"] == "keep" and backend_item["current_tags"]
+            else backend_item["target_tag"]
+        )
+        gateway_tag = (
+            gateway_item["current_tags"][0]
+            if gateway_item["action"] == "keep" and gateway_item["current_tags"]
+            else gateway_item["target_tag"]
+        )
+        gateway_order_error = check_gateway_version_order(backend_tag, gateway_tag)
+        if gateway_order_error:
+            reasons.append(gateway_order_error)
 
     # bin/update writes plain tags only: a key it changes must hold one already, or the update would silently
     # replace whatever the operator wrote there (a ${...} reference Compose expands, a quoted or commented value).

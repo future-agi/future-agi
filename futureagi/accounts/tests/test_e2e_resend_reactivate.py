@@ -2292,7 +2292,7 @@ class TestResendAccountIdentity:
         with (
             patch("accounts.views.signup.is_oss", return_value=False),
             patch("accounts.views.signup.track_mixpanel_event"),
-            patch("accounts.views.signup.email_helper") as reset_mail,
+            patch("accounts.services.password_reset.email_helper") as reset_mail,
         ):
             reset = client.post(
                 "/accounts/password-reset-initiate/", {"email": address}, format="json"
@@ -4011,8 +4011,8 @@ class TestWorkspaceInviteOfADeactivatedAccount:
 @pytest.mark.django_db
 class TestInvitingAnAccountTurnedOffElsewhere:
     """Another organization inviting an account turned off elsewhere gets the
-    plain answer for an address that cannot be invited, and nothing is
-    created or sent."""
+    same uniform invited response as an unknown address, and nothing is
+    created or sent for that account."""
 
     def test_refused_with_nothing_created_or_sent(
         self, inviting_org_client, former_member, owner_client, org
@@ -4028,10 +4028,8 @@ class TestInvitingAnAccountTurnedOffElsewhere:
         ):
             resp = _invite_user(client, [former_member.email], Level.MEMBER, access)
 
-        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-        body = str(resp.json())
-        assert get_error_message("CANNOT_INVITE_ADDRESS") in body
-        assert "deactivat" not in body.lower()
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert resp.data["result"] == {"invited": [former_member.email]}
         mail.assert_not_called()
         assert not OrganizationInvite.objects.filter(
             organization=inviting_org, target_email__iexact=former_member.email
@@ -4057,11 +4055,15 @@ class TestInvitingAnAccountTurnedOffElsewhere:
                 client, emails, Level.MEMBER, _member_access(inviting_ws)
             )
 
-        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-        mail.assert_not_called()
-        assert not User.objects.filter(email=fresh).exists()
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert set(resp.data["result"]["invited"]) == set(emails)
+        assert mail.call_count == 1
+        assert User.objects.filter(email=fresh).exists()
+        assert OrganizationInvite.objects.filter(
+            organization=inviting_org, target_email=fresh, status=InviteStatus.PENDING
+        ).exists()
         assert not OrganizationInvite.objects.filter(
-            organization=inviting_org, target_email__in=emails
+            organization=inviting_org, target_email__iexact=former_member.email
         ).exists()
 
     def test_a_normal_address_is_still_invited(

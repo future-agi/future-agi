@@ -1,10 +1,11 @@
 import { Box, Button } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import type {
   ColDef,
   ColGroupDef,
   ColumnHeaderClickedEvent,
   GetMainMenuItemsParams,
+  GridApi,
   GridOptions,
   IRowNode,
   IServerSideDatasource,
@@ -177,14 +178,17 @@ function ClassicExperimentDataViewInner() {
   >({
     queryKey: ["experiment-classic-detail", experimentId],
     queryFn: () =>
-      axios.get(endpoints.develop.experiment.getExperimentDetails(experimentId)),
+      axios.get(
+        endpoints.develop.experiment.getExperimentDetails(experimentId),
+      ),
     enabled: Boolean(experimentId),
     select: (res) => res?.data?.result,
     refetchOnWindowFocus: false,
   });
 
   const [experimentSearch, setExperimentSearch] = useState("");
-  const gridApiRef = useRef<AgGridReact | null>(null);
+  // Holds the grid component instance (src/components/ag-grid/AgGridReact).
+  const gridApiRef = useRef<{ api: GridApi } | null>(null);
   const isRefreshingColumns = useRef<boolean | null>(null);
   const columnCountRef = useRef(0);
 
@@ -413,15 +417,22 @@ function ClassicExperimentDataViewInner() {
           children = viewAllPrompts
             ? children
             : children.filter(
-                (child) => !(child?.col?.isAgent && !child?.col?.isFinal),
+                (child) => !((child?.col?.is_agent ?? child?.col?.isAgent) && !(child?.col?.is_final ?? child?.col?.isFinal)),
               );
           if (children.length > 0 && children[0].col?.group) {
+            const primaryCol =
+              children.find(
+                (child) =>
+                  !child?.col?.name?.endsWith("-reason") &&
+                  child?.col?.origin_type !== "evaluation_reason",
+              ) || children[0];
             groupedColumns.push({
-              headerName: children[0].col.group.name,
+              headerName: primaryCol.col.group.name,
               headerGroupComponent: CustomExperimentGroupHeader,
               children,
               headerGroupComponentParams: {
-                group: children[0].col.group,
+                group: primaryCol.col.group,
+                col: primaryCol.col,
               },
               headerClass: commonHeaderClass,
             });

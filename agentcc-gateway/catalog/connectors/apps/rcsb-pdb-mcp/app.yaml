@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "rcsb-pdb-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "RCSB PDB MCP"
 description: "Retrieve experimental 3D macromolecular X-ray and Cryo-EM structures via RCSB PDB MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://data.rcsb.org/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://data.rcsb.org/"

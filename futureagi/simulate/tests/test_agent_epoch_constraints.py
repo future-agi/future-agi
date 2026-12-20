@@ -162,7 +162,7 @@ class TestAgentConstraintsApi:
                 "epoch_constraints": {
                     "surfaces": ["prompt", "code"],
                     "locked_paths": ["src/billing.py"],
-                    "budget_credits": 2500,
+                    "budget_credits": 25,
                     "max_minutes": 120,
                 }
             },
@@ -172,7 +172,7 @@ class TestAgentConstraintsApi:
         saved = first.json()["agent"]["epoch_constraints"]
         assert saved["surfaces"] == ["prompt", "code"]
         assert saved["locked_paths"] == ["src/billing.py"]
-        assert saved["budget_credits"] == 2500
+        assert saved["budget_credits"] == 25
         assert saved["max_minutes"] == 120
         assert saved["model"] == {"mode": "locked", "approved": []}
         assert agent.versions.count() == versions_before
@@ -194,7 +194,7 @@ class TestAgentConstraintsApi:
         updated = second.json()["agent"]["epoch_constraints"]
         assert updated["surfaces"] == ["prompt", "code"]
         assert updated["locked_paths"] == ["src/billing.py"]
-        assert updated["budget_credits"] == 2500
+        assert updated["budget_credits"] == 25
         assert updated["max_minutes"] == 120
         assert updated["model"] == {
             "mode": "approved",
@@ -213,7 +213,7 @@ class TestAgentConstraintsApi:
             "surfaces": ["prompt", "tools"],
             "locked_paths": [],
             "model": {"mode": "locked", "approved": []},
-            "budget_credits": 1500,
+            "budget_credits": 15,
             "max_minutes": None,
             "cost_margin_pct": 25,
             "reply_latency_margin_pct": 25,
@@ -393,23 +393,23 @@ class TestHardServerSideEnforcement:
         self, auth_client, environment, source_run
     ):
         agent = _agent_of(environment)
-        set_epoch_constraints(agent, {"budget_credits": 1000, "max_minutes": 60})
+        set_epoch_constraints(agent, {"budget_credits": 10, "max_minutes": 60})
 
         opts = auth_client.get(
             f"{EPOCHS}/launch-options/",
             {"source_run_id": str(source_run.test_execution_id)},
         ).json()
-        assert opts["defaults"]["budget_credits"] == 1000
+        assert opts["defaults"]["budget_credits"] == 10
         assert opts["defaults"]["max_minutes"] == 60
 
         # A single Epoch may ask for more budget and time than the agent's defaults.
         response = auth_client.post(
             f"{EPOCHS}/",
-            _launch_body(source_run, budget_credits=5000, max_minutes=240),
+            _launch_body(source_run, budget_credits=50, max_minutes=240),
             format="json",
         )
         assert response.status_code == 201, response.content
-        assert response.json()["request"]["budget_credits"] == 5000
+        assert response.json()["request"]["budget_credits"] == 50
         assert response.json()["request"]["max_minutes"] == 240
 
     def test_issue_job_and_evidence_import_enforce_constraints_synchronously(

@@ -17,6 +17,7 @@ import (
 const (
 	metaKeyAllowedProviders = "auth_allowed_providers"
 	metaKeyAllowedModels    = "auth_allowed_models"
+	metaQueuedOrgProvider   = "queued_org_provider"
 )
 
 // recordKeyACL copies the key's allowed providers and models into rc as
@@ -162,4 +163,11 @@ func (h *Handlers) enforceKeyModelACL(ctx context.Context, rc *models.RequestCon
 // with the message every provider-ACL exit uses.
 func errKeyProviderDenied(providerID string) *models.APIError {
 	return models.ErrForbidden("API key does not have access to provider: " + providerID)
+}
+
+// errKeyNoAllowedProvider is the neutral 403 returned when no candidate
+// provider for the requested model is allowed by the key's allowed_providers
+// list, without naming any disallowed provider.
+func errKeyNoAllowedProvider() *models.APIError {
+	return models.ErrForbidden("API key does not have access to any provider for this model")
 }

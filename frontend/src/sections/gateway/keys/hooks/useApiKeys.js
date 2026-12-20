@@ -104,7 +104,6 @@ export function useUpdateApiKey() {
       );
       return normalizeApiKey(data.result);
     },
-    meta: { errorHandled: true },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
     },

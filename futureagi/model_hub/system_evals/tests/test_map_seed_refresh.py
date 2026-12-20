@@ -57,6 +57,11 @@ def test_map_upgrade_preserves_catalog_and_repeat_seed_is_idempotent(
     # Use the actual local subprocess executor, not a mocked evaluator result.
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
+    from agentic_eval.core_evals.fi_utils.tests._local_sandbox_harness import (
+        patch_local_executor,
+    )
+
+    patch_local_executor(monkeypatch)
     settings.CLOUD_DEPLOYMENT = ""
     try:
         with monkeypatch.context() as old_install:

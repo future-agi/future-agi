@@ -289,13 +289,16 @@ const KINDS = {
 // Storage writes made after the list response arrived (mount-time writes are
 // not this read's).
 let storageWrites;
+// The icon library caches its own counter whenever an icon loads; that write
+// is timing-dependent and not a grid side effect.
+const gridStorageWrites = () =>
+  storageWrites.mock.calls.filter(
+    ([key]) => !String(key).startsWith("iconify"),
+  );
 
 // Mount the grid, start its first-page read, and settle the transport. The
 // read is left un-awaited: while unconfirmed it is held, not finished.
-const startRead = async (
-  kind,
-  { response = "resolve", ...overrides } = {},
-) => {
+const startRead = async (kind, { response = "resolve", ...overrides } = {}) => {
   const { Grid, row, configId } = KINDS[kind];
   const transport = deferred();
   getMock.mockReturnValueOnce(transport.promise);
@@ -377,7 +380,7 @@ describe("trace/span list read before the project source is confirmed", () => {
 
     expectNothingPublished({ kind: "trace", ...subject });
     expect(subject.params.fail).not.toHaveBeenCalled();
-    expect(storageWrites).not.toHaveBeenCalled();
+    expect(gridStorageWrites()).toEqual([]);
   });
 
   it("publishes the held trace read once on confirmation, without a new request", async () => {
@@ -453,7 +456,7 @@ describe("trace/span list read before the project source is confirmed", () => {
       expect(await settleRead(subject.read)).toBe("settled");
       expectNothingPublished({ kind, ...subject });
       expect(params.fail).toHaveBeenCalledOnce();
-      expect(storageWrites).not.toHaveBeenCalled();
+      expect(gridStorageWrites()).toEqual([]);
       expect(getMock).toHaveBeenCalledOnce();
 
       // AG Grid asks the rebuilt datasource for the new props' first page.
@@ -480,7 +483,7 @@ describe("trace/span list read before the project source is confirmed", () => {
       });
       // The new read is held too: still nothing published.
       expectNothingPublished({ kind, params: nextParams, props });
-      expect(storageWrites).not.toHaveBeenCalled();
+      expect(gridStorageWrites()).toEqual([]);
 
       subject.rerender({ sourceConfirmed: true, ...rebuilt });
       await act(async () => {
@@ -524,7 +527,7 @@ describe("trace/span list read before the project source is confirmed", () => {
       expect(await settleRead(subject.read)).toBe("settled");
 
       expectNothingPublished({ kind, ...subject });
-      expect(storageWrites).not.toHaveBeenCalled();
+      expect(gridStorageWrites()).toEqual([]);
       expect(
         consoleError.mock.calls
           .map((args) => args.join(" "))

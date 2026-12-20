@@ -315,8 +315,14 @@ def limit_to_readable_workspace(
     return queryset.filter(**{organization_lookup: organization})
 
 
-def for_request_organization(queryset: QuerySet[M], request: Any) -> QuerySet[M]:
-    """Use the request organization, then active membership; neither means no rows."""
+def for_request_organization(
+    queryset: QuerySet[M], request: Any, field: str = "organization"
+) -> QuerySet[M]:
+    """Use the request organization, then active membership; neither means no rows.
+
+    ``field`` is the lookup from the queryset's model to its organization
+    (``"project__organization"`` for a model that belongs to a project).
+    """
     organization = getattr(request, "organization", None)
     if organization is None:
         user = getattr(request, "user", None)
@@ -327,7 +333,18 @@ def for_request_organization(queryset: QuerySet[M], request: Any) -> QuerySet[M]
         organization = get_user_organization(user)
     if organization is None:
         return queryset.none()
-    return queryset.filter(organization=organization)
+    return queryset.filter(**{field: organization})
+
+
+def _for_request_tenant(queryset: QuerySet[M], model, request: Any) -> QuerySet[M]:
+    """The mixins' organization filter: the model's own ``organization``, or
+    the lookup it opts in to with ``tenant_organization_field``."""
+    if hasattr(model, "organization"):
+        return for_request_organization(queryset, request)
+    field = getattr(model, "tenant_organization_field", None)
+    if isinstance(field, str) and field:
+        return for_request_organization(queryset, request, field=field)
+    return queryset
 
 
 class BaseModelViewSetMixin:
@@ -401,8 +418,7 @@ class BaseModelViewSetMixin:
                 else:
                     queryset = queryset.filter(**{workspace_lookup: workspace})
 
-        if hasattr(model, "organization"):
-            queryset = for_request_organization(queryset, request)
+        queryset = _for_request_tenant(queryset, model, request)
 
         # Apply soft delete filter
         return queryset.filter(deleted=False)
@@ -483,7 +499,4 @@ class BaseModelViewSetMixinWithUserOrg(BaseModelViewSetMixin):
         # Apply soft delete filter
         queryset = queryset.filter(deleted=False)
 
-        if hasattr(model, "organization"):
-            queryset = for_request_organization(queryset, request)
-
-        return queryset
+        return _for_request_tenant(queryset, model, request)

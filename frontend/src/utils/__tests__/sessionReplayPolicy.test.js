@@ -32,6 +32,7 @@ describe("sessionReplayPolicy overrides", () => {
       "/saml2_auth",
       "/sos",
       "/integrations/slack/callback",
+      "/dashboard/skills/webhooks",
     ]);
     for (const [path, blocked] of [
       ["/auth/jwt/login", true],
@@ -63,8 +64,14 @@ describe("sessionReplayPolicy", () => {
     "/dashboard/tasks/create",
     "/dashboard/annotations/queues/queue-id",
     "/dashboard/error-feed",
+    "/dashboard/error%2Dfeed",
+    "/dashboard/error%2dfeed/issue-1",
+    "/Dashboard/Error-Feed",
+    "/dashboard/error%2Dfeed/%ZZ",
     "/dashboard/insights",
     "/dashboard/insights/project-id/reports",
+    "/dashboard/topics",
+    "/dashboard/topics/project-id/changes/one",
   ])("blocks mutation-heavy route %s", (pathname) => {
     expect(policy.isSessionReplayBlockedPath(pathname)).toBe(true);
   });
@@ -79,6 +86,40 @@ describe("sessionReplayPolicy", () => {
     expect(policy.isSessionReplayBlockedPath(pathname)).toBe(false);
   });
 
+  it.each(["/dashboard/skills/webhooks", "/dashboard/skills/webhooks/"])(
+    "always blocks the route that shows a signing secret: %s",
+    (pathname) => {
+      expect(policy.isSessionReplayBlockedPath(pathname)).toBe(true);
+      expect(
+        policy.SESSION_REPLAY_URL_BLOCKLIST.some(({ url }) =>
+          new RegExp(url).test(`https://app.futureagi.com${pathname}`),
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("treats only the credential routes as sensitive for every recorder", () => {
+    expect(policy.isSensitiveReplayPath("/dashboard/skills/webhooks")).toBe(
+      true,
+    );
+    expect(policy.isSensitiveReplayPath("/dashboard/skills/webhooks/")).toBe(
+      true,
+    );
+    expect(
+      policy.isSensitiveReplayPath("/dashboard/skills/webhooks-help"),
+    ).toBe(false);
+    expect(policy.isSensitiveReplayPath("/dashboard/skills")).toBe(false);
+    // Performance pauses stay PostHog-only.
+    expect(policy.isSensitiveReplayPath("/dashboard/observe")).toBe(false);
+  });
+
+  it("does not block other Skills pages", () => {
+    expect(policy.isSessionReplayBlockedPath("/dashboard/skills")).toBe(false);
+    expect(
+      policy.isSessionReplayBlockedPath("/dashboard/skills/webhooks-help"),
+    ).toBe(false);
+  });
+
   it.each([
     "/auth",
     "/auth/jwt/login",
@@ -89,15 +130,17 @@ describe("sessionReplayPolicy", () => {
     "blocks the authentication or shared-link route %s by default",
     (pathname) => {
       expect(policy.isSessionReplayBlockedPath(pathname)).toBe(true);
-      expect(blocklistMatches(policy.SESSION_REPLAY_URL_BLOCKLIST, pathname)).toBe(
-        true,
-      );
+      expect(
+        blocklistMatches(policy.SESSION_REPLAY_URL_BLOCKLIST, pathname),
+      ).toBe(true);
     },
   );
 
   it("produces a PostHog regex block for every configured prefix", () => {
-    const { SESSION_REPLAY_URL_BLOCKLIST, SESSION_REPLAY_BLOCKED_PATH_PREFIXES } =
-      policy;
+    const {
+      SESSION_REPLAY_URL_BLOCKLIST,
+      SESSION_REPLAY_BLOCKED_PATH_PREFIXES,
+    } = policy;
     expect(SESSION_REPLAY_URL_BLOCKLIST).toHaveLength(
       SESSION_REPLAY_BLOCKED_PATH_PREFIXES.length,
     );
@@ -111,6 +154,28 @@ describe("sessionReplayPolicy", () => {
         ),
       ).toBe(true);
     }
+  });
+});
+
+describe("sessionReplayPolicy with an operator-configured list", () => {
+  it("cannot drop the sensitive routes", async () => {
+    const policy = await loadPolicy(undefined, "/dashboard/observe");
+    expect(policy.SESSION_REPLAY_BLOCKED_PATH_PREFIXES).toEqual([
+      "/dashboard/observe",
+      "/auth",
+      "/shared",
+      "/mcp/authorize",
+      "/mcp/oauth",
+      "/saml2_auth",
+      "/sos",
+      "/integrations/slack/callback",
+      "/dashboard/skills/webhooks",
+    ]);
+    expect(policy.isSessionReplayBlockedPath("/dashboard/skills/webhooks")).toBe(
+      true,
+    );
+    expect(policy.isSessionReplayBlockedPath("/dashboard/tasks")).toBe(false);
+    expect(policy.SESSION_REPLAY_URL_BLOCKLIST).toHaveLength(9);
   });
 });
 
@@ -170,7 +235,9 @@ describe("replay input masking", () => {
     "always masks passwords on %s",
     (pathname) => {
       at(pathname);
-      expect(policy.maskReplayInput("secret", field("password"))).toBe("******");
+      expect(policy.maskReplayInput("secret", field("password"))).toBe(
+        "******",
+      );
       // A password field switched to text, as the recorder marks it.
       expect(
         policy.maskReplayInput(

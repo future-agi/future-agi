@@ -108,7 +108,7 @@ export default function DecisionModelsSection({
               }}
             >
               <Iconify
-                icon={r.ready ? "mdi:scale-balance" : "mdi:key-alert-outline"}
+                icon={r.ready ? "solar:scale-linear" : "solar:key-linear"}
                 width={18}
                 sx={{
                   mt: 0.25,
@@ -164,7 +164,7 @@ export default function DecisionModelsSection({
               </Box>
               {selected && (
                 <Iconify
-                  icon="mdi:check"
+                  icon="solar:check-linear"
                   width={16}
                   sx={{ color: "primary.main", flexShrink: 0, mt: 0.25 }}
                 />

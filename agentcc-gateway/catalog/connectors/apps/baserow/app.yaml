@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "baserow"
-version: "1.0.0"
+version: "1.0.1"
 name: "Baserow"
 description: "Open-source no-code collaborative database for structured tables, views, and rows."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://baserow.io/api-docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://baserow.io/api-docs"

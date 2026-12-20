@@ -28,7 +28,7 @@ const ADMIN_ROLES = ["Owner", "Admin"];
 export const OMEGA_SETUP_DOCS = "https://docs.futureagi.com/docs/self-hosting";
 
 export const OMEGA_GATEWAY_GUIDE =
-  "https://github.com/future-agi/future-agi/blob/main/INSTALLATION.md#omega-gateway-optional";
+  "https://github.com/future-agi/future-agi/blob/main/INSTALLATION.md#sandboxes-on-omega-ee-optional";
 
 // Every step the switch needs, in order. The switch alone is not enough: the
 // gateway must answer at /omega/api, and the server admits each organization

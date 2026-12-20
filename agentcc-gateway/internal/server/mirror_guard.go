@@ -188,7 +188,7 @@ func (h *Handlers) dispatchMirrorRule(ctx context.Context, m *routing.Mirror, ru
 	}
 
 	reqCopy := cloneMirrorChatRequest(rc.Request)
-	m.ExecuteRuleAsync(rule, &reqCopy, rc.Provider, rc.Model, mirrorProductionInfo(m.Store, rc))
+	m.ExecuteRuleAsyncWithSecrets(rule, &reqCopy, rc.Provider, rc.Model, mirrorProductionInfo(m.Store, rc), rc.LogSecrets()...)
 }
 
 // dispatchRequestMirror executes per-request mirror rules from
@@ -292,7 +292,7 @@ func (h *Handlers) dispatchRequestMirror(ctx context.Context, rc *models.Request
 			ExperimentID:   rule.ExperimentID,
 		}
 		reqCopy := cloneMirrorChatRequest(rc.Request)
-		m.ExecuteRuleAsync(execRule, &reqCopy, rc.Provider, rc.Model, prod)
+		m.ExecuteRuleAsyncWithSecrets(execRule, &reqCopy, rc.Provider, rc.Model, prod, rc.LogSecrets()...)
 	}
 }
 

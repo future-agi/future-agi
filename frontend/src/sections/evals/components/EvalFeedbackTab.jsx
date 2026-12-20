@@ -390,7 +390,7 @@ const EvalFeedbackTab = ({ templateId }) => {
               noPageMatches ? (
                 <EmptyState
                   compact
-                  icon="mdi:magnify"
+                  icon="solar:magnifer-linear"
                   title={`No feedback on this page matches "${activeSearch}"`}
                   body="Search looks at this page only. Clear the search or go to another page."
                   actions={[

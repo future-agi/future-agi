@@ -25,6 +25,28 @@ DB_RETRY_POLICY = RetryPolicy(
     # Don't retry on validation errors
     non_retryable_error_types=[
         "ValueError",
+        # A catalog miss and a missing provider key are ValueError
+        # subclasses; the names match exactly.
+        "ModelNotInCatalog",
+        "MissingProviderKeyError",
+        "ValidationError",
+        "HostedRunnerBuildError",
+    ],
+)
+
+
+# Durable finalize writes: no low attempt cap — bounded by the activity's
+# schedule_to_close_timeout with exponential backoff so transient database
+# blips never drop or downgrade a completed run's finalize.
+FINALIZE_DB_RETRY_POLICY = RetryPolicy(
+    maximum_attempts=0,
+    initial_interval=timedelta(seconds=2),
+    maximum_interval=timedelta(minutes=2),
+    backoff_coefficient=2.0,
+    non_retryable_error_types=[
+        "ValueError",
+        "ModelNotInCatalog",
+        "MissingProviderKeyError",
         "ValidationError",
         "HostedRunnerBuildError",
     ],
@@ -50,6 +72,10 @@ PROVIDER_RETRY_POLICY = RetryPolicy(
         "ProviderValidationError",
         "InsufficientBalanceError",
         "ValueError",
+        # A catalog miss and a missing provider key are ValueError
+        # subclasses; the names match exactly.
+        "ModelNotInCatalog",
+        "MissingProviderKeyError",
     ],
 )
 

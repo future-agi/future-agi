@@ -9,6 +9,7 @@ OTLP spans.
 
 from __future__ import annotations
 
+import os
 import uuid
 from typing import Any, NamedTuple
 
@@ -25,6 +26,57 @@ _EXPORT_KEY_NAME = "simulation_export_key"
 # Per-workspace key the platform sends one workspace's spans with.
 _WORKSPACE_EMIT_KEY_NAME = "platform_emit_key"
 _WORKSPACE_EMIT_KEY_TYPE = "platform_emit"
+
+
+_COLLECTOR_GRANTS_SETTING = "COLLECTOR_SERVICE_GRANTS_ENABLED"
+
+
+def _parse_bool_flag(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in ("true", "1", "yes", "on"):
+            return True
+        if normalized in ("false", "0", "no", "off"):
+            return False
+    return None
+
+
+def collector_grants_enabled() -> bool:
+    """Whether managed provider call-log export into Observe is enabled.
+
+    Reads ``COLLECTOR_SERVICE_GRANTS_ENABLED`` from Django settings first,
+    then the process environment. When unset, Cloud deployments enable
+    managed provider export automatically while self-hosted installs default
+    to off until ``COLLECTOR_SERVICE_GRANTS_ENABLED=true`` is configured.
+    """
+    raw: Any = None
+    try:
+        from django.conf import settings
+        from django.core.exceptions import ImproperlyConfigured
+    except ImportError:
+        pass
+    else:
+        try:
+            raw = getattr(settings, _COLLECTOR_GRANTS_SETTING, None)
+        except (ImportError, ImproperlyConfigured):
+            raw = None
+
+    parsed = _parse_bool_flag(raw)
+    if parsed is not None:
+        return parsed
+
+    env_parsed = _parse_bool_flag(os.getenv(_COLLECTOR_GRANTS_SETTING))
+    if env_parsed is not None:
+        return env_parsed
+
+    from tfc.capabilities import service as capabilities_service
+    from tfc.licensing.types import DeploymentLocation
+
+    return capabilities_service.get_deployment_location() == DeploymentLocation.CLOUD
 
 
 class ExportCredentials(NamedTuple):
@@ -72,6 +124,7 @@ def resolve_system_emit_credentials(
     from django.db import IntegrityError
 
     from accounts.models.user import OrgApiKey
+    from accounts.waitlist.gate import org_is_gated
 
     own_workspace_id = _workspace_of_organization(organization_id, workspace_id)
     if workspace_id and own_workspace_id is None:
@@ -90,7 +143,12 @@ def resolve_system_emit_credentials(
     }
     try:
         key, _ = OrgApiKey.no_workspace_objects.get_or_create(
-            defaults={"workspace_id": own_workspace_id, "name": _SYSTEM_KEY_NAME},
+            defaults={
+                "workspace_id": own_workspace_id,
+                "name": _SYSTEM_KEY_NAME,
+                # Never mint an enabled key for a waitlisted org (checked on create only).
+                "enabled": lambda: not org_is_gated(organization_id),
+            },
             **lookup,
         )
     except IntegrityError:
@@ -99,7 +157,7 @@ def resolve_system_emit_credentials(
             .order_by("created_at")
             .first()
         )
-    if key is None:
+    if key is None or not key.secret_key:
         return None
     return key.api_key, key.secret_key
 
@@ -152,7 +210,7 @@ def resolve_workspace_emit_credentials(
             .order_by("created_at")
             .first()
         )
-    if key is None:
+    if key is None or not key.secret_key:
         return None
     return key.api_key, key.secret_key
 
@@ -229,6 +287,8 @@ def get_or_create_export_credentials(
             deleted=False,
             defaults={"name": f"{_EXPORT_KEY_NAME} {agent_id}", "user": None},
         )
+    if not key.secret_key:
+        return None
     return ExportCredentials(
         key.api_key, key.secret_key, key.enabled and not key.deleted
     )

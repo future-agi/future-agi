@@ -911,10 +911,27 @@ async def fetch_and_persist_call_result(
     Timeout: 5 minutes (with background heartbeats via Heartbeater)
     Queue: tasks_l
     """
-    from tfc.temporal.common.heartbeat import Heartbeater
-
     # Release stale DB connections to prevent PgBouncer pool exhaustion
     close_old_connections()
+
+    # Eval-only reruns never own the underlying voice call or LiveKit room; a
+    # cancelled eval-only child must not delete rooms or overwrite call rows.
+    try:
+        info: object = activity.info()
+    except RuntimeError:
+        info = None
+    raw_workflow_id: object = getattr(info, "workflow_id", None)
+    if isinstance(raw_workflow_id, str) and raw_workflow_id:
+        from simulate.services.call_rerun import extract_eval_only_child_rerun_id
+
+        if extract_eval_only_child_rerun_id(raw_workflow_id) is not None:
+            activity.logger.info(
+                "Skipping fetch_and_persist_call_result for eval-only child %s",
+                input.call_id,
+            )
+            return FetchAndPersistCallResultOutput(success=True)
+
+    from tfc.temporal.common.heartbeat import Heartbeater
 
     try:
         activity.logger.info(
@@ -1231,18 +1248,23 @@ async def fetch_and_persist_call_result(
             else:
                 costs = None
 
+            wrote_cost_columns = False
             if costs is not None and costs.total is not None:
                 call.cost_cents = int(round(costs.total * 100))
                 update_fields.append("cost_cents")
+                wrote_cost_columns = True
             if costs is not None and costs.stt is not None:
                 call.stt_cost_cents = int(round(costs.stt * 100))
                 update_fields.append("stt_cost_cents")
+                wrote_cost_columns = True
             if costs is not None and costs.llm is not None:
                 call.llm_cost_cents = int(round(costs.llm * 100))
                 update_fields.append("llm_cost_cents")
+                wrote_cost_columns = True
             if costs is not None and costs.tts is not None:
                 call.tts_cost_cents = int(round(costs.tts * 100))
                 update_fields.append("tts_cost_cents")
+                wrote_cost_columns = True
             if costs is not None and costs.transport is not None:
                 call.vapi_cost_cents = int(round(costs.transport * 100))
                 update_fields.append("vapi_cost_cents")
@@ -1308,6 +1330,31 @@ async def fetch_and_persist_call_result(
                     )
             if update_fields:
                 await call.asave(update_fields=update_fields)
+
+            from simulate.services.scoring_status import locked_call_metadata_update
+            from simulate.services.voice_billing import (
+                SYSTEM_ENGINE_COSTS_METADATA_KEY,
+            )
+
+            if wrote_cost_columns and not use_customer_account:
+
+                def _mark_system_engine_costs(meta: dict[str, Any]) -> None:
+                    meta[SYSTEM_ENGINE_COSTS_METADATA_KEY] = True
+
+                await sync_to_async(locked_call_metadata_update)(
+                    input.call_id, _mark_system_engine_costs
+                )
+            else:
+
+                def _clear_system_engine_costs(meta: dict[str, Any]) -> bool:
+                    if SYSTEM_ENGINE_COSTS_METADATA_KEY not in meta:
+                        return False
+                    meta.pop(SYSTEM_ENGINE_COSTS_METADATA_KEY, None)
+                    return True
+
+                await sync_to_async(locked_call_metadata_update)(
+                    input.call_id, _clear_system_engine_costs
+                )
 
             heartbeater.details = (
                 f"updating CreateCallExecution status for {input.call_id}",
@@ -1431,56 +1478,14 @@ async def fetch_and_persist_call_result(
         )
 
 
-def _resolve_text_call_tokens(call: object) -> int:
-    """Resolve token count for a Simulate text_call so voice_large.py uses the
-    exact same token unit as simulate/services/test_executor.py and billing.yaml
-    (text_sim_tokens / simulate_text_tokens)."""
-    for container in (
-        getattr(call, "call_metadata", None),
-        getattr(call, "provider_call_data", None),
-    ):
-        if not isinstance(container, dict):
-            continue
-        direct = container.get("total_tokens")
-        if (
-            isinstance(direct, int | float)
-            and not isinstance(direct, bool)
-            and direct > 0
-        ):
-            return int(direct)
-        usage = container.get("usage")
-        if isinstance(usage, dict):
-            u_total = usage.get("total_tokens")
-            if (
-                isinstance(u_total, int | float)
-                and not isinstance(u_total, bool)
-                and u_total > 0
-            ):
-                return int(u_total)
-            prompt_t = usage.get("prompt_tokens") or usage.get("input_tokens") or 0
-            comp_t = usage.get("completion_tokens") or usage.get("output_tokens") or 0
-            if (
-                isinstance(prompt_t, int | float)
-                and isinstance(comp_t, int | float)
-                and not isinstance(prompt_t, bool)
-                and not isinstance(comp_t, bool)
-                and (prompt_t + comp_t) > 0
-            ):
-                return int(prompt_t + comp_t)
-    transcript = getattr(call, "transcript", None)
-    if isinstance(transcript, str) and transcript.strip():
-        return max(1, len(transcript) // 4)
-    if isinstance(transcript, list) and transcript:
-        chars = sum(len(str(item)) for item in transcript)
-        if chars > 0:
-            return max(1, chars // 4)
-    return 0
-
-
 @activity.defn(name="deduct_call_cost")
 async def deduct_call_cost(input: DeductCostInput) -> None:
     """
-    Emit usage event for call billing (voice_call / text_call).
+    Emit the voice_call usage event for a finished voice call.
+
+    Chat (text) calls are billed by the chat executor
+    (simulate.services.test_executor.emit_text_call_usage) under
+    text_call_usage_event_id, so this activity never bills them.
 
     Replaces the old wallet-deduction model with postpaid usage tracking.
     Emits to the Redis usage stream, consumed by UsageConsumerWorkflow.
@@ -1504,6 +1509,12 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
             "test_execution__run_test__workspace",
         ).aget(id=input.call_id)
 
+        if call.simulation_call_type != CallExecution.SimulationCallType.VOICE:
+            activity.logger.info(
+                f"Call {input.call_id} is not a voice call, skipping usage emit"
+            )
+            return
+
         if not call.duration_seconds:
             activity.logger.warning(
                 f"No duration for call {input.call_id}, skipping usage emit"
@@ -1518,33 +1529,45 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         except ImportError:
             return
 
+        from simulate.services.voice_billing import (
+            billable_voice_sim_seconds,
+            emit_native_voice_model_usage,
+            native_voice_model_usage_event_id,
+        )
+
         org_id = str(call.test_execution.run_test.organization_id)
-        is_voice = call.simulation_call_type == CallExecution.SimulationCallType.VOICE
-        billable_minutes = billable_voice_sim_minutes(call.duration_seconds)
 
         # One event per call execution and workflow run: activity retries share
         # it, and a rerun that reuses the row gets its own.
         run_id = activity.info().workflow_run_id
         event_id = str(uuid5(NAMESPACE_URL, f"simulate:call-usage:{call.id}:{run_id}"))
-        if is_voice:
-            from asgiref.sync import sync_to_async
+        model_event_id = str(
+            uuid5(NAMESPACE_URL, f"simulate:call-model-usage:{call.id}:{run_id}")
+        )
+        billable_secs = billable_voice_sim_seconds(call.duration_seconds)
+        billable_mins = billable_voice_sim_minutes(call.duration_seconds)
+        if billable_secs <= 0 or billable_mins <= 0:
+            return
+        from asgiref.sync import sync_to_async
 
-            from simulate.services.test_executor import (
-                claim_voice_call_charge,
-                voice_call_usage_event_id,
-            )
+        from simulate.services.test_executor import (
+            claim_voice_call_charge,
+            voice_call_usage_event_id,
+        )
 
-            voice_event_id = event_id
-            if call.started_at is not None:
-                voice_event_id = voice_call_usage_event_id(call)
-                if activity.info().attempt <= 1:
-                    claimed = await sync_to_async(claim_voice_call_charge)(call)
-                    if not claimed:
-                        activity.logger.info(
-                            f"Voice call {input.call_id} already charged for this attempt, skipping usage emit"
-                        )
-                        return
-            emitted_amount: float | int = float(billable_minutes)
+        voice_event_id = event_id
+        if call.started_at is not None:
+            voice_event_id = voice_call_usage_event_id(call)
+            model_event_id = native_voice_model_usage_event_id(call)
+            if activity.info().attempt <= 1:
+                claimed = await sync_to_async(claim_voice_call_charge)(call)
+                if not claimed:
+                    activity.logger.info(
+                        f"Voice call {input.call_id} already charged for this attempt, skipping usage emit"
+                    )
+                    return
+        emitted_amount = float(billable_mins)
+        if emit is not None and UsageEvent is not None and BillingEventType is not None:
             emit(
                 UsageEvent(
                     event_id=voice_event_id,
@@ -1555,33 +1578,23 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
                         "source": "simulate",
                         "source_id": str(call.id),
                         "duration_seconds": call.duration_seconds,
+                        "billable_seconds": float(billable_secs),
                     },
                 )
             )
-        else:
-            emitted_amount = _resolve_text_call_tokens(call)
-            if emitted_amount <= 0:
-                activity.logger.info(
-                    f"No token count for text_call {input.call_id}, skipping usage emit"
-                )
-                return
-            emit(
-                UsageEvent(
-                    event_id=event_id,
-                    org_id=org_id,
-                    event_type=BillingEventType.TEXT_CALL,
-                    amount=emitted_amount,
-                    properties={
-                        "source": "simulate",
-                        "source_id": str(call.id),
-                        "unit": "tokens",
-                        "total_tokens": emitted_amount,
-                    },
-                )
+        model_usage_emitted = await sync_to_async(emit_native_voice_model_usage)(
+            call,
+            org_id=org_id,
+            event_id=model_event_id,
+        )
+        if not model_usage_emitted:
+            activity.logger.warning(
+                "Native voice model usage not emitted: "
+                f"call_id={input.call_id}, org_id={org_id}"
             )
 
         activity.logger.info(
-            f"Emitted {'voice_call' if is_voice else 'text_call'} usage: "
+            "Emitted voice_call usage: "
             f"call_id={input.call_id}, duration={call.duration_seconds}s, "
             f"amount={emitted_amount}"
         )

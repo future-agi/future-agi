@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "adroll"
-version: "1.0.0"
+version: "1.0.1"
 name: "AdRoll"
 description: "Ecommerce retargeting and brand display advertising platform managing campaigns and segments."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developers.nextroll.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.nextroll.com/"

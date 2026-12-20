@@ -258,7 +258,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
             }
             sx={{
               height: 30,
-              fontSize: "12.5px",
+              fontSize: "12px",
               borderRadius: "6px",
               "& .MuiOutlinedInput-notchedOutline": { borderColor: "divider" },
             }}
@@ -493,7 +493,7 @@ function BulkActionMenu({ count, selected, onClear }) {
             node: (
               <Button
                 size="small"
-                variant="text"
+                variant="outlined"
                 color="inherit"
                 endIcon={
                   <Iconify icon="solar:alt-arrow-down-linear" width={16} />
@@ -559,6 +559,7 @@ export default function ErrorFeedFilters({
   onClearSelection,
   projectOptions = DEFAULT_PROJECT_OPTIONS,
   stats = null,
+  canTriage = true,
 }) {
   const {
     searchQuery,
@@ -710,7 +711,7 @@ export default function ErrorFeedFilters({
 
         {/* Right: bulk actions when rows selected; otherwise native Future AGI SegmentedTabs queue switch */}
         <Stack direction="row" alignItems="center" gap={1}>
-          {selected.length > 0 ? (
+          {canTriage && selected.length > 0 ? (
             <BulkActionMenu
               count={selected.length}
               selected={selected}
@@ -767,4 +768,5 @@ ErrorFeedFilters.propTypes = {
     acknowledged: PropTypes.number,
     resolved: PropTypes.number,
   }),
+  canTriage: PropTypes.bool,
 };

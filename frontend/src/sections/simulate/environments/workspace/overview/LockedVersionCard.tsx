@@ -1,9 +1,16 @@
 import { useState, type ComponentType } from "react";
-import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
+import { LoadingButton } from "@mui/lab";
+import {
+  Box,
+  Button,
+  CircularProgress,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import IconifyJs from "src/components/iconify";
 import StatusBadgeJs from "src/components/status-badge";
-import { ConfirmDialog } from "src/components/custom-dialog";
 import {
   currentLockedVersion as currentLockedVersionJs,
   useEnvironmentVersions,
@@ -17,6 +24,10 @@ import useSimulationAccess from "../../hooks/useSimulationAccess";
 import ViewerLock from "../../components/ViewerLock";
 import { LOCK_COPY, lockPair, versionLine } from "./overview.constants";
 import UnlockConfirm from "./UnlockConfirm";
+import LockConfirm, { type LockTarget, type VersionPair } from "./LockConfirm";
+import RlTrainingRow from "../rl/RlTrainingRow";
+
+export type { VersionPair };
 
 /*
   An environment's locked version, after Vel's design: the default environment and
@@ -59,12 +70,6 @@ interface VersionRow {
   label: string | null;
 }
 
-// The default pair a lock names.
-export interface VersionPair {
-  environmentVersionId: string | null;
-  suiteVersionId: string | null;
-}
-
 // Whether the default pair can be locked (versions.js::lockFromApi).
 interface LockPreview extends VersionPair {
   proved: boolean;
@@ -79,19 +84,20 @@ interface LockPreview extends VersionPair {
 
 // What the open confirmation acts on: the pair it opened with, and its name, or a
 // locked version.
-type Confirm =
-  | { lock: VersionPair; pair: string }
-  | { unlock: LockedVersion }
-  | null;
+type Confirm = LockTarget | { unlock: LockedVersion } | null;
 
 interface LockedVersionCardProps {
   envId: string;
   // Jumps to a workspace tab, for the refusals the author fixes there.
   onGo?: (tab: string) => void;
+  // Shows the RL training row; a ready-made release has its own on BenchmarkReleaseCard.
+  rlRow?: boolean;
+  rlBlockedReason?: string | null;
 }
 
 interface UnlockButtonProps {
   disabled?: boolean;
+  loading?: boolean;
   onClick: () => void;
 }
 
@@ -105,6 +111,9 @@ interface LockMutation<Variables> {
 }
 const useLockPreview = useLockPreviewJs as unknown as (envId: string) => {
   data?: LockPreview;
+  isError?: boolean;
+  isFetching?: boolean;
+  refetch?: () => void;
 };
 const useLockVersion = useLockVersionJs as unknown as (
   envId: string,
@@ -139,16 +148,99 @@ const shortDate = (at: string) =>
 export default function LockedVersionCard({
   envId,
   onGo,
+  rlRow = false,
+  rlBlockedReason = null,
 }: LockedVersionCardProps) {
-  const { data } = useEnvironmentVersions(envId);
-  const { data: lock } = useLockPreview(envId);
+  const {
+    data,
+    isError: versionsError,
+    isFetching: versionsFetching,
+    refetch: refetchVersions,
+  } = useEnvironmentVersions(envId);
+  const {
+    data: lock,
+    isError: lockError,
+    isFetching: lockFetching,
+    refetch: refetchLock,
+  } = useLockPreview(envId);
   const { canEdit, canUnlockVersion } = useSimulationAccess();
   const lockVersion = useLockVersion(envId);
   const unlockVersion = useUnlockVersion(envId);
   const [confirm, setConfirm] = useState<Confirm>(null);
-  // Shown once both reads answer, so no state stands in for the other's.
+  const [retryingInitialLoad, setRetryingInitialLoad] = useState(false);
+  const actionPending = lockVersion.isPending || unlockVersion.isPending;
+  const isRefetching = Boolean(versionsFetching || lockFetching);
+  const handleRetry = () => {
+    if (!data || !lock) setRetryingInitialLoad(true);
+    if (versionsError) refetchVersions?.();
+    if (lockError) refetchLock?.();
+  };
+
   // Public benchmark releases are rendered by BenchmarkReleaseCard instead.
-  if (!data || !lock || data.benchmarkRelease?.isLocked) return null;
+  if (data?.benchmarkRelease?.isLocked) return null;
+
+  // Replace the card only when a required initial read failed without cached data.
+  const hasFatalReadError =
+    (Boolean(versionsError) && !data) || (Boolean(lockError) && !lock);
+  if (hasFatalReadError) {
+    return (
+      <SectionCard
+        title="Release lock"
+        subtitle="Could not load version lock status."
+        sx={{ mb: 3 }}
+      >
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          spacing={1.5}
+          data-testid="locked-version-error"
+          sx={{ px: 1.5, py: 1.25 }}
+        >
+          <Typography sx={{ typography: "s2", color: "status.danger.fg" }}>
+            Failed to load release versions. Try again to check lock status.
+          </Typography>
+          <LoadingButton
+            size="small"
+            variant="outlined"
+            loading={isRefetching}
+            onClick={handleRetry}
+          >
+            Retry
+          </LoadingButton>
+        </Stack>
+      </SectionCard>
+    );
+  }
+
+  // Keep a loading state visible while retrying after a failed first load.
+  if ((!data || !lock) && retryingInitialLoad && isRefetching) {
+    return (
+      <SectionCard
+        title="Release lock"
+        subtitle="Loading version lock status."
+        sx={{ mb: 3 }}
+      >
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          data-testid="locked-version-loading"
+          sx={{ px: 1.5, py: 1.25 }}
+        >
+          <CircularProgress size={16} />
+          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            Loading release versions...
+          </Typography>
+        </Stack>
+      </SectionCard>
+    );
+  }
+
+  // Shown once both reads answer, so no state stands in for the other's.
+  if (!data || !lock) return null;
+
+  const hasRefreshError = Boolean(versionsError || lockError);
 
   const lockedVersions: LockedVersion[] = data.lockedVersions;
   const { defaults } = data;
@@ -259,6 +351,34 @@ export default function LockedVersionCard({
       >
         {versionLine(defaults)}
       </Typography>
+      {hasRefreshError && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          spacing={1.5}
+          data-testid="locked-version-refresh-error"
+          sx={{
+            px: 1.5,
+            py: 0.75,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            bgcolor: "status.danger.bg",
+          }}
+        >
+          <Typography sx={{ typography: "s3", color: "status.danger.fg" }}>
+            Could not refresh release lock status.
+          </Typography>
+          <LoadingButton
+            size="small"
+            variant="outlined"
+            loading={isRefetching}
+            onClick={handleRetry}
+          >
+            Retry
+          </LoadingButton>
+        </Stack>
+      )}
       {comparison && (
         <Stack
           direction="row"
@@ -349,7 +469,8 @@ export default function LockedVersionCard({
         {current ? (
           canUnlockVersion && (
             <UnlockButton
-              disabled={unlockVersion.isPending}
+              disabled={actionPending}
+              loading={unlockVersion.isPending}
               onClick={() => setConfirm({ unlock: current })}
             />
           )
@@ -377,13 +498,13 @@ export default function LockedVersionCard({
                 }
               >
                 <span>
-                  <Button
+                  <LoadingButton
                     size="small"
                     variant="contained"
                     color="primary"
-                    disabled={
-                      !canEdit || !lock.canLock || lockVersion.isPending
-                    }
+                    loading={lockVersion.isPending}
+                    loadingPosition="start"
+                    disabled={!canEdit || !lock.canLock || actionPending}
                     onClick={() =>
                       setConfirm({
                         lock: {
@@ -399,13 +520,30 @@ export default function LockedVersionCard({
                     sx={{ flexShrink: 0 }}
                   >
                     {LOCK_COPY.lock}
-                  </Button>
+                  </LoadingButton>
                 </span>
               </Tooltip>
             </ViewerLock>
           </>
         )}
       </Stack>
+      {!current && !canEdit && (
+        <Typography
+          data-testid="lock-viewer-hint"
+          sx={{
+            typography: "s3",
+            color: "text.secondary",
+            px: 1.5,
+            pb: 1.25,
+          }}
+        >
+          {LOCK_COPY.viewer}
+        </Typography>
+      )}
+
+      {rlRow && (
+        <RlTrainingRow envId={envId} disabledReason={rlBlockedReason} />
+      )}
 
       {earlier.length > 0 && (
         <Box sx={{ borderTop: 1, borderColor: "divider", px: 1.5, py: 1.25 }}>
@@ -432,7 +570,8 @@ export default function LockedVersionCard({
               </Typography>
               {!lockedVersion.unlockedAt && canUnlockVersion && (
                 <UnlockButton
-                  disabled={unlockVersion.isPending}
+                  disabled={actionPending}
+                  loading={unlockVersion.isPending}
                   onClick={() => setConfirm({ unlock: lockedVersion })}
                 />
               )}
@@ -441,41 +580,27 @@ export default function LockedVersionCard({
         </Box>
       )}
 
-      {confirmLock && (
-        <ConfirmDialog
-          open
-          onClose={() => setConfirm(null)}
-          PaperProps={{ sx: { maxWidth: 480 } }}
-          title={LOCK_COPY.lockTitle(confirmLock.pair)}
-          content={LOCK_COPY.lockBody}
-          action={
-            <Button
-              size="small"
-              variant="contained"
-              color="primary"
-              onClick={() => onLock(confirmLock.lock)}
-            >
-              {LOCK_COPY.lockAction}
-            </Button>
-          }
-        />
-      )}
-      {confirmUnlock && (
-        <UnlockConfirm
-          target={confirmUnlock}
-          onClose={() => setConfirm(null)}
-          onConfirm={() => onUnlock(confirmUnlock)}
-        />
-      )}
+      <LockConfirm
+        target={confirmLock}
+        onClose={() => setConfirm(null)}
+        onConfirm={onLock}
+      />
+      <UnlockConfirm
+        target={confirmUnlock}
+        onClose={() => setConfirm(null)}
+        onConfirm={() => confirmUnlock && onUnlock(confirmUnlock)}
+      />
     </SectionCard>
   );
 }
 
-function UnlockButton({ disabled, onClick }: UnlockButtonProps) {
+function UnlockButton({ disabled, loading, onClick }: UnlockButtonProps) {
   return (
-    <Button
+    <LoadingButton
       size="small"
       variant="outlined"
+      loading={loading}
+      loadingPosition="start"
       disabled={disabled}
       onClick={onClick}
       startIcon={
@@ -484,6 +609,6 @@ function UnlockButton({ disabled, onClick }: UnlockButtonProps) {
       sx={{ color: "text.primary", borderColor: "divider", flexShrink: 0 }}
     >
       {LOCK_COPY.unlock}
-    </Button>
+    </LoadingButton>
   );
 }

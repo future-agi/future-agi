@@ -25,8 +25,15 @@ from model_hub.models.choices import DatasetSourceChoices
 from model_hub.models.develop_dataset import Dataset
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.trace import Trace
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+    require_full_content,
+)
 
 logger = structlog.get_logger(__name__)
+
+TRACE_TO_GRAPH_CONSUMER = "agent_playground_trace_to_graph"
 
 
 def _chspan_to_legacy_dict(span) -> dict[str, Any]:
@@ -124,6 +131,12 @@ def _legacy_spans_from_clickhouse(
         # the trace's project: the same trace id can exist in another
         # project or organization.
         chspans = reader.list_by_trace(trace_id, project_id=project_id)
+    # The LLM spans become persisted prompt templates: one whose full input
+    # or output could not be read is refused, never templated from a preview.
+    require_full_content(
+        [s for s in chspans if s.observation_type == "llm"],
+        consumer=TRACE_TO_GRAPH_CONSUMER,
+    )
     return [_chspan_to_legacy_dict(s) for s in chspans]
 
 
@@ -146,6 +159,10 @@ def convert_trace_to_graph(
 
     try:
         spans = _legacy_spans_from_clickhouse(trace_id, project_id=project_id)
+    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+        # Content that cannot be read now is not "no ClickHouse spans": the
+        # Postgres copy is not a substitute, and the request answers 503.
+        raise
     except Exception:
         logger.warning(
             "trace_to_graph_clickhouse_failed, falling back to postgres",
@@ -216,13 +233,21 @@ def convert_trace_to_graph(
             "required": False,
         }
 
+        node_config = {
+            "source_span_id": str(span["id"]),
+            "source_trace_id": str(trace_id),
+        }
+        parent_llm_id = llm_parent_map.get(span["id"])
+        if parent_llm_id:
+            node_config["source_parent_span_id"] = str(parent_llm_id)
+
         nodes_data.append(
             {
                 "id": node_uuids[span["id"]],
                 "type": "atomic",
                 "name": node_names[i],
                 "node_template_id": str(llm_template.id),
-                "config": {},
+                "config": node_config,
                 "position": positions[span["id"]],
                 "prompt_template": prompt_template,
                 "ports": [output_port],
@@ -238,6 +263,8 @@ def convert_trace_to_graph(
                 {
                     "source_node_id": node_uuids[parent_llm_id],
                     "target_node_id": node_uuids[span["id"]],
+                    "source_span_id": str(parent_llm_id),
+                    "target_span_id": str(span["id"]),
                 }
             )
 

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "smtp2go"
-version: "1.0.0"
+version: "1.0.1"
 name: "SMTP2GO"
 description: "Global transactional SMTP relay and REST email API with real-time bounce and activity tracking."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://apidoc.smtp2go.com/documentation/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://apidoc.smtp2go.com/documentation/"

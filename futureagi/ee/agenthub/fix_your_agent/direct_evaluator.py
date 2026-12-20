@@ -30,6 +30,8 @@ from ee.agent_opt.utils.template_variables import (
 )
 from model_hub.utils.scoring import score_eval_output
 
+from .eval_scoring import ScoringTemplate, evaluator_reverses, reverse_score
+
 logger = structlog.get_logger(__name__)
 
 
@@ -705,6 +707,9 @@ class DirectEvaluator:
                 template_name=getattr(eval_template, "name", None),
             )
 
+            # The evaluator the runner built, to read what it applied.
+            evaluators_run: list[Any] = []
+
             eval_result = run_eval_func(
                 config=config,
                 mappings=updated_mapping,
@@ -713,6 +718,7 @@ class DirectEvaluator:
                 model=model,
                 workspace=self.workspace,
                 source=self.eval_source,
+                on_evaluator=evaluators_run.append,
                 **run_kwargs,
             )
 
@@ -724,13 +730,22 @@ class DirectEvaluator:
             # Extract score from result
             if isinstance(eval_result, dict):
                 raw_output = eval_result.get("output")
-                score = score_eval_output(raw_output, eval_template, default_score=0.5)
+                scoring_template = ScoringTemplate(eval_template)
+                score = score_eval_output(
+                    raw_output, scoring_template, default_score=0.5
+                )
                 reason = eval_result.get("reason") or ""
 
-                if eval_template.config and eval_template.config.get(
-                    "reverse_output", False
-                ):
-                    score = 1.0 - score
+                # An evaluator that applies reverse_output itself has already
+                # reversed its Pass/Fail verdict.
+                score = reverse_score(
+                    score,
+                    eval_template,
+                    scoring_template,
+                    evaluator_reverses=any(
+                        evaluator_reverses(instance) for instance in evaluators_run
+                    ),
+                )
 
                 return score, reason
             else:

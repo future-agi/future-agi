@@ -7,7 +7,7 @@
   "tools": [
     {
       "name": "list_harbor_projects",
-      "title": "List Harbor harbor projects",
+      "title": "List Harbor projects",
       "description": "Retrieve a paginated list of harbor projects from Harbor.",
       "annotations": {
         "readOnlyHint": true,
@@ -39,8 +39,8 @@
     },
     {
       "name": "get_harbor_project",
-      "title": "Get Harbor harbor project",
-      "description": "Fetch full details for one Harbor harbor project by project_name.",
+      "title": "Get Harbor project",
+      "description": "Fetch full details for one Harbor project by project_name.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -72,7 +72,7 @@
     },
     {
       "name": "create_harbor_project",
-      "title": "Create Harbor harbor project",
+      "title": "Create Harbor project",
       "description": "Create a new harbor project record in Harbor.",
       "annotations": {
         "readOnlyHint": false,
@@ -109,8 +109,8 @@
     },
     {
       "name": "update_harbor_project",
-      "title": "Update Harbor harbor project",
-      "description": "Update fields on an existing Harbor harbor project.",
+      "title": "Update Harbor project",
+      "description": "Update fields on an existing Harbor project.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -150,7 +150,7 @@
     },
     {
       "name": "delete_harbor_project",
-      "title": "Delete Harbor harbor project",
+      "title": "Delete Harbor project",
       "description": "Permanently delete a harbor project from Harbor.",
       "annotations": {
         "readOnlyHint": false,
@@ -183,7 +183,7 @@
     },
     {
       "name": "list_harbor_artifacts",
-      "title": "List Harbor harbor artifacts",
+      "title": "List Harbor artifacts",
       "description": "Retrieve a paginated list of harbor artifacts from Harbor.",
       "annotations": {
         "readOnlyHint": true,
@@ -227,8 +227,8 @@
     },
     {
       "name": "get_harbor_artifact",
-      "title": "Get Harbor harbor artifact",
-      "description": "Fetch full details for one Harbor harbor artifact by reference.",
+      "title": "Get Harbor artifact",
+      "description": "Fetch full details for one Harbor artifact by reference.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -270,7 +270,7 @@
     },
     {
       "name": "delete_harbor_artifact",
-      "title": "Delete Harbor harbor artifact",
+      "title": "Delete Harbor artifact",
       "description": "Permanently delete a harbor artifact from Harbor.",
       "annotations": {
         "readOnlyHint": false,
@@ -313,7 +313,7 @@
     },
     {
       "name": "list_harbor_repl_policies",
-      "title": "List Harbor harbor repl policies",
+      "title": "List Harbor repl policies",
       "description": "Retrieve a paginated list of harbor repl policies from Harbor.",
       "annotations": {
         "readOnlyHint": true,
@@ -345,8 +345,8 @@
     },
     {
       "name": "get_harbor_repl_policy",
-      "title": "Get Harbor harbor repl policy",
-      "description": "Fetch full details for one Harbor harbor repl policy by policy_id.",
+      "title": "Get Harbor repl policy",
+      "description": "Fetch full details for one Harbor repl policy by policy_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -378,7 +378,7 @@
     },
     {
       "name": "create_harbor_repl_policy",
-      "title": "Create Harbor harbor repl policy",
+      "title": "Create Harbor repl policy",
       "description": "Create a new harbor repl policy record in Harbor.",
       "annotations": {
         "readOnlyHint": false,
@@ -421,8 +421,8 @@
     },
     {
       "name": "update_harbor_repl_policy",
-      "title": "Update Harbor harbor repl policy",
-      "description": "Update fields on an existing Harbor harbor repl policy.",
+      "title": "Update Harbor repl policy",
+      "description": "Update fields on an existing Harbor repl policy.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -466,7 +466,7 @@
     },
     {
       "name": "delete_harbor_repl_policy",
-      "title": "Delete Harbor harbor repl policy",
+      "title": "Delete Harbor repl policy",
       "description": "Permanently delete a harbor repl policy from Harbor.",
       "annotations": {
         "readOnlyHint": false,
@@ -499,7 +499,7 @@
     },
     {
       "name": "list_harbor_robots",
-      "title": "List Harbor harbor robots",
+      "title": "List Harbor robots",
       "description": "Retrieve a paginated list of harbor robots from Harbor.",
       "annotations": {
         "readOnlyHint": true,
@@ -531,8 +531,8 @@
     },
     {
       "name": "get_harbor_robot",
-      "title": "Get Harbor harbor robot",
-      "description": "Fetch full details for one Harbor harbor robot by robot_id.",
+      "title": "Get Harbor robot",
+      "description": "Fetch full details for one Harbor robot by robot_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -564,7 +564,7 @@
     },
     {
       "name": "create_harbor_robot",
-      "title": "Create Harbor harbor robot",
+      "title": "Create Harbor robot",
       "description": "Create a new harbor robot record in Harbor.",
       "annotations": {
         "readOnlyHint": false,
@@ -610,7 +610,7 @@
     },
     {
       "name": "delete_harbor_robot",
-      "title": "Delete Harbor harbor robot",
+      "title": "Delete Harbor robot",
       "description": "Permanently delete a harbor robot from Harbor.",
       "annotations": {
         "readOnlyHint": false,

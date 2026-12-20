@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "codat"
-version: "1.0.0"
+version: "1.0.1"
 name: "Codat"
 description: "Universal API for SMB accounting, commerce, and banking data sync across 25+ ERPs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.codat.io/platform-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.codat.io/platform-api"
