@@ -243,6 +243,15 @@ def test_a_topic_pages_view_names_its_topic(auth_client, observe_project):
     assert named.name == f"{observe_project.name} · What moved this week"
 
 
+def test_the_map_widget_takes_the_title_of_the_card_it_came_from(observe_project):
+    """The toast names the Explore card ("What do the clusters look
+    like?"); the widget it adds carries the same title."""
+    from tracer.services.topics.dashboard_widget import widget_name
+
+    name = widget_name("map", observe_project)
+    assert name == f"{observe_project.name} · What do the clusters look like?"
+
+
 def test_a_project_view_needs_its_project(auth_client):
     response = auth_client.post(WIDGET, {"view": "map"}, format="json")
     assert response.status_code == status.HTTP_400_BAD_REQUEST
