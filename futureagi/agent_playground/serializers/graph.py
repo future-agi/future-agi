@@ -4,7 +4,6 @@ from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.serializers.graph_version import (
     GraphVersionDetailSerializer,
-    GraphVersionListSerializer,
     prefetch_version_detail,
 )
 

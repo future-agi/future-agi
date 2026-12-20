@@ -40,10 +40,8 @@ from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
 from tfc.temporal.agent_playground.activities import ALL_ACTIVITIES
 from tfc.temporal.agent_playground.types import (
     ExecuteGraphInput,
-    ExecuteNodeStandaloneInput,
     OutputSinkConfig,
 )
-
 from tfc.temporal.agent_playground.workflows import GraphExecutionWorkflow
 
 # All tests in this module must run on the same xdist worker (sequential).

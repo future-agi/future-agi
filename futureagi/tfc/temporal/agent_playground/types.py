@@ -6,7 +6,7 @@ when Temporal validates workflows in its sandbox.
 """
 
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 # =============================================================================
 # Output Sink Config
@@ -45,7 +45,7 @@ class AnalyzeGraphOutput:
     module_node_ids: list[str]  # Nodes that execute child graphs
     status: str  # "SUCCESS" or "FAILED"
     topology_data: dict[str, Any] = field(default_factory=dict)
-    error: Optional[str] = None
+    error: str | None = None
 
 
 @dataclass
@@ -66,7 +66,7 @@ class InjectInputsOutput:
     all_valid: bool
     injected_count: int
     status: str  # "SUCCESS" or "FAILED"
-    error: Optional[str] = None
+    error: str | None = None
 
 
 @dataclass
@@ -88,7 +88,7 @@ class ExecuteNodeOutput:
     node_id: str
     status: str  # "SUCCESS", "FAILED", "SKIPPED"
     outputs: dict[str, Any] = field(default_factory=dict)
-    error: Optional[str] = None
+    error: str | None = None
 
 
 @dataclass
@@ -107,7 +107,7 @@ class CollectOutputsOutput:
     graph_execution_id: str
     output_payload: dict[str, Any]
     status: str  # "SUCCESS" or "FAILED"
-    error: Optional[str] = None
+    error: str | None = None
 
 
 @dataclass
@@ -165,9 +165,9 @@ class ExecuteGraphInput:
     input_payload: dict[str, Any]
     max_concurrent_nodes: int = 10
     task_queue: str = "tasks_l"
-    parent_node_execution_id: Optional[str] = None  # Set when executing as module
+    parent_node_execution_id: str | None = None  # Set when executing as module
     # Output sink configuration
-    primary_output_sink: Optional[OutputSinkConfig] = None  # Applied to every node
+    primary_output_sink: OutputSinkConfig | None = None  # Applied to every node
     output_sinks: list[OutputSinkConfig] = field(
         default_factory=list
     )  # Additional sinks for every node
@@ -185,7 +185,7 @@ class ExecuteGraphOutput:
     graph_execution_id: str
     status: str  # "SUCCESS", "FAILED", "CANCELLED"
     output_payload: dict[str, Any] = field(default_factory=dict)
-    error: Optional[str] = None
+    error: str | None = None
 
 
 # =============================================================================
@@ -212,7 +212,7 @@ class SetupModuleExecutionOutput:
     module_node_id: str
     status: str  # "SUCCESS" or "FAILED"
     input_payload: dict[str, Any] = field(default_factory=dict)
-    error: Optional[str] = None
+    error: str | None = None
 
 
 @dataclass
@@ -236,7 +236,7 @@ class FinalizeModuleExecutionOutput:
 
     module_node_id: str
     status: str  # "SUCCESS", "FAILED", "SKIPPED"
-    error: Optional[str] = None
+    error: str | None = None
 
 
 # =============================================================================
@@ -251,7 +251,7 @@ class FinalizeGraphExecutionInput:
     graph_execution_id: str
     status: str  # "SUCCESS" or "FAILED"
     output_payload: dict[str, Any] = field(default_factory=dict)
-    error: Optional[str] = None
+    error: str | None = None
 
 
 @dataclass
@@ -260,7 +260,7 @@ class FinalizeGraphExecutionOutput:
 
     graph_execution_id: str
     status: str  # "SUCCESS" or "FAILED"
-    error: Optional[str] = None
+    error: str | None = None
 
 
 @dataclass
@@ -288,7 +288,7 @@ class ExecuteNodeStandaloneOutput:
 
     status: str  # "SUCCESS" or "FAILED"
     outputs: dict[str, Any] = field(default_factory=dict)
-    error: Optional[str] = None
+    error: str | None = None
     sink_results: list[dict[str, Any]] = field(default_factory=list)
 
 

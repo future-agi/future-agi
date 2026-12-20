@@ -1989,7 +1989,9 @@ class TestExecutionCancelView(APIView):
             # (or when it cannot be scheduled) it runs here.
             if not live_view_enabled(
                 org=getattr(hosted_job, "organization_id", None)
-            ) or not schedule_deferred_harness_cancel(str(hosted_job.id), reason=reason):
+            ) or not schedule_deferred_harness_cancel(
+                str(hosted_job.id), reason=reason
+            ):
                 from simulate.services.hosted_harness_gateway import (
                     HostedHarnessGateway,
                 )

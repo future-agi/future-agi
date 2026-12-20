@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import threading
 import uuid
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -17,7 +15,6 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from simulate.models import (
-    HostedHarnessArtifact,
     HostedHarnessAttempt,
     HostedHarnessJob,
     RunStopRecord,
@@ -42,7 +39,6 @@ from simulate.services.harness_cancel import (
     stop_summary,
 )
 from simulate.services.hosted_harness import (
-    canonical_digest,
     create_hosted_job,
     delete_environment,
     register_attempt,
@@ -50,9 +46,7 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
-    SandboxNotFoundError,
 )
-from simulate.services.hosted_harness_ingestion import ingest_manifest
 from simulate.tasks.hosted_harness_cancel import (
     confirm_hosted_harness_provider_cancel,
     deferred_cancel_hosted_harness_job,
@@ -66,14 +60,11 @@ from simulate.temporal.constants import (
 )
 from simulate.temporal.types.hosted_harness_gateway import (
     DeferredHostedHarnessCancelInput,
-    HostedHarnessAttemptInput,
     HostedHarnessGatewayInput,
-    HostedHarnessLaunchOutput,
     HostedHarnessPollOutput,
 )
 from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
     DeferredHostedHarnessCancelWorkflow,
-    HostedHarnessGatewayWorkflow,
 )
 from simulate.tests.hosted_job_payloads import hosted_job_payload
 from simulate.tests.test_harness_agent_versions import (  # noqa: F401 - fixture
@@ -111,6 +102,7 @@ def live_view_on(settings):
     # Stop records and deferred cleanup belong to the live view, which is dark
     # launched: these tests cover it switched on.
     settings.SIMULATE_LIVE_VIEW_ENABLED = True
+
 
 _T0 = datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC)
 
@@ -961,7 +953,6 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         assert res2["state"] == HostedHarnessJob.State.CANCELED
         job.refresh_from_db()
         assert job.state == HostedHarnessJob.State.CANCELED
-
 
     @pytest.mark.django_db(transaction=True)
     def test_deferred_cancel_workflow_retries_through_10m_cleanup_failed_and_30m_exhaustion(

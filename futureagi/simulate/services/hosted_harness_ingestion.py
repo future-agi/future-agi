@@ -2598,7 +2598,9 @@ def _store_event(
         ):
             provider = payload["provider"]
             if provider == CallMonitorProvider.VAPI.value:
-                _append_listen_op(pending_listen_ops, (
+                _append_listen_op(
+                    pending_listen_ops,
+                    (
                         "set",
                         scenario_key,
                         {
@@ -2613,7 +2615,9 @@ def _store_event(
                     payload["livekit_url"]
                 )
                 if normalized_livekit_url is not None:
-                    _append_listen_op(pending_listen_ops, (
+                    _append_listen_op(
+                        pending_listen_ops,
+                        (
                             "set",
                             scenario_key,
                             {

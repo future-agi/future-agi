@@ -2,8 +2,6 @@
 
 import uuid
 
-import pytest
-
 from agent_playground.models.choices import GraphVersionStatus
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
