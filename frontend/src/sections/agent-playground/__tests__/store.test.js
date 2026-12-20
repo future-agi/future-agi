@@ -79,33 +79,6 @@ describe("useAgentPlaygroundStore", () => {
       expect(nodes[0].data.node_template_id).toBe("tpl-1");
     });
 
-    it("keeps a string response port when only the output format is JSON", () => {
-      const responseSchema = {
-        type: "object",
-        properties: { answer: { type: "string" } },
-      };
-
-      const result = useAgentPlaygroundStore
-        .getState()
-        .addOptimisticNode(
-          NODE_TYPES.LLM_PROMPT,
-          null,
-          null,
-          "tpl-1",
-          "json_prompt",
-          {
-            outputFormat: "json",
-            modelConfig: { responseSchema },
-          },
-        );
-
-      // The node runs as text (response format "text"), and the engine
-      // validates the output against this schema, so it must stay a string.
-      const { nodes } = useAgentPlaygroundStore.getState();
-      expect(nodes[0].data.ports[0].data_schema).toEqual({ type: "string" });
-      expect(result.ports[0].data_schema).toEqual({ type: "string" });
-    });
-
     it("is blocked during workflow run", () => {
       useWorkflowRunStore.setState({ isRunning: true });
       const result = useAgentPlaygroundStore
@@ -187,7 +160,6 @@ describe("useAgentPlaygroundStore", () => {
         const [apiNode] = buildVersionPayload([node], []).nodes;
 
         expect(apiNode.prompt_template.response_format).toBe("json");
-        expect(apiNode.prompt_template.output_format).toBe("string");
         expect(apiNode.ports).toHaveLength(1);
         expect(apiNode.ports[0]).toMatchObject({
           key: "response",

@@ -186,26 +186,19 @@ const placeholderMembers = (seed) =>
 // with an empty email fails validation with nothing on screen to fix.
 const useOrganizationInitialData = (isOwner, seedPlaceholderMember = true) => {
   const { enqueueSnackbar } = useSnackbar();
-  const [isLoading, setIsLoading] = useState(isOwner);
+  const [isLoading, setIsLoading] = useState(true);
   const [initialData, setInitialData] = useState(null);
 
   useEffect(() => {
-    if (!isOwner) {
-      setIsLoading(false);
-      return undefined;
-    }
-
-    let cancelled = false;
     const fetchOrgDetails = async () => {
       setIsLoading(true);
       try {
         const response = await axios.get(endpoints.auth.create_org);
-        if (cancelled) return;
         const orgDetails = response?.data?.result;
 
         const prefilledMembers =
           orgDetails.results.length > 0
-            ? [...orgDetails.results].reverse().map((member) => ({
+            ? orgDetails?.results?.reverse().map((member) => ({
                 email: member.email,
                 name: member.name,
                 organization_role: member.organization_role,
@@ -219,7 +212,6 @@ const useOrganizationInitialData = (isOwner, seedPlaceholderMember = true) => {
           members: prefilledMembers,
         });
       } catch (error) {
-        if (cancelled) return;
         enqueueSnackbar("Failed to fetch organization details", {
           variant: "error",
         });
@@ -229,16 +221,15 @@ const useOrganizationInitialData = (isOwner, seedPlaceholderMember = true) => {
           members: placeholderMembers(seedPlaceholderMember),
         });
       } finally {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
+        setIsLoading(false);
       }
     };
+    if (!isOwner) {
+      setIsLoading(false);
+      return;
+    }
 
     fetchOrgDetails();
-    return () => {
-      cancelled = true;
-    };
     // seedPlaceholderMember stays out: it flips once on self-hosted and would refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enqueueSnackbar, isOwner]);
@@ -505,7 +496,10 @@ const SetupOrganization = ({ getStarted = false }) => {
     },
   });
 
-  const { setError } = orgForm;
+  const {
+    setError,
+    formState: { isValid: IsOrgFormValid },
+  } = orgForm;
 
   const { fields, append, remove } = useFieldArray({
     control: orgForm.control,
@@ -921,6 +915,7 @@ const SetupOrganization = ({ getStarted = false }) => {
             type="submit"
             color="primary"
             variant="contained"
+            disabled={!IsOrgFormValid}
             loading={isFetchingInitialData || isCreating}
             sx={{
               mx: getStarted && "auto",
@@ -1086,18 +1081,15 @@ const SetupOrganization = ({ getStarted = false }) => {
                         />
                       )}
                     />
-                    {member.organization_role !== "Owner" ? (
-                      <button
-                        type="button"
-                        className="sg-icon-btn"
-                        aria-label="Remove"
-                        onClick={() => removeMember(index)}
-                      >
-                        {Ic.trash(14)}
-                      </button>
-                    ) : (
-                      <span />
-                    )}
+                    <button
+                      type="button"
+                      className="sg-icon-btn"
+                      aria-label="Remove"
+                      disabled={member.organization_role === "Owner"}
+                      onClick={() => removeMember(index)}
+                    >
+                      {Ic.trash(14)}
+                    </button>
                   </div>
                   {err && <div className="sg-help err sg-inv-err">{err}</div>}
                 </React.Fragment>
@@ -1114,6 +1106,7 @@ const SetupOrganization = ({ getStarted = false }) => {
       )}
       <SgButton
         type="submit"
+        disabled={!IsOrgFormValid}
         busy={isFetchingInitialData || isCreating}
         busyLabel={isCreating ? "Saving" : "Loading"}
       >

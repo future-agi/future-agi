@@ -133,22 +133,7 @@ func (c *Client) Fetch(ctx context.Context, request Request) (Grant, error) {
 	if err == nil && res.StatusCode == http.StatusConflict && len(raw) <= maxAnswerBytes {
 		return Grant{}, held(raw)
 	}
-	if err != nil || len(raw) > maxAnswerBytes {
-		return Grant{}, ErrUnavailable
-	}
-	// The control plane answers a managed connector whose platform vendor key
-	// is missing with HTTP 503 {"error":"vendor_key_not_configured"}. That is a
-	// definite refusal the caller can show, not a transient outage.
-	if res.StatusCode == http.StatusServiceUnavailable {
-		var errAns struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(raw, &errAns) == nil && errAns.Error == "vendor_key_not_configured" {
-			return Grant{}, &Refusal{Reason: errAns.Error}
-		}
-		return Grant{}, ErrUnavailable
-	}
-	if res.StatusCode != http.StatusOK {
+	if err != nil || res.StatusCode != http.StatusOK || len(raw) > maxAnswerBytes {
 		return Grant{}, ErrUnavailable
 	}
 	var answer struct {

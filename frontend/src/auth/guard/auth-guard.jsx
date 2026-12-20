@@ -75,23 +75,7 @@ function Container({ children }) {
   const postLoginPath = usePostLoginPath();
   const { enqueueSnackbar } = useSnackbar();
 
-  // Skip the splash frame only on the org-setup page, where every branch of
-  // check() ends in setChecked(true) (gated and org-setup-pending users are
-  // both allowed there). Elsewhere the splash holds until check() has run, so
-  // gate redirects happen first and pages mount after the org and workspace
-  // providers have set their request headers.
-  const [checked, setChecked] = useState(() => {
-    if (!authenticated) return false;
-    if (window.location.pathname !== paths.auth?.jwt?.setup_org) return false;
-    try {
-      return (
-        sessionStorage.getItem("fai_saml_next") === null &&
-        sessionStorage.getItem("fai_oauth_handoff") === null
-      );
-    } catch {
-      return false;
-    }
-  });
+  const [checked, setChecked] = useState(false);
   const hydrateAttempted = useRef(false);
   const handoffAttempted = useRef(false);
 

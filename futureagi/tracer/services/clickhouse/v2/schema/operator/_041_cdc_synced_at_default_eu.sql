@@ -10,13 +10,8 @@
 -- Operator-run only. It lives in operator/, outside the directory that the
 -- full schema glob and ClickHouse init mounts read (fresh databases and CI have
 -- no landing tables), and its leading underscore keeps it out of the glob too.
--- Apply it once, by name, on the region it is written for. On a replicated
--- (hosted) cluster:
---   python manage.py ch25_apply_schema --replicated --cluster <cluster> \
---       --zk-table-path-prefix <prefix> --files operator/<this file>
--- The prefix must match the existing schema_versions table, which the command
--- creates when it is missing. On a single-node install, leave out --replicated,
--- --cluster and --zk-table-path-prefix.
+-- Apply it once, by name, on the region it is written for:
+--   ch25_apply_schema --files operator/<this file>
 --
 -- Each statement changes the column default only. The column type stays as
 -- it is on the server, no stored row is rewritten, and rows that already
