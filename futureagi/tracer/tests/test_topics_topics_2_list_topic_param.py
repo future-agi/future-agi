@@ -107,6 +107,17 @@ def test_the_three_lists_use_the_topic_serializers_and_filter():
     _wired(TraceSessionView.list_sessions, TraceSessionListTopicQuerySerializer)
     _wired(TraceView.list_traces_of_session, TraceObserveListTopicQuerySerializer)
     _wired(TraceView.list_traces, TraceListTopicQuerySerializer)
+    # The Trace lists hold the topic's newest TRACE_LIST_MAX_IDS units, which
+    # their bounded read pages through; Sessions keeps the full cap.
+    for method in (TraceView.list_traces_of_session, TraceView.list_traces):
+        handler = unwrap(method)
+        assert "TRACE_LIST_MAX_IDS" in handler.__code__.co_names
+        assert (
+            handler.__globals__["TRACE_LIST_MAX_IDS"]
+            is observe_filter.TRACE_LIST_MAX_IDS
+        )
+    sessions = unwrap(TraceSessionView.list_sessions)
+    assert "TRACE_LIST_MAX_IDS" not in sessions.__code__.co_names
 
 
 # ─── The session list, end to end (ClickHouse stubbed) ──────────────────────

@@ -73,6 +73,12 @@ urlpatterns = [
         "topics/measures/", overview.TopicMeasuresView.as_view(), name="topics-measures"
     ),
     path("topics/changes/", overview.TopicChangesView.as_view(), name="topics-changes"),
+    # The Topics list for your own code (⋯ › Copy API call).
+    path(
+        "v1/projects/<uuid:project_id>/topics/",
+        overview.TopicsApiView.as_view(),
+        name="topics-api-list",
+    ),
     path(
         "topics/transcript/",
         sessions.TopicTranscriptView.as_view(),

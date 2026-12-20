@@ -28,6 +28,9 @@ export function topicFilterMeta(metadata) {
     share: isNumber(meta.share) ? meta.share : null,
     total: isNumber(meta.total_sorted) ? meta.total_sorted : null,
     truncated: meta.truncated === true,
+    // How many of the topic's newest units the list holds when it has more
+    // (Trace holds fewer than Sessions' 10,000).
+    cap: isNumber(meta.cap) && meta.cap > 0 ? meta.cap : null,
     sorting: Boolean(meta.sorting),
     units:
       meta.unit_label && typeof meta.unit_label.many === "string"

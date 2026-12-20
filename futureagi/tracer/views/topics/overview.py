@@ -4,6 +4,8 @@ The Topics overview.
 GET /tracer/topics/overview/   a lens's topics with the measure (E07)
 GET /tracer/topics/measures/   the measures a lens can show (E08)
 GET /tracer/topics/changes/    the "Worth your attention" cards (E09)
+GET /tracer/v1/projects/<project_id>/topics/   E07's live list for your own
+    code, with a relative ``range`` (Copy API call prints it)
 
 Each read needs the topics entitlement (TopicsLicenseRequired), answers 404
 while Topics is off for the caller's organization, and reads only projects
@@ -35,6 +37,7 @@ from tracer.serializers.topics_overview import (
     TopicMeasuresResponseSerializer,
     TopicOverviewQuerySerializer,
     TopicOverviewResponseSerializer,
+    TopicsApiQuerySerializer,
 )
 from tracer.services.topics import analytics, changes, faults, measures
 from tracer.services.topics.explore import hurt_snapshot
@@ -141,7 +144,9 @@ class TopicOverviewView(TopicsLicenseRequired, APIView):
         measure with its change against the compare, plus Other, totals and
         the filters in words. ``source=insights_report`` reads a finished
         report run's kept units instead (no compare)."""
-        data = request.validated_query_data
+        return self._read(request, request.validated_query_data)
+
+    def _read(self, request, data):
         project = scoped_project(request, data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
@@ -211,6 +216,27 @@ class TopicOverviewView(TopicsLicenseRequired, APIView):
         # worked out ahead for the next 7 days.
         hurt_snapshot.mark_viewed(project.id)
         return self._gm.success_response(result)
+
+
+class TopicsApiView(TopicOverviewView):
+    """GET /tracer/v1/projects/<project_id>/topics/?lens=&measure=&range=7d:
+    the public Topics read that the page's ⋯ › Copy API call prints. It is
+    the overview's live list (the same rows, totals and compare), with the
+    project in the path and a window relative to when it runs. An API key
+    pair signs it, as every Topics read accepts."""
+
+    @topics_gated
+    @validated_request(
+        query_serializer=TopicsApiQuerySerializer,
+        responses={200: TopicOverviewResponseSerializer, **RESPONSES},
+    )
+    def get(self, request, project_id):
+        data = {
+            **request.validated_query_data,
+            "project_id": project_id,
+            "source": "live",
+        }
+        return self._read(request, data)
 
 
 class TopicMeasuresView(TopicsLicenseRequired, APIView):

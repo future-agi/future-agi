@@ -340,8 +340,10 @@ export default function OutcomeBar({
 }) {
   const theme = useTheme();
   // A small bar (the Table's) keeps each segment to its share: a 1px floor
-  // and gap, so a small topic that is mostly red reads mostly red.
-  const floor = dense ? 1 : 4;
+  // and gap, so a small topic that is mostly red reads mostly red. The
+  // floors are written in px: the theme reads a bare 1 as 100%, which drew
+  // every segment as wide as the whole bar.
+  const floor = dense ? "1px" : "4px";
   // A plain bar has one segment, so the topic name is its label.
   const plain = !topic.outcomes;
   const words = labels ?? topic.outcomeLabels;
@@ -359,10 +361,12 @@ export default function OutcomeBar({
       data-tone={muted ? "calm" : undefined}
       sx={{
         width: `${(100 * topic.sessions) / max}%`,
-        minWidth: dense ? 2 : 8,
+        minWidth: dense ? "2px" : "8px",
         display: "flex",
         gap: dense ? "1px" : "2px",
         height: dense ? 8 : 10,
+        // Never drawn over the next column.
+        overflow: "hidden",
       }}
     >
       {visible.map((part) => (

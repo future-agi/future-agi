@@ -34,7 +34,8 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
     userGoal: 'Read the saved topic totals, check whether sessions are still available, and open the original report.',
     steps: [
       'Create a project with a completed five-session report and no retained session rows.',
-      'Sign in, open Insights in the sidebar and select the project.',
+      'Sign in, open Insights in the sidebar and select the project, which opens on Topics setup.',
+      'Open the report grouping\'s link to its failures overview.',
       'Inspect Map, switch back to Outcome bars and open Order lookups stall.',
       'Follow the sample link to Reports, switch to Ask, then return to Topics and open the original project Insights link.',
     ],
@@ -43,7 +44,7 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
       'The browser reads that run and both categories through the Insights API.',
     ],
     browserChecks: [
-      'The failures overview lists two topics. Map reports that no sessions are available.',
+      'A project not set up opens Topics on its setup page. The failures overview lists two topics. Map reports that no sessions are available.',
       'The detail page opens the right project, lens and topic.',
       'The sample link opens its exact report and run. All three tabs retain the project, and the original Observe Insights link opens the same report and run in the hub\'s Reports.',
     ],
@@ -75,13 +76,19 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
   }, { timeout: 2 * UI_READY });
 
   await test.step('Open the failures overview and check the source run', async () => {
+    // A project whose live Topics is not set up opens Topics on its setup
+    // page, report or not (LiveBoundary.jsx); the saved report lives under
+    // Reports. Only a link naming the report's grouping opens its topics.
+    await openLicensedTopics(page, seed.projectId, seed.projectName);
+    await ui(page.getByRole('button', { name: 'Set up Topics', exact: true }).first()).toBeVisible();
     const [read] = await Promise.all([
       page.waitForResponse(r => {
         const url = new URL(r.url());
         return url.origin === new URL(E2E.apiUrl).origin && r.request().method() === 'GET'
           && url.pathname === `/tracer/insights/runs/${seed.runId}/`;
       }, { timeout: 2 * UI_READY }),
-      openLicensedTopics(page, seed.projectId, seed.projectName),
+      // journey: the report's grouping link (the topic page's breadcrumb and saved links); setup offers no click to it
+      page.goto(`${topicsPath(seed.projectId)}?lens=short`, { waitUntil: 'domcontentloaded' }),
     ]);
     expect(read.status()).toBe(200);
     expect((await read.json()).result).toMatchObject({
@@ -148,6 +155,7 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
     // A bookmark from before the hub: the hub is now Insights' only home
     // (ObserveToHub.jsx), so it opens Reports with the report and run it named.
     const query = new URLSearchParams({ tab: 'insights', report: seed.configId, run: seed.runId });
+    // journey: a bookmark from before the hub is opened as the user would paste it
     await page.goto(`/dashboard/observe/${seed.projectId}/insights?${query}`, { waitUntil: 'domcontentloaded' });
     await ui(page).toHaveURL(url => url.pathname === `${HUB}/${seed.projectId}/reports`
       && url.searchParams.get('report') === seed.configId && url.searchParams.get('run') === seed.runId

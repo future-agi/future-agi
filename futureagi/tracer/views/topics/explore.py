@@ -32,7 +32,7 @@ from tracer.serializers.topics_explore import (
     TopicExploreQuerySerializer,
     TopicExploreResponseSerializer,
 )
-from tracer.services.topics import explore
+from tracer.services.topics import explore, faults
 from tracer.services.topics.gate import topics_gated
 from tracer.services.topics_bridge.gate import topics_explore_gated
 from tracer.views._license import TopicsLicenseRequired
@@ -169,6 +169,30 @@ class TopicExploreView(TopicsLicenseRequired, APIView):
                 return self._gm.not_found("Topic not found")
             topic_id = str(_live_topic(topic).id)
 
+        measure = data.get("measure") or (
+            "ended_badly" if lens == "short" else "resolution_rate"
+        )
+        # A live answer kept for this request and data stamp (a reopen, or
+        # one the sweep worked out ahead) is served before the hub filters
+        # are resolved.
+        keep_as = None
+        if source == explore.SOURCE_LIVE:
+            keep_as = explore.result_key(
+                view,
+                project,
+                lens=lens,
+                window=window,
+                compare=data["compare"],
+                measure_id=measure,
+                topic_id=topic_id,
+                params=params,
+            )
+            found = explore.kept(keep_as)
+            # The E2E fault switch fails the calculation itself: an armed
+            # view is read, never served from a kept answer.
+            if found is not None and not faults.armed("explore", project.id, view=view):
+                return self._gm.success_response(found)
+
         unit_ids = None
         if params["filters"]:
             try:
@@ -186,9 +210,6 @@ class TopicExploreView(TopicsLicenseRequired, APIView):
                     code=TOO_SLOW,
                 )
 
-        measure = data.get("measure") or (
-            "ended_badly" if lens == "short" else "resolution_rate"
-        )
         result = explore.run(
             view,
             project,
@@ -200,5 +221,6 @@ class TopicExploreView(TopicsLicenseRequired, APIView):
             topic_id=topic_id,
             params=params,
             source=source,
+            keep_as=keep_as,
         )
         return self._gm.success_response(result)

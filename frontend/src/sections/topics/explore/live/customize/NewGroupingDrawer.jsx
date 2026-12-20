@@ -143,6 +143,10 @@ ChipBox.propTypes = {
   many: PropTypes.string.isRequired,
 };
 
+// What a preview read: its question, mode and list.
+const previewKey = (question, mode, labels) =>
+  JSON.stringify([question.trim(), mode, labels]);
+
 export default function NewGroupingDrawer({
   projectId,
   config,
@@ -160,6 +164,9 @@ export default function NewGroupingDrawer({
   const [mode, setMode] = useState("auto");
   const [chips, setChips] = useState([]);
   const [previewId, setPreviewId] = useState(null);
+  // What the preview read (question, mode and list): Create waits for a
+  // finished preview of what it would create.
+  const [previewedFor, setPreviewedFor] = useState(null);
   const [previewError, setPreviewError] = useState("");
   const [examples, setExamples] = useState(null);
   const [error, setError] = useState("");
@@ -199,6 +206,7 @@ export default function NewGroupingDrawer({
       });
       if (!started?.preview_id) throw new Error("No preview was returned.");
       setPreviewId(started.preview_id);
+      setPreviewedFor(previewKey(q, m, labels));
     } catch (err) {
       setPreviewError(errorMessage(err, "Could not start the preview."));
     }
@@ -251,9 +259,18 @@ export default function NewGroupingDrawer({
   const failedText = noModel
     ? preview.data.error
     : "The preview could not finish. Try again.";
+  // You see a preview before anything is created: a grouping that could
+  // not be previewed would only fail once created.
+  const previewed =
+    Boolean(previewId) &&
+    preview.data?.status === "done" &&
+    previewedFor === previewKey(asked, mode, mode === "list" ? chips : []);
   let createTip = "Pick a grouping first";
   if (noModel)
     createTip = "This grouping sorts with a model, and none can be reached";
+  else if (ready && !previewed)
+    createTip =
+      "Preview the grouping first: it is created once you have seen its groups";
   else if (ready) createTip = `Adds “${title}” to Group by`;
 
   let shown;
@@ -382,7 +399,7 @@ export default function NewGroupingDrawer({
           <Button
             variant="contained"
             color="primary"
-            disabled={!ready || create.isPending || noModel}
+            disabled={!ready || !previewed || create.isPending || noModel}
             title={createTip}
             onClick={submit}
           >

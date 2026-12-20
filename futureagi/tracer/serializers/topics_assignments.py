@@ -109,3 +109,5 @@ class TopicFilterMetaSerializer(serializers.Serializer):
     share = serializers.FloatField(allow_null=True)
     total_sorted = serializers.IntegerField(min_value=0)
     unit_label = TopicFilterUnitLabelSerializer()
+    # How many of the topic's newest units the list holds, when it has more.
+    cap = serializers.IntegerField(min_value=1, required=False)

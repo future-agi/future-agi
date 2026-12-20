@@ -26,11 +26,13 @@ import {
   reportWindow,
   scopeParams,
   shownChips,
+  simulateTip,
   smoothPath,
   splitOrder,
   splitTone,
   strongChange,
   topicsApiCall,
+  wholeDays,
   withSimulations,
   worsened,
 } from "../liveModel";
@@ -202,7 +204,15 @@ describe("live Topics", () => {
       headline: "Shipping peaks on reschedule",
       countValue: { unit: "count", now: 14.3, before: 23.1 },
       countGoal: 10,
+      goalWhy: null,
     });
+    // A count hero's goal says why, as a rate hero's does.
+    const why = "the level of the week before: 10 a day";
+    const [, said] = liveRows(overview, {
+      hero_id: "c2",
+      cards: [{ ...peak, goal_why: why }],
+    });
+    expect(said.goalWhy).toBe(why);
     // As a side card it keeps its own figure.
     const [, side] = liveRows(overview, { hero_id: null, cards: [peak] });
     expect(side.countValue).toBeNull();
@@ -647,6 +657,29 @@ describe("calm topics table", () => {
 });
 
 describe("attention side cards", () => {
+  it("draws a count hero over whole days, never today's part day", () => {
+    const series = [
+      { date: "2026-12-18", value: 1192 },
+      { date: "2026-12-19", value: 1517 },
+      { date: "2026-12-20", value: 477 },
+    ];
+    expect(wholeDays(series, "2026-12-20").map((d) => d.value)).toEqual([
+      1192, 1517,
+    ]);
+    // A window that ended before today keeps every day.
+    expect(wholeDays(series, "2026-12-21")).toEqual(series);
+    expect(wholeDays(null)).toEqual([]);
+  });
+
+  it("says Simulate fix replays as many cases as its step does", () => {
+    expect(simulateTip({ one: "run", many: "runs" })).toBe(
+      "Replays up to 50 of this topic's failing runs in Simulate",
+    );
+    expect(simulateTip(null)).toBe(
+      "Replays up to 50 of this topic's failing sessions in Simulate",
+    );
+  });
+
   it("reads a new topic's last day and its days since it appeared", () => {
     const sparkline = [
       { date: "2026-11-24", value: 0 },
@@ -1025,28 +1058,45 @@ describe("the toolbar's menus", () => {
     expect(none.find((s) => s.id === "change").disabled).toBe(true);
   });
 
-  it("copies the list's own read as a command signed with an API key pair", () => {
-    const call = overviewCall(
-      {
-        project_id: "p1",
-        lens: "want",
-        measure: "resolution_rate",
-        start: "2026-12-09T14:00:00.000Z",
-        end: "2026-12-16T14:00:00.000Z",
-        filters: [],
-        compare: "prev7",
-        sort: "sessions",
-        with_why: 0,
-      },
-      "https://api.example.com/",
-    );
+  // The design's Copy API call: GET /v1/projects/<project>/topics with a
+  // relative range, so the command reads the latest list whenever it runs.
+  const listParams = {
+    project_id: "p1",
+    lens: "want",
+    measure: "resolution_rate",
+    start: "2026-12-09T14:00:00.000Z",
+    end: "2026-12-16T14:00:00.000Z",
+    filters: [],
+    compare: "prev7",
+    sort: "sessions",
+    with_why: 0,
+    daily_measure: 1,
+  };
+
+  it("copies the public Topics read with the period as a relative range", () => {
+    const call = overviewCall(listParams, "https://api.example.com/", "7");
     expect(call).toBe(
       'curl -H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY" ' +
-        '"https://api.example.com/tracer/topics/overview/?project_id=p1&lens=want' +
-        "&measure=resolution_rate&start=2026-12-09T14%3A00%3A00.000Z" +
-        "&end=2026-12-16T14%3A00%3A00.000Z&compare=prev7&sort=sessions" +
-        '&with_why=0"',
+        '"https://api.example.com/tracer/v1/projects/p1/topics/?lens=want' +
+        '&measure=resolution_rate&compare=prev7&sort=sessions&range=7d"',
     );
+    expect(overviewCall(listParams, "", "30")).toContain("range=30d");
+  });
+
+  it("keeps a calendar day's own window and the filters on screen", () => {
+    const filters = [
+      { column_id: "model", filter_config: { filter_op: "in" } },
+    ];
+    const call = overviewCall({ ...listParams, filters }, "", "today");
+    expect(call).toContain('"/tracer/v1/projects/p1/topics/?lens=want');
+    expect(call).toContain("start=2026-12-09T14%3A00%3A00.000Z");
+    expect(call).toContain("end=2026-12-16T14%3A00%3A00.000Z");
+    const sent = encodeURIComponent(JSON.stringify(filters));
+    expect(call).toContain(`filters=${sent}`);
+    expect(call).not.toContain("range=");
+    expect(call).not.toContain("project_id=");
+    expect(call).not.toContain("with_why");
+    expect(call).not.toContain("daily_measure");
   });
 });
 

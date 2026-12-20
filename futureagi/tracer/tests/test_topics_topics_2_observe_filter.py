@@ -273,6 +273,29 @@ def test_the_id_list_is_capped_and_says_so(observe_project, monkeypatch):
 
 
 @pytest.mark.django_db
+def test_a_trace_list_holds_its_own_newest_units_and_names_the_cap(observe_project):
+    # The Trace lists pass a smaller cap, which their bounded read can page
+    # through; the meta says how many units the list holds.
+    refunds = _topics.topic(observe_project, "Refunds")
+    _sorted_into(observe_project, refunds, 3)
+    window = observe_filter.window_from_filters([])
+    entries, meta = observe_filter.topic_filter_entries(
+        str(observe_project.id), f"want:{refunds.id}", "sessions", window, 2
+    )
+    assert entries[0]["filter_config"]["filter_value"] == ["Refunds-0", "Refunds-1"]
+    assert meta["topic_filter"]["truncated"] is True
+    assert meta["topic_filter"]["matched"] == 3
+    assert meta["topic_filter"]["cap"] == 2
+    # Under the cap, nothing is held back and no cap is named.
+    _, meta = observe_filter.topic_filter_entries(
+        str(observe_project.id), f"want:{refunds.id}", "sessions", window, 5
+    )
+    assert meta["topic_filter"]["truncated"] is False
+    assert "cap" not in meta["topic_filter"]
+    assert observe_filter.TRACE_LIST_MAX_IDS < observe_filter.MAX_IDS
+
+
+@pytest.mark.django_db
 def test_an_empty_topic_matches_nothing_and_a_new_one_reads_as_sorting(observe_project):
     added = _topics.topic(
         observe_project,

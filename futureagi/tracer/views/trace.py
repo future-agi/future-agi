@@ -242,6 +242,7 @@ from tracer.services.simulation_visibility import (
     resolve_simulation_filter,
 )
 from tracer.services.topics.observe_filter import (
+    TRACE_LIST_MAX_IDS,
     apply_topic_filter,
     attach_topic_meta,
     project_of_query,
@@ -3578,7 +3579,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         List traces filtered by project ID and project version ID with optimized queries.
         """
         try:
-            topic_meta = apply_topic_filter(request, project_of_version)
+            topic_meta = apply_topic_filter(
+                request, project_of_version, TRACE_LIST_MAX_IDS
+            )
             query_params = request.validated_query_data
             project_version_id = str(query_params["project_version_id"])
             # Tenant gate via PG (org/workspace-scoped ProjectVersion).
@@ -4579,7 +4582,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         List traces filtered by project ID with optimized queries.
         """
         try:
-            topic_meta = apply_topic_filter(request, project_of_query)
+            topic_meta = apply_topic_filter(
+                request, project_of_query, TRACE_LIST_MAX_IDS
+            )
             export = kwargs.get("export", False) if kwargs else False
             # CH-only path doesn't honor export=True (no unbounded-walk
             # surface in TraceListQueryBuilder yet). Fail loud rather

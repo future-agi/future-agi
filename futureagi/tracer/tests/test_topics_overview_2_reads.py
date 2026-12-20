@@ -310,6 +310,17 @@ def test_the_trend_counts_each_day_to_the_window_end(world):
     assert sessions(rows["New thing"]) == [0] * 13 + [1]
 
 
+def test_a_window_ending_at_midnight_ends_its_trend_on_the_day_before():
+    """The window is [start, end): an end at midnight holds nothing of the
+    new day, so the trend's 14 days end the day before, not on an empty
+    day drawn as 0."""
+    midnight = datetime(2026, 12, 16, tzinfo=UTC)
+    days = [day.isoformat() for day in analytics._days(midnight)]
+    assert days == [f"2026-12-{day:02d}" for day in range(2, 16)]
+    # An end inside a day still closes on that day.
+    assert [day.isoformat() for day in analytics._days(NOW)] == DAYS
+
+
 def test_the_list_narrowed_to_some_units(world):
     project = world["project"]
     kept = {

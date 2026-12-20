@@ -2010,7 +2010,9 @@ def _row_releases(project, lens: str, rows: list[dict], *, end, measure_id) -> N
 
 # ── Daily ───────────────────────────────────────────────────────────────────
 def _days(end: datetime, days: int = DAILY_DAYS) -> list[date]:
-    last = end.astimezone(UTC).date()
+    # The window is [start, end): an end at midnight closes the day before,
+    # so the series never ends on an empty day the window does not hold.
+    last = (end - timedelta(microseconds=1)).astimezone(UTC).date()
     return [last - timedelta(days=offset) for offset in range(days - 1, -1, -1)]
 
 

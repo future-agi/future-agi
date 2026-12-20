@@ -5,6 +5,7 @@ import {
 } from "src/sections/common/commands/requestSnippets";
 import { csvCell } from "../topicsCsv";
 import { defaultMeasureId } from "../measures";
+import { SIMULATE_CAP } from "../topic/loop/loopModel";
 
 // The time range's presets, as the hub's other tabs offer them. Today and
 // Yesterday are calendar days (UTC, as the daily counts are). Past 14D and
@@ -159,13 +160,26 @@ const inWords = (text, words) =>
       words.many.charAt(0).toUpperCase() + words.many.slice(1),
     );
 
+// What the page reads for itself and the public Topics read leaves out.
+const PAGE_ONLY_PARAMS = new Set(["project_id", "with_why", "daily_measure"]);
+const RELATIVE_PERIOD = /^\d{1,2}$/;
+
 /**
- * The read behind the Topics list as a command to run elsewhere: the same
- * overview read, signed with an API key pair, for the scope on screen.
+ * The read behind the Topics list as a command to run elsewhere: the public
+ * Topics read (GET /tracer/v1/projects/<project>/topics/), signed with an
+ * API key pair, for the grouping, measure, compare and filters on screen.
+ * A "Past N days" period goes as `range=Nd`, so the command reads the
+ * latest list whenever it runs; a calendar day (Today, Yesterday) keeps its
+ * start and end.
  */
-export function overviewCall(params, host = "") {
+export function overviewCall(params, host = "", period = null) {
+  const range = RELATIVE_PERIOD.test(String(period ?? ""))
+    ? `${period}d`
+    : null;
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
+    if (PAGE_ONLY_PARAMS.has(key)) continue;
+    if (range && (key === "start" || key === "end")) continue;
     if (value === undefined || value === null || value === "") continue;
     if (Array.isArray(value)) {
       if (value.length) query.set(key, JSON.stringify(value));
@@ -173,11 +187,13 @@ export function overviewCall(params, host = "") {
     }
     query.set(key, String(value));
   }
+  if (range) query.set("range", range);
+  const project = encodeURIComponent(params.project_id ?? "");
   return [
     "curl",
     '-H "X-Api-Key: $FI_API_KEY"',
     '-H "X-Secret-Key: $FI_SECRET_KEY"',
-    `"${String(host).replace(/\/$/, "")}/tracer/topics/overview/?${query}"`,
+    `"${String(host).replace(/\/$/, "")}/tracer/v1/projects/${project}/topics/?${query}"`,
   ].join(" ");
 }
 
@@ -624,7 +640,9 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
           : null,
       goal: aligned ? card.goal ?? null : null,
       // Why the goal is where it is, for its tooltip.
-      goalWhy: aligned ? card.goal_why || null : null,
+      // A count hero's goal has its own reason ("the level of the week
+      // before: 657 a day").
+      goalWhy: aligned || countStory ? card.goal_why || null : null,
       why: topic.why ?? card?.why ?? null,
       headline: (aligned || countStory) && card.title ? card.title : topic.name,
       comparison: overview.compare?.label ?? null,
@@ -799,6 +817,26 @@ export function settledDays(series, today = utcToday()) {
   const last = days.at(-1);
   const empty = last && String(last.date ?? "").slice(0, 10) === today;
   return empty && !(last.sessions > 0) ? days.slice(0, -1) : days;
+}
+
+/**
+ * Simulate fix's hover: as many cases as the topic's simulate step replays
+ * (`SIMULATE_CAP`), in the project's unit, so the card and the step it
+ * opens give one number.
+ */
+export const simulateTip = (units) =>
+  `Replays up to ${SIMULATE_CAP} of this topic's failing ${units?.many || "sessions"} in Simulate`;
+
+/**
+ * A daily count series without today (UTC): today is still filling up, so
+ * a chart of units a day never ends on a part day that reads as a drop.
+ * Points are `{date, value}` with an ISO date first.
+ */
+export function wholeDays(series, today = utcToday()) {
+  const days = series ?? [];
+  return String(days.at(-1)?.date ?? "").slice(0, 10) === today
+    ? days.slice(0, -1)
+    : days;
 }
 
 // The last whole day a new topic was seen on, and the days since it first

@@ -1,6 +1,7 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -1014,6 +1015,31 @@ describe("a card whose fix Simulate has tried", () => {
     expect(screen.getByTestId("hero-simulation")).toHaveTextContent(
       "88% of its cases pass with the fix",
     );
+    // Its chart draws the result in its own unit: the 12% of 1,257 a day
+    // the fix leaves.
+    const fixLine = screen.getByTestId("hero-fix-line");
+    expect(Number(fixLine.getAttribute("data-value"))).toBeCloseTo(150.84);
+  });
+
+  it("draws the lead's fix after its last day, in a test zone", () => {
+    renderCards({ topics: [refund, cancel], ranked: [refund, cancel] });
+    // No run yet: no zone and no fix line.
+    expect(screen.queryByTestId("hero-test-zone")).toBeNull();
+    expect(screen.queryByTestId("hero-fix-line")).toBeNull();
+    cleanup();
+    const lead = { ...refund, simulation: { ...tried, topic_id: "refund" } };
+    renderCards({ topics: [lead, cancel], ranked: [lead, cancel] });
+    const zone = screen.getByTestId("hero-test-zone");
+    const fixLine = screen.getByTestId("hero-fix-line");
+    expect(Number(fixLine.getAttribute("data-value"))).toBe(0.88);
+    // The zone starts where today's line ends and runs to the right edge.
+    const now = screen.getByTestId("hero-line-now").getAttribute("d");
+    const lastX = Number(now.trim().split(/[ ,]+/).at(-2));
+    expect(Number(zone.getAttribute("x"))).toBeCloseTo(lastX);
+    expect(
+      Number(zone.getAttribute("x")) + Number(zone.getAttribute("width")),
+    ).toBeCloseTo(600);
+    expect(fixLine.getAttribute("d").startsWith(`M${lastX}`)).toBe(true);
   });
 
   it("says the lead's result beside its goal and leads to its fix plan", () => {

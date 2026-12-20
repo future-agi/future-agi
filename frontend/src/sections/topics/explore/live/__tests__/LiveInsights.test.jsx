@@ -985,6 +985,33 @@ describe("What to fix first", () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
+  // The row counts escalations with no tool; the list it opens holds only
+  // the sessions that ended unresolved, so the hover says how many.
+  it("says a row's list leaves out its escalations with no tool", async () => {
+    reads.views.fixfirst = envelope("fixfirst", {
+      items: [
+        {
+          topic_id: "rx",
+          name: "Prescription refill",
+          lost: 124,
+          unresolved: 14,
+          no_tool_escalated: 110,
+          running_share: 0.57,
+          chips: ["no_tool"],
+          ranked: true,
+        },
+      ],
+    });
+    const sessionsOf = vi.fn((t) => `/sessions?topic=want:${t.topic_id}`);
+    setup("fixfirst", { sessionsOf });
+    fireEvent.mouseOver(
+      screen.getByRole("button", { name: /^Prescription refill: / }),
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Click to see the 14 that ended unresolved; the 110 escalated with no tool are not in that list",
+    );
+  });
+
   it("says what lost counts and who is not ranked in the server's words", () => {
     const lostNote =
       "Unresolved here: ended unresolved, plus escalated where the agent has no tool";

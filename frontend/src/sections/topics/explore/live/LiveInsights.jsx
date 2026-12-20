@@ -61,7 +61,6 @@ import {
 } from "../exploreModel";
 import { topicsKeys } from "../api/topicsKeys";
 import { evalsSince } from "../topic/topicPageModel";
-import { simulateTip } from "../topic/loop/loopModel";
 import { useSimulateReady } from "../topic/loop/useLoopSteps";
 import { useLiveRead } from "./liveApi";
 import {
@@ -78,6 +77,7 @@ import {
   compactCount,
   errorFeedRange,
   featureRequest,
+  simulateTip,
 } from "./liveModel";
 
 const row = {
@@ -1747,6 +1747,17 @@ const actionColumn = {
   display: "flex",
   justifyContent: "flex-end",
 };
+// What a Fix first row's click lists: the sessions that ended unresolved.
+// Escalations with no tool count in the row but are not in that list, so
+// the hover says how many it lists.
+function fixListGo(item, units) {
+  const many = units?.many ?? "sessions";
+  const escalated = Number(item.no_tool_escalated) || 0;
+  if (!escalated) return `Click to see the unresolved ${many}`;
+  const ended = Math.max(0, (Number(item.lost) || 0) - escalated);
+  return `Click to see the ${formatCount(ended)} that ended unresolved; the ${formatCount(escalated)} escalated with no tool are not in that list`;
+}
+
 // The red bar already says a topic got worse, so its chip is left out.
 const fixChips = (item) =>
   (item.chips ?? []).filter((id) => id !== "got_worse").slice(0, 2);
@@ -1754,7 +1765,7 @@ const fixChips = (item) =>
 // The one action a Fix first row offers, by the kind of fix: Simulate fix
 // for a topic that got worse, Copy feature request for one with no tool,
 // Ask these sessions for one failing with no error, else Open topic.
-function FixAction({ item, open, ask }) {
+function FixAction({ item, open, ask, units }) {
   const id = item.action?.id;
   const silent = id === "ask" || (item.chips ?? []).includes("silent_failure");
   const sx = { flexShrink: 0, whiteSpace: "nowrap" };
@@ -1786,7 +1797,7 @@ function FixAction({ item, open, ask }) {
   // Simulate fix opens the topic's simulate step, as the design's does.
   if (id === "simulate_fix")
     return (
-      <Tooltip title={simulateTip()} arrow describeChild>
+      <Tooltip title={simulateTip(units)} arrow describeChild>
         <Button
           size="small"
           color="inherit"
@@ -1837,6 +1848,7 @@ FixAction.propTypes = {
   item: PropTypes.object.isRequired,
   open: PropTypes.func.isRequired,
   ask: PropTypes.func,
+  units: PropTypes.object,
 };
 
 // What a Fix first row's kind of fix means, for its hover.
@@ -1875,11 +1887,7 @@ function FixRow({ item, peak, worse, open, ask, sessionsOf, units }) {
           `${formatCount(item.lost)} not served of ${formatCount(item.sessions)}${item.no_tool_escalated ? ` (${formatCount(item.no_tool_escalated)} escalated with no tool)` : ""}`,
           kind ? FIX_WHY[kind] : null,
         ]}
-        go={
-          unresolved
-            ? `Click to see the unresolved ${units?.many ?? "sessions"}`
-            : openGo(item.name)
-        }
+        go={unresolved ? fixListGo(item, units) : openGo(item.name)}
       >
         <ButtonBase
           onClick={go}
@@ -1931,7 +1939,7 @@ function FixRow({ item, peak, worse, open, ask, sessionsOf, units }) {
         </ButtonBase>
       </RowTip>
       <Box sx={actionColumn}>
-        <FixAction item={item} open={open} ask={ask} />
+        <FixAction item={item} open={open} ask={ask} units={units} />
       </Box>
     </Box>
   );
