@@ -975,7 +975,7 @@ def build_span_context(
     return payload
 
 
-def _tool_call_evidence(attrs: dict) -> dict:
+def _tool_call_evidence(attrs: object) -> dict:
     """Extract tool-call correlation metadata without exposing arguments."""
     if not isinstance(attrs, dict):
         return {}
