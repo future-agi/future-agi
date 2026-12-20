@@ -894,13 +894,17 @@ and earlier releases cannot read the result. It prints one JSON summary and is
 idempotent, so running it again changes nothing. Before a later rollback, see
 [update/README.md](update/README.md#roll-back).
 
-The step leaves Model Hub provider credentials in their current format, which
-this release reads either way. It encrypts them only when
-`FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` reaches it, and production
-containers do not take that setting from `deploy/.env.production`. To include
-them, add `-e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` to the post-rollout
-command above. Before a later rollback to an earlier release, convert them back
-to the format earlier releases read:
+The step also encrypts Model Hub provider and BYOK credentials that earlier
+releases stored in the reversible legacy encoding, and new and edited
+credentials are written encrypted by default. Both need a persistent, valid
+`INTEGRATION_ENCRYPTION_KEY`; without one, credentials keep the legacy
+encoding, the backend logs `model_hub_credential_fernet_default_unavailable`,
+and the step reports `skipped_no_encryption_key`. A credential the step cannot
+convert keeps its stored value and is counted in `failed_rows`. To keep the
+legacy encoding while pods of a release that cannot read `enc::` still run,
+pass `-e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` to the backend and to this
+step, and drop it once the rollout finishes. Before a later rollback to an
+earlier release, convert them back to the format earlier releases read:
 
 ```bash
 $COMPOSE run --rm --no-deps \

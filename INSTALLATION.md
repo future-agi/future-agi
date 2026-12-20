@@ -1169,8 +1169,8 @@ changes nothing unless `METRICS_ENABLED=1` is set in `.env`.
 
 `post-rollout-reconcile` runs after the backend, the workers and fi-collector
 have started. It encrypts at rest credentials that earlier releases stored in
-plaintext (API key secrets, monitor delivery URLs, and Model Hub provider
-credentials with `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true`). The UI starts
+plaintext or in a reversible encoding (API key secrets, monitor delivery URLs,
+and Model Hub provider and BYOK keys). The UI starts
 once it has finished, and on a fresh install or a restart it finds nothing to
 do. If fi-collector is built from the checkout, start the stack with
 `docker compose up -d --build` (as `./bin/install` does) so that it runs this
