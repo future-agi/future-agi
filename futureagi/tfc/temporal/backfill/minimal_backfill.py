@@ -47,8 +47,11 @@ CH_KEYS = {
     "stereo": ("conversation.recording.stereo", "stereo_recording_url"),
 }
 TOP_FIELD = {"mono_combined": "recording_url", "stereo": "stereo_recording_url"}
+# ``.r2.dev`` matches any public R2 bucket. That is acceptable: these markers only
+# select rows to rehost, and a direct URL is fetched through ``safe_fetch``.
 VAPI_HOST_MARKERS = ("storage.vapi.ai", "api.vapi.ai", ".r2.dev")
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9_]+$")
+_SAFE_CALL_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _API_RATE_LOCK = threading.Lock()
 _API_NEXT_REQUEST_AT = 0.0
 
@@ -332,22 +335,116 @@ def _ch_call_id(attrs: dict[str, str], extra_call_id: str | None = None) -> str 
     return str(value) if value else None
 
 
-def _api_key_for_attributes(attrs: dict[str, str], project_id: str) -> str | None:
-    """Customer project/agent first; system ``VAPI_API_KEY`` always last backup."""
+def _log_key_lookup_failure(event: str, **fields: str) -> None:
+    """Log a failed credential lookup (no secrets); the caller fails closed."""
+    import structlog
+
+    structlog.get_logger(__name__).exception(
+        f"vapi_backfill.{event}", **fields
+    )
+
+
+def _project_organization_id(project_id: str) -> str | None:
+    """Organization that owns ``project_id`` (simulation projects included)."""
+    from tracer.models.project import Project
+
+    try:
+        org_id = (
+            Project.with_simulation.filter(id=project_id, deleted=False)
+            .values_list("organization_id", flat=True)
+            .first()
+        )
+    except Exception:
+        _log_key_lookup_failure("project_org_lookup_failed", project_id=project_id)
+        return None
+    return str(org_id) if org_id else None
+
+
+def _org_agent_api_key(agent_id: Any, org_id: str) -> str | None:
+    """Vapi key of ``agent_id`` only when that agent belongs to ``org_id``.
+
+    Span attributes are written by the customer, so an agent id read from a
+    span must never resolve another organization's credentials.
+    """
+    from simulate.models.agent_definition import AgentDefinition
     from tracer.utils.vapi_recording import VapiRecordingService
 
+    try:
+        uuid.UUID(str(agent_id))
+    except (ValueError, AttributeError, TypeError):
+        return None
+    try:
+        agent_def = AgentDefinition.objects.filter(
+            id=agent_id, organization_id=org_id
+        ).first()
+        if agent_def is None:
+            return None
+        return VapiRecordingService._api_key_from_agent_definition(agent_def)
+    except Exception:
+        _log_key_lookup_failure("org_agent_key_lookup_failed", agent_id=str(agent_id))
+        return None
+
+
+def _call_verified_in_org(call_id: str | None, org_id: str) -> bool:
+    """True when ``call_id`` is a platform-placed call of ``org_id``.
+
+    Same rule as the live mirror path: a CallExecution in the org whose stored
+    provider payload carries the same Vapi call id.
+    """
+    if not call_id:
+        return False
+    from simulate.models.test_execution import CallExecution
+    from tracer.utils.vapi_recording import VapiRecordingService
+
+    try:
+        row = (
+            CallExecution.objects.filter(
+                service_provider_call_id=call_id,
+                test_execution__run_test__organization_id=org_id,
+                provider_call_data__vapi__id=call_id,
+            )
+            .only("id", "service_provider_call_id", "provider_call_data")
+            .first()
+        )
+    except Exception:
+        _log_key_lookup_failure("verified_call_lookup_failed")
+        return False
+    return row is not None and VapiRecordingService._row_has_verified_vapi_call_id(
+        row, call_id
+    )
+
+
+def _api_key_for_attributes(
+    attrs: dict[str, str], project_id: str, call_id: str | None = None
+) -> str | None:
+    """Vapi key for an observability span, bound to the span project's org.
+
+    - outbound with an agent id: that agent's key, only if the agent belongs
+      to the project's organization;
+    - else the project's own Vapi key;
+    - the platform ``VAPI_API_KEY`` only when ``call_id`` is verified against
+      a CallExecution of the same organization. Otherwise no key, so a span
+      cannot make the backfill fetch a recording the tenant does not own.
+    """
+    from tracer.utils.vapi_recording import VapiRecordingService
+
+    org_id = _project_organization_id(project_id)
+    if not org_id:
+        return None
     direction = (
         attrs.get("call.direction") or attrs.get("call_direction") or ""
     ).lower()
     agent_id = attrs.get("agent_definition_id") or attrs.get("agent.id")
     if direction == "outbound" and agent_id:
-        agent_key = VapiRecordingService.get_api_key_for_agent_definition(agent_id)
+        agent_key = _org_agent_api_key(agent_id, org_id)
         if agent_key:
             return agent_key
     project_key = VapiRecordingService.get_api_key_for_project(project_id)
     if project_key:
         return project_key
-    return _system_vapi_api_key()
+    if _call_verified_in_org(call_id, org_id):
+        return _system_vapi_api_key()
+    return None
 
 
 def _validate_storage_stat(stat: Any) -> None:
@@ -1278,6 +1375,13 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
                 out.errors.append(f"span:{span_id}:{kind}: missing Vapi call ID")
                 activity.heartbeat(out.processed, out.changed, out.fatal)
                 continue
+            if not _SAFE_CALL_ID_RE.fullmatch(str(call_id)):
+                # The call id comes from span attributes and becomes part of
+                # the storage key; refuse anything but a plain identifier.
+                out.fatal += 1
+                out.errors.append(f"span:{span_id}:{kind}: invalid Vapi call ID")
+                activity.heartbeat(out.processed, out.changed, out.fatal)
+                continue
             if inp.dry_run:
                 out.changed += 1
                 activity.heartbeat(out.processed, out.changed, out.fatal)
@@ -1294,9 +1398,9 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
                         old,
                         str(call_id),
                         kind,
-                        lambda attrs=attrs, project_id=str(project_id): (
-                            _api_key_for_attributes(attrs, project_id)
-                        ),
+                        lambda attrs=attrs, project_id=str(project_id), call_id=str(
+                            call_id
+                        ): (_api_key_for_attributes(attrs, project_id, call_id)),
                     )
                 try:
                     new = _stored(

@@ -776,22 +776,90 @@ def test_api_key_for_attributes_uses_project_customer_key(monkeypatch):
     from tfc.temporal.backfill import minimal_backfill as mb
 
     monkeypatch.delenv("VAPI_API_KEY", raising=False)
+    monkeypatch.setattr(mb, "_project_organization_id", lambda pid: "org-1")
     monkeypatch.setattr(
         "tracer.utils.vapi_recording.VapiRecordingService.get_api_key_for_project",
         staticmethod(lambda pid: f"proj-key-{pid}"),
     )
-    assert mb._api_key_for_attributes({}, "p1") == "proj-key-p1"
+    assert mb._api_key_for_attributes({}, "p1", "call-1") == "proj-key-p1"
 
 
-def test_api_key_for_attributes_falls_back_to_system(monkeypatch):
+def test_api_key_for_attributes_system_key_only_for_verified_org_call(monkeypatch):
     from tfc.temporal.backfill import minimal_backfill as mb
 
     monkeypatch.setenv("VAPI_API_KEY", "system-fagi-key")
+    monkeypatch.setattr(mb, "_project_organization_id", lambda pid: "org-1")
     monkeypatch.setattr(
         "tracer.utils.vapi_recording.VapiRecordingService.get_api_key_for_project",
         staticmethod(lambda pid: None),
     )
-    assert mb._api_key_for_attributes({}, "p1") == "system-fagi-key"
+    checked = []
+
+    def verified(call_id, org_id):
+        checked.append((call_id, org_id))
+        return True
+
+    monkeypatch.setattr(mb, "_call_verified_in_org", verified)
+    assert mb._api_key_for_attributes({}, "p1", "call-1") == "system-fagi-key"
+    assert checked == [("call-1", "org-1")]
+
+
+def test_api_key_for_attributes_never_falls_back_to_system_for_unverified_call(
+    monkeypatch,
+):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    monkeypatch.setenv("VAPI_API_KEY", "system-fagi-key")
+    monkeypatch.setattr(mb, "_project_organization_id", lambda pid: "org-1")
+    monkeypatch.setattr(
+        "tracer.utils.vapi_recording.VapiRecordingService.get_api_key_for_project",
+        staticmethod(lambda pid: None),
+    )
+    monkeypatch.setattr(mb, "_call_verified_in_org", lambda call_id, org_id: False)
+    assert mb._api_key_for_attributes({}, "p1", "call-1") is None
+    assert mb._api_key_for_attributes({}, "p1", None) is None
+
+
+def test_api_key_for_attributes_without_project_org_returns_none(monkeypatch):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    monkeypatch.setenv("VAPI_API_KEY", "system-fagi-key")
+    monkeypatch.setattr(mb, "_project_organization_id", lambda pid: None)
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("no key lookup without an owning organization")
+
+    monkeypatch.setattr(
+        "tracer.utils.vapi_recording.VapiRecordingService.get_api_key_for_project",
+        staticmethod(boom),
+    )
+    monkeypatch.setattr(mb, "_call_verified_in_org", boom)
+    assert mb._api_key_for_attributes({}, "p1", "call-1") is None
+
+
+def test_api_key_for_attributes_outbound_agent_is_org_scoped(monkeypatch):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    monkeypatch.setenv("VAPI_API_KEY", "system-fagi-key")
+    monkeypatch.setattr(mb, "_project_organization_id", lambda pid: "org-1")
+    seen = []
+
+    def org_agent(agent_id, org_id):
+        seen.append((agent_id, org_id))
+        return "agent-key"
+
+    monkeypatch.setattr(mb, "_org_agent_api_key", org_agent)
+
+    def unscoped(_aid):
+        raise AssertionError("span agent ids must not use the unscoped lookup")
+
+    monkeypatch.setattr(
+        "tracer.utils.vapi_recording.VapiRecordingService.get_api_key_for_agent_definition",
+        staticmethod(unscoped),
+    )
+    attrs = {"call.direction": "outbound", "agent.id": "agent-9"}
+    assert mb._api_key_for_attributes(attrs, "p1", "call-1") == "agent-key"
+    assert seen == [("agent-9", "org-1")]
 
 
 def test_stored_resolves_existing_webm_without_restat(monkeypatch):
