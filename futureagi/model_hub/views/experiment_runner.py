@@ -79,6 +79,9 @@ def _capture_llm_messages():
         yield messages
 
 
+from model_hub.services.experiment_config_resolver import (
+    DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
+)
 from model_hub.views.run_prompt import populate_placeholders
 from tfc.temporal import temporal_activity
 
@@ -1523,7 +1526,11 @@ class ExperimentRunner:
                     row.id,
                     column.id,
                     model_name=model,
-                    template_format=model_config.get("template_format"),
+                    # Legacy configs without a format use the experiment
+                    # default. Cell values are inserted as written.
+                    template_format=model_config.get("template_format")
+                    or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
+                    escape_mustache=False,
                 )
                 if output_format != "audio":
                     messages = remove_empty_text_from_messages(messages)
@@ -3536,7 +3543,14 @@ def _render_native_messages(messages, values, columns, model, template_format):
         )
         processed = (
             render(
-                content, column_info, context, 0, model, template_format=template_format
+                content,
+                column_info,
+                context,
+                0,
+                model,
+                template_format=template_format,
+                # Pinned inputs reach the model as written, never HTML-escaped.
+                escape_mustache=False,
             )
             if isinstance(content, (list, str))
             else []
@@ -3725,7 +3739,8 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
                     item.input["values"],
                     context["columns"],
                     config["model"],
-                    configuration.get("template_format"),
+                    configuration.get("template_format")
+                    or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
                 )
                 if config and not eval_only
                 else messages
@@ -4094,7 +4109,11 @@ def _process_row_impl(
                 row_id,
                 column_id,
                 model_name=model,
-                template_format=model_config.get("template_format"),
+                # Legacy configs without a format use the experiment default.
+                # Cell values are inserted as written.
+                template_format=model_config.get("template_format")
+                or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT,
+                escape_mustache=False,
             )
             if output_format != "audio":
                 messages = remove_empty_text_from_messages(messages)

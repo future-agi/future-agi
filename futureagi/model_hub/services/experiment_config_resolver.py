@@ -16,6 +16,7 @@ PARAM_ALIASES = {
     "responseFormat": "response_format",
     "toolChoice": "tool_choice",
 }
+DEFAULT_EXPERIMENT_TEMPLATE_FORMAT = "mustache"
 VERSION_PARAMS = frozenset(
     {
         "temperature",
@@ -133,6 +134,15 @@ def resolve_prompt_config(exp_prompt_config):
     elif configuration.get("tools") and not configuration.get("tool_choice"):
         configuration["tool_choice"] = saved.get("tool_choice", "auto")
 
+    # Render in the format the prompt was written in: the experiment's own
+    # choice, else the format the version was saved with. Prompts saved
+    # before the format existed use Mustache, the default everywhere else.
+    configuration["template_format"] = (
+        configuration.get("template_format")
+        or saved.get("template_format")
+        or DEFAULT_EXPERIMENT_TEMPLATE_FORMAT
+    )
+
     config = {
         "name": exp_prompt_config.name,
         "messages": exp_prompt_config.get_messages(),
@@ -177,6 +187,21 @@ def prompt_settings_changed(epc, model_config, model_params, configuration):
     # Python's numeric comparison keeps 0 == 0.0 after DRF FloatField validation,
     # unlike json.dumps, without rounding away real parameter changes.
     return settings(epc) != settings(candidate)
+
+
+def snapshot_template_format(snapshot):
+    """The template format a prompt_config_snapshot was saved with, or None.
+
+    For snapshots the caller already trusts, such as an agent graph version's
+    own LLM node. An experiment prompt config's version goes through
+    resolve_prompt_config, which checks the version's ownership first.
+    """
+    if isinstance(snapshot, list):
+        snapshot = snapshot[0] if snapshot else None
+    configuration = snapshot.get("configuration") if isinstance(snapshot, dict) else None
+    if not isinstance(configuration, dict):
+        return None
+    return configuration.get("template_format") or None
 
 
 def resolve_agent_config(exp_agent_config):
