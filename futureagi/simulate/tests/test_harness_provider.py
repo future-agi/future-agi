@@ -5824,12 +5824,12 @@ def test_sandbox_create_forwards_typed_credentials_as_environment_values(user):
             "connector": "auto",
             "secret_refs": {
                 "OPENAI_API_KEY": {
-                    "manager": "environment",
+                    "manager": "platform-vault",
                     "key": "OPENAI_API_KEY",
                     "purpose": "target_provider",
                 },
                 "OTHER_REF": {
-                    "manager": "environment",
+                    "manager": "platform-vault",
                     "key": "OTHER_REF",
                     "purpose": "target_provider",
                 },
@@ -5848,7 +5848,7 @@ def test_sandbox_create_forwards_typed_credentials_as_environment_values(user):
     assert forwarded["environment_values"] == {"OPENAI_API_KEY": "sk-sandbox-test-key"}
     assert set(forwarded["secret_refs"]) == {"OPENAI_API_KEY", "OTHER_REF"}
     assert forwarded["secret_refs"]["OTHER_REF"] == {
-        "manager": "environment",
+        "manager": "platform-vault",
         "key": "OTHER_REF",
         "purpose": "target_provider",
     }
@@ -5867,12 +5867,12 @@ def test_sandbox_flatten_source_includes_env_values_and_preserves_refs():
             "connector": "auto",
             "secret_refs": {
                 "OPENAI_API_KEY": {
-                    "manager": "environment",
+                    "manager": "platform-vault",
                     "key": "OPENAI_API_KEY",
                     "purpose": "target_provider",
                 },
                 "KEEP_REF": {
-                    "manager": "environment",
+                    "manager": "platform-vault",
                     "key": "KEEP_REF",
                     "purpose": "target_provider",
                 },
