@@ -87,8 +87,8 @@ import PickProject from "../PickProject";
 import {
   HUB_STRIP_HIDE_TIP,
   resetHubFirstVisitStrip,
-} from "../HubFirstVisitStrip";
-import { retireHubFirstVisitStrip } from "../hubStripMemory";
+  retireHubFirstVisitStrip,
+} from "../hubStripMemory";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
 
 const theme = createTheme({ palette: palette("light") });

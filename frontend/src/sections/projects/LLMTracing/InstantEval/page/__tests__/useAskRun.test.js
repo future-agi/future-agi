@@ -259,9 +259,20 @@ describe("useAskRun", () => {
     expect(result.current.status).toBe("done");
 
     closed = true;
+    const atClose = calls("/summary").length;
     await tick(SUMMARY_POLL_MS);
     await tick(0);
-    expect(result.current.status).toBe("done");
+    expect({
+      read: calls("/summary").length > atClose,
+      status: result.current.status,
+      taskStatus: result.current.taskStatus,
+      finishedAt: result.current.summary?.finished_at,
+    }).toEqual({
+      read: true,
+      status: "done",
+      taskStatus: "completed",
+      finishedAt: "2026-10-15T10:00:30Z",
+    });
     expect(result.current.elapsedMs).toBe(30000);
     const polls = calls("/summary").length;
     await tick(SUMMARY_POLL_MS * 3);
