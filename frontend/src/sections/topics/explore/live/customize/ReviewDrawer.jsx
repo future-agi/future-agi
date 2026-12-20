@@ -36,6 +36,7 @@ import { DailyBars, InfoTip } from "./customizeParts";
 import {
   dailySpan,
   mergeTargets,
+  reviewMergedText as mergedText,
   reviewTotals,
   sharedSpan,
 } from "./reviewModel";
@@ -358,10 +359,7 @@ function Suggestion({
   const merge = async (topic) => {
     setAnchor(null);
     if (await decide("merge", topic.id))
-      said(
-        `Merged “${item.name}” into “${topic.name}”. Its ${formatCount(item.sessions)} ${units.many} move there after the next sort run, in about 10 minutes.`,
-        topic.id,
-      );
+      said(mergedText(item, topic, units), topic.id);
   };
   // The drawer is modal, so a toast's Undo would sit behind it, out of
   // reach of the keyboard and screen readers: the drawer says it, with

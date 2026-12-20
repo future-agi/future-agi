@@ -35,7 +35,7 @@ import structlog
 from django.db import transaction
 
 from ee.agenthub.insights.llm import InsightModelError, Spend
-from ee.agenthub.topics import assign, basic, embed, read, summarise
+from ee.agenthub.topics import assign, attribute_lens, basic, embed, read, summarise
 
 logger = structlog.get_logger(__name__)
 
@@ -443,6 +443,25 @@ def _unit_data(project_id, unit, unit_ids, window):
     return tuple(found)
 
 
+def _sort_by_attribute(project, config, unit, batch, lenses, existing, totals):
+    """A new grouping split by an attribute, sorted over units already read:
+    each fact gains the grouping's reading from its stored attributes and is
+    sorted by it. Nothing is loaded, read with a model or charged."""
+    from tracer.services.topics import store
+
+    with transaction.atomic():
+        store.lock_for_write(project, config)
+        for unit_id in batch:
+            before = existing[unit_id]
+            merged = {**(before.lens_readings or {})}
+            for lens in lenses:
+                merged[lens["id"]] = attribute_lens.answer(lens, before.attrs)
+            fact = store.upsert_fact(project, unit, unit_id, lens_readings=merged)
+            assign.assign_fact(project, fact, lenses)
+            totals["read"] += 1
+            totals["basic"] += 1
+
+
 def _drain_batch(
     project, config, unit, batch, lenses, reason, restricted, gate_denied, totals
 ):
@@ -468,6 +487,11 @@ def _drain_batch(
             and not wanted.issubset(existing[uid].lens_readings or {})
         ]
         if not batch:
+            return
+        if attribute_lens.only(lenses):
+            # A grouping split by an attribute: its labels are the stored
+            # values, so nothing is loaded or read.
+            _sort_by_attribute(project, config, unit, batch, lenses, existing, totals)
             return
     numbers, attrs, evals = ({}, {}, {})
     if not restricted:
@@ -516,6 +540,18 @@ def _drain_batch(
         readings[store.canonical_unit_id(unit_text.unit_id)] = (reading, mode)
     if not readings:
         return
+    if attribute_lens.of(lenses):
+        # A grouping split by an attribute labels each unit by its value.
+        stored = (
+            {uid: existing[uid].attrs for uid in readings if uid in existing}
+            if restricted
+            else attrs
+        )
+        attribute_lens.apply(
+            {unit_id: reading for unit_id, (reading, _) in readings.items()},
+            lenses,
+            stored,
+        )
     pinned = (getattr(config, "embed_model", "") or "") or None
     vectors, embed_model = _embed_all(
         {unit_id: reading for unit_id, (reading, _) in readings.items()},
@@ -658,7 +694,12 @@ def drain_units(
     ids = list(dict.fromkeys(store.canonical_unit_id(u) for u in unit_ids or [] if u))
     gate_denied = config.basic_only or _gate_denied(project.organization_id)
     billing = None if gate_denied else _billing()
-    billed = billing is not None and billing.applies(organization)
+    # Sorting a grouping split by an attribute reads nothing: never billed.
+    billed = (
+        billing is not None
+        and billing.applies(organization)
+        and not (restricted and attribute_lens.only(resolved))
+    )
     totals["_billing"] = billing if billed else None
     for start in range(0, len(ids), BATCH):
         if (

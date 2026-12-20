@@ -191,16 +191,20 @@ def resolve_lenses(lenses) -> list[dict]:
             lens["key"] not in BUILT_IN and lens["key"] not in MAP_ONLY
             for lens in resolved
         )
-        resolved.append(
-            {
-                "id": lens_id,
-                "key": f"q{custom + 1}",
-                "mode": mode,
-                "instruction": facets.LENSES["custom"].instruction,
-                "question": question,
-                "labels": labels,
-            }
-        )
+        entry = {
+            "id": lens_id,
+            "key": f"q{custom + 1}",
+            "mode": mode,
+            "instruction": facets.LENSES["custom"].instruction,
+            "question": question,
+            "labels": labels,
+        }
+        attribute = spec.get("attribute")
+        if mode == "list" and isinstance(attribute, str) and attribute.strip():
+            # Split by a stored attribute: each unit's label is its value
+            # (``attribute_lens``), never what a model or Basic reading says.
+            entry["attribute"] = attribute.strip()
+        resolved.append(entry)
         seen.add(lens_id)
     if len(resolved) > MAX_LENSES:
         raise ValueError(f"over {MAX_LENSES} lenses")

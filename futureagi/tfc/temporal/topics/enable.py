@@ -512,6 +512,16 @@ def _write_lens(project, lens_id: str, topics: list[dict], vectors: dict, embed_
     return sorted_into, count
 
 
+def _attribute_only(specs) -> bool:
+    """Whether every lens spec is a grouping split by an attribute."""
+    from ee.agenthub.topics import attribute_lens, summarise
+
+    try:
+        return attribute_lens.only(summarise.resolve_lenses(specs))
+    except ValueError:
+        return False
+
+
 def _fact_fields(reading: dict, lens_ids: list[str], vectors_by_lens, unit_id):
     lens_readings = {}
     for lens_id in lens_ids:
@@ -573,6 +583,10 @@ def run_enable_discover(input: dict) -> dict:
     ]
     if not pending:
         return {"topics": 0, "sampled": 0}
+    # A new grouping split by an attribute sorts by stored values: nothing
+    # is read with a model, charged, or held back for credits.
+    by_attribute = bool(requested) and _attribute_only(pending)
+    local = local or by_attribute
     unit = _unit(config, project)
     window = _window()
     unit_ids = (
@@ -667,7 +681,9 @@ def run_enable_discover(input: dict) -> dict:
             )
             if not local:
                 _charge(organization, project, readings, spend, lens_ids)
-            if readings:
+            # How the project reads is its own: a grouping split by an
+            # attribute was read locally only because it needs no model.
+            if readings and not by_attribute:
                 config.reading_mode = (
                     "basic"
                     if any(r.get("reading_mode") == "basic" for r in readings.values())

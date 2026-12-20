@@ -48,7 +48,7 @@ import structlog
 from ee.agenthub.insights import clustering, facets, units
 from ee.agenthub.insights.facets import OUTCOMES
 from ee.agenthub.insights.llm import InsightModelError, InsightModelSetupError, Spend
-from ee.agenthub.topics import summarise
+from ee.agenthub.topics import attribute_lens, summarise
 from tracer.services import instant_eval_rows as rows
 from tracer.services.analysis_retention import source_time
 from tracer.services.topics import session_source
@@ -560,7 +560,8 @@ def _lens_topics(
     named_by: dict[str, str] = {}
     if lens["mode"] == "list":
         nodes = _by_label(lens, readings)
-        if keep:
+        # A grouping split by an attribute sorts by value, never by meaning.
+        if keep and not lens.get("attribute"):
             items = [
                 clustering.Item(
                     key=session_id,
@@ -704,6 +705,13 @@ def discover(
     )
     if not readings and failed:
         raise InsightModelError(NOTHING_READ, unavailable=True)
+    if attribute_lens.of(resolved) and readings:
+        # A grouping split by an attribute labels each unit by its value.
+        attribute_lens.apply(
+            readings,
+            resolved,
+            attribute_lens.stored_attrs(project_id, unit, list(readings), window),
+        )
     result["summarised"] = len(readings)
     for lens in resolved:
         topics, vectors, embed_model = _lens_topics(

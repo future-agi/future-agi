@@ -1,6 +1,7 @@
 // Review new topics: how many wait and how many units they hold, the days
 // their daily counts cover, and the topics a suggestion can merge into, the
 // suggested one first.
+import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { shortDay } from "../../exploreModel";
 
 const DAY_MS = 86400000;
@@ -62,4 +63,16 @@ export function mergeTargets(item, topics, query = "") {
     suggested: suggestion && matches(suggestion) ? suggestion : null,
     others: listed.filter((t) => t.id !== suggestion?.id && matches(t)),
   };
+}
+
+/**
+ * What merging a suggestion into a topic says: its units, one or many,
+ * move there after the next sort run.
+ */
+export function reviewMergedText(item, topic, units) {
+  const n = item?.sessions ?? 0;
+  const one = n === 1;
+  const word = (one && units?.one) || units?.many;
+  const many = `${formatCount(n)} ${word}`;
+  return `Merged “${item?.name}” into “${topic?.name}”. Its ${many} ${one ? "moves" : "move"} there after the next sort run, in about 10 minutes.`;
 }

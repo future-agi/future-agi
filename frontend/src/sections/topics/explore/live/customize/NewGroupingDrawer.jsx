@@ -29,14 +29,17 @@ import { useLiveRead } from "../liveApi";
 import CustomizeDrawer from "./CustomizeDrawer";
 import { CountBars, InfoTip, StepHeading } from "./customizeParts";
 import {
+  EXAMPLES,
   GROUPING_PICKS,
   PREVIEW_SAMPLE,
   attributePicks,
   createdText,
+  groupingBody,
   groupingName,
   groupingPicks,
   previewGroups,
   seedLabels,
+  splitAttribute,
 } from "./lensModel";
 
 // New grouping: (1) what to group by, a starting pick or your own words,
@@ -44,7 +47,9 @@ import {
 // sample of the project's units, with real examples on demand. Create
 // grouping adds it to Group by and sorts this week first, then the rest of
 // the last 30 days. A preview reads units with the model and shares an
-// hourly limit, so it runs when asked, never as you type.
+// hourly limit, so it runs when asked, never as you type. An attribute pick
+// splits by the attribute's values instead: one group per value, with no
+// model. Examples are units the preview put in its groups.
 
 const MAX_LABELS = 20;
 const MAX_LABEL = 60;
@@ -145,9 +150,9 @@ ChipBox.propTypes = {
   many: PropTypes.string.isRequired,
 };
 
-// What a preview read: its question, mode and list.
-const previewKey = (question, mode, labels) =>
-  JSON.stringify([question.trim(), mode, labels]);
+// What a preview read: its question, mode, list and attribute.
+const previewKey = (question, mode, labels, attribute) =>
+  JSON.stringify([question.trim(), mode, labels, attribute ?? null]);
 
 export default function NewGroupingDrawer({
   projectId,
@@ -176,6 +181,10 @@ export default function NewGroupingDrawer({
   // The groups or list changed after a preview: it no longer shows them.
   const [stale, setStale] = useState(false);
   const [examples, setExamples] = useState(null);
+  // Which examples come next, and why they could not be read: said under
+  // the preview, which stays as it was.
+  const [examplesPage, setExamplesPage] = useState(0);
+  const [examplesError, setExamplesError] = useState("");
   const [error, setError] = useState("");
   const groups = useLensGroupsPreview();
   const sample = useLensPreview();
@@ -202,34 +211,37 @@ export default function NewGroupingDrawer({
   const listEmpty = mode === "list" && !chips.length;
   const ready = Boolean(asked) && !listEmpty;
   const title = name.trim() || groupingName(asked);
-  const body = (extra = {}) => ({
-    project_id: projectId,
-    question: asked,
-    mode,
-    labels: mode === "list" ? chips : [],
-    ...extra,
-  });
+  // An attribute pick splits by the attribute's values while Topics finds
+  // the groups; your own words or your list never do.
+  const chosen = own ? null : picks.find((item) => item.id === pick);
+  const attribute = splitAttribute(chosen, mode);
   const runPreview = async (next = {}) => {
     const q = (next.question ?? asked).trim();
     const m = next.mode ?? mode;
     const list = next.chips ?? chips;
     const labels = m === "list" ? list : [];
+    const split = next.attribute !== undefined ? next.attribute : attribute;
     if (!q || (m === "list" && !labels.length)) return;
     setTouched(true);
     setPreviewError("");
     setExamples(null);
+    setExamplesPage(0);
+    setExamplesError("");
     setStale(false);
     try {
       const started = await groups.mutateAsync({
-        project_id: projectId,
+        ...groupingBody({
+          projectId,
+          question: q,
+          mode: m,
+          chips: list,
+          attribute: split,
+        }),
         name: (next.name ?? title) || groupingName(q),
-        question: q,
-        mode: m,
-        labels,
       });
       if (!started?.preview_id) throw new Error("No preview was returned.");
       setPreviewId(started.preview_id);
-      setPreviewedFor(previewKey(q, m, labels));
+      setPreviewedFor(previewKey(q, m, labels, split));
     } catch (err) {
       setPreviewError(errorMessage(err, "Could not start the preview."));
     }
@@ -240,14 +252,27 @@ export default function NewGroupingDrawer({
     setOwn(false);
     setQuestion(item.question);
     setName(item.name);
-    runPreview({ question: item.question, name: item.name });
+    runPreview({
+      question: item.question,
+      name: item.name,
+      attribute: splitAttribute(item, mode),
+    });
   };
+  // Examples are units the finished preview put in its groups, each with
+  // its group: read with no model, so they work wherever the preview did.
   const showExamples = async () => {
+    setExamplesError("");
     try {
-      const result = await sample.mutateAsync(body({ sample_size: 5 }));
+      const result = await sample.mutateAsync({
+        ...groupingBody({ projectId, question: asked, mode, chips }),
+        sample_size: EXAMPLES,
+        preview_id: previewId,
+        page: examplesPage,
+      });
       setExamples(result?.rows ?? []);
+      setExamplesPage((page) => page + 1);
     } catch (err) {
-      setPreviewError(errorMessage(err, "Could not read examples."));
+      setExamplesError(errorMessage(err, "Could not read examples."));
     }
   };
   const submit = async () => {
@@ -255,11 +280,14 @@ export default function NewGroupingDrawer({
     setError("");
     try {
       const result = await create.mutateAsync({
-        project_id: projectId,
+        ...groupingBody({
+          projectId,
+          question: asked,
+          mode,
+          chips,
+          attribute,
+        }),
         name: title,
-        question: asked,
-        mode,
-        labels: mode === "list" ? chips : [],
       });
       enqueueSnackbar(createdText(title), { variant: "success" });
       onCreated?.(result?.lens_id ?? null);
@@ -280,18 +308,32 @@ export default function NewGroupingDrawer({
   const noModel =
     preview.data?.status === "failed" &&
     preview.data?.error_code === "no_model";
-  const failedText = noModel
-    ? preview.data.error
-    : "The preview could not finish. Try again.";
+  // No unit read holds the attribute: its grouping would have no group but
+  // Other, so the preview says so with no retry, and Create stays off.
+  const noValues =
+    preview.data?.status === "failed" &&
+    preview.data?.error_code === "no_values";
+  const failedText =
+    (noModel || noValues) && preview.data.error
+      ? preview.data.error
+      : "The preview could not finish. Try again.";
+  // An attribute split counts its values, as its pick does ("· 4 values"):
+  // Other, the units with none, shows as a bar but is not a value.
+  const counted = attribute
+    ? found.filter((g) => !/^other$/i.test(g.name?.trim() ?? "")).length
+    : found.length;
   // You see a preview before anything is created: a grouping that could
   // not be previewed would only fail once created.
   const previewed =
     Boolean(previewId) &&
     preview.data?.status === "done" &&
-    previewedFor === previewKey(asked, mode, mode === "list" ? chips : []);
+    previewedFor ===
+      previewKey(asked, mode, mode === "list" ? chips : [], attribute);
   let createTip = "Pick a grouping first";
   if (noModel)
     createTip = "This grouping sorts with a model, and none can be reached";
+  else if (noValues)
+    createTip = "No values of this attribute to make groups from";
   else if (ready && !previewed)
     createTip =
       "Preview the grouping first: it is created once you have seen its groups";
@@ -341,7 +383,7 @@ export default function NewGroupingDrawer({
             sx={{ px: 1.5, pt: 1.25, pb: 1 }}
           >
             <Typography variant="s1" sx={{ fontWeight: 500 }}>
-              {`${title} · ${found.length} ${found.length === 1 ? "group" : "groups"}`}
+              {`${title} · ${counted} ${counted === 1 ? "group" : "groups"}`}
             </Typography>
             <Box sx={{ flex: 1 }} />
             <Typography variant="s3" color="text.secondary">
@@ -389,6 +431,7 @@ export default function NewGroupingDrawer({
             )}
           </Stack>
         )}
+        {examplesError && <Alert severity="warning">{examplesError}</Alert>}
       </Stack>
     );
 
@@ -422,15 +465,20 @@ export default function NewGroupingDrawer({
           <Button color="inherit" onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            variant="contained"
-            color="primary"
-            disabled={!ready || !previewed || create.isPending || noModel}
-            title={createTip}
-            onClick={submit}
-          >
-            {create.isPending ? "Creating…" : "Create grouping"}
-          </Button>
+          {/* Why Create waits shows on hover and focus; a disabled button
+              gets no pointer events, so its wrapper holds the tooltip. */}
+          <Tooltip title={createTip} describeChild arrow>
+            <Box component="span" sx={{ display: "inline-flex" }}>
+              <Button
+                variant="contained"
+                color="primary"
+                disabled={!ready || !previewed || create.isPending || noModel}
+                onClick={submit}
+              >
+                {create.isPending ? "Creating…" : "Create grouping"}
+              </Button>
+            </Box>
+          </Tooltip>
         </>
       }
     >

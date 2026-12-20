@@ -162,6 +162,35 @@ def test_the_history_names_the_first_topic_list(auth_client, observe_project):
     assert body["current_at"][:10] == edited_at.date().isoformat()
 
 
+def test_the_history_keeps_to_the_current_list(auth_client, observe_project):
+    """A list made again (a reseed) starts over: changes to the list before
+    it are left out, so they never fill the newest EDITS_SHOWN."""
+    before = TopicEdit.objects.create(
+        project=observe_project,
+        lens="want",
+        op="hide",
+        at=timezone.now() - timedelta(days=1),
+        taxonomy_version=26,
+    )
+    TopicTaxonomyVersion.objects.create(
+        project=observe_project,
+        lens="want",
+        version=1,
+        source=TopicTaxonomySource.SETUP,
+        # Backdated to the day Topics was turned on, as the seed writes it.
+        frozen_at=timezone.now() - timedelta(days=30),
+    )
+    after = TopicEdit.objects.create(
+        project=observe_project, lens="want", op="hide", taxonomy_version=2
+    )
+
+    body = read(auth_client, observe_project).json()["result"]
+
+    listed = [item["id"] for item in body["edits"]]
+    assert listed == [str(after.id)]
+    assert str(before.id) not in listed
+
+
 def test_the_history_lists_the_lens_hidden_topics(auth_client, observe_project):
     """A hidden topic is found again under Edit topics, by name, with Show
     it; a hidden subtopic, another lens's, or a topic a person added and

@@ -17,7 +17,9 @@ Turning Topics off stops new sorting and keeps what was sorted.
 Previewing a grouping reads a sample of 500 units with the model and keeps
 what it found as a setup preview of kind ``lens`` (read it back through GET
 setup/preview/<id>/). It works before Topics is on, and shares the setup
-preview's hourly bound.
+preview's hourly bound. A grouping split by an attribute (``attribute``)
+groups the newest units Topics read by their stored value instead, with no
+model, and is done at once.
 
 Every view needs the topics entitlement, answers 404 while Topics is off for
 the caller's organization, reads only projects in the caller's organization
@@ -26,6 +28,7 @@ and workspace, and needs write access to the workspace (Viewers get 403).
 
 import inspect
 from collections.abc import Callable
+from datetime import timedelta
 
 import structlog
 from django.db import transaction
@@ -89,6 +92,8 @@ def _models_refused(config: TopicConfig) -> str | None:
 
 
 PREVIEW_NOT_STARTED = "The preview couldn't be started. Try again shortly."
+# The days an attribute grouping's preview reads (a grouping sorts 30).
+ATTRIBUTE_DAYS = 30
 
 
 def enable_workflow_id(project_id) -> str:
@@ -373,6 +378,9 @@ class TopicLensGroupsPreviewView(TopicsLicenseRequired, APIView):
         project = scoped_project(request, data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
+        if data.get("attribute"):
+            # Split by an attribute's values: no model reads anything.
+            return self._attribute_preview(organization, project, data)
         denied = model_gate(self._gm, organization)
         if denied:
             return denied
@@ -443,6 +451,48 @@ class TopicLensGroupsPreviewView(TopicsLicenseRequired, APIView):
         except Exception:
             logger.exception("topics_lens_groups_start_failed")
             setup_preview.fail(preview_id, setup_preview.FAILED_CODE)
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE, PREVIEW_NOT_STARTED
+            )
+        return self._gm.success_response({"preview_id": preview_id})
+
+    def _attribute_preview(self, organization, project, data):
+        """A grouping split by an attribute's values, on the newest units
+        Topics read in the last 30 days: one group per value, Other for the
+        rest. Read from the stored facts with no model, so it is done at
+        once, on Basic and model reading alike. When no unit read holds a
+        value, it fails at once ("no_values"): with no group but Other, the
+        grouping could not be created (Create answers NO_VALUES)."""
+        from tracer.services.topics import lens_attribute
+
+        unit = setup_preview.unit_for(project)
+        now = timezone.now()
+        try:
+            found = lens_attribute.groups(
+                project,
+                unit=unit,
+                key=data["attribute"],
+                window=(now - timedelta(days=ATTRIBUTE_DAYS), now),
+                label=data["name"],
+            )
+            preview_id = setup_preview.start(
+                organization_id=organization.id,
+                project_id=project.id,
+                unit=unit,
+                kind=setup_preview.LENS,
+                question=data["question"],
+            )
+            valued = any(
+                topic["name"] != lens_attribute.OTHER for topic in found["topics"]
+            )
+            if valued:
+                setup_preview.finish(preview_id, found, sessions_per_month=None)
+            else:
+                setup_preview.fail(preview_id, setup_preview.NO_VALUES_CODE)
+        except Exception:
+            logger.exception(
+                "topics_lens_attribute_preview_failed", project_id=str(project.id)
+            )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE, PREVIEW_NOT_STARTED
             )

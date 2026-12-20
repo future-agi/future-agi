@@ -69,9 +69,10 @@ export function groupingPicks(result, keep = null) {
 
 /**
  * Picks suggested by the project's own attributes: the ones Split by
- * suggests (they set the project's units apart most). Like any grouping,
- * Topics answers the question by reading each unit, not by copying the
- * stored value.
+ * suggests (they set the project's units apart most). Such a grouping is
+ * split by the attribute's values, as the design's split plan is: one group
+ * per value, read from what each unit stores, with no model. Its question
+ * names it; `attribute` is the key the preview and Create send.
  */
 export function attributePicks(result) {
   // A suggestion named like a fixed pick ("Language") would list twice.
@@ -92,6 +93,7 @@ export function attributePicks(result) {
       return {
         id: `attr:${s.key}`,
         name: s.label,
+        attribute: s.key,
         question: `Which ${s.label} is it?`,
         icon: "solar:tag-linear",
         meta: values,
@@ -101,6 +103,28 @@ export function attributePicks(result) {
 }
 // The sample a grouping preview reads (the server's SETUP_SAMPLE_SIZE).
 export const PREVIEW_SAMPLE = 500;
+// The examples Show examples reads at a time.
+export const EXAMPLES = 5;
+
+/**
+ * The attribute a grouping is split by: a pick's, while Topics finds the
+ * groups. "Use my list" groups by your list instead, as the design's plan
+ * does, so it carries none.
+ */
+export function splitAttribute(pick, mode) {
+  return mode === "auto" && pick?.attribute ? pick.attribute : null;
+}
+
+/** A grouping request's body: the attribute only when it splits by one. */
+export function groupingBody({ projectId, question, mode, chips, attribute }) {
+  return {
+    project_id: projectId,
+    question,
+    mode,
+    labels: mode === "list" ? chips : [],
+    ...(attribute ? { attribute } : {}),
+  };
+}
 
 /**
  * A grouping's first-sort progress, 0 to 100, or null when it is done. The

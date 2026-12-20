@@ -265,6 +265,88 @@ def test_a_lens_with_topics_already_is_skipped(
     assert not Topic.objects.filter(project=observe_project).exists()
 
 
+@needs_buildout
+def test_a_new_attribute_grouping_is_sorted_with_no_model(
+    observe_project, config, store, monkeypatch
+):
+    """A grouping split by an attribute: its first sort reads locally, never
+    checks or charges credits, writes one topic per value and sorts each unit
+    into its value's topic; how the project reads stays as it was."""
+    plan = {
+        "id": "plan",
+        "name": "Plan",
+        "question": "Which Plan is it?",
+        "mode": "list",
+        "labels": ["pro", "free"],
+        "attribute": "plan",
+    }
+    TopicConfig.objects.filter(pk=config.pk).update(
+        lenses=["want", plan], reading_mode="model"
+    )
+    for unit_id in ("u1", "u2"):
+        store.upsert_fact(observe_project, "sessions", unit_id)
+    values = {"u1": "pro", "u2": "free"}
+    calls = []
+
+    def discover(project_id, **kwargs):
+        calls.append(kwargs)
+        return {
+            "population": 2,
+            "sampled": 2,
+            "summarised": 2,
+            "unit": "sessions",
+            "embed_model": "",
+            "topics": [
+                {
+                    "lens": "plan",
+                    "name": value,
+                    "description": "",
+                    "sessions": 1,
+                    "outcomes": {"resolved": 1},
+                    "session_ids": [unit_id],
+                    "subtopics": [],
+                }
+                for unit_id, value in values.items()
+            ],
+            "readings": {
+                unit_id: {
+                    **_reading(unit_id, "track"),
+                    "lenses": {"plan": {"answer": value, "label": value}},
+                }
+                for unit_id, value in values.items()
+            },
+            "vectors": {"plan": {}},
+        }
+
+    def never(*args, **kwargs):
+        raise AssertionError("credits are neither checked nor charged")
+
+    monkeypatch.setattr(
+        enable,
+        "_discover",
+        lambda: SimpleNamespace(
+            discover=discover,
+            EmbeddingsUnavailable=FakeDiscover.EmbeddingsUnavailable,
+        ),
+    )
+    monkeypatch.setattr(enable, "_cap_reached", never)
+    monkeypatch.setattr(enable, "_charge", never)
+
+    result = enable.run_enable_discover(
+        {"project_id": str(observe_project.id), "preview_id": None, "lenses": ["plan"]}
+    )
+
+    assert result == {"topics": 2, "sampled": 2}
+    assert calls[0]["basic_only"] is True
+    topics = Topic.objects.filter(project=observe_project, lens="plan")
+    by_name = {topic.name: str(topic.id) for topic in topics}
+    assert set(by_name) == {"pro", "free"}
+    placed = {u: t for lens, u, t, _ in store.assigned if lens == "plan"}
+    assert placed == {"u1": by_name["pro"], "u2": by_name["free"]}
+    assert store.rows["u1"].lens_readings["plan"] == {"answer": "pro", "label": "pro"}
+    assert TopicConfig.objects.get(pk=config.pk).reading_mode == "model"
+
+
 def test_a_preview_gives_the_sample(observe_project, organization):
     from tracer.services.topics import setup_preview
 

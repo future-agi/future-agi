@@ -578,13 +578,23 @@ class TopicLensPreviewRequestSerializer(serializers.Serializer):
         max_value=MAX_LENS_PREVIEW_SAMPLE,
         default=LENS_PREVIEW_SAMPLE,
     )
+    # The grouping preview (E32) the examples come from: units it put in
+    # its groups, read with no model. Without one, a few units are read
+    # through the grouping with the model.
+    preview_id = serializers.UUIDField(required=False, allow_null=True)
+    # Which examples: 0 the first, 1 the next ones ("More examples").
+    page = serializers.IntegerField(required=False, min_value=0, default=0)
 
     def validate(self, attrs):
-        return {
+        result = {
             "project_id": attrs["project_id"],
             "sample_size": attrs["sample_size"],
             **custom_lens_answers(attrs),
         }
+        if attrs.get("preview_id"):
+            result["preview_id"] = str(attrs["preview_id"])
+            result["page"] = attrs.get("page") or 0
+        return result
 
 
 class TopicLensPreviewRowSerializer(serializers.Serializer):
