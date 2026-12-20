@@ -410,9 +410,7 @@ def test_ceilings_restrict_baseline_latency_and_cost_to_checked_scenarios() -> N
     assert by_name["ceilings"]["cost"]["baseline"] == 0.01
 
 
-def test_recheck_skips_target_noise_gate_and_single_trial_candidate_skips_noise() -> (
-    None
-):
+def test_recheck_and_single_trial_skip_target_noise_gate() -> None:
     from simulate.pydantic_schemas.agent_fix import RecheckSpec
 
     recheck_req = _request(
@@ -439,10 +437,10 @@ def test_recheck_skips_target_noise_gate_and_single_trial_candidate_skips_noise(
 
 
 def test_repeats_tier_fails_when_candidate_repeat_drops_below_baseline_floor() -> None:
-    req = _request(target_keys=["a", "b"])
+    req = _request(target_keys=["a", "b", "c"])
     out = _run_score(
-        base_rows=[_trials("a", "pff"), _trials("b", "ffp")],
-        cand_rows=[_trials("a", "ppf"), _trials("b", "ppf")],
+        base_rows=[_trials("a", "pff"), _trials("b", "fpf"), _trials("c", "ffp")],
+        cand_rows=[_trials("a", "ppf"), _trials("b", "ppf"), _trials("c", "ppf")],
         req=req,
     )
     by_name = {t["name"]: t for t in out.candidate.verdict["tiers"]}
