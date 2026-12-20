@@ -337,7 +337,11 @@ describe("buildPatchPayload", () => {
             outputFormat,
             modelConfig: { model: "gpt-4o-mini", responseFormat: "text" },
             messages: [
-              { id: "m-0", role: "user", content: [{ type: "text", text: "x" }] },
+              {
+                id: "m-0",
+                role: "user",
+                content: [{ type: "text", text: "x" }],
+              },
             ],
             payload: {
               promptConfig: [

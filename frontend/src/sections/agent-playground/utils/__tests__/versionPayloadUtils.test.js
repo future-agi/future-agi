@@ -142,7 +142,9 @@ describe("buildVersionPayload", () => {
                 { role: "user", content: [{ type: "text", text: "Hi" }] },
               ],
               payload: {
-                promptConfig: [{ configuration: { output_format: outputFormat } }],
+                promptConfig: [
+                  { configuration: { output_format: outputFormat } },
+                ],
               },
             },
           },
