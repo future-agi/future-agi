@@ -214,4 +214,50 @@ describe("setup-org interactive responsiveness and immediate guard render", () =
     expect(screen.getByTestId("setup-org-child")).toBeTruthy();
     expect(screen.queryByTestId("auth-guard-splash")).toBeNull();
   });
+
+  it("keeps the splash up for a waitlist-gated user outside setup-org", () => {
+    mocks.authState.user = {
+      ...mocks.authState.user,
+      waitlist_status: "waitlisted",
+      profiling_step: "role",
+    };
+    window.history.replaceState({}, "", "/dashboard/develop");
+    render(
+      <AuthGuard>
+        <div data-testid="protected-child">Protected</div>
+      </AuthGuard>,
+    );
+
+    expect(screen.queryByTestId("protected-child")).toBeNull();
+    expect(screen.getByTestId("auth-guard-splash")).toBeTruthy();
+  });
+
+  it("keeps the splash up for an org-setup-pending user outside setup-org", () => {
+    mocks.authState.user = {
+      ...mocks.authState.user,
+      org_setup_pending: true,
+    };
+    window.history.replaceState({}, "", "/dashboard/develop");
+    render(
+      <AuthGuard>
+        <div data-testid="protected-child">Protected</div>
+      </AuthGuard>,
+    );
+
+    expect(screen.queryByTestId("protected-child")).toBeNull();
+    expect(screen.getByTestId("auth-guard-splash")).toBeTruthy();
+  });
+
+  it("does not skip the guard check while a sign-in handoff is pending on setup-org", () => {
+    sessionStorage.setItem("fai_saml_next", "/dashboard/develop");
+    window.history.replaceState({}, "", "/auth/jwt/setup-org");
+    render(
+      <AuthGuard>
+        <div data-testid="setup-org-child">Setup</div>
+      </AuthGuard>,
+    );
+
+    expect(screen.queryByTestId("setup-org-child")).toBeNull();
+    expect(screen.getByTestId("auth-guard-splash")).toBeTruthy();
+  });
 });
