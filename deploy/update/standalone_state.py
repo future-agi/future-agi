@@ -87,16 +87,25 @@ def _render(installation, env_path, files):
     return config
 
 
-def fingerprint_for_env(installation, raw_env_bytes) -> str:
+def fingerprint_for_env(installation, raw_env_bytes, *, extra_env_changes=None) -> str:
     """Exact orchestrator.fingerprints config hash for current or pin-only bytes.
 
     Private temporary env, two Compose CONFIG passes, no live-env writes, start,
     pull, or source builds. The current-byte reconstruction must equal the real
     current Compose model on EVERY call before a future fingerprint is trusted.
     Non-pin changes, removals, interpolation overrides and env overlays refuse.
+
+    extra_env_changes: the exact non-pin values the engine's own env commit
+    writes with the pins (an automatic run's API secret pepper rotation and
+    code-executor token, envfile.Literal values). A changed non-pin key is
+    accepted only when it is one of these and holds exactly its declared
+    value; the bytes must still be exactly what the engine's render produces.
     """
     try:
         require(type(raw_env_bytes) is bytes and len(raw_env_bytes) <= MAX_ENV)
+        extras = dict(extra_env_changes or {})
+        require(all(isinstance(key, str) and key not in PIN_KEYS and isinstance(value, str)
+                    for key, value in extras.items()))
         inst = bounded_installation(installation, 60)
         require(inst.mode == "standalone" and not inst.production and not inst.env_overlay,
                 ReasonCode.UNSUPPORTED_INSTALLATION)
@@ -110,10 +119,18 @@ def fingerprint_for_env(installation, raw_env_bytes) -> str:
             current_env, future_env = read_env(current), read_env(future)
             require(current_env == inst.env and set(current_env) - set(future_env) == set())
             changed = {key: value for key, value in future_env.items() if current_env.get(key) != value}
-            require(set(changed) <= PIN_KEYS and not any(key in inst.environ for key in changed))
-            for value in changed.values():
-                parse_version(value)
-            require(render_changes(before.decode("utf-8", "surrogateescape"), changed).encode(
+            require(set(changed) <= PIN_KEYS | set(extras) and not any(key in inst.environ for key in changed))
+            edits = {}
+            for key, value in changed.items():
+                if key in PIN_KEYS:
+                    parse_version(value)
+                    edits[key] = value
+                else:
+                    # Only the engine's declared value, re-rendered as the engine writes it (a Literal is
+                    # single-quoted), so the byte round trip below compares the exact commit.
+                    require(value == extras[key], ReasonCode.CONFIGURATION_CHANGED)
+                    edits[key] = extras[key]
+            require(render_changes(before.decode("utf-8", "surrogateescape"), edits).encode(
                 "utf-8", "surrogateescape") == raw_env_bytes, ReasonCode.CONFIGURATION_CHANGED)
             reconstructed = _render(inst, current, files)
             require(reconstructed == inst.config(refresh=True), ReasonCode.CONFIGURATION_CHANGED)
