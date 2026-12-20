@@ -132,7 +132,7 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         main = start_script.split('if [ "${BASH_SOURCE[0]}" != "$0" ]; then', 1)[1]
         self.assertLess(
             main.index("VGW_CORS_ALLOW_ORIGIN=$(object_store_cors_origin)"),
-            main.index("start_isolated_objects"),
+            main.index("\n        start_isolated_objects\n"),
         )
         self.assertIn("export VGW_CORS_ALLOW_ORIGIN\n", main)
 
