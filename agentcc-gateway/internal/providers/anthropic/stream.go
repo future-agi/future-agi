@@ -12,8 +12,13 @@ import (
 type streamState struct {
 	messageID   string
 	model       string
-	inputTokens int
+	inputTokens *int
 	created     int64
+
+	// cacheReadTokens and cacheWriteTokens are message_start's cache reads
+	// and writes, which inputTokens does not count.
+	cacheReadTokens  int
+	cacheWriteTokens int
 
 	// toolCallIndex tracks the current tool call index for streaming tool calls.
 	// Each content_block_start of type "tool_use" increments this.
@@ -41,9 +46,9 @@ type streamEvent struct {
 }
 
 type messageStartData struct {
-	ID    string         `json:"id"`
-	Model string         `json:"model"`
-	Usage anthropicUsage `json:"usage"`
+	ID    string          `json:"id"`
+	Model string          `json:"model"`
+	Usage *anthropicUsage `json:"usage"`
 }
 
 type textDelta struct {
@@ -61,9 +66,9 @@ type messageDeltaData struct {
 }
 
 type contentBlockStartData struct {
-	Type  string `json:"type"`
-	ID    string `json:"id,omitempty"`
-	Name  string `json:"name,omitempty"`
+	Type string `json:"type"`
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
 }
 
 // parseSSELine parses a single SSE data line and returns a StreamChunk if one should be emitted.
@@ -75,7 +80,7 @@ func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk,
 
 	var event streamEvent
 	if err := json.Unmarshal([]byte(data), &event); err != nil {
-		return nil, false, nil // Skip unparseable events.
+		return nil, false, err
 	}
 
 	switch event.Type {
@@ -94,7 +99,10 @@ func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk,
 	case "ping":
 		return nil, false, nil
 	case "error":
-		return nil, false, nil
+		// The upstream failed mid-stream. Returned as an APIError so the read
+		// loop ends the stream with it; skipped, the stream would read as a
+		// finished one.
+		return nil, false, parseStreamError([]byte(data))
 	}
 
 	return nil, false, nil
@@ -112,11 +120,21 @@ func (s *streamState) handleMessageStart(event streamEvent) (*models.StreamChunk
 
 	s.messageID = msg.ID
 	s.model = msg.Model
-	s.inputTokens = msg.Usage.InputTokens
+	var startUsage *models.Usage
+	if msg.Usage != nil {
+		s.inputTokens = msg.Usage.InputTokens
+		s.cacheReadTokens = msg.Usage.CacheReadInputTokens
+		s.cacheWriteTokens = msg.Usage.CacheCreationInputTokens
+		inputOnly := *msg.Usage
+		inputOnly.OutputTokens = nil // message_start is not the final output count.
+		startUsage = inputOnly.toUsage()
+		startUsage.MarkOutputPending() // output_tokens arrive with message_delta.
+	}
 
 	role := "assistant"
 	chunk := &models.StreamChunk{
 		ID:      s.messageID,
+		Usage:   startUsage,
 		Object:  "chat.completion.chunk",
 		Model:   s.model,
 		Created: s.created,
@@ -164,7 +182,7 @@ func (s *streamState) handleContentBlockStart(event streamEvent) (*models.Stream
 								Index: idx,
 								ID:    block.ID,
 								Type:  "function",
-								Function: &models.FunctionCall{
+								Function: &models.FunctionCallDelta{
 									Name:      block.Name,
 									Arguments: "",
 								},
@@ -211,6 +229,15 @@ func (s *streamState) handleContentBlockDelta(event streamEvent) (*models.Stream
 	// Try input_json_delta (tool use arguments streaming).
 	var ijd inputJSONDelta
 	if err := json.Unmarshal(event.Delta, &ijd); err == nil && ijd.Type == "input_json_delta" {
+		// Only a client tool_use block streams arguments the caller must act
+		// on. A server_tool_use block streams its own input the same way — the
+		// web search query — and Anthropic has already run it. Forwarding that
+		// as tool-call arguments either invents a nameless tool call the caller
+		// never saw start, or appends the query onto a real tool call still in
+		// flight and corrupts its arguments into invalid JSON.
+		if !s.blockIsToolUse {
+			return nil, false, nil
+		}
 		// Use the tracked tool call index (0-based among tool_use blocks),
 		// not the Anthropic content block index which counts all block types.
 		tcIdx := s.toolCallIndex - 1
@@ -229,7 +256,7 @@ func (s *streamState) handleContentBlockDelta(event streamEvent) (*models.Stream
 						ToolCalls: []models.ToolCallDelta{
 							{
 								Index: tcIdx,
-								Function: &models.FunctionCall{
+								Function: &models.FunctionCallDelta{
 									Arguments: ijd.PartialJSON,
 								},
 							},
@@ -269,13 +296,17 @@ func (s *streamState) handleMessageDelta(event streamEvent) (*models.StreamChunk
 		},
 	}
 
-	// Include usage if available.
+	// Include usage if available. message_delta carries the output count;
+	// newer streams repeat the input counts there too. Every count is
+	// cumulative, so the larger of message_start's and message_delta's wins.
 	if event.Usage != nil {
-		chunk.Usage = &models.Usage{
-			PromptTokens:     s.inputTokens,
-			CompletionTokens: event.Usage.OutputTokens,
-			TotalTokens:      s.inputTokens + event.Usage.OutputTokens,
+		u := anthropicUsage{
+			InputTokens:              models.MaxTokenCount(s.inputTokens, event.Usage.InputTokens),
+			CacheReadInputTokens:     max(s.cacheReadTokens, event.Usage.CacheReadInputTokens),
+			CacheCreationInputTokens: max(s.cacheWriteTokens, event.Usage.CacheCreationInputTokens),
+			OutputTokens:             event.Usage.OutputTokens,
 		}
+		chunk.Usage = u.toUsage()
 	}
 
 	return chunk, false, nil

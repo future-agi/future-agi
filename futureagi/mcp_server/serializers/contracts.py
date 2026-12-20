@@ -1,6 +1,5 @@
 from rest_framework import serializers
 
-from ai_tools.serializers import ToolDiscoveryItemSerializer
 from mcp_server.serializers.connection import MCPConnectionSerializer
 from mcp_server.serializers.session import MCPSessionSerializer
 from mcp_server.serializers.tool_config import MCPToolGroupConfigSerializer
@@ -62,6 +61,21 @@ class MCPHealthResponseSerializer(serializers.Serializer):
     result = MCPHealthResultSerializer()
 
 
+class MCPToolParameterSerializer(serializers.Serializer):
+    name = serializers.CharField(read_only=True)
+    type = serializers.CharField(read_only=True)
+    description = serializers.CharField(read_only=True, allow_blank=True)
+    required = serializers.BooleanField(read_only=True)
+
+
+class MCPToolDiscoveryItemSerializer(serializers.Serializer):
+    name = serializers.CharField(read_only=True)
+    category = serializers.CharField(read_only=True)
+    description = serializers.CharField(read_only=True, allow_blank=True)
+    parameters = MCPToolParameterSerializer(many=True, read_only=True)
+    input_schema = serializers.JSONField(read_only=True)
+
+
 class MCPSessionListResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = MCPSessionSerializer(many=True)
@@ -96,7 +110,7 @@ class MCPToolCallResponseSerializer(serializers.Serializer):
 
 
 class MCPToolListResultSerializer(serializers.Serializer):
-    tools = ToolDiscoveryItemSerializer(many=True)
+    tools = MCPToolDiscoveryItemSerializer(many=True)
     total = serializers.IntegerField()
     session_id = serializers.UUIDField(allow_null=True)
 
@@ -120,6 +134,8 @@ class MCPOAuthAuthorizeResponseResultSerializer(serializers.Serializer):
     redirect_uri = serializers.CharField()
     state = serializers.CharField(allow_blank=True)
     available_groups = MCPToolGroupChoiceSerializer(many=True)
+    code_challenge = serializers.CharField(required=False, allow_blank=True)
+    code_challenge_method = serializers.CharField(required=False, allow_blank=True)
 
 
 class MCPOAuthAuthorizeResponseSerializer(serializers.Serializer):
@@ -134,6 +150,12 @@ class MCPOAuthConsentRequestSerializer(serializers.Serializer):
     approved = serializers.BooleanField(required=False, default=False)
     selected_groups = serializers.ListField(
         child=serializers.CharField(), required=False, default=list
+    )
+    code_challenge = serializers.CharField(
+        required=False, allow_blank=True, max_length=128
+    )
+    code_challenge_method = serializers.CharField(
+        required=False, allow_blank=True, max_length=16
     )
 
 
@@ -155,6 +177,9 @@ class MCPOAuthTokenRequestSerializer(serializers.Serializer):
     client_id = serializers.CharField()
     client_secret = serializers.CharField()
     redirect_uri = serializers.CharField(required=False)
+    code_verifier = serializers.CharField(
+        required=False, allow_blank=True, max_length=128
+    )
 
 
 class MCPOAuthTokenResponseSerializer(serializers.Serializer):

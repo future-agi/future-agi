@@ -2,13 +2,13 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   InputAdornment,
   TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
@@ -26,14 +26,13 @@ import {
 import { enqueueSnackbar } from "notistack";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import Markdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
+import Markdown from "src/utils/safe-markdown";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { useImprovePromptStore, useRunPromptStoreShallow } from "../../states";
 import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import { useParams } from "react-router";
 import { usePromptStreamUrl } from "src/sections/workbench/createPrompt/hooks/usePromptStreamUrl";
-
 const ImprovePrompt = () => {
   const { improvePrompt: data, setImprovePrompt } = useImprovePromptStore();
   const { dataset } = useParams();
@@ -43,17 +42,18 @@ const ImprovePrompt = () => {
   const setOpenRunPrompt = useRunPromptStoreShallow((s) => s.setOpenRunPrompt);
   const allColumns = useDatasetColumnConfig(dataset);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="sm"
       open={Boolean(data)}
       onClose={onClose}
       PaperProps={{
         sx: {
+          // Side-by-side panes are wider than the DS size; let them set the width.
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          borderRadius: "10px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -68,7 +68,7 @@ const ImprovePrompt = () => {
         allColumns={allColumns}
         setConfigureRunPrompt={setOpenRunPrompt}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 
@@ -168,17 +168,43 @@ const LeftSection = ({
 
   const { mutate: submitImprovePrompt, isPending: isPendingSubmittedPrompt } =
     useMutation({
-      mutationFn: (formData) => {
+      mutationFn: async (formData) => {
+        let resolvedUrl;
+        try {
+          resolvedUrl =
+            typeof promptStreamUrl === "function"
+              ? await promptStreamUrl()
+              : promptStreamUrl;
+        } catch (err) {
+          setIsGenerateVisible(false);
+          setStreamedText("");
+          if (err?.name !== "AbortError") {
+            enqueueSnackbar("Failed to connect. Please try again.", {
+              variant: "error",
+            });
+          }
+          throw err;
+        }
+        if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
+          setIsGenerateVisible(false);
+          setStreamedText("");
+          const err = new Error("Prompt stream WebSocket URL is unavailable");
+          enqueueSnackbar("Failed to connect. Please try again.", {
+            variant: "error",
+          });
+          throw err;
+        }
+        const resetImprovementState = () => {
+          setIsGenerateVisible(false);
+          setStreamedText("");
+        };
+
         return new Promise((resolve, reject) => {
           // Add settled flag to track promise resolution
           let settled = false;
           const isSettled = () => settled;
           const markSettled = () => {
             settled = true;
-          };
-          const resetImprovementState = () => {
-            setIsGenerateVisible(false);
-            setStreamedText("");
           };
 
           // Close any existing WebSocket connection
@@ -191,7 +217,7 @@ const LeftSection = ({
 
           // Create WebSocket connection
           const socket = runPromptOverSocket({
-            url: promptStreamUrl,
+            url: resolvedUrl,
             payload: {
               existing_prompt: formData.existing_prompt,
               improvement_requirements: formData.improvement_requirements,
@@ -430,14 +456,14 @@ const LeftSection = ({
         }}
       >
         <Typography
-          fontWeight={700}
-          sx={{ fontSize: "14px" }}
+          fontWeight={600}
+          sx={{ fontSize: "12px" }}
           color="text.primary"
         >
           Improve AI
         </Typography>
         <IconButton onClick={onClose} size="small">
-          {/* <Iconify icon="mingcute:close-line" /> */}
+          {/* <Iconify icon="solar:close-linear" /> */}
         </IconButton>
       </Box>
       {availableRunPrompt ? (
@@ -485,7 +511,7 @@ const LeftSection = ({
             {promptData && (
               <Box
                 sx={{
-                  backgroundColor: "rgba(147, 143, 163, 0.08)",
+                  backgroundColor: "background.neutral",
                   padding: "8px 10px",
                   borderRadius: "8px",
                   marginLeft: "50px",
@@ -497,14 +523,14 @@ const LeftSection = ({
                     name={"improvement_requirements"}
                   />
                 ) : (
-                  <Typography sx={{ fontSize: "14px" }}>
+                  <Typography sx={{ fontSize: "12px" }}>
                     {promptData}
                   </Typography>
                 )}
                 <Box sx={{ textAlign: "right" }}>
                   {!edit ? (
                     <Iconify
-                      icon="material-symbols:edit"
+                      icon="solar:pen-linear"
                       color="text.secondary"
                       sx={{ cursor: "pointer" }}
                       onClick={() => setEdit(true)}
@@ -521,19 +547,13 @@ const LeftSection = ({
                     >
                       <Button
                         sx={{
-                          padding: "0px 5px",
                           backgroundColor: "action.selected",
                           color: "text.primary",
                         }}
                       >
                         Cancel
                       </Button>
-                      <Button
-                        variant="contained"
-                        color="primary"
-                        sx={{ padding: "0px 5px" }}
-                        type="submit"
-                      >
+                      <Button variant="contained" color="primary" type="submit">
                         Update
                       </Button>
                     </Box>
@@ -554,7 +574,7 @@ const LeftSection = ({
             paddingBottom: "10px",
           }}
         >
-          <Typography sx={{ fontSize: "14px" }}>
+          <Typography sx={{ fontSize: "12px" }}>
             To run the Improvement, It has to be run prompt only.
           </Typography>
         </Box>
@@ -680,8 +700,8 @@ const RightSection = ({
         }}
       >
         <Typography
-          fontWeight={700}
-          sx={{ fontSize: "14px" }}
+          fontWeight={600}
+          sx={{ fontSize: "12px" }}
           color="text.secondary"
         >
           Prompt Improvement
@@ -703,7 +723,7 @@ const RightSection = ({
               disabled={!selectedPrompt?.promptData?.prompt}
               size="small"
             >
-              <Iconify icon="basil:copy-outline" />
+              <Iconify icon="solar:copy-linear" />
             </IconButton>
           </Tooltip>
           <LoadingButton
@@ -718,7 +738,7 @@ const RightSection = ({
             Apply
           </LoadingButton>
           <IconButton onClick={onClose} size="small">
-            <Iconify icon="mingcute:close-line" />
+            <Iconify icon="solar:close-linear" />
           </IconButton>
         </Box>
       </Box>
@@ -733,32 +753,18 @@ const RightSection = ({
           paddingTop: isGenerateVisible && "0px",
           overflow: "auto",
           lineHeight: "24px",
-          fontSize: "14px",
+          fontSize: "12px",
           // paddingBottom: "10px",
           borderRadius: "8px",
-          backgroundColor: "rgba(147, 143, 163, 0.08)",
+          backgroundColor: "background.neutral",
         }}
       >
         {isGenerateVisible ? (
-          <Markdown
-            rehypePlugins={[rehypeSanitize]}
-            components={{
-              a: ({ node, ...props }) => (
-                <a target="_blank" rel="noopener noreferrer" {...props} />
-              ),
-            }}
-          >
+          <Markdown rehypePlugins={[rehypeSanitize]}>
             {streamedText || "Generating..."}
           </Markdown>
         ) : (
-          <Markdown
-            rehypePlugins={[rehypeSanitize]}
-            components={{
-              a: ({ node, ...props }) => (
-                <a target="_blank" rel="noopener noreferrer" {...props} />
-              ),
-            }}
-          >
+          <Markdown rehypePlugins={[rehypeSanitize]}>
             {selectedPrompt?.promptData?.prompt}
           </Markdown>
         )}
@@ -773,8 +779,8 @@ const AllInputField = ({ label, ...rest }) => {
       {label && (
         <Typography
           sx={{
-            fontSize: "14px",
-            fontWeight: "700",
+            fontSize: "12px",
+            fontWeight: "600",
             lineHeight: "18.2px",
             letterSpacing: "0.02em",
             color: "text.secondary",

@@ -24,13 +24,13 @@ function useRunnerContext(error) {
   };
 }
 
-export function useAnalyzeRunner(clusterId, error) {
+export function useAnalyzeRunner(clusterId, error, { enabled = true } = {}) {
   const { token, workspaceId, projectId } = useRunnerContext(error);
   const removeAnalyzePendingStart = useErrorFeedStore(
     (s) => s.removeAnalyzePendingStart,
   );
   const pendingStart = useErrorFeedStore(
-    (s) => !!s.analyzePendingStartByCluster[clusterId],
+    (s) => s.analyzePendingStartByCluster[clusterId],
   );
   const hasThread = useErrorFeedStore(
     (s) => !!s.analyzeThreadsByCluster[clusterId],
@@ -38,10 +38,10 @@ export function useAnalyzeRunner(clusterId, error) {
 
   // Prewarm socket so first analyze doesn't pay 20-30s cold-start cost.
   useEffect(() => {
-    if (token) {
+    if (enabled && token) {
       prewarmSocket({ token, workspaceId });
     }
-  }, [token, workspaceId]);
+  }, [enabled, token, workspaceId]);
 
   // Seed from cached synthesis on fresh load (no live thread).
   useEffect(() => {
@@ -56,10 +56,18 @@ export function useAnalyzeRunner(clusterId, error) {
 
   // Auto-fire when pending-start flag flips on.
   useEffect(() => {
-    if (!clusterId || !pendingStart) return;
+    if (!enabled || !clusterId || !pendingStart) return;
+    // A recovery (or another mounted runner) may have consumed this entry
+    // after render but before passive effects. Never promote that old intent.
+    if (
+      useErrorFeedStore.getState().analyzePendingStartByCluster[clusterId] !==
+      pendingStart
+    )
+      return;
     removeAnalyzePendingStart(clusterId);
+    if (typeof pendingStart !== "function" || !pendingStart()) return;
     startRun();
-  }, [clusterId, pendingStart, removeAnalyzePendingStart, startRun]);
+  }, [enabled, clusterId, pendingStart, removeAnalyzePendingStart, startRun]);
 
   return { startRun };
 }

@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: lemlist
+version: 1.0.0
+name: lemlist
+description: "Manage lemlist campaigns, search leads and analyze outreach performance."
+vendor:
+  name: lemlist
+  domains: [lemlist.com]
+eeCategory: communication
+group: other
+categories: [sales, email-outreach]
+tags: [outreach, leads, campaigns]
+docsUrl: https://developer.lemlist.com/mcp/setup
+defaultProvider: oauth
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developer.lemlist.com/mcp/setup
+    fetchedAt: 2026-11-20

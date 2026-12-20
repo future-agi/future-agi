@@ -1,0 +1,719 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.tomorrow.io/reference/welcome",
+    "sha256": "8ffeed9806b0350677ef2fc1de0b695f4518f1a74c55c1a3b038fd2a7a2a1d49"
+  },
+  "tools": [
+    {
+      "name": "list_wx_locations",
+      "title": "List Tomorrow.io wx locations",
+      "description": "Retrieve a paginated list of wx locations from Tomorrow.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wx locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wx_location",
+      "title": "Get Tomorrow.io wx location",
+      "description": "Fetch full details for one Tomorrow.io wx location by location_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Tomorrow.io wx location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wx_location",
+      "title": "Create Tomorrow.io wx location",
+      "description": "Create a new wx location record in Tomorrow.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Monitored facility or wind farm name"
+          },
+          "geometry": {
+            "type": "object",
+            "description": "GeoJSON point or polygon"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io",
+        "required": [
+          "name",
+          "geometry"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wx_location",
+      "title": "Update Tomorrow.io wx location",
+      "description": "Update fields on an existing Tomorrow.io wx location.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Tomorrow.io wx location identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Monitored facility or wind farm name"
+          },
+          "geometry": {
+            "type": "object",
+            "description": "GeoJSON point or polygon"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wx_location",
+      "title": "Delete Tomorrow.io wx location",
+      "description": "Permanently delete a wx location from Tomorrow.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Tomorrow.io wx location identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wx_insights",
+      "title": "List Tomorrow.io wx insights",
+      "description": "Retrieve a paginated list of wx insights from Tomorrow.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/insights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wx insights per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wx_insight",
+      "title": "Get Tomorrow.io wx insight",
+      "description": "Fetch full details for one Tomorrow.io wx insight by insight_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/insights/{insight_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "insight_id": {
+            "type": "string",
+            "description": "Tomorrow.io wx insight identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io",
+        "required": [
+          "insight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wx_insight",
+      "title": "Create Tomorrow.io wx insight",
+      "description": "Create a new wx insight record in Tomorrow.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/insights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Operational severe weather rule"
+          },
+          "rules": {
+            "type": "string",
+            "description": "Threshold expression e.g. windGust > 25"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io",
+        "required": [
+          "name",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wx_insight",
+      "title": "Update Tomorrow.io wx insight",
+      "description": "Update fields on an existing Tomorrow.io wx insight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/insights/{insight_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "insight_id": {
+            "type": "string",
+            "description": "Tomorrow.io wx insight identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Operational severe weather rule"
+          },
+          "rules": {
+            "type": "string",
+            "description": "Threshold expression e.g. windGust > 25"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io",
+        "required": [
+          "insight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wx_insight",
+      "title": "Delete Tomorrow.io wx insight",
+      "description": "Permanently delete a wx insight from Tomorrow.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/insights/{insight_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "insight_id": {
+            "type": "string",
+            "description": "Tomorrow.io wx insight identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io",
+        "required": [
+          "insight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wx_alerts",
+      "title": "List Tomorrow.io wx alerts",
+      "description": "Retrieve a paginated list of wx alerts from Tomorrow.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wx alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wx_alert",
+      "title": "Get Tomorrow.io wx alert",
+      "description": "Fetch full details for one Tomorrow.io wx alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Tomorrow.io wx alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wx_alert",
+      "title": "Create Tomorrow.io wx alert",
+      "description": "Create a new wx alert record in Tomorrow.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Weather alert webhook config"
+          },
+          "insight_id": {
+            "type": "string",
+            "description": "Linked insight UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io",
+        "required": [
+          "name",
+          "insight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wx_alert",
+      "title": "Update Tomorrow.io wx alert",
+      "description": "Update fields on an existing Tomorrow.io wx alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Tomorrow.io wx alert identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Weather alert webhook config"
+          },
+          "insight_id": {
+            "type": "string",
+            "description": "Linked insight UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wx_alert",
+      "title": "Delete Tomorrow.io wx alert",
+      "description": "Permanently delete a wx alert from Tomorrow.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Tomorrow.io wx alert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wx_events",
+      "title": "List Tomorrow.io wx events",
+      "description": "Retrieve a paginated list of wx events from Tomorrow.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wx events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wx_event",
+      "title": "Get Tomorrow.io wx event",
+      "description": "Fetch full details for one Tomorrow.io wx event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Tomorrow.io wx event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wx_events",
+      "title": "Search Tomorrow.io wx events",
+      "description": "Search and filter Tomorrow.io wx events by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/events/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for wx events"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_wx_forecast",
+      "title": "Fetch Tomorrow.io hyperlocal forecast",
+      "description": "Retrieve minutely, hourly, and 5-day weather variables for coordinates.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/weather/forecast"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": "string",
+            "description": "lat,lng or postal code"
+          },
+          "timesteps": {
+            "type": "string",
+            "description": "1m, 1h, or 1d"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io",
+        "required": [
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_route_weather",
+      "title": "Compute weather along GPS route",
+      "description": "Evaluate precipitation, wind gust, and icing hazards along polyline waypoints.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/route"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "legs": {
+            "type": "array",
+            "description": "Timestamped route waypoint segments",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fields": {
+            "type": "array",
+            "description": "Weather risk fields",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tomorrow.io",
+        "required": [
+          "legs",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

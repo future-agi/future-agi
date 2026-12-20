@@ -1,13 +1,7 @@
 import React, { useState, useMemo, useEffect } from "react";
 import PropTypes from "prop-types";
-import {
-  Box,
-  Drawer,
-  IconButton,
-  Typography,
-  Button,
-  Divider,
-} from "@mui/material";
+import { Box, IconButton, Typography, Button, Divider } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import { useForm, useFieldArray, FormProvider } from "react-hook-form";
 import { enqueueSnackbar } from "notistack";
@@ -27,6 +21,10 @@ import { FormSelectField } from "src/components/FormSelectField";
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
+import {
+  syntheticDataColumnEventFields,
+  syntheticDataEventFields,
+} from "./syntheticDataEventFields";
 
 const createValidationSchema = (datasetId, openDescription) =>
   z.object({
@@ -78,7 +76,7 @@ const SyntheticDataDrawer = ({
   const navigate = useNavigate();
 
   const { data: knowledgeBaseList, refetch: refetchKnowledgeBaseList } =
-    useKnowledgeBaseList("", { enabled: !!open });
+    useKnowledgeBaseList("", { enabled: !!open }, { status: true });
 
   const knowledgeBaseOptions = useMemo(
     () =>
@@ -175,6 +173,7 @@ const SyntheticDataDrawer = ({
       reset();
       refreshGrid(null, true);
     },
+    meta: { errorHandled: true },
     onError: (error) => {
       enqueueSnackbar(
         getRequestErrorMessage(error, "Failed to create synthetic dataset", {
@@ -204,24 +203,6 @@ const SyntheticDataDrawer = ({
       cols[key] = incomingText;
       return incomingText;
     };
-
-    trackEvent(Events.syntheticDatasetCreationSuccessful, {
-      [PropertyName.name]: formData.name,
-      [PropertyName.description]: formData.description,
-      [PropertyName.pattern]: formData.pattern,
-      [PropertyName.useCase]: formData.useCase,
-    });
-
-    const formattedColumns = formData.columns.map((col) => ({
-      Column_Name: col.name,
-      Column_Type: col.data_type,
-      Property: col.property,
-      Property_Value: col.description,
-    }));
-
-    trackEvent(Events.syntheticDatasetCreationSuccessfulColumn, {
-      [PropertyName.column]: formattedColumns,
-    });
 
     const payload = {
       dataset: {
@@ -253,6 +234,14 @@ const SyntheticDataDrawer = ({
     if (!formData?.kb_id) {
       delete payload.kb_id;
     }
+
+    trackEvent(
+      Events.syntheticDatasetCreationSuccessful,
+      syntheticDataEventFields(payload, { datasetId }),
+    );
+    trackEvent(Events.syntheticDatasetCreationSuccessfulColumn, {
+      [PropertyName.column]: syntheticDataColumnEventFields(payload.columns),
+    });
     // console.log("formData", formData, payload);
     createSyntheticData(payload);
   };
@@ -274,18 +263,17 @@ const SyntheticDataDrawer = ({
   const knowledgeBaseDropdownDisabled = Boolean(knowledgeId);
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
       onClose={onCloseClick}
       PaperProps={{
         sx: {
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
-          // width: "550px",
           position: "fixed",
           zIndex: 9999,
-          borderRadius: "10px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -332,7 +320,7 @@ const SyntheticDataDrawer = ({
                 Create Synthetic Data
               </Typography>
               <IconButton onClick={onCloseClick} size="small">
-                <Iconify icon="mingcute:close-line" />
+                <Iconify icon="solar:close-linear" />
               </IconButton>
             </Box>
             <Box
@@ -435,7 +423,7 @@ const SyntheticDataDrawer = ({
                 loading={false}
                 onClick={handleAddColumn}
               >
-                <Iconify icon="mdi:plus" color="background.paper" />
+                <Iconify icon="solar:add-linear" color="background.paper" />
               </LoadingButton>
               <Divider orientation="horizontal" />
 
@@ -494,7 +482,7 @@ const SyntheticDataDrawer = ({
         title="Confirm Action"
         message="Are you sure you want to close?"
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -7,11 +7,14 @@ and normalizes it into a list of TranscriptMessage objects.
 
 import json
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from typing import Any
 
 import structlog
 
 from simulate.models.test_execution import CallExecution
+from simulate.services.tool_call_ownership import filter_tool_calls_for_call
+
 try:
     from ee.voice.services.types.voice import TranscriptMessage
 except ImportError:
@@ -19,6 +22,54 @@ except ImportError:
 from tracer.models.observability_provider import ProviderChoices
 
 logger = structlog.get_logger(__name__)
+
+
+def is_stored_tool_result(item: dict) -> bool:
+    """Whether a stored chat content item is a tool's result.
+
+    Native chat stores a result as ``role="tool"`` with its ``tool_call_id``.
+    Harness chat (stored by ``_store_alk_chat_messages``) folds it into the
+    assistant row as ``kind="tool_call_result"``, usually without an id.
+    """
+    return item.get("role") == "tool" or item.get("kind") == "tool_call_result"
+
+
+def is_stored_tool_activity(item: dict) -> bool:
+    """Whether a stored chat content item is tool traffic rather than speech:
+    a tool result, or a harness item that only records the tool calls."""
+    return is_stored_tool_result(item) or item.get("kind") == "tool_calls"
+
+
+def stored_tool_result_call_id(item: dict, pending_ids: list[str]) -> str | None:
+    """The id of the tool call a stored tool result answers.
+
+    ``pending_ids`` holds the tool calls seen so far that have no result yet, in
+    call order; the answered one is removed. A result that names its call is
+    matched by id. A harness result that names none answers the earliest call
+    still waiting, as tool results come back in call order.
+    """
+    tool_call_id: str | None = item.get("tool_call_id") or None
+    if tool_call_id:
+        if tool_call_id in pending_ids:
+            pending_ids.remove(tool_call_id)
+        return tool_call_id
+    if item.get("kind") == "tool_call_result" and pending_ids:
+        return pending_ids.pop(0)
+    return None
+
+
+def stored_tool_call_function(tool_call: dict) -> dict:
+    """A stored tool call's ``{name, arguments}``.
+
+    Chat-completions calls nest them under ``function``; harness receipts send
+    them flat on the call (``{id, name, arguments}``).
+    """
+    function: Any = tool_call.get("function")
+    if isinstance(function, dict):
+        return function
+    if hasattr(function, "__dict__"):
+        return dict(function)
+    return tool_call
 
 
 class ToolCallDataAdapter(ABC):
@@ -174,6 +225,122 @@ class VapiToolCallAdapter(ToolCallDataAdapter):
         return result
 
 
+def _time_number(value: object) -> float | None:
+    """Keep finite clock values within the millisecond range of calendar dates."""
+    if (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and -1e15 < value < 1e15
+    ):
+        return float(value)
+    return None
+
+
+class LiveKitToolCallAdapter(ToolCallDataAdapter):
+    """Read the sealed trace on this call. Display-only transcript rows lack arguments and IDs."""
+
+    def get_tool_call_transcript(
+        self,
+        call_execution: CallExecution,
+        customer_call_id: str | None = None,
+        api_key: str | None = None,
+    ) -> list[TranscriptMessage]:
+        data = call_execution.provider_call_data
+        livekit = data.get("livekit") if isinstance(data, dict) else None
+        rows = livekit.get("tool_calls") if isinstance(livekit, dict) else None
+        if not isinstance(rows, list):
+            return []
+
+        messages: list[TranscriptMessage] = []
+        seen: set[str] = set()
+        for index, row in enumerate(
+            filter_tool_calls_for_call(rows, str(call_execution.id))
+        ):
+            name = row.get("name")
+            args = row.get("arguments", {})
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except ValueError:
+                    args = None
+            if (
+                not isinstance(name, str)
+                or not name.strip()
+                or not isinstance(args, dict)
+                or row.get("input_omitted")
+            ):
+                logger.warning(
+                    "invalid_livekit_tool_call",
+                    call_execution_id=str(call_execution.id),
+                    index=index,
+                )
+                continue
+
+            # Sealed traces can lack provider IDs. Keep repeated invocations distinct.
+            identifier = row.get("tool_call_id") or row.get("span_id") or row.get("id")
+            call_id = (
+                identifier
+                if isinstance(identifier, str) and identifier.strip()
+                else f"livekit-{call_execution.id}-{index}"
+            )
+            if call_id in seen:
+                continue
+            seen.add(call_id)
+            # Ingestion rebases epoch seconds onto the recording clock.
+            offset = _time_number(row.get("start_time_ms"))
+            at = _time_number(row.get("at"))
+            if offset is not None:
+                start = offset / 1000
+            elif at is not None and call_execution.started_at:
+                start = at - call_execution.started_at.timestamp()
+            else:
+                # Untimed legacy rows retain trace order at the last known offset.
+                start = messages[-1].time if messages else 0.0
+            messages.append(
+                TranscriptMessage(
+                    role="tool_call",
+                    content=name.strip(),
+                    time=start,
+                    tool_call_id=call_id,
+                    arguments=args,
+                )
+            )
+            if row.get("ok") is False or row.get("refused") or row.get("error"):
+                result = {
+                    key: row[key]
+                    for key in ("ok", "refused", "refusal_code", "error", "result")
+                    if key in row
+                }
+            elif "result" in row and not row.get("output_omitted"):
+                result = row["result"]
+            else:
+                continue
+            end = _time_number(row.get("ended_at"))
+            duration = max(0.0, end - at) if at is not None and end is not None else 0.0
+            messages.append(
+                TranscriptMessage(
+                    role="tool_call_result",
+                    content=json.dumps(result),
+                    time=start + duration,
+                    tool_call_id=call_id,
+                )
+            )
+
+        if messages:
+            for turn in call_execution.transcripts.filter(
+                speaker_role__in=["user", "assistant"]
+            ).order_by("start_time_ms"):
+                messages.append(
+                    TranscriptMessage(
+                        role=turn.speaker_role,
+                        content=turn.content,
+                        time=turn.start_time_ms / 1000,
+                    )
+                )
+            messages.sort(key=lambda message: message.time)
+        return messages
+
+
 class ChatToolCallAdapter:
     """Extracts tool call data from ChatMessageModel (TEXT agents).
 
@@ -207,6 +374,8 @@ class ChatToolCallAdapter:
 
         result: list[TranscriptMessage] = []
         message_idx = 0
+        # Tool calls with no result yet, in call order.
+        pending_ids: list[str] = []
 
         for chat_msg in chat_messages:
             content_array = chat_msg.content
@@ -239,15 +408,7 @@ class ChatToolCallAdapter:
                                 else {}
                             )
 
-                        function_info = tool_call_dict.get("function", {})
-                        if isinstance(function_info, dict):
-                            function_dict = function_info
-                        else:
-                            function_dict = (
-                                dict(function_info)
-                                if hasattr(function_info, "__dict__")
-                                else {}
-                            )
+                        function_dict = stored_tool_call_function(tool_call_dict)
 
                         arguments_raw = function_dict.get("arguments", "{}")
                         if isinstance(arguments_raw, str):
@@ -260,33 +421,45 @@ class ChatToolCallAdapter:
                         else:
                             arguments = {}
 
+                        tool_call_id = tool_call_dict.get(
+                            "id", f"tool_call_{message_idx}"
+                        )
+                        pending_ids.append(tool_call_id)
                         result.append(
                             TranscriptMessage(
                                 role="tool_call",
                                 content=function_dict.get("name", "unknown"),
                                 time=time_sec,
-                                tool_call_id=tool_call_dict.get(
-                                    "id", f"tool_call_{message_idx}"
-                                ),
+                                tool_call_id=tool_call_id,
                                 arguments=arguments,
                             )
                         )
 
                 # Handle tool results
-                if role == "tool" and msg_dict.get("tool_call_id"):
+                is_tool_result = is_stored_tool_result(msg_dict)
+                result_call_id = (
+                    stored_tool_result_call_id(msg_dict, pending_ids)
+                    if is_tool_result
+                    else None
+                )
+                if result_call_id:
                     content = msg_dict.get("content", "")
                     result.append(
                         TranscriptMessage(
                             role="tool_call_result",
                             content=content,
                             time=time_sec,
-                            tool_call_id=msg_dict.get("tool_call_id"),
+                            tool_call_id=result_call_id,
                         )
                     )
 
                 # Handle regular messages
                 content = msg_dict.get("content", "")
-                if content and role in ("user", "assistant"):
+                if (
+                    content
+                    and role in ("user", "assistant")
+                    and not is_stored_tool_activity(msg_dict)
+                ):
                     result.append(
                         TranscriptMessage(
                             role="bot" if role == "assistant" else role,
@@ -303,10 +476,12 @@ class ChatToolCallAdapter:
 
 def get_tool_call_adapter(provider: str) -> ToolCallDataAdapter:
     """Factory — returns the right adapter for the customer's voice provider."""
-    adapters = {
+    adapters: dict[str, Callable[[], ToolCallDataAdapter]] = {
         ProviderChoices.VAPI: VapiToolCallAdapter,
-        # Future: ProviderChoices.SOME_OTHER → SomeOtherToolCallAdapter
+        ProviderChoices.LIVEKIT: LiveKitToolCallAdapter,
     }
+    if provider == "livekit_bridge":
+        provider = ProviderChoices.LIVEKIT
     adapter_cls = adapters.get(provider)
     if not adapter_cls:
         raise ValueError(f"No tool call adapter for provider: {provider}")

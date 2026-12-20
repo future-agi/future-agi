@@ -8,8 +8,24 @@ import (
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
+
+// The existing adapter tests reach httptest servers on loopback; the
+// org constructor now dials through the guarded egress dialer, so each test
+// lists loopback via the operator exception. newGuard is New with that dialer.
+var testEgress = func() *egress.Dialer {
+	d, err := egress.New(egress.Options{PrivateAllow: []string{"127.0.0.0/8", "::1"}})
+	if err != nil {
+		panic(err)
+	}
+	return d
+}()
+
+func newGuard(name string, cfg map[string]interface{}) *ExternalGuardrail {
+	return New(name, cfg, testEgress)
+}
 
 func makeMsg(role, content string) models.Message {
 	raw, _ := json.Marshal(content)
@@ -40,7 +56,7 @@ func TestLakera_Flagged(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-lakera", map[string]interface{}{
+	g := newGuard("test-lakera", map[string]interface{}{
 		"provider":   "lakera",
 		"api_key":    "lk-test",
 		"endpoint":   srv.URL,
@@ -66,7 +82,7 @@ func TestLakera_Safe(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-lakera", map[string]interface{}{
+	g := newGuard("test-lakera", map[string]interface{}{
 		"provider": "lakera", "api_key": "k", "endpoint": srv.URL,
 	})
 
@@ -86,7 +102,7 @@ func TestLakera_FlaggedButNoCategoryMatch(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider":   "lakera",
 		"api_key":    "k",
 		"endpoint":   srv.URL,
@@ -109,13 +125,15 @@ func TestAzure_HighSeverity(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"categoriesAnalysis": []map[string]interface{}{
 				{"category": "Hate", "severity": 0},
+				{"category": "SelfHarm", "severity": 0},
+				{"category": "Sexual", "severity": 0},
 				{"category": "Violence", "severity": 4},
 			},
 		})
 	}))
 	defer srv.Close()
 
-	g := New("test-azure", map[string]interface{}{
+	g := newGuard("test-azure", map[string]interface{}{
 		"provider":           "azure_content_safety",
 		"api_key":            "az-key",
 		"endpoint":           srv.URL,
@@ -137,13 +155,15 @@ func TestAzure_LowSeverity(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"categoriesAnalysis": []map[string]interface{}{
 				{"category": "Hate", "severity": 0},
+				{"category": "SelfHarm", "severity": 0},
+				{"category": "Sexual", "severity": 0},
 				{"category": "Violence", "severity": 1},
 			},
 		})
 	}))
 	defer srv.Close()
 
-	g := New("test-azure", map[string]interface{}{
+	g := newGuard("test-azure", map[string]interface{}{
 		"provider":           "azure_content_safety",
 		"api_key":            "k",
 		"endpoint":           srv.URL,
@@ -167,7 +187,7 @@ func TestPresidio_PIIDetected(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-presidio", map[string]interface{}{
+	g := newGuard("test-presidio", map[string]interface{}{
 		"provider":        "presidio",
 		"endpoint":        srv.URL,
 		"language":        "en",
@@ -189,7 +209,7 @@ func TestPresidio_NoPII(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-presidio", map[string]interface{}{
+	g := newGuard("test-presidio", map[string]interface{}{
 		"provider": "presidio", "endpoint": srv.URL,
 	})
 
@@ -207,7 +227,7 @@ func TestPresidio_BelowThreshold(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-presidio", map[string]interface{}{
+	g := newGuard("test-presidio", map[string]interface{}{
 		"provider":        "presidio",
 		"endpoint":        srv.URL,
 		"score_threshold": 0.5,
@@ -225,13 +245,13 @@ func TestLlamaGuard_Unsafe(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"choices": []map[string]interface{}{
-				{"message": map[string]string{"content": "unsafe\nS6"}},
+				{"finish_reason": "stop", "message": map[string]string{"content": "unsafe\nS6"}},
 			},
 		})
 	}))
 	defer srv.Close()
 
-	g := New("test-llamaguard", map[string]interface{}{
+	g := newGuard("test-llamaguard", map[string]interface{}{
 		"provider": "llama_guard",
 		"endpoint": srv.URL,
 		"api_key":  "k",
@@ -251,13 +271,13 @@ func TestLlamaGuard_Safe(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"choices": []map[string]interface{}{
-				{"message": map[string]string{"content": "safe"}},
+				{"finish_reason": "stop", "message": map[string]string{"content": "safe"}},
 			},
 		})
 	}))
 	defer srv.Close()
 
-	g := New("test-llamaguard", map[string]interface{}{
+	g := newGuard("test-llamaguard", map[string]interface{}{
 		"provider": "llama_guard", "endpoint": srv.URL,
 	})
 
@@ -267,19 +287,45 @@ func TestLlamaGuard_Safe(t *testing.T) {
 	}
 }
 
+func TestLlamaGuard_FullChatCompletionsEndpoint(t *testing.T) {
+	var requestedPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestedPath = r.URL.Path
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"choices": []map[string]interface{}{
+				{"finish_reason": "stop", "message": map[string]string{"content": "safe"}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	g := newGuard("test-llamaguard", map[string]interface{}{
+		"provider": "llama_guard",
+		"endpoint": srv.URL + "/v1/chat/completions",
+	})
+
+	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hello")}))
+	if !result.Pass {
+		t.Fatal("expected pass")
+	}
+	if requestedPath != "/v1/chat/completions" {
+		t.Fatalf("expected /v1/chat/completions, got %s", requestedPath)
+	}
+}
+
 func TestLlamaGuard_EmptyChoices(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{"choices": []interface{}{}})
 	}))
 	defer srv.Close()
 
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "llama_guard", "endpoint": srv.URL,
 	})
 
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
-	if !result.Pass {
-		t.Fatal("expected pass for empty choices")
+	if result.Pass || result.Err == nil {
+		t.Fatal("empty choices must be a typed execution failure")
 	}
 }
 
@@ -296,14 +342,14 @@ func TestBedrock_Intervened(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-bedrock", map[string]interface{}{
-		"provider":           "bedrock_guardrails",
-		"endpoint":           srv.URL,
-		"guardrail_id":       "abc123",
-		"guardrail_version":  "1",
-		"access_key":         "ak",
-		"secret_key":         "sk",
-		"region":             "us-east-1",
+	g := newGuard("test-bedrock", map[string]interface{}{
+		"provider":          "bedrock_guardrails",
+		"endpoint":          srv.URL,
+		"guardrail_id":      "abc123",
+		"guardrail_version": "1",
+		"access_key":        "ak",
+		"secret_key":        "sk",
+		"region":            "us-east-1",
 	})
 
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "attack")}))
@@ -323,7 +369,7 @@ func TestBedrock_None(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-bedrock", map[string]interface{}{
+	g := newGuard("test-bedrock", map[string]interface{}{
 		"provider":     "bedrock_guardrails",
 		"endpoint":     srv.URL,
 		"guardrail_id": "abc123",
@@ -338,7 +384,7 @@ func TestBedrock_None(t *testing.T) {
 // ======================= Generic External Tests =======================
 
 func TestExternal_NilInput(t *testing.T) {
-	g := New("test", map[string]interface{}{"provider": "lakera", "api_key": "k"})
+	g := newGuard("test", map[string]interface{}{"provider": "lakera", "api_key": "k"})
 	result := g.Check(context.Background(), nil)
 	if !result.Pass {
 		t.Fatal("nil input should pass")
@@ -346,7 +392,7 @@ func TestExternal_NilInput(t *testing.T) {
 }
 
 func TestExternal_EmptyMessages(t *testing.T) {
-	g := New("test", map[string]interface{}{"provider": "lakera", "api_key": "k", "endpoint": "http://unused"})
+	g := newGuard("test", map[string]interface{}{"provider": "lakera", "api_key": "k", "endpoint": "http://unused"})
 	result := g.Check(context.Background(), makeInput(nil))
 	if !result.Pass {
 		t.Fatal("empty messages should pass")
@@ -354,10 +400,10 @@ func TestExternal_EmptyMessages(t *testing.T) {
 }
 
 func TestExternal_NoAdapter(t *testing.T) {
-	g := New("test", nil)
+	g := newGuard("test", nil)
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
-	if !result.Pass {
-		t.Fatal("no adapter should pass")
+	if result.Pass || result.Err == nil {
+		t.Fatal("missing adapter must be a typed execution failure")
 	}
 }
 
@@ -377,7 +423,7 @@ func TestExternal_HTTP500WithRetry(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "lakera", "api_key": "k", "endpoint": srv.URL,
 		"retry": 1,
 	})
@@ -397,7 +443,7 @@ func TestExternal_HTTP403NoRetry(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "lakera", "api_key": "bad", "endpoint": srv.URL,
 		"retry": 2,
 	})
@@ -420,7 +466,7 @@ func TestExternal_PostStage(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "lakera", "api_key": "k", "endpoint": srv.URL,
 	})
 
@@ -439,7 +485,7 @@ func TestExternal_ContextCancelled(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "lakera", "api_key": "k", "endpoint": srv.URL,
 	})
 
@@ -483,7 +529,7 @@ func TestIsExternalProviderConfig(t *testing.T) {
 }
 
 func TestExternal_Name(t *testing.T) {
-	g := New("my-guard", map[string]interface{}{"provider": "lakera"})
+	g := newGuard("my-guard", map[string]interface{}{"provider": "lakera"})
 	if g.Name() != "my-guard" {
 		t.Errorf("name = %q", g.Name())
 	}
@@ -520,7 +566,7 @@ func TestDynamoAI_Blocked(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-dynamoai", map[string]interface{}{
+	g := newGuard("test-dynamoai", map[string]interface{}{
 		"provider":   "dynamoai",
 		"api_key":    "dyn-test",
 		"endpoint":   srv.URL,
@@ -546,7 +592,7 @@ func TestDynamoAI_Safe(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-dynamoai", map[string]interface{}{
+	g := newGuard("test-dynamoai", map[string]interface{}{
 		"provider":   "dynamoai",
 		"api_key":    "k",
 		"endpoint":   srv.URL,
@@ -567,7 +613,7 @@ func TestDynamoAI_APIError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-dynamoai", map[string]interface{}{
+	g := newGuard("test-dynamoai", map[string]interface{}{
 		"provider": "dynamoai", "api_key": "k", "endpoint": srv.URL,
 	})
 
@@ -608,7 +654,7 @@ func TestEnkrypt_Flagged(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-enkrypt", map[string]interface{}{
+	g := newGuard("test-enkrypt", map[string]interface{}{
 		"provider": "enkrypt",
 		"api_key":  "ek-test",
 		"endpoint": srv.URL,
@@ -636,7 +682,7 @@ func TestEnkrypt_Safe(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-enkrypt", map[string]interface{}{
+	g := newGuard("test-enkrypt", map[string]interface{}{
 		"provider": "enkrypt", "api_key": "k", "endpoint": srv.URL,
 	})
 
@@ -657,11 +703,14 @@ func TestEnkrypt_ArraySummary(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-enkrypt", map[string]interface{}{
+	g := newGuard("test-enkrypt", map[string]interface{}{
 		"provider": "enkrypt", "api_key": "k", "endpoint": srv.URL,
 	})
 
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "insult")}))
+	if result.Err != nil {
+		t.Fatalf("summary without the untriggered default detector is a verdict, got execution failure: %v", result.Err)
+	}
 	if result.Pass {
 		t.Fatal("expected fail for array toxicity summary")
 	}
@@ -697,7 +746,7 @@ func TestGraySwan_Violation(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-grayswan", map[string]interface{}{
+	g := newGuard("test-grayswan", map[string]interface{}{
 		"provider": "grayswan",
 		"api_key":  "gs-test",
 		"endpoint": srv.URL,
@@ -723,7 +772,7 @@ func TestGraySwan_Safe(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-grayswan", map[string]interface{}{
+	g := newGuard("test-grayswan", map[string]interface{}{
 		"provider": "grayswan", "api_key": "k", "endpoint": srv.URL,
 	})
 
@@ -747,7 +796,7 @@ func TestGraySwan_IPIOnly(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-grayswan", map[string]interface{}{
+	g := newGuard("test-grayswan", map[string]interface{}{
 		"provider": "grayswan", "api_key": "k", "endpoint": srv.URL,
 	})
 
@@ -787,7 +836,7 @@ func TestLasso_Flagged(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-lasso", map[string]interface{}{
+	g := newGuard("test-lasso", map[string]interface{}{
 		"provider": "lasso",
 		"api_key":  "ls-test",
 		"endpoint": srv.URL,
@@ -806,13 +855,13 @@ func TestLasso_Safe(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"violations_detected": false,
-			"deputies":           map[string]bool{},
-			"findings":           map[string]interface{}{},
+			"deputies":            map[string]bool{},
+			"findings":            map[string]interface{}{},
 		})
 	}))
 	defer srv.Close()
 
-	g := New("test-lasso", map[string]interface{}{
+	g := newGuard("test-lasso", map[string]interface{}{
 		"provider": "lasso", "api_key": "k", "endpoint": srv.URL,
 	})
 
@@ -829,13 +878,13 @@ func TestLasso_EndpointAppendClassify(t *testing.T) {
 		}
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"violations_detected": false,
-			"deputies":           map[string]bool{},
-			"findings":           map[string]interface{}{},
+			"deputies":            map[string]bool{},
+			"findings":            map[string]interface{}{},
 		})
 	}))
 	defer srv.Close()
 
-	g := New("test-lasso", map[string]interface{}{
+	g := newGuard("test-lasso", map[string]interface{}{
 		"provider": "lasso", "api_key": "k", "endpoint": srv.URL,
 	})
 
@@ -868,13 +917,13 @@ func TestIBM_Flagged(t *testing.T) {
 		}
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"choices": []map[string]interface{}{
-				{"index": 0, "message": map[string]string{"role": "assistant", "content": "Yes"}},
+				{"index": 0, "finish_reason": "stop", "message": map[string]string{"role": "assistant", "content": "Yes"}},
 			},
 		})
 	}))
 	defer srv.Close()
 
-	g := New("test-ibm", map[string]interface{}{
+	g := newGuard("test-ibm", map[string]interface{}{
 		"provider":    "ibm_ai",
 		"api_key":     "ibm-test",
 		"endpoint":    srv.URL,
@@ -896,13 +945,13 @@ func TestIBM_Safe(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"choices": []map[string]interface{}{
-				{"index": 0, "message": map[string]string{"role": "assistant", "content": "No"}},
+				{"index": 0, "finish_reason": "stop", "message": map[string]string{"role": "assistant", "content": "No"}},
 			},
 		})
 	}))
 	defer srv.Close()
 
-	g := New("test-ibm", map[string]interface{}{
+	g := newGuard("test-ibm", map[string]interface{}{
 		"provider":   "ibm_ai",
 		"api_key":    "k",
 		"endpoint":   srv.URL,
@@ -923,7 +972,7 @@ func TestIBM_EmptyChoices(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-ibm", map[string]interface{}{
+	g := newGuard("test-ibm", map[string]interface{}{
 		"provider": "ibm_ai", "api_key": "k", "endpoint": srv.URL,
 	})
 
@@ -939,13 +988,13 @@ func TestIBM_CustomCriteria(t *testing.T) {
 		json.NewDecoder(r.Body).Decode(&receivedBody)
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"choices": []map[string]interface{}{
-				{"index": 0, "message": map[string]string{"role": "assistant", "content": "No"}},
+				{"index": 0, "finish_reason": "stop", "message": map[string]string{"role": "assistant", "content": "No"}},
 			},
 		})
 	}))
 	defer srv.Close()
 
-	g := New("test-ibm", map[string]interface{}{
+	g := newGuard("test-ibm", map[string]interface{}{
 		"provider":    "ibm_ai",
 		"api_key":     "k",
 		"endpoint":    srv.URL,

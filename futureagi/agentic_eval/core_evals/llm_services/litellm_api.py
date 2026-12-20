@@ -1,11 +1,11 @@
-
 import litellm
+import structlog
 from retrying import retry
 
-import structlog
+from agentic_eval.core.llm.judge_text_sanitizer import sanitize_judge_messages
+from agentic_eval.core_evals.llm_services.abstract_llm import AbstractLlmService
 
 logger = structlog.get_logger(__name__)
-from agentic_eval.core_evals.llm_services.abstract_llm import AbstractLlmService
 
 
 class LitellmService(AbstractLlmService):
@@ -32,7 +32,12 @@ class LitellmService(AbstractLlmService):
         Fetches response from Litellm's Completion API.
         """
         try:
-            response = litellm.completion(api_key=self._api_key, model=model, messages=messages, **kwargs)
+            response = litellm.completion(
+                api_key=self._api_key,
+                model=model,
+                messages=sanitize_judge_messages(messages),
+                **kwargs,
+            )
             return response.choices[0].message.content
         except Exception as e:
             logger.error(f"Error in ChatCompletion: {e}")
@@ -44,4 +49,3 @@ class LitellmService(AbstractLlmService):
 
     def json_completion(self, messages, model, **kwargs):
         raise Exception("")
-

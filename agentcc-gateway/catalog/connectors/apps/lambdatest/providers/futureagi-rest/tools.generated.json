@@ -1,0 +1,581 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.lambdatest.com/support/api-doc/",
+    "sha256": "da4ef138ad664f5300c14975777d4d37a221cff3ef7e9b16f7797126074f8219"
+  },
+  "tools": [
+    {
+      "name": "list_lt_builds",
+      "title": "List LambdaTest lt builds",
+      "description": "Retrieve a paginated list of lt builds from LambdaTest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automation/api/v1/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lt builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lt_build",
+      "title": "Get LambdaTest lt build",
+      "description": "Fetch full details for one LambdaTest lt build by build_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automation/api/v1/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "LambdaTest lt build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lt_build",
+      "title": "Update LambdaTest lt build",
+      "description": "Update fields on an existing LambdaTest lt build.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/automation/api/v1/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "LambdaTest lt build identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Build label"
+          },
+          "status_ind": {
+            "type": "string",
+            "description": "passed or failed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lt_build",
+      "title": "Delete LambdaTest lt build",
+      "description": "Permanently delete a lt build from LambdaTest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/automation/api/v1/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "LambdaTest lt build identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lt_sessions",
+      "title": "List LambdaTest lt sessions",
+      "description": "Retrieve a paginated list of lt sessions from LambdaTest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automation/api/v1/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lt sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lt_session",
+      "title": "Get LambdaTest lt session",
+      "description": "Fetch full details for one LambdaTest lt session by session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automation/api/v1/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "LambdaTest lt session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lt_session",
+      "title": "Update LambdaTest lt session",
+      "description": "Update fields on an existing LambdaTest lt session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/automation/api/v1/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "LambdaTest lt session identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Session name"
+          },
+          "status_ind": {
+            "type": "string",
+            "description": "passed or failed"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Session labels",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lt_session",
+      "title": "Delete LambdaTest lt session",
+      "description": "Permanently delete a lt session from LambdaTest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/automation/api/v1/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "LambdaTest lt session identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lt_tunnels",
+      "title": "List LambdaTest lt tunnels",
+      "description": "Retrieve a paginated list of lt tunnels from LambdaTest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automation/api/v1/tunnels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lt tunnels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lt_tunnel",
+      "title": "Get LambdaTest lt tunnel",
+      "description": "Fetch full details for one LambdaTest lt tunnel by tunnel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automation/api/v1/tunnels/{tunnel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tunnel_id": {
+            "type": "string",
+            "description": "LambdaTest lt tunnel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com",
+        "required": [
+          "tunnel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lt_tunnel",
+      "title": "Delete LambdaTest lt tunnel",
+      "description": "Permanently delete a lt tunnel from LambdaTest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/automation/api/v1/tunnels/{tunnel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tunnel_id": {
+            "type": "string",
+            "description": "LambdaTest lt tunnel identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com",
+        "required": [
+          "tunnel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lt_user_files",
+      "title": "List LambdaTest lt user files",
+      "description": "Retrieve a paginated list of lt user files from LambdaTest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automation/api/v1/user-files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lt user files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lt_user_file",
+      "title": "Delete LambdaTest lt user file",
+      "description": "Permanently delete a lt user file from LambdaTest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/automation/api/v1/user-files/{file_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_key": {
+            "type": "string",
+            "description": "LambdaTest lt user file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com",
+        "required": [
+          "file_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_lt_session_video",
+      "title": "Get LambdaTest session video URL",
+      "description": "Retrieve the recorded test execution video URL for a browser session.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automation/api/v1/sessions/{session_id}/video"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Session ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_lt_console_logs",
+      "title": "Fetch LambdaTest browser console logs",
+      "description": "Download JavaScript console errors captured during a test session.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automation/api/v1/sessions/{session_id}/log/console"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Session ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_lt_session",
+      "title": "Stop LambdaTest running session",
+      "description": "Abort an active Selenium or Playwright test session immediately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/automation/api/v1/sessions/{session_id}/stop"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Session ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lt_platforms",
+      "title": "List LambdaTest OS/browser matrix",
+      "description": "Query supported desktop browser and mobile emulator capabilities.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/automation/api/v1/platforms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.lambdatest.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

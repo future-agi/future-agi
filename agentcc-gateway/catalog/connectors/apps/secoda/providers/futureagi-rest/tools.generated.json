@@ -1,0 +1,650 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.secoda.co",
+    "sha256": "eeb018fe416ea383883486e1e4e6d3371c459b766fb176e61c39d38d6a0d2ff7"
+  },
+  "tools": [
+    {
+      "name": "list_secoda_resources",
+      "title": "List Secoda secoda resources",
+      "description": "Retrieve a paginated list of secoda resources from Secoda.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/resource"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum secoda resources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_secoda_resource",
+      "title": "Get Secoda secoda resource",
+      "description": "Fetch full details for one Secoda secoda resource by secoda_resource_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/resource/{secoda_resource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secoda_resource_id": {
+            "type": "string",
+            "description": "Secoda secoda resource identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co",
+        "required": [
+          "secoda_resource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_secoda_resource",
+      "title": "Create Secoda secoda resource",
+      "description": "Create a new secoda resource record in Secoda.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/resource"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Resource title"
+          },
+          "entity_type": {
+            "type": "string",
+            "description": "table, dashboard, or question"
+          },
+          "description": {
+            "type": "string",
+            "description": "Markdown description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co",
+        "required": [
+          "title",
+          "entity_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_secoda_resource",
+      "title": "Update Secoda secoda resource",
+      "description": "Update fields on an existing Secoda secoda resource.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/resource/{secoda_resource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secoda_resource_id": {
+            "type": "string",
+            "description": "Secoda secoda resource identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Resource title"
+          },
+          "entity_type": {
+            "type": "string",
+            "description": "table, dashboard, or question"
+          },
+          "description": {
+            "type": "string",
+            "description": "Markdown description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co",
+        "required": [
+          "secoda_resource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_secoda_resource",
+      "title": "Delete Secoda secoda resource",
+      "description": "Permanently delete a secoda resource from Secoda.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/resource/{secoda_resource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secoda_resource_id": {
+            "type": "string",
+            "description": "Secoda secoda resource identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co",
+        "required": [
+          "secoda_resource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_secoda_documents",
+      "title": "List Secoda secoda documents",
+      "description": "Retrieve a paginated list of secoda documents from Secoda.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/document"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum secoda documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_secoda_document",
+      "title": "Get Secoda secoda document",
+      "description": "Fetch full details for one Secoda secoda document by secoda_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/document/{secoda_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secoda_document_id": {
+            "type": "string",
+            "description": "Secoda secoda document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co",
+        "required": [
+          "secoda_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_secoda_document",
+      "title": "Create Secoda secoda document",
+      "description": "Create a new secoda document record in Secoda.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/document"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Rich text content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co",
+        "required": [
+          "title",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_secoda_document",
+      "title": "Update Secoda secoda document",
+      "description": "Update fields on an existing Secoda secoda document.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/document/{secoda_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secoda_document_id": {
+            "type": "string",
+            "description": "Secoda secoda document identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Rich text content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co",
+        "required": [
+          "secoda_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dictionary_terms",
+      "title": "List Secoda dictionary terms",
+      "description": "Retrieve a paginated list of dictionary terms from Secoda.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dictionary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dictionary terms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dictionary_term",
+      "title": "Get Secoda dictionary term",
+      "description": "Fetch full details for one Secoda dictionary term by dictionary_term_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dictionary/{dictionary_term_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dictionary_term_id": {
+            "type": "string",
+            "description": "Secoda dictionary term identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co",
+        "required": [
+          "dictionary_term_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dictionary_term",
+      "title": "Create Secoda dictionary term",
+      "description": "Create a new dictionary term record in Secoda.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dictionary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "term": {
+            "type": "string",
+            "description": "Glossary term"
+          },
+          "definition": {
+            "type": "string",
+            "description": "Approved definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co",
+        "required": [
+          "term",
+          "definition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dictionary_term",
+      "title": "Update Secoda dictionary term",
+      "description": "Update fields on an existing Secoda dictionary term.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/dictionary/{dictionary_term_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dictionary_term_id": {
+            "type": "string",
+            "description": "Secoda dictionary term identifier"
+          },
+          "term": {
+            "type": "string",
+            "description": "Glossary term"
+          },
+          "definition": {
+            "type": "string",
+            "description": "Approved definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co",
+        "required": [
+          "dictionary_term_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_data_questions",
+      "title": "List Secoda data questions",
+      "description": "Retrieve a paginated list of data questions from Secoda.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/question"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum data questions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_data_question",
+      "title": "Get Secoda data question",
+      "description": "Fetch full details for one Secoda data question by data_question_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/question/{data_question_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_question_id": {
+            "type": "string",
+            "description": "Secoda data question identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co",
+        "required": [
+          "data_question_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_data_question",
+      "title": "Create Secoda data question",
+      "description": "Create a new data question record in Secoda.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/question"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Analyst question"
+          },
+          "assignee_id": {
+            "type": "string",
+            "description": "Owner user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_secoda_sync",
+      "title": "Trigger Secoda integration sync",
+      "description": "Refresh metadata from a connected warehouse or BI integration.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/integration/{integration_id}/sync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "integration_id": {
+            "type": "string",
+            "description": "Integration UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co",
+        "required": [
+          "integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_secoda_resource",
+      "title": "Verify Secoda resource",
+      "description": "Mark a table, metric, or document as verified by data team.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/resource/{resource_id}/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "description": "Resource UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.secoda.co",
+        "required": [
+          "resource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

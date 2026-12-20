@@ -280,3 +280,96 @@ func TestCreditsPlugin_NilKeyStore(t *testing.T) {
 		t.Errorf("expected Continue when keyStore nil, got %d (ProcessResponse)", res.Action)
 	}
 }
+
+// A decision call runs on the customer's own provider key, which the vendor
+// bills. It never draws Future AGI credits, on a managed key included, and an
+// empty balance does not block it.
+func TestCreditsPlugin_ManagedKey_DecisionDrawsNothing(t *testing.T) {
+	ks := newKeyStore()
+	p := New(true, ks)
+	managed := findKey(ks, "managed")
+	if managed == nil {
+		t.Fatal("expected to find managed key")
+	}
+
+	rc := makeRC(managed.ID, "managed")
+	defer rc.Release()
+	rc.EndpointType = "decision"
+	rc.Metadata["cost"] = "0.500000"
+
+	if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+		t.Fatalf("pre-check refused a decision: %v", res.Error)
+	}
+	if res := p.ProcessResponse(context.Background(), rc); res.Error != nil {
+		t.Fatalf("post-check: %v", res.Error)
+	}
+	if bal := managed.BalanceUSD(); bal != 10.0 {
+		t.Errorf("balance = %f, want 10 untouched", bal)
+	}
+	if _, ok := rc.Metadata["credits_used"]; ok {
+		t.Error("credits_used set for a decision")
+	}
+
+	managed.DeductMicros(auth.USDToMicros(10.0))
+	if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+		t.Fatalf("an empty balance blocked a decision: %v", res.Error)
+	}
+}
+
+// A call that cannot spend, such as a delete, is not refused for a balance
+// that has run out.
+func TestCreditsPlugin_NoSpendCallIsNotRefused(t *testing.T) {
+	ks := newKeyStore()
+	p := New(true, ks)
+	managed := findKey(ks, "managed")
+	if managed == nil {
+		t.Fatal("expected to find managed key")
+	}
+	managed.DeductMicros(auth.USDToMicros(10.0))
+
+	control := makeRC(managed.ID, "managed")
+	defer control.Release()
+	if res := p.ProcessRequest(context.Background(), control); res.Error == nil {
+		t.Fatal("control: a call that can spend should be refused")
+	}
+
+	rc := makeRC(managed.ID, "managed")
+	defer rc.Release()
+	rc.Flags.NoSpend = true
+	if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+		t.Fatalf("a call that cannot spend was refused: %v", res.Error.Message)
+	}
+}
+
+// A cache hit serves a stored response with no provider call, so no credits
+// are deducted for any hit kind — even though the cost plugin deliberately
+// still records a catalogue price on semantic/conditional hits.
+func TestCreditsPlugin_CacheHitDeductsNothing(t *testing.T) {
+	for _, status := range []string{"hit_exact", "hit_semantic", "hit_conditional"} {
+		ks := newKeyStore()
+		p := New(true, ks)
+		managed := findKey(ks, "managed")
+		if managed == nil {
+			t.Fatal("expected to find managed key")
+		}
+
+		rc := makeRC(managed.ID, "managed")
+		// Mirrors the cache plugin: every hit path sets both flags, and a
+		// semantic/conditional hit carries the catalogue-priced cost.
+		rc.Flags.CacheHit = true
+		rc.Flags.ShortCircuited = true
+		rc.Metadata["cache_status"] = status
+		rc.Metadata["cost"] = "0.001200"
+
+		if res := p.ProcessResponse(context.Background(), rc); res.Action != pipeline.Continue {
+			t.Fatalf("status %q: expected Continue, got %d", status, res.Action)
+		}
+		if v, ok := rc.Metadata["credits_used"]; ok {
+			t.Errorf("status %q: credits_used = %q on a cache hit", status, v)
+		}
+		if bal := managed.BalanceUSD(); bal != 10.0 {
+			t.Errorf("status %q: balance = %f, want 10.0", status, bal)
+		}
+		rc.Release()
+	}
+}

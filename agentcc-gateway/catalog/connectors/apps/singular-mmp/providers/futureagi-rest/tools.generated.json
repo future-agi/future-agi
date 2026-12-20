@@ -1,0 +1,616 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://support.singular.net",
+    "sha256": "db35ecbaea0ec6397e0800b5b574082c6817083d722c3bd4e690a5a29671e8a9"
+  },
+  "tools": [
+    {
+      "name": "list_singular_links",
+      "title": "List Singular singular links",
+      "description": "Retrieve a paginated list of singular links from Singular.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum singular links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_singular_link",
+      "title": "Get Singular singular link",
+      "description": "Fetch full details for one Singular singular link by singular_link_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/links/{singular_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "singular_link_id": {
+            "type": "string",
+            "description": "Singular singular link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net",
+        "required": [
+          "singular_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_singular_link",
+      "title": "Create Singular singular link",
+      "description": "Create a new singular link record in Singular.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "partner_name": {
+            "type": "string",
+            "description": "Ad network partner"
+          },
+          "destination_url": {
+            "type": "string",
+            "description": "Fallback store URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net",
+        "required": [
+          "app_id",
+          "partner_name",
+          "destination_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_singular_link",
+      "title": "Update Singular singular link",
+      "description": "Update fields on an existing Singular singular link.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2.0/links/{singular_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "singular_link_id": {
+            "type": "string",
+            "description": "Singular singular link identifier"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "App ID"
+          },
+          "partner_name": {
+            "type": "string",
+            "description": "Ad network partner"
+          },
+          "destination_url": {
+            "type": "string",
+            "description": "Fallback store URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net",
+        "required": [
+          "singular_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_singular_link",
+      "title": "Delete Singular singular link",
+      "description": "Permanently delete a singular link from Singular.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2.0/links/{singular_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "singular_link_id": {
+            "type": "string",
+            "description": "Singular singular link identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net",
+        "required": [
+          "singular_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cost_connectors",
+      "title": "List Singular cost connectors",
+      "description": "Retrieve a paginated list of cost connectors from Singular.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/data-connectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cost connectors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cost_connector",
+      "title": "Get Singular cost connector",
+      "description": "Fetch full details for one Singular cost connector by cost_connector_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/data-connectors/{cost_connector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cost_connector_id": {
+            "type": "string",
+            "description": "Singular cost connector identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net",
+        "required": [
+          "cost_connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cost_connector",
+      "title": "Create Singular cost connector",
+      "description": "Create a new cost connector record in Singular.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/data-connectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_name": {
+            "type": "string",
+            "description": "Ad network source"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Ad account ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net",
+        "required": [
+          "source_name",
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cost_connector",
+      "title": "Update Singular cost connector",
+      "description": "Update fields on an existing Singular cost connector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2.0/data-connectors/{cost_connector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cost_connector_id": {
+            "type": "string",
+            "description": "Singular cost connector identifier"
+          },
+          "source_name": {
+            "type": "string",
+            "description": "Ad network source"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Ad account ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net",
+        "required": [
+          "cost_connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_roi_report_jobs",
+      "title": "List Singular roi report jobs",
+      "description": "Retrieve a paginated list of roi report jobs from Singular.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/create_async_report"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum roi report jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_roi_report_job",
+      "title": "Get Singular roi report job",
+      "description": "Fetch full details for one Singular roi report job by roi_report_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/create_async_report/{roi_report_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "roi_report_job_id": {
+            "type": "string",
+            "description": "Singular roi report job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net",
+        "required": [
+          "roi_report_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_roi_report_job",
+      "title": "Create Singular roi report job",
+      "description": "Create a new roi report job record in Singular.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/create_async_report"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date YYYY-MM-DD"
+          },
+          "dimensions": {
+            "type": "string",
+            "description": "Dimensions list"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net",
+        "required": [
+          "start_date",
+          "end_date",
+          "dimensions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_dimensions",
+      "title": "List Singular custom dimensions",
+      "description": "Retrieve a paginated list of custom dimensions from Singular.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/custom_dimensions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom dimensions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_dimension",
+      "title": "Get Singular custom dimension",
+      "description": "Fetch full details for one Singular custom dimension by custom_dimension_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/custom_dimensions/{custom_dimension_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_dimension_id": {
+            "type": "string",
+            "description": "Singular custom dimension identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net",
+        "required": [
+          "custom_dimension_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_custom_dimensions",
+      "title": "Search Singular custom dimensions",
+      "description": "Search and filter Singular custom dimensions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/custom_dimensions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for custom dimensions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_roi_report_status",
+      "title": "Get Singular ROI report status",
+      "description": "Check status and download link for an async Singular ROI report.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/get_report_status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "Report job ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net",
+        "required": [
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_skan_conversions",
+      "title": "Fetch Singular SKAN analytics",
+      "description": "Retrieve SKAdNetwork modeled install and revenue conversions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/skadnetwork/report"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singular.net",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

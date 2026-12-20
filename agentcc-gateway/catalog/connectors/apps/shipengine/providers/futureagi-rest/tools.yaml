@@ -1,0 +1,83 @@
+# Read-only overlay for ShipEngine's API (connector-gen/rest-overlay/v1).
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/shipengine-openapi.json.gz
+tools:
+  - name: list_carriers
+    title: List carriers
+    description: >-
+      List the carrier accounts connected to this ShipEngine account, with their carrier_id
+      (for example se-123456) and carrier code. Use it to find a carrier_id for other tools.
+    operation: { operationId: list_carriers }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_carrier_services
+    title: List carrier services
+    description: >-
+      List the shipping services (for example usps_priority_mail) a carrier account offers.
+      Takes a carrier_id such as se-123456 from list_carriers.
+    operation: { operationId: list_carrier_services }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_shipments
+    title: List shipments
+    description: >-
+      List shipments, newest first by default, with optional filters and paging (page, page_size).
+    operation: { operationId: list_shipments }
+    params:
+      describe:
+        shipment_status: "Only shipments with this status, for example pending, processing, label_purchased or cancelled."
+        sort_by: "Field to sort by, for example created_at or modified_at."
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: get_shipment
+    title: Get a shipment
+    description: Get one shipment by its shipment_id, for example se-28529731.
+    operation: { operationId: get_shipment_by_id }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_shipment_rates
+    title: List a shipment's rates
+    description: >-
+      List the rates already calculated for a shipment, by its shipment_id, for example se-28529731.
+    operation: { operationId: list_shipment_rates }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_labels
+    title: List labels
+    description: >-
+      List shipping labels that were purchased, with optional filters and paging (page, page_size).
+    operation: { operationId: list_labels }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: get_label
+    title: Get a label
+    description: Get one purchased label by its label_id, for example se-28529731.
+    operation: { operationId: get_label_by_id }
+    params:
+      describe:
+        label_download_type: "Use url to get a link to the label, or inline to get it embedded in the response."
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: get_tracking_log
+    title: Get tracking events
+    description: >-
+      Get the tracking status and events of a package from a carrier_code (for example stamps_com)
+      and a tracking_number.
+    operation: { operationId: get_tracking_log }
+    annotations: { openWorldHint: true }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_warehouses
+    title: List warehouses
+    description: List the warehouses (ship-from locations) configured on this account.
+    operation: { operationId: list_warehouses }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }

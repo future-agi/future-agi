@@ -28,6 +28,11 @@ from agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler import (
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.audio_processor import (
     AudioProcessor,
 )
+from model_hub.utils.custom_model_credentials import audio_credential_kwargs
+from model_hub.utils.litellm_client_guard import (
+    async_guarded_litellm_client,
+    guarded_litellm_client,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -71,12 +76,44 @@ class SpeechAPIHandler(BaseModelHandler):
         Returns:
             Dictionary of speech parameters for litellm.speech()
         """
-        return AudioProcessor.build_speech_params(
+        credential = audio_credential_kwargs(
+            self.context.api_key, self.context.provider, self.context.model
+        )
+        has_api_key = "api_key" in credential
+        params = AudioProcessor.build_speech_params(
             model=self.context.model,
             input_text=input_text,
-            api_key=self.context.api_key,
+            api_key=credential.pop("api_key", None),
             run_prompt_config=self.context.run_prompt_config,
         )
+        if not has_api_key:
+            params.pop("api_key", None)
+        # A saved credential goes only to its own provider.
+        params.update(credential)
+        return params
+
+    def _is_audio_preview_alias(self) -> bool:
+        """
+        Check if the model is an audio-preview name that reached this handler.
+
+        TTSHandler only routes exact gpt-4o-audio-preview names to
+        AudioPreviewHandler, so provider-qualified names (for example
+        "openai/gpt-4o-audio-preview") arrive here and rely on the
+        completion fallback below.
+        """
+        return "gpt-4o-audio-preview" in self.context.model
+
+    def _extract_input_text(self) -> str:
+        """
+        Text sent in the speech request.
+
+        Literal TTS speaks the user script only. Audio-preview aliases are
+        completion-generated audio: they keep every role, as before, so the
+        404 fallback to AudioPreviewHandler behaves exactly as it did.
+        """
+        if self._is_audio_preview_alias():
+            return AudioProcessor.extract_text_from_messages(self.context.messages)
+        return AudioProcessor.extract_literal_speech_script(self.context.messages)
 
     def _should_fallback_to_completion(self, error: Exception) -> bool:
         """
@@ -93,9 +130,8 @@ class SpeechAPIHandler(BaseModelHandler):
         """
         error_str = str(error).lower()
         is_404_error = "404" in error_str or "invalid url" in error_str
-        is_audio_preview = "gpt-4o-audio-preview" in self.context.model
 
-        return is_404_error and is_audio_preview
+        return is_404_error and self._is_audio_preview_alias()
 
     def execute_sync(self, streaming: bool = False) -> HandlerResponse:
         """
@@ -111,9 +147,7 @@ class SpeechAPIHandler(BaseModelHandler):
 
         try:
             # Extract input text
-            input_text = AudioProcessor.extract_text_from_messages(
-                self.context.messages
-            )
+            input_text = self._extract_input_text()
 
             # Build speech parameters
             speech_params = self._build_speech_params(input_text)
@@ -126,7 +160,12 @@ class SpeechAPIHandler(BaseModelHandler):
             )
 
             # Execute speech API call with drop_params=True to handle provider differences
-            audio_response = litellm.speech(**speech_params, drop_params=True)
+            with guarded_litellm_client(
+                speech_params, provider=self.context.provider, operation="speech"
+            ) as client_kwargs:
+                audio_response = litellm.speech(
+                    **speech_params, drop_params=True, **client_kwargs
+                )
 
             # Validate response is not None
             self._validate_response_not_empty(audio_response, response_type="TTS")
@@ -157,7 +196,7 @@ class SpeechAPIHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
             # Check if we should fallback to completion endpoint
             if self._should_fallback_to_completion(e):
                 self.logger.warning(
@@ -167,19 +206,25 @@ class SpeechAPIHandler(BaseModelHandler):
                 )
                 return self._fallback_to_completion_sync(start_time)
 
-            self.logger.exception(f"Speech API TTS execution failed: {str(e)}")
+            # The provider's error text can quote the credentials it rejected.
+            self.logger.error(
+                "Speech API TTS execution failed",
+                error_type=type(e).__name__,
+                status_code=getattr(e, "status_code", None),
+            )
             return self._build_handler_response(
                 response=None,
                 start_time=start_time,
                 failure=str(e),
+                error=e,
             )
 
     async def execute_async(self, streaming: bool = False) -> HandlerResponse:
         """
-        Execute TTS request asynchronously via litellm.speech().
+        Execute TTS request asynchronously via litellm.aspeech().
 
-        Note: litellm.speech() doesn't have an async version, so we use
-        sync_to_async wrapper.
+        Only the output formatting and upload step is wrapped with
+        sync_to_async.
 
         Args:
             streaming: Not used for TTS
@@ -191,9 +236,7 @@ class SpeechAPIHandler(BaseModelHandler):
 
         try:
             # Extract input text
-            input_text = AudioProcessor.extract_text_from_messages(
-                self.context.messages
-            )
+            input_text = self._extract_input_text()
 
             # Build speech parameters
             speech_params = self._build_speech_params(input_text)
@@ -206,7 +249,12 @@ class SpeechAPIHandler(BaseModelHandler):
             )
 
             # Execute speech API call with drop_params=True to handle provider differences
-            audio_response = await litellm.aspeech(**speech_params, drop_params=True)
+            async with async_guarded_litellm_client(
+                speech_params, provider=self.context.provider, operation="speech"
+            ) as client_kwargs:
+                audio_response = await litellm.aspeech(
+                    **speech_params, drop_params=True, **client_kwargs
+                )
 
             # Validate response is not None
             self._validate_response_not_empty(audio_response, response_type="TTS")
@@ -239,7 +287,7 @@ class SpeechAPIHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
             # Check if we should fallback to completion endpoint
             if self._should_fallback_to_completion(e):
                 self.logger.warning(
@@ -249,11 +297,17 @@ class SpeechAPIHandler(BaseModelHandler):
                 )
                 return await self._fallback_to_completion_async(start_time)
 
-            self.logger.exception(f"Speech API TTS async execution failed: {str(e)}")
+            # The provider's error text can quote the credentials it rejected.
+            self.logger.error(
+                "Speech API TTS async execution failed",
+                error_type=type(e).__name__,
+                status_code=getattr(e, "status_code", None),
+            )
             return self._build_handler_response(
                 response=None,
                 start_time=start_time,
                 failure=str(e),
+                error=e,
             )
 
     def _fallback_to_completion_sync(self, start_time: float) -> HandlerResponse:

@@ -1,12 +1,5 @@
 import React, { useMemo, useState } from "react";
-import {
-  Box,
-  Divider,
-  Drawer,
-  IconButton,
-  Skeleton,
-  Typography,
-} from "@mui/material";
+import { Box, Divider, IconButton, Skeleton, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
@@ -22,6 +15,7 @@ import ImageDatapointCard from "src/sections/common/ImageDatapointCard";
 import { AudioPlaybackProvider } from "src/components/custom-audio/context-provider/AudioPlaybackContext";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import AddEvalsFeedbackDrawer from "./../EvalsFeedback/AddEvalsFeedbackDrawer";
+import SideDrawer from "src/components/side-drawer";
 
 const LogsDrawerChild = ({
   onClose,
@@ -130,7 +124,7 @@ const LogsDrawerChild = ({
             Evaluation Logs
           </Typography>
           <IconButton onClick={onClose} size="small">
-            <Iconify icon="akar-icons:cross" sx={{ color: "text.primary" }} />
+            <Iconify icon="solar:close-linear" sx={{ color: "text.primary" }} />
           </IconButton>
         </Box>
         <Box display={"flex"} gap="8px" flexWrap={"wrap"}>
@@ -182,7 +176,7 @@ const LogsDrawerChild = ({
         <Divider orientation="horizontal" />
       </Box>
       <Box display={"flex"} gap="16px" height="calc(100% - 80px)">
-        <Box sx={{ width: "100%" }}>
+        <Box sx={{ width: "100%", height: "100%" }}>
           <LogDrawerRight
             output={data?.output}
             error={data?.error_details || {}}
@@ -286,20 +280,16 @@ const LogsDrawer = ({
   });
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={open}
       variant="temporary"
       onClose={onClose}
+      size="lg"
       PaperProps={{
         sx: {
           height: "100vh",
-          width: "70%",
           position: "fixed",
           zIndex: 10,
-          boxShadow: "-10px 0px 100px #00000035",
-          borderRadius: "10px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -320,7 +310,7 @@ const LogsDrawer = ({
           evalOutputTypes={evalOutputTypes}
         />
       )}
-    </Drawer>
+    </SideDrawer>
   );
 };
 
@@ -354,7 +344,7 @@ const LoaderDrawer = ({ onClose }) => {
             sx={{ borderRadius: "4px" }}
           />
           <IconButton onClick={onClose} size="small">
-            <Iconify icon="akar-icons:cross" sx={{ color: "text.primary" }} />
+            <Iconify icon="solar:close-linear" sx={{ color: "text.primary" }} />
           </IconButton>
         </Box>
         <Box display={"flex"} gap="8px" flexWrap={"wrap"}>

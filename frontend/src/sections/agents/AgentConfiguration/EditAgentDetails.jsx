@@ -5,7 +5,15 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Box, Typography, Grid, Stack, Button } from "@mui/material";
+import {
+  Box,
+  Typography,
+  Grid,
+  Stack,
+  Button,
+  ToggleButton,
+  ToggleButtonGroup,
+} from "@mui/material";
 import PropTypes from "prop-types";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
@@ -26,15 +34,17 @@ import {
   defaultAuthMethodForProvider,
   VOICE_CHAT_PROVIDERS,
   INBOUND_OUTBOUND_COPY,
+  TARGET_SPEAKS_FIRST_COPY,
+  VOICE_TRANSPORT,
+  VOICE_TRANSPORT_COPY,
   isLiveKitProvider,
+  supportsConcurrency,
+  concurrencyFieldProps,
   validateLiveKitCredentials,
 } from "../constants";
 import { ShowComponent } from "src/components/show";
 import CustomTooltip from "src/components/tooltip";
-import { PROVIDER_CHOICES } from "../constants";
-import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
-import { copyToClipboard } from "src/utils/utils";
 import SvgColor from "src/components/svg-color";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
@@ -43,6 +53,8 @@ import { formatDistanceToNow } from "date-fns";
 import CustomModelDropdownControl from "src/components/custom-model-dropdown/CustomModelDropdownControl";
 import { MODEL_TYPES } from "../../develop-detail/RunPrompt/common";
 import { useAuthContext } from "src/auth/hooks";
+import { useCapabilities } from "src/hooks/useCapabilities";
+import ProviderConnectionHealth from "./ProviderConnectionHealth.jsx";
 
 const EditAgentDetails = ({
   control,
@@ -50,7 +62,10 @@ const EditAgentDetails = ({
   trigger,
   setValue,
   getValues,
+  clearErrors,
+  agentKind,
 }) => {
+  const isSourceAgent = agentKind === "source";
   const { orgLimit } = useAuthContext();
   const { agentDefinitionId } = useParams();
   const [lastFetchedAt, setLastFetchedAt] = useState(null);
@@ -65,6 +80,11 @@ const EditAgentDetails = ({
     control,
     name: "agentName",
     defaultValue: getValues("agentName"),
+  });
+  const voiceTransport = useWatch({
+    control,
+    name: "voiceTransport",
+    defaultValue: getValues("voiceTransport") || VOICE_TRANSPORT.WEBRTC,
   });
   const assistantId = useWatch({
     control,
@@ -211,11 +231,29 @@ const EditAgentDetails = ({
     }
   };
 
-  const canEnableObservability = Boolean(apiKey && assistantId);
+  const {
+    data: capabilities,
+    isLoading: isLoadingCapabilities,
+    isError: isCapabilitiesError,
+  } = useCapabilities();
+  const voiceProviderImportEnabled =
+    !isLoadingCapabilities &&
+    !isCapabilitiesError &&
+    capabilities?.voice_provider_import_enabled === true;
+  const voiceProviderImportUnavailable =
+    !isSourceAgent && !isLoadingCapabilities && !voiceProviderImportEnabled;
+
+  const canEnableObservability =
+    isSourceAgent ||
+    (voiceProviderImportEnabled && Boolean(apiKey && assistantId));
   const keysRequired = inbound === false;
   // "others" provider brings its own endpoint, so outbound has no
   // meaning (nothing to call). Lock the toggle to inbound.
   const outboundLocked = selectedProvider === "others";
+  // The form seeds an empty string, the API gives null, and a blank string is
+  // no provider either.
+  const hasProvider =
+    typeof selectedProvider === "string" && selectedProvider.trim() !== "";
 
   const { data: knowledgeBaseList } = useKnowledgeBaseList("", null);
 
@@ -234,10 +272,22 @@ const EditAgentDetails = ({
   );
 
   useEffect(() => {
-    if (observabilityEnabled && (!apiKey || !assistantId)) {
+    // A code agent has no key or assistant id to wait for.
+    if (isSourceAgent) return;
+    if (
+      observabilityEnabled &&
+      (!apiKey || !assistantId || voiceProviderImportUnavailable)
+    ) {
       setValue("observabilityEnabled", false);
     }
-  }, [apiKey, assistantId, observabilityEnabled, setValue]);
+  }, [
+    apiKey,
+    assistantId,
+    isSourceAgent,
+    observabilityEnabled,
+    setValue,
+    voiceProviderImportUnavailable,
+  ]);
 
   return (
     <Box>
@@ -393,7 +443,7 @@ const EditAgentDetails = ({
                     setValue("livekitApiSecret", "");
                     setValue("livekitAgentName", "");
                     setValue("livekitConfigJson", {});
-                    setValue("livekitMaxConcurrency", 2);
+                    setValue("livekitMaxConcurrency", 5);
                   }
                   // "others" provider has no outbound path (user's own
                   // endpoint, nothing for us to call), so snap back to
@@ -404,51 +454,6 @@ const EditAgentDetails = ({
                 }
               }}
             />
-            <ShowComponent condition={provider === PROVIDER_CHOICES.RETELL}>
-              <Stack
-                sx={{
-                  borderRadius: 0.5,
-                  bgcolor: "blue.o10",
-                  border: "1px solid",
-                  borderColor: "blue.200",
-                  p: 1,
-                  alignItems: "center",
-                }}
-                direction={"row"}
-                gap={1}
-              >
-                <Iconify icon="ci:info" sx={{ color: "blue.400" }} width={16} />
-                <Stack direction={"row"} gap={0.5}>
-                  <Typography typography={"s2_1"} color={"blue.500"}>
-                    Please add
-                  </Typography>
-                  <Typography
-                    typography={"s2_1"}
-                    onClick={() => {
-                      copyToClipboard(
-                        "https://api.futureagi.com/tracer/webhook",
-                      );
-                      enqueueSnackbar({
-                        message: "Copied to clipboard",
-                        variant: "success",
-                      });
-                    }}
-                    color={"blue.500"}
-                    sx={{
-                      textDecorationLine: "underline",
-                      ":hover": {
-                        cursor: "pointer",
-                      },
-                    }}
-                  >
-                    https://api.futureagi.com/tracer/webhook
-                  </Typography>
-                  <Typography typography={"s2_1"} color={"blue.500"}>
-                    to the Agent Level Webhook URL on Retell
-                  </Typography>
-                </Stack>
-              </Stack>
-            </ShowComponent>
             <ShowComponent
               condition={
                 selectedProvider !== "others" &&
@@ -461,7 +466,9 @@ const EditAgentDetails = ({
                     control={control}
                     fieldName="assistantId"
                     placeholder="asst_xxx"
-                    required={observabilityEnabled || keysRequired}
+                    required={
+                      (!isSourceAgent && observabilityEnabled) || keysRequired
+                    }
                     label="Assistant ID"
                     fullWidth
                     size="small"
@@ -476,7 +483,7 @@ const EditAgentDetails = ({
                     onChange={(e) => {
                       trigger("assistantId");
                       const value = e.target.value;
-                      if (apiKey && value && selectedProvider) {
+                      if (apiKey && value && hasProvider) {
                         debouncedMutate({
                           api_key: apiKey,
                           assistant_id: value,
@@ -486,27 +493,30 @@ const EditAgentDetails = ({
                       }
                     }}
                   />
-                  <Button
-                    variant="outlined"
-                    color="primary"
-                    disabled={isPending}
-                    sx={{
-                      flexShrink: 0,
-                    }}
-                    startIcon={
-                      <SvgColor
-                        src="/assets/icons/ic_refresh.svg"
-                        sx={{
-                          animation: isPending
-                            ? `${spin} 1s linear infinite`
-                            : "none",
-                        }}
-                      />
-                    }
-                    onClick={handleSyncWithProvider}
-                  >
-                    Sync with provider
-                  </Button>
+                  {/* A repo or upload agent has no provider, so nothing to sync with. */}
+                  <ShowComponent condition={hasProvider}>
+                    <Button
+                      variant="outlined"
+                      color="primary"
+                      disabled={isPending}
+                      sx={{
+                        flexShrink: 0,
+                      }}
+                      startIcon={
+                        <SvgColor
+                          src="/assets/icons/ic_refresh.svg"
+                          sx={{
+                            animation: isPending
+                              ? `${spin} 1s linear infinite`
+                              : "none",
+                          }}
+                        />
+                      }
+                      onClick={handleSyncWithProvider}
+                    >
+                      Sync with provider
+                    </Button>
+                  </ShowComponent>
                 </Stack>
                 <ShowComponent condition={isPending}>
                   <Box
@@ -515,7 +525,7 @@ const EditAgentDetails = ({
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 1,
-                      color: "blue.600",
+                      color: "status.info.fg",
                     }}
                   >
                     <SvgColor
@@ -541,12 +551,12 @@ const EditAgentDetails = ({
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 0.5,
-                      color: "green.600",
+                      color: "status.success.fg",
                     }}
                   >
                     <SvgColor
                       src="/assets/icons/ic_success_fill.svg"
-                      sx={{ width: 16, height: 16, color: "green.600" }}
+                      sx={{ width: 16, height: 16, color: "status.success.fg" }}
                     />
                     <Typography
                       typography={"s3"}
@@ -577,7 +587,7 @@ const EditAgentDetails = ({
                   },
                 }}
                 options={AUTH_METHODS_BY_PROVIDER[selectedProvider] || []}
-                required={observabilityEnabled}
+                required={!isSourceAgent && observabilityEnabled}
               />
             </ShowComponent>
             <ShowComponent
@@ -589,9 +599,12 @@ const EditAgentDetails = ({
               <FormTextFieldV2
                 control={control}
                 fieldName="apiKey"
+                fieldType="password"
                 placeholder="Enter API key"
                 label="Provider API Key"
-                required={observabilityEnabled || keysRequired}
+                required={
+                  (!isSourceAgent && observabilityEnabled) || keysRequired
+                }
                 error={errors && !!errors.apiKey?.message}
                 helperText={errors && errors.apiKey?.message}
                 fullWidth
@@ -599,7 +612,7 @@ const EditAgentDetails = ({
                 onChange={(e) => {
                   trigger("apiKey");
                   const value = e.target.value;
-                  if (assistantId && value && selectedProvider) {
+                  if (assistantId && value && hasProvider) {
                     debouncedMutate({
                       api_key: value,
                       assistant_id: assistantId,
@@ -618,7 +631,7 @@ const EditAgentDetails = ({
               fieldName="livekitUrl"
               placeholder="https://your-project.livekit.cloud"
               label="LiveKit Server URL"
-              required
+              required={!isSourceAgent}
               fullWidth
               size="small"
               error={errors && !!errors.livekitUrl?.message}
@@ -627,11 +640,13 @@ const EditAgentDetails = ({
             <FormTextFieldV2
               control={control}
               fieldName="livekitApiKey"
+              type="password"
               placeholder="APIxxxxxxxxxxxxxxxx"
               label="LiveKit API Key"
-              required
+              required={!isSourceAgent}
               fullWidth
               size="small"
+              autoComplete="new-password"
               error={errors && !!errors.livekitApiKey?.message}
               helperText={errors && errors.livekitApiKey?.message}
             />
@@ -641,9 +656,10 @@ const EditAgentDetails = ({
               placeholder="Paste the secret you copied when creating the key"
               label="LiveKit API Secret"
               type="password"
-              required
+              required={!isSourceAgent}
               fullWidth
               size="small"
+              autoComplete="new-password"
               error={errors && !!errors.livekitApiSecret?.message}
               helperText={errors && errors.livekitApiSecret?.message}
             />
@@ -654,7 +670,7 @@ const EditAgentDetails = ({
                   fieldName="livekitAgentName"
                   placeholder="e.g. test-agent"
                   label="Agent Name"
-                  required
+                  required={!isSourceAgent}
                   fullWidth
                   size="small"
                   error={errors && !!errors.livekitAgentName?.message}
@@ -674,20 +690,18 @@ const EditAgentDetails = ({
                 }
                 sx={{
                   minWidth: 120,
-                  height: 40,
                   whiteSpace: "nowrap",
-                  fontSize: 13,
                   borderColor:
                     livekitValidation === "valid"
-                      ? "success.main"
+                      ? "status.success.border"
                       : livekitValidation === "invalid"
-                        ? "error.main"
+                        ? "status.danger.border"
                         : "divider",
                   color:
                     livekitValidation === "valid"
-                      ? "success.main"
+                      ? "status.success.fg"
                       : livekitValidation === "invalid"
-                        ? "error.main"
+                        ? "status.danger.fg"
                         : "text.secondary",
                 }}
               >
@@ -701,7 +715,11 @@ const EditAgentDetails = ({
               </Button>
             </Stack>
             {livekitValidation === "invalid" && livekitValidationError && (
-              <Typography typography="s3" color="error.main" sx={{ mt: -1 }}>
+              <Typography
+                typography="s3"
+                color="status.danger.fg"
+                sx={{ mt: -1 }}
+              >
                 {livekitValidationError}
               </Typography>
             )}
@@ -715,6 +733,8 @@ const EditAgentDetails = ({
               multiline
               rows={6}
             />
+          </ShowComponent>
+          <ShowComponent condition={supportsConcurrency(selectedProvider)}>
             <FormTextFieldV2
               control={control}
               fieldName="livekitMaxConcurrency"
@@ -723,8 +743,7 @@ const EditAgentDetails = ({
               type="number"
               size="small"
               fullWidth
-              inputProps={{ min: 1, max: orgLimit }}
-              helperText={`Max simultaneous test calls. If you have multiple agent workers, set this to the total capacity across all workers (default: 5, max: ${orgLimit})`}
+              {...concurrencyFieldProps(orgLimit)}
             />
           </ShowComponent>
           <ShowComponent
@@ -794,7 +813,7 @@ const EditAgentDetails = ({
           <Box>
             <FormTextFieldV2
               label="Prompt/Chains"
-              required
+              required={!isSourceAgent}
               control={control}
               fieldName="description"
               placeholder="Describe the agent's purpose and functions"
@@ -814,11 +833,61 @@ const EditAgentDetails = ({
             />
           </Box>
         </Box>
+        {/* Call transport: decides whether a phone number is collected */}
+        <ShowComponent condition={agentType === AGENT_TYPES.VOICE}>
+          <Box
+            display="flex"
+            justifyContent="space-between"
+            alignItems="center"
+            gap={2}
+            border={"1px solid"}
+            borderColor={"background.neutral"}
+            borderRadius={"8px !important"}
+            bgcolor={"background.neutral"}
+            p={1.5}
+          >
+            <Box display={"flex"} flexDirection={"column"}>
+              <Typography
+                typography="s1"
+                fontWeight={"fontWeightMedium"}
+                color={"text.primary"}
+              >
+                {VOICE_TRANSPORT_COPY[voiceTransport]?.title}
+              </Typography>
+              <Typography
+                typography="s2_1"
+                fontWeight={"fontWeightRegular"}
+                color={"text.secondary"}
+              >
+                {VOICE_TRANSPORT_COPY[voiceTransport]?.description}
+              </Typography>
+            </Box>
+            <ToggleButtonGroup
+              value={voiceTransport}
+              exclusive
+              size="small"
+              onChange={(_, value) => {
+                if (!value) return;
+                setValue("voiceTransport", value);
+                if (value === VOICE_TRANSPORT.WEBRTC) {
+                  clearErrors(["countryCode", "contactNumber"]);
+                }
+              }}
+            >
+              <ToggleButton value={VOICE_TRANSPORT.WEBRTC}>
+                {VOICE_TRANSPORT_COPY[VOICE_TRANSPORT.WEBRTC].label}
+              </ToggleButton>
+              <ToggleButton value={VOICE_TRANSPORT.TELEPHONY}>
+                {VOICE_TRANSPORT_COPY[VOICE_TRANSPORT.TELEPHONY].label}
+              </ToggleButton>
+            </ToggleButtonGroup>
+          </Box>
+        </ShowComponent>
         {/* Contact Number and Pin Code */}
         <ShowComponent
           condition={
             agentType === AGENT_TYPES.VOICE &&
-            !isLiveKitProvider(selectedProvider)
+            voiceTransport === VOICE_TRANSPORT.TELEPHONY
           }
         >
           <Box>
@@ -958,13 +1027,6 @@ const EditAgentDetails = ({
                 arrow
                 size="small"
                 type="black"
-                slotProps={{
-                  tooltip: {
-                    sx: {
-                      maxWidth: "200px !important",
-                    },
-                  },
-                }}
               >
                 <Box>
                   <SwitchField
@@ -988,18 +1050,69 @@ const EditAgentDetails = ({
                 uses your own endpoint, which we can only receive calls into.
               </Typography>
             )}
+
+            <Box
+              display="flex"
+              justifyContent="space-between"
+              alignItems="center"
+              border={"1px solid"}
+              borderColor={"background.neutral"}
+              borderRadius={"8px !important"}
+              p={1.5}
+            >
+              <Box display={"flex"} flexDirection={"column"}>
+                <Typography
+                  typography="s1"
+                  fontWeight={"fontWeightMedium"}
+                  color={"text.primary"}
+                >
+                  {TARGET_SPEAKS_FIRST_COPY.title}
+                </Typography>
+                <Typography
+                  typography="s2_1"
+                  fontWeight={"fontWeightRegular"}
+                  color={"text.secondary"}
+                >
+                  {TARGET_SPEAKS_FIRST_COPY.description}
+                </Typography>
+              </Box>
+              <CustomTooltip
+                show={true}
+                title={TARGET_SPEAKS_FIRST_COPY.tooltip}
+                placement="bottom"
+                arrow
+                size="small"
+                type="black"
+              >
+                <Box>
+                  <SwitchField
+                    control={control}
+                    fieldName="targetSpeaksFirst"
+                    label=""
+                    labelPlacement="end"
+                  />
+                </Box>
+              </CustomTooltip>
+            </Box>
           </Stack>
         </ShowComponent>
         <ShowComponent
           condition={
-            agentType === AGENT_TYPES.VOICE &&
-            selectedProvider !== "others" &&
-            !isLiveKitProvider(selectedProvider)
+            isSourceAgent ||
+            (agentType === AGENT_TYPES.VOICE &&
+              selectedProvider !== "others" &&
+              !isLiveKitProvider(selectedProvider))
           }
         >
           <Stack>
             <CustomTooltip
-              title="You need to add api key and assistant id to enable observability"
+              title={
+                voiceProviderImportUnavailable
+                  ? isCapabilitiesError
+                    ? "Unable to verify whether provider-import observability is enabled on this deployment"
+                    : "Provider-import observability is unavailable on this deployment"
+                  : "You need to add api key and assistant id to enable observability"
+              }
               show={!canEnableObservability}
               size="small"
               arrow
@@ -1013,11 +1126,19 @@ const EditAgentDetails = ({
                 <FormCheckboxField
                   control={control}
                   fieldName="observabilityEnabled"
-                  label="Enable Observability"
+                  label={
+                    voiceProviderImportUnavailable
+                      ? "Enable Observability (Unavailable on this deployment)"
+                      : "Enable Observability"
+                  }
                   labelPlacement="end"
                   helperText={""}
                   defaultValue={true}
-                  onChange={() => trigger(["apiKey", "assistantId"])}
+                  onChange={() => {
+                    if (!isSourceAgent && voiceProviderImportEnabled) {
+                      trigger(["apiKey", "assistantId"]);
+                    }
+                  }}
                   disabled={!canEnableObservability}
                 />
               </span>
@@ -1028,8 +1149,15 @@ const EditAgentDetails = ({
               sx={{ marginLeft: 1 }}
               fontWeight="500"
             >
-              Enable if you want to monitor this agent
+              {voiceProviderImportUnavailable
+                ? isCapabilitiesError
+                  ? "Unable to verify whether provider-import observability is enabled on this deployment."
+                  : "Provider-import observability is unavailable on this deployment. Enable COLLECTOR_SERVICE_GRANTS_ENABLED=true in the backend environment to pull calls into Observe, or instrument your voice app directly with traceAI."
+                : "Enable if you want to monitor this agent"}
             </Typography>
+            {!isSourceAgent && (
+              <ProviderConnectionHealth agentDefinitionId={agentDefinitionId} />
+            )}
           </Stack>
         </ShowComponent>
       </Box>
@@ -1054,6 +1182,8 @@ EditAgentDetails.propTypes = {
   setValue: PropTypes.func,
   getValues: PropTypes.func,
   trigger: PropTypes.func,
+  clearErrors: PropTypes.func,
+  agentKind: PropTypes.string,
 };
 
 export default EditAgentDetails;

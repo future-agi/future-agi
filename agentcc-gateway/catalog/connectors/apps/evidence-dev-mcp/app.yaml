@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "evidence-dev-mcp"
+version: "1.0.0"
+name: "Evidence BI MCP"
+description: "Local BI-as-code MCP server building SQL-backed Markdown reports with Evidence."
+vendor:
+  name: "Evidence"
+  domains:
+    - "evidence.dev"
+eeCategory: "data"
+group: "other"
+categories:
+  - "bi-as-code"
+  - "markdown-bi"
+  - "reporting"
+tags:
+  - "evidence"
+  - "markdown-bi"
+  - "sql"
+  - "reports"
+docsUrl: "https://docs.evidence.dev"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.evidence.dev"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

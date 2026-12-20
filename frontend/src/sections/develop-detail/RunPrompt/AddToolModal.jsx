@@ -1,16 +1,14 @@
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
-import Iconify from "src/components/iconify";
 import HelperText from "../Common/HelperText";
 import { useForm } from "react-hook-form";
 import { FormCodeEditor } from "src/components/form-code-editor";
@@ -124,12 +122,9 @@ const AddToolChild = ({ editTool, onClose }) => {
             alignItems: "center",
           }}
         >
-          <Typography fontWeight={700} fontSize="18px">
+          <Typography fontWeight={600} fontSize="16px">
             {isEditMode ? "Edit tool" : "Configure a tool"}
           </Typography>
-          <IconButton onClick={onCloseClick}>
-            <Iconify icon="mdi:close" />
-          </IconButton>
         </Box>
       </DialogTitle>
       <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -185,9 +180,15 @@ AddToolChild.propTypes = {
 
 const AddToolModal = (props) => {
   return (
-    <Dialog open={props.open} onClose={props.onClose} maxWidth="md" fullWidth>
+    <ClosableDialog
+      open={props.open}
+      onClose={props.onClose}
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 960 } }}
+      fullWidth
+    >
       <AddToolChild {...props} />
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

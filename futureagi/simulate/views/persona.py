@@ -21,7 +21,12 @@ from tfc.utils.api_serializers import (
     ApiErrorWithDetailsResponseSerializer,
     ApiTextErrorResponseSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixin,
+    no_workspace_q,
+    reads_no_workspace_rows,
+    workspace_read_allowed,
+)
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
@@ -29,16 +34,21 @@ logger = structlog.get_logger(__name__)
 
 
 def accessible_persona_queryset(request):
-    """Return personas visible from the active organization/workspace context."""
-    user = request.user
-    organization = getattr(request, "organization", None) or user.organization
+    """Return personas visible from the active organization/workspace context.
+
+    System personas stay readable regardless of workspace state. Workspace
+    personas require an explicit request organization and either a matching
+    resolved request workspace or global workspace access (``no_workspace_q``).
+    """
+    queryset = Persona.no_workspace_objects.all()
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        return queryset.filter(persona_type=Persona.PersonaType.SYSTEM)
 
     workspace = getattr(request, "workspace", None)
-    if not workspace and user:
-        workspace = getattr(user, "workspace", None)
-
-    queryset = Persona.no_workspace_objects.all()
-    if workspace and organization:
+    if workspace is not None:
+        if not workspace_read_allowed(request, organization):
+            return queryset.filter(persona_type=Persona.PersonaType.SYSTEM)
         return queryset.filter(
             Q(persona_type=Persona.PersonaType.SYSTEM)
             | Q(
@@ -47,15 +57,17 @@ def accessible_persona_queryset(request):
                 workspace=workspace,
             )
         )
-    if organization:
-        return queryset.filter(
-            Q(persona_type=Persona.PersonaType.SYSTEM)
-            | Q(
+
+    return queryset.filter(
+        Q(persona_type=Persona.PersonaType.SYSTEM)
+        | (
+            Q(
                 persona_type=Persona.PersonaType.WORKSPACE,
                 organization=organization,
             )
+            & no_workspace_q(request, organization=organization)
         )
-    return queryset.filter(persona_type=Persona.PersonaType.SYSTEM)
+    )
 
 
 class PersonaViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
@@ -367,6 +379,9 @@ class PersonaViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         if workspace:
             queryset = queryset.filter(workspace=workspace)
+        elif reads_no_workspace_rows(request):
+            # Every workspace's personas only for an organization Admin or Owner.
+            queryset = queryset.none()
 
         serializer = PersonaListSerializer(queryset, many=True)
         return self._gm.success_response(serializer.data)
@@ -414,7 +429,19 @@ class PersonaViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if not new_name:
             return self._gm.bad_request("Name is required in the request payload")
 
-        # Check if persona with same name already exists in workspace
+        if not workspace and hasattr(request.user, "workspace"):
+            workspace = request.user.workspace
+
+        # Check if persona with same name already exists (system or workspace)
+        system_persona_exists = Persona.no_workspace_objects.filter(
+            name__iexact=new_name,
+            persona_type=Persona.PersonaType.SYSTEM,
+        ).exists()
+        if system_persona_exists:
+            return self._gm.bad_request(
+                "A system persona with this name already exists. Please choose a different name."
+            )
+
         if workspace:
             workspace_persona_exists = Persona.no_workspace_objects.filter(
                 name__iexact=new_name,
@@ -486,9 +513,9 @@ class PersonaDuplicateView(APIView):
     )
     def post(self, request, persona_id):
         """Duplicate a persona by ID"""
-        source_persona = accessible_persona_queryset(request).filter(
-            id=persona_id
-        ).first()
+        source_persona = (
+            accessible_persona_queryset(request).filter(id=persona_id).first()
+        )
         if not source_persona:
             return self._gm.bad_request("Persona not found")
 
@@ -504,7 +531,19 @@ class PersonaDuplicateView(APIView):
         if not new_name:
             return self._gm.bad_request("Name is required in the request payload")
 
-        # Check if persona with same name already exists in workspace
+        if not workspace and hasattr(request.user, "workspace"):
+            workspace = request.user.workspace
+
+        # Check if persona with same name already exists (system or workspace)
+        system_persona_exists = Persona.no_workspace_objects.filter(
+            name__iexact=new_name,
+            persona_type=Persona.PersonaType.SYSTEM,
+        ).exists()
+        if system_persona_exists:
+            return self._gm.bad_request(
+                "A system persona with this name already exists. Please choose a different name."
+            )
+
         if workspace:
             workspace_persona_exists = Persona.no_workspace_objects.filter(
                 name__iexact=new_name,

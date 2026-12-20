@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bloomberg-bpipe"
+version: "1.0.0"
+name: "Bloomberg Data License"
+description: "Institutional Bloomberg reference data, pricing, corporate actions, and BVAL fixed-income curves."
+vendor:
+  name: "Bloomberg"
+  domains:
+    - "bloomberg.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "market-data"
+  - "capital-markets"
+  - "institutional-data"
+tags:
+  - "bloomberg"
+  - "bpipe"
+  - "reference-data"
+  - "fixed-income"
+docsUrl: "https://data.bloomberg.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://data.bloomberg.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

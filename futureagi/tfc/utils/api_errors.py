@@ -40,6 +40,37 @@ class ApiErrorCode(StrEnum):
     # Domain-specific 413 variants: a specific cap was exceeded, so the FE can
     # distinguish "narrow your selection" from a generic request-too-large.
     ITEMS_TOO_LARGE = "items_too_large"
+    # Domain-specific codes a client can act on; each message lives in
+    # tfc/utils/error_codes.py under the same name in upper case.
+    USER_FILTER_REQUIRES_CURSOR = "user_filter_requires_cursor"
+    SCORE_PROJECT_MISMATCH = "score_project_mismatch"
+    DATASET_LIMIT_CHECK_FAILED = "dataset_limit_check_failed"
+    FILTER_VALUE_INVENTORY_TOO_BROAD = "filter_value_inventory_too_broad"
+    VIEWER_READ_ONLY = "viewer_read_only"
+    # An API key setting the gateway does not enforce yet; refused rather than
+    # stored, so a key never looks limited when it is not.
+    KEY_LIMIT_NOT_ENFORCED = "key_limit_not_enforced"
+    API_KEY_EXPIRED = "api_key_expired"
+    # Workspace settings as code (workspace_config) domain error codes.
+    PLAN_STALE = "plan_stale"
+    PLAN_ALREADY_APPLIED = "plan_already_applied"
+    APPLY_IN_PROGRESS = "apply_in_progress"
+    WORKSPACE_MISMATCH = "workspace_mismatch"
+    SOURCE_DRIFTED = "source_drifted"
+    SUPERSEDED = "superseded"
+    KIND_NOT_SUPPORTED = "kind_not_supported"
+    INVALID_DOCUMENT = "invalid_document"
+    AMBIGUOUS_NAME = "ambiguous_name"
+    AMBIGUOUS_PLAN_REF = "ambiguous_plan_ref"
+    IRREVERSIBLE_NOT_ACKNOWLEDGED = "irreversible_not_acknowledged"
+    KEY_BOUND_TO_WORKSPACE = "key_bound_to_workspace"
+    SOURCE_HAS_NO_MANAGED_SETTINGS = "source_has_no_managed_settings"
+    NOTHING_TO_ROLL_BACK = "nothing_to_roll_back"
+    NAME_TAKEN = "name_taken"
+    # Launch waitlist.
+    WAITLISTED = "waitlisted"
+    WAITLIST_RELEASE_PENDING = "waitlist_release_pending"
+    WAITLIST_POST_NOT_ALLOWED = "waitlist_post_not_allowed"
 
 
 API_ERROR_TYPE_CHOICES = [(item.value, item.value) for item in ApiErrorType]
@@ -53,6 +84,7 @@ ERROR_TYPE_BY_STATUS = {
     status.HTTP_409_CONFLICT: ApiErrorType.CONFLICT,
     status.HTTP_410_GONE: ApiErrorType.CLIENT_ERROR,
     status.HTTP_413_REQUEST_ENTITY_TOO_LARGE: ApiErrorType.CLIENT_ERROR,
+    status.HTTP_422_UNPROCESSABLE_ENTITY: ApiErrorType.CLIENT_ERROR,
     status.HTTP_429_TOO_MANY_REQUESTS: ApiErrorType.RATE_LIMIT,
     status.HTTP_500_INTERNAL_SERVER_ERROR: ApiErrorType.SERVER_ERROR,
     status.HTTP_503_SERVICE_UNAVAILABLE: ApiErrorType.SERVICE_UNAVAILABLE,
@@ -68,6 +100,7 @@ DEFAULT_CODE_BY_STATUS = {
     status.HTTP_409_CONFLICT: ApiErrorCode.CONFLICT,
     status.HTTP_410_GONE: ApiErrorCode.GONE,
     status.HTTP_413_REQUEST_ENTITY_TOO_LARGE: ApiErrorCode.REQUEST_TOO_LARGE,
+    status.HTTP_422_UNPROCESSABLE_ENTITY: ApiErrorCode.INVALID,
     status.HTTP_429_TOO_MANY_REQUESTS: ApiErrorCode.RATE_LIMITED,
     status.HTTP_500_INTERNAL_SERVER_ERROR: ApiErrorCode.SERVER_ERROR,
     status.HTTP_503_SERVICE_UNAVAILABLE: ApiErrorCode.SERVICE_UNAVAILABLE,
@@ -89,8 +122,38 @@ def stringify_error_value(value: Any) -> str:
     return str(value)
 
 
+def _is_indexed_mapping_errors(value: Mapping[object, object]) -> bool:
+    """Return True for DRF 3.18+ ListSerializer errors keyed by integer index."""
+    return (
+        bool(value)
+        and all(isinstance(key, int) for key in value)
+        and any(isinstance(item, Mapping) for item in value.values())
+    )
+
+
+def _flatten_indexed_mapping_errors(
+    indexed_items: list[tuple[int, object]],
+) -> dict[str, list[str]]:
+    indexed_details: dict[str, list[str]] = {}
+    for index, item in indexed_items:
+        if not isinstance(item, Mapping):
+            continue
+        for key, item_value in item.items():
+            indexed_key = f"{index}.{key}"
+            indexed_details[indexed_key] = (
+                [stringify_error_value(error) for error in item_value]
+                if isinstance(item_value, (list, tuple, set))
+                else [stringify_error_value(item_value)]
+            )
+    return indexed_details
+
+
 def error_details(value: Any) -> dict[str, list[str]] | None:
     if isinstance(value, Mapping):
+        if _is_indexed_mapping_errors(value):
+            indexed_details = _flatten_indexed_mapping_errors(list(value.items()))
+            if indexed_details:
+                return indexed_details
         return {
             str(key): (
                 [stringify_error_value(item) for item in item_value]
@@ -100,17 +163,7 @@ def error_details(value: Any) -> dict[str, list[str]] | None:
             for key, item_value in value.items()
         }
     if isinstance(value, (list, tuple)):
-        indexed_details = {}
-        for index, item in enumerate(value):
-            if not isinstance(item, Mapping):
-                continue
-            for key, item_value in item.items():
-                indexed_key = f"{index}.{key}"
-                indexed_details[indexed_key] = (
-                    [stringify_error_value(error) for error in item_value]
-                    if isinstance(item_value, (list, tuple, set))
-                    else [stringify_error_value(item_value)]
-                )
+        indexed_details = _flatten_indexed_mapping_errors(list(enumerate(value)))
         if indexed_details:
             return indexed_details
         return {"non_field_errors": [stringify_error_value(item) for item in value]}
@@ -121,6 +174,12 @@ def error_message(value: Any) -> str:
     if isinstance(value, str) or value is None:
         return value or "Request failed."
     if isinstance(value, Mapping):
+        if _is_indexed_mapping_errors(value):
+            parts = [
+                part for item in value.values() if (part := stringify_error_value(item))
+            ]
+            if parts:
+                return ", ".join(parts)
         for key in ("message", "detail", "error", "non_field_errors"):
             if key in value:
                 return stringify_error_value(value[key])
@@ -200,9 +259,10 @@ def build_error_envelope(
         resolved_code = default_code
     else:
         resolved_code = first_error_code(value, default_code)
-    resolved_type = error_type or ERROR_TYPE_BY_STATUS.get(
-        status_code, ApiErrorType.API_ERROR
-    ).value
+    resolved_type = (
+        error_type
+        or ERROR_TYPE_BY_STATUS.get(status_code, ApiErrorType.API_ERROR).value
+    )
     message = error_message(value)
 
     # When the caller passes a dict with an explicit ``error_code`` key (e.g.

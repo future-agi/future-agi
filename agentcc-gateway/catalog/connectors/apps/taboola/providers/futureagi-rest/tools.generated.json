@@ -1,0 +1,914 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.taboola.com/backstage-api/reference",
+    "sha256": "8a746fbbdff3a813746a56dba84771a7bb1e1ecf011fb99695e87a9639b067ae"
+  },
+  "tools": [
+    {
+      "name": "list_taboola_campaigns",
+      "title": "List Taboola taboola campaigns",
+      "description": "Retrieve a paginated list of taboola campaigns from Taboola.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/backstage/api/1.0/{account_id}/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum taboola campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_taboola_campaign",
+      "title": "Get Taboola taboola campaign",
+      "description": "Fetch full details for one Taboola taboola campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/backstage/api/1.0/{account_id}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Taboola taboola campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_taboola_campaign",
+      "title": "Create Taboola taboola campaign",
+      "description": "Create a new taboola campaign record in Taboola.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/backstage/api/1.0/{account_id}/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Native ad campaign name"
+          },
+          "branding_text": {
+            "type": "string",
+            "description": "Advertiser brand text"
+          },
+          "cpc": {
+            "type": "number",
+            "description": "Cost-per-click bid"
+          },
+          "spending_limit": {
+            "type": "number",
+            "description": "Monthly cap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "account_id",
+          "name",
+          "branding_text",
+          "cpc",
+          "spending_limit"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_taboola_campaign",
+      "title": "Update Taboola taboola campaign",
+      "description": "Update fields on an existing Taboola taboola campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/backstage/api/1.0/{account_id}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Taboola taboola campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Native ad campaign name"
+          },
+          "branding_text": {
+            "type": "string",
+            "description": "Advertiser brand text"
+          },
+          "cpc": {
+            "type": "number",
+            "description": "Cost-per-click bid"
+          },
+          "spending_limit": {
+            "type": "number",
+            "description": "Monthly cap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_taboola_campaign",
+      "title": "Delete Taboola taboola campaign",
+      "description": "Permanently delete a taboola campaign from Taboola.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/backstage/api/1.0/{account_id}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Taboola taboola campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_native_items",
+      "title": "List Taboola native items",
+      "description": "Retrieve a paginated list of native items from Taboola.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/backstage/api/1.0/{account_id}/campaigns/{campaign_id}/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Taboola campaign id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum native items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "campaign_id",
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_native_item",
+      "title": "Get Taboola native item",
+      "description": "Fetch full details for one Taboola native item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/backstage/api/1.0/{account_id}/campaigns/{campaign_id}/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Taboola campaign id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Taboola native item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "campaign_id",
+          "account_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_native_item",
+      "title": "Create Taboola native item",
+      "description": "Create a new native item record in Taboola.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/backstage/api/1.0/{account_id}/campaigns/{campaign_id}/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Taboola campaign id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "url": {
+            "type": "string",
+            "description": "Landing page URL"
+          },
+          "title": {
+            "type": "string",
+            "description": "Native headline"
+          },
+          "thumbnail_url": {
+            "type": "string",
+            "description": "Thumbnail image URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "campaign_id",
+          "account_id",
+          "url",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_native_item",
+      "title": "Update Taboola native item",
+      "description": "Update fields on an existing Taboola native item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/backstage/api/1.0/{account_id}/campaigns/{campaign_id}/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Taboola campaign id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Taboola native item identifier"
+          },
+          "url": {
+            "type": "string",
+            "description": "Landing page URL"
+          },
+          "title": {
+            "type": "string",
+            "description": "Native headline"
+          },
+          "thumbnail_url": {
+            "type": "string",
+            "description": "Thumbnail image URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "campaign_id",
+          "account_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_native_item",
+      "title": "Delete Taboola native item",
+      "description": "Permanently delete a native item from Taboola.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/backstage/api/1.0/{account_id}/campaigns/{campaign_id}/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Taboola campaign id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Taboola native item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "campaign_id",
+          "account_id",
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_conversion_rules",
+      "title": "List Taboola conversion rules",
+      "description": "Retrieve a paginated list of conversion rules from Taboola.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/backstage/api/1.0/{account_id}/universal_pixel/conversion_rule"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum conversion rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_conversion_rule",
+      "title": "Get Taboola conversion rule",
+      "description": "Fetch full details for one Taboola conversion rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/backstage/api/1.0/{account_id}/universal_pixel/conversion_rule/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Taboola conversion rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "account_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_conversion_rule",
+      "title": "Create Taboola conversion rule",
+      "description": "Create a new conversion rule record in Taboola.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/backstage/api/1.0/{account_id}/universal_pixel/conversion_rule"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Conversion rule title"
+          },
+          "event_name": {
+            "type": "string",
+            "description": "Pixel event name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "account_id",
+          "display_name",
+          "event_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_conversion_rule",
+      "title": "Update Taboola conversion rule",
+      "description": "Update fields on an existing Taboola conversion rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/backstage/api/1.0/{account_id}/universal_pixel/conversion_rule/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Taboola conversion rule identifier"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Conversion rule title"
+          },
+          "event_name": {
+            "type": "string",
+            "description": "Pixel event name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "account_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_publisher_bids",
+      "title": "List Taboola publisher bids",
+      "description": "Retrieve a paginated list of publisher bids from Taboola.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/backstage/api/1.0/{account_id}/campaigns/{campaign_id}/targeting/publisher_bid_modifier"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Taboola campaign id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum publisher bids per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "campaign_id",
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_publisher_bid",
+      "title": "Get Taboola publisher bid",
+      "description": "Fetch full details for one Taboola publisher bid by site_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/backstage/api/1.0/{account_id}/campaigns/{campaign_id}/targeting/publisher_bid_modifier/{site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Taboola campaign id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "site_id": {
+            "type": "string",
+            "description": "Taboola publisher bid identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "campaign_id",
+          "account_id",
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_publisher_bid",
+      "title": "Create Taboola publisher bid",
+      "description": "Create a new publisher bid record in Taboola.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/backstage/api/1.0/{account_id}/campaigns/{campaign_id}/targeting/publisher_bid_modifier"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Taboola campaign id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "target": {
+            "type": "string",
+            "description": "Publisher site slug"
+          },
+          "cpc_modification": {
+            "type": "number",
+            "description": "Bid multiplier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "campaign_id",
+          "account_id",
+          "target",
+          "cpc_modification"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_publisher_bid",
+      "title": "Update Taboola publisher bid",
+      "description": "Update fields on an existing Taboola publisher bid.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/backstage/api/1.0/{account_id}/campaigns/{campaign_id}/targeting/publisher_bid_modifier/{site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Taboola campaign id parameter"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "site_id": {
+            "type": "string",
+            "description": "Taboola publisher bid identifier"
+          },
+          "target": {
+            "type": "string",
+            "description": "Publisher site slug"
+          },
+          "cpc_modification": {
+            "type": "number",
+            "description": "Bid multiplier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "campaign_id",
+          "account_id",
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_taboola_campaign_summary",
+      "title": "Get Taboola campaign summary report",
+      "description": "Fetch clicks, impressions, spent, CTR, and CPA by date or publisher site.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/backstage/api/1.0/{account_id}/reports/campaign-summary/dimensions/{dimension}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "dimension": {
+            "type": "string",
+            "description": "day, campaign_breakdown, or site_breakdown"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "account_id",
+          "dimension",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "block_taboola_publishers",
+      "title": "Block Taboola publisher sites",
+      "description": "Add underperforming publisher domains to a campaign blocklist.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/backstage/api/1.0/{account_id}/campaigns/{campaign_id}/targeting/publisher_targeting/block"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Taboola account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "sites": {
+            "type": "array",
+            "description": "Publisher site slugs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://backstage.taboola.com",
+        "required": [
+          "account_id",
+          "campaign_id",
+          "sites"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -293,6 +293,28 @@ export default function useSaveDraft({ onCreateDraft } = {}) {
           );
         });
         if (!shouldProceed) return false;
+
+        // Another concurrent caller may have started or finished draft creation
+        // while awaiting the shared confirmation dialog.
+        if (draftCreationPromiseRef.current && debounceTimerRef.current) {
+          clearTimeout(debounceTimerRef.current);
+          const { currentAgent: latestAgent } =
+            useAgentPlaygroundStore.getState();
+          const elapsed = Date.now() - (firstCallTimeRef.current || 0);
+          const delay = elapsed >= MAX_WAIT_MS ? 0 : DEBOUNCE_MS;
+          debounceTimerRef.current = setTimeout(
+            () => executeDraftCreation(latestAgent?.id || graphId),
+            delay,
+          );
+          return draftCreationPromiseRef.current;
+        }
+        if (draftCreationPromiseRef.current) {
+          const result = await draftCreationPromiseRef.current;
+          return result === "created" ? true : result;
+        }
+        if (useAgentPlaygroundStore.getState().currentAgent?.is_draft) {
+          return true;
+        }
       }
 
       // Optimistically show Draft badge immediately and block tab navigation
