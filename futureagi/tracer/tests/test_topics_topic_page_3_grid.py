@@ -498,6 +498,54 @@ def test_the_cells_read_the_topics_facts_once(monkeypatch):
     assert cell(result, "A", "Q")["value"] == 0.7
 
 
+@pytest.mark.parametrize(
+    "measure_id", ["resolution_rate", "cost_per_session", "error_share"]
+)
+def test_the_one_read_gives_what_the_database_measure_gives(
+    observe_project, measure_id
+):
+    """The grid's one read of real facts (the fields the measure reads)
+    reduces to the value the measures module counts in the database, for
+    the whole topic and for a cell's units."""
+    now = datetime.now(UTC)
+    readings = [
+        ("resolved", {"cost_usd": 0.02}, False),
+        ("resolved", {"cost_usd": 0.04, "error_count": 1}, False),
+        ("unresolved", {"cost_usd": 0.08}, True),
+        ("escalated", {}, False),
+    ]
+    ids = []
+    for index, (outcome, metrics, failed) in enumerate(readings):
+        ids.append(f"grid-{index}")
+        store.upsert_fact(
+            observe_project,
+            "sessions",
+            ids[-1],
+            started_at=now - timedelta(hours=index + 1),
+            outcome=outcome,
+            metrics=metrics,
+            failure_present=failed,
+        )
+    window = (now - timedelta(days=1), now + timedelta(minutes=1))
+    crossing = SimpleNamespace(
+        project=observe_project, unit="sessions", window=window, ids=ids
+    )
+    by_unit = grid_service._fact_rows(crossing, measure_id)
+    rows = [row for found in by_unit.values() for row in found]
+    measures = grid_service.measures
+
+    def database(unit_ids):
+        facts = store.facts(
+            observe_project, unit="sessions", window=window, unit_ids=set(unit_ids)
+        )
+        return measures.value(measure_id, facts)
+
+    assert measures.reduce_python(measure_id, rows) == pytest.approx(database(ids))
+    some = ids[1:3]
+    picked = [row for uid in some for row in by_unit[store.canonical_unit_id(uid)]]
+    assert measures.reduce_python(measure_id, picked) == pytest.approx(database(some))
+
+
 def test_a_capped_topic_says_so(monkeypatch):
     install(monkeypatch, measure_topic(), truncated=True)
     assert run_grid()["truncated"] is True
