@@ -55,7 +55,9 @@ def test_create_custom_named_inputs_stay_row_inputs(auth_client):
 
 
 def test_create_default_template_keeps_empty_required_keys(auth_client):
-    template = _create_code_eval(auth_client, "default-code-eval", DEFAULT_TEMPLATE_CODE)
+    template = _create_code_eval(
+        auth_client, "default-code-eval", DEFAULT_TEMPLATE_CODE
+    )
     assert template.config["required_keys"] == []
     assert "function_params_schema" not in template.config
 
