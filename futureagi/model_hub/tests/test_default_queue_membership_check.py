@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import uuid
+from io import StringIO
 
 import pytest
+from django.core.management import call_command
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
@@ -127,3 +129,119 @@ def test_active_org_and_workspace_member_granted_default_queue_roles(
     assert annotator_row.deleted is False
     assert annotator_row.role == AnnotatorRole.ANNOTATOR.value
     assert annotator_row.roles == [AnnotatorRole.ANNOTATOR.value]
+
+
+def test_default_queue_create_skips_creator_membership_for_non_members(
+    organization, workspace
+):
+    former_org_member = create_workspace_member(
+        organization, workspace, email_prefix="create-former-org"
+    )
+    OrganizationMembership.no_workspace_objects.filter(
+        user=former_org_member, organization=organization
+    ).update(is_active=False)
+    former_org_member = User.objects.get(pk=former_org_member.pk)
+
+    removed_ws_member = create_workspace_member(
+        organization, workspace, email_prefix="create-removed-ws"
+    )
+    WorkspaceMembership.no_workspace_objects.filter(
+        user=removed_ws_member, workspace=workspace
+    ).update(is_active=False)
+    removed_ws_member = User.objects.get(pk=removed_ws_member.pk)
+
+    active_member = create_workspace_member(
+        organization, workspace, email_prefix="create-active-member"
+    )
+
+    former_queue = _create_default_queue(
+        organization, workspace, created_by=former_org_member
+    )
+    removed_ws_queue = _create_default_queue(
+        organization, workspace, created_by=removed_ws_member
+    )
+    active_queue = _create_default_queue(
+        organization, workspace, created_by=active_member
+    )
+
+    assert not AnnotationQueueAnnotator.all_objects.filter(
+        queue=former_queue, user=former_org_member
+    ).exists()
+    assert not AnnotationQueueAnnotator.all_objects.filter(
+        queue=removed_ws_queue, user=removed_ws_member
+    ).exists()
+
+    active_row = AnnotationQueueAnnotator.objects.get(
+        queue=active_queue, user=active_member, deleted=False
+    )
+    assert active_row.role == AnnotatorRole.MANAGER.value
+    assert active_row.normalized_roles == FULL_ACCESS_QUEUE_ROLES
+
+
+def test_backfill_annotation_queue_roles_skips_non_member_creators(
+    organization, workspace
+):
+    former_org_member = create_workspace_member(
+        organization, workspace, email_prefix="backfill-former-org"
+    )
+    OrganizationMembership.no_workspace_objects.filter(
+        user=former_org_member, organization=organization
+    ).update(is_active=False)
+    former_org_member = User.objects.get(pk=former_org_member.pk)
+
+    removed_ws_member = create_workspace_member(
+        organization, workspace, email_prefix="backfill-removed-ws"
+    )
+    WorkspaceMembership.no_workspace_objects.filter(
+        user=removed_ws_member, workspace=workspace
+    ).update(is_active=False)
+    removed_ws_member = User.objects.get(pk=removed_ws_member.pk)
+
+    active_member = create_workspace_member(
+        organization, workspace, email_prefix="backfill-active-member"
+    )
+
+    default_former_queue = _create_default_queue(
+        organization, workspace, created_by=former_org_member
+    )
+    default_removed_ws_queue = _create_default_queue(
+        organization, workspace, created_by=removed_ws_member
+    )
+    custom_former_queue = AnnotationQueue.no_workspace_objects.create(
+        is_default=False,
+        name=f"Custom - Backfill Test {uuid.uuid4().hex[:8]}",
+        description="Non-default queue for backfill membership test",
+        status=AnnotationQueueStatusChoices.ACTIVE.value,
+        organization=organization,
+        workspace=workspace,
+        created_by=former_org_member,
+    )
+    AnnotationQueueAnnotator.all_objects.filter(
+        queue=custom_former_queue, user=former_org_member
+    ).delete()
+
+    active_queue = _create_default_queue(
+        organization, workspace, created_by=active_member
+    )
+    AnnotationQueueAnnotator.all_objects.filter(
+        queue=active_queue, user=active_member
+    ).delete()
+
+    out = StringIO()
+    call_command("backfill_annotation_queue_roles", stdout=out)
+
+    assert not AnnotationQueueAnnotator.all_objects.filter(
+        queue=default_former_queue, user=former_org_member
+    ).exists()
+    assert not AnnotationQueueAnnotator.all_objects.filter(
+        queue=default_removed_ws_queue, user=removed_ws_member
+    ).exists()
+    assert not AnnotationQueueAnnotator.all_objects.filter(
+        queue=custom_former_queue, user=former_org_member
+    ).exists()
+
+    active_row = AnnotationQueueAnnotator.objects.get(
+        queue=active_queue, user=active_member, deleted=False
+    )
+    assert active_row.role == AnnotatorRole.MANAGER.value
+    assert active_row.normalized_roles == FULL_ACCESS_QUEUE_ROLES

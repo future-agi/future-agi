@@ -6,16 +6,20 @@ Usage:
     python manage.py backfill_annotation_queue_roles --dry-run
 """
 
+import structlog
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from model_hub.models.annotation_queues import (
     AnnotationQueue,
     AnnotationQueueAnnotator,
+    is_current_queue_scope_member,
     normalize_annotator_roles,
     primary_annotator_role,
 )
 from model_hub.models.choices import AnnotatorRole
+
+logger = structlog.get_logger(__name__)
 
 CREATOR_FULL_ACCESS_ROLES = [
     AnnotatorRole.MANAGER.value,
@@ -102,11 +106,19 @@ class Command(BaseCommand):
         created = 0
         queues = (
             AnnotationQueue.objects.filter(created_by__isnull=False)
-            .only("id", "created_by_id")
+            .select_related("created_by", "organization", "workspace")
             .iterator()
         )
 
         for queue in queues:
+            if not is_current_queue_scope_member(queue, queue.created_by):
+                logger.debug(
+                    "annotation_queue_creator_backfill_skipped_non_member",
+                    queue_id=str(queue.id),
+                    user_id=str(queue.created_by_id),
+                )
+                continue
+
             exists = AnnotationQueueAnnotator.objects.filter(
                 queue=queue,
                 user_id=queue.created_by_id,
