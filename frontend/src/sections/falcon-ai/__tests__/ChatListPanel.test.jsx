@@ -163,7 +163,9 @@ describe("ChatListPanel stream status does not wait for the history", () => {
 
   it("gives the message box back as soon as another chat is picked", async () => {
     useFalconStore.getState().setStreaming(true, "other-message");
-    vi.mocked(checkStreamStatus).mockImplementation(() => new Promise(() => {}));
+    vi.mocked(checkStreamStatus).mockImplementation(
+      () => new Promise(() => {}),
+    );
     vi.mocked(getConversation)
       .mockReset()
       .mockImplementation(() => new Promise(() => {}));

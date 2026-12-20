@@ -145,7 +145,9 @@ describe("FalconAIHeader history: picking a chat while an answer is being writte
 describe("FalconAIHeader history: a chat whose answer is still being written", () => {
   const status = (stream_status) => ({ result: { stream_status } });
   const kept = {
-    result: { messages: [{ id: "k1", role: "user", content: "Kept question" }] },
+    result: {
+      messages: [{ id: "k1", role: "user", content: "Kept question" }],
+    },
   };
 
   it("locks the picked chat behind Stop again", async () => {
