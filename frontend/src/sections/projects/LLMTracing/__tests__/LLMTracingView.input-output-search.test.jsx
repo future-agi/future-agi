@@ -331,6 +331,17 @@ const mountView = async () => {
 
 const toolbar = () => harness.toolbarProps.at(-1);
 
+// The first mount can render the toolbar in a pass that a lazy child then
+// suspends and discards, so retry on the latest committed props until the
+// search value reaches the toolbar.
+const search = (value) =>
+  waitFor(() => {
+    if (toolbar().inputOutputSearch !== value) {
+      act(() => toolbar().onInputOutputSearchChange(value));
+    }
+    expect(toolbar().inputOutputSearch).toBe(value);
+  });
+
 describe("LLMTracingView input/output search", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -349,9 +360,7 @@ describe("LLMTracingView input/output search", () => {
     expect(toolbar().inputOutputSearch).toBe("");
     expect(toolbar().inputOutputSearchTarget).toBe("primary");
 
-    act(() => toolbar().onInputOutputSearchChange("Needle_%"));
-
-    await waitFor(() => expect(toolbar().inputOutputSearch).toBe("Needle_%"));
+    await search("Needle_%");
     expect(searchLeaves(harness.traceGrids.primary.extraFilters)).toEqual([
       expect.objectContaining({
         column_id: "input_output",
@@ -366,12 +375,12 @@ describe("LLMTracingView input/output search", () => {
     expect(searchLeaves(harness.traceGrids.compare?.extraFilters)).toEqual([]);
 
     // A new term replaces the leaf; it never adds a second one.
-    act(() => toolbar().onInputOutputSearchChange("other"));
-    await waitFor(() => expect(toolbar().inputOutputSearch).toBe("other"));
-    expect(searchLeaves(harness.traceGrids.primary.extraFilters)).toHaveLength(1);
+    await search("other");
+    expect(searchLeaves(harness.traceGrids.primary.extraFilters)).toHaveLength(
+      1,
+    );
 
-    act(() => toolbar().onInputOutputSearchChange(""));
-    await waitFor(() => expect(toolbar().inputOutputSearch).toBe(""));
+    await search("");
     expect(searchLeaves(harness.traceGrids.primary.extraFilters)).toEqual([]);
   });
 
@@ -386,22 +395,21 @@ describe("LLMTracingView input/output search", () => {
         filter_value: "model-a",
       },
     };
-    act(() => toolbar().onApplyExtraFilters([model]));
-    await waitFor(() =>
-      expect(harness.traceGrids.primary.extraFilters).toEqual([model]),
-    );
+    await waitFor(() => {
+      if (harness.traceGrids.primary?.extraFilters?.length !== 1) {
+        act(() => toolbar().onApplyExtraFilters([model]));
+      }
+      expect(harness.traceGrids.primary.extraFilters).toEqual([model]);
+    });
 
-    act(() => toolbar().onInputOutputSearchChange("needle"));
-    await waitFor(() => expect(toolbar().inputOutputSearch).toBe("needle"));
+    await search("needle");
     expect(harness.traceGrids.primary.extraFilters).toEqual([
       model,
       expect.objectContaining({ column_id: "input_output" }),
     ]);
 
-    act(() => toolbar().onInputOutputSearchChange(""));
-    await waitFor(() =>
-      expect(harness.traceGrids.primary.extraFilters).toEqual([model]),
-    );
+    await search("");
+    expect(harness.traceGrids.primary.extraFilters).toEqual([model]);
   });
 
   it("edits the comparison graph's filters while its pane is selected", async () => {
@@ -410,12 +418,12 @@ describe("LLMTracingView input/output search", () => {
     await mountView();
     expect(toolbar().inputOutputSearchTarget).toBe("compare");
 
-    act(() => toolbar().onInputOutputSearchChange("compare text"));
-
-    await waitFor(() => expect(toolbar().inputOutputSearch).toBe("compare text"));
+    await search("compare text");
     expect(searchLeaves(harness.traceGrids.compare.extraFilters)).toEqual([
       expect.objectContaining({
-        filter_config: expect.objectContaining({ filter_value: "compare text" }),
+        filter_config: expect.objectContaining({
+          filter_value: "compare text",
+        }),
       }),
     ]);
     expect(searchLeaves(harness.traceGrids.primary.extraFilters)).toEqual([]);

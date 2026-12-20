@@ -113,7 +113,9 @@ def test_validator_is_the_shared_bound():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("builder_class", [ClickHouseFilterBuilder, ClickHouseFilterBuilderV2])
+@pytest.mark.parametrize(
+    "builder_class", [ClickHouseFilterBuilder, ClickHouseFilterBuilderV2]
+)
 @pytest.mark.parametrize("mode", ["trace", "span"])
 def test_direct_compilers_or_input_and_output_as_a_literal_needle(builder_class, mode):
     needle = "É_%'\\literal"
@@ -136,7 +138,9 @@ def test_direct_compilers_or_input_and_output_as_a_literal_needle(builder_class,
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("builder_class", [ClickHouseFilterBuilder, ClickHouseFilterBuilderV2])
+@pytest.mark.parametrize(
+    "builder_class", [ClickHouseFilterBuilder, ClickHouseFilterBuilderV2]
+)
 @pytest.mark.parametrize(
     "config",
     [{"filter_op": "equals"}, {"filter_value": "x" * 1025}, {"filter_value": " "}],
@@ -224,7 +228,9 @@ def test_plans_keep_sibling_parameters_separate():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("compiler", [compile_span_filter_plans, compile_trace_filter_plans])
+@pytest.mark.parametrize(
+    "compiler", [compile_span_filter_plans, compile_trace_filter_plans]
+)
 def test_plans_refuse_a_reshaped_leaf(compiler):
     with pytest.raises(UnsupportedFilterShapeError):
         compiler([search_filter(filter_op="equals")])
