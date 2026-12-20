@@ -319,7 +319,9 @@ def test_consumer_environment_scoped_group_and_cross_org_rejection():
                 consumer_mod.WorkspaceAccessGate,
                 "resolve",
                 AsyncMock(
-                    return_value=SimpleNamespace(ok=True, org_id=org_id, reason=None)
+                    return_value=SimpleNamespace(
+                        ok=True, org_id=org_id, reason=None, workspace=None
+                    )
                 ),
             ),
         ):
@@ -370,7 +372,9 @@ def test_consumer_environment_scoped_group_and_cross_org_rejection():
                 consumer_mod.WorkspaceAccessGate,
                 "resolve",
                 AsyncMock(
-                    return_value=SimpleNamespace(ok=True, org_id=org_id, reason=None)
+                    return_value=SimpleNamespace(
+                        ok=True, org_id=org_id, reason=None, workspace=None
+                    )
                 ),
             ),
         ):
@@ -389,7 +393,9 @@ def test_consumer_environment_scoped_group_and_cross_org_rejection():
                 consumer_mod.WorkspaceAccessGate,
                 "resolve",
                 AsyncMock(
-                    return_value=SimpleNamespace(ok=True, org_id=org_id, reason=None)
+                    return_value=SimpleNamespace(
+                        ok=True, org_id=org_id, reason=None, workspace=None
+                    )
                 ),
             ),
         ):

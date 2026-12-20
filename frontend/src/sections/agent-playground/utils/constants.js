@@ -111,3 +111,12 @@ export const MODEL_PARAMS_TOOLTIPS = {
   "Frequency Penalty":
     "How much to penalize new tokens based on their existing frequency in the text so far.",
 };
+
+export const DEFAULT_MAX_CONCURRENT_NODES = 10;
+export const MAX_CONCURRENT_NODES_ERROR =
+  "Step concurrency must be an integer greater than zero.";
+// The stored column is a PostgreSQL integer.
+export const MAX_CONCURRENT_NODES_LIMIT = 2147483647;
+export const MAX_CONCURRENT_NODES_TOO_LARGE_ERROR = `Step concurrency must be at most ${MAX_CONCURRENT_NODES_LIMIT}.`;
+export const MAX_CONCURRENT_NODES_SAVE_FAILED =
+  "Could not save step concurrency. Try again.";

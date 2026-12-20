@@ -65,6 +65,34 @@ class StandaloneEvalRequestError(ValueError):
         self.message = message
 
 
+SYNC_EVAL_TIMEOUT_CODE = "eval_sync_timeout"
+SYNC_EVAL_TIMEOUT_MESSAGE = (
+    "Synchronous batch stopped at the time limit before every item ran. "
+    "Finished items are in completed_results; resend only the items from "
+    "failed_index onward, or use is_async=true."
+)
+
+
+class StandaloneEvalTimeoutError(StandaloneEvalRequestError):
+    """A synchronous batch ran out of time before starting its next item.
+
+    Raised only between items: an item that started is always finished and
+    returned (it may already be charged), so ``completed_results`` holds every
+    charged item and ``failed_index`` is the first item that never ran.
+    """
+
+    def __init__(
+        self,
+        message: str = SYNC_EVAL_TIMEOUT_MESSAGE,
+        *,
+        completed_results: list[Any] | None = None,
+        failed_index: int | None = None,
+    ):
+        super().__init__(504, SYNC_EVAL_TIMEOUT_CODE, message)
+        self.completed_results = completed_results
+        self.failed_index = failed_index
+
+
 def _mark_log_row_error(api_call_log_row, reason):
     """Best effort: end the cost row in ERROR, never leave it PROCESSING.
 
@@ -1080,7 +1108,16 @@ def _run_batched_standalone_eval(
     *,
     organization=None,
     workspace_unpinned: bool = False,
+    timeout_seconds: float | None = None,
 ):
+    """Run a batch item by item, stopping at the first failed item.
+
+    ``timeout_seconds`` bounds the batch only between items: once the budget is
+    spent, the next item is not started and the batch stops with
+    ``StandaloneEvalTimeoutError`` carrying the completed (charged) items. An
+    item that has started always runs to completion, so a charged result is
+    never reported as timed out.
+    """
     results: list[Any] = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
         raise ValueError("Inputs must be a list")
@@ -1100,7 +1137,44 @@ def _run_batched_standalone_eval(
     if workspace_unpinned:
         hook["workspace_unpinned"] = True
 
+    deadline: float | None = None
+    if timeout_seconds is not None and timeout_seconds > 0:
+        deadline = time.monotonic() + timeout_seconds
+
+    template_id = str(getattr(eval_template, "id", "") or "")
+    template_name = getattr(eval_template, "name", "")
+
+    def _log_item_timing(index: int, started_at: float, outcome: str) -> None:
+        # Payload-free: ids, sizes and timings only, never inputs or outputs.
+        logger.info(
+            "sdk_standalone_eval_item_timed",
+            eval_template_id=template_id,
+            eval_name=template_name,
+            model=model,
+            item_index=index,
+            batch_size=num_items,
+            duration_ms=round((time.monotonic() - started_at) * 1000.0, 2),
+            outcome=outcome,
+        )
+
     for i in range(num_items):
+        if deadline is not None and time.monotonic() >= deadline:
+            logger.warning(
+                "sdk_standalone_eval_batch_timeout",
+                eval_template_id=template_id,
+                eval_name=template_name,
+                model=model,
+                completed_count=len(results),
+                failed_index=i,
+                batch_size=num_items,
+                timeout_seconds=timeout_seconds,
+            )
+            raise StandaloneEvalTimeoutError(
+                completed_results=results,
+                failed_index=i,
+            )
+
+        item_started_at = time.monotonic()
         try:
             input_item = {key: inputs[key][i] for key in keys}
             result = _run_standalone_eval(
@@ -1120,6 +1194,7 @@ def _run_batched_standalone_eval(
         except StandaloneEvaluationError as failure:
             refusal = input_too_large_refusal(failure)
             if refusal is None:
+                _log_item_timing(i, item_started_at, "error")
                 # The batch stops here: earlier items were graded and charged,
                 # this one was not charged, and later ones are not run.
                 failure.completed_results = results
@@ -1128,15 +1203,18 @@ def _run_batched_standalone_eval(
             # Refused before any model call and not charged: the item is its own
             # entry and the batch goes on. A 400 would be resent by the SDK
             # client, grading and charging the earlier items again.
+            _log_item_timing(i, item_started_at, "refused")
             results.append(_refused_batch_entry(eval_template, refusal))
             continue
         except Exception as failure:
+            _log_item_timing(i, item_started_at, "error")
             try:
                 failure.completed_results = results  # type: ignore[attr-defined]
                 failure.failed_index = i  # type: ignore[attr-defined]
             except (AttributeError, TypeError):
                 pass
             raise
+        _log_item_timing(i, item_started_at, "ok")
         results.append(result)
 
     return results
