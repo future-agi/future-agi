@@ -1,6 +1,13 @@
 import PropTypes from "prop-types";
 import { useMemo, useState } from "react";
-import { Box, Button, Stack, Typography, Collapse } from "@mui/material";
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Stack,
+  Typography,
+  Collapse,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 
 import ViewerLock from "../../components/ViewerLock";
@@ -11,14 +18,17 @@ import {
   isAdaptationYes,
 } from "src/pages/dashboard/harness/harnessShared";
 import AskUserQuestionCard from "./AskUserQuestionCard";
+import { StepSpinner } from "./BuilderProgress";
 import ChatMarkdown from "./ChatMarkdown";
 import NudgeCard from "./NudgeCard";
+import { groupTurnSteps, summarizeStepGroup } from "./stepGroups";
 
 const MONO = "ui-monospace, Menlo, monospace";
 
 // Module-local (not exported) so it can be shared by Step and Turn without
 // tripping react-refresh/only-export-components.
 const STEP_SHAPE = PropTypes.shape({
+  id: PropTypes.string,
   kind: PropTypes.oneOf([
     "think",
     "note",
@@ -27,6 +37,7 @@ const STEP_SHAPE = PropTypes.shape({
     "json",
     "ask",
     "group",
+    "activity",
     "error",
     "cancelled",
     "completed",
@@ -40,11 +51,14 @@ const STEP_SHAPE = PropTypes.shape({
   label: PropTypes.string,
   result: PropTypes.string,
   state: PropTypes.oneOf(["running", "completed", "failed", "interrupted"]),
+  stage: PropTypes.string,
   path: PropTypes.string,
   note: PropTypes.string,
   value: PropTypes.string,
   count: PropTypes.number,
   lines: PropTypes.arrayOf(PropTypes.string),
+  logLines: PropTypes.arrayOf(PropTypes.string),
+  logLineId: PropTypes.string,
   question: PropTypes.object,
   blockingInput: PropTypes.object,
   resolved: PropTypes.bool,
@@ -62,7 +76,12 @@ const STEP_SHAPE = PropTypes.shape({
 
 /* ── one turn ────────────────────────────────────────────────────────────── */
 
-export function Turn({ turn }) {
+export function Turn({ turn, onOpenLogs }) {
+  const groupedItems = useMemo(
+    () => groupTurnSteps(turn?.steps),
+    [turn?.steps],
+  );
+
   if (!turn) return null;
 
   if (turn.role === "user") {
@@ -115,15 +134,23 @@ export function Turn({ turn }) {
           {turn.title}
         </Typography>
       )}
-      {(turn.steps || []).map((step, i) => (
-        <div
-          key={step.id ?? i}
-          data-message-id={step.id ?? undefined}
-          data-answer-id={step.answerId}
-        >
-          <Step step={step} />
-        </div>
-      ))}
+      {groupedItems.map((item, i) =>
+        item.type === "group" ? (
+          <ActivityStepGroup
+            key={item.id}
+            steps={item.steps}
+            onOpenLogs={onOpenLogs}
+          />
+        ) : (
+          <div
+            key={item.step.id ?? i}
+            data-message-id={item.step.id ?? undefined}
+            data-answer-id={item.step.answerId}
+          >
+            <Step step={item.step} onOpenLogs={onOpenLogs} />
+          </div>
+        ),
+      )}
       {turn.card && (
         <Box
           sx={{
@@ -172,6 +199,137 @@ Turn.propTypes = {
       onAction: PropTypes.func,
     }),
   }),
+  onOpenLogs: PropTypes.func,
+};
+
+/* ── activity step group ─────────────────────────────────────────────────── */
+
+function ActivityStepGroup({ steps, onOpenLogs }) {
+  const [open, setOpen] = useState(false);
+  const meta = useMemo(() => summarizeStepGroup(steps), [steps]);
+  const isRunning = meta.status === "running";
+  const isFailed = meta.status === "failed";
+
+  return (
+    <Box data-testid="activity-step-group" data-state={meta.status}>
+      <Box
+        sx={{
+          borderRadius: "6px",
+          border: "1px solid",
+          borderColor: isFailed ? "status.danger.border" : "divider",
+          bgcolor: isFailed ? "status.danger.bg" : "background.neutral",
+        }}
+      >
+        <ButtonBase
+          data-testid="step-group-toggle"
+          aria-expanded={open}
+          onClick={() => setOpen((prev) => !prev)}
+          sx={{
+            width: "100%",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "flex-start",
+            gap: 1,
+            px: 1.25,
+            py: 0.75,
+            borderRadius: "6px",
+            textAlign: "left",
+            "&:hover": isFailed
+              ? {
+                  backgroundImage: (theme) =>
+                    `linear-gradient(${theme.palette.action.hover}, ${theme.palette.action.hover})`,
+                }
+              : { bgcolor: "action.hover" },
+            "&.Mui-focusVisible": {
+              outline: "2px solid",
+              outlineColor: "border.focus",
+              outlineOffset: 1,
+            },
+          }}
+        >
+          {isRunning ? (
+            <StepSpinner size={13} />
+          ) : isFailed ? (
+            <Iconify
+              icon="solar:danger-circle-bold"
+              width={14}
+              sx={{ color: "status.danger.solid", flexShrink: 0 }}
+            />
+          ) : (
+            <Iconify
+              icon="solar:check-circle-linear"
+              width={14}
+              sx={{ color: "status.success.solid", flexShrink: 0 }}
+            />
+          )}
+          <Typography
+            noWrap
+            sx={{
+              typography: "s1",
+              fontWeight: isFailed ? 500 : 400,
+              color: isFailed ? "status.danger.fg" : "text.secondary",
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            {meta.summary}
+          </Typography>
+          <Iconify
+            icon={
+              open
+                ? "solar:alt-arrow-down-linear"
+                : "solar:alt-arrow-right-linear"
+            }
+            width={12}
+            sx={{
+              color: isFailed ? "status.danger.fg" : "text.secondary",
+              flexShrink: 0,
+            }}
+          />
+        </ButtonBase>
+        {isFailed && !open && meta.failedDetail && (
+          <Typography
+            noWrap
+            data-testid="step-group-failed-detail"
+            sx={{
+              typography: "s2",
+              color: "status.danger.fg",
+              pl: 4,
+              pr: 1.25,
+              pb: 0.75,
+            }}
+          >
+            {meta.failedDetail}
+          </Typography>
+        )}
+      </Box>
+      <Collapse in={open} unmountOnExit>
+        <Stack
+          data-testid="step-group-list"
+          spacing={0.5}
+          sx={{
+            ml: 1.5,
+            mt: 0.75,
+            pl: 1.5,
+            borderLeft: "1px solid",
+            borderColor: isFailed ? "status.danger.border" : "divider",
+          }}
+        >
+          {steps.map((entry, idx) => (
+            <Step
+              key={entry.id ?? idx}
+              step={entry}
+              onOpenLogs={onOpenLogs}
+            />
+          ))}
+        </Stack>
+      </Collapse>
+    </Box>
+  );
+}
+ActivityStepGroup.propTypes = {
+  steps: PropTypes.arrayOf(STEP_SHAPE).isRequired,
+  onOpenLogs: PropTypes.func,
 };
 
 /* ── one step ────────────────────────────────────────────────────────────── */
@@ -206,7 +364,7 @@ function approvalRow({ resolved, answerText, answerFailed }) {
   return { role: "neutral", text: `You replied${reply}` };
 }
 
-export function Step({ step }) {
+export function Step({ step, onOpenLogs }) {
   const [open, setOpen] = useState(false);
 
   if (!step) return null;
@@ -260,32 +418,11 @@ export function Step({ step }) {
   }
 
   if (step.kind === "file") {
-    return (
-      <QuietRow role="success">
-        <Typography
-          sx={{
-            typography: "s1",
-            fontFamily: MONO,
-            flexShrink: 0,
-            maxWidth: "60%",
-            color: "text.primary",
-          }}
-        >
-          {step.path}
-        </Typography>
-        <Typography
-          noWrap
-          sx={{
-            typography: "s1",
-            color: "text.secondary",
-            flex: 1,
-            minWidth: 0,
-          }}
-        >
-          {step.note}
-        </Typography>
-      </QuietRow>
-    );
+    return <FileStep step={step} onOpenLogs={onOpenLogs} />;
+  }
+
+  if (step.kind === "activity") {
+    return <ActivityLineStep step={step} onOpenLogs={onOpenLogs} />;
   }
 
   if (step.kind === "json") {
@@ -336,6 +473,11 @@ export function Step({ step }) {
           >
             {step.value}
           </Typography>
+          <StepLogDetails
+            logLines={step.logLines}
+            logLineId={step.logLineId}
+            onOpenLogs={onOpenLogs}
+          />
         </Collapse>
       </Box>
     );
@@ -465,9 +607,271 @@ export function Step({ step }) {
     );
   }
 
-  return <ToolStep step={step} />;
+  return <ToolStep step={step} onOpenLogs={onOpenLogs} />;
 }
-Step.propTypes = { step: STEP_SHAPE };
+Step.propTypes = {
+  step: STEP_SHAPE,
+  onOpenLogs: PropTypes.func,
+};
+
+function StepLogDetails({ logLines, logLineId, onOpenLogs }) {
+  const hasLines = Array.isArray(logLines) && logLines.length > 0;
+  const canOpenLogs = Boolean(onOpenLogs && (logLineId || hasLines));
+  if (!hasLines && !canOpenLogs) return null;
+
+  return (
+    <Box
+      sx={{
+        ml: 3,
+        mt: 0.5,
+        mb: 0.5,
+        px: 1.5,
+        py: 1,
+        borderRadius: "4px",
+        bgcolor: "background.neutral",
+        border: "1px solid",
+        borderColor: "divider",
+      }}
+    >
+      {hasLines && (
+        <Typography
+          data-testid="tool-step-logs"
+          sx={{
+            typography: "s1",
+            fontFamily: MONO,
+            color: "text.secondary",
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
+            maxHeight: 240,
+            overflowY: "auto",
+          }}
+        >
+          {logLines.join("\n")}
+        </Typography>
+      )}
+      {canOpenLogs && (
+        <ButtonBase
+          data-testid="step-open-sandbox-logs"
+          onClick={() => onOpenLogs(logLineId ?? null)}
+          sx={{
+            mt: hasLines ? 0.75 : 0,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 0.5,
+            borderRadius: "4px",
+            px: 0.5,
+            py: 0.25,
+            color: "text.link",
+            "&:hover": { bgcolor: "action.hover" },
+            "&.Mui-focusVisible": {
+              outline: "2px solid",
+              outlineColor: "border.focus",
+              outlineOffset: 1,
+            },
+          }}
+        >
+          <Iconify icon="solar:document-text-linear" width={13} />
+          <Typography sx={{ typography: "s2", color: "inherit" }}>
+            Open sandbox logs
+          </Typography>
+        </ButtonBase>
+      )}
+    </Box>
+  );
+}
+StepLogDetails.propTypes = {
+  logLines: PropTypes.arrayOf(PropTypes.string),
+  logLineId: PropTypes.string,
+  onOpenLogs: PropTypes.func,
+};
+
+function FileStep({ step, onOpenLogs }) {
+  const [open, setOpen] = useState(false);
+  const role = TOOL_ROLE[step.state] || "success";
+  const hasLogs = Array.isArray(step.logLines) && step.logLines.length > 0;
+  const expandable = Boolean(
+    hasLogs || (onOpenLogs && step.logLineId),
+  );
+
+  const row = (
+    <QuietRow role={role}>
+      <Typography
+        sx={{
+          typography: "s1",
+          fontFamily: MONO,
+          flexShrink: 0,
+          maxWidth: "60%",
+          color: "text.primary",
+        }}
+      >
+        {step.path}
+      </Typography>
+      <Typography
+        noWrap
+        sx={{
+          typography: "s1",
+          color: "text.secondary",
+          flex: 1,
+          minWidth: 0,
+        }}
+      >
+        {step.note}
+      </Typography>
+      {expandable && (
+        <Iconify
+          icon={
+            open
+              ? "solar:alt-arrow-down-linear"
+              : "solar:alt-arrow-right-linear"
+          }
+          width={12}
+          sx={{ flexShrink: 0, color: "text.secondary" }}
+        />
+      )}
+    </QuietRow>
+  );
+
+  if (!expandable) return row;
+
+  const toggle = () => setOpen((prev) => !prev);
+  return (
+    <Box>
+      <Box
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        aria-label={step.path}
+        onClick={toggle}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            toggle();
+          }
+        }}
+        sx={{
+          cursor: "pointer",
+          borderRadius: "4px",
+          outline: "none",
+          "&:hover, &:focus-visible": { bgcolor: "action.hover" },
+        }}
+      >
+        {row}
+      </Box>
+      <Collapse in={open} unmountOnExit>
+        <StepLogDetails
+          logLines={step.logLines}
+          logLineId={step.logLineId}
+          onOpenLogs={onOpenLogs}
+        />
+      </Collapse>
+    </Box>
+  );
+}
+FileStep.propTypes = {
+  step: STEP_SHAPE,
+  onOpenLogs: PropTypes.func,
+};
+
+function ActivityLineStep({ step, onOpenLogs }) {
+  const [open, setOpen] = useState(false);
+  const role = step.state === "failed" ? "danger" : "neutral";
+  const hasLogs = Array.isArray(step.logLines) && step.logLines.length > 0;
+  const expandable = Boolean(
+    step.result || hasLogs || (onOpenLogs && step.logLineId),
+  );
+
+  const row = (
+    <QuietRow role={role}>
+      <Typography
+        sx={{
+          typography: "s1",
+          color: step.state === "failed" ? "status.danger.fg" : "text.secondary",
+          fontFamily: MONO,
+          flex: 1,
+          minWidth: 0,
+        }}
+      >
+        {step.text}
+      </Typography>
+      {expandable && (
+        <Iconify
+          icon={
+            open
+              ? "solar:alt-arrow-down-linear"
+              : "solar:alt-arrow-right-linear"
+          }
+          width={12}
+          sx={{ flexShrink: 0, color: "text.secondary" }}
+        />
+      )}
+    </QuietRow>
+  );
+
+  if (!expandable) return row;
+
+  const toggle = () => setOpen((prev) => !prev);
+  return (
+    <Box>
+      <Box
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        aria-label={step.text}
+        onClick={toggle}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            toggle();
+          }
+        }}
+        sx={{
+          cursor: "pointer",
+          borderRadius: "4px",
+          outline: "none",
+          "&:hover, &:focus-visible": { bgcolor: "action.hover" },
+        }}
+      >
+        {row}
+      </Box>
+      <Collapse in={open} unmountOnExit>
+        {step.result && (
+          <Typography
+            data-testid="tool-step-output"
+            sx={{
+              ml: 3,
+              mt: 0.5,
+              mb: 0.5,
+              px: 1.5,
+              py: 1,
+              borderRadius: "4px",
+              typography: "s1",
+              fontFamily: MONO,
+              color: "text.secondary",
+              whiteSpace: "pre-wrap",
+              overflowWrap: "anywhere",
+              maxHeight: 320,
+              overflowY: "auto",
+              bgcolor: "background.neutral",
+              border: "1px solid",
+              borderColor: "divider",
+            }}
+          >
+            {step.result}
+          </Typography>
+        )}
+        <StepLogDetails
+          logLines={step.logLines}
+          logLineId={step.logLineId}
+          onOpenLogs={onOpenLogs}
+        />
+      </Collapse>
+    </Box>
+  );
+}
+ActivityLineStep.propTypes = {
+  step: STEP_SHAPE,
+  onOpenLogs: PropTypes.func,
+};
 
 // Pretty-print a tool result that is JSON; anything else is shown as written.
 function formatToolOutput(text) {
@@ -486,15 +890,18 @@ function formatToolOutput(text) {
 // finished call is collapsed to a one-line preview and opens to its full output
 // on click (or Enter/Space). There are no inputs to show: the conversation
 // events carry only the tool name and its result.
-function ToolStep({ step }) {
+function ToolStep({ step, onOpenLogs }) {
   const [open, setOpen] = useState(false);
   const role = TOOL_ROLE[step.state] || "success";
   const running = step.state === "running";
-  const expandable = !running && !!step.result;
+  const hasLogs = Array.isArray(step.logLines) && step.logLines.length > 0;
+  const hasOpenLogs = Boolean(onOpenLogs && step.logLineId);
+  const hasResult = Boolean(step.result);
+  const expandable = !running && (hasResult || hasLogs || hasOpenLogs);
   // Formatted once per result: every turn re-renders on each keystroke and poll.
   const output = useMemo(
-    () => (expandable ? formatToolOutput(step.result) : null),
-    [expandable, step.result],
+    () => (hasResult && !running ? formatToolOutput(step.result) : null),
+    [hasResult, running, step.result],
   );
 
   const row = (
@@ -568,34 +975,44 @@ function ToolStep({ step }) {
         {row}
       </Box>
       <Collapse in={open} unmountOnExit>
-        <Typography
-          data-testid="tool-step-output"
-          sx={{
-            ml: 3,
-            mt: 0.5,
-            mb: 0.5,
-            px: 1.5,
-            py: 1,
-            borderRadius: "4px",
-            typography: "s1",
-            fontFamily: MONO,
-            color: "text.secondary",
-            whiteSpace: "pre-wrap",
-            overflowWrap: "anywhere",
-            maxHeight: 320,
-            overflowY: "auto",
-            bgcolor: "background.neutral",
-            border: "1px solid",
-            borderColor: "divider",
-          }}
-        >
-          {output}
-        </Typography>
+        {output !== null && (
+          <Typography
+            data-testid="tool-step-output"
+            sx={{
+              ml: 3,
+              mt: 0.5,
+              mb: 0.5,
+              px: 1.5,
+              py: 1,
+              borderRadius: "4px",
+              typography: "s1",
+              fontFamily: MONO,
+              color: "text.secondary",
+              whiteSpace: "pre-wrap",
+              overflowWrap: "anywhere",
+              maxHeight: 320,
+              overflowY: "auto",
+              bgcolor: "background.neutral",
+              border: "1px solid",
+              borderColor: "divider",
+            }}
+          >
+            {output}
+          </Typography>
+        )}
+        <StepLogDetails
+          logLines={step.logLines}
+          logLineId={step.logLineId}
+          onOpenLogs={onOpenLogs}
+        />
       </Collapse>
     </Box>
   );
 }
-ToolStep.propTypes = { step: STEP_SHAPE };
+ToolStep.propTypes = {
+  step: STEP_SHAPE,
+  onOpenLogs: PropTypes.func,
+};
 
 /* ── step-row primitive ──────────────────────────────────────────────────── */
 
