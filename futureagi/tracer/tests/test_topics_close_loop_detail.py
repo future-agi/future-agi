@@ -56,7 +56,8 @@ def test_a_goal_back_before_a_drop_names_the_level_and_the_window(
     result = read(observe_project, refunds)
 
     assert result["goal"] == pytest.approx(0.8)
-    assert result["goal_why"] == "the 80% of the previous 7 days"
+    # In the overview's words, so both views give one reason.
+    assert result["goal_why"] == "the 80% of the week before"
 
 
 def test_with_no_compare_the_reason_names_the_period_the_goal_reads(
@@ -159,7 +160,7 @@ def test_a_falls_short_topic_that_grew_goes_back_to_the_level_before(
     goal = result["count_goal"]
     assert goal["now"] == pytest.approx(20)
     assert goal["goal"] == 10
-    assert goal["why"] == "the level of the previous 7 days: 10 a day"
+    assert goal["why"] == "the level of the week before: 10 a day"
 
 
 def test_no_count_goal_on_a_want_topic(observe_project, config):

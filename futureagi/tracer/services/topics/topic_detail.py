@@ -1594,19 +1594,16 @@ def _goal_previous(ctx):
     return measure_value(ctx.measure_id, facts) if facts.exists() else None
 
 
-def _goal_before(ctx) -> str:
-    """The level a goal goes back to, as its reason names it: "before
-    Prompt v2.4" against a release, "of the previous 7 days" against a
-    window, and with no compare the period the goal reads ("of the 7 days
-    before")."""
+def _goal_before(ctx, changes) -> str:
+    """The level a goal goes back to, as its reason names it, in the change
+    cards' words (``changes.goal_before_words``) so the overview and this
+    page say the same: "before Prompt v2.4" against a release, "of the week
+    before" against the 7 days before, and with no compare the period the
+    goal reads ("of the 7 days before")."""
     if ctx.compare != "none":
-        cw = ctx.cw
-        marker = cw.get("marker")
-        if isinstance(marker, dict) and marker.get("name"):
-            return f"before {marker['name']}"
-        label = str(cw.get("label") or "").strip()
-        if label:
-            return f"of the {label[:1].lower()}{label[1:]}"
+        words = getattr(changes, "goal_before_words", None)
+        if words is not None:
+            return str(words(ctx.window, ctx.cw))
     return f"of the {COMPARE_DAYS[goal_compare(ctx.window)]} days before"
 
 
@@ -1642,7 +1639,9 @@ def _count_goal(ctx, changes) -> dict | None:
         "now": round(per, 2),
         "previous": round(previous, 2) if previous is not None else None,
         "goal": changes.count_goal(per, previous),
-        "why": changes.count_goal_why(per, previous, before=_goal_before(ctx)),
+        "why": changes.count_goal_why(
+            per, previous, before=_goal_before(ctx, changes)
+        ),
     }
 
 
@@ -1685,7 +1684,7 @@ def _goal(ctx) -> dict:
         average,
         higher,
         many=ctx.unit_label["many"],
-        before=_goal_before(ctx),
+        before=_goal_before(ctx, changes),
     )
     return out
 

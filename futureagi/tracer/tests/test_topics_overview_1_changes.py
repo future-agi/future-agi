@@ -517,6 +517,48 @@ def test_the_cost_card_without_a_cheaper_model_has_no_estimate(observe_project):
     assert card["value"]["before"] is None
 
 
+def test_the_cheaper_route_comes_before_worst_on_cards(observe_project, monkeypatch):
+    # The design's coding overview: a drop, a new topic, then the cost card
+    # (data.js whatChanged). Two "worst on" topics filled the last slots
+    # before, so the cheaper route never showed.
+    live(observe_project)
+    fresh = topic(observe_project, "Fix CI", first_seen_at=NOW - timedelta(days=2))
+    many(observe_project, fresh, 40, 30)
+    for name, resolved in (("Speak to a nurse", 20), ("Billing question", 30)):
+        worse = topic(observe_project, name)
+        many(observe_project, worse, 100, resolved)
+        many(observe_project, worse, 100, resolved, started_at=LAST_WEEK)
+    status = topic(observe_project, "Order status")
+    many(
+        observe_project,
+        status,
+        200,
+        200,
+        metrics={"cost_usd": 0.1},
+        attrs={"model": "big"},
+    )
+    monkeypatch.setattr(
+        split,
+        "suggest",
+        lambda *args, **kwargs: [
+            {
+                "gap": -0.11,
+                "why": "language = English is 11 points lower than the rest",
+                "label": "English",
+            }
+        ],
+    )
+
+    result = cards(observe_project)
+
+    assert [card["kind"] for card in result["cards"]] == [
+        "new",
+        "cost",
+        "concentration",
+    ]
+    assert by_topic(result)[str(status.id)]["chip"] == "costs_most"
+
+
 def test_a_count_story_leads_though_its_rate_fell(observe_project):
     # Two and a half times as many a day, though fewer of them end badly:
     # on falls short the count is the story, so it still leads with

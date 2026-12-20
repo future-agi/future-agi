@@ -5,7 +5,7 @@ topics did in the window against the compare window, all recomputed on the
 filtered units (F123):
 
 - built-in lenses use the story kinds in their priority order
-  (want: regression, new, unmet, silent, concentration, cost, grew/fewer,
+  (want: regression, new, unmet, silent, cost, concentration, grew/fewer,
   most_unresolved; short: regression (a count), silent, unmet, peaks,
   concentration, grew/fewer, most_unresolved);
 - the feel lens and custom lenses use the generated set: the biggest drops
@@ -75,13 +75,17 @@ KIND_CHIP = {
 }
 NOT_HERO = frozenset({"cost", "unmet", "new", "mix_changed"})
 PRIORITY = {
+    # The cheaper route comes before "worst on": the design's coding
+    # overview shows a drop, a new topic and the cost card (data.js
+    # whatChanged), and two concentrated topics would otherwise always fill
+    # the last slots.
     "want": (
         "regression",
         "new",
         "unmet",
         "silent",
-        "concentration",
         "cost",
+        "concentration",
         "volume",
         "most_unresolved",
     ),
@@ -150,6 +154,19 @@ def _period_words(window, compared: dict | None = None) -> tuple[str, str]:
     return "this period", (
         "as long in the 30 days before" if longer else "the period before"
     )
+
+
+def goal_before_words(window, compared: dict | None) -> str:
+    """The level a goal goes back to, as its tooltip names it, in the same
+    words on the overview's cards and on the topic page: before the release
+    the changes are measured against, else the period before ("of the week
+    before"; "of the 30 days before" for a longer compare)."""
+    marker = compared.get("marker") if isinstance(compared, dict) else None
+    if isinstance(marker, dict) and marker.get("name"):
+        return f"before {marker['name']}"
+    if analytics.count_scale(compared) != 1:
+        return "of the 30 days before"
+    return f"of {_period_words(window, compared)[1]}"
 
 
 # ── Goals (overview.js:607-678) ─────────────────────────────────────────────
@@ -796,18 +813,7 @@ def _cards_body(
             1.0, (compared["end"] - compared["start"]).total_seconds() / 86400
         )
     project_rates = context.get("base_rates") or analytics.project_rates(now)
-    # The level a goal goes back to, as its tooltip names it: before the
-    # release the changes are measured against, else the period before.
-    compared_marker = compared.get("marker") if isinstance(compared, dict) else None
-    goal_before = (
-        f"before {compared_marker['name']}"
-        if isinstance(compared_marker, dict) and compared_marker.get("name")
-        else (
-            "of the 30 days before"
-            if analytics.count_scale(compared) != 1
-            else f"of {period_before}"
-        )
-    )
+    goal_before = goal_before_words(window, compared)
 
     span = (end - timedelta(days=analytics.DAILY_DAYS), end)
     # A release is looked for over the days the card's chart draws, or the
