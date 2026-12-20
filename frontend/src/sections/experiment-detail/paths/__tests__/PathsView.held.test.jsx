@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import axios, { endpoints } from "src/utils/axios";
 import ExperimentPaths from "src/pages/dashboard/Develop/ExperimentPaths";
 import PathsView from "../PathsView";
@@ -69,8 +69,18 @@ afterEach(() => {
 });
 
 describe("PathsView when endpoints.develop.r4.runPaths is absent", () => {
+  // The paths route is served, so its entry exists; remove it here to cover a
+  // backend build that does not serve it.
+  let savedRunPaths;
+  beforeEach(() => {
+    savedRunPaths = endpoints.develop.r4.runPaths;
+    delete endpoints.develop.r4.runPaths;
+  });
+  afterEach(() => {
+    endpoints.develop.r4.runPaths = savedRunPaths;
+  });
+
   it("renders the not-in-release notice without throwing or requesting paths", () => {
-    expect(endpoints.develop.r4.runPaths).toBeUndefined();
     const getSpy = vi.spyOn(axios, "get");
 
     renderApp(
@@ -94,7 +104,6 @@ describe("PathsView when endpoints.develop.r4.runPaths is absent", () => {
   });
 
   it("renders ExperimentPaths with the real PathsView when an experiment has runs", () => {
-    expect(endpoints.develop.r4.runPaths).toBeUndefined();
     const getSpy = vi.spyOn(axios, "get");
 
     renderApp(
@@ -114,7 +123,6 @@ describe("PathsView when endpoints.develop.r4.runPaths is absent", () => {
   });
 
   it("renders the not-in-release notice when an experiment has no runs yet", () => {
-    expect(endpoints.develop.r4.runPaths).toBeUndefined();
     const getSpy = vi.spyOn(axios, "get");
 
     renderApp(

@@ -1935,6 +1935,12 @@ export const endpoints = {
         apiPath("/model-hub/r4/runs/{run_id}/activity/", { run_id: runId }),
       runControl: (runId) =>
         apiPath("/model-hub/r4/runs/{run_id}/control/", { run_id: runId }),
+      runPaths: (runId) =>
+        apiPath("/model-hub/r4/runs/{run_id}/paths/", { run_id: runId }),
+      voiceSummary: (datasetId) =>
+        apiPath("/model-hub/r4/datasets/{dataset_id}/voice-summary/", {
+          dataset_id: datasetId,
+        }),
     },
     // Dataset collaboration, review corrections, invites and public review links
     // (api/develop/row-collab.js, api/develop/review.js, api/develop/review-links.js).
