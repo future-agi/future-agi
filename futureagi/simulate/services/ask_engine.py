@@ -2688,9 +2688,7 @@ def _decision_distribution(metadata: Any) -> dict[str, float] | None:
         dist = block.get("distribution")
         if isinstance(dist, dict) and dist:
             cleaned = {
-                str(k): float(v)
-                for k, v in dist.items()
-                if isinstance(v, (int, float))
+                str(k): float(v) for k, v in dist.items() if isinstance(v, (int, float))
             }
             if cleaned:
                 return cleaned
