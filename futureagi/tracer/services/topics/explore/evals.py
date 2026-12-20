@@ -47,9 +47,6 @@ TITLE = "Evals vs users"
 MISS_POINTS = 0.05
 MISS_SHARE = 0.3
 BOTH_LOW = 0.10
-# On a topic page: the eval sits this much further above users than it does
-# across the project (eval minus resolved, against the project's own spread).
-TOPIC_MISS_GAP = 0.25
 MIN_N = 30
 SHORT_NAME_WORDS = 3
 UNIT_DATA_BATCH = 500
@@ -278,20 +275,6 @@ def shape_evals(
                 "eval_changed": eval_changed,
             }
         )
-    if topic_scoped:
-        # A topic page answers for one topic, so a wide gap is a miss even
-        # where the eval fell with users: on a falls-short topic almost no
-        # session ends resolved (3%), and an eval passing half of them (54%)
-        # dropped "with" users only by the overview's relative rule.
-        for item in items:
-            if (
-                item["chip"] in (None, CHIP_BOTH_LOW)
-                and not is_other(item["name"])
-                and item["gap"] >= TOPIC_MISS_GAP
-                and item["sessions"] >= MIN_N
-                and item["scored"] >= MIN_N
-            ):
-                item["chip"] = CHIP_MISSED
     items.sort(key=sort_key)
     missed = [i for i in items if i["chip"] == CHIP_MISSED]
     extra["more_tracking"] = sum(1 for i in items[1:] if i["chip"] != CHIP_MISSED)
