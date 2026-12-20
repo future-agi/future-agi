@@ -3711,6 +3711,13 @@ class TestExecutor:
                         test_execution_record.updated_at = now
                         update_fields.append("updated_at")
                         test_execution_record.save(update_fields=update_fields)
+                if cancelled_calls or test_execution_record.status == cancelled_status:
+                    # Queryset writes fire no post_save; tell open Run views.
+                    from simulate.utils.websocket_notifications import (
+                        schedule_test_execution_update,
+                    )
+
+                    schedule_test_execution_update(test_execution_record.id)
 
             test_execution_record.refresh_from_db()
             logger.info(

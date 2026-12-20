@@ -137,7 +137,10 @@ class SimulationUpdateConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 getattr(access.workspace, "is_default", False)
             )
             self._membership.set_workspace(self.workspace_id)
-        elif self.scope_mode in SCOPED_GROUP_MODES and not self.environment_id:
+        elif self.scope_mode in SCOPED_GROUP_MODES and not (
+            self.scope_mode == "epochs" and self.environment_id
+        ):
+            # An environment-scoped Epoch socket is authorized below instead.
             if not await self._has_global_workspace_access():
                 await self._reject(4403)
                 return
@@ -316,7 +319,7 @@ class SimulationUpdateConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         await self._forward_environment_event(event)
 
     async def _forward_environment_event(self, event: dict[str, Any]) -> None:
-        if self._rejected or self.fix_run_id:
+        if self._socket_closed() or self.fix_run_id or self.environment_id:
             return
         if not await self._guard.ensure_live(inbound=False):
             return
@@ -334,6 +337,8 @@ class SimulationUpdateConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     return
             elif not self.workspace_is_default:
                 return
+        if self._socket_closed():
+            return
         try:
             await self.send_json(payload)
         except Exception:

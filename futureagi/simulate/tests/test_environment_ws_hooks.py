@@ -394,6 +394,42 @@ def test_cancel_settle_publishes_simulation_run_update(
     assert payload["data"]["state"] == TestExecution.ExecutionStatus.CANCELLED
 
 
+
+def test_user_cancel_publishes_simulation_run_update(
+    organization, workspace, django_capture_on_commit_callbacks
+):
+    run_test = RunTest.no_workspace_objects.create(
+        name=f"User cancel RunTest {uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+    )
+    execution = TestExecution.objects.create(
+        run_test=run_test, status=TestExecution.ExecutionStatus.CANCELLING
+    )
+    layer = MagicMock(group_send=AsyncMock())
+
+    with (
+        patch(
+            "simulate.utils.websocket_notifications.get_channel_layer",
+            return_value=layer,
+        ),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        result = TestExecutor(initialize_voice_service=False).cancel_test(
+            test_execution_id=str(execution.id)
+        )
+
+    assert result["success"] is True
+    execution.refresh_from_db()
+    assert execution.status == TestExecution.ExecutionStatus.CANCELLED
+    calls = _group_calls(layer)
+    assert len(calls) == 1
+    group_name, payload = calls[0]
+    assert group_name == environment_updates_group(organization.id, workspace.id)
+    assert payload["data"]["resource"] == "simulation_run"
+    assert payload["data"]["test_execution_id"] == str(execution.id)
+    assert payload["data"]["state"] == TestExecution.ExecutionStatus.CANCELLED
+
 def test_agent_version_preflight_and_reading_updates_publish_versioning(
     organization, workspace, monkeypatch, django_capture_on_commit_callbacks
 ):
