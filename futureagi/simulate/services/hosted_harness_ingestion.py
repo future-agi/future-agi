@@ -1398,12 +1398,6 @@ def ingest_artifact(
 
     # Checked outside the transaction so row locks are not held over storage I/O.
     if stored is not None and _artifact_object_exists(stored.object_key):
-        _record_existing_attempt_tool_trace(
-            attempt.id,
-            kind=kind,
-            scenario_key=scenario_key,
-            digest=stored.sha256,
-        )
         return stored, False
 
     temporary = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
@@ -3474,11 +3468,6 @@ def _apply_receipt_to_call(
                 "sha256": artifact.sha256,
                 "object_key": artifact.object_key,
                 "content_type": artifact.content_type,
-                **(
-                    {"attempt_id": str(attempt.id)}
-                    if artifact.kind == "tool_trace" and attempt is not None
-                    else {}
-                ),
             }
             if (
                 artifact.object_key.startswith(PRIVATE_PREFIXES)
