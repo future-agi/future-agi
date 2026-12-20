@@ -186,7 +186,9 @@ class TestPromptOptimizerUsageLogging:
             patch(
                 "ee.agenthub.prompt_optimizer_agent.agent_task_v2.log_api_call", None
             ),
-            patch("ee.agenthub.prompt_optimizer_agent.agent_task_v2.Column", column_cls),
+            patch(
+                "ee.agenthub.prompt_optimizer_agent.agent_task_v2.Column", column_cls
+            ),
         ):
             for p in patches:
                 p.start()
@@ -222,7 +224,9 @@ class TestPromptOptimizerUsageLogging:
                 "ee.agenthub.prompt_optimizer_agent.agent_task_v2.log_api_call",
                 return_value=log_row,
             ) as mock_log,
-            patch("ee.agenthub.prompt_optimizer_agent.agent_task_v2.Column", column_cls),
+            patch(
+                "ee.agenthub.prompt_optimizer_agent.agent_task_v2.Column", column_cls
+            ),
         ):
             for p in patches:
                 p.start()
