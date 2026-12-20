@@ -859,8 +859,11 @@ export function buildWidgetCursorAttributeOptions(
     .filter(
       (option) =>
         isWidgetCatalogOptionAllowed(option, pickerMode, {
-          selectedMetricSources: ["traces"],
           ...context,
+          selectedMetricSources:
+            context.selectedMetricSources?.length > 0
+              ? context.selectedMetricSources
+              : ["traces"],
         }) && isWidgetPickerOptionInCategory(option, context.pickerCategory),
     );
 }
@@ -1321,7 +1324,11 @@ export function isWidgetCatalogOptionAllowed(
       : targetsTrace;
   }
 
-  const selectedSources = new Set(selectedMetricSources);
+  const effectiveSources =
+    pickerMode === "filter" && selectedMetricSources.length === 0
+      ? ["traces"]
+      : selectedMetricSources;
+  const selectedSources = new Set(effectiveSources);
   if (
     selectedSources.has("datasets") &&
     targetsDataset &&
@@ -3838,16 +3845,27 @@ function WidgetEditorBody() {
         }
       }
 
+      let nextMetrics;
       if (pickerTargetIndex != null) {
         // Replace existing metric, preserving filters
         const updated = [...metrics];
         newMetric.filters = updated[pickerTargetIndex].filters;
         updated[pickerTargetIndex] = newMetric;
-        setMetrics(updated);
+        nextMetrics = updated;
       } else {
         if (metrics.length >= 5) return;
-        setMetrics([...metrics, newMetric]);
+        nextMetrics = [...metrics, newMetric];
       }
+      setMetrics(nextMetrics);
+      const nextSources = nextMetrics.map(getWidgetMetricAdapterSource);
+      setFilters((prev) =>
+        prev.filter((f) =>
+          isWidgetCatalogOptionAllowed(f, "filter", {
+            selectedMetricSources: nextSources,
+            selectedMetrics: nextMetrics,
+          }),
+        ),
+      );
     } else if (pickerMode === "filter") {
       // For eval metrics with Pass/Fail or Choices, treat as string (selectable options)
       const evalOt = (option.outputType || "").toUpperCase();

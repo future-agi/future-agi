@@ -1,7 +1,9 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render } from "src/utils/test-utils";
-import WidgetEditorView from "../WidgetEditorView";
+import { cleanup, fireEvent, render, screen } from "src/utils/test-utils";
+import WidgetEditorView, {
+  isWidgetCatalogOptionAllowed,
+} from "../WidgetEditorView";
 
 const h = vi.hoisted(() => ({
   dashboard: null,
@@ -99,5 +101,48 @@ describe("WidgetEditorView Query tab section order", () => {
       filterTitle.compareDocumentPosition(metricTitle) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it("shows trace filter attributes when opening the Filter picker before any metric is added", () => {
+    h.catalog = {
+      metrics: [
+        {
+          name: "service.name",
+          displayName: "Service Name",
+          propertyId: "attr:service.name",
+          category: "system",
+          source: "traces",
+          dataType: "string",
+        },
+      ],
+      isLoading: false,
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
+    };
+
+    const { container } = render(<WidgetEditorView />);
+    const filterTitle = container.querySelector(".filter-section-title");
+    fireEvent.click(filterTitle);
+
+    expect(screen.getByText("Service Name")).toBeInTheDocument();
+    expect(screen.queryByText("No attributes found")).toBeNull();
+  });
+
+  it("defaults empty selectedMetricSources to traces in filter mode only", () => {
+    const traceFilter = {
+      name: "service.name",
+      category: "system",
+      source: "traces",
+    };
+    expect(
+      isWidgetCatalogOptionAllowed(traceFilter, "filter", {
+        selectedMetricSources: [],
+      }),
+    ).toBe(true);
+    expect(
+      isWidgetCatalogOptionAllowed(traceFilter, "filter", {
+        selectedMetricSources: ["datasets"],
+      }),
+    ).toBe(false);
   });
 });
