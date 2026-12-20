@@ -33,7 +33,7 @@ UNSUPPORTED_FILTER = {
         "col_type": "ANNOTATION",
         "filter_type": "annotator",
         "filter_op": "equals",
-        "filter_value": "not-a-valid-uuid",
+        "filter_value": [],
     },
 }
 
