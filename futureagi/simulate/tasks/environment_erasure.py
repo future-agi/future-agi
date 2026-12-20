@@ -18,18 +18,22 @@ logger = logging.getLogger(__name__)
 def purge_organization_environment_storage_task(
     organization_id: str,
     *,
+    test_execution_ids: list[str] | None = None,
     batch_size: int = DEFAULT_BATCH_SIZE,
     max_batches: int = DEFAULT_MAX_BATCHES,
 ) -> dict[str, int | bool]:
     """Purge one bounded window of environment objects and re-enqueue if more remain."""
+    exec_ids = list(test_execution_ids or ())
     result = purge_organization_environment_storage(
         organization_id,
+        test_execution_ids=exec_ids,
         batch_size=batch_size,
         max_batches=max_batches,
     )
     if result["has_more"]:
         purge_organization_environment_storage_task.delay(
             organization_id,
+            test_execution_ids=exec_ids,
             batch_size=batch_size,
             max_batches=max_batches,
         )

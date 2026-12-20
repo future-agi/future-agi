@@ -3,17 +3,15 @@
 Soft-deleting a harness environment leaves its stored objects intact. Only
 hard-erasing the owning organization (via ``hard_erase_organization`` or
 ``Organization.delete()``) enqueues a durable, resumable background task after
-transaction commit to purge the organization's stored environment objects.
-
-Note on non-org-keyed paths:
-    ``harness-bundles/hosted-runner-jobs/`` is not keyed by ``organization_id``
-    and is therefore not matched by ``harness-bundles/<organization_id>/``;
-    handling those objects is tracked as a separate follow-up.
+transaction commit to purge the organization's stored environment objects,
+including per-execution ``harness-bundles/hosted-runner-jobs/<test_execution_id>/``
+prefixes collected before cascade deletion.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from typing import Any
 
 from django.conf import settings
@@ -31,10 +29,12 @@ logger = logging.getLogger(__name__)
 DEFAULT_BATCH_SIZE = 1000
 DEFAULT_MAX_BATCHES = 50
 
+# Execution-keyed hosted-runner bundle prefix: objects live under
+# ``harness-bundles/hosted-runner-jobs/<test_execution_id>/...``.
+HOSTED_RUNNER_JOBS_PREFIX = "harness-bundles/hosted-runner-jobs/"
+
 # Org-keyed object-key roots in UPLOAD_BUCKET_NAME where simulation environment
 # artifacts are stored under ``<prefix><organization_id>/...``.
-# Note: ``harness-bundles/hosted-runner-jobs/`` is non-org-keyed and is not
-# matched by ``harness-bundles/<organization_id>/`` (follow-up).
 ENVIRONMENT_STORAGE_PREFIXES: tuple[str, ...] = (
     "harness-customizations/",
     "harness-environments/",
@@ -70,12 +70,22 @@ NON_ENVIRONMENT_PRIVATE_PREFIXES: dict[str, str] = {
 _MISSING_OBJECT_CODES = frozenset({"NoSuchBucket", "NoSuchKey"})
 
 
-def organization_environment_prefixes(organization_id: object) -> tuple[str, ...]:
-    """Return the per-organization object-key prefixes for environment storage."""
+def organization_environment_prefixes(
+    organization_id: object,
+    test_execution_ids: Iterable[object] = (),
+) -> tuple[str, ...]:
+    """Return all object-key prefixes to purge for ``organization_id``."""
     org_key = str(organization_id or "").strip()
     if not org_key:
         return ()
-    return tuple(f"{prefix}{org_key}/" for prefix in ENVIRONMENT_STORAGE_PREFIXES)
+    prefixes = [f"{prefix}{org_key}/" for prefix in ENVIRONMENT_STORAGE_PREFIXES]
+    seen_execs: set[str] = set()
+    for exec_id in test_execution_ids or ():
+        exec_key = str(exec_id or "").strip()
+        if exec_key and exec_key not in seen_execs:
+            seen_execs.add(exec_key)
+            prefixes.append(f"{HOSTED_RUNNER_JOBS_PREFIX}{exec_key}/")
+    return tuple(prefixes)
 
 
 def _delete_batch(
@@ -103,6 +113,7 @@ def _delete_batch(
 def purge_organization_environment_storage(
     organization_id: object,
     *,
+    test_execution_ids: Iterable[object] = (),
     batch_size: int = DEFAULT_BATCH_SIZE,
     max_batches: int = DEFAULT_MAX_BATCHES,
 ) -> dict[str, int | bool]:
@@ -112,7 +123,9 @@ def purge_organization_environment_storage(
     organizations can be drained across multiple resumable task invocations.
     Raises on transient storage errors so the caller's retry policy re-runs.
     """
-    prefixes = organization_environment_prefixes(organization_id)
+    prefixes = organization_environment_prefixes(
+        organization_id, test_execution_ids=test_execution_ids
+    )
     if not prefixes:
         return {"removed": 0, "errors": 0, "has_more": False}
 
@@ -193,17 +206,24 @@ def purge_organization_environment_storage(
     return result
 
 
-def _enqueue_organization_environment_purge(organization_id: str) -> None:
+def _enqueue_organization_environment_purge(
+    organization_id: str,
+    test_execution_ids: list[str] | None = None,
+) -> None:
     """Enqueue the durable background task to purge environment storage."""
     from simulate.tasks.environment_erasure import (
         purge_organization_environment_storage_task,
     )
 
     try:
-        purge_organization_environment_storage_task.delay(organization_id)
-        logger.info(
-            "simulate_environment_storage_erasure_enqueued organization_id=%s",
+        purge_organization_environment_storage_task.delay(
             organization_id,
+            test_execution_ids=test_execution_ids or [],
+        )
+        logger.info(
+            "simulate_environment_storage_erasure_enqueued organization_id=%s executions=%s",
+            organization_id,
+            len(test_execution_ids or ()),
         )
     except Exception:  # noqa: BLE001 - log visibly without breaking post-commit
         logger.exception(
@@ -222,8 +242,18 @@ def erase_organization_environment_storage(sender, instance, using, **kwargs) ->
     org_id = getattr(instance, "pk", None)
     if not org_id:
         return
+    from simulate.models.test_execution import TestExecution
+
+    test_execution_ids = [
+        str(exec_id)
+        for exec_id in TestExecution._base_manager.using(using)
+        .filter(run_test__organization_id=org_id)
+        .values_list("id", flat=True)
+    ]
     org_id_str = str(org_id)
     transaction.on_commit(
-        lambda: _enqueue_organization_environment_purge(org_id_str),
+        lambda: _enqueue_organization_environment_purge(
+            org_id_str, test_execution_ids=test_execution_ids
+        ),
         using=using,
     )
