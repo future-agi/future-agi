@@ -23,6 +23,7 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.utils.prompt_sandbox import (
+    PromptRenderLimitError,
     UnresolvedTemplateNamesError,
     render_in_sandbox,
 )
@@ -267,13 +268,22 @@ class TestStrictRenderKeepsValidPrompts:
     def test_empty_template_is_returned_as_is(self):
         assert render_template("", {}, TEMPLATE_FORMAT_JINJA2, strict=True) == ""
 
-    @pytest.mark.parametrize(
-        "template_format", [TEMPLATE_FORMAT_JINJA2, TEMPLATE_FORMAT_MUSTACHE]
-    )
-    def test_non_strict_render_is_unchanged(self, template_format):
-        assert render_template("a{{ x }}b", {}, template_format=template_format) == (
-            "ab"
+    def test_non_strict_mustache_render_is_unchanged(self):
+        assert (
+            render_template("a{{ x }}b", {}, template_format=TEMPLATE_FORMAT_MUSTACHE)
+            == "ab"
         )
+
+    def test_strict_jinja_error_is_not_reported_as_a_size_limit(self):
+        # The bounded worker used to report a missing name as "Prompt exceeds
+        # N characters"; strict mode names the placeholder instead.
+        with pytest.raises(UnresolvedPromptPlaceholdersError) as exc:
+            render_template(
+                "a{{ x }}b", {}, template_format=TEMPLATE_FORMAT_JINJA2, strict=True
+            )
+
+        assert not isinstance(exc.value, PromptRenderLimitError)
+        assert "characters" not in str(exc.value)
 
 
 def _dataset_with_row(organization, workspace, user, values):
@@ -485,7 +495,7 @@ class TestPopulatePlaceholders:
         )
 
         rendered = _populate(
-            dataset, row, output, "{{notes}}{{gone}}", "jinja", strict=False
+            dataset, row, output, "{{notes}}{{gone}}", "mustache", strict=False
         )
 
         assert _text(rendered) == "hello"

@@ -1121,9 +1121,7 @@ def _is_list_literal(value: str) -> bool:
 def _placeholder_display_names(names, dataset_id) -> list[str]:
     """Show a column's name for a placeholder written as its (sanitized) id."""
     try:
-        columns = Column.objects.filter(dataset_id=dataset_id).values_list(
-            "id", "name"
-        )
+        columns = Column.objects.filter(dataset_id=dataset_id).values_list("id", "name")
         by_id = {sanitize_uuid_for_jinja(str(col_id)): name for col_id, name in columns}
     except Exception:  # noqa: BLE001 - the names are only for the message
         return list(names)
