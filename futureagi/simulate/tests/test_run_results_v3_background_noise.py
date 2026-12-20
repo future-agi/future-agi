@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -206,7 +207,7 @@ def test_build_call_execution_detail_includes_background_noise_fields(
     eval_qs = MagicMock()
     eval_qs.select_related.return_value = []
 
-    with (
+    patches = [
         patch(
             "simulate.services.run_results_v3.build_evaluation_catalog",
             return_value=([], set()),
@@ -274,7 +275,10 @@ def test_build_call_execution_detail_includes_background_noise_fields(
             "simulate.views.run_results_v3._call_detail_recordings_kept",
             return_value=True,
         ),
-    ):
+    ]
+    with ExitStack() as stack:
+        for ctx in patches:
+            stack.enter_context(ctx)
         detail = build_call_execution_detail(call)
 
     for key, value in expected.items():
