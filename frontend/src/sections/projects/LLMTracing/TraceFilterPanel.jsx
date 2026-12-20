@@ -717,10 +717,16 @@ export function designedPickerProperties(properties) {
     const held = best.get(key);
     if (!held || rank(property) < rank(held)) best.set(key, property);
   }
-  const kept = properties.filter((property) => {
+  const once = properties.filter((property) => {
     const key = isSystemField(property) && systemNameKey(property.name);
     return !key || best.get(key) === property;
   });
+  // The designed order is System, Evals, Annotations, Attributes: the
+  // Skills fields (the rail's last entry) follow them, not System.
+  const kept = [
+    ...once.filter((property) => property.category !== "skills"),
+    ...once.filter((property) => property.category === "skills"),
+  ];
   const traceId = kept.findIndex(
     (p) => isSystemField(p) && systemNameKey(p.name) === "traceid",
   );
@@ -1050,6 +1056,19 @@ const NUMERIC_HELPER_TEXT_PROPS = {
     left: 0,
     lineHeight: 1.2,
     whiteSpace: "nowrap",
+  },
+};
+
+// A map's error is a sentence: it wraps under the box, inside the row,
+// instead of running past the panel's edge on one line.
+const MAP_HELPER_TEXT_PROPS = {
+  sx: {
+    typography: "s1",
+    mx: 0.5,
+    mt: 0.25,
+    lineHeight: 1.2,
+    whiteSpace: "normal",
+    overflowWrap: "anywhere",
   },
 };
 
@@ -2667,6 +2686,10 @@ export function PropertyPicker({
   isSimulator = false,
   catalogLoading = false,
   catalogError = false,
+  // The caller's sentence for a failed properties read (the server's own
+  // words), and how to read them again. Without them the generic line shows.
+  catalogErrorText = null,
+  onCatalogRetry,
   hasNextCatalogPage = false,
   catalogContinuationKey = null,
   isFetchingNextCatalogPage = false,
@@ -3920,9 +3943,21 @@ export function PropertyPicker({
                 role="status"
                 sx={{ mt: 0.75, fontSize: 12, color: "warning.main" }}
               >
-                {getQueryReadMessage("error")}
+                {(!searchedCatalogOwnsResults && catalogErrorText) ||
+                  getQueryReadMessage("error")}
               </Typography>
             )}
+            {effectiveCatalogError &&
+              !searchedCatalogOwnsResults &&
+              onCatalogRetry && (
+                <Button
+                  size="small"
+                  onClick={() => onCatalogRetry()}
+                  sx={{ mt: 0.5, px: 0, minWidth: 0 }}
+                >
+                  Retry
+                </Button>
+              )}
             {(enableExactAttributeLookup || legacyAttributeFallbackActive) &&
               (source === "traces" || source === "spans") &&
               effectiveAttributeReadState !== "complete" &&
@@ -4153,7 +4188,8 @@ export function PropertyPicker({
                 !typedProperty &&
                 !canLoadNextAttributePage &&
                 !effectiveAttributeLoading &&
-                !unifiedCatalogSearchLoading && (
+                !unifiedCatalogSearchLoading &&
+                !(effectiveCatalogError && catalogErrorText) && (
                   <Typography
                     sx={{
                       p: 2,
@@ -4965,6 +5001,8 @@ function ValuePicker({
   // never falls back to asking for an exact value. With no options, a
   // property's own words for an empty list (`noValuesText`) come first. A
   // list read on open says nothing about its values until it has opened.
+  // First and Last Message never list values, yet ask for them as any other
+  // text field does ("Select values..."): only an ID asks for an exact value.
   let triggerPlaceholder;
   if (isLoading) {
     triggerPlaceholder = "Loading...";
@@ -4973,6 +5011,7 @@ function ValuePicker({
   } else if (
     options.length === 0 &&
     !closedSkillList &&
+    !(isSessionFreeTextField && !readFailed && !noValuesText) &&
     (valuesAsked || !listsValuesOnOpen)
   ) {
     triggerPlaceholder =
@@ -5007,9 +5046,9 @@ function ValuePicker({
       ? "No matching values found yet. Continue searching."
       : NO_MATCH_TEXT;
   } else {
-    emptyListText = hasMoreDashboardValues
-      ? "No values found yet. Continue searching or enter an exact value."
-      : FREE_TEXT_NO_OPTIONS_TEXT;
+    // The designed sentence, also while older values may still be read at
+    // the end of the list: nothing is retained to show yet either way.
+    emptyListText = FREE_TEXT_NO_OPTIONS_TEXT;
   }
 
   const closePicker = useCallback(
@@ -5602,6 +5641,8 @@ function FilterRow({
   isSimulator = false,
   catalogLoading = false,
   catalogError = false,
+  catalogErrorText = null,
+  onCatalogRetry,
   hasNextCatalogPage = false,
   catalogContinuationKey = null,
   isFetchingNextCatalogPage = false,
@@ -6077,7 +6118,7 @@ function FilterRow({
           inputProps={{
             style: { fontSize: 12, height: 12, padding: "6px 8px" },
           }}
-          FormHelperTextProps={NUMERIC_HELPER_TEXT_PROPS}
+          FormHelperTextProps={MAP_HELPER_TEXT_PROPS}
         />
       );
     }
@@ -6220,6 +6261,8 @@ function FilterRow({
         isSimulator={isSimulator}
         catalogLoading={catalogLoading}
         catalogError={catalogError}
+        catalogErrorText={catalogErrorText}
+        onCatalogRetry={onCatalogRetry}
         hasNextCatalogPage={hasNextCatalogPage}
         catalogContinuationKey={catalogContinuationKey}
         isFetchingNextCatalogPage={isFetchingNextCatalogPage}
@@ -6404,6 +6447,9 @@ const TraceFilterPanel = ({
   isSpansView = false,
   attributeSource: attributeSourceOverride,
   catalogError: externalCatalogError = false,
+  // With `properties`: the read's failure in the server's words, and Retry.
+  catalogErrorText,
+  onCatalogRetry,
   hasNextCatalogPage: externalHasNextCatalogPage = false,
   catalogContinuationKey: externalCatalogContinuationKey = null,
   isFetchingNextCatalogPage: externalIsFetchingNextCatalogPage = false,
@@ -7765,6 +7811,12 @@ const TraceFilterPanel = ({
                       ? externalCatalogError
                       : dynamicPropsError
                   }
+                  catalogErrorText={
+                    skipDynamicProperties ? catalogErrorText : null
+                  }
+                  onCatalogRetry={
+                    skipDynamicProperties ? onCatalogRetry : undefined
+                  }
                   hasNextCatalogPage={
                     skipDynamicProperties
                       ? externalHasNextCatalogPage
@@ -8038,6 +8090,8 @@ TraceFilterPanel.propTypes = {
   isSpansView: PropTypes.bool,
   attributeSource: PropTypes.oneOf(["traces", "spans"]),
   catalogError: PropTypes.bool,
+  catalogErrorText: PropTypes.string,
+  onCatalogRetry: PropTypes.func,
   hasNextCatalogPage: PropTypes.bool,
   catalogContinuationKey: PropTypes.oneOfType([
     PropTypes.string,

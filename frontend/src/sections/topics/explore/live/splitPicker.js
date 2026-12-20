@@ -43,8 +43,34 @@ function topicsReason(property) {
   return SERVER_SPLITS.has(key) ? null : NOT_KEPT;
 }
 
-const eligible = (property) =>
-  splitEligibility(property).eligible && !topicsReason(property);
+// The most attribute keys the server lists from the topics' own units
+// (split.py ATTRIBUTE_KEYS_MAX). A list this long may leave keys out, so a
+// key missing from it says nothing.
+export const RECORDED_KEYS_MAX = 100;
+export const NO_VALUES_REASON = "No values recorded: can’t be split";
+
+/**
+ * The attribute keys the scope's topics hold values for (E15's
+ * `attributes`), or null when that list is unread, failed or may be cut
+ * short: then no attribute is ruled out for having no values.
+ */
+export function recordedAttributeKeys(suggestions) {
+  if (!suggestions || suggestions.isError) return null;
+  const attributes = suggestions.data?.attributes;
+  if (!Array.isArray(attributes) || attributes.length >= RECORDED_KEYS_MAX)
+    return null;
+  return new Set(
+    attributes.filter((item) => item?.key).map((item) => String(item.key)),
+  );
+}
+
+// An attribute the topics' units never hold: a split by it would always
+// answer "No values recorded", so it is listed as one that can't split.
+function emptyReason(property, recorded) {
+  if (!recorded || lowerCategory(property) !== "attribute") return null;
+  const key = String(property.id ?? property.key ?? "");
+  return key && !recorded.has(key) ? NO_VALUES_REASON : null;
+}
 
 // A property's name as the picker compares names: "User Id Type" and
 // "user_id_type" are one.
@@ -71,9 +97,14 @@ function distinctByName(properties) {
  * a split can use, with the server's System keys the catalog lacks placed
  * after its own System fields; the ones it can't, as `{property, reason}`;
  * the rule; and a picked property as the split it starts (null when it
- * can't split).
+ * can't split). `recorded` (`recordedAttributeKeys`) moves the attributes
+ * the topics hold no values for among the ones that can't split.
  */
-export function splitPickerProperties(catalog) {
+export function splitPickerProperties(catalog, recorded = null) {
+  const eligible = (property) =>
+    splitEligibility(property).eligible &&
+    !topicsReason(property) &&
+    !emptyReason(property, recorded);
   const found = distinctByName([...(catalog ?? [])]);
   const ids = new Set(found.map((property) => property.id));
   const wanted = (key) => SERVER_DIMS[key] && !ids.has(key);
@@ -113,6 +144,7 @@ export function splitPickerProperties(catalog) {
         reason:
           splitEligibility(property).reason ||
           topicsReason(property) ||
+          emptyReason(property, recorded) ||
           FALLBACK_REASON,
       })),
     eligible,

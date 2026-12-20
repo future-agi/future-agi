@@ -2,7 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { topicsKeys } from "src/sections/topics/explore/api/topicsKeys";
-import { errorStatus } from "src/sections/topics/explore/api/configApi";
+import {
+  errorMessage,
+  errorStatus,
+} from "src/sections/topics/explore/api/configApi";
 
 // The All projects Filter panel's fields (E22): the System fields two or
 // more of the projects send in the window, each with its values merged
@@ -28,6 +31,20 @@ export function useOrgFilterFields(range, enabled = true) {
     retry,
     meta: { errorHandled: true },
   });
+}
+
+// What the panel says when the field list could not be read and the server
+// gave no sentence of its own.
+export const ORG_FIELDS_FAILED = "Filter fields could not load. Try again.";
+
+/**
+ * The panel's line for a failed field read: the server's own sentence
+ * ("Filter fields could not load. Try again."), else the same words. Null
+ * while the read has not failed.
+ */
+export function orgFieldsError(query) {
+  if (!query?.isError) return null;
+  return errorMessage(query.error, ORG_FIELDS_FAILED);
 }
 
 /**

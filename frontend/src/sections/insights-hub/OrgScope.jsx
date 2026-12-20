@@ -12,7 +12,11 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import TopicsActionSlot from "src/sections/topics/TopicsActionSlot";
 import { InertDatePill } from "./HubFrame";
-import { orgFilterProperties, useOrgFilterFields } from "./orgFilterApi";
+import {
+  orgFieldsError,
+  orgFilterProperties,
+  useOrgFilterFields,
+} from "./orgFilterApi";
 
 const TraceFilterPanel = lazy(
   () => import("src/sections/projects/LLMTracing/TraceFilterPanel"),
@@ -105,6 +109,8 @@ export default function OrgScope({
             onApply={(next) => onApply(next ?? [])}
             properties={properties}
             catalogError={fields.isError}
+            catalogErrorText={orgFieldsError(fields)}
+            onCatalogRetry={() => fields.refetch()}
             skillFields={false}
             aiGrounding="schema"
             aiPlaceholder="Ask AI — e.g. 'show sessions with errors'"
