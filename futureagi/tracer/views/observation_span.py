@@ -43,6 +43,7 @@ from django.http.request import RawPostDataException
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from drf_yasg import openapi
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException
@@ -204,6 +205,7 @@ from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_SPAN,
     InvalidTagsError,
     SavedTagsError,
+    clamp_redacted_tag_items,
     normalize_tag_items,
     span_project_in_scope,
     write_saved_tags,
@@ -980,8 +982,10 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
 def _collector_span_project(request, span_id: str) -> Project | None:
     """The caller's project that holds ``span_id`` in ClickHouse, for a span with
     no Postgres row; ``None`` when no project the caller can write holds it."""
-    projects = getattr(Project, "no_workspace_objects", Project.objects).filter(
-        _project_workspace_scope_q(request, project_prefix=""), deleted=False
+    projects = (
+        getattr(Project, "no_workspace_objects", Project.objects)
+        .using("default")
+        .filter(_project_workspace_scope_q(request, project_prefix=""), deleted=False)
     )
     project_id = span_project_in_scope(span_id, projects.values_list("id", flat=True))
     return projects.filter(id=project_id).first() if project_id else None
@@ -1102,13 +1106,19 @@ class _RecalculateLeftNoResult(Exception):
     ``HANDED_TO_TASK`` (the task's engine took the recompute over).
     """
 
-    def __init__(self, outcome: str = RESTORED):
+    def __init__(self, outcome: str = RESTORED, *, detail: str | None = None):
         super().__init__()
         self.outcome = outcome
+        self.detail = detail
 
     @property
     def message(self) -> str:
-        return _LEFT_NO_RESULT_MESSAGES[self.outcome]
+        base = _LEFT_NO_RESULT_MESSAGES[self.outcome]
+        if not self.detail:
+            return base
+        if self.outcome == LEFT_RETIRED:
+            return f"{base} {self.detail}"
+        return self.detail
 
 
 _LEFT_NO_RESULT_MESSAGES = {
@@ -1152,7 +1162,10 @@ def _recompute_task_result(previous, entry, feedback_id, *, accepted=None):
 
     See ``tracer.services.eval_tasks.recalculate``.
     """
-    from tracer.services.eval_tasks.run_entry import run_entry
+    from tracer.services.eval_tasks.run_entry import (
+        run_entry,
+        usage_limit_refusal_message,
+    )
 
     try:
         if accepted is not None:
@@ -1176,6 +1189,15 @@ def _recompute_task_result(previous, entry, feedback_id, *, accepted=None):
             eval_task_id=str(previous.eval_task_id),
             status=str(status),
         )
+        usage_message: str | None = None
+        if status == EvalEntryStatus.SKIPPED:
+            skipped_reason = (
+                EvalLogger.objects.using("default")
+                .filter(pk=entry.pk)
+                .values_list("skipped_reason", flat=True)
+                .first()
+            )
+            usage_message = usage_limit_refusal_message(skipped_reason)
         outcome = abandon_recalculation(
             entry,
             previous,
@@ -1186,7 +1208,10 @@ def _recompute_task_result(previous, entry, feedback_id, *, accepted=None):
             if status in (EvalEntryStatus.ERRORED, EvalEntryStatus.SKIPPED)
             else (EvalEntryStatus.RUNNING if status == "deleted" else None),
         )
-        raise _RecalculateLeftNoResult(outcome)
+        raise _RecalculateLeftNoResult(
+            outcome,
+            detail=usage_message if outcome in (RESTORED, LEFT_RETIRED) else None,
+        )
     keep_replacement(entry, previous)
     return True
 
@@ -2128,6 +2153,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             {"observation_span": observation_span, "evals_metrics": evals_metrics}
         )
 
+    @swagger_auto_schema(
+        responses={
+            400: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
+    )
     @action(detail=False, methods=["get"])
     def retrieve_loading(self, request, *args, **kwargs):
         # CH25-TODO: this endpoint serves "still computing" placeholders
@@ -2148,10 +2179,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     project__organization=_get_request_organization(request),
                 )
             except ObservationSpan.DoesNotExist:
-                logger.exception(
-                    f"Observation span with id {observation_span_id} does not exist for this organization."
+                logger.warning(
+                    "observation_span_loading_not_found",
+                    observation_span_id=str(observation_span_id),
                 )
-                return self._gm.bad_request(
+                return self._gm.not_found(
                     get_error_message("OBSERVATION_SPAN_NOT_FOUND")
                 )
 
@@ -3006,7 +3038,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request("Observation span not found")
             row: dict[str, Any] = {"project": project, "tags": tags}
             scrub_pii_in_span_rows([row])
-            tags = row["tags"]
+            tags = clamp_redacted_tag_items(row["tags"])
             if span is not None:
                 span.tags = tags
                 span.save(update_fields=["tags"])

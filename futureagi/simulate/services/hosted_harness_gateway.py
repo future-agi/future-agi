@@ -38,7 +38,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, NamedTuple, NoReturn
+from typing import IO, Any, NamedTuple, NoReturn, cast
 from urllib.parse import quote, unquote, urlparse
 from xml.etree.ElementTree import ParseError
 
@@ -196,6 +196,7 @@ from simulate.services.hosted_sandbox import (
     read_file_head,
     renew_active_sandbox_lease,
 )
+from simulate.services.hosted_sandbox.base import SandboxProviderRetryableError
 from simulate.services.hosted_sandbox.guest_files import (
     AUTHORING_ARCHIVE_MAX_BYTES,
     capped_file_head,
@@ -4546,6 +4547,55 @@ _SOURCE_REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SOURCE_REF = re.compile(r"^[A-Za-z0-9._/-]+$")
 
 
+class _ArchiveSizeLimitExceeded(Exception):
+    """Raised immediately when compressed archive output exceeds max_bytes."""
+
+
+class _BoundedWriteStream:
+    """Binary write wrapper that aborts as soon as written bytes exceed max_bytes."""
+
+    def __init__(self, target: Any, max_bytes: int) -> None:
+        self._target = target
+        self._max_bytes = max_bytes
+        self.written = 0
+
+    def write(self, data: bytes | bytearray | memoryview) -> int:
+        size = len(data)
+        if self.written + size > self._max_bytes:
+            raise _ArchiveSizeLimitExceeded
+        written = int(self._target.write(data))
+        self.written += written
+        return written
+
+    def flush(self) -> None:
+        self._target.flush()
+
+    def tell(self) -> int:
+        return self.written
+
+
+def _build_bounded_checkout_archive(
+    checkout: Path, *, max_bytes: int, temp_dir: str
+) -> tuple[bytes, TreeSize]:
+    """Compress a checkout directory into a spooled temp file, aborting at max_bytes."""
+    spool_limit = min(8 * 1024 * 1024, max_bytes) if max_bytes > 0 else 0
+    with tempfile.SpooledTemporaryFile(max_size=spool_limit, dir=temp_dir) as spool:
+        bounded = _BoundedWriteStream(spool, max_bytes=max_bytes)
+        try:
+            with tarfile.open(fileobj=cast(IO[bytes], bounded), mode="w:gz") as tar:
+                tar.add(checkout, arcname="source", recursive=True)
+                counts = TreeSize.from_members(tar.getmembers(), stop_at_limit=False)
+        except _ArchiveSizeLimitExceeded as exc:
+            raise HostedHarnessError(
+                "source_archive_too_large",
+                "The GitHub repository exceeds the hosted source size limit."
+                " Upload only the agent's folder as an archive.",
+                status_code=413,
+            ) from exc
+        spool.seek(0)
+        return spool.read(), counts
+
+
 def acquire_source_archive(
     organization_id: Any,
     workspace_id: Any,
@@ -4633,19 +4683,10 @@ def acquire_source_archive(
                 status_code=409,
             )
         shutil.rmtree(checkout / ".git", ignore_errors=True)
-        archive = io.BytesIO()
-        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
-            tar.add(checkout, arcname="source", recursive=True)
-            counts = TreeSize.from_members(tar.getmembers(), stop_at_limit=False)
         max_bytes = getattr(settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024)
-        if archive.tell() > max_bytes:
-            raise HostedHarnessError(
-                "source_archive_too_large",
-                "The GitHub repository exceeds the hosted source size limit."
-                " Upload only the agent's folder as an archive.",
-                status_code=413,
-            )
-        body = archive.getvalue()
+        body, counts = _build_bounded_checkout_archive(
+            checkout, max_bytes=max_bytes, temp_dir=temp
+        )
         keep_size(
             checkout_size_key(
                 organization_id, workspace_id, installation_id, repository, commit_sha
@@ -5150,6 +5191,23 @@ def _listed_snapshots(setting: str) -> set[str]:
     return {name.strip() for name in getattr(settings, setting) if name.strip()}
 
 
+def _is_code_source_payload(payload: Mapping[str, Any]) -> bool:
+    source = payload.get("source")
+    return isinstance(source, Mapping) and source.get("kind") in _CODE_SOURCE_KINDS
+
+
+def _observability_requested(agent: Any, payload: Mapping[str, Any]) -> bool:
+    metadata = payload.get("metadata")
+    if isinstance(metadata, Mapping) and metadata.get("observability_enabled") is True:
+        return True
+    provider = getattr(agent, "observability_provider", None)
+    return bool(
+        provider is not None
+        and not getattr(provider, "deleted", False)
+        and getattr(provider, "enabled", False)
+    )
+
+
 def _decide_observability_export(
     job: HostedHarnessJob,
     payload: Mapping[str, Any],
@@ -5168,13 +5226,19 @@ def _decide_observability_export(
     # The setup of the version this run launches decides, not the newest one's: a traced
     # older version keeps its own observability switch when a newer one traces nothing.
     summary = launched_agent_summary(agent.id, agent_version_id=job.agent_version_id)
-    if summary.kind != "source":
+    # A code agent's first build may launch before any AgentVersionSetup row exists;
+    # treat an unscanned code-source payload as a source build rather than refusing
+    # silently as not_source.
+    unscanned_source = summary.kind is None and _is_code_source_payload(payload)
+    if summary.kind != "source" and not unscanned_source:
         raise _ExportRefused("not_source")
     # Decided before the hidden project or the key is made: on a snapshot that cannot measure,
     # an agent that traces nothing exports nothing, as before.
     if summary.instrumentation == "none" and selected_snapshot not in _listed_snapshots(
         _MEASURE_SNAPSHOTS_SETTING
     ):
+        if unscanned_source and _observability_requested(agent, payload):
+            raise _ExportRefused("setup_pending")
         raise _ExportRefused("not_instrumented")
     # A traced agent exports what its own setup records, prompts and replies included, so its
     # observability switch still decides. An untraced agent is measured whatever the switch
@@ -5253,7 +5317,7 @@ def _decide_observability_export(
 
     # The key and the hidden project, both made on first use, may remain when the cap refuses;
     # nothing of the launch is written yet.
-    egress_domains = _normalize_egress_domains({*allowed_domains, host})
+    egress_domains = _compact_egress_domains({*allowed_domains, host})
     if max_egress_domains is not None and len(egress_domains) > max_egress_domains:
         raise _ExportRefused("egress_cap")
 
@@ -6063,21 +6127,31 @@ def _validate_egress_domains(domains: list[str]) -> None:
         _validate_egress_host(domain)
 
 
+def _compact_egress_domains(domains: Iterable[str]) -> set[str]:
+    """Normalize and losslessly deduplicate wildcard-covered egress subdomains."""
+    return _normalize_egress_domains(domains)
+
+
 def _validate_resolved_egress_domains(
-    domains: Iterable[str], *, max_domains: int | None = _MAX_EGRESS_DOMAINS
-) -> None:
+    domains: Iterable[str],
+    *,
+    max_domains: int | None = _MAX_EGRESS_DOMAINS,
+) -> set[str]:
     """Enforce the selected sandbox provider's resolved-domain limit and host rules."""
     normalized = _normalize_egress_domains(domains)
     for domain in normalized:
         _validate_egress_host(domain)
-    if max_domains is not None and len(normalized) > max_domains:
+    compacted = _compact_egress_domains(normalized)
+    if max_domains is not None and len(compacted) > max_domains:
         raise HostedHarnessError(
             "egress_domain_limit_exceeded",
             "resolved sandbox egress requires "
-            f"{len(normalized)} domains after normalization; "
-            f"the selected sandbox provider supports at most {max_domains}",
+            f"{len(compacted)} domains after normalization; "
+            f"the selected sandbox provider supports at most {max_domains}. "
+            "Reduce security.allowed_egress_domains or browser.allowed_sites.",
             status_code=400,
         )
+    return compacted
 
 
 def _platform_egress_hosts(hosts: Iterable[str | None]) -> set[str]:
@@ -6469,6 +6543,7 @@ def _authoring_egress_domains(
     provider_profile: bool,
     job: Any = None,
     language: str | None = None,
+    include_source_hosts: bool = True,
 ) -> list[str]:
     """What authoring reaches: the source host, AgentCC and package indexes.
 
@@ -6481,12 +6556,19 @@ def _authoring_egress_domains(
         if job is not None
         else "python"
     )
+    source_hosts = (
+        [
+            "github.com",
+            "codeload.github.com",
+            "api.github.com",
+            "objects.githubusercontent.com",
+            "raw.githubusercontent.com",
+        ]
+        if include_source_hosts
+        else []
+    )
     default_authoring_egress = [
-        "github.com",
-        "codeload.github.com",
-        "api.github.com",
-        "objects.githubusercontent.com",
-        "raw.githubusercontent.com",
+        *source_hosts,
         *_default_package_install_egress_domains(resolved_language),
     ]
     gateway_host = next(
@@ -6573,24 +6655,40 @@ def _is_plain_dns_hostname(host: str) -> bool:
     return labels[-1][0].isalpha()
 
 
+def _certify_include_source_hosts(payload: Mapping[str, Any]) -> bool:
+    """Include GitHub source hosts during certify only when the run source is GitHub."""
+    certify_source = payload.get("source")
+    source_kind = (
+        str(certify_source.get("kind") or "").strip().lower()
+        if isinstance(certify_source, Mapping)
+        else ""
+    )
+    return source_kind == "github"
+
+
 def _with_certify_egress(
     allowed_domains: Iterable[str],
     simulator_env: Mapping[str, str],
     *,
     max_domains: int | None,
+    language: str | None = None,
+    include_source_hosts: bool = True,
 ) -> set[str]:
     """A cache miss certifies in the run sandbox, so it also needs authoring's egress."""
-    merged = _normalize_egress_domains(
-        [
-            *allowed_domains,
-            *_authoring_egress_domains(simulator_env, "", provider_profile=False),
-        ]
+    authoring_hosts = _authoring_egress_domains(
+        simulator_env,
+        "",
+        provider_profile=False,
+        language=language,
+        include_source_hosts=include_source_hosts,
     )
+    merged = _compact_egress_domains([*allowed_domains, *authoring_hosts])
     if max_domains is not None and len(merged) > max_domains:
         raise HostedHarnessError(
             "bundle_cache_miss_egress",
             "this run has to rebuild its environment bundle, which needs "
-            f"{len(merged)} egress domains; the sandbox provider allows {max_domains}",
+            f"{len(merged)} egress domains; the sandbox provider allows {max_domains}. "
+            "Reduce security.allowed_egress_domains or browser.allowed_sites.",
             status_code=422,
         )
     return merged
@@ -6613,12 +6711,13 @@ def _with_package_install_egress(
             "index setting has no valid host",
             status_code=422,
         )
-    merged = _normalize_egress_domains([*allowed_domains, *package_hosts])
+    merged = _compact_egress_domains([*allowed_domains, *package_hosts])
     if max_domains is not None and len(merged) > max_domains:
         raise HostedHarnessError(
             "agent_install_egress",
             "this run installs its agent's packages, which needs "
-            f"{len(merged)} egress domains; the sandbox provider allows {max_domains}",
+            f"{len(merged)} egress domains; the sandbox provider allows {max_domains}. "
+            "Reduce security.allowed_egress_domains or browser.allowed_sites.",
             status_code=422,
         )
     return merged
@@ -6691,6 +6790,28 @@ def _known_simulator_egress_inputs() -> dict[str, str]:
     if catalogue:
         values["ALK_BACKGROUND_NOISE_CATALOG"] = catalogue
     return values
+
+
+def _bundle_configuration_names(manifest: Mapping[str, Any]) -> list[str]:
+    """Return non-empty configuration names declared on a verified bundle manifest."""
+    explicit = manifest.get("configuration_names")
+    if isinstance(explicit, list):
+        names = [str(item).strip() for item in explicit if str(item or "").strip()]
+        if names:
+            return names
+    capabilities = manifest.get("capabilities")
+    if not isinstance(capabilities, Mapping):
+        return []
+    derived: list[str] = []
+    seen: set[str] = set()
+    for capability in capabilities.values():
+        if not isinstance(capability, Mapping):
+            continue
+        name = str(capability.get("configuration_name") or "").strip()
+        if name and name not in seen:
+            seen.add(name)
+            derived.append(name)
+    return derived
 
 
 def _persist_bundle_stage_outputs(
@@ -6918,6 +7039,22 @@ def _save_launch_payload(job: HostedHarnessJob, payload: dict[str, Any]) -> None
     job.updated_at = locked.updated_at
 
 
+_CONTROL_PLANE_FAULT_GRACE_SECONDS = 600
+_CONTROL_PLANE_TRANSIENT_STATUS_CODES = frozenset({429, 502, 503, 504})
+
+
+def _is_provider_control_plane_throttle_or_5xx(exc: SandboxProviderError) -> bool:
+    """Return True when a provider error reflects API rate limiting (429) or a
+    transient 502/503/504 control-plane fault rather than an inside-sandbox
+    toolbox outage or a generic 500 failure."""
+    if "toolbox" in str(exc).lower():
+        return False
+    status_code = getattr(exc, "status_code", None)
+    if isinstance(status_code, int):
+        return status_code in _CONTROL_PLANE_TRANSIENT_STATUS_CODES
+    return isinstance(exc, SandboxProviderRetryableError)
+
+
 class HostedHarnessGateway:
     # Set instead of a client when none is configured: raised on first sandbox use.
     _provider_error: HostedHarnessError | None = None
@@ -7015,14 +7152,15 @@ class HostedHarnessGateway:
             )
         )
 
-        allowed_domains = _authoring_egress_domains(
+        authoring_domains = _authoring_egress_domains(
             simulator_env,
             connector,
             provider_profile=bool(authoring_target_secrets),
             job=job,
         )
-        _validate_resolved_egress_domains(
-            allowed_domains, max_domains=self.client.max_egress_domains
+        allowed_domains = _validate_resolved_egress_domains(
+            authoring_domains,
+            max_domains=self.client.max_egress_domains,
         )
         # Authoring is never bound to an agent, so it gets the mark and no export.
         simulation_mark, _accepted = _simulation_mark(job)
@@ -7921,17 +8059,15 @@ class HostedHarnessGateway:
             # A simulation-only code-source run gains only the package index hosts it installs
             # from, added at launch with their own domain-limit failure. A cache miss adds
             # certification's hosts separately, with its own domain-limit failure handling.
+            authoring_hosts = _authoring_egress_domains(
+                simulator_env,
+                "",
+                provider_profile=False,
+                job=job,
+                language=_code_agent_runtime_language(payload),
+            )
             allowed_domains = _normalize_egress_domains(
-                [
-                    *allowed_domains,
-                    *_authoring_egress_domains(
-                        simulator_env,
-                        "",
-                        provider_profile=False,
-                        job=job,
-                        language=_code_agent_runtime_language(payload),
-                    ),
-                ]
+                [*allowed_domains, *authoring_hosts]
             )
         if release is None and url_gym.is_website_job(job):
             allowed_domains = _normalize_egress_domains(
@@ -8019,8 +8155,9 @@ class HostedHarnessGateway:
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.
         _validate_egress_domains(payload["security"]["allowed_egress_domains"])
-        _validate_resolved_egress_domains(
-            allowed_domains, max_domains=self.client.max_egress_domains
+        allowed_domains = _validate_resolved_egress_domains(
+            allowed_domains,
+            max_domains=self.client.max_egress_domains,
         )
         # E2B can combine domain and CIDR rules, which keeps LiveKit/WebRTC UDP media bounded.
         # Daytona deliberately ignores CIDRs to preserve its established domain-only behavior.
@@ -8132,6 +8269,8 @@ class HostedHarnessGateway:
                         allowed_domains,
                         simulator_env,
                         max_domains=self.client.max_egress_domains,
+                        language=_code_agent_runtime_language(payload),
+                        include_source_hosts=_certify_include_source_hosts(payload),
                     )
                 except HostedHarnessError as exc:
                     certify_egress_error = exc
@@ -10555,20 +10694,19 @@ class HostedHarnessGateway:
             # The builder installs and starts the agent's own code here to check the environment
             # it builds, so a job with code reaches the package indexes and source hosts authoring
             # does. A provider, phone or remote agent's chat keeps its own list.
+            authoring_hosts = _authoring_egress_domains(
+                simulator_env, "", provider_profile=False, job=job
+            )
             allowed_domains = _normalize_egress_domains(
-                [
-                    *allowed_domains,
-                    *_authoring_egress_domains(
-                        simulator_env, "", provider_profile=False, job=job
-                    ),
-                ]
+                [*allowed_domains, *authoring_hosts]
             )
         elif url_gym.is_website_job(job):
             allowed_domains = _normalize_egress_domains(
                 [*allowed_domains, *url_gym.authoring_egress(job)]
             )
-        _validate_resolved_egress_domains(
-            allowed_domains, max_domains=self.client.max_egress_domains
+        allowed_domains = _validate_resolved_egress_domains(
+            allowed_domains,
+            max_domains=self.client.max_egress_domains,
         )
         # A chat sandbox is never bound to an agent, so it gets the mark and no export.
         simulation_mark, _accepted = _simulation_mark(job)
@@ -12676,9 +12814,10 @@ class HostedHarnessGateway:
     def _mark_attempt_canceled(
         attempt: HostedHarnessAttempt, reason: str, *, clear_failure: bool
     ) -> None:
-        """Record a Stop on an unfinished attempt. One that already completed (only its
-        sandbox is being torn down) keeps its ending, so the job stays COMPLETED."""
-        if attempt.terminal_stage == "completed":
+        """Record a Stop on an unfinished attempt. One that already reached a
+        terminal stage keeps its ending, so COMPLETED and FAILED jobs preserve
+        their state and failure diagnostics."""
+        if attempt.terminal_stage in {"completed", "failed"}:
             return
         attempt.terminal_stage = "canceled"
         attempt.terminal_reason = reason
@@ -13177,6 +13316,30 @@ class HostedHarnessGateway:
             last_seen = attempt.heartbeat_at or attempt.created_at
             # An expired unconfirmed dispatch already had its own grace (inspect).
             dispatch_lost = isinstance(exc, _DispatchUnconfirmedError)
+            control_plane_grace_seconds = max(
+                grace_seconds,
+                int(
+                    getattr(
+                        settings,
+                        "ALK_HOSTED_CONTROL_PLANE_FAULT_GRACE_SECONDS",
+                        _CONTROL_PLANE_FAULT_GRACE_SECONDS,
+                    )
+                ),
+            )
+            if (
+                not dispatch_lost
+                and last_seen
+                and _is_provider_control_plane_throttle_or_5xx(exc)
+                and (timezone.now() - last_seen).total_seconds()
+                < control_plane_grace_seconds
+            ):
+                logger.warning(
+                    "hosted sandbox control-plane throttled or unavailable; keeping run alive attempt=%s provider_ref=%s status_code=%s",
+                    attempt.id,
+                    attempt.provider_ref,
+                    getattr(exc, "status_code", None),
+                )
+                return None
             if (
                 not dispatch_lost
                 and last_seen
@@ -15891,6 +16054,16 @@ def scenarios_to_build(job: HostedHarnessJob, build_yield: Any = None) -> int:
     return min(asked, cases) if asked and cases > 0 else asked
 
 
+def _is_empty_environment_draft(environment: Mapping[str, Any] | None) -> bool:
+    """Return True when an environment snapshot has no populated runtime components yet."""
+    if not isinstance(environment, Mapping):
+        return True
+    return all(
+        environment.get(field) in (None, "", [], {})
+        for field in ("services", "readiness", "capabilities", "configuration_names")
+    )
+
+
 def authoring_stage_outputs(
     contract: Any,
     environment: Any,
@@ -15932,10 +16105,31 @@ def authoring_stage_outputs(
             }
         )
     if isinstance(environment, dict) or isinstance(bundle, dict):
+        was_empty_draft = _is_empty_environment_draft(environment)
         environment_data = dict(environment or {})
         if isinstance(bundle, dict):
             for key, value in bundle.items():
-                environment_data.setdefault(key, value)
+                current = environment_data.get(key)
+                if key not in environment_data or (
+                    current in (None, "", [], {}) and value not in (None, "", [], {})
+                ):
+                    environment_data[key] = value
+            if bundle.get("runtime") and (
+                not environment_data.get("runtime") or was_empty_draft
+            ):
+                environment_data["runtime"] = bundle["runtime"]
+            if not environment_data.get("services"):
+                bundle_services = [
+                    process.get("name")
+                    for process in (bundle.get("processes") or [])
+                    if isinstance(process, dict) and process.get("name")
+                ]
+                if bundle_services:
+                    environment_data["services"] = bundle_services
+            if not environment_data.get("configuration_names"):
+                bundle_config_names = _bundle_configuration_names(bundle)
+                if bundle_config_names:
+                    environment_data["configuration_names"] = bundle_config_names
             environment_data["bundle_manifest"] = bundle
         services = environment_data.get("services") or []
         processes = (bundle or {}).get("processes") if isinstance(bundle, dict) else []
@@ -17326,30 +17520,34 @@ def store_source_archive(
     links = links or {}
     validate_source_links(members.keys(), links)
     fingerprint = SourceFingerprint()
+    max_bytes = getattr(settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024)
+    bounded_archive = _BoundedWriteStream(archive, max_bytes=max_bytes)
     # Use fast gzip compression (level 1) instead of stdlib's default level 9 so
     # synchronous source folder uploads do not stall on CPU compression.
-    with tarfile.open(fileobj=archive, mode="w:gz", compresslevel=1) as tar:
-        for relative in sorted([*members, *links], key=path_order):
-            if relative in links:
-                target = links[relative]
-                fingerprint.add_symlink(relative, target)
-                tar.addfile(source_link_member(relative, target))
-                continue
-            data = members[relative].read()
-            fingerprint.add(relative, data)
-            total += len(data)
-            info = tarfile.TarInfo(f"source/{relative}")
-            info.size = len(data)
-            info.mode = 0o755 if data[:2] == b"#!" else 0o644
-            tar.addfile(info, io.BytesIO(data))
-    body = archive.getvalue()
-    max_bytes = getattr(settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024)
-    if len(body) > max_bytes:
+    try:
+        with tarfile.open(
+            fileobj=cast(IO[bytes], bounded_archive), mode="w:gz", compresslevel=1
+        ) as tar:
+            for relative in sorted([*members, *links], key=path_order):
+                if relative in links:
+                    target = links[relative]
+                    fingerprint.add_symlink(relative, target)
+                    tar.addfile(source_link_member(relative, target))
+                    continue
+                data = members[relative].read()
+                fingerprint.add(relative, data)
+                total += len(data)
+                info = tarfile.TarInfo(f"source/{relative}")
+                info.size = len(data)
+                info.mode = 0o755 if data[:2] == b"#!" else 0o644
+                tar.addfile(info, io.BytesIO(data))
+    except _ArchiveSizeLimitExceeded as exc:
         raise HostedHarnessError(
             "source_archive_too_large",
             "compressed source exceeds the hosted source limit",
             status_code=413,
-        )
+        ) from exc
+    body = archive.getvalue()
     folder = (name or "uploaded-agent")[:255]
     while len(quote(folder)) > _FOLDER_NAME_BYTES:
         folder = folder[:-1]

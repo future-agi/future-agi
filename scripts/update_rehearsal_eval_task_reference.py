@@ -128,6 +128,18 @@ SOURCE_FIELDS = {'EvalTask': {'created_at': ('DateTimeField', False, None, None)
                     'evaltask': ('ForeignKey', False, None, 'tracer.EvalTask'),
                     'customevalconfig': ('ForeignKey', False, None, 'tracer.CustomEvalConfig')}}
 
+# Reviewed source fields added between v1.58.0 and v1.67.0 that carry safe
+# defaults and are left untouched by this historical task fixture.
+OPTIONAL_SOURCE_FIELDS = {
+    'EvalTask': {
+        'sampling_policy': ('JSONField', True, None, None),
+    },
+    'Project': {
+        'analysis_source_generation': ('PositiveBigIntegerField', False, None, None),
+        'sampling_contact_attribute': ('CharField', False, 200, None),
+    },
+}
+
 ROWS = '\nSOURCE_FIELDS = ' + repr(SOURCE_FIELDS) + '\n' + """
 import uuid
 from datetime import datetime, timedelta
@@ -246,7 +258,7 @@ def observation():
         memberships=Membership.objects.filter(evaltask_id__in=tasks.values('id')).count())
 """
 
-SCHEMA_CHECK = """
+SCHEMA_CHECK = '\nOPTIONAL_SOURCE_FIELDS = ' + repr(OPTIONAL_SOURCE_FIELDS) + '\n' + """
 assert connection.vendor=='postgresql', 'eval_task_reference: PostgreSQL required'
 expected_tables={Project:'tracer_project',Template:'model_hub_evaltemplate',
     Config:'tracer_custom_eval_config',Task:'tracer_eval_task',Membership:'tracer_eval_task_evals'}
@@ -255,14 +267,17 @@ unique={Project:[models.UniqueConstraint(fields=['name','trace_type','organizati
     Config:[models.UniqueConstraint(fields=['name','project'],condition=Q(deleted=False),name='unique_name_project_idx')]}
 for model in (Project,Template,Config,Task,Membership):
     specs=SOURCE_FIELDS[model._meta.object_name]
+    optional=OPTIONAL_SOURCE_FIELDS.get(model._meta.object_name,{})
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'eval_task_reference: table/managed drift'
-    assert {f.name for f in model._meta.concrete_fields}==set(specs), 'eval_task_reference: field inventory drift'
+    actual_names={f.name for f in model._meta.concrete_fields}
+    assert set(specs)<=actual_names<=set(specs)|set(optional), 'eval_task_reference: field inventory drift'
     assert model._meta.constraints==unique.get(model,[]), 'eval_task_reference: constraints drift'
     expected_unique={('evaltask','customevalconfig')} if model==Membership else set()
     assert {tuple(fields) for fields in model._meta.unique_together}==expected_unique, 'eval_task_reference: membership uniqueness drift'
     assert {f.name for f in model._meta.concrete_fields if f.unique and not f.primary_key}==({'simulation_agent'} if model==Project else set()), 'eval_task_reference: unique field drift'
     assert model._meta.pk.name=='id', 'eval_task_reference: pk drift'
-    for name,(kind,nullable,length,target) in specs.items():
+    checked_specs=dict(specs,**{name:spec for name,spec in optional.items() if name in actual_names})
+    for name,(kind,nullable,length,target) in checked_specs.items():
         field=model._meta.get_field(name)
         assert (field.get_internal_type(),field.null,field.max_length)==(kind,nullable,length), 'eval_task_reference: field type drift '+name
         if target:
@@ -279,7 +294,10 @@ for model in (Project,Template,Config,Task,Membership):
     if model==Project: allowed_unique.add(('simulation_agent_id',))
     if model==Membership: allowed_unique.add(('evaltask_id','customevalconfig_id'))
     assert {tuple(c['columns']) for c in actual.values() if c.get('unique') and not c.get('primary_key')}==allowed_unique, 'eval_task_reference: physical uniqueness drift'
-    assert not any(c.get('check') for c in actual.values()), 'eval_task_reference: unexpected physical check'
+    positive_cols={f.column for f in model._meta.concrete_fields
+        if f.get_internal_type() in ('PositiveIntegerField','PositiveBigIntegerField','PositiveSmallIntegerField')}
+    assert not any(c.get('check') and not (len(c.get('columns') or ())==1 and c['columns'][0] in positive_cols)
+        for c in actual.values()), 'eval_task_reference: unexpected physical check'
     for constraint in unique.get(model,[]):
         assert actual.get(constraint.name,{}).get('unique'), 'eval_task_reference: named unique missing'
     expected_fk={}

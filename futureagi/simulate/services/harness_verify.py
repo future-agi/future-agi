@@ -2,7 +2,7 @@
 test split on a locked default pair, and verify an agent version on them in a run the
 user's reads never show."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from hashlib import sha256
 from uuid import UUID, uuid4
@@ -19,6 +19,7 @@ from simulate.selectors.held_back import (
     VERIFY_READ_LEFT_OUT_KEY,
     HeldBack,
     held_back,
+    verify_result,
     version_verify,
 )
 from simulate.services.harness_agent_versions import advisory_xact_lock
@@ -282,20 +283,81 @@ def no_held_back() -> HostedHarnessError:
     )
 
 
+_MAX_UNMEASURED_VERIFY_RETRIES = 1
+
+
+def _all_verify_executions_sealed(run: HostedHarnessJob) -> bool:
+    """Return True when every execution on ``run`` has a sealed receipt."""
+    from simulate.models import HostedHarnessExecution
+    from simulate.services.hosted_harness_ingestion import graded_call_receipt
+
+    executions = list(
+        HostedHarnessExecution.no_workspace_objects.filter(job=run)
+        .select_related("call_execution")
+        .only("call_execution", "call_execution__call_metadata")
+    )
+    if not executions:
+        return False
+    for execution in executions:
+        call = getattr(execution, "call_execution", None)
+        call_metadata = getattr(call, "call_metadata", None) or {}
+        if not isinstance(graded_call_receipt(call_metadata), Mapping):
+            return False
+    return True
+
+
+def _unmeasured_verify_retry_count(
+    environment: HostedHarnessJob, agent_version_id: UUID
+) -> int:
+    return int(
+        HostedHarnessJob.no_workspace_objects.filter(
+            verify_of=environment,
+            agent_version_id=agent_version_id,
+            state=HostedHarnessJob.State.FAILED,
+            failure__code="nothing_measured",
+        ).count()
+    )
+
+
+def _is_unmeasured_completed_verify(
+    run: HostedHarnessJob,
+    *,
+    environment: HostedHarnessJob,
+    agent_version_id: UUID,
+) -> bool:
+    """Return True when a completed verify truly finished with every execution
+    sealed, decided zero trials, and has not reached the unmeasured retry cap."""
+    if run.state != HostedHarnessJob.State.COMPLETED:
+        return False
+    if not _all_verify_executions_sealed(run):
+        return False
+    result = verify_result(run)
+    if not (result["total"] > 0 and (result["passed"] + result["failed"]) == 0):
+        return False
+    return (
+        _unmeasured_verify_retry_count(environment, agent_version_id)
+        < _MAX_UNMEASURED_VERIFY_RETRIES
+    )
+
+
 def start_verify(
     environment: HostedHarnessJob, *, agent_version_id: UUID, trials: int
 ) -> HostedHarnessJob:
     """Run ``agent_version_id`` on the held-back cases of the default suite, pinned to
-    that suite. A live or completed verify is final: asking again returns it, whatever
-    its trials, so the held-back cases cannot be sampled twice. After one that failed
-    or was canceled, asking again starts a new one.
+    that suite. A live verify or a completed verify with at least one measured execution
+    is final: asking again returns it, whatever its trials, so the held-back cases cannot
+    be sampled twice. After one that failed, was canceled, or completed with zero
+    measured executions (up to the retry cap), asking again starts a new one.
 
     The advisory lock and ``version_verify`` keep a repeated request to one verify;
     the idempotency key is unique per verify, so no run a caller names can stand in
     for one."""
     chosen = ensure_held_back(environment)
     if (existing := version_verify(environment, agent_version_id)) is not None:
-        return existing
+        if not _is_unmeasured_completed_verify(
+            existing, environment=environment, agent_version_id=agent_version_id
+        ):
+            return existing
     # A case its suite dropped stays held back but can no longer run. Without a suite
     # version nothing was held back, so there is nothing to run either.
     cases = (
@@ -321,7 +383,17 @@ def start_verify(
         # Same-version verifies take turns, so a concurrent one finds the first.
         advisory_xact_lock(f"harness-verify:{environment.id}:{agent_version_id}")
         if (existing := version_verify(environment, agent_version_id)) is not None:
-            return existing
+            if not _is_unmeasured_completed_verify(
+                existing, environment=environment, agent_version_id=agent_version_id
+            ):
+                return existing
+            existing.state = HostedHarnessJob.State.FAILED
+            existing.failure = {
+                **(existing.failure or {}),
+                "code": "nothing_measured",
+                "message": "Verify finished without deciding any held-back trial.",
+            }
+            existing.save(update_fields=["state", "failure", "updated_at"])
         run, created = create_selected_harness_run(
             environment,
             scenario_keys=cases,

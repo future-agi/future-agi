@@ -491,6 +491,51 @@ def preserve_checks_list_policy_refs(
     return result
 
 
+def encrypt_rule_secrets_into_ui_policy(
+    raw_rules: list[Any], ui_policy: AgentccGuardrailPolicy
+) -> list[Any]:
+    """Encrypt plaintext rule credentials into ``ui_policy`` and link each rule.
+
+    For an org-config save whose ``guardrails.checks`` is a list and whose
+    ``rules`` carry plaintext credentials. A rule with a plaintext credential
+    is mirrored into ``ui_policy`` with the credential encrypted, keeps the
+    sentinel in its place and gets ``_policy``. Every other rule is returned
+    as sent.
+    """
+    result: list[Any] = []
+    ui_checks: list[dict[str, Any]] = (
+        copy.deepcopy(ui_policy.checks) if isinstance(ui_policy.checks, list) else []
+    )
+    changed = False
+    for rule in raw_rules:
+        name = rule.get("name") if isinstance(rule, dict) else None
+        if not (
+            isinstance(name, str) and name and has_plaintext_guardrail_secret(rule)
+        ):
+            result.append(rule)
+            continue
+        clean = strip_internal_check_keys(copy.deepcopy(rule))
+        cfg = clean["config"]
+        submitted = {
+            key
+            for key, value in cfg.items()
+            if key in SENSITIVE_KEYS and value and value != ENCRYPTED_SENTINEL
+        }
+        _merge_check_secrets_into_ui_policy(
+            ui_policy, name, clean, submitted_keys=submitted
+        )
+        ui_checks = _upsert_ui_policy_check(ui_checks, _policy_check_entry(name, clean))
+        changed = True
+        result.append({**clean, "_policy": str(ui_policy.id)})
+
+    if changed:
+        ui_policy.checks = ui_checks
+        ui_policy.save(
+            update_fields=["checks", "encrypted_check_configs", "updated_at"]
+        )
+    return result
+
+
 def submitted_guardrail_secret_keys(guardrails_patch: object) -> dict[str, set[str]]:
     """Collect sensitive config keys submitted as plaintext in a guardrail patch."""
     if not isinstance(guardrails_patch, dict):

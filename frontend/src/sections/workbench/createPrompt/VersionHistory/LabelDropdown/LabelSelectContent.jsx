@@ -55,14 +55,41 @@ const LabelSelectContent = ({
         template_version_id: versionId,
         label_ids: labelIds,
       }),
-    onSuccess: () => {
+    onSuccess: (response) => {
       queryClient.invalidateQueries({
         queryKey: ["prompt-versions", promptId],
       });
       queryClient.invalidateQueries({
         queryKey: ["prompt-latest-version", promptId],
       });
-      enqueueSnackbar("Labels updated successfully!", { variant: "success" });
+      const payload = response?.data?.result ?? response?.data ?? {};
+      const movedMap =
+        payload &&
+        typeof payload.moved_from_versions === "object" &&
+        payload.moved_from_versions !== null &&
+        !Array.isArray(payload.moved_from_versions)
+          ? payload.moved_from_versions
+          : {};
+      const movedSummaries = Object.entries(movedMap)
+        .map(([labelName, fromVersions]) => {
+          const versions = Array.isArray(fromVersions)
+            ? fromVersions.filter(Boolean)
+            : [];
+          return versions.length > 0
+            ? `"${labelName}" from ${versions.join(", ")}`
+            : null;
+        })
+        .filter(Boolean);
+      const targetVersion =
+        typeof version === "string" ? version : version?.template_version;
+      if (movedSummaries.length > 0) {
+        const destination = targetVersion ? ` to ${targetVersion}` : "";
+        enqueueSnackbar(`Moved ${movedSummaries.join("; ")}${destination}`, {
+          variant: "info",
+        });
+      } else {
+        enqueueSnackbar("Labels updated successfully!", { variant: "success" });
+      }
       setSelectedLabelsList([]);
       onClose?.();
       onSuccess?.();

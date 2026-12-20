@@ -345,6 +345,19 @@ class CompositeEvaluationRunner:
                 "status": cell_status,
             },
         )
+        from model_hub.services.native_eval_score_sync import (
+            sync_native_eval_score_ref,
+        )
+
+        sync_native_eval_score_ref(
+            source_configs=self.source_configs,
+            user_eval_metric_id=self.user_eval_metric_id,
+            row_id=row.id,
+            value=cell_value,
+            response=value_infos,
+            status=cell_status,
+            output_column_id=self.column.id if self.column is not None else None,
+        )
 
         # Mirror the composite outcome onto the paired reason cell so its
         # column is never left empty / stuck in a loading state.

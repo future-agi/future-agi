@@ -11,6 +11,7 @@ connections and never receives secrets or encrypted credentials.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import Any
 
@@ -37,13 +38,33 @@ MAX_POLL_TARGETS = 10000
 MAX_LABEL_ID_CHARS = 128
 
 
+VENDOR_END_USER_MODE = "vendor_end_user"
+
+logger = logging.getLogger(__name__)
+
+
 def _is_per_user_server(entry: object) -> bool:
     if not isinstance(entry, Mapping):
         return False
     credential = entry.get("credential")
-    return (
-        isinstance(credential, Mapping) and credential.get("mode") == connect.PER_USER
+    return isinstance(credential, Mapping) and credential.get("mode") in (
+        connect.PER_USER,
+        VENDOR_END_USER_MODE,
     )
+
+
+def _credential_revision(entry: Mapping[str, Any]) -> int:
+    credential = entry.get("credential")
+    if not isinstance(credential, Mapping):
+        return 0
+    raw_revision = credential.get("revision")
+    if (
+        isinstance(raw_revision, int)
+        and not isinstance(raw_revision, bool)
+        and raw_revision > 0
+    ):
+        return raw_revision
+    return 0
 
 
 def _poll_options(entry: Mapping[str, Any]) -> tuple[int, str | None]:
@@ -76,8 +97,35 @@ def _build_target(
     scope_metadata: dict[str, str],
     interval_seconds: int,
     label_id: str | None,
+    personal_actor: str | None = None,
+    credential_revision: int = 0,
 ) -> dict[str, Any]:
-    endpoint_id = f"poll-gmail-{row.pk}"
+    # Keep cursor_key bound to the credential row pk so reconnecting a revoked
+    # mailbox starts a clean Gmail history cursor instead of reusing a stale one.
+    cursor_key = f"poll-gmail-{row.pk}"
+    if personal_actor is not None:
+        # Match gateway ControlPlane.Resolve for personal (per_user /
+        # vendor_end_user) poll bindings so hasActivePollSubscription and Accept
+        # agree on exact Endpoint equality.
+        account = f"user:{personal_actor}"
+        endpoint_id = f"poll-gmail-{account}"
+        key_epoch = (
+            f"user-{personal_actor}-r{credential_revision}"
+            if credential_revision > 0
+            else f"user-{personal_actor}"
+        )
+    else:
+        # Derive shared key_epoch from the credential row identity rather than
+        # row.version: mcp_upstream_tokens._refreshed increments row.version on
+        # every hourly OAuth access-token refresh, whereas the gateway requires
+        # exact Endpoint equality (including KeyEpoch) in
+        # hasActivePollSubscription and Accept. Revocation drops the row from
+        # this feed, and reconnecting after revocation creates a new credential
+        # row with a distinct pk and key_epoch.
+        account = str(row.pk)
+        endpoint_id = cursor_key
+        key_epoch = f"cred-{row.pk}"
+
     metadata = {
         "server_id": server_id,
         "scope": row.scope,
@@ -85,22 +133,16 @@ def _build_target(
     }
     if label_id:
         metadata["labelId"] = label_id
-    # Derive key_epoch from the credential row identity rather than row.version:
-    # mcp_upstream_tokens._refreshed increments row.version on every hourly
-    # OAuth access-token refresh, whereas the gateway requires exact Endpoint
-    # equality (including KeyEpoch) in hasActivePollSubscription and Accept.
-    # Revocation drops the row from this feed, and reconnecting after revocation
-    # creates a new credential row with a distinct pk and key_epoch.
     return {
         "org_id": org_id,
-        "account": str(row.pk),
+        "account": account,
         "connector_id": server_id,
         "provider_id": GMAIL_APP_ID,
         "endpoint_id": endpoint_id,
-        "key_epoch": f"cred-{row.pk}",
+        "key_epoch": key_epoch,
         "event": GMAIL_EVENT,
         "delivery": "poll",
-        "cursor_key": endpoint_id,
+        "cursor_key": cursor_key,
         "poll_interval_seconds": interval_seconds,
         "metadata": metadata,
     }
@@ -198,11 +240,15 @@ def list_poll_targets(*, limit: int = MAX_POLL_TARGETS) -> list[dict[str, Any]]:
                     .defer("encrypted_secret", "encrypted_refresh")
                     .order_by("pk")
                 )
+                credential_revision = _credential_revision(entry)
+                server_targets: list[dict[str, Any]] = []
+                endpoint_row_ids: dict[str, list[str]] = {}
                 for row in rows:
                     if row.scope == Scope.USER:
                         if row.user is None or not connect.is_member(row.user, org):
                             continue
-                        scope_metadata = {"user_id": str(row.user_id)}
+                        actor = str(row.user_id)
+                        scope_metadata = {"user_id": actor}
                     elif row.scope == Scope.END_USER:
                         if (
                             row.end_user is None
@@ -212,20 +258,44 @@ def list_poll_targets(*, limit: int = MAX_POLL_TARGETS) -> list[dict[str, Any]]:
                             )
                         ):
                             continue
-                        scope_metadata = {"end_user": row.end_user.external_user_id}
+                        actor = row.end_user.external_user_id
+                        scope_metadata = {"end_user": actor}
                     else:
                         continue
 
-                    targets.append(
-                        _build_target(
-                            org_id=org_id,
-                            server_id=server_id,
-                            row=row,
-                            scope_metadata=scope_metadata,
-                            interval_seconds=interval_seconds,
-                            label_id=label_id,
-                        )
+                    target = _build_target(
+                        org_id=org_id,
+                        server_id=server_id,
+                        row=row,
+                        scope_metadata=scope_metadata,
+                        interval_seconds=interval_seconds,
+                        label_id=label_id,
+                        personal_actor=actor,
+                        credential_revision=credential_revision,
                     )
+                    server_targets.append(target)
+                    endpoint_row_ids.setdefault(target["endpoint_id"], []).append(
+                        str(row.pk)
+                    )
+
+                colliding_endpoints = {
+                    endpoint_id
+                    for endpoint_id, row_ids in endpoint_row_ids.items()
+                    if len(row_ids) > 1
+                }
+                for endpoint_id in sorted(colliding_endpoints):
+                    logger.warning(
+                        "mcp_poll_target_endpoint_collision_dropped org_id=%s server_id=%s endpoint_id=%s credential_ids=%s",
+                        org_id,
+                        server_id,
+                        endpoint_id,
+                        ",".join(endpoint_row_ids[endpoint_id]),
+                    )
+
+                for target in server_targets:
+                    if target["endpoint_id"] in colliding_endpoints:
+                        continue
+                    targets.append(target)
                     if len(targets) >= cap:
                         return targets
 

@@ -4177,6 +4177,9 @@ export const AgentccAccountPoolsListResponse = zod.object({
         .default(agentccAccountPoolsListResponseAccountsItemDefault),
     )
     .default(agentccAccountPoolsListResponseAccountsDefault),
+  oauth_providers: zod.array(zod.record(zod.string(), zod.string())).optional(),
+  codex_subscription_enabled: zod.boolean().optional(),
+  codex_oauth_configured: zod.boolean().optional(),
   rehydrated: zod.boolean().optional(),
   source: zod.string().optional(),
 });
@@ -4796,6 +4799,7 @@ export const AgentccAccountPoolsOauthExchangeCreateBody = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
   provider: zod.string().optional(),
+  oauth_provider: zod.string().optional(),
   label: zod.string().optional(),
   scope: zod
     .string()
@@ -4869,6 +4873,7 @@ export const agentccAccountPoolsOauthStartCreateBodyScopeDefault = `personal`;
 
 export const AgentccAccountPoolsOauthStartCreateBody = zod.object({
   provider: zod.string().optional(),
+  oauth_provider: zod.string().optional(),
   label: zod.string().optional(),
   scope: zod
     .string()
@@ -4892,7 +4897,6 @@ export const AgentccAccountPoolsPolicyListResponse = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
-  allow_shared_codex_subscriptions: zod.boolean().optional(),
   source: zod.string().optional(),
 });
 
@@ -4903,7 +4907,6 @@ export const AgentccAccountPoolsPolicyCreateBody = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
-  allow_shared_codex_subscriptions: zod.boolean().optional(),
 });
 
 export const AgentccAccountPoolsPolicyCreateResponse = zod.object({
@@ -4913,7 +4916,6 @@ export const AgentccAccountPoolsPolicyCreateResponse = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
-  allow_shared_codex_subscriptions: zod.boolean().optional(),
   source: zod.string().optional(),
 });
 
@@ -4924,7 +4926,6 @@ export const AgentccAccountPoolsPolicyUpdateBody = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
-  allow_shared_codex_subscriptions: zod.boolean().optional(),
 });
 
 export const AgentccAccountPoolsPolicyUpdateResponse = zod.object({
@@ -4934,7 +4935,6 @@ export const AgentccAccountPoolsPolicyUpdateResponse = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
-  allow_shared_codex_subscriptions: zod.boolean().optional(),
   source: zod.string().optional(),
 });
 
@@ -37223,6 +37223,78 @@ export const ModelHubDevelopsAddUserEvalCreateResponse = zod.object({
 });
 
 /**
+ * Bulk soft-delete user evaluations in a single transaction.
+ */
+export const ModelHubDevelopsBulkDeleteUserEvalsCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const modelHubDevelopsBulkDeleteUserEvalsCreateBodyEvalIdsMax = 200;
+
+export const modelHubDevelopsBulkDeleteUserEvalsCreateBodyDeleteColumnDefault =
+  false;
+
+export const ModelHubDevelopsBulkDeleteUserEvalsCreateBody = zod.object({
+  eval_ids: zod
+    .array(zod.guid())
+    .min(1)
+    .max(modelHubDevelopsBulkDeleteUserEvalsCreateBodyEvalIdsMax),
+  delete_column: zod
+    .boolean()
+    .default(modelHubDevelopsBulkDeleteUserEvalsCreateBodyDeleteColumnDefault),
+  experiment_id: zod.guid().optional(),
+});
+
+export const ModelHubDevelopsBulkDeleteUserEvalsCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    deleted_ids: zod.array(zod.string().min(1)),
+    failed: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        error: zod.string().min(1),
+      }),
+    ),
+  }),
+});
+
+/**
+ * Bulk soft-delete user evaluations in a single transaction.
+ */
+export const ModelHubDevelopsBulkDeleteUserEvalsDeleteParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const modelHubDevelopsBulkDeleteUserEvalsDeleteBodyEvalIdsMax = 200;
+
+export const modelHubDevelopsBulkDeleteUserEvalsDeleteBodyDeleteColumnDefault =
+  false;
+
+export const ModelHubDevelopsBulkDeleteUserEvalsDeleteBody = zod.object({
+  eval_ids: zod
+    .array(zod.guid())
+    .min(1)
+    .max(modelHubDevelopsBulkDeleteUserEvalsDeleteBodyEvalIdsMax),
+  delete_column: zod
+    .boolean()
+    .default(modelHubDevelopsBulkDeleteUserEvalsDeleteBodyDeleteColumnDefault),
+  experiment_id: zod.guid().optional(),
+});
+
+export const ModelHubDevelopsBulkDeleteUserEvalsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    deleted_ids: zod.array(zod.string().min(1)),
+    failed: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        error: zod.string().min(1),
+      }),
+    ),
+  }),
+});
+
+/**
  * Allows SDK/CLI clients to wait for column runs without paging dataset rows.
 Uses a single bounded SQL GROUP BY aggregation over cell statuses (#4178).
  * @summary Lightweight status route for dataset column runs (prompt, eval, dynamic).
@@ -54285,6 +54357,74 @@ export const ModelHubPromptTemplatesGetAllVariablesResponse = zod.object({
   placeholders: zod.looseObject({}).optional(),
   created_by: zod.guid().optional(),
 });
+
+/**
+ * Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction.
+ */
+export const ModelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateParams =
+  zod.object({
+    id: zod.guid().describe("A UUID string identifying this prompt template."),
+  });
+
+export const modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateBodyEvalIdsMax = 200;
+
+export const ModelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateBody =
+  zod.object({
+    eval_ids: zod
+      .array(zod.guid())
+      .min(1)
+      .max(
+        modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateBodyEvalIdsMax,
+      ),
+  });
+
+export const ModelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse =
+  zod.object({
+    status: zod.boolean(),
+    result: zod.object({
+      deleted_ids: zod.array(zod.string().min(1)),
+      failed: zod.array(
+        zod.object({
+          id: zod.string().min(1),
+          error: zod.string().min(1),
+        }),
+      ),
+    }),
+  });
+
+/**
+ * Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction.
+ */
+export const ModelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteParams =
+  zod.object({
+    id: zod.guid().describe("A UUID string identifying this prompt template."),
+  });
+
+export const modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteBodyEvalIdsMax = 200;
+
+export const ModelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteBody =
+  zod.object({
+    eval_ids: zod
+      .array(zod.guid())
+      .min(1)
+      .max(
+        modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteBodyEvalIdsMax,
+      ),
+  });
+
+export const ModelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse =
+  zod.object({
+    status: zod.boolean(),
+    result: zod.object({
+      deleted_ids: zod.array(zod.string().min(1)),
+      failed: zod.array(
+        zod.object({
+          id: zod.string().min(1),
+          error: zod.string().min(1),
+        }),
+      ),
+    }),
+  });
 
 export const ModelHubPromptTemplatesCommitParams = zod.object({
   id: zod.guid().describe("A UUID string identifying this prompt template."),
@@ -87446,6 +87586,7 @@ export const SimulateAgentsScanReadResponse = zod.object({
           .default(
             simulateAgentsScanReadResponseAgentsItemInstrumentationDefault,
           ),
+        code_project: zod.string().min(1).optional(),
         connected_agent_id: zod.guid().optional(),
       }),
     )
@@ -185078,87 +185219,30 @@ export const TracerProjectDeleteParams = zod.object({
 });
 
 /**
- * Update tags for a project.
+ * Update tags for a project (full replacement or atomic add/remove ops).
  */
 export const TracerProjectUpdateTagsParams = zod.object({
   id: zod.string(),
 });
 
-export const tracerProjectUpdateTagsBodyNameMax = 255;
-
-export const tracerProjectUpdateTagsBodySamplingContactAttributeMax = 200;
-
 export const TracerProjectUpdateTagsBody = zod.object({
-  model_type: zod.enum([
-    "Numeric",
-    "ScoreCategorical",
-    "Ranking",
-    "BinaryClassification",
-    "Regression",
-    "ObjectDetection",
-    "Segmentation",
-    "GenerativeLLM",
-    "GenerativeImage",
-    "GenerativeVideo",
-    "TTS",
-    "STT",
-    "MultiModal",
-  ]),
-  name: zod.string().min(1).max(tracerProjectUpdateTagsBodyNameMax),
-  trace_type: zod.enum(["experiment", "observe"]),
-  metadata: zod.looseObject({}).optional(),
-  config: zod.looseObject({}).optional().describe("Any valid JSON value."),
-  source: zod.enum(["demo", "prototype", "simulator"]).optional(),
-  session_config: zod
-    .looseObject({})
-    .optional()
-    .describe("Any valid JSON value."),
-  sampling_contact_attribute: zod
-    .string()
-    .max(tracerProjectUpdateTagsBodySamplingContactAttributeMax)
-    .optional(),
   tags: zod.looseObject({}).optional().describe("Any valid JSON value."),
+  add: zod
+    .array(zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  remove: zod
+    .array(zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
 });
 
-export const tracerProjectUpdateTagsResponseNameMax = 255;
-
-export const tracerProjectUpdateTagsResponseSamplingContactAttributeMax = 200;
-
 export const TracerProjectUpdateTagsResponse = zod.object({
-  id: zod.guid().optional(),
-  model_type: zod.enum([
-    "Numeric",
-    "ScoreCategorical",
-    "Ranking",
-    "BinaryClassification",
-    "Regression",
-    "ObjectDetection",
-    "Segmentation",
-    "GenerativeLLM",
-    "GenerativeImage",
-    "GenerativeVideo",
-    "TTS",
-    "STT",
-    "MultiModal",
-  ]),
-  name: zod.string().min(1).max(tracerProjectUpdateTagsResponseNameMax),
-  trace_type: zod.enum(["experiment", "observe"]),
-  metadata: zod.looseObject({}).optional(),
-  organization: zod.guid().optional(),
-  workspace: zod.guid().optional(),
-  created_at: zod.iso.datetime({ offset: true }).optional(),
-  updated_at: zod.iso.datetime({ offset: true }).optional(),
-  config: zod.looseObject({}).optional().describe("Any valid JSON value."),
-  source: zod.enum(["demo", "prototype", "simulator"]).optional(),
-  session_config: zod
-    .looseObject({})
-    .optional()
-    .describe("Any valid JSON value."),
-  sampling_contact_attribute: zod
-    .string()
-    .max(tracerProjectUpdateTagsResponseSamplingContactAttributeMax)
-    .optional(),
   tags: zod.looseObject({}).optional().describe("Any valid JSON value."),
+  add: zod
+    .array(zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  remove: zod
+    .array(zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
 });
 
 export const TracerProjectOtlpForwardingListParams = zod.object({
