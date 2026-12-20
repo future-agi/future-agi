@@ -678,7 +678,11 @@ describe("Build dataset", () => {
       expect.objectContaining({ projectId: "p1", topicId: "t1" }),
     );
     const [text, options] = lastToast();
-    expect(text).toBe(`Dataset built: 4 sessions in “${DATASET}”.`);
+    // Datasets copies each turn of a session as a row, so the toast names
+    // the sessions it was built from and says rows are turns.
+    expect(text).toBe(
+      `Dataset built from 4 sessions in “${DATASET}”, one row per turn.`,
+    );
     expect(options.variant).toBe("success");
   });
 

@@ -105,8 +105,11 @@ export default function DatasetStep({
         columns: DATASET_COLUMNS,
       });
       onClose();
+      // Datasets copies a session's turns, one row each (a root span per
+      // trace), so the toast names the sessions it was built from and says
+      // so rather than promising one row per session.
       enqueueSnackbar(
-        `Dataset built: ${formatCount(picked.ids.length)} ${units.many} in “${name}”.`,
+        `Dataset built from ${formatCount(picked.ids.length)} ${units.many} in “${name}”${unit === "sessions" ? ", one row per turn" : ""}.`,
         {
           variant: "success",
           action: () => (
@@ -203,8 +206,9 @@ export default function DatasetStep({
           onConfirm={confirm}
         >
           <Typography variant="s1" color="text.secondary">
-            Copies each case&apos;s root inputs and outputs, with its model,
-            trace, cost and latency.
+            {unit === "sessions"
+              ? "Copies each turn of these sessions as a row: its root inputs and outputs, with its model, trace, cost and latency."
+              : "Copies each case's root inputs and outputs, with its model, trace, cost and latency."}
           </Typography>
         </ConfirmStepDrawer>
       )}
