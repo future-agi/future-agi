@@ -17,7 +17,11 @@ import (
 func secretRotationStore() (*KeyStore, *fakeClock) {
 	ks := NewKeyStore(config.AuthConfig{Enabled: true}, true)
 	clock := &fakeClock{t: time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)}
-	ks.now = clock.Now
+	// SetClock also moves the store's creation time onto the fake clock, so the
+	// startup key-sync window is measured on the same clock as the grace
+	// period. Setting ks.now alone leaves createdAt on the wall clock, and
+	// KeySyncPending then depends on today's date.
+	ks.SetClock(clock.Now)
 	return ks, clock
 }
 
