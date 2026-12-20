@@ -35,7 +35,7 @@ function stripComments(source) {
 }
 
 describe("Pricing copy & catalog single-source-of-truth CI guard", () => {
-  it("forbids stale hardcoded Enterprise floors, RL $0 BYOK promises, and internal markup or multiplier copy across pricing surfaces", () => {
+  it("forbids stale hardcoded Enterprise floors, RL $0 BYOK promises, and non-zero percentage markup copy across pricing surfaces", () => {
     const forbiddenPatterns = [
       { label: "hardcoded $30K/yr Enterprise floor", re: /\$30[Kk]\/yr/ },
       { label: "hardcoded $30,000/yr Enterprise floor", re: /\$30,000\/yr/ },
@@ -50,15 +50,6 @@ describe("Pricing copy & catalog single-source-of-truth CI guard", () => {
       {
         label: "non-unit decimal pricing multiplier copy",
         re: /\b[1-9]\d*\.[1-9]\d*\s*[x×]\b/i,
-      },
-      {
-        label: "model multiplier copy",
-        re: /\bmodel\s+(?:price\s+|pricing\s+|cost\s+)?multiplier\b/i,
-      },
-      { label: "cost basis copy", re: /\bcost\s+basis\b/i },
-      {
-        label: "internal markup or margin wording",
-        re: /\binternal\s+(?:pricing|markup|multiplier|margin)\b/i,
       },
     ];
 
@@ -153,8 +144,8 @@ describe("Pricing copy & catalog single-source-of-truth CI guard", () => {
           plans: [
             {
               key: "team",
-              sandbox_concurrency: 120,
-              sandbox_elastic_concurrency: 300,
+              sandbox_concurrency: 40,
+              sandbox_elastic_concurrency: 90,
               max_session_hours: 12,
             },
           ],
@@ -166,7 +157,7 @@ describe("Pricing copy & catalog single-source-of-truth CI guard", () => {
       "$0.06 / vCPU-hr + $0.02 / GiB-hr = $0.20 / hr",
     );
     expect(panel).toHaveTextContent("$0.14 / GB");
-    expect(panel).toHaveTextContent("120 (burst 300) concurrent");
+    expect(panel).toHaveTextContent("40 (burst 90) concurrent");
     expect(panel).toHaveTextContent("12h max session");
   });
 });

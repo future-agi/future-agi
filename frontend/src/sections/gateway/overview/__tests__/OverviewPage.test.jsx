@@ -1456,10 +1456,9 @@ describe("GatewayOverviewPage request logging banner", () => {
     renderPage();
 
     expect(screen.queryByTestId("request-logging-off-banner")).toBeNull();
-    expect(screen.queryByTestId("logs-not-arriving-banner")).toBeNull();
   });
 
-  it("shows Logs not arriving banner and request counter when logging is on, logs are empty, and successful gateway traffic was counted", () => {
+  it("shows gateway request counter without logging-off banner when logging is on and traffic was counted", () => {
     state.config = {
       gateway_log_storage_mode: "raw_050",
       logging: { request_logging: true, storage_mode: "raw_050" },
@@ -1471,35 +1470,10 @@ describe("GatewayOverviewPage request logging banner", () => {
     };
     renderPage();
 
-    const banner = screen.getByTestId("logs-not-arriving-banner");
-    expect(banner).toHaveTextContent(/Logs not arriving/i);
-    expect(banner).toHaveTextContent(/9 requests/i);
-    expect(
-      within(banner).getByRole("link", { name: "Deployment health" }),
-    ).toHaveAttribute("href", "/dashboard/settings/deployment-health");
+    expect(screen.queryByTestId("request-logging-off-banner")).toBeNull();
     expect(screen.getByTestId("gateway-request-counter")).toHaveTextContent(
       "9 requests observed",
     );
-  });
-
-  it("does NOT show Logs not arriving when logging is on and all requests failed (error rows arrived)", () => {
-    state.config = {
-      gateway_log_storage_mode: "raw_050",
-      logging: { request_logging: true, storage_mode: "raw_050" },
-    };
-    state.providers = [{ ...PROVIDERS[0], request_count: 5, error_rate: 100 }];
-    state.keys = [
-      { id: "k1", status: "active", lastUsedAt: "2026-12-20T00:00:00Z" },
-    ];
-    state.logCount = 0;
-    state.overview = {
-      total_requests: { value: 5 },
-      error_rate: { value: 100 },
-    };
-    renderPage();
-
-    expect(screen.queryByTestId("logs-not-arriving-banner")).toBeNull();
-    expect(screen.queryByTestId("request-logging-off-banner")).toBeNull();
   });
 
   it("does NOT complete First successful request when logging is off and only failed attempts occurred", () => {
@@ -1521,7 +1495,6 @@ describe("GatewayOverviewPage request logging banner", () => {
     expect(
       screen.getByTestId("request-logging-off-banner"),
     ).toBeInTheDocument();
-    expect(screen.queryByTestId("logs-not-arriving-banner")).toBeNull();
     // Step 3 ("First successful request") must remain incomplete when all 4 attempts failed.
     const card = screen.getByTestId("overview-getting-started");
     expect(card).toHaveTextContent("2 of 3 done");

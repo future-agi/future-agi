@@ -622,10 +622,6 @@ export default function GatewayOverviewPage() {
       <RequestLoggingOffBanner
         logging={gatewayConfig?.logging}
         storageMode={gatewayConfig?.gateway_log_storage_mode}
-        logCount={requestCounter.logCount}
-        gatewayRequestCount={requestCounter.observedSuccessfulCount}
-        hasKeyActivity={requestCounter.hasKeyActivity}
-        logsNotArriving={requestCounter.logsNotArriving}
       />
 
       {!healthy && checkedAddress && (

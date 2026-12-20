@@ -18,7 +18,6 @@ interface GatewayConfigResult {
 
 interface OverviewKpisResult {
   total_requests?: { value?: number } | number;
-  error_rate?: { value?: number } | number;
 }
 
 interface ApiKeyItem {
@@ -34,18 +33,18 @@ function metricValue(metric: { value?: number } | number | undefined): number {
 }
 
 test(
-  'GW-E2E-055: gateway config reports effective logging mode and Overview renders logging status and logs-not-arriving banners cleanly',
+  'GW-E2E-055: gateway config reports effective logging mode and Overview renders logging-off banner and request counter cleanly',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
       id: 'GW-E2E-055',
       area: 'gateway',
       userGoal:
-        'A user opening AI Gateway Overview sees accurate request-logging status and logs-not-arriving banner state derived from backend gateway config and request counters without false-positive warnings',
+        'A user opening AI Gateway Overview sees accurate request-logging-off banner state and gateway request counter derived from backend gateway config and counters',
       steps: [
         'list gateways via GET /agentcc/gateways/ for the isolated organization',
-        'read GET /agentcc/gateways/{id}/config/, successful request log count, analytics overview, and API keys to establish ground-truth logging and traffic state',
-        'open /dashboard/gateway and confirm Overview matches the reported logging mode and logs-not-arriving state without false-positive banners',
+        'read GET /agentcc/gateways/{id}/config/, successful request log count, analytics overview, and API keys to establish ground-truth logging and request-counter state',
+        'open /dashboard/gateway and confirm Overview matches the reported logging-off banner and gateway request counter state',
       ],
       backendChecks: [
         'GET /agentcc/gateways/ returns 200 with at least one gateway entry',
@@ -110,14 +109,6 @@ test(
     );
     expect(overviewRes.status).toBe(200);
     const totalRequests = metricValue(overviewRes.body.result?.total_requests);
-    const errorRate = metricValue(overviewRes.body.result?.error_rate);
-    const estimatedErrors =
-      errorRate >= 100
-        ? totalRequests
-        : errorRate <= 0
-          ? 0
-          : Math.min(totalRequests, Math.round((totalRequests * errorRate) / 100));
-    const observedSuccessful = Math.max(0, totalRequests - estimatedErrors);
 
     const keysRes = await actor.api.request<{
       result?: ApiKeyItem[] | { results?: ApiKeyItem[]; keys?: ApiKeyItem[] };
@@ -163,23 +154,22 @@ test(
       await expect(page.getByTestId('request-logging-off-banner')).toBeVisible({
         timeout: UI_READY,
       });
-      await expect(page.getByTestId('logs-not-arriving-banner')).toHaveCount(0);
     } else {
       await expect(page.getByTestId('request-logging-off-banner')).toHaveCount(
         0,
       );
-      const expectNotArriving =
-        successfulLogCount === 0 &&
-        (observedSuccessful > 0 || (totalRequests === 0 && hasKeyActivity));
-      if (expectNotArriving) {
-        const notArriving = page.getByTestId('logs-not-arriving-banner');
-        await expect(notArriving).toBeVisible({ timeout: UI_READY });
-        await expect(notArriving).toContainText(/Logs not arriving/i);
-      } else {
-        await expect(page.getByTestId('logs-not-arriving-banner')).toHaveCount(
-          0,
-        );
-      }
+    }
+
+    const effectiveCount = Math.max(successfulLogCount, totalRequests);
+    const counter = page.getByTestId('gateway-request-counter');
+    if (effectiveCount > 0) {
+      await expect(counter).toBeVisible({ timeout: UI_READY });
+      await expect(counter).toContainText(/requests? observed/i);
+    } else if (hasKeyActivity) {
+      await expect(counter).toBeVisible({ timeout: UI_READY });
+      await expect(counter).toContainText(/API key activity detected/i);
+    } else {
+      await expect(counter).toHaveCount(0);
     }
   },
 );

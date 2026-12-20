@@ -1,8 +1,8 @@
 /**
  * Pure helpers reconciling gateway request logs with live gateway counters
  * (analytics overview totals, provider request counts, and API key last_used_at)
- * so the UI can distinguish "logging off", "logs not arriving", and active
- * gateway traffic without issuing extra network requests.
+ * so the UI can distinguish logging-off state and display active gateway
+ * traffic without issuing extra network requests.
  */
 
 const nonNegativeInt = (value) => {
@@ -135,20 +135,6 @@ export function resolveGatewayRequestCounter({
         ? Math.max(storedLogCount, observedRequestCount)
         : observedRequestCount;
 
-  // Compare like with like so all-error traffic does not false-alarm:
-  // - When total stored log rows are supplied, compare total logs against total activity.
-  // - Otherwise logCount reflects 2xx non-error logs, so compare against successful
-  //   observed requests and treat API key lastUsedAt as missing-log evidence only
-  //   when zero request rows (including error rows) were recorded at all.
-  const logsNotArriving = !loggingOn
-    ? false
-    : storedTotalLogCount != null
-      ? storedTotalLogCount === 0 &&
-        (observedRequestCount > 0 || hasKeyActivity)
-      : storedLogCount === 0 &&
-        (observedSuccessfulCount > 0 ||
-          (observedRequestCount === 0 && hasKeyActivity));
-
   return {
     loggingOff,
     loggingOn,
@@ -159,6 +145,5 @@ export function resolveGatewayRequestCounter({
     observedSuccessfulCount,
     effectiveRequestCount,
     hasKeyActivity,
-    logsNotArriving,
   };
 }

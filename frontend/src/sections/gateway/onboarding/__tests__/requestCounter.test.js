@@ -54,134 +54,109 @@ describe("gateway requestCounter helpers", () => {
     ).toBe(true);
   });
 
-  it("flags logsNotArriving when logging is explicitly on, stored logs are 0, and gateway activity exists", () => {
-    const missingFromCounter = resolveGatewayRequestCounter({
+  it("reconciles stored log counts, live gateway counters, and API key activity", () => {
+    const fromCounter = resolveGatewayRequestCounter({
       logCount: 0,
       overviewTotalRequests: 5,
       overviewErrorRate: 0,
       logging: { request_logging: true, storage_mode: "raw_050" },
     });
-    expect(missingFromCounter.logsNotArriving).toBe(true);
-    expect(missingFromCounter.observedRequestCount).toBe(5);
-    expect(missingFromCounter.observedSuccessfulCount).toBe(5);
-    expect(missingFromCounter.effectiveRequestCount).toBe(5);
+    expect(fromCounter.loggingOn).toBe(true);
+    expect(fromCounter.loggingOff).toBe(false);
+    expect(fromCounter.observedRequestCount).toBe(5);
+    expect(fromCounter.observedSuccessfulCount).toBe(5);
+    expect(fromCounter.effectiveRequestCount).toBe(5);
 
-    const missingFromKey = resolveGatewayRequestCounter({
+    const fromKey = resolveGatewayRequestCounter({
       logCount: 0,
       overviewTotalRequests: 0,
       apiKeys: [{ id: "k1", lastUsedAt: "2026-12-20T00:00:00Z" }],
       storageMode: "indexed_100",
     });
-    expect(missingFromKey.logsNotArriving).toBe(true);
-    expect(missingFromKey.hasKeyActivity).toBe(true);
+    expect(fromKey.hasKeyActivity).toBe(true);
+    expect(fromKey.effectiveRequestCount).toBe(0);
 
-    // Explicit totalLogCount=0 still flags missing logs even when requests failed.
-    const missingTotalLogs = resolveGatewayRequestCounter({
-      logCount: 0,
-      totalLogCount: 0,
-      overviewTotalRequests: 4,
-      overviewErrorCount: 4,
-      logging: { request_logging: true, storage_mode: "raw_050" },
-    });
-    expect(missingTotalLogs.logsNotArriving).toBe(true);
-
-    // When logging is explicitly off, logsNotArriving stays false (logging-off banner takes precedence).
     const loggingOff = resolveGatewayRequestCounter({
       logCount: 0,
       overviewTotalRequests: 5,
       logging: { request_logging: false, storage_mode: "off" },
     });
     expect(loggingOff.loggingOff).toBe(true);
-    expect(loggingOff.logsNotArriving).toBe(false);
+    expect(loggingOff.effectiveRequestCount).toBe(5);
 
-    // When config is unknown, never flash a false logsNotArriving warning.
-    const unknownConfig = resolveGatewayRequestCounter({
-      logCount: 0,
-      overviewTotalRequests: 10,
-    });
-    expect(unknownConfig.logsNotArriving).toBe(false);
-
-    // Once logs arrive, logsNotArriving clears.
     const arrived = resolveGatewayRequestCounter({
       logCount: 2,
       overviewTotalRequests: 5,
       overviewErrorCount: 3,
       logging: { request_logging: true, storage_mode: "raw_050" },
     });
-    expect(arrived.logsNotArriving).toBe(false);
+    expect(arrived.observedErrorCount).toBe(3);
+    expect(arrived.observedSuccessfulCount).toBe(2);
     expect(arrived.effectiveRequestCount).toBe(5);
   });
 
-  it("does NOT false-alarm logsNotArriving when logging is on and all requests failed (error_count == total)", () => {
+  it("splits all-error traffic into zero successful requests", () => {
     const allErrorsByCount = resolveGatewayRequestCounter({
       logCount: 0,
-      overviewTotalRequests: 6,
-      overviewErrorCount: 6,
+      overviewTotalRequests: 5,
+      overviewErrorCount: 5,
       apiKeys: [{ id: "k1", lastUsedAt: "2026-12-20T00:00:00Z" }],
       logging: { request_logging: true, storage_mode: "raw_050" },
     });
-    expect(allErrorsByCount.observedRequestCount).toBe(6);
-    expect(allErrorsByCount.observedErrorCount).toBe(6);
+    expect(allErrorsByCount.observedRequestCount).toBe(5);
+    expect(allErrorsByCount.observedErrorCount).toBe(5);
     expect(allErrorsByCount.observedSuccessfulCount).toBe(0);
-    expect(allErrorsByCount.logsNotArriving).toBe(false);
 
     const allErrorsByRate = resolveGatewayRequestCounter({
       logCount: 0,
       overviewTotalRequests: 4,
       overviewErrorRate: 100,
-      providerData: {
-        providers: [{ request_count: 4, error_rate: 100 }],
-      },
+      providerData: { providers: [{ request_count: 4, error_rate: 100 }] },
       apiKeys: [{ id: "k1", lastUsedAt: "2026-12-20T00:00:00Z" }],
       logging: { request_logging: true, storage_mode: "raw_050" },
     });
+    expect(allErrorsByRate.observedErrorCount).toBe(4);
     expect(allErrorsByRate.observedSuccessfulCount).toBe(0);
-    expect(allErrorsByRate.logsNotArriving).toBe(false);
-
-    const allErrorsWithTotalLogRows = resolveGatewayRequestCounter({
-      logCount: 0,
-      totalLogCount: 6,
-      overviewTotalRequests: 6,
-      overviewErrorCount: 6,
-      apiKeys: [{ id: "k1", lastUsedAt: "2026-12-20T00:00:00Z" }],
-      logging: { request_logging: true, storage_mode: "raw_050" },
-    });
-    expect(allErrorsWithTotalLogRows.logsNotArriving).toBe(false);
   });
 
-  it("does NOT mark GettingStarted step 3 done when logging is off and only failed attempts occurred", () => {
-    const allFailedOff = resolveGatewayRequestCounter({
+  it("does NOT complete GettingStarted step 3 when logging is off and all requests failed", () => {
+    const allErrorsOff = resolveGatewayRequestCounter({
       logCount: 0,
-      overviewTotalRequests: 5,
-      overviewErrorCount: 5,
+      overviewTotalRequests: 3,
+      overviewErrorRate: 100,
       apiKeys: [{ id: "k1", lastUsedAt: "2026-12-20T00:00:00Z" }],
       logging: { request_logging: false, storage_mode: "off" },
     });
-    expect(allFailedOff.observedSuccessfulCount).toBe(0);
-
     const stepsAllFailed = onboardingSteps({
-      providerCount: 1,
-      keyCount: 1,
-      requestCount: 0,
-      gatewaySuccessfulRequestCount: allFailedOff.observedSuccessfulCount,
-      loggingOff: allFailedOff.loggingOff,
+      readiness: { source: "ready", key: "ready", managed: "not-ready" },
+      requestQuery: {
+        data: 0,
+        isError: false,
+        isPending: false,
+        isLoading: false,
+      },
+      gatewaySuccessfulRequestCount: allErrorsOff.observedSuccessfulCount,
+      loggingOff: allErrorsOff.loggingOff,
     });
     const requestStepFailed = stepsAllFailed.find((s) => s.id === "request");
     expect(requestStepFailed.done).toBe(false);
     expect(requestStepFailed.status).toBe("not-ready");
 
+    // Once at least one request succeeded, step 3 completes when logging is off.
     const partialSuccessOff = resolveGatewayRequestCounter({
       logCount: 0,
-      overviewTotalRequests: 5,
-      overviewErrorCount: 3,
+      overviewTotalRequests: 3,
+      overviewErrorCount: 2,
       logging: { request_logging: false, storage_mode: "off" },
     });
-    expect(partialSuccessOff.observedSuccessfulCount).toBe(2);
-
     const stepsWithSuccess = onboardingSteps({
-      providerCount: 1,
-      keyCount: 1,
-      requestCount: 0,
+      readiness: { source: "ready", key: "ready", managed: "not-ready" },
+      requestQuery: {
+        data: 0,
+        isError: false,
+        isPending: false,
+        isLoading: false,
+      },
       gatewaySuccessfulRequestCount: partialSuccessOff.observedSuccessfulCount,
       loggingOff: partialSuccessOff.loggingOff,
     });
