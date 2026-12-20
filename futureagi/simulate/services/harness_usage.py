@@ -2473,8 +2473,9 @@ def bill_builder_turn(
 
         # The gateway meters a turn run under a scoped authoring key; only the key of
         # the lease that ran this turn decides, not some other chat on the same job.
-        if lease_scope and scope_is_metered(lease_scope):
-            return
+        # Such a turn still gets its row, with no report: a redelivered ending or a
+        # retry then finds the row and bills nothing from the guest's ledger.
+        metered = bool(lease_scope) and scope_is_metered(lease_scope)
         with transaction.atomic():
             turn, created = (
                 HostedHarnessBuilderTurnUsage.no_workspace_objects.get_or_create(
@@ -2488,6 +2489,8 @@ def bill_builder_turn(
                     },
                 )
             )
+            if metered:
+                return
             if created:
                 turn.report = _builder_turn_report(turn)
                 if turn.report is not None:
@@ -2503,7 +2506,7 @@ def bill_builder_turn(
             raise
         from simulate.tasks.hosted_harness_usage import schedule_builder_turn_billing
 
-        schedule_builder_turn_billing(conversation_id, payload)
+        schedule_builder_turn_billing(conversation_id, payload, lease_scope=lease_scope)
 
 
 def _builder_turn_report(turn: HostedHarnessBuilderTurnUsage) -> dict | None:

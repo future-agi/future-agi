@@ -2000,6 +2000,7 @@ def _ingest_event(
                                 bill_builder_turn,
                                 str(conversation.id),
                                 existing_payload,
+                                lease_scope=lease_scope,
                             )
                         )
         return
