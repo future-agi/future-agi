@@ -515,7 +515,9 @@ class TestOnALockedPair:
         assert chosen.scenario_keys == (KEYS[0],)
         assert chosen.locked_version_id == second.id
 
-    def test_an_unlocked_pair_keeps_the_hash_pick(self, environment):
+    def test_an_unlocked_pair_keeps_the_hash_pick_and_permanent_test_split(
+        self, environment
+    ):
         _hold(environment, [KEYS[1]])
         _lock(environment, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
 
@@ -2411,3 +2413,71 @@ def test_held_back_includes_permanent_test_splits_after_lock_unlocked():
     assert "case-2" in updated.scenario_keys
     assert "case-2" not in updated.seen_keys
     assert _behind(updated, suite_v1, None, permanent_test) is False
+
+
+def test_relock_dropping_permanent_test_case_keeps_it_held_back_without_looping():
+    from simulate.selectors.held_back import HeldBack
+    from simulate.services.harness_verify import _behind, _test_split
+
+    suite_v2 = uuid4()
+    lock_b = SimpleNamespace(
+        id=uuid4(),
+        suite_version_id=suite_v2,
+        train_keys=frozenset({"case-1"}),
+        test_keys=frozenset({"case-2"}),
+    )
+    prior = HeldBack(
+        suite_version_id=uuid4(),
+        scenario_keys=(),
+        seen_keys=("case-1",),
+        read_keys=(),
+        locked_version_id=None,
+    )
+    permanent_test = frozenset({"case-0"})
+
+    with patch(
+        "simulate.services.harness_verify._suite_keys",
+        return_value=["case-0", "case-1", "case-2"],
+    ):
+        updated = _test_split(prior, lock_b, frozenset(), permanent_test)
+
+    assert set(updated.scenario_keys) == {"case-0", "case-2"}
+    assert "case-0" not in updated.seen_keys
+    assert _behind(updated, suite_v2, lock_b, permanent_test) is False
+
+
+def test_permanent_test_split_does_not_hide_case_already_read_by_coding_agent():
+    from simulate.selectors.held_back import HeldBack
+    from simulate.services.harness_verify import _behind, _carried, _test_split
+
+    suite_v1 = uuid4()
+    env = SimpleNamespace(id=uuid4(), suite_version_id=suite_v1)
+    prior = HeldBack(
+        suite_version_id=suite_v1,
+        scenario_keys=("case-1",),
+        seen_keys=("case-read", "case-3"),
+        read_keys=("case-read",),
+        locked_version_id=None,
+    )
+    permanent_test = frozenset({"case-read"})
+
+    assert _behind(prior, suite_v1, None, permanent_test) is False
+
+    with patch(
+        "simulate.services.harness_verify._suite_keys",
+        return_value=["case-1", "case-read", "case-3"],
+    ):
+        carried = _carried(env, prior, frozenset(), permanent_test)
+        lock = SimpleNamespace(
+            id=uuid4(),
+            suite_version_id=suite_v1,
+            train_keys=frozenset({"case-3"}),
+            test_keys=frozenset({"case-1"}),
+        )
+        locked = _test_split(prior, lock, frozenset(), permanent_test)
+
+    assert "case-read" not in carried.scenario_keys
+    assert "case-read" in carried.seen_keys
+    assert "case-read" not in locked.scenario_keys
+    assert "case-read" in locked.seen_keys
+    assert _behind(locked, suite_v1, lock, permanent_test) is False
