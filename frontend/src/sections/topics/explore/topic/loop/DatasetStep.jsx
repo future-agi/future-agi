@@ -105,11 +105,11 @@ export default function DatasetStep({
         columns: DATASET_COLUMNS,
       });
       onClose();
-      // Datasets copies a session's turns, one row each (a root span per
-      // trace), so the toast names the sessions it was built from and says
-      // so rather than promising one row per session.
+      // The design's toast (topic.js:417): it names the sessions the
+      // dataset was built from; the rows it holds (one per turn) are in the
+      // drawer and the created view's Rows.
       enqueueSnackbar(
-        `Dataset built from ${formatCount(picked.ids.length)} ${units.many} in “${name}”${unit === "sessions" ? ", one row per turn" : ""}.`,
+        `Dataset built: ${formatCount(picked.ids.length)} ${units.many} in “${name}”.`,
         {
           variant: "success",
           action: () => (
