@@ -351,28 +351,31 @@ class ModelConfigs:
         cfg = cls.get_config(model_name)
         return bool(cfg and cfg.supports_pdf)
 
+    _MULTIMODAL_ROUTED_MODALITIES: Final[frozenset[str]] = frozenset({"audio", "pdf"})
+
     @classmethod
     def resolve_turing_model_for_modalities(
         cls,
         model_name: str,
         detected_media_types: Mapping[str, str] | None,
     ) -> str:
-        """Route audio-input Turing evaluations to Turing Large.
+        """Route audio- and PDF-input Turing evaluations to Turing Large.
 
-        Turing Flash and Turing Small do not support audio inputs; whenever
-        detected media includes audio, promote those variants to
-        ``turing_large`` (which TuringClient upgrades to ``turing_large_xl``
-        as needed). Non-Turing models and non-audio inputs are unchanged.
+        Turing Flash and Turing Small do not support audio or PDF inputs;
+        whenever detected media includes audio or PDF, promote those variants
+        to ``turing_large`` (which TuringClient upgrades to
+        ``turing_large_xl`` as needed). Non-Turing models and inputs without
+        audio or PDF are unchanged.
         """
         if not model_name or not cls.is_turing(model_name):
             return model_name
         if not detected_media_types:
             return model_name
-        has_audio = any(
-            str(media_type or "").strip().lower() == "audio"
+        needs_multimodal_large = any(
+            str(media_type or "").strip().lower() in cls._MULTIMODAL_ROUTED_MODALITIES
             for media_type in detected_media_types.values()
         )
-        if has_audio and model_name in (
+        if needs_multimodal_large and model_name in (
             cls.TURING_FLASH.model_name,
             cls.TURING_SMALL.model_name,
         ):

@@ -119,6 +119,7 @@ class CustomPromptEvaluator(LLM):
         self.system_prompt = system_prompt
         self._output_type = output_type
         self._model = model
+        self._effective_model = model
         self.system_template_value = ""  # Store the template value for use in messages
         if kwargs.get("fractional_score") and output_type in ("score", "numeric"):
             self._fractional_score_threshold = float(kwargs.get("pass_threshold", 0.5))
@@ -571,6 +572,17 @@ class CustomPromptEvaluator(LLM):
             input_data_types=input_data_types,
             image_urls=kwargs.get("image_urls"),
         )
+        effective_model = (
+            ModelConfigs.resolve_turing_model_for_modalities(
+                self._model, detected_media_types
+            )
+            if self._is_turing
+            else self._model
+        )
+        self._effective_model = effective_model
+        routed_log_fields: dict[str, str] = {}
+        if effective_model != self._model:
+            routed_log_fields["configured_model"] = self._model
 
         gt_blocks = kwargs.get("ground_truth_blocks") or []
         feedback_blocks = kwargs.get("few_shots") or []
@@ -661,13 +673,14 @@ class CustomPromptEvaluator(LLM):
         )
         logger.info(
             "custom_prompt_eval_llm_call_start",
-            model=self._model,
+            model=effective_model,
             provider=self.provider,
             message_count=len(messages),
             has_media=bool(media_blocks),
             detected_modalities=(
                 list(detected_media_types.values()) if detected_media_types else []
             ),
+            **routed_log_fields,
         )
 
         try:
@@ -682,13 +695,10 @@ class CustomPromptEvaluator(LLM):
                     return None
 
                 turing_client = TuringClient()
-                turing_model = ModelConfigs.resolve_turing_model_for_modalities(
-                    self._model, detected_media_types
-                )
                 # TuringClient handles model upgrade (e.g. turing_large → turing_large_xl
                 # for audio/pdf) and modality validation internally.
                 chat_completion_response = turing_client.chat_completion(
-                    model=turing_model,
+                    model=effective_model,
                     messages=messages,
                     temperature=self.temperature,
                     max_tokens=self.max_tokens,
@@ -739,7 +749,7 @@ class CustomPromptEvaluator(LLM):
                 "custom_prompt_eval_error",
                 error=error_msg,
                 error_type=type(e).__name__,
-                model=self._model,
+                model=effective_model,
                 provider=self.provider,
                 is_turing=self._is_turing,
                 output_type=self._output_type,
@@ -756,6 +766,7 @@ class CustomPromptEvaluator(LLM):
                 has_few_shot=bool(self._few_shot_examples),
                 rendered_prompt_length=len(rendered_prompt) if rendered_prompt else 0,
                 exc_info=not isinstance(e, ProviderRequestRefusalError),
+                **routed_log_fields,
             )
             try:
                 from ee.turing.client import ModalityNotSupportedError
@@ -779,7 +790,8 @@ class CustomPromptEvaluator(LLM):
             if managed_error_cls is not None and isinstance(e, managed_error_cls):
                 code = getattr(e, "code", "") or ""
                 model_label = (
-                    getattr(self, "_model", None)
+                    effective_model
+                    or getattr(self, "_model", None)
                     or getattr(self, "model_name", None)
                     or "This Turing model"
                 )
@@ -839,10 +851,11 @@ class CustomPromptEvaluator(LLM):
                 phase="result_validation",
                 error=str(exc),
                 error_type=type(exc).__name__,
-                model=self._model,
+                model=effective_model,
                 provider=self.provider,
                 output_type=self._output_type,
                 result_type=type(result_value).__name__,
+                **routed_log_fields,
             )
             raise
         if self._output_type in ("score", "numeric"):
@@ -860,7 +873,7 @@ class CustomPromptEvaluator(LLM):
             "metadata": metadata,
             "reason": chat_completion_response_json["explanation"],
             "runtime": eval_runtime_ms,
-            "model": self._model,
+            "model": effective_model,
             "metrics": [
                 {
                     "id": "custom_eval_score",
@@ -875,7 +888,8 @@ class CustomPromptEvaluator(LLM):
             result_type=type(result_value).__name__,
             failure=llm_eval_result["failure"],
             runtime_ms=eval_runtime_ms,
-            model=self._model,
+            model=effective_model,
+            **routed_log_fields,
         )
 
         return llm_eval_result

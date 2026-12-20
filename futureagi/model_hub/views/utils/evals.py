@@ -636,7 +636,11 @@ def run_eval_func(
             BillingEventType.CODE_EVALUATOR.value
             if _is_code_eval and BillingEventType is not None
             else _get_api_call_type(
-                model, template=template, runtime_config=safe_config
+                model,
+                template=template,
+                runtime_config=safe_config,
+                mappings=updated_mapping,
+                inputs_as_text=bool(kwargs.get("read_inputs_as_text")),
             )
         )
 
@@ -677,6 +681,25 @@ def run_eval_func(
 
             if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
                 raise ValueError("API call not allowed : ", api_call_log_row.status)
+
+            logged_call_type = getattr(
+                getattr(api_call_log_row, "api_call_type", None), "name", None
+            )
+            if (
+                isinstance(logged_call_type, str)
+                and logged_call_type
+                and logged_call_type != api_call_type
+            ):
+                api_call_type = logged_call_type
+                if check_usage is not None:
+                    usage_check = check_usage(str(org.id), api_call_type)
+                    if not usage_check.allowed:
+                        api_call_log_row.status = APICallStatusChoices.ERROR.value
+                        if hasattr(api_call_log_row, "save"):
+                            api_call_log_row.save(update_fields=["status"])
+                        if UsageLimitExceeded is not None:
+                            raise UsageLimitExceeded(usage_check)
+                        raise ValueError(str(usage_check))
         else:
             api_call_log_row = None
 
@@ -854,10 +877,15 @@ def run_eval_func(
                     calculate_total_cost,
                 )
 
+                effective_model = getattr(eval_instance, "_effective_model", None)
                 pricing_model = (
-                    model
-                    or getattr(template, "model", None)
-                    or ModelChoices.TURING_LARGE.value
+                    effective_model
+                    if isinstance(effective_model, str) and effective_model
+                    else (
+                        model
+                        or getattr(template, "model", None)
+                        or ModelChoices.TURING_LARGE.value
+                    )
                 )
                 _fallback = calculate_total_cost(pricing_model, _token_usage)
                 _fallback_cost = _fallback.get("total_cost") or 0
