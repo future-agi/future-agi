@@ -144,7 +144,7 @@ function RunCard({
   const progressWords =
     rows == null
       ? ""
-      : `${Math.min(runItem.answered, rows)} of ${rows} ${
+      : `${Math.min(runItem.answered, rows).toLocaleString()} of ${rows.toLocaleString()} ${
           asked > 2
             ? `done with all ${asked}`
             : asked === 2
@@ -171,6 +171,11 @@ function RunCard({
     inHub && runItem.isSample && runItem.population != null
       ? `A random ${(runItem.rows || 0).toLocaleString()} of ${runItem.population.toLocaleString()} ${unitWord(runItem.unit, runItem.population)}`
       : meta;
+  // The answers bar: once answers exist, and on an unfinished run before its
+  // first answer too, all grey (every row still to come).
+  const barCounts =
+    item &&
+    (runItem.counts?.[item.configId] || (state && rows > 0 ? {} : null));
   const open = () =>
     onOpen(runItem, perQuestion && itemIndex > 0 ? item.configId : undefined);
   return (
@@ -306,12 +311,12 @@ function RunCard({
           )}
         </Stack>
       )}
-      {item && runItem.counts?.[item.configId] && (
+      {barCounts && (
         <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <SplitBar
               item={item}
-              counts={runItem.counts[item.configId]}
+              counts={barCounts}
               hub={inHub}
               // Until it finishes (answering, quiet or interrupted), the rows
               // still to come stay grey.
@@ -323,7 +328,7 @@ function RunCard({
             color="text.secondary"
             sx={{ flexShrink: 0, fontVariantNumeric: "tabular-nums" }}
           >
-            {topAnswer(item, runItem.counts[item.configId], inHub)}
+            {topAnswer(item, barCounts, inHub)}
           </Typography>
         </Stack>
       )}

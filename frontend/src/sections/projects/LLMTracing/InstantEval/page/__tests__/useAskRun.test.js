@@ -25,8 +25,10 @@ import {
   SLOWER_POLL_MS,
   SLOW_POLL_MS,
   SUMMARY_POLL_MS,
+  allSettled,
   livePollMs,
   markRunDeleted,
+  runStatus,
   useAskRun,
 } from "../useAskRun";
 
@@ -210,6 +212,71 @@ describe("useAskRun", () => {
     await tick(SUMMARY_POLL_MS * 3);
     expect(calls("/summary")).toHaveLength(polls);
     expect(result.current.elapsedMs).toBe(30000);
+  });
+
+  // Every row answered while the server still closes the run: the page says
+  // it finished at once, and reads on until the server says so too.
+  it("shows a run finished once every row is answered, reading on until the server closes it", async () => {
+    let closed = false;
+    http.get.mockImplementation((url) => {
+      if (url === "/summary")
+        return Promise.resolve(
+          ok(
+            summary({
+              status: closed ? "completed" : "running",
+              answered: 3,
+            }),
+          ),
+        );
+      return Promise.resolve(
+        ok({
+          rows: ["s1", "s2", "s3"].map((id) => row(id, "Yes")),
+          next_cursor: null,
+          total: 3,
+        }),
+      );
+    });
+    const { result } = renderHook(
+      () =>
+        useAskRun({
+          projectId: "p1",
+          taskId: "task-1",
+          unit: "sessions",
+          tz: "UTC",
+        }),
+      { wrapper: wrapper() },
+    );
+    await tick(0);
+    await tick(0);
+    expect(result.current).toMatchObject({
+      status: "done",
+      answered: 3,
+      pending: 0,
+    });
+    const before = calls("/summary").length;
+    await tick(SUMMARY_POLL_MS);
+    expect(calls("/summary").length).toBe(before + 1);
+    expect(result.current.status).toBe("done");
+
+    closed = true;
+    await tick(SUMMARY_POLL_MS);
+    expect(result.current.status).toBe("done");
+    expect(result.current.elapsedMs).toBe(30000);
+    const polls = calls("/summary").length;
+    await tick(SUMMARY_POLL_MS * 3);
+    expect(calls("/summary")).toHaveLength(polls);
+  });
+
+  it("keeps a run with rows still to answer, or still picking them, live", () => {
+    expect(runStatus(summary({ answered: 2 }))).toBe("running");
+    expect(runStatus({ ...summary({ answered: 0 }), preparing: true })).toBe(
+      "preparing",
+    );
+    expect(allSettled(summary({ answered: 2, failed: 1 }))).toBe(true);
+    expect(allSettled(summary({ status: "completed", answered: 3 }))).toBe(
+      false,
+    );
+    expect(allSettled(summary({ total: 0 }))).toBe(false);
   });
 
   it("stops polling a summary that keeps failing, until a retry", async () => {

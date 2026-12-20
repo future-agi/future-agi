@@ -69,6 +69,18 @@ function retire(userId) {
   if (entry) entry.gone = true;
 }
 
+/**
+ * Retires the strip on the viewer's own action that keeps the page's
+ * pathname (starting a run replaces ?new=1 with ?run=…): any navigation
+ * retires it, and that is one, unlike a page settling its own URL. Call it
+ * before navigating.
+ */
+export function retireHubFirstVisitStrip() {
+  pageLoad.forEach((entry) => {
+    entry.gone = true;
+  });
+}
+
 /** Forgets this page load's state, as a reload does. For tests. */
 export function resetHubFirstVisitStrip() {
   pageLoad.clear();

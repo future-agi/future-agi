@@ -23,6 +23,7 @@ import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
 import InsightsReplayScope from "src/components/insights-replay-scope";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { retireHubFirstVisitStrip } from "src/sections/insights-hub/HubFirstVisitStrip";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import { PROJECT_SOURCE } from "src/utils/constants";
 import { paths } from "src/routes/paths";
@@ -512,6 +513,7 @@ export default function AskPage() {
     );
     refreshHistory();
     setStartError(null);
+    retireHubFirstVisitStrip();
     go({}, { replace: true });
   };
   const refreshLive = () =>
@@ -599,7 +601,9 @@ export default function AskPage() {
       queryClient.invalidateQueries({
         queryKey: [SAVED_QUESTIONS_KEY, observeId],
       });
-      // Replace the new-question entry, so Back from the run skips it.
+      // Replace the new-question entry, so Back from the run skips it. It is
+      // a move of the viewer's own: the hub's first-visit strip retires.
+      retireHubFirstVisitStrip();
       go(
         { [ASK_RUN_PARAM]: started.taskId, [ASK_UNIT_PARAM]: unit },
         { replace: isNew },

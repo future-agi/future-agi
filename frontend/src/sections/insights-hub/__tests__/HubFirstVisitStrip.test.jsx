@@ -87,6 +87,7 @@ import PickProject from "../PickProject";
 import {
   HUB_STRIP_HIDE_TIP,
   resetHubFirstVisitStrip,
+  retireHubFirstVisitStrip,
 } from "../HubFirstVisitStrip";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
 
@@ -303,6 +304,22 @@ describe("the hub's first-visit strip", () => {
     expect(location()).toBe(
       "/dashboard/insights/p1/reports?report=r2&tab=insights",
     );
+    expect(strip()).toBeNull();
+  });
+
+  // Starting a run replaces ?new=1 with ?run=… on the same pathname: the
+  // viewer's own move, so the strip retires, where a page settling its URL
+  // keeps it (above).
+  it("retires when the viewer's own action replaces the URL in place", () => {
+    renderHub("/dashboard/insights/p1/ask?new=1");
+    expect(strip()).toBeInTheDocument();
+    act(() => {
+      retireHubFirstVisitStrip();
+    });
+    navigateTo("/dashboard/insights/p1/ask?run=t1", { replace: true });
+    expect(location()).toBe("/dashboard/insights/p1/ask?run=t1");
+    expect(strip()).toBeNull();
+    navigateTo("/dashboard/insights/p1/ask?run=t2");
     expect(strip()).toBeNull();
   });
 
