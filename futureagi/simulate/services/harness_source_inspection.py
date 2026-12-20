@@ -290,6 +290,9 @@ _UNSUPPORTED_COMPOSE_LAUNCHERS: dict[str, tuple[str, str]] = {
     "zig": ("zig", "Zig"),
 }
 _DOCKER_FROM_LINE = re.compile(r"^FROM\s+(?:--platform=\S+\s+)?([^\s]+)", re.I)
+_DOCKER_HEREDOC_START = re.compile(
+    r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?"
+)
 _UNSUPPORTED_SUFFIXES: dict[str, tuple[str, str]] = {
     ".go": ("go", "Go"),
     ".rs": ("rust", "Rust"),
@@ -476,11 +479,22 @@ def _inspect_dockerfile_language(
 ) -> tuple[str | None, tuple[str, str] | None, int]:
     """Classify Dockerfile ``FROM`` stages (preferring supported runtime stages)."""
     stages: list[tuple[str | None, tuple[str, str] | None, int]] = []
+    heredoc_end: str | None = None
     for line_no, line in enumerate(text.splitlines(), start=1):
+        if heredoc_end is not None:
+            if line.strip() == heredoc_end:
+                heredoc_end = None
+            continue
+        if line.lstrip().startswith("#"):
+            continue
         match = _DOCKER_FROM_LINE.match(line)
         if match:
             sup, unsup = _classify_docker_image(match.group(1))
             stages.append((sup, unsup, line_no))
+            continue
+        hd_match = _DOCKER_HEREDOC_START.search(line)
+        if hd_match:
+            heredoc_end = hd_match.group(1)
     if not stages:
         return None, None, 0
     final_sup, final_unsup, final_line = stages[-1]
@@ -991,21 +1005,22 @@ def inspect_source(
                 or (folder is not None and folder.startswith(f"{rel_parent}/"))
             )
             # Track root/ancestor manifests for monorepo subfolders that rely on
-            # parent manifests/lockfiles.
-            if basename_lower in _PYTHON_MANIFESTS or (
-                basename_lower.startswith("requirements")
-                and basename_lower.endswith(".txt")
-            ):
-                ancestor_supported_languages.add("python")
-            elif is_ancestor and basename_lower in _BUN_MANIFESTS:
-                has_bun_manifest = True
-                unsupported_labels.setdefault("bun", "Bun")
-                if len(unsupported_evidence) < MAX_EVIDENCE_ITEMS:
-                    unsupported_evidence.append((rel_path, 0))
-            elif basename_lower in _NODE_MANIFESTS:
-                if is_ancestor and basename_lower in _NODE_LOCKFILES:
-                    has_node_lockfile = True
-                ancestor_supported_languages.add("node")
+            # parent manifests/lockfiles (never sibling folders).
+            if is_ancestor:
+                if basename_lower in _PYTHON_MANIFESTS or (
+                    basename_lower.startswith("requirements")
+                    and basename_lower.endswith(".txt")
+                ):
+                    ancestor_supported_languages.add("python")
+                elif basename_lower in _BUN_MANIFESTS:
+                    has_bun_manifest = True
+                    unsupported_labels.setdefault("bun", "Bun")
+                    if len(unsupported_evidence) < MAX_EVIDENCE_ITEMS:
+                        unsupported_evidence.append((rel_path, 0))
+                elif basename_lower in _NODE_MANIFESTS:
+                    if basename_lower in _NODE_LOCKFILES:
+                        has_node_lockfile = True
+                    ancestor_supported_languages.add("node")
             return
         scoped_path = rel_path[len(folder) + 1 :] if folder else rel_path
         if "/" not in scoped_path and _is_supported_manifest(basename_lower):
@@ -1267,13 +1282,17 @@ def inspect_source(
             and (
                 not root_unsupported_manifests
                 or bool(existing_pkg_entries)
-                or bool(package_json_entrypoints)
                 or has_root_node_source
             )
         )
     ):
         explicit_supported.add("node")
-    if folder and ancestor_supported_languages and dockerfile_unsupported is None:
+    if (
+        folder
+        and ancestor_supported_languages
+        and dockerfile_unsupported is None
+        and not root_unsupported_manifests
+    ):
         explicit_supported.update(
             ancestor_supported_languages & ALK_SUPPORTED_LANGUAGES
         )

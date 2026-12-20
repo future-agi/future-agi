@@ -806,11 +806,25 @@ def test_root_package_json_with_root_ts_or_dist_main_passes_with_gemfile():
     dist_main = _tarball(
         {
             "package.json": '{"name": "ts-agent", "main": "dist/index.js"}',
+            "dist/index.js": "module.exports = {};\n",
             "src/index.ts": "export const run = () => 'ok';\n",
             "Cargo.toml": '[package]\nname = "helper"\n',
         }
     )
     assert inspect_source(dist_main).has_blocker is False
+
+    missing_main = _tarball(
+        {
+            "package.json": '{"name": "rust-repo", "main": "dist/missing.js"}',
+            "Cargo.toml": '[package]\nname = "rust-agent"\n',
+            "src/main.rs": "fn main() {}\n",
+        }
+    )
+    missing_res = inspect_source(missing_main)
+    assert missing_res.has_blocker is True
+    assert _finding(missing_res, "source.language").reason_code == (
+        "language_unsupported"
+    )
 
 
 def test_compose_go_mock_sidecar_does_not_block_python_build_service():
@@ -855,7 +869,9 @@ def test_monorepo_root_go_mod_with_python_subfolder_offers_candidates():
     assert result.subfolder_candidates == ("agent",)
 
 
-def test_malformed_compose_yaml_never_crashes_inspection():
+def test_malformed_compose_yaml_never_crashes_inspection(monkeypatch):
+    from simulate.services import harness_source_inspection as hsi
+
     archive = _tarball(
         {
             "docker-compose.yml": "services: [unclosed\n",
@@ -868,6 +884,14 @@ def test_malformed_compose_yaml_never_crashes_inspection():
 
     assert result.has_blocker is False
     assert _finding(result, "source.language").status == "pass"
+
+    for exc in (ValueError("bad scalar"), RecursionError("max depth")):
+        monkeypatch.setattr(
+            hsi.yaml, "safe_load", lambda _text, _exc=exc: (_ for _ in ()).throw(_exc)
+        )
+        res = inspect_source(archive)
+        assert res.has_blocker is False
+        assert _finding(res, "source.language").status == "pass"
 
 
 def test_compose_repo_with_nested_stray_ruby_file_passes():
@@ -884,13 +908,13 @@ def test_compose_repo_with_nested_stray_ruby_file_passes():
     assert _finding(result, "source.language").status == "pass"
 
 
-def test_dockerfile_heredoc_indented_from_and_subfolder_ancestor_manifest():
+def test_dockerfile_heredoc_from_and_subfolder_ancestor_manifest():
     heredoc = _tarball(
         {
             "Dockerfile": (
                 "FROM python:3.12-slim\n"
                 "RUN python - <<'EOF'\n"
-                "  from golang import helper\n"
+                "from golang import helper\n"
                 "EOF\n"
             ),
             "app.py": "print('ok')\n",
@@ -901,10 +925,28 @@ def test_dockerfile_heredoc_indented_from_and_subfolder_ancestor_manifest():
     subfolder_ancestor = _tarball(
         {
             "pyproject.toml": '[project]\nname = "workspace"\n',
-            "packages/agent/CMakeLists.txt": "cmake_minimum_required(VERSION 3.20)\n",
             "packages/agent/main.py": "print('agent')\n",
         }
     )
     sub_res = inspect_source(subfolder_ancestor, subfolder="packages/agent")
     assert sub_res.has_blocker is False
     assert _finding(sub_res, "source.language").status == "pass"
+
+
+def test_subfolder_go_mod_not_masked_by_root_or_sibling_package_json():
+    archive = _tarball(
+        {
+            "package.json": '{"name": "monorepo-root"}',
+            "services/web/package.json": '{"name": "web"}',
+            "services/api/go.mod": "module example.com/api\n",
+            "services/api/main.go": "package main\nfunc main() {}\n",
+        }
+    )
+
+    result = inspect_source(archive, subfolder="services/api")
+
+    assert result.has_blocker is True
+    lang = _finding(result, "source.language")
+    assert lang.status == "block"
+    assert lang.reason_code == "language_unsupported"
+    assert lang.fields["language"] == "Go"
