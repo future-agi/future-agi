@@ -147,9 +147,9 @@ def _increment_rate_limit_counter(counter_key: str) -> int | None:
                 timeout=SUSTAINED_RATE_LIMIT_WINDOW_SECONDS,
             )
             return 1
-        except Exception:
+        except Exception:  # noqa: BLE001
             return None
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
 
 
@@ -177,7 +177,7 @@ def _record_rate_limit_denial(
                 timeout=SUSTAINED_RATE_LIMIT_ALERT_COOLDOWN_SECONDS,
             )
         )
-    except Exception:
+    except Exception:  # noqa: BLE001
         return
 
     if should_warn:
