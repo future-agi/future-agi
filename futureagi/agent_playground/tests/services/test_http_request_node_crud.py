@@ -413,7 +413,15 @@ class TestHttpConfigValidatedOnEveryWritePath:
 
     @pytest.mark.parametrize("config", _OUT_OF_BOUNDS_CONFIGS)
     def test_version_snapshot_rejects_out_of_bounds(
-        self, db, graph, graph_version, http_template, user, organization, workspace, config
+        self,
+        db,
+        graph,
+        graph_version,
+        http_template,
+        user,
+        organization,
+        workspace,
+        config,
     ):
         with pytest.raises(ValidationError):
             update_version_content(
@@ -458,9 +466,7 @@ class TestHttpConfigValidatedOnEveryWritePath:
         )
         node = Node.no_workspace_objects.get(id=node_data["id"])
         ports = Port.no_workspace_objects.filter(node=node, deleted=False)
-        assert sorted(
-            (p.direction, p.display_name) for p in ports
-        ) == [
+        assert sorted((p.direction, p.display_name) for p in ports) == [
             (PortDirection.INPUT, "auth_header"),
             (PortDirection.INPUT, "user_id"),
             (PortDirection.OUTPUT, "response"),

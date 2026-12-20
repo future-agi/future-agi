@@ -227,12 +227,7 @@ export default function HttpRequestNodeForm({ nodeId }) {
           </Stack>
 
           {headerRows.map((row) => (
-            <Stack
-              key={row.id}
-              direction="row"
-              spacing={1}
-              alignItems="center"
-            >
+            <Stack key={row.id} direction="row" spacing={1} alignItems="center">
               <TextField
                 size="small"
                 placeholder="Key"

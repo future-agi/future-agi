@@ -44,9 +44,7 @@ class TestHttpRequestDefinitionStructure:
         assert "response" in keys
 
     def test_config_schema_is_valid_json_schema(self):
-        jsonschema.Draft7Validator.check_schema(
-            HTTP_REQUEST_TEMPLATE["config_schema"]
-        )
+        jsonschema.Draft7Validator.check_schema(HTTP_REQUEST_TEMPLATE["config_schema"])
 
 
 @pytest.mark.unit
@@ -110,6 +108,4 @@ class TestHttpRequestConfigSchema:
 
     def test_unknown_config_key_rejected(self):
         with pytest.raises(jsonschema.ValidationError):
-            self._validate(
-                {"method": "GET", "url": "https://x.example.com", "evil": 1}
-            )
+            self._validate({"method": "GET", "url": "https://x.example.com", "evil": 1})

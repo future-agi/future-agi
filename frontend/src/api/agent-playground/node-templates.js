@@ -26,10 +26,7 @@ export const useGetReferenceableGraphs = (graphId, options = {}) =>
  * Maps API shape to NodeCard shape: { id, node_template_id, title, description, iconSrc, color }
  * @param {object} options - Additional react-query options
  */
-const PALETTE_TEMPLATE_NAMES = [
-  NODE_TYPES.LLM_PROMPT,
-  NODE_TYPES.HTTP_REQUEST,
-];
+const PALETTE_TEMPLATE_NAMES = [NODE_TYPES.LLM_PROMPT, NODE_TYPES.HTTP_REQUEST];
 
 export const useGetNodeTemplates = (options = {}) =>
   useQuery({

@@ -113,12 +113,10 @@ def interpolate_structure(value: Any, inputs: dict[str, Any]) -> Any:
 def _clamp_int(value: Any, low: int, high: int, default: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         return default
-    return max(low, min(high, value))
+    return max(low, min(high, int(value)))
 
 
-def _encode_body(
-    body: Any, headers: dict[str, str]
-) -> bytes | None:
+def _encode_body(body: Any, headers: dict[str, str]) -> bytes | None:
     if body is None or body == "":
         return None
     if isinstance(body, (dict, list)):
@@ -186,9 +184,9 @@ class HttpRequestRunner(BaseNodeRunner):
         elif auth_type == "basic":
             username = interpolate_template(auth.get("username", ""), inputs)
             password = interpolate_template(auth.get("password", ""), inputs)
-            credentials = base64.b64encode(
-                f"{username}:{password}".encode()
-            ).decode("ascii")
+            credentials = base64.b64encode(f"{username}:{password}".encode()).decode(
+                "ascii"
+            )
             headers["Authorization"] = f"Basic {credentials}"
 
         body = config.get("body")

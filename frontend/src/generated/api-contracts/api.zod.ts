@@ -3478,6 +3478,7 @@ export const agentPlaygroundGraphsVersionsNodesCreateBodyPositionDefault = {};
 export const agentPlaygroundGraphsVersionsNodesCreateBodyPromptTemplateResponseFormatDefault = `text`;
 export const agentPlaygroundGraphsVersionsNodesCreateBodyPromptTemplateSavePromptVersionDefault =
   false;
+export const agentPlaygroundGraphsVersionsNodesCreateBodyConfigDefault = {};
 export const agentPlaygroundGraphsVersionsNodesCreateBodyPortsItemKeyMax = 100;
 
 export const agentPlaygroundGraphsVersionsNodesCreateBodyPortsItemDisplayNameMax = 100;
@@ -3592,6 +3593,9 @@ export const AgentPlaygroundGraphsVersionsNodesCreateBody = zod.object({
         ),
     })
     .optional(),
+  config: zod
+    .looseObject({})
+    .default(agentPlaygroundGraphsVersionsNodesCreateBodyConfigDefault),
   ports: zod
     .array(
       zod.object({
@@ -3668,6 +3672,7 @@ export const AgentPlaygroundGraphsVersionsNodesReadResponse = zod.object({
     .optional()
     .describe('UI coordinates {"x": 0, "y": 0}'),
   node_template_id: zod.guid().optional(),
+  node_template_name: zod.string().min(1).optional(),
   ref_graph_version_id: zod.guid().optional(),
   ref_graph_name: zod.string().min(1).optional(),
   ref_graph_id: zod.guid().optional(),
@@ -3823,6 +3828,7 @@ export const AgentPlaygroundGraphsVersionsNodesPartialUpdateBody = zod.object({
         ),
     })
     .optional(),
+  config: zod.looseObject({}).optional(),
   ref_graph_version_id: zod.guid().optional(),
   input_mappings: zod
     .array(
@@ -3991,6 +3997,7 @@ export const AgentPlaygroundGraphsVersionsNodesPartialUpdateResponse =
           ),
       })
       .optional(),
+    config: zod.looseObject({}).optional(),
     ref_graph_version_id: zod.guid().optional(),
     input_mappings: zod
       .array(
@@ -4104,6 +4111,7 @@ export const AgentPlaygroundGraphsVersionsNodesPossibleEdgeMappingsResponse =
           .optional()
           .describe('UI coordinates {"x": 0, "y": 0}'),
         node_template_id: zod.guid().optional(),
+        node_template_name: zod.string().min(1).optional(),
         ref_graph_version_id: zod.guid().optional(),
         ref_graph_name: zod.string().min(1).optional(),
         ref_graph_id: zod.guid().optional(),

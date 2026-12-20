@@ -179156,7 +179156,8 @@
                 },
                 "config": {
                     "title": "Config",
-                    "type": "object"
+                    "type": "object",
+                    "x-nullable": true
                 },
                 "ref_graph_version_id": {
                     "title": "Ref graph version id",

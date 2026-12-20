@@ -101,7 +101,9 @@ class HttpRequestHandler(NodePortHandler):
         create_http_input_ports(node, config, skip_validation)
 
         output_ports = [
-            p for p in data.get("ports", []) if p.get("direction") == PortDirection.OUTPUT
+            p
+            for p in data.get("ports", [])
+            if p.get("direction") == PortDirection.OUTPUT
         ]
         if output_ports:
             _create_ports_from_fe_array(
