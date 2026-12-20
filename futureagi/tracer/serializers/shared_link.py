@@ -191,7 +191,10 @@ class SharedLinkResolvedDataSerializer(serializers.Serializer):
 
 class SharedLinkResolveResponseSerializer(serializers.Serializer):
     resource_type = serializers.ChoiceField(choices=ResourceType.choices)
-    resource_id = serializers.CharField()
+    resource_id = serializers.CharField(
+        required=False,
+        help_text="Identifier of the resolved resource; omitted for dashboard links.",
+    )
     access_type = serializers.ChoiceField(choices=AccessType.choices)
     data = SharedLinkResolvedDataSerializer()
 

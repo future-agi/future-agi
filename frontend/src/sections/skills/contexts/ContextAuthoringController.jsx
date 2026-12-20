@@ -20,9 +20,10 @@ import { useAuthoringOperation, AuthoringError } from '../editor/HotfixHeadRevie
 
 function Library({ scopeKey, state }) {
   // Search, Filter panel rows, sort and paging stay in this React state, not in the URL; the view changes them only through onFilterChange.
-  // The library starts from the tag and label saved from its chips row for this scope, as Tracing does, checked as panel
-  // rows are; the search, sort and paging always start fresh. Read once, so the first request already carries them.
-  const [filters, setFilters] = useState(() => ({ page: 1, pageSize: 25, sort: 'updated', order: 'desc', ...readSavedFilters(savedFiltersKey(scopeKey)) }));
+  // `tag` and `label` are lists, sent as repeated keys (useContexts), and a context matches any of a list's values.
+  // The library starts from the tag and label lists saved from its chips row for this scope, as Tracing does, checked
+  // as panel rows are; the search, sort and paging always start fresh. Read once, so the first request already carries them.
+  const [filters, setFilters] = useState(() => ({ page: 1, pageSize: 25, sort: 'updated', order: 'desc', tag: [], label: [], ...readSavedFilters(savedFiltersKey(scopeKey)) }));
   // The rows on screen stay while the next search, filter, sort or page loads.
   const query = useContexts(filters, { keepPrevious: true });
   const create = useCreateContext();

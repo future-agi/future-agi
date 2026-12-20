@@ -2,10 +2,20 @@ package redisstate
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+)
+
+var (
+	// ErrBalanceAbsent reports that no credit balance key exists in Redis
+	// (distinct from a key that explicitly stores zero).
+	ErrBalanceAbsent = errors.New("credit balance absent")
+	// ErrCreditStoreUnavailable reports that the Redis credit store could not be queried.
+	ErrCreditStoreUnavailable = errors.New("credit store unavailable")
 )
 
 // CreditStore provides Redis-backed credit balance operations.
@@ -73,14 +83,19 @@ if #expired > 0 then
 end
 `
 
-// keyGetBalanceSweepScript reclaims any expired holds before reading balance.
+// keyGetBalanceSweepScript reclaims any expired holds before reading balance
+// and returns {1, balance} when bal_key exists or {0, 0} when it is absent.
 var keyGetBalanceSweepScript = redis.NewScript(`
 local bal_key = KEYS[1]
 local holds_key = KEYS[2]
 local holdexp_key = KEYS[3]
 local now_ms = tonumber(ARGV[1])
 ` + keyHoldSweepLua + `
-return tonumber(redis.call('GET', bal_key) or '0')
+local raw = redis.call('GET', bal_key)
+if not raw then
+    return {0, 0}
+end
+return {1, tonumber(raw) or 0}
 `)
 
 // keyReserveHoldScript sweeps expired holds, checks balance >= amount, deducts
@@ -169,34 +184,71 @@ end
 return tonumber(redis.call('GET', bal_key) or '0')
 `)
 
-// GetBalance returns the credit balance in microdollars, reclaiming any expired
-// managed-key holds first. Returns (-1, false) if Redis is unavailable.
-func (s *CreditStore) GetBalance(keyID string) (int64, bool) {
+// LookupBalance atomically sweeps expired managed-key holds and reads the
+// balance key, distinguishing a missing key from an explicit zero balance:
+//   - present key (including explicit 0): (balance, true, nil)
+//   - absent key: (0, false, nil)
+//   - Redis unavailable or error: (-1, false, err)
+func (s *CreditStore) LookupBalance(keyID string) (balance int64, exists bool, err error) {
 	if s.client == nil || !s.client.Available() {
-		return -1, false
+		return -1, false, ErrCreditStoreUnavailable
 	}
 
-	var balance int64
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
 	balKey, holdsKey, holdExpKey, _ := s.holdKeys(keyID)
-	err := s.client.Do(func(rdb redis.UniversalClient) error {
-		res, err := keyGetBalanceSweepScript.Run(ctx, rdb,
+	err = s.client.Do(func(rdb redis.UniversalClient) error {
+		res, runErr := keyGetBalanceSweepScript.Run(ctx, rdb,
 			[]string{balKey, holdsKey, holdExpKey},
 			s.nowTime().UnixMilli(),
-		).Int64()
-		if err != nil {
-			return err
+		).Int64Slice()
+		if runErr != nil {
+			return runErr
 		}
-		balance = res
+		if len(res) != 2 {
+			return fmt.Errorf("unexpected balance sweep reply length: %d", len(res))
+		}
+		exists = res[0] != 0
+		balance = res[1]
 		return nil
 	})
+	if err != nil {
+		return -1, false, err
+	}
+	if !exists {
+		return 0, false, nil
+	}
+	return balance, true, nil
+}
 
+// GetBalanceStrict returns the credit balance in microdollars after sweeping
+// expired holds, or ErrBalanceAbsent when no key exists in Redis.
+func (s *CreditStore) GetBalanceStrict(keyID string) (int64, error) {
+	bal, exists, err := s.LookupBalance(keyID)
+	if err != nil {
+		return -1, err
+	}
+	if !exists {
+		return -1, ErrBalanceAbsent
+	}
+	return bal, nil
+}
+
+// GetBalance returns the credit balance in microdollars, reclaiming any expired
+// managed-key holds first. Returns (-1, false) if Redis is unavailable, and
+// (0, true) for a missing key for backward compatibility; callers that must
+// distinguish an absent key from an explicit zero balance should use
+// LookupBalance or GetBalanceStrict.
+func (s *CreditStore) GetBalance(keyID string) (int64, bool) {
+	bal, exists, err := s.LookupBalance(keyID)
 	if err != nil {
 		return -1, false
 	}
-	return balance, true
+	if !exists {
+		return 0, true
+	}
+	return bal, true
 }
 
 // DeductMicros atomically checks balance and deducts microdollars.
@@ -471,9 +523,9 @@ func (s *CreditStore) SettleKeyHold(keyID, holdID string, actualMicros int64) (i
 	return result, true
 }
 
-// HasBalance reports whether a balance is stored for keyID at all. GetBalance
-// cannot tell, since it reads a missing balance as zero. ok is false when Redis
-// could not be asked.
+// HasBalance reports whether a balance is stored for keyID at all. Callers
+// that need both the balance and existence in one atomic round-trip should use
+// LookupBalance. ok is false when Redis could not be asked.
 func (s *CreditStore) HasBalance(keyID string) (exists, ok bool) {
 	if s.client == nil || !s.client.Available() {
 		return false, false

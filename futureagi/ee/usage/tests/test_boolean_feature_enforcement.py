@@ -223,7 +223,13 @@ class TestBooleanFeatureEnforcement:
         mock_org = MagicMock()
         mock_org.id = "org-1"
 
-        for level in (Level.OWNER, Level.ADMIN, Level.MEMBER, Level.VIEWER):
+        for level in (
+            Level.OWNER,
+            Level.ADMIN,
+            Level.MEMBER,
+            Level.OPERATOR,
+            Level.VIEWER,
+        ):
             request = MagicMock()
             request.data = {"user_id": "u-1", "org_level": level}
             request.validated_data = {"user_id": "u-1", "org_level": level}
@@ -278,6 +284,7 @@ class TestBooleanFeatureEnforcement:
         for ws_level in (
             Level.WORKSPACE_ADMIN,
             Level.WORKSPACE_MEMBER,
+            Level.WORKSPACE_OPERATOR,
             Level.WORKSPACE_VIEWER,
         ):
             request = MagicMock()
@@ -520,7 +527,7 @@ class TestBooleanFeatureEnforcement:
 
         view = WorkspaceMemberRoleUpdateAPIView()
         request = MagicMock()
-        request.data = {"user_id": "u-1", "ws_level": 2}
+        request.data = {"user_id": "u-1", "ws_level": 5}
 
         mock_org = MagicMock()
         mock_org.id = "org-1"

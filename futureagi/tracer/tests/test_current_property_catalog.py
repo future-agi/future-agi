@@ -229,6 +229,40 @@ def test_exact_custom_key_identity_reader_and_cursor_boundaries(key):
     assert values_executor.calls[0][1]["attribute_key"] == key
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "fi.skill.files_read",
+        "fi.skill.files_read.name",
+        "fi.skill.files_read.x",
+        "fi.skill",
+        "fi",
+    ],
+)
+def test_observed_values_of_skill_file_evidence_keys_are_refused(key):
+    from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
+
+    executor = Executor([{"attribute_type": "string"}], [value_row("ok")])
+    with pytest.raises(ValueError) as refused:
+        PropertyCatalogValueReader(executor, catalog_database="test_index").read_page(
+            scope=SCOPE,
+            query={"property_id": "custom_attribute:" + key, "source": "traces"},
+            page_size=1,
+        )
+    assert str(refused.value) == RESERVED_KEY_MESSAGE
+    assert executor.calls == []
+    # A neighbouring name is an ordinary key.
+    PropertyCatalogValueReader(executor, catalog_database="test_index").read_page(
+        scope=SCOPE,
+        query={
+            "property_id": "custom_attribute:fi.skill.files_reader",
+            "source": "traces",
+        },
+        page_size=1,
+    )
+    assert executor.calls[0][1]["attribute_key"] == "fi.skill.files_reader"
+
+
 def test_custom_key_cursor_bound_is_derived_but_native_ids_stay_strict():
     assert len(EXACT_ATTRIBUTE_KEYS[2].encode()) == 4096
     assert len(EXACT_ATTRIBUTE_KEYS[2].casefold().encode()) > 4096

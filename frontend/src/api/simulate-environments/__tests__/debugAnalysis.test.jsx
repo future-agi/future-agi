@@ -304,4 +304,54 @@ describe("useDebugAnalysis", () => {
     });
     expect(result.current.analysis.status).toBe("running");
   });
+
+  it("does not poll while poll is false even when diagnosis is running", async () => {
+    vi.useFakeTimers();
+    try {
+      axios.get.mockResolvedValue({ data: { status: "running", findings: [] } });
+
+      const { result } = renderHook(
+        () => useDebugAnalysis("ex1", { poll: false }),
+        { wrapper },
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.analysis.status).toBe("running");
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10000);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("polls every 3s while poll is true and diagnosis is running", async () => {
+    vi.useFakeTimers();
+    try {
+      axios.get.mockResolvedValue({ data: { status: "running", findings: [] } });
+
+      const { result } = renderHook(
+        () => useDebugAnalysis("ex1", { poll: true }),
+        { wrapper },
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.analysis.status).toBe("running");
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

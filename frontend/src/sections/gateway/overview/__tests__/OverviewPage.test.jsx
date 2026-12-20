@@ -1407,3 +1407,55 @@ describe("AI Gateway overview: who runs a health check", () => {
     },
   );
 });
+
+
+describe("GatewayOverviewPage request logging banner", () => {
+  beforeEach(() => {
+    state.gateway = { ...GATEWAY, status: "healthy" };
+    state.isLoading = false;
+    state.error = null;
+    state.providers = [];
+    state.keys = [];
+    state.overview = { total_requests: 0 };
+    state.orgConfig = null;
+    state.config = null;
+    state.managedStatus = { data: { available: false, enabled: false } };
+  });
+
+  it("shows RequestLoggingOffBanner linking to Gateway settings when logging is off", () => {
+    state.config = {
+      gateway_log_storage_mode: "off",
+      logging: { request_logging: false, storage_mode: "off" },
+    };
+    renderPage();
+
+    const banner = screen.getByTestId("request-logging-off-banner");
+    expect(banner).toHaveTextContent(
+      "Request logging is off, so new requests aren't stored.",
+    );
+    expect(
+      within(banner).getByRole("link", { name: "Gateway settings" }),
+    ).toHaveAttribute("href", "/dashboard/gateway/settings");
+  });
+
+  it("shows RequestLoggingOffBanner when only gateway_log_storage_mode is off", () => {
+    state.config = {
+      gateway_log_storage_mode: "off",
+    };
+    renderPage();
+
+    expect(
+      screen.getByTestId("request-logging-off-banner"),
+    ).toBeInTheDocument();
+  });
+
+  it("hides RequestLoggingOffBanner when request logging is enabled", () => {
+    state.config = {
+      gateway_log_storage_mode: "raw_050",
+      logging: { request_logging: true, storage_mode: "raw_050" },
+    };
+    renderPage();
+
+    expect(screen.queryByTestId("request-logging-off-banner")).toBeNull();
+  });
+});

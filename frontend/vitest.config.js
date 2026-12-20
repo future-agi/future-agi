@@ -77,6 +77,9 @@ export default mergeConfig(
           "dist/",
           "build/",
           ".storybook/",
+          // offlineIconPlugin's virtual modules ("\0virtual:offline-icons/...")
+          // are not files; the html reporter cannot write a page for them.
+          "**/*virtual:offline-icons/**",
         ],
         thresholds: {
           global: {

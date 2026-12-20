@@ -1599,8 +1599,9 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     onColumnsLoaded={handleColumnsLoaded}
                     onReadyChange={handleSourceReadyChange}
                     isComposite={isComposite}
-                    initialRunTestId={testId}
+                    initialRunTestId={sourceId || testId}
                     initialExecutionId={executionId}
+                    sourceColumns={sourceColumns}
                     compositeAdhocConfig={compositeAdhocConfig}
                     useWorkingCopy={!isComposite}
                   />

@@ -277,6 +277,66 @@ class PublicQueueItemsView(_QueueView):
         )
 
 
+def _fallback_complete_item_state(item_viewset, request, item):
+    """Fallback item completion matching QueueItemViewSet.complete_item on dev."""
+    from model_hub.models.choices import AnnotatorRole, QueueItemStatus
+    from model_hub.views import annotation_queues as aq_views
+
+    queue = item.queue
+    queue_id = queue.pk
+    if aq_views._targeted_rework_denies_user(
+        item, request.user, allow_reviewer_override=True
+    ):
+        return item_viewset._gm.forbidden_response(
+            "This item was sent back to a different annotator."
+        )
+    has_role = getattr(aq_views, "_has_queue_role", None)
+    if has_role is not None and not has_role(
+        queue_id,
+        request.user,
+        AnnotatorRole.ANNOTATOR.value,
+        AnnotatorRole.MANAGER.value,
+    ):
+        return item_viewset._gm.forbidden_response(
+            "Only queue annotators or managers can annotate items."
+        )
+    item_scores = aq_views._scores_for_queue_item(item)
+    if not item_scores.filter(annotator=request.user).exists():
+        return item_viewset._gm.bad_request(
+            "You must submit annotations before completing."
+        )
+    annotation_count = item_scores.values("annotator").distinct().count()
+    has_required_label_coverage = aq_views._item_has_required_label_coverage(item)
+    if annotation_count >= queue.annotations_required and has_required_label_coverage:
+        if queue.requires_review:
+            if aq_views._has_open_rework_for_user(item, request.user):
+                aq_views._mark_review_threads_addressed(
+                    item,
+                    request.user,
+                    request.organization,
+                    getattr(request, "workspace", None),
+                )
+            item.status = QueueItemStatus.IN_PROGRESS.value
+            item.review_status = "pending_review"
+        else:
+            item.status = QueueItemStatus.COMPLETED.value
+    else:
+        item.status = QueueItemStatus.IN_PROGRESS.value
+    item_viewset._clear_reservation(item)
+    item.save(
+        update_fields=[
+            "status",
+            "review_status",
+            "reserved_by",
+            "reserved_at",
+            "reservation_expires_at",
+            "updated_at",
+        ]
+    )
+    item_viewset._maybe_auto_complete_queue(queue_id)
+    return None
+
+
 class PublicQueueItemCompleteView(_QueueView):
     """``POST .../items/<item_id>/complete/``, in-app complete, as the key's person."""
 
@@ -316,8 +376,14 @@ class PublicQueueItemCompleteView(_QueueView):
             with application_read_context(execution_cap_ms=_timeout_ms()):
                 # The app's checks and saved state, without the next item
                 # the app's screen moves on to.
-                complete_item_state = cast(Any, QueueItemViewSet())._complete_item_state
-                denied = complete_item_state(request, item)
+                item_viewset = cast(Any, QueueItemViewSet())
+                complete_item_state = getattr(
+                    item_viewset, "_complete_item_state", None
+                )
+                if complete_item_state is not None:
+                    denied = complete_item_state(request, item)
+                else:
+                    denied = _fallback_complete_item_state(item_viewset, request, item)
         except Exception as exc:  # noqa: BLE001 - mapped to a fixed 503
             return self._unavailable("public_queue_complete_failed", exc)
         if denied is not None:

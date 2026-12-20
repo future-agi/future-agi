@@ -1453,3 +1453,131 @@ func TestIntegration_RequestBodyContainsTools(t *testing.T) {
 		t.Fatalf("ChatCompletion() error = %v", err)
 	}
 }
+
+func TestIntegration_EmptyContentAndRawFinishReason_ChatAndStream(t *testing.T) {
+	scenarios := []struct {
+		name              string
+		messages          []models.Message
+		wantBodySubstring string
+		rawFinishReason   string
+		wantFinishReason  string
+	}{
+		{
+			name: "empty user at contents[0]",
+			messages: []models.Message{
+				{Role: "system", Content: mustJSON("Greet the caller.")},
+				{Role: "user", Content: json.RawMessage(`""`)},
+			},
+			wantBodySubstring: `"parts":[{"text":"."}]`,
+			rawFinishReason:   "OTHER",
+			wantFinishReason:  "stop",
+		},
+		{
+			name: "empty assistant at contents[4]",
+			messages: []models.Message{
+				{Role: "user", Content: mustJSON("u0")},
+				{Role: "assistant", Content: mustJSON("a1")},
+				{Role: "user", Content: mustJSON("u2")},
+				{Role: "user", Content: mustJSON("u3")},
+				{Role: "assistant", Content: json.RawMessage(`""`)},
+				{Role: "user", Content: mustJSON("u5")},
+			},
+			wantBodySubstring: `"parts":[{"text":"u2"},{"text":"u3"},{"text":"u5"}]`,
+			rawFinishReason:   "MALFORMED_FUNCTION_CALL",
+			wantFinishReason:  "stop",
+		},
+	}
+
+	for _, scenario := range scenarios {
+		for _, stream := range []bool{false, true} {
+			mode := "chat"
+			if stream {
+				mode = "stream"
+			}
+			t.Run(scenario.name+"/"+mode, func(t *testing.T) {
+				logs := captureGeminiLogs(t)
+				bodies := make(chan string, 1)
+				reply := fmt.Sprintf(`{"candidates":[{"content":{"role":"model","parts":[]},"finishReason":%q}],"usageMetadata":{"promptTokenCount":12,"totalTokenCount":12}}`, scenario.rawFinishReason)
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					bodyBytes, err := io.ReadAll(r.Body)
+					if err != nil {
+						t.Errorf("read body: %v", err)
+					}
+					bodies <- string(bodyBytes)
+					if stream {
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = fmt.Fprintf(w, "data: %s\n\n", reply)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, reply)
+				}))
+				defer server.Close()
+
+				provider := newTestProvider(t, server.URL)
+				req := &models.ChatCompletionRequest{
+					Model:    "gemini-3-flash-preview",
+					Stream:   stream,
+					Messages: scenario.messages,
+				}
+				wantNativeJSON := fmt.Sprintf(`"native_finish_reason":%q`, scenario.rawFinishReason)
+
+				if stream {
+					chunks, errs := provider.StreamChatCompletion(context.Background(), req)
+					var lastFinish, lastNative, encodedChunk string
+					for chunk := range chunks {
+						if len(chunk.Choices) > 0 && chunk.Choices[0].FinishReason != nil {
+							lastFinish = *chunk.Choices[0].FinishReason
+							if chunk.Choices[0].NativeFinishReason != nil {
+								lastNative = *chunk.Choices[0].NativeFinishReason
+							}
+							raw, err := json.Marshal(chunk)
+							if err != nil {
+								t.Fatalf("marshal chunk: %v", err)
+							}
+							encodedChunk = string(raw)
+						}
+					}
+					for err := range errs {
+						if err != nil {
+							t.Fatalf("stream error: %v", err)
+						}
+					}
+					if lastFinish != scenario.wantFinishReason || lastNative != scenario.rawFinishReason {
+						t.Errorf("stream finish = %q/%q, want %q/%q", lastFinish, lastNative, scenario.wantFinishReason, scenario.rawFinishReason)
+					}
+					if !strings.Contains(encodedChunk, wantNativeJSON) {
+						t.Errorf("stream chunk JSON missing %s: %s", wantNativeJSON, encodedChunk)
+					}
+				} else {
+					resp, err := provider.ChatCompletion(context.Background(), req)
+					if err != nil {
+						t.Fatalf("ChatCompletion() error = %v", err)
+					}
+					if len(resp.Choices) != 1 || resp.Choices[0].FinishReason != scenario.wantFinishReason || resp.Choices[0].NativeFinishReason != scenario.rawFinishReason {
+						t.Fatalf("choices = %+v, want %q/%q", resp.Choices, scenario.wantFinishReason, scenario.rawFinishReason)
+					}
+					raw, err := json.Marshal(resp)
+					if err != nil {
+						t.Fatalf("marshal response: %v", err)
+					}
+					if !strings.Contains(string(raw), wantNativeJSON) {
+						t.Errorf("response JSON missing %s: %s", wantNativeJSON, raw)
+					}
+				}
+
+				capturedBody := <-bodies
+				if strings.Contains(capturedBody, `"parts":[{}]`) {
+					t.Errorf("upstream body contained empty part {}: %s", capturedBody)
+				}
+				if !strings.Contains(capturedBody, scenario.wantBodySubstring) {
+					t.Errorf("upstream body missing %s: %s", scenario.wantBodySubstring, capturedBody)
+				}
+				logOutput := logs()
+				if !strings.Contains(logOutput, "level=WARN") || !strings.Contains(logOutput, "native_finish_reason="+scenario.rawFinishReason) || !strings.Contains(logOutput, "model=gemini-3-flash-preview") {
+					t.Errorf("expected WARN log with raw finish reason and model, got: %s", logOutput)
+				}
+			})
+		}
+	}
+}

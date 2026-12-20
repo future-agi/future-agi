@@ -273,11 +273,16 @@ def _oauth_callback_sign_in(
 
 def _redeem_sso_redirect(api_client: Any, response: Any, *, kind: str) -> str:
     assert response.status_code == status.HTTP_302_FOUND, response.content
-    redirect_query = parse_qs(urlparse(response["Location"]).query)
-    assert "denied" not in redirect_query, redirect_query
+    parsed_redirect = urlparse(response["Location"])
+    redirect_query = parse_qs(parsed_redirect.query)
+    redirect_fragment = parse_qs(parsed_redirect.fragment)
+    assert "sso_code" not in redirect_query, redirect_query
     assert "sso_token" not in redirect_query, redirect_query
-    codes = redirect_query.get("sso_code", [])
-    assert len(codes) == 1, redirect_query
+    assert "denied" not in redirect_query, redirect_query
+    assert "denied" not in redirect_fragment, redirect_fragment
+    assert "sso_token" not in redirect_fragment, redirect_fragment
+    codes = redirect_fragment.get("sso_code", [])
+    assert len(codes) == 1, redirect_fragment
     origin = _app_origin()
     ctx = (
         nullcontext()

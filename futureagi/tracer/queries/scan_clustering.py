@@ -15,7 +15,6 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
-from agentic_eval.core.embeddings.embedding_manager import model_manager
 from tracer.models.trace_error_analysis import (
     ClusterSource,
     ErrorClusterTraces,
@@ -159,6 +158,8 @@ def get_unclustered_issues(project_id: str) -> list[ClusterableIssue]:
 
 def embed_texts(texts: list[str]) -> list[list[float]]:
     """Embed a batch of texts using the model serving client."""
+    from agentic_eval.core.embeddings.embedding_manager import model_manager
+
     text_embed = model_manager.text_model
     embeddings = []
     for text in texts:

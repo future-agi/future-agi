@@ -187,7 +187,7 @@ func TriggerEvents(a *App, p *Provider, adapterAuthorized func(TriggerEvent) boo
 		return out
 	}
 	for _, e := range t.Events {
-		if e.Signature.Scheme == "none" {
+		if e.Signature.Scheme == "none" && e.Delivery != "poll" {
 			continue
 		}
 		if !slices.ContainsFunc(e.Sources, func(s Source) bool { return !VendorOwned(a, s.URL) }) && adapterAuthorized(e) {

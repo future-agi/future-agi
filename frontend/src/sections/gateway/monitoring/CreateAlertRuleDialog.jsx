@@ -25,6 +25,8 @@ import {
   isAlertDuration,
 } from "../constants/alerting";
 import { reportAlertingSaved } from "./alertingModel";
+import NotificationFilters from "../notification-filters/NotificationFilters";
+import { cleanFilters, hasFilters } from "../notification-filters/filterModel";
 
 const CONDITIONS = [">", ">=", "<", "<=", "=="];
 const DUPLICATE_NAME_MESSAGE =
@@ -43,6 +45,7 @@ const formValues = (rule) => ({
   cooldown: rule ? rule.cooldown ?? "" : DEFAULT_ALERT_COOLDOWN,
   severity: rule?.severity ?? DEFAULT_ALERT_SEVERITY,
   channels: rule?.channels ?? [],
+  filters: cleanFilters(rule?.filters),
 });
 
 const CreateAlertRuleDialog = ({
@@ -64,6 +67,7 @@ const CreateAlertRuleDialog = ({
   const [cooldown, setCooldown] = useState(initial.cooldown);
   const [severity, setSeverity] = useState(initial.severity);
   const [ruleChannels, setRuleChannels] = useState(initial.channels);
+  const [filters, setFilters] = useState(initial.filters);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
   const savingRef = useRef(false);
@@ -79,6 +83,7 @@ const CreateAlertRuleDialog = ({
     setCooldown(values.cooldown);
     setSeverity(values.severity);
     setRuleChannels(values.channels);
+    setFilters(values.filters);
     setSaveError(null);
   }, [open, rule]);
 
@@ -88,13 +93,15 @@ const CreateAlertRuleDialog = ({
   const cooldownInvalid = durationInvalid(cooldown);
   const thresholdInvalid = threshold.trim() === "" || !Number.isFinite(Number(threshold));
   const nameExists = !rule && existingRules.some((saved) => saved?.name === name.trim());
-  const values = { metric, condition, threshold, window, cooldown, severity, channels: ruleChannels };
+  const values = { metric, condition, threshold, window, cooldown, severity, channels: ruleChannels, filters };
   const changes = Object.fromEntries(
     Object.entries(values)
       .filter(([field, value]) => !isEqual(value, initial[field]))
       .map(([field, value]) => {
         if (field === "threshold") return [field, Number(value)];
         if (field === "window" || field === "cooldown") return [field, value.trim() || undefined];
+        // No filter is no `filters` key: the rule counts every request.
+        if (field === "filters") return [field, hasFilters(value) ? value : undefined];
         return [field, value];
       }),
   );
@@ -109,6 +116,7 @@ const CreateAlertRuleDialog = ({
     setCooldown(DEFAULT_ALERT_COOLDOWN);
     setSeverity(DEFAULT_ALERT_SEVERITY);
     setRuleChannels([]);
+    setFilters({});
   };
 
   const handleClose = () => {
@@ -148,6 +156,7 @@ const CreateAlertRuleDialog = ({
     };
     if (window.trim()) rule.window = window.trim();
     if (cooldown.trim()) rule.cooldown = cooldown.trim();
+    if (hasFilters(filters)) rule.filters = filters;
 
     savingRef.current = true;
     setSaving(true);
@@ -319,6 +328,13 @@ const CreateAlertRuleDialog = ({
               </MenuItem>
             ))}
           </TextField>
+          <NotificationFilters
+            key={`${rule?.name ?? "new"}-${open}`}
+            value={filters}
+            onChange={setFilters}
+            subject="this rule's count"
+            statusNote="The rule counts only requests that failed with a status class you pick."
+          />
           {saveError && <Alert severity="warning">{saveError}</Alert>}
           {updateConfig.isError && (
             <Alert severity="error">

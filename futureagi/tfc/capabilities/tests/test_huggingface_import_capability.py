@@ -74,6 +74,7 @@ def test_service_entries_keep_existing_fields_and_advertise_nothing_unbuilt(oss_
     assert data["run_limits"] == {"max_executions_per_run": 11}
     assert "metrics_enabled" in data
     assert "coding_agent_attempts_enabled" in data
+    assert "voice_provider_import_enabled" in data
     # Stars, dataset metadata and run sources are reported by the changes that
     # ship their routes and fields, never before.
     assert "dataset_stars" not in data["features"]

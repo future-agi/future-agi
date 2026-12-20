@@ -5198,3 +5198,807 @@ def test_locked_store_eval_row_guards_unsaved_and_none_stubs_and_rebinds_on_prot
     assert stale.eval_outputs == {"cfg-3": harness_row, "sibling": {"output": "Pass"}}
     call.refresh_from_db()
     assert call.eval_outputs["cfg-3"] == harness_row
+
+
+@pytest.mark.django_db(transaction=True)
+def test_finalize_rerun_recovers_orphaned_analyzing_eval_only_call_and_settles(
+    run_test,
+    dispatch,
+    monkeypatch,
+):
+    """Owning eval-only finalize recovers orphaned ANALYZING calls belonging to
+    its rerun_id (restoring prior_status or CANCELLED on a cancelled run), strips
+    stamps, settles the run, and leaves unstamped fresh ANALYZING calls alone."""
+    import asyncio
+
+    from simulate.services.call_rerun import (
+        EVAL_ONLY_PRIOR_STATUS_KEY,
+        EVAL_ONLY_RERUN_ID_KEY,
+    )
+    from simulate.temporal.activities.rerun import finalize_rerun_execution
+    from simulate.temporal.types.rerun import FinalizeRerunInput
+
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    Status = TestExecution.ExecutionStatus
+    rerun_id = "e1733000000000deadbeef"
+
+    # (a) Owning finalize recovers orphaned ANALYZING call to prior_status and settles.
+    run = _run(
+        run_test,
+        Status.EVALUATING,
+        picked_up_by_executor=True,
+    )
+    coord_wf = f"rerun-coord-eval-{run.id}-{rerun_id}"
+    TestExecution.objects.filter(id=run.id).update(
+        execution_metadata={"active_rerun_workflow_id": coord_wf}
+    )
+    orphaned = _call(
+        run,
+        status=CallExecution.CallStatus.ANALYZING,
+        metadata={
+            EVAL_ONLY_RERUN_ID_KEY: rerun_id,
+            EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+        },
+    )
+    finished = _call(
+        run,
+        status=CallExecution.CallStatus.COMPLETED,
+        metadata={
+            **CLOSED,
+            EVAL_ONLY_RERUN_ID_KEY: rerun_id,
+            EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+        },
+    )
+
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id=coord_wf, attempt=1),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(FinalizeRerunInput(test_execution_id=str(run.id)))
+        )
+
+    run.refresh_from_db()
+    orphaned.refresh_from_db()
+    finished.refresh_from_db()
+    assert orphaned.status == CallExecution.CallStatus.COMPLETED
+    assert EVAL_ONLY_RERUN_ID_KEY not in orphaned.call_metadata
+    assert EVAL_ONLY_PRIOR_STATUS_KEY not in orphaned.call_metadata
+    assert EVAL_ONLY_RERUN_ID_KEY not in finished.call_metadata
+    assert run.status == Status.COMPLETED
+    assert run.picked_up_by_executor is False
+    assert (run.completed_calls, run.failed_calls) == (2, 0)
+    assert "active_rerun_workflow_id" not in (run.execution_metadata or {})
+
+    # Live unstamped fresh ANALYZING call on another run is NOT recovered.
+    fresh_run = _run(
+        run_test,
+        Status.EVALUATING,
+        picked_up_by_executor=True,
+    )
+    fresh_coord = f"rerun-coord-eval-{fresh_run.id}-{rerun_id}"
+    TestExecution.objects.filter(id=fresh_run.id).update(
+        execution_metadata={"active_rerun_workflow_id": fresh_coord}
+    )
+    fresh_call = _call(
+        fresh_run, status=CallExecution.CallStatus.ANALYZING, metadata={}
+    )
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id=fresh_coord, attempt=1),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(
+                FinalizeRerunInput(test_execution_id=str(fresh_run.id))
+            )
+        )
+    fresh_call.refresh_from_db()
+    fresh_run.refresh_from_db()
+    assert fresh_call.status == CallExecution.CallStatus.ANALYZING
+    assert fresh_run.status == Status.EVALUATING
+
+    # (b) On a CANCELLED / CANCELLING run, recovery settles orphaned call to CANCELLED.
+    cancelled_run = _run(
+        run_test,
+        Status.CANCELLED,
+        picked_up_by_executor=False,
+    )
+    cancelled_coord = f"rerun-coord-eval-{cancelled_run.id}-{rerun_id}"
+    TestExecution.objects.filter(id=cancelled_run.id).update(
+        execution_metadata={"active_rerun_workflow_id": cancelled_coord}
+    )
+    cancelled_call = _call(
+        cancelled_run,
+        status=CallExecution.CallStatus.ANALYZING,
+        metadata={
+            EVAL_ONLY_RERUN_ID_KEY: rerun_id,
+            EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+        },
+    )
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id=cancelled_coord, attempt=1),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(
+                FinalizeRerunInput(test_execution_id=str(cancelled_run.id))
+            )
+        )
+
+    cancelled_call.refresh_from_db()
+    cancelled_run.refresh_from_db()
+    assert cancelled_call.status == CallExecution.CallStatus.CANCELLED
+    assert EVAL_ONLY_RERUN_ID_KEY not in cancelled_call.call_metadata
+    assert cancelled_run.status == Status.CANCELLED
+    assert "active_rerun_workflow_id" not in (cancelled_run.execution_metadata or {})
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cancel_rerun_calls_strips_stamps_recovers_stale_and_cancels_r2_child(
+    run_test,
+    dispatch,
+    monkeypatch,
+):
+    """Owning cancel_rerun_calls strips stamps even on completed calls; stale
+    eval-only cancel recovers only its own orphaned ANALYZING calls; relaunched
+    -r2 child workflow IDs are built by the coordinator and cancelled."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from simulate.services.call_rerun import (
+        EVAL_ONLY_PRIOR_STATUS_KEY,
+        EVAL_ONLY_RERUN_ID_KEY,
+    )
+    from simulate.temporal.activities.rerun import cancel_rerun_calls
+    from simulate.temporal.types.rerun import (
+        CancelRerunCallsInput,
+        RerunCoordinatorInput,
+    )
+    from simulate.temporal.workflows import rerun_coordinator_workflow as rcw
+
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    Status = TestExecution.ExecutionStatus
+    rid_1 = "e173300000000000000001"
+    rid_2 = "e173300000000000000002"
+
+    # (a) Owning cancel strips stamps even on already-COMPLETED calls and cancels
+    # every child workflow ID including a relaunched -r2 attempt.
+    owned_run = _run(
+        run_test,
+        Status.EVALUATING,
+        picked_up_by_executor=True,
+    )
+    coord_1 = f"rerun-coord-eval-{owned_run.id}-{rid_1}"
+    TestExecution.objects.filter(id=owned_run.id).update(
+        execution_metadata={"active_rerun_workflow_id": coord_1}
+    )
+    completed_call = _call(
+        owned_run,
+        status=CallExecution.CallStatus.COMPLETED,
+        metadata={
+            **CLOSED,
+            EVAL_ONLY_RERUN_ID_KEY: rid_1,
+            EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+        },
+    )
+    analyzing_call = _call(
+        owned_run,
+        status=CallExecution.CallStatus.ANALYZING,
+        metadata={
+            EVAL_ONLY_RERUN_ID_KEY: rid_1,
+            EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+        },
+    )
+
+    cancelled_wf_ids: list[str] = []
+
+    def _make_handle(wf_id: str):
+        handle = AsyncMock()
+
+        async def _cancel():
+            cancelled_wf_ids.append(wf_id)
+
+        handle.cancel.side_effect = _cancel
+        return handle
+
+    fake_client = AsyncMock()
+    fake_client.get_workflow_handle = _make_handle
+    r2_wf_id = f"call-exec-rerun-{analyzing_call.id}-{rid_1}-r2"
+    base_wf_id = f"call-exec-rerun-{analyzing_call.id}-{rid_1}"
+    comp_wf_id = f"call-exec-rerun-{completed_call.id}-{rid_1}"
+
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id=coord_1, attempt=1),
+        ),
+        patch(
+            "tfc.temporal.common.client.get_client",
+            new=AsyncMock(return_value=fake_client),
+        ),
+    ):
+        asyncio.run(
+            cancel_rerun_calls(
+                CancelRerunCallsInput(
+                    test_execution_id=str(owned_run.id),
+                    call_execution_ids=[str(completed_call.id), str(analyzing_call.id)],
+                    rerun_id=rid_1,
+                    reason="user cancel",
+                    child_workflow_ids=[comp_wf_id, base_wf_id, r2_wf_id],
+                )
+            )
+        )
+
+    assert r2_wf_id in cancelled_wf_ids
+    assert base_wf_id in cancelled_wf_ids
+    assert comp_wf_id in cancelled_wf_ids
+
+    completed_call.refresh_from_db()
+    analyzing_call.refresh_from_db()
+    assert completed_call.status == CallExecution.CallStatus.COMPLETED
+    assert EVAL_ONLY_RERUN_ID_KEY not in completed_call.call_metadata
+    assert EVAL_ONLY_PRIOR_STATUS_KEY not in completed_call.call_metadata
+    assert analyzing_call.status == CallExecution.CallStatus.CANCELLED
+    assert EVAL_ONLY_RERUN_ID_KEY not in analyzing_call.call_metadata
+
+    # Verify RerunCoordinatorWorkflow passes relaunched -r2 child IDs on BOTH
+    # _handle_cancellation and _fail.
+    recorded_activities: list[tuple[str, object]] = []
+
+    async def _fake_execute_activity(name, arg, **_kwargs):
+        recorded_activities.append((name, arg))
+
+    for method_name in ("_handle_cancellation", "_fail"):
+        recorded_activities.clear()
+        wf = rcw.RerunCoordinatorWorkflow()
+        coord_input = RerunCoordinatorInput(
+            test_execution_id=str(owned_run.id),
+            call_execution_ids=[str(analyzing_call.id)],
+            org_id="org-1",
+            workspace_id="ws-1",
+            rerun_id=rid_1,
+            eval_only=True,
+        )
+        wf._all_call_ids = [str(analyzing_call.id)]
+        wf._launch_counts = {str(analyzing_call.id): 2}
+
+        with (
+            patch.object(
+                rcw.workflow,
+                "execute_activity",
+                side_effect=_fake_execute_activity,
+            ),
+            patch.object(rcw.workflow, "patched", return_value=True),
+            patch.object(
+                rcw.workflow,
+                "logger",
+                SimpleNamespace(
+                    info=lambda *a, **k: None, warning=lambda *a, **k: None
+                ),
+            ),
+        ):
+            if method_name == "_fail":
+                asyncio.run(wf._fail(coord_input, "boom"))
+            else:
+                asyncio.run(wf._handle_cancellation(coord_input))
+
+        cancel_inputs = [
+            arg for name, arg in recorded_activities if name == "cancel_rerun_calls"
+        ]
+        assert len(cancel_inputs) == 1
+        assert base_wf_id in cancel_inputs[0].child_workflow_ids
+        assert r2_wf_id in cancel_inputs[0].child_workflow_ids
+
+    # (b) Stale cancel_rerun_calls (e1) while R2 (e2) owns active_rerun_workflow_id
+    # recovers ONLY e1's orphaned ANALYZING call and leaves R2 & TestExecution intact.
+    shared_run = _run(
+        run_test,
+        Status.EVALUATING,
+        picked_up_by_executor=True,
+    )
+    coord_e1 = f"rerun-coord-eval-{shared_run.id}-{rid_1}"
+    coord_e2 = f"rerun-coord-eval-{shared_run.id}-{rid_2}"
+    TestExecution.objects.filter(id=shared_run.id).update(
+        execution_metadata={"active_rerun_workflow_id": coord_e2}
+    )
+    e1_call = _call(
+        shared_run,
+        status=CallExecution.CallStatus.ANALYZING,
+        metadata={
+            EVAL_ONLY_RERUN_ID_KEY: rid_1,
+            EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.FAILED,
+        },
+    )
+    e2_call = _call(
+        shared_run,
+        status=CallExecution.CallStatus.ANALYZING,
+        metadata={
+            EVAL_ONLY_RERUN_ID_KEY: rid_2,
+            EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+        },
+    )
+
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id=coord_e1, attempt=1),
+        ),
+        patch(
+            "tfc.temporal.common.client.get_client",
+            new=AsyncMock(return_value=fake_client),
+        ),
+    ):
+        asyncio.run(
+            cancel_rerun_calls(
+                CancelRerunCallsInput(
+                    test_execution_id=str(shared_run.id),
+                    call_execution_ids=[str(e1_call.id)],
+                    rerun_id=rid_1,
+                    reason="stale cancel",
+                )
+            )
+        )
+
+    shared_run.refresh_from_db()
+    e1_call.refresh_from_db()
+    e2_call.refresh_from_db()
+    assert shared_run.status == Status.EVALUATING
+    assert shared_run.execution_metadata == {"active_rerun_workflow_id": coord_e2}
+    assert e1_call.status == CallExecution.CallStatus.FAILED
+    assert EVAL_ONLY_RERUN_ID_KEY not in e1_call.call_metadata
+    assert e2_call.status == CallExecution.CallStatus.ANALYZING
+    assert e2_call.call_metadata[EVAL_ONLY_RERUN_ID_KEY] == rid_2
+
+
+@pytest.mark.django_db(transaction=True)
+def test_call_and_eval_finalizing_before_eval_only_preserves_marker_and_settles(
+    run_test,
+    dispatch,
+    monkeypatch,
+):
+    """When call_and_eval W finishes after a concurrent eval-only R1 holds the
+    marker, _record_call_and_eval_dispatch_locked preserves R1's marker, W's
+    finalize skips without popping it, R1 stays authorized and settles, and a
+    non-owner R1 finalize still recovers its own orphaned ANALYZING call."""
+    import asyncio
+
+    from simulate.services.call_rerun import (
+        EVAL_ONLY_PRIOR_STATUS_KEY,
+        EVAL_ONLY_RERUN_ID_KEY,
+        is_eval_only_child_owner,
+    )
+    from simulate.temporal.activities.rerun import finalize_rerun_execution
+    from simulate.temporal.types.rerun import FinalizeRerunInput
+    from simulate.views.run_test import _record_call_and_eval_dispatch_locked
+
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    Status = TestExecution.ExecutionStatus
+    rid_1 = "e173300000000000000001"
+    rid_2 = "e173300000000000000002"
+
+    run = _run(
+        run_test,
+        Status.EVALUATING,
+        picked_up_by_executor=True,
+    )
+    r1_wf = f"rerun-coord-eval-{run.id}-{rid_1}"
+    w_wf = f"rerun-coord-{run.id}-2000"
+    TestExecution.objects.filter(id=run.id).update(
+        execution_metadata={"active_rerun_workflow_id": r1_wf}
+    )
+    r1_call = _call(
+        run,
+        status=CallExecution.CallStatus.ANALYZING,
+        metadata={
+            EVAL_ONLY_RERUN_ID_KEY: rid_1,
+            EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+        },
+    )
+    _call(run, status=CallExecution.CallStatus.COMPLETED, metadata=dict(CLOSED))
+
+    # W's post-RPC save preserves R1's active_rerun_workflow_id marker.
+    _record_call_and_eval_dispatch_locked(
+        run.id,
+        dispatch_error_message=None,
+        workflow_id=w_wf,
+        merged=False,
+    )
+    run.refresh_from_db()
+    assert run.execution_metadata["active_rerun_workflow_id"] == r1_wf
+
+    # W finalizes first: sees active_wf == r1_wf != w_wf -> skips, preserves marker.
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id=w_wf, attempt=1),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(FinalizeRerunInput(test_execution_id=str(run.id)))
+        )
+
+    run.refresh_from_db()
+    assert run.execution_metadata["active_rerun_workflow_id"] == r1_wf
+    assert is_eval_only_child_owner(
+        call_status=r1_call.status,
+        call_metadata=r1_call.call_metadata,
+        test_execution_status=run.status,
+        test_execution_metadata=run.execution_metadata,
+        child_rerun_id=rid_1,
+    )
+
+    # R1 finishes grading and finalizes cleanly to COMPLETED.
+    CallExecution.objects.filter(id=r1_call.id).update(
+        status=CallExecution.CallStatus.COMPLETED
+    )
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id=r1_wf, attempt=1),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(FinalizeRerunInput(test_execution_id=str(run.id)))
+        )
+
+    run.refresh_from_db()
+    r1_call.refresh_from_db()
+    assert run.status == Status.COMPLETED
+    assert run.picked_up_by_executor is False
+    assert "active_rerun_workflow_id" not in (run.execution_metadata or {})
+    assert EVAL_ONLY_RERUN_ID_KEY not in r1_call.call_metadata
+
+    # Non-owner R1 finalize when R2 holds the marker still recovers R1's orphaned
+    # ANALYZING call while leaving TestExecution and R2 untouched.
+    run2 = _run(
+        run_test,
+        Status.EVALUATING,
+        picked_up_by_executor=True,
+    )
+    r1_wf_2 = f"rerun-coord-eval-{run2.id}-{rid_1}"
+    r2_wf_2 = f"rerun-coord-eval-{run2.id}-{rid_2}"
+    TestExecution.objects.filter(id=run2.id).update(
+        execution_metadata={"active_rerun_workflow_id": r2_wf_2}
+    )
+    orphan_r1 = _call(
+        run2,
+        status=CallExecution.CallStatus.ANALYZING,
+        metadata={
+            EVAL_ONLY_RERUN_ID_KEY: rid_1,
+            EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+        },
+    )
+    live_r2 = _call(
+        run2,
+        status=CallExecution.CallStatus.ANALYZING,
+        metadata={
+            EVAL_ONLY_RERUN_ID_KEY: rid_2,
+            EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+        },
+    )
+
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id=r1_wf_2, attempt=1),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(FinalizeRerunInput(test_execution_id=str(run2.id)))
+        )
+
+    run2.refresh_from_db()
+    orphan_r1.refresh_from_db()
+    live_r2.refresh_from_db()
+    assert run2.status == Status.EVALUATING
+    assert run2.execution_metadata == {"active_rerun_workflow_id": r2_wf_2}
+    assert orphan_r1.status == CallExecution.CallStatus.COMPLETED
+    assert EVAL_ONLY_RERUN_ID_KEY not in orphan_r1.call_metadata
+    assert live_r2.status == CallExecution.CallStatus.ANALYZING
+    assert live_r2.call_metadata[EVAL_ONLY_RERUN_ID_KEY] == rid_2
+
+
+def test_rerun_coordinator_preserves_launch_counts_across_checkpoint_restore():
+    """RerunCoordinatorWorkflow persists _launch_counts through _checkpoint and
+    restores it in both _restore_state and _initialize_keeping_signals so -r2
+    children remain cancellable after continue-as-new."""
+    import asyncio
+
+    from simulate.temporal.constants import RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX
+    from simulate.temporal.types.rerun import RerunCoordinatorInput
+    from simulate.temporal.workflows import rerun_coordinator_workflow as rcw
+
+    call_id = "call-relaunch-1"
+    rerun_id = "e1733000000000deadbeef"
+    coord_input = RerunCoordinatorInput(
+        test_execution_id="te-1",
+        call_execution_ids=[call_id],
+        org_id="org-1",
+        workspace_id="ws-1",
+        rerun_id=rerun_id,
+        eval_only=True,
+    )
+
+    source_wf = rcw.RerunCoordinatorWorkflow()
+    source_wf._total_calls = 1
+    source_wf._launched_calls = 1
+    source_wf._all_call_ids = [call_id]
+    source_wf._launch_counts = {call_id: 2}
+
+    continued_inputs: list[RerunCoordinatorInput] = []
+    with (
+        patch.object(
+            rcw.workflow,
+            "continue_as_new",
+            side_effect=continued_inputs.append,
+        ),
+        patch.object(rcw.workflow, "patched", return_value=True),
+        patch.object(
+            rcw.workflow,
+            "logger",
+            SimpleNamespace(info=lambda *a, **k: None),
+        ),
+    ):
+        asyncio.run(source_wf._checkpoint(coord_input))
+
+    assert len(continued_inputs) == 1
+    next_input = continued_inputs[0]
+    assert next_input.state is not None
+    assert next_input.state.launch_counts == {call_id: 2}
+
+    base_wf_id = f"{RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX}-{call_id}-{rerun_id}"
+    r2_wf_id = f"{base_wf_id}-r2"
+
+    # Restore via _restore_state (legacy init path).
+    restored_legacy = rcw.RerunCoordinatorWorkflow()
+    restored_legacy._restore_state(next_input.state)
+    assert restored_legacy._launch_counts == {call_id: 2}
+    assert restored_legacy._child_workflow_ids_to_cancel(next_input) == [
+        base_wf_id,
+        r2_wf_id,
+    ]
+
+    # Restore via _initialize_keeping_signals (current init path).
+    restored_signals = rcw.RerunCoordinatorWorkflow()
+    with patch.object(
+        rcw.workflow,
+        "logger",
+        SimpleNamespace(info=lambda *a, **k: None),
+    ):
+        restored_signals._initialize_keeping_signals(next_input)
+    assert restored_signals._launch_counts == {call_id: 2}
+    assert restored_signals._child_workflow_ids_to_cancel(next_input) == [
+        base_wf_id,
+        r2_wf_id,
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cancel_rerun_calls_retries_when_own_eval_only_claim_in_flight(
+    run_test,
+    dispatch,
+    monkeypatch,
+):
+    """cancel_rerun_calls raises retryable _EvalOnlyRerunClaimInFlight when its
+    own eval-only claim is still in flight before Tx2 lands, then recovers its
+    orphaned ANALYZING call on the final attempt if Tx2 never lands."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from simulate.services.call_rerun import (
+        EVAL_ONLY_CLAIM_KEY,
+        EVAL_ONLY_PRIOR_STATUS_KEY,
+        EVAL_ONLY_RERUN_ID_KEY,
+    )
+    from simulate.temporal.activities.rerun import cancel_rerun_calls
+    from simulate.temporal.retry_policies import DB_RETRY_POLICY
+    from simulate.temporal.types.rerun import CancelRerunCallsInput
+
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    Status = TestExecution.ExecutionStatus
+    rid_1 = "e173300000000000000001"
+    rid_2 = "e173300000000000000002"
+
+    run = _run(
+        run_test,
+        Status.EVALUATING,
+        picked_up_by_executor=True,
+        execution_metadata={
+            EVAL_ONLY_CLAIM_KEY: {
+                "token": "tok-own",
+                "claimed_at": timezone.now().isoformat(),
+                "rerun_id": rid_1,
+            }
+        },
+    )
+    coord_wf = f"rerun-coord-eval-{run.id}-{rid_1}"
+    analyzing_call = _call(
+        run,
+        status=CallExecution.CallStatus.ANALYZING,
+        metadata={
+            EVAL_ONLY_RERUN_ID_KEY: rid_1,
+            EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+        },
+    )
+
+    fake_client = AsyncMock()
+    fake_client.get_workflow_handle = lambda _wf_id: AsyncMock()
+
+    # Attempt 1 while own claim is active: raises retryable error without logging error.
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id=coord_wf, attempt=1),
+        ),
+        patch(
+            "tfc.temporal.common.client.get_client",
+            new=AsyncMock(return_value=fake_client),
+        ),
+        patch("simulate.temporal.activities.rerun.logger.error") as mock_log_error,
+        pytest.raises(RuntimeError, match="eval_only_rerun_claim_in_flight"),
+    ):
+        asyncio.run(
+            cancel_rerun_calls(
+                CancelRerunCallsInput(
+                    test_execution_id=str(run.id),
+                    call_execution_ids=[str(analyzing_call.id)],
+                    rerun_id=rid_1,
+                    reason="cancelled before tx2",
+                )
+            )
+        )
+
+    mock_log_error.assert_not_called()
+    analyzing_call.refresh_from_db()
+    assert analyzing_call.status == CallExecution.CallStatus.ANALYZING
+
+    # Claim belonging to another rerun (rid_2): skips immediately and recovers rid_1.
+    TestExecution.objects.filter(id=run.id).update(
+        execution_metadata={
+            EVAL_ONLY_CLAIM_KEY: {
+                "token": "tok-other",
+                "claimed_at": timezone.now().isoformat(),
+                "rerun_id": rid_2,
+            }
+        }
+    )
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id=coord_wf, attempt=1),
+        ),
+        patch(
+            "tfc.temporal.common.client.get_client",
+            new=AsyncMock(return_value=fake_client),
+        ),
+    ):
+        asyncio.run(
+            cancel_rerun_calls(
+                CancelRerunCallsInput(
+                    test_execution_id=str(run.id),
+                    call_execution_ids=[str(analyzing_call.id)],
+                    rerun_id=rid_1,
+                    reason="superseded by rid_2",
+                )
+            )
+        )
+
+    run.refresh_from_db()
+    analyzing_call.refresh_from_db()
+    assert run.status == Status.EVALUATING
+    assert analyzing_call.status == CallExecution.CallStatus.COMPLETED
+    assert EVAL_ONLY_RERUN_ID_KEY not in analyzing_call.call_metadata
+
+    # Final attempt while own claim is still active recovers without raising.
+    TestExecution.objects.filter(id=run.id).update(
+        execution_metadata={
+            EVAL_ONLY_CLAIM_KEY: {
+                "token": "tok-own",
+                "claimed_at": timezone.now().isoformat(),
+                "rerun_id": rid_1,
+            }
+        }
+    )
+    CallExecution.objects.filter(id=analyzing_call.id).update(
+        status=CallExecution.CallStatus.ANALYZING,
+        call_metadata={
+            EVAL_ONLY_RERUN_ID_KEY: rid_1,
+            EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.FAILED,
+        },
+    )
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(
+                workflow_id=coord_wf,
+                attempt=DB_RETRY_POLICY.maximum_attempts,
+            ),
+        ),
+        patch(
+            "tfc.temporal.common.client.get_client",
+            new=AsyncMock(return_value=fake_client),
+        ),
+    ):
+        asyncio.run(
+            cancel_rerun_calls(
+                CancelRerunCallsInput(
+                    test_execution_id=str(run.id),
+                    call_execution_ids=[str(analyzing_call.id)],
+                    rerun_id=rid_1,
+                    reason="final attempt",
+                )
+            )
+        )
+
+    analyzing_call.refresh_from_db()
+    assert analyzing_call.status == CallExecution.CallStatus.FAILED
+    assert EVAL_ONLY_RERUN_ID_KEY not in analyzing_call.call_metadata
+
+
+@pytest.mark.django_db(transaction=True)
+def test_stop_cancels_a_voice_call_the_coordinator_relaunched(run_test, monkeypatch):
+    """A full (call_and_eval) rerun: a call the coordinator relaunched runs as
+    `...-{rerun_id}-r2`, and children are ABANDON, so the cancel activity is
+    the only thing that stops it. Stop must cancel every attempt of a
+    relaunched call, and only the base id of a call launched once."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from simulate.temporal.activities.rerun import cancel_rerun_calls
+    from simulate.temporal.constants import RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX
+    from simulate.temporal.types.rerun import CancelRerunCallsInput
+    from simulate.temporal.workflows import rerun_coordinator_workflow as rcw
+
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    run = _run(
+        run_test,
+        TestExecution.ExecutionStatus.EVALUATING,
+        picked_up_by_executor=True,
+        execution_metadata={"active_rerun_workflow_id": "rerun-coord-w1"},
+    )
+    relaunched = _call(run, status=CallExecution.CallStatus.ONGOING)
+    once = _call(run, status=CallExecution.CallStatus.ONGOING)
+    prefix = RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX
+
+    # The coordinator's own state after it launched both calls and relaunched one.
+    coordinator = rcw.RerunCoordinatorWorkflow()
+    coordinator._all_call_ids = [str(relaunched.id), str(once.id)]
+    coordinator._launch_counts = {str(relaunched.id): 2, str(once.id): 1}
+    child_ids = coordinator._child_workflow_ids_to_cancel(
+        SimpleNamespace(rerun_id="r1")
+    )
+
+    handles = {}
+
+    def get_handle(workflow_id):
+        handles[workflow_id] = AsyncMock()
+        return handles[workflow_id]
+
+    fake_client = AsyncMock()
+    fake_client.get_workflow_handle = get_handle
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id="rerun-coord-w1", attempt=1),
+        ),
+        patch(
+            "tfc.temporal.common.client.get_client",
+            new=AsyncMock(return_value=fake_client),
+        ),
+        patch("simulate.services.harness_usage.finalize_native_run_cost"),
+    ):
+        # The Stop path's input: call ids plus the coordinator's attempt ids.
+        asyncio.run(
+            cancel_rerun_calls(
+                CancelRerunCallsInput(
+                    test_execution_id=str(run.id),
+                    call_execution_ids=[str(relaunched.id), str(once.id)],
+                    rerun_id="r1",
+                    reason="Rerun cancelled by user",
+                    child_workflow_ids=child_ids,
+                )
+            )
+        )
+
+    cancelled = sorted(w for w, h in handles.items() if h.cancel.await_count)
+    assert cancelled == sorted(
+        [
+            f"{prefix}-{relaunched.id}-r1",
+            f"{prefix}-{relaunched.id}-r1-r2",
+            f"{prefix}-{once.id}-r1",
+        ]
+    )

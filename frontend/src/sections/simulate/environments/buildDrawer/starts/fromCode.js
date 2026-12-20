@@ -83,3 +83,6 @@ export const MCP_ADD_CMD =
 
 export const AGENT_PROMPT =
   "Using your personal Future AGI key, build an environment for this agent with fagi sim env create --repo . --name my-environment --count 10 --yes --wait, then run it with fagi sim run --env <env-id> --suite <suite-version-id> --trials 3 --yes --wait and report every failing scenario and why.";
+
+export const RL_ENVIRONMENT_COST_NOTE =
+  "RL environments bill active sandbox minutes plus model credits and Evals, separate from direct AI Gateway usage.";

@@ -562,6 +562,21 @@ describe("ConsoleFramePage when nothing at /omega/console/ is the Console", () =
     await waitFor(() => expect(pageState()).toBe(EMBED_STATUS.timeout));
   };
 
+  it("does not issue an unsolicited HEAD probe on mount; EmbeddedSurface handles 404s via its gate", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: false, status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      renderPage();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(pageState()).toBe(EMBED_STATUS.connecting);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("shows the timeout panel, not the spinner, for a 404 that refuses to be framed: its load fires and no hello comes", async () => {
     Object.assign(levels, { org: 8, ws: null }); // an organization admin
     vi.useFakeTimers({ shouldAdvanceTime: true });

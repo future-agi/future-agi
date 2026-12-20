@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import {
   keepPreviousData,
   useQuery,
@@ -210,16 +211,102 @@ export function mapExecutions(payload, offset = 0) {
 }
 
 export const RUN_INDEX_PAGE_SIZE = 500;
+export const ACTIVE_RUN_POLL_MIN_MS = 2000;
+export const ACTIVE_RUN_POLL_MAX_MS = 10000;
+export const ACTIVE_INDEX_POLL_MS = 10000;
+export const RUN_INDEX_FULL_RESYNC_POLLS = 10;
+export const RUN_INDEX_MAX_TARGETED_IDS = 100;
+
+export function nextActivePollInterval(unchangedPolls) {
+  const step = Math.max(0, Number(unchangedPolls) || 0);
+  return Math.min(ACTIVE_RUN_POLL_MIN_MS * 2 ** step, ACTIVE_RUN_POLL_MAX_MS);
+}
 
 // Every run of the run-test as id, status, stop, reason and pins (summary rows),
 // mapped through executionToRun so filter facets read the table's own labels.
-export async function listRunFilterIndex(runTestId) {
+// When a previous index already exists, poll only page 1 plus any older active
+// run ids so polling cost stays flat as an environment accumulates runs.
+export async function listRunFilterIndex(runTestId, previous = null) {
+  const prevRuns = Array.isArray(previous?.runs) ? previous.runs : null;
+  const prevCount = typeof previous?.count === "number" ? previous.count : null;
+  const prevIncrementalPolls =
+    typeof previous?.incrementalPolls === "number"
+      ? previous.incrementalPolls
+      : 0;
+
   const first = await listRunTestExecutions(runTestId, {
     page: 1,
     limit: RUN_INDEX_PAGE_SIZE,
     summary: true,
   });
+  const firstRuns = (first?.results ?? []).map(executionToRun);
+  const count = first?.count ?? firstRuns.length;
   const pages = first?.total_pages ?? 1;
+
+  // When everything fits on page 1, return the server's exact list directly
+  // without merging prior runs (prevents deleted runs lingering as ghosts).
+  if (pages <= 1) {
+    return { runs: firstRuns, count, incrementalPolls: 0 };
+  }
+
+  const canIncrementalMerge =
+    prevIncrementalPolls < RUN_INDEX_FULL_RESYNC_POLLS &&
+    prevRuns !== null &&
+    prevRuns.length > 0 &&
+    prevCount !== null &&
+    count >= prevCount &&
+    count - prevCount < RUN_INDEX_PAGE_SIZE;
+
+  if (canIncrementalMerge) {
+    const firstIds = new Set(firstRuns.map((run) => run.id));
+    const updatedById = new Map(firstRuns.map((run) => [run.id, run]));
+    const olderActiveIds = prevRuns
+      .filter(
+        (run) =>
+          !firstIds.has(run.id) &&
+          ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
+      )
+      .map((run) => run.executionId)
+      .filter(Boolean);
+
+    let targetedRefreshOk = olderActiveIds.length <= RUN_INDEX_MAX_TARGETED_IDS;
+    if (targetedRefreshOk && olderActiveIds.length > 0) {
+      // Omit summary=true so the backend honors the targeted ids filter.
+      // Fall through to a full multi-page refresh if targeted fetch fails.
+      try {
+        const activePayload = await listRunTestExecutions(runTestId, {
+          page: 1,
+          limit: olderActiveIds.length,
+          ids: olderActiveIds,
+        });
+        for (const raw of activePayload?.results ?? []) {
+          const mapped = executionToRun(raw);
+          updatedById.set(mapped.id, mapped);
+        }
+      } catch {
+        targetedRefreshOk = false;
+      }
+    }
+
+    if (targetedRefreshOk) {
+      const merged = [
+        ...firstRuns,
+        ...prevRuns
+          .filter((run) => !firstIds.has(run.id))
+          .map((run) => updatedById.get(run.id) ?? run),
+      ];
+      // If deletions + insertions caused merged length to diverge from count,
+      // fall through to a full multi-page refresh instead of returning ghost runs.
+      if (merged.length === count) {
+        return {
+          runs: merged,
+          count,
+          incrementalPolls: prevIncrementalPolls + 1,
+        };
+      }
+    }
+  }
+
   const rest = await Promise.all(
     Array.from({ length: Math.max(pages - 1, 0) }, (_, i) =>
       listRunTestExecutions(runTestId, {
@@ -233,25 +320,29 @@ export async function listRunFilterIndex(runTestId) {
   return {
     runs: results.map(executionToRun),
     count: first?.count ?? results.length,
+    incrementalPolls: 0,
   };
 }
 
 export function useRunFilterIndex(env, envState, { poll = true } = {}) {
   const [params] = useSearchParams();
+  const client = useQueryClient();
   const mockRuns = import.meta.env.DEV && params.get("mockRuns") === "1";
   const runTestId = env?.platform?.runTestId;
 
   const query = useQuery({
     queryKey: ["run-test-executions", runTestId, "filter-index"],
-    queryFn: () => listRunFilterIndex(runTestId),
+    queryFn: ({ queryKey }) =>
+      listRunFilterIndex(runTestId, client.getQueryData(queryKey)),
     enabled: !!runTestId && !mockRuns,
     placeholderData: keepPreviousData,
+    refetchIntervalInBackground: false,
     refetchInterval: (q) =>
       poll &&
       (q.state.data?.runs || []).some((r) =>
         ACTIVE_EXECUTION_STATUSES.has(r.executionStatus),
       )
-        ? 5000
+        ? ACTIVE_INDEX_POLL_MS
         : false,
   });
 
@@ -297,6 +388,8 @@ export function useEnvironmentRuns(
 ) {
   const [params] = useSearchParams();
   const client = useQueryClient();
+  const unchangedPollsRef = useRef(0);
+  const lastActiveSigRef = useRef("");
   // Dev-only QA switch — never let it populate fixture runs in a prod build.
   const mockRuns = import.meta.env.DEV && params.get("mockRuns") === "1";
   const runTestId = env?.platform?.runTestId;
@@ -338,6 +431,19 @@ export function useEnvironmentRuns(
           queryKey: ["run-test-executions", runTestId, "filter-index"],
         });
       }
+      const activeSig = runs
+        .filter((run) => ACTIVE_EXECUTION_STATUSES.has(run.executionStatus))
+        .map(
+          (run) =>
+            `${run.executionId}:${run.executionStatus}:${run.runState ?? ""}:${run.passed ?? 0}:${run.failed ?? 0}:${run.errored ?? 0}:${run.skipped ?? 0}:${run.trialsEvaluated ?? ""}:${run.passMeasured ?? ""}:${run.scored ?? ""}`,
+        )
+        .join("|");
+      if (activeSig && activeSig === lastActiveSigRef.current && !settled) {
+        unchangedPollsRef.current += 1;
+      } else {
+        unchangedPollsRef.current = 0;
+        lastActiveSigRef.current = activeSig;
+      }
       return {
         runs,
         count: ids ? ids.length : payload?.count ?? 0,
@@ -346,11 +452,12 @@ export function useEnvironmentRuns(
     },
     enabled: !!runTestId && !mockRuns && (!pageIds || pageIds.length > 0),
     placeholderData: keepPreviousData,
+    refetchIntervalInBackground: false,
     refetchInterval: (q) =>
       (q.state.data?.runs || []).some((run) =>
         ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
       )
-        ? 2000
+        ? nextActivePollInterval(unchangedPollsRef.current)
         : false,
   });
 

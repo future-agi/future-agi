@@ -738,9 +738,10 @@ def _call_limit_stage(spend: Any) -> tuple[int | None, int | None] | None:
 def reading_provider_failure(reading: Mapping[str, Any] | None) -> dict[str, str]:
     if not isinstance(reading, Mapping) or reading.get("code") != MODEL_ERROR:
         return {}
-    details = reading.get("details")
-    status = details.get("status") if isinstance(details, Mapping) else None
-    kind = gateway_failure_kind(status)
+    raw_details = reading.get("details")
+    details = raw_details if isinstance(raw_details, Mapping) else None
+    status = details.get("status") if details is not None else None
+    kind = gateway_failure_kind(status, details=details)
     return {"provider_failure": kind} if kind else {}
 
 

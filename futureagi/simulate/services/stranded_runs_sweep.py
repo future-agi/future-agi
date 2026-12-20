@@ -213,7 +213,7 @@ def is_sdk_owned_test_execution(execution: Any) -> bool:
     sink = metadata.get("result_sink")
     if sink == "sdk":
         return True
-    if sink in ("hosted_harness", "hosted_runner"):
+    if sink in ("hosted_harness", "hosted_runner", "native_temporal"):
         return False
     if not hasattr(execution, "_meta"):
         return False
@@ -272,11 +272,21 @@ def sweep_stranded_test_executions(
         model.ExecutionStatus.PENDING,
         model.ExecutionStatus.RUNNING,
     ]
-    executions = model.no_workspace_objects.filter(
-        status__in=active_statuses,
-        picked_up_by_executor=True,
-        created_at__lte=current - START_GRACE,
-    ).order_by("created_at")[:_BATCH_LIMIT]
+    if hasattr(model, "_meta"):
+        from django.db.models import Q
+
+        executions = model.no_workspace_objects.filter(
+            Q(picked_up_by_executor=True)
+            | Q(execution_metadata__contains={"result_sink": "native_temporal"}),
+            status__in=active_statuses,
+            created_at__lte=current - START_GRACE,
+        ).order_by("created_at")[:_BATCH_LIMIT]
+    else:
+        executions = model.no_workspace_objects.filter(
+            status__in=active_statuses,
+            picked_up_by_executor=True,
+            created_at__lte=current - START_GRACE,
+        ).order_by("created_at")[:_BATCH_LIMIT]
 
     counts = {"checked": 0, "failed": 0, "errors": 0}
     for execution in executions:
@@ -304,6 +314,7 @@ def sweep_stranded_test_executions(
                 status__in=active_statuses,
             ).update(
                 status=model.ExecutionStatus.FAILED,
+                picked_up_by_executor=False,
                 error_reason=reason,
                 completed_at=current,
                 updated_at=current,
