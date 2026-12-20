@@ -2466,9 +2466,25 @@ def _normalize_cors_origin(raw: str | None) -> str | None:
     if not text:
         return None
     parsed = urlsplit(text)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not parsed.hostname:
         return None
-    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    hostname = parsed.hostname
+    if ":" in hostname:
+        host = f"[{hostname.lower()}]"
+    else:
+        try:
+            host = hostname.encode("idna").decode("ascii").lower()
+        except UnicodeError:
+            return None
+    default_port = 443 if scheme == "https" else 80
+    if port is None or port == default_port:
+        return f"{scheme}://{host}"
+    return f"{scheme}://{host}:{port}"
 
 
 def _default_cors_allowed_origins(

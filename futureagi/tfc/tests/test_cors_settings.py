@@ -31,6 +31,10 @@ class TestCorsSettingsDefaults:
         "raw, expected",
         [
             ("https://App.Example.com/login", "https://app.example.com"),
+            ("HTTPS://App.Example.com:443/path", "https://app.example.com"),
+            ("http://App.Example.com:80/", "http://app.example.com"),
+            ("https://app.example.com:8443/path", "https://app.example.com:8443"),
+            ("https://münchen.example/app", "https://xn--mnchen-3ya.example"),
             ("http://localhost:3000/", "http://localhost:3000"),
             ("ftp://example.com", None),
             ("app.example.com", None),
