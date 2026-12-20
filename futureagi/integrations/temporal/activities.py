@@ -1184,17 +1184,22 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
     # intake window even though it started before the last export.
     candidates, watermark = _get_export_queryset(connection, sync_from, sync_to)
     window_start = sync_to - DATADOG_LOG_WINDOW
-    accepted_age = Q(started_at__gte=window_start) | Q(
-        started_at__isnull=True, created_at__gte=window_start
-    )
+    accepted_age = _within_datadog_window(window_start)
     # Log batches an earlier failed run delivered are not sent again, but their
     # rows stay in this run's series, whatever their age now: the series of
-    # that run never reached Datadog.
+    # that run never reached Datadog. Rows that were already outside the failed
+    # run's 18-hour intake window were never sent and stay skipped.
     acknowledged = connection.sync_cursor.get("request_logs", {}).get(
         _DATADOG_LOGS_ACKNOWLEDGED
     )
     if acknowledged:
-        logs_delivered = ~_after_request_log_watermark(acknowledged)
+        ack_window_raw = acknowledged.get("window_start")
+        ack_window_start = (
+            datetime.fromisoformat(ack_window_raw) if ack_window_raw else window_start
+        )
+        logs_delivered = ~_after_request_log_watermark(
+            acknowledged
+        ) & _within_datadog_window(ack_window_start)
         counted = candidates.filter(accepted_age | logs_delivered)
         qs = candidates.filter(accepted_age).filter(
             _after_request_log_watermark(acknowledged)
@@ -1282,7 +1287,12 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
         total_logs_sent += len(dd_logs)
         offset += BATCH_SIZE
         # Also moves updated_at, which keeps the poller's stale-claim check off.
-        _acknowledge_datadog_logs(connection, batch[-1], carried_logs + total_logs_sent)
+        _acknowledge_datadog_logs(
+            connection,
+            batch[-1],
+            carried_logs + total_logs_sent,
+            window_start=window_start,
+        )
 
         logger.debug(
             "datadog_batch_sent",
@@ -1386,9 +1396,22 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
     return exported
 
 
-def _acknowledge_datadog_logs(connection, last_log, count):
-    """Record that Datadog accepted the logs through *last_log* in this run."""
+def _within_datadog_window(window_start):
+    return Q(started_at__gte=window_start) | Q(
+        started_at__isnull=True, created_at__gte=window_start
+    )
+
+
+def _acknowledge_datadog_logs(connection, last_log, count, *, window_start):
+    """Record that Datadog accepted the logs through *last_log* in this run.
+
+    When a later failed run updates an existing record, keep the first failed
+    run's ``window_start`` so rows accepted in that earlier run stay counted
+    on retry even if their event time has since aged past 18 hours.
+    """
     request_logs = connection.sync_cursor.get("request_logs", {})
+    existing = request_logs.get(_DATADOG_LOGS_ACKNOWLEDGED) or {}
+    ack_window_start = existing.get("window_start") or window_start.isoformat()
     connection.sync_cursor = {
         **connection.sync_cursor,
         "request_logs": {
@@ -1396,6 +1419,7 @@ def _acknowledge_datadog_logs(connection, last_log, count):
             _DATADOG_LOGS_ACKNOWLEDGED: {
                 **_request_log_watermark(last_log),
                 "count": count,
+                "window_start": ack_window_start,
             },
         },
     }

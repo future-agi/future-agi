@@ -14,7 +14,10 @@ from integrations.models import (
     SyncStatus,
 )
 from integrations.services.credentials import CredentialManager
-from integrations.temporal.activities import sync_integration_connection
+from integrations.temporal.activities import (
+    DATADOG_LOG_WINDOW,
+    sync_integration_connection,
+)
 
 
 @pytest.fixture
@@ -248,3 +251,132 @@ def test_accepted_logs_aged_past_the_window_still_count_once(datadog_connection)
     assert last_log.status == SyncStatus.SUCCESS
     assert not last_log.error_message
     assert connection.total_traces_synced == 2
+
+
+@pytest.mark.django_db(transaction=True)
+def test_retry_does_not_count_expired_rows_before_acknowledged_batch(
+    datadog_connection,
+):
+    from uuid import UUID
+
+    connection = datadog_connection
+    now = datetime.now(UTC)
+    expired_at = now - timedelta(hours=20)
+    fresh_at = now - timedelta(minutes=2)
+
+    connection.sync_cursor = {
+        "request_logs": {"from": (now - timedelta(hours=30)).isoformat()}
+    }
+    connection.save(update_fields=["sync_cursor"])
+
+    expired_ids = [UUID(int=100 + i) for i in range(1, 4)]
+    fresh_ids = [UUID(int=200 + i) for i in range(1, 3)]
+    AgentccRequestLog.no_workspace_objects.bulk_create(
+        [
+            AgentccRequestLog(
+                id=row_id,
+                organization=connection.organization,
+                workspace=connection.workspace,
+                request_id=f"dd-expired-{idx}",
+                model="synthetic-model",
+                provider="openai",
+                status_code=200,
+                started_at=expired_at,
+                input_tokens=1,
+            )
+            for idx, row_id in enumerate(expired_ids, start=1)
+        ]
+        + [
+            AgentccRequestLog(
+                id=row_id,
+                organization=connection.organization,
+                workspace=connection.workspace,
+                request_id=f"dd-fresh-{idx}",
+                model="synthetic-model",
+                provider="openai",
+                status_code=200,
+                started_at=fresh_at,
+                input_tokens=1,
+            )
+            for idx, row_id in enumerate(fresh_ids, start=1)
+        ]
+    )
+    AgentccRequestLog.no_workspace_objects.filter(id__in=expired_ids).update(
+        created_at=expired_at
+    )
+    AgentccRequestLog.no_workspace_objects.filter(id__in=fresh_ids).update(
+        created_at=fresh_at
+    )
+
+    delivered, requests = _run(connection, now, fail_series=True)
+    assert delivered == ["dd-fresh-1", "dd-fresh-2"]
+    assert requests is None
+    assert connection.status == ConnectionStatus.ERROR
+
+    delivered, requests = _run(connection, now + timedelta(minutes=5))
+    assert delivered == []
+    assert requests == 2
+    assert connection.status == ConnectionStatus.ACTIVE
+    assert connection.total_traces_synced == 2
+    assert "datadog_logs_acknowledged" not in connection.sync_cursor["request_logs"]
+    last_log = SyncLog.objects.filter(connection=connection).latest("started_at")
+    assert last_log.status == SyncStatus.PARTIAL
+    assert "3 request logs" in (last_log.error_message or "")
+    assert "were not sent" in (last_log.error_message or "")
+    assert last_log.traces_fetched == 2
+
+
+@pytest.mark.django_db(transaction=True)
+def test_subsequent_failed_run_preserves_first_window_start(datadog_connection):
+    from uuid import UUID
+
+    connection = datadog_connection
+    now = datetime.now(UTC)
+    first_window_start = now - DATADOG_LOG_WINDOW
+    _bulk_logs(connection, 501, now - timedelta(minutes=1), now - timedelta(minutes=2))
+
+    # Run 1 delivers batch 1 (500 logs) and fails on batch 2.
+    delivered, requests = _run(connection, now, fail_log_call=2)
+    assert len(delivered) == 500
+    assert requests is None
+    ack1 = connection.sync_cursor["request_logs"]["datadog_logs_acknowledged"]
+    assert ack1["window_start"] == first_window_start.isoformat()
+
+    # Add 1 expired row before batch 1 and make Run 2 fail on series 2 hours later.
+    expired_id = UUID(int=9999)
+    expired_at = now - timedelta(hours=20)
+    AgentccRequestLog.no_workspace_objects.create(
+        id=expired_id,
+        organization=connection.organization,
+        workspace=connection.workspace,
+        request_id="dd-expired-earlier",
+        model="synthetic-model",
+        provider="openai",
+        status_code=200,
+        started_at=expired_at,
+        input_tokens=1,
+    )
+    AgentccRequestLog.no_workspace_objects.filter(id=expired_id).update(
+        created_at=expired_at
+    )
+    connection.sync_cursor["request_logs"]["from"] = (
+        now - timedelta(hours=30)
+    ).isoformat()
+    connection.save(update_fields=["sync_cursor"])
+
+    delivered, requests = _run(connection, now + timedelta(hours=2), fail_series=True)
+    assert delivered == ["dd-0501"]
+    assert requests is None
+    ack2 = connection.sync_cursor["request_logs"]["datadog_logs_acknowledged"]
+    assert ack2["count"] == 501
+    assert ack2["window_start"] == first_window_start.isoformat()
+
+    # Run 3 after 19h still counts all 501 delivered rows and skips the 1 expired row.
+    delivered, requests = _run(connection, now + timedelta(hours=19))
+    assert delivered == []
+    assert requests == 501
+    last_log = SyncLog.objects.filter(connection=connection).latest("started_at")
+    assert last_log.status == SyncStatus.PARTIAL
+    assert "1 request log from before Datadog's 18-hour window was not sent" in (
+        last_log.error_message or ""
+    )
