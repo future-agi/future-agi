@@ -998,9 +998,13 @@ def test_a_suggestions_per_day_counts_stay_on_their_own_dates():
     daily = map_read._padded_daily(nightly, days)
     assert daily[days.index("2026-12-15")] == 150
     assert daily[-1] == 0
-    # No write time: the counts as they are.
+    # No write time, or one none of the counts' dates reaches: as they are.
     bare = types.SimpleNamespace(daily=counts, first_seen=None)
     assert map_read._padded_daily(bare, days) == counts
+    old = types.SimpleNamespace(
+        daily=counts, first_seen=None, updated_at=datetime(2026, 11, 1, tzinfo=UTC)
+    )
+    assert map_read._padded_daily(old, days) == counts
 
 
 def test_a_dots_date_is_its_units_own():

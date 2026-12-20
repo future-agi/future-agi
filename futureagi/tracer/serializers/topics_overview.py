@@ -52,6 +52,8 @@ CARD_CHIPS = (
     "grew",
     "fewer",
     "worth_a_look",
+    # The cheaper-route card on a topic that is not the biggest spend.
+    "cheaper",
 )
 CARD_ACTIONS = ("open_topic", "simulate_fix", "fix_plan", "copy_request", "ask")
 

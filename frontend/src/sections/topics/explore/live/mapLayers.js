@@ -360,7 +360,7 @@ function subtopicLabels(group) {
 
 // A feeling's lobes: its three biggest requests (the server's `parts`),
 // each named at the middle of its dots once the map is zoomed in.
-function partLabels(group) {
+function partLabels(group, frame) {
   const labels = [];
   for (const part of group.topic.parts ?? []) {
     const dots = group.points.filter((p) => p.links?.want === part.topic_id);
@@ -371,8 +371,9 @@ function partLabels(group) {
     const count = Math.round((part.share ?? 0) * size);
     // Its feeling owns it: that group's halo and failing-part rings never
     // block it (a request that is also a failing part, Confused's Cancel
-    // subscription, lost its label to that part's ring), and all three are
-    // named, out on a leader when crowded.
+    // subscription, lost its label to that part's ring), and all three in
+    // the frame are named, out on a leader when crowded.
+    const inFrame = x >= 0 && x <= frame.width && y >= 0 && y <= frame.height;
     labels.push({
       key: `part:${part.id}`,
       owner: group.topic.id,
@@ -385,7 +386,7 @@ function partLabels(group) {
       r: 6,
       w: labelWidth(part.name, formatCount(count)),
       h: 18,
-      keep: true,
+      keep: inFrame,
       priority: 55,
     });
   }
@@ -485,7 +486,8 @@ export function labelCandidates({
         priority: priorityOf(id, kind, order, { selected, hovered, answerId }),
       });
     }
-    if (zoom > ZOOM_ALL && inView) out.push(...partLabels(group));
+    if (zoom > ZOOM_ALL && inView)
+      out.push(...partLabels(group, { width, height }));
     const parts =
       showLobes &&
       (zoom > ZOOM_PARTS || id === selected || id === focusTopic || focusLobe);

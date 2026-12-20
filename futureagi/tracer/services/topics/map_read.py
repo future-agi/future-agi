@@ -2268,7 +2268,10 @@ def _padded_daily(item, days: list[str] | None = None) -> list[int]:
         (last - timedelta(days=DAYS - 1 - i)).isoformat(): n
         for i, n in enumerate(padded)
     }
-    return [by_day.get(day, 0) for day in days]
+    lined = [by_day.get(day, 0) for day in days]
+    # Written long before the map's days (or the write time moved on with a
+    # later save): none of its counts lands on them, so they stay as they are.
+    return lined if any(lined) or not any(padded) else padded
 
 
 def _emerging(item, day0, days) -> dict:
