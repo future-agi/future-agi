@@ -50,7 +50,7 @@ def _require_gcs_private_bucket(bucket):
     # the JSON API confirms both controls before any export bytes are written.
     # Operators provision these controls and read-only ADC credentials; this
     # path never changes a bucket's policy or falls back to a public upload.
-    from google.cloud import storage  # type: ignore[attr-defined]
+    from google.cloud import storage  # type: ignore[attr-defined, unused-ignore]
 
     configured = storage.Client().get_bucket(bucket, timeout=15, retry=None)
     iam = configured.iam_configuration
