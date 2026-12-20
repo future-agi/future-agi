@@ -87,8 +87,12 @@ def enable_workflow_gone(project_id) -> bool:
         return bool(known)
     try:
         gone = _describe_gone(project_id)
-    except Exception:
-        logger.warning("topics_enable_describe_failed", project_id=str(project_id))
+    except Exception:  # noqa: BLE001 - a call into Temporal; fails closed below
+        logger.warning(
+            "topics_enable_describe_failed",
+            project_id=str(project_id),
+            exc_info=True,
+        )
         gone = False
     cache.set(key, gone, CHECK_TTL_S)
     return gone
