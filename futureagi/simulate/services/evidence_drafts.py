@@ -1400,7 +1400,6 @@ def sweep() -> dict[str, int]:
         EvidenceImport.no_workspace_objects.filter(
             reproduce_trials__gt=0,
             drafting_job__isnull=True,
-            drafting_stopped_at__isnull=True,
             cases__status=EvidenceImportCase.Status.DRAFTED,
         )
         .filter(
@@ -1411,12 +1410,7 @@ def sweep() -> dict[str, int]:
                 reproduce_runs__isnull=True,
             )
         )
-        .exclude(
-            cases__status__in=[
-                EvidenceImportCase.Status.PENDING,
-                EvidenceImportCase.Status.QUEUED,
-            ]
-        )
+        .exclude(cases__status=EvidenceImportCase.Status.QUEUED)
         .values_list("id", flat=True)
         .distinct()
     )

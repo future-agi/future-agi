@@ -117,15 +117,9 @@ def maybe_start_reproduce(
             locked is None
             or locked.reproduce_trials <= 0
             or locked.drafting_job_id is not None
-            or locked.drafting_stopped_at is not None
         ):
             return False
-        if locked.cases.filter(
-            status__in=(
-                EvidenceImportCase.Status.PENDING,
-                EvidenceImportCase.Status.QUEUED,
-            )
-        ).exists():
+        if locked.cases.filter(status=EvidenceImportCase.Status.QUEUED).exists():
             return False
         now = timezone.now()
         drafted_qs = locked.cases.select_for_update(of=("self",)).filter(
