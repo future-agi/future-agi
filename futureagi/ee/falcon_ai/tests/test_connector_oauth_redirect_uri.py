@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import uuid
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from django.test import RequestFactory
 from rest_framework.test import APIClient
 
+from ee.falcon_ai import oauth_client
 from ee.falcon_ai.models import MCPConnector
 from ee.falcon_ai.views_connectors import (
     _oauth_redirect_uri,
@@ -48,6 +50,42 @@ def test_oauth_redirect_uri_strips_default_http_port_when_upgrading_to_https(set
         "/oauth/callback/"
     )
     assert uri == expected
+
+
+def test_oauth_redirect_uri_uses_base_url_netloc_for_explicit_and_non_default_ports(
+    settings,
+):
+    connector_id = uuid.uuid4()
+    suffix = f"/falcon-ai/mcp-connectors/{connector_id}/oauth/callback/"
+
+    settings.BASE_URL = "https://api.example.test"
+    internal_port_request = RequestFactory().post(
+        f"/falcon-ai/mcp-connectors/{connector_id}/authenticate/",
+        HTTP_HOST="api.example.test:8080",
+    )
+    assert (
+        _oauth_redirect_uri(internal_port_request, connector_id)
+        == f"https://api.example.test{suffix}"
+    )
+
+    settings.BASE_URL = "https://api.example.test:8443"
+    default_host_request = RequestFactory().post(
+        f"/falcon-ai/mcp-connectors/{connector_id}/authenticate/",
+        HTTP_HOST="api.example.test",
+    )
+    assert (
+        _oauth_redirect_uri(default_host_request, connector_id)
+        == f"https://api.example.test:8443{suffix}"
+    )
+
+    mismatched_port_request = RequestFactory().post(
+        f"/falcon-ai/mcp-connectors/{connector_id}/authenticate/",
+        HTTP_HOST="api.example.test:8080",
+    )
+    assert (
+        _oauth_redirect_uri(mismatched_port_request, connector_id)
+        == f"https://api.example.test:8443{suffix}"
+    )
 
 
 def test_oauth_redirect_uri_keeps_http_for_plain_http_base_url_or_other_host(settings):
@@ -141,3 +179,117 @@ def test_connector_authenticate_and_callback_use_https_redirect_uri_matching_bas
 
     assert cb_resp.status_code == 200, cb_resp.content
     assert seen_callback_uris == [expected_redirect]
+
+
+@pytest.mark.django_db
+def test_dcr_re_registers_when_redirect_uri_changes_from_http_to_https(user, workspace):
+    metadata = {
+        "issuer": "https://auth.example.com",
+        "authorization_endpoint": "https://auth.example.com/authorize",
+        "token_endpoint": "https://auth.example.com/token",
+        "registration_endpoint": "https://auth.example.com/register",
+    }
+    connector = MCPConnector.objects.create(
+        organization=user.organization,
+        workspace=workspace,
+        name="dcr-redirect-change-connector",
+        server_url="https://mcp.example.com/mcp",
+        auth_type="oauth",
+        oauth_client_id="",
+        oauth_server_metadata=dict(metadata),
+        created_by=user,
+    )
+    http_uri = (
+        f"http://api.example.test/falcon-ai/mcp-connectors/{connector.id}"
+        "/oauth/callback/"
+    )
+    https_uri = (
+        f"https://api.example.test/falcon-ai/mcp-connectors/{connector.id}"
+        "/oauth/callback/"
+    )
+    registered_calls: list[str] = []
+
+    def _fake_register(meta, redirect_uri):
+        registered_calls.append(redirect_uri)
+        scheme = urlsplit(redirect_uri).scheme
+        return {
+            "client_id": f"dcr-client-{scheme}-{len(registered_calls)}",
+            "client_secret": f"secret-{scheme}-{len(registered_calls)}",
+        }
+
+    with (
+        patch.object(oauth_client, "require_persistent_key"),
+        patch.object(oauth_client, "register_client", side_effect=_fake_register),
+    ):
+        first_url = oauth_client.build_authorization_url(connector, http_uri)
+        connector.refresh_from_db()
+        assert connector.oauth_client_id == "dcr-client-http-1"
+        assert (
+            connector.oauth_server_metadata[oauth_client.REGISTERED_REDIRECT_URI_KEY]
+            == http_uri
+        )
+        assert registered_calls == [http_uri]
+        assert parse_qs(urlsplit(first_url).query)["client_id"] == ["dcr-client-http-1"]
+
+        # Same redirect_uri reuses the cached DCR client without re-registering.
+        second_url = oauth_client.build_authorization_url(connector, http_uri)
+        assert registered_calls == [http_uri]
+        assert parse_qs(urlsplit(second_url).query)["client_id"] == [
+            "dcr-client-http-1"
+        ]
+
+        # Upgrading redirect_uri from http:// to https:// triggers DCR re-registration.
+        third_url = oauth_client.build_authorization_url(connector, https_uri)
+        connector.refresh_from_db()
+        assert registered_calls == [http_uri, https_uri]
+        assert connector.oauth_client_id == "dcr-client-https-2"
+        assert (
+            connector.oauth_server_metadata[oauth_client.REGISTERED_REDIRECT_URI_KEY]
+            == https_uri
+        )
+        assert connector.oauth_access_token == ""
+        assert connector.is_verified is False
+        third_params = parse_qs(urlsplit(third_url).query)
+        assert third_params["client_id"] == ["dcr-client-https-2"]
+        assert third_params["redirect_uri"] == [https_uri]
+
+
+@pytest.mark.django_db
+def test_static_owner_client_id_is_not_re_registered_on_redirect_uri_change(
+    user, workspace
+):
+    connector = MCPConnector.objects.create(
+        organization=user.organization,
+        workspace=workspace,
+        name="static-client-connector",
+        server_url="https://mcp.example.com/mcp",
+        auth_type="oauth",
+        oauth_client_id="owner-static-client",
+        oauth_server_metadata={
+            "issuer": "https://auth.example.com",
+            "authorization_endpoint": "https://auth.example.com/authorize",
+            "token_endpoint": "https://auth.example.com/token",
+            "registration_endpoint": "https://auth.example.com/register",
+        },
+        created_by=user,
+    )
+    https_uri = (
+        f"https://api.example.test/falcon-ai/mcp-connectors/{connector.id}"
+        "/oauth/callback/"
+    )
+
+    with (
+        patch.object(oauth_client, "require_persistent_key"),
+        patch.object(oauth_client, "register_client") as mock_register,
+    ):
+        auth_url = oauth_client.build_authorization_url(connector, https_uri)
+
+    mock_register.assert_not_called()
+    connector.refresh_from_db()
+    assert connector.oauth_client_id == "owner-static-client"
+    assert (
+        oauth_client.REGISTERED_REDIRECT_URI_KEY not in connector.oauth_server_metadata
+    )
+    params = parse_qs(urlsplit(auth_url).query)
+    assert params["client_id"] == ["owner-static-client"]
+    assert params["redirect_uri"] == [https_uri]

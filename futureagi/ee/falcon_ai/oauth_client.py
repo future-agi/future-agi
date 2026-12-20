@@ -46,6 +46,8 @@ def _authorization_server_changed(previous: dict, current: dict) -> bool:
 
 logger = structlog.get_logger(__name__)
 
+REGISTERED_REDIRECT_URI_KEY = "_registered_redirect_uri"
+
 HTTP_TIMEOUT = 15.0
 
 _REFRESH_LOCKS_GUARD = threading.Lock()
@@ -370,11 +372,35 @@ def _build_authorization_url(connector, redirect_uri: str, initiated_by=None) ->
                 "oauth_refresh_token",
                 "oauth_token_expires_at",
             ]
+        elif (
+            not needs_registration
+            and isinstance(previous.get(REGISTERED_REDIRECT_URI_KEY), str)
+            and previous[REGISTERED_REDIRECT_URI_KEY]
+        ):
+            metadata = {
+                **metadata,
+                REGISTERED_REDIRECT_URI_KEY: previous[REGISTERED_REDIRECT_URI_KEY],
+            }
+            connector.oauth_server_metadata = metadata
 
     # The sign-in link opens in the person's browser; no link is built on an
     # address that is not allowed for it, and nothing is registered or saved.
     if not _authorization_address_allowed(metadata.get("authorization_endpoint")):
         raise RuntimeError("OAuth authorization address not allowed")
+
+    registered_redirect_uri = (
+        metadata.get(REGISTERED_REDIRECT_URI_KEY)
+        if isinstance(metadata, dict)
+        else None
+    )
+    if (
+        not needs_registration
+        and isinstance(registered_redirect_uri, str)
+        and registered_redirect_uri
+        and registered_redirect_uri != redirect_uri
+        and metadata.get("registration_endpoint")
+    ):
+        needs_registration = True
 
     # Step 2: Replace an unreadable confidential registration, not just its
     # authorization grant. A public replacement must also clear the old secret.
@@ -386,6 +412,8 @@ def _build_authorization_url(connector, redirect_uri: str, initiated_by=None) ->
         client_secret = _encode_token(reg_result.get("client_secret", ""))
         connector.oauth_client_id = client_id
         connector.oauth_client_secret = client_secret
+        metadata = {**metadata, REGISTERED_REDIRECT_URI_KEY: redirect_uri}
+        connector.oauth_server_metadata = metadata
         # Never pair a replacement identity with the superseded grant.
         connector.oauth_access_token = ""
         connector.oauth_refresh_token = ""

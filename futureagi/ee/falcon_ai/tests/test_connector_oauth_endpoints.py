@@ -185,7 +185,11 @@ class TestStoredMetadata:
 
         assert url.startswith("https://auth.example.com/authorize?")
         assert AUTH_METADATA_URL in remote.requests
-        assert connector.oauth_server_metadata == remote.metadata
+        assert {
+            k: v
+            for k, v in connector.oauth_server_metadata.items()
+            if k != "_registered_redirect_uri"
+        } == remote.metadata
 
     def test_first_discovery_keeps_the_client_the_owner_entered(self, remote):
         connector = _connector(None, oauth_client_id="owner-entered-client")

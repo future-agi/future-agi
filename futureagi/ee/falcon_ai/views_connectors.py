@@ -258,11 +258,7 @@ def _oauth_redirect_uri(request, connector_id) -> str:
     base_host = (base_parts.hostname or "").rstrip(".").lower()
     req_host = (parts.hostname or "").rstrip(".").lower()
     if base_parts.scheme.lower() == "https" and base_host and req_host == base_host:
-        netloc = (
-            base_parts.netloc
-            if parts.port == 80 and base_parts.port is None
-            else parts.netloc
-        )
+        netloc = base_parts.netloc.rpartition("@")[2]
         return str(urlunsplit(parts._replace(scheme="https", netloc=netloc)))
     return uri
 
@@ -553,6 +549,20 @@ class MCPConnectorDetailView(FalconAILicenseRequired, FalconCredentialAPIView):
         )
         if client_refusal:
             return _gm.bad_request(client_refusal)
+        if (
+            not moved
+            and "oauth_client_id" in client_changes
+            and isinstance(connector.oauth_server_metadata, dict)
+            and "_registered_redirect_uri" in connector.oauth_server_metadata
+        ):
+            client_changes = {
+                **client_changes,
+                "oauth_server_metadata": {
+                    k: v
+                    for k, v in connector.oauth_server_metadata.items()
+                    if k != "_registered_redirect_uri"
+                },
+            }
         changes = {**changes, **client_changes}
 
         # A connector moved to another address keeps none of the old sign-in;
