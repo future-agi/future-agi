@@ -73,9 +73,9 @@ from simulate.selectors.live_run_status import (
     resolve_call_turn_count,
 )
 from simulate.selectors.run_resume import (
-    INTERRUPTED_JOB_STATES,
     RESUMES,
     SETTLED_RUN_STATUSES,
+    TERMINAL_JOB_STATES,
     _pinned_scenario_docs,
     compute_retried_count,
 )
@@ -3214,7 +3214,7 @@ def _resolve_resume(
         or job is None
         or job.environment_id is None
         or job.fix_run_id is not None
-        or job.state not in INTERRUPTED_JOB_STATES
+        or job.state not in TERMINAL_JOB_STATES
     ):
         return {
             "resumable": False,
