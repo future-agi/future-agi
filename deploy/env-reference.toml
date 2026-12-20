@@ -2483,6 +2483,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "A direct (unpooled) Postgres connection for migrations when `PGBOUNCER_HOST` is a transaction-mode pooler. Helm sets it on the bootstrap job when `postgres.pooler` is on."
 
     [[part.section.row]]
+    keys = ["PG_MIGRATION_LOCK_TIMEOUT_MS", "PG_MIGRATION_STATEMENT_TIMEOUT_MS"]
+    default = "`20000` and `0`"
+    setups = ["S", "D", "H"]
+    text = "Limits, in milliseconds, that `migrate` sets with `SET LOCAL` inside each atomic migration's transaction, on whichever connection it migrates (also through a transaction-mode `PGBOUNCER_HOST`, where nothing stays on the pooled connection). A migration that waits longer than the lock timeout for a table lock fails and rolls back instead of holding up every query on that table; run `migrate` again once the blocking transaction has ended. `0` keeps the server's value; the statement timeout is off by default so a long backfill is not cut off. `PG_MIGRATION_LOCK_TIMEOUT_MS` is also set when `default_direct` connects (`PG_DIRECT_HOST`). Non-atomic migrations (`CREATE INDEX CONCURRENTLY`) keep the server's values."
+
+    [[part.section.row]]
     keys = ["FI_ALLOW_UNKNOWN_MIGRATIONS"]
     default = "unset"
     setups = ["S", "D", "H"]
