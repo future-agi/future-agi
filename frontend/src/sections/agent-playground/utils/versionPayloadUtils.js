@@ -124,22 +124,26 @@ export function buildVersionPayload(nodes = [], edges = [], options = {}) {
       }
     } else {
       apiNode.node_template_id = node.data?.node_template_id || null;
-      if (node.type === NODE_TYPES.HTTP_REQUEST) {
+      // Merge transient _initialConfig (imported prompt data) over saved config
+      // so the full prompt content is included in the API payload.
+      const effectiveConfig = node.data?._initialConfig
+        ? { ...node.data?.config, ...node.data._initialConfig }
+        : node.data?.config;
+
+      const isHttpRequest = node.type === NODE_TYPES.HTTP_REQUEST;
+      if (isHttpRequest) {
         // HTTP request nodes keep their settings in config, not in a prompt.
         apiNode.config = node.data?.config || {};
       } else {
-        // Merge transient _initialConfig (imported prompt data) over saved config
-        // so the full prompt content is included in the API payload.
-        const effectiveConfig = node.data?._initialConfig
-          ? { ...node.data?.config, ...node.data._initialConfig }
-          : node.data?.config;
         apiNode.prompt_template = buildPromptTemplateForApi(effectiveConfig);
       }
 
-      const atomicOutputPorts = normalizePromptOutputPorts(
-        (node.data?.ports || []).filter((p) => p.direction === "output"),
-        effectiveConfig,
+      const rawOutputPorts = (node.data?.ports || []).filter(
+        (p) => p.direction === "output",
       );
+      const atomicOutputPorts = isHttpRequest
+        ? rawOutputPorts
+        : normalizePromptOutputPorts(rawOutputPorts, effectiveConfig);
       if (atomicOutputPorts.length > 0) {
         apiNode.ports = atomicOutputPorts.map((port) => ({
           id: port.id || port.temp_id,

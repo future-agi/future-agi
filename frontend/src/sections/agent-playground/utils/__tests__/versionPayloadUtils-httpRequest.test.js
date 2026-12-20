@@ -166,4 +166,70 @@ describe("buildVersionPayload — http_request nodes", () => {
     expect(parsed.nodes[0].type).toBe(NODE_TYPES.HTTP_REQUEST);
     expect(parsed.nodes[0].data.config).toEqual(httpConfig);
   });
+
+  it("normalizes prompt output ports while keeping HTTP node output ports unchanged", () => {
+    const promptNode = {
+      id: "prompt-1",
+      type: NODE_TYPES.LLM_PROMPT,
+      position: { x: 0, y: 0 },
+      data: {
+        label: "summarize",
+        node_template_id: "tpl-prompt",
+        config: {
+          modelConfig: {
+            model: "gpt-4o",
+            responseFormat: "text",
+          },
+          messages: [
+            {
+              id: "msg-1",
+              role: "user",
+              content: [{ type: "text", text: "Summarize {{response}}" }],
+            },
+          ],
+        },
+        ports: [
+          {
+            id: "prompt-out-1",
+            key: "response",
+            display_name: "response",
+            direction: "output",
+            data_schema: { type: "object" },
+          },
+        ],
+      },
+    };
+    const httpNode = {
+      ...storeHttpNode(),
+      data: {
+        ...storeHttpNode().data,
+        ports: [
+          {
+            id: "port-out-1",
+            key: "response",
+            display_name: "response",
+            direction: "output",
+            data_schema: { type: "object" },
+          },
+        ],
+      },
+    };
+
+    const payload = buildVersionPayload(
+      [promptNode, httpNode],
+      [{ source: "http-1", target: "prompt-1" }],
+    );
+
+    expect(payload.nodes).toHaveLength(2);
+    const [apiPrompt, apiHttp] = payload.nodes;
+
+    expect(apiPrompt.prompt_template).toMatchObject({ model: "gpt-4o" });
+    expect(apiPrompt.ports).toHaveLength(1);
+    expect(apiPrompt.ports[0].data_schema).toEqual({ type: "string" });
+
+    expect(apiHttp.config).toEqual(httpConfig);
+    expect(apiHttp.prompt_template).toBeUndefined();
+    expect(apiHttp.ports).toHaveLength(1);
+    expect(apiHttp.ports[0].data_schema).toEqual({ type: "object" });
+  });
 });
