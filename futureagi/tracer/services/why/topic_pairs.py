@@ -321,6 +321,18 @@ def _trace_of(text, unit: str, unit_id: str, exchange: int | None) -> str:
     return traces[-1]
 
 
+def _tools(messages: list[dict]) -> list[str]:
+    """The tools the whole session called, in any exchange, by name: a side's
+    trace is one exchange, so a tool it lacks may have run in another."""
+    return sorted(
+        {
+            str(message["tool"]["name"])
+            for message in messages
+            if (message.get("tool") or {}).get("name")
+        }
+    )
+
+
 def _turns(messages: list[dict], at: int) -> list[dict]:
     kept_at = messages[at]
     window = _window(messages, at)
@@ -439,6 +451,7 @@ def _example(project, metric: dict, rows: list[dict], good: bool, run):
                 "label": _label(row.get("level"), _words(project, metric, unit, row)),
                 "trace_id": trace,
                 "turns": _turns(messages, at),
+                "tools": _tools(messages),
             }
         sessions = [] if unit == "traces" else [str(a["unit_id"]), str(b["unit_id"])]
         spans = [{"trace_session_id": session} for session in sessions]
@@ -463,7 +476,8 @@ def compare(
     inside the topic over ``[start, end)``, as ``pairs.compare`` answers
     for traces. ``flips`` is ``{worse, better, same, matched_on}`` and
     ``example_pair`` is ``{before, after, source_created_at, user_word}``,
-    each side ``{label, trace_id, turns: [{role, text, differs}]}``: the
+    each side ``{label, trace_id, turns: [{role, text, differs}], tools}``,
+    ``tools`` the names of the tools its whole session called: the
     first pair that went worse, when the change made the measure worse
     (``worse_change``); a change for the better shows none. Both are None
     with a ``pairs_reason`` when the measure has no failing session

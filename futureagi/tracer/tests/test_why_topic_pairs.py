@@ -243,6 +243,9 @@ def test_the_example_is_a_worse_pair_with_both_transcripts(pairs_story, monkeypa
     assert after["trace_id"] == f"t-{k}-b-2"
     assert before["trace_id"] == f"t-{k}-a-2"
     assert example[pairs.ARRIVED] == ARRIVED + timedelta(minutes=k)
+    # That trace is one exchange; each side also names every tool its whole
+    # session called, so a tool the first exchange ran is not "not called".
+    assert before["tools"] == after["tools"] == ["refund.create", "refund.status"]
 
 
 def test_a_pair_whose_spans_are_gone_is_passed_over(pairs_story, monkeypatch):

@@ -737,6 +737,18 @@ describe("A topic's alert from its explanation", () => {
     await closed("Alert on repeat");
   });
 
+  it("confirms and closes on the save, not once the lists refresh", async () => {
+    renderPage({ user: { email: "ana@example.com" } });
+    const drawer = await openAlert("Alert on repeat");
+    await within(drawer).findByRole("textbox", { name: /Email recipient/ });
+    // Every read after the save hangs, as a slow refresh would.
+    vi.mocked(axios.get).mockImplementation(() => new Promise(() => {}));
+    create(drawer);
+    await waitFor(() => expect(toasts("success")).toHaveLength(1));
+    expect(toasts("success")[0][0]).toBe(`Alert created: ${NAME}`);
+    await closed("Alert on repeat");
+  });
+
   it("asks for an email before creating one", async () => {
     renderPage();
     const drawer = await openAlert("Alert on repeat");

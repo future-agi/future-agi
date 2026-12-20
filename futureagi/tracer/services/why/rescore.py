@@ -84,7 +84,12 @@ MESSAGES = {
     EMPTY_SAMPLE: "There are no eligible scored rows in this window.",
     SAMPLE_LIMIT: "Choose a shorter window to sample these rows.",
     JEV_KEY_MISSING: "Add the provider key before starting this run.",
-    UNPRICED: "Choose two versions that can be priced per answer.",
+    # The versions are the change's own, so there is nothing to choose: say
+    # why it cannot run.
+    UNPRICED: (
+        "This eval's judge model has no fixed price per answer, so a re-score "
+        "can't be estimated or charged here."
+    ),
     TOO_LARGE: "This sample exceeds the row limit for one run.",
     NOT_COMPLETED: "This explanation hasn't finished yet.",
     NOT_AN_EVAL: "Only a change in an eval can be re-scored.",

@@ -15,8 +15,10 @@ import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { paths } from "src/routes/paths";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
+import { useQueryClient } from "@tanstack/react-query";
 import {
-  useSaveTopicAlert,
+  createTopicAlert,
+  refreshAlerts,
   useTopicAlerts,
 } from "src/sections/topics/explore/api/alertsApi";
 import {
@@ -99,7 +101,7 @@ FormButtons.propTypes = {
 function TopicAlertForm({ plan, projectId, onClose }) {
   const navigate = useNavigate();
   const { user } = useSafeAuthContext();
-  const save = useSaveTopicAlert();
+  const queryClient = useQueryClient();
   const alerts = useTopicAlerts(projectId, plan.monitor.topicId);
   const [recipient, setRecipient] = useState(user?.email ?? "");
   const [busy, setBusy] = useState(false);
@@ -120,12 +122,16 @@ function TopicAlertForm({ plan, projectId, onClose }) {
     setBusy(true);
     try {
       // An alert already watching this keeps where it sends.
-      await save.mutateAsync({
-        body: topicAlertPayload(plan, {
+      await createTopicAlert(
+        topicAlertPayload(plan, {
           projectId,
           emails: existing ? [] : [email],
         }),
-      });
+      );
+      // The lists refresh behind the toast: the drawer confirms and closes
+      // on the save itself, not once every Topics read has come back, so it
+      // never offers to update the alert it just made.
+      refreshAlerts(queryClient, projectId);
       toastSaved(existing ? "updated" : "created", plan.name, navigate);
       if (mounted.current) onClose();
     } catch (error) {

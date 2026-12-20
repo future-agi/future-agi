@@ -17,6 +17,7 @@ import { visuallyHidden } from "@mui/utils";
 import Iconify from "src/components/iconify";
 import { askLink } from "src/sections/projects/observeHandoff";
 import PairTraces from "./PairTraces";
+import { changedLine, hasLines } from "./changedLine";
 import { seeAllSeed, seeAllText } from "./whyBehaviour";
 
 // One matched pair side by side: the run before the change and the run
@@ -37,21 +38,30 @@ const DIFFERS = "This turn differs.";
 const FAILED = "This turn differs. This run failed.";
 const FLASH_MS = 1300;
 
-// The prompt diff's first added line, else its first removed one. The diff
-// is drawn elsewhere on the page, and only for a prompt change. Where the
-// page marks the part that shows the leading change, only that part's diff
-// counts; otherwise the first diff on the page does.
+// The prompt diff the failing turn links to. The diff is drawn elsewhere on
+// the page, and only for a prompt change. Where the page marks the part that
+// shows the leading change, only that part's diff counts; otherwise the
+// first diff on the page with a changed line does. Inside it the link points
+// at the line the failing reply follows (changedLine), or at the whole diff
+// when no line is clearly it.
 const DIFF = '[data-testid="why-prompt-diff"]';
-const firstLine = (root) =>
-  root.querySelector(`${DIFF} [data-op="add"]`) ??
-  root.querySelector(`${DIFF} [data-op="del"]`);
-const diffLine = (eventId) => {
-  if (!eventId) return firstLine(document);
+const diffIn = (root) => {
+  const diffs = root.matches?.(DIFF)
+    ? [root]
+    : Array.from(root.querySelectorAll(DIFF));
+  return diffs.find(hasLines) ?? null;
+};
+const diffOf = (eventId) => {
+  if (!eventId) return diffIn(document);
   const own = Array.from(document.querySelectorAll("[data-event]")).filter(
     (node) => node.getAttribute("data-event") === eventId,
   );
-  if (!own.length) return firstLine(document);
-  return own.map(firstLine).find(Boolean) ?? null;
+  if (!own.length) return diffIn(document);
+  return own.map(diffIn).find(Boolean) ?? null;
+};
+const diffLine = (eventId, reply) => {
+  const diff = diffOf(eventId);
+  return diff ? changedLine(diff, reply) : null;
 };
 
 // Whether the page shows a diff line to link to, kept up to date as the
@@ -63,7 +73,7 @@ function useDiffOnPage(enabled, eventId) {
       setPresent(false);
       return undefined;
     }
-    const check = () => setPresent(Boolean(diffLine(eventId)));
+    const check = () => setPresent(Boolean(diffOf(eventId)));
     check();
     if (typeof MutationObserver === "undefined") return undefined;
     const observer = new MutationObserver(check);
@@ -77,7 +87,7 @@ function useDiffOnPage(enabled, eventId) {
 // The line's own outline comes back afterwards, and on unmount; a tab stop
 // added for the focus goes once focus leaves the line, so focus is not
 // dropped to the page.
-function useFlashDiffLine(eventId) {
+function useFlashDiffLine(eventId, reply) {
   const theme = useTheme();
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const flashed = useRef(null);
@@ -101,7 +111,7 @@ function useFlashDiffLine(eventId) {
   }, []);
   useEffect(() => restore, [restore]);
   return useCallback(() => {
-    const line = diffLine(eventId);
+    const line = diffLine(eventId, reply);
     if (!line) return;
     restore();
     const addedTabIndex = !line.hasAttribute("tabindex");
@@ -121,7 +131,7 @@ function useFlashDiffLine(eventId) {
       block: "center",
     });
     line.focus?.({ preventScroll: true });
-  }, [eventId, reduceMotion, restore, theme]);
+  }, [eventId, reply, reduceMotion, restore, theme]);
 }
 
 const traceHref = (projectId, traceId) =>
@@ -277,7 +287,8 @@ export default function ExamplePair({
   const navigate = useNavigate();
   const [view, setView] = useState(VIEW.TRANSCRIPT);
   const diffOnPage = useDiffOnPage(!measurement, eventId);
-  const flash = useFlashDiffLine(eventId);
+  const failing = pair.after.turns.find((turn) => turn.differs)?.text ?? "";
+  const flash = useFlashDiffLine(eventId, failing);
   const hrefOf = (side) =>
     projectId && side.traceId ? traceHref(projectId, side.traceId) : null;
   const traces = Boolean(

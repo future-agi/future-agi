@@ -18,6 +18,7 @@ from tracer.services.why import (
     topic_mix,
     topic_series,
 )
+from tracer.views import why as why_views
 
 DAY = datetime(2025, 8, 1, tzinfo=UTC)
 END = DAY + timedelta(days=14)
@@ -360,7 +361,7 @@ def opened(monkeypatch, settings):
 def test_the_split_api_splits_every_topic_by_its_topics(
     auth_client, observe_project, opened
 ):
-    _seed(observe_project)
+    topics = _seed(observe_project)
     every = {"type": topic_series.TYPE, "id": "resolution_rate", "lens": "want"}
     body = {
         "project_id": str(observe_project.id),
@@ -376,15 +377,23 @@ def test_the_split_api_splits_every_topic_by_its_topics(
     assert found["mix"]["new_part"] == pytest.approx(-20.0)
     rows = {row["key"]: row for row in found["segments"] if row["kind"] == "value"}
     assert rows["Cancel subscription"]["new"] is True
-    # A topic measure splits by topic only, and only it splits by topic.
-    for changed in (
-        {"segment_key": "attr:channel"},
-        {"metric": {"type": "system_metric", "id": "error_rate"}},
+    # A topic measure over all topics splits by topic only, only it splits by
+    # topic, and one topic's measure has no topics to split by: each is
+    # refused in plain words.
+    one = str(topics["Refund status"].pk)
+    for changed, words in (
+        ({"segment_key": "attr:channel"}, why_views.ALL_TOPICS_SPLIT),
+        (
+            {"metric": {"type": "system_metric", "id": "error_rate"}},
+            why_views.TOPIC_SPLIT_ONLY,
+        ),
+        ({"metric": {**every, "topic_id": one}}, why_views.ONE_TOPIC_SPLIT),
     ):
         refused = auth_client.post(
             "/tracer/why/decompose/", {**body, **changed}, format="json"
         )
         assert refused.status_code == 400, refused.data
+        assert words.encode() in refused.content
 
 
 @pytest.mark.django_db

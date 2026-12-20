@@ -291,6 +291,33 @@ it("asks for a topic before a number over every topic opens a fix plan", async (
   );
 });
 
+it("links to no topic from a topic measure over all topics", () => {
+  mount(
+    <TopicEvidence
+      explanation={{
+        id: "e6",
+        project_id: "p1",
+        request: {
+          metric: {
+            type: "topic_measure",
+            id: "resolution_rate",
+            lens: "want",
+          },
+          window: range,
+        },
+        result: MOVED,
+      }}
+    />,
+  );
+  // There is no topic to open, so no panel and no link to an unnamed one;
+  // the fix plan asks for a topic first, as for any number over every topic.
+  expect(screen.queryByRole("region", { name: "Topic evidence" })).toBeNull();
+  for (const link of screen.queryAllByRole("link")) {
+    expect(link.getAttribute("href")).not.toContain("undefined");
+  }
+  expect(screen.getByRole("button", { name: "Open fix plan" })).toBeVisible();
+});
+
 it("offers a topic's normal ups and downs nothing to fix or export", () => {
   mount(
     <TopicEvidence

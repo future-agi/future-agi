@@ -546,6 +546,9 @@ def test_start_checks_the_provider_required_by_either_pin(
     with pytest.raises(rescore.Refused) as refused:
         rescore.estimate(*args, run=reads(["b1"], ["a1"]))
     assert refused.value.code == rescore.UNPRICED
+    # The versions are the change's own: the refusal says why, not what to
+    # choose.
+    assert "no fixed price per answer" in rescore.MESSAGES[rescore.UNPRICED]
     with pytest.raises(rescore.Refused) as refused:
         rescore.start(*args, run=reads(["b1"], ["a1"]), confirmed_rows=2)
     assert refused.value.code == rescore.JEV_KEY_MISSING
