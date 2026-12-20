@@ -807,13 +807,13 @@ def _archive_paths(
             for member in tar:
                 seen += 1
                 if max_members is not None and seen > max_members:
-                    break
+                    return None
                 if (
                     deadline is not None
                     and seen % 256 == 0
                     and time.monotonic() > deadline
                 ):
-                    break
+                    return None
                 rel_path = _relative_source_path(member.name)
                 if not rel_path:
                     continue
