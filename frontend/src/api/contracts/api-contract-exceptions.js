@@ -20,9 +20,6 @@ const gatewayException = (reason) =>
     next: NEXT_GATEWAY_API_STEP,
   });
 
-const GATEWAY_MODELS_LOGS = gatewayException(
-  "AI Gateway managed models, playground stream, account pools analytics, and request-log volume API; backend Swagger regeneration pending.",
-);
 const GATEWAY_ACCOUNT_POOLS = gatewayException(
   "AI Gateway account-pool model discovery and test routes; backend Swagger regeneration pending.",
 );
