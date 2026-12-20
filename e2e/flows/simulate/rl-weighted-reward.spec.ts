@@ -1,6 +1,7 @@
 import type { APIResponse } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { E2E } from '../../lib/env';
 import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 import { publishLockForTraining } from './rl-weighted-reward.seed';
 
@@ -22,7 +23,8 @@ import { publishLockForTraining } from './rl-weighted-reward.seed';
 
 // Routes, pinned from simulate/rl_root_urls.py (mounted at simulate/urls.py _RL = api/rl/v1/):
 // create_session and create; and simulate/urls.py rl-access/<environment_id>/ (RlAccessView).
-const RL = '/simulate/api/rl/v1';
+// The trainer's client calls the API host itself, so these are absolute (the request fixture's base URL is the app's).
+const RL = `${E2E.apiUrl}/simulate/api/rl/v1`;
 const CREATE_SESSION = `${RL}/create_session`;
 const CREATE = `${RL}/create`;
 const RL_ACCESS = (env: string) => `/simulate/api/rl-access/${env}/`;
@@ -54,7 +56,9 @@ interface AccessSession {
   kind: string; session_id: string | null; task: string | null; reward_version: string | null;
   weighted_reward_definition?: string | null; status: string | null;
 }
-interface Access { environment_id: string; locked: boolean; env_name: string | null; sessions: AccessSession[] }
+interface Access {
+  environment_id: string; locked: boolean; lock: { env_name?: string | null } | null; sessions: AccessSession[];
+}
 interface Refusal { error: string; message: string; retryable: boolean }
 
 // CreateSessionView answers an SSE body: "event: task_id\ndata: <session id>\n\nevent: end\ndata: \n\n".
@@ -162,7 +166,7 @@ test(
     // Check 5: the RL access tab names which session asked for the weighted reward.
     const access = await actor.api.get<Access>(RL_ACCESS(env));
     await testInfo.attach('rl-access', { contentType: 'application/json', body: JSON.stringify(access) });
-    expect(access).toMatchObject({ environment_id: env, locked: true, env_name: releaseName });
+    expect(access).toMatchObject({ environment_id: env, locked: true, lock: { env_name: releaseName } });
     const rows = access.sessions
       .filter((row) => row.session_id === weighted || row.session_id === plain)
       .map(({ session_id, weighted_reward_definition, reward_version }) =>
