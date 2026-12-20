@@ -809,10 +809,13 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         suffix = f" AS {alias}"
         if stripped in {"spans", f"spans{suffix}"}:
             inner_from = (
-                "spans AS base_sp\n"
-                "                    PREWHERE base_sp.project_id IN %(project_ids)s\n"
-                "                        AND base_sp.start_time >= %(start_date)s\n"
-                "                        AND base_sp.start_time < %(end_date)s"
+                "(\n"
+                "                        SELECT *\n"
+                "                        FROM spans\n"
+                "                        PREWHERE project_id IN %(project_ids)s\n"
+                "                            AND start_time >= %(start_date)s\n"
+                "                            AND start_time < %(end_date)s\n"
+                "                    ) AS base_sp"
             )
         elif stripped.endswith(suffix):
             inner_from = f"{stripped[: -len(suffix)]} AS base_sp"
@@ -849,6 +852,20 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                       ON base_sp.project_id = sv_trace.project_id
                      AND toString(base_sp.trace_id) = sv_trace.entity_id
                 ) AS {alias}"""
+
+    def _maybe_wrap_spans_source_with_saved_tags(
+        self,
+        base_source: str,
+        alias: str,
+        *,
+        metric_name: str | None = None,
+        per_metric_filters: list[dict] | None = None,
+    ) -> str:
+        if self._saved_tags_joined() and self._query_references_tag(
+            metric_name, per_metric_filters
+        ):
+            return self._wrap_spans_source_with_saved_tags(base_source, alias)
+        return base_source
 
     def _spans_source(
         self,

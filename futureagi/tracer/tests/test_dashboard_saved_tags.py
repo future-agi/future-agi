@@ -152,3 +152,60 @@ def test_dashboard_builder_probes_saved_tags_joinable_once_per_instance():
     assert len(queries) == 2
     assert all("FROM saved_tags" in sql for sql, _, _ in queries)
     probe.assert_called_once()
+
+
+def test_dashboard_raw_tag_query_wraps_bare_spans_prewhere_before_joins():
+    config = _dashboard_config(breakdowns=[_tag_breakdown()])
+    with patch(
+        "tracer.services.clickhouse.v2.query_builders.dashboard.saved_tags_joinable",
+        return_value=True,
+    ):
+        sql, _params, _metric = DashboardQueryBuilderV2(config).build_all_queries()[0]
+
+    assert "FROM spans\n" in sql
+    assert ") AS base_sp\n" in sql
+    assert "spans AS base_sp\n" not in sql
+
+
+def test_dashboard_eval_metric_tag_breakdown_and_filter_overlay_saved_tags():
+    eval_template_id = str(uuid4())
+    metric = {
+        "name": eval_template_id,
+        "type": "eval_metric",
+        "config_id": eval_template_id,
+        "output_type": "SCORE",
+        "aggregation": "avg",
+    }
+    for kwargs in (
+        {"breakdowns": [_tag_breakdown()]},
+        {"filters": [_tag_filter("vip")]},
+    ):
+        config = _dashboard_config(metrics=[metric], **kwargs)
+        with patch(
+            "tracer.services.clickhouse.v2.query_builders.dashboard.saved_tags_joinable",
+            return_value=True,
+        ):
+            sql, _params, _meta = DashboardQueryBuilderV2(config).build_all_queries()[0]
+
+        assert "FROM saved_tags" in sql
+        assert "AS sv_span" in sql
+        assert "AS sv_trace" in sql
+
+
+def test_dashboard_latest_state_tag_and_user_dimension_overlays_saved_tags():
+    config = _dashboard_config(
+        breakdowns=[_tag_breakdown(), {"type": "system_metric", "name": "user"}],
+        filters=[_tag_filter("prod")],
+    )
+    with patch(
+        "tracer.services.clickhouse.v2.query_builders.dashboard.saved_tags_joinable",
+        return_value=True,
+    ):
+        builder = DashboardQueryBuilderV2(config)
+        builder._latest_state_spans_required = True
+        sql, _params, _metric = builder.build_all_queries()[0]
+
+    assert "FROM saved_tags" in sql
+    assert "AS sv_span" in sql
+    assert "AS sv_trace" in sql
+    assert "end_users" in sql
