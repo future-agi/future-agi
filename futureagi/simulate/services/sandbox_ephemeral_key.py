@@ -17,7 +17,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
@@ -34,6 +34,9 @@ _DEFAULT_SANDBOX_KEY_MAX_RPM = 120
 _DEFAULT_SANDBOX_KEY_MAX_TPM = 200_000
 _DEFAULT_SANDBOX_KEY_MAX_CONCURRENT_REQUESTS = 16
 _CACHE_KEY_PREFIX = "simulate:sandbox_ephemeral_key:"
+_KEY_REGISTRY_CACHE_KEY = "simulate:sandbox_ephemeral_key:registry"
+_KEY_REGISTRY_TTL_SECONDS = _MAX_SANDBOX_KEY_TTL_SECONDS + 86400
+_DEFAULT_SWEEP_MAX_KEYS = 200
 _CHAT_REF_ALIAS_PREFIX = "chat-ref-"
 
 try:
@@ -135,7 +138,111 @@ def _build_gateway_admin_client():
     )
 
 
-def _remember_key_id(run_id: str, key_id: str, ttl_seconds: int) -> None:
+def _normalize_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _parse_expires_at(raw: Any) -> datetime | None:
+    if isinstance(raw, datetime):
+        return _normalize_utc(raw)
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        return _normalize_utc(datetime.fromisoformat(raw))
+    except ValueError:
+        return None
+
+
+def _load_key_registry() -> dict[str, dict[str, Any]]:
+    try:
+        raw = cache.get(_KEY_REGISTRY_CACHE_KEY)
+    except _CACHE_ERRORS:
+        logger.debug("sandbox_ephemeral_key_registry_read_failed")
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(k): dict(v)
+        for k, v in raw.items()
+        if isinstance(k, str) and k.strip() and isinstance(v, dict)
+    }
+
+
+def _save_key_registry(registry: dict[str, dict[str, Any]]) -> None:
+    try:
+        if not registry:
+            cache.delete(_KEY_REGISTRY_CACHE_KEY)
+        else:
+            cache.set(
+                _KEY_REGISTRY_CACHE_KEY,
+                registry,
+                timeout=_KEY_REGISTRY_TTL_SECONDS,
+            )
+    except _CACHE_ERRORS:
+        logger.debug("sandbox_ephemeral_key_registry_write_failed")
+
+
+def _record_key_in_registry(
+    run_id: str,
+    key_id: str,
+    expires_at: datetime,
+    *,
+    revoke_requested: bool = False,
+) -> None:
+    with _ACTIVE_KEYS_LOCK:
+        registry = _load_key_registry()
+        existing = registry.get(key_id) or {}
+        registry[key_id] = {
+            "run_id": run_id,
+            "expires_at": _normalize_utc(expires_at).isoformat(),
+            "revoke_requested": bool(
+                revoke_requested or existing.get("revoke_requested")
+            ),
+        }
+        _save_key_registry(registry)
+
+
+def _mark_key_revoke_pending(
+    run_id: str, key_id: str, *, now: datetime | None = None
+) -> None:
+    with _ACTIVE_KEYS_LOCK:
+        registry = _load_key_registry()
+        existing = registry.get(key_id)
+        if existing is not None:
+            existing["run_id"] = existing.get("run_id") or run_id
+            existing["revoke_requested"] = True
+        else:
+            registry[key_id] = {
+                "run_id": run_id,
+                "expires_at": _normalize_utc(now or timezone.now()).isoformat(),
+                "revoke_requested": True,
+            }
+        _save_key_registry(registry)
+
+
+def _remove_key_from_registry(key_id: str) -> None:
+    with _ACTIVE_KEYS_LOCK:
+        registry = _load_key_registry()
+        if key_id in registry:
+            del registry[key_id]
+            _save_key_registry(registry)
+
+
+def list_tracked_sandbox_keys() -> dict[str, dict[str, Any]]:
+    """Return a copy of all minted sandbox gateway keys tracked for expiry/revoke."""
+    with _ACTIVE_KEYS_LOCK:
+        return _load_key_registry()
+
+
+def _remember_key_id(
+    run_id: str,
+    key_id: str,
+    ttl_seconds: int,
+    *,
+    expires_at: datetime | None = None,
+) -> None:
     with _ACTIVE_KEYS_LOCK:
         _ACTIVE_KEY_IDS[run_id] = key_id
     try:
@@ -146,6 +253,8 @@ def _remember_key_id(run_id: str, key_id: str, ttl_seconds: int) -> None:
         )
     except _CACHE_ERRORS:
         logger.debug("sandbox_ephemeral_key_cache_store_failed", run_id=run_id)
+    resolved_expiry = expires_at or (timezone.now() + timedelta(seconds=ttl_seconds))
+    _record_key_in_registry(run_id, key_id, resolved_expiry)
 
 
 def _pop_key_id(run_id: str, *, expected_key_id: str | None = None) -> str | None:
@@ -457,7 +566,7 @@ def _issue_with_client(
             )
         return None
 
-    _remember_key_id(run_id_str, key_id, clamped_ttl)
+    _remember_key_id(run_id_str, key_id, clamped_ttl, expires_at=expires_at)
     return EphemeralSandboxKey(
         run_id=run_id_str,
         key_id=key_id,
@@ -590,6 +699,7 @@ def revoke_ephemeral_sandbox_key(run_id: str, *, key_id: str | None = None) -> b
 
     client = _build_gateway_admin_client()
     if client is None:
+        _mark_key_revoke_pending(run_id, resolved_id)
         _forget_key_id_in_memory(run_id, resolved_id)
         return False
     import httpx
@@ -624,12 +734,56 @@ def revoke_ephemeral_sandbox_key(run_id: str, *, key_id: str | None = None) -> b
                     error_type=type(exc).__name__,
                     error_code=error_code,
                 )
+                _mark_key_revoke_pending(run_id, resolved_id)
                 _forget_key_id_in_memory(run_id, resolved_id)
                 return False
             time.sleep(delay)
     # Only clear tracked state matching resolved_id so a late abort cannot erase a newer attempt's key.
     _pop_key_id(run_id, expected_key_id=resolved_id)
+    _remove_key_from_registry(resolved_id)
     return True
+
+
+def sweep_sandbox_ephemeral_keys(
+    *,
+    now: datetime | None = None,
+    max_keys: int = _DEFAULT_SWEEP_MAX_KEYS,
+) -> dict[str, int]:
+    """Retire recorded sandbox gateway keys past their expiry and retry any
+    unconfirmed revokes until the gateway confirms them (2xx, 404, or tombstoned).
+
+    Bounded by ``max_keys`` revocation attempts per invocation.
+    """
+    registry = list_tracked_sandbox_keys()
+    stats = {
+        "tracked": len(registry),
+        "due": 0,
+        "revoked": 0,
+        "failed": 0,
+        "kept_active": 0,
+    }
+    if not registry or max_keys <= 0:
+        return stats
+
+    reference_now = _normalize_utc(now or timezone.now())
+    attempts = 0
+    for key_id, entry in registry.items():
+        run_id = str(entry.get("run_id") or "")
+        revoke_requested = bool(entry.get("revoke_requested"))
+        expires_at = _parse_expires_at(entry.get("expires_at"))
+        is_expired = expires_at is None or expires_at <= reference_now
+        if not revoke_requested and not is_expired:
+            stats["kept_active"] += 1
+            continue
+        stats["due"] += 1
+        if attempts >= max_keys:
+            continue
+        attempts += 1
+        if revoke_ephemeral_sandbox_key(run_id, key_id=key_id):
+            stats["revoked"] += 1
+        else:
+            stats["failed"] += 1
+    return stats
 
 
 def revoke_ephemeral_sandbox_key_by_ref(
