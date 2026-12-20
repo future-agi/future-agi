@@ -70,11 +70,41 @@ vi.mock("../../../why/whyEntry", async (importOriginal) => ({
   ...(await importOriginal()),
   useChangesSummary: () => ({ summary: pill.summary }),
 }));
-vi.mock("src/sections/projects/LLMTracing/TraceFilterPanel", () => ({
-  useTraceFilterProperties: () => ({ data: [] }),
-  PropertyPicker: () => null,
-  default: () => null,
-}));
+vi.mock("src/sections/projects/LLMTracing/TraceFilterPanel", async () => {
+  const { default: PropTypes } = await import("prop-types");
+  // Split by's picker: one button that picks its first property.
+  const PropertyPicker = ({ properties, onSelect }) => (
+    <button type="button" onClick={() => onSelect(properties[0])}>
+      Pick a split
+    </button>
+  );
+  PropertyPicker.propTypes = {
+    properties: PropTypes.array,
+    onSelect: PropTypes.func,
+  };
+  return {
+    useTraceFilterProperties: () => ({ data: [] }),
+    PropertyPicker,
+    default: () => null,
+  };
+});
+// New topics (Review): its add or merge toast's Open topic, for a topic of
+// What users want and for one of the grouping on screen.
+vi.mock("../customize/ReviewDrawer", async () => {
+  const { default: PropTypes } = await import("prop-types");
+  const ReviewDrawer = ({ onOpenTopic }) => (
+    <>
+      <button type="button" onClick={() => onOpenTopic("refunds", "want")}>
+        Open a want topic
+      </button>
+      <button type="button" onClick={() => onOpenTopic("spanish", "lang")}>
+        Open a lang topic
+      </button>
+    </>
+  );
+  ReviewDrawer.propTypes = { onOpenTopic: PropTypes.func };
+  return { default: ReviewDrawer };
+});
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
@@ -128,6 +158,41 @@ const DROP = {
   action: { id: "simulate_fix", label: "Simulate fix" },
   why: null,
   filtered_note: null,
+};
+// A grouping someone added, still on its first sort.
+const youngConfig = {
+  lenses: [
+    { id: "want", name: "What users want", builtin: true },
+    {
+      id: "lang",
+      name: "Language",
+      builtin: false,
+      sorting: { done: 10, total: 100 },
+    },
+  ],
+};
+// Split by's answer: Refunds by the picked property's values.
+const SPLIT = {
+  property: { key: "model", label: "Model", kind: "enum" },
+  note: null,
+  sessions_total: 508,
+  values: [
+    { v: "a", label: "a", sessions: 300 },
+    { v: "b", label: "b", sessions: 208 },
+  ],
+  rows: [
+    {
+      topic_id: "refunds",
+      sessions: 508,
+      value: 0.61,
+      gap_label: "↓39",
+      quiet: false,
+      cells: [
+        { v: "a", sessions: 300, value: 0.45, worse: true },
+        { v: "b", sessions: 208, value: 0.84 },
+      ],
+    },
+  ],
 };
 const overviewOf = (topics = [REFUNDS], totals = {}) => ({
   topics,
@@ -1268,6 +1333,64 @@ describe("the toolbar's menus", () => {
     expect(screen.queryByTestId("landed")).toBeNull();
   });
 
+  // Review: only the new grouping's own topics wait; a topic of another
+  // grouping opens (overview.js:1899-1903 guards the derived lens only).
+  it("opens another grouping's topic from New topics while one is first sorted", async () => {
+    enqueueSnackbar.mockClear();
+    setup({ entry: "/?lens=lang", config: youngConfig });
+    await table();
+    const review = () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "More topic actions" }),
+      );
+      fireEvent.click(screen.getByRole("menuitem", { name: "New topics" }));
+    };
+    review();
+    fireEvent.click(screen.getByRole("button", { name: "Open a lang topic" }));
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Topic pages for Language open once this grouping has a full week of data.",
+      { variant: "info" },
+    );
+    expect(screen.queryByTestId("landed")).toBeNull();
+    enqueueSnackbar.mockClear();
+    review();
+    fireEvent.click(screen.getByRole("button", { name: "Open a want topic" }));
+    expect(await landed()).toMatch(/\/topics\/want\/refunds\?/);
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  // A split's tiles and dot rows link to topic pages too: they wait the
+  // same way.
+  it("keeps a new grouping's topic pages shut from the Split view", async () => {
+    enqueueSnackbar.mockClear();
+    state.post.mockImplementation((url) =>
+      url.endsWith("/topics/split/") ? ok(SPLIT) : fail(),
+    );
+    setup({ entry: "/?lens=lang", config: youngConfig });
+    await table();
+    fireEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: /^Split by: / },
+        { timeout: 8000 },
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Pick a split" }));
+    const view = await screen.findByRole(
+      "region",
+      { name: "Split view" },
+      { timeout: 8000 },
+    );
+    const [link] = within(view).getAllByRole("link");
+    expect(link).toHaveAttribute("href", expect.stringMatching(/\/topics\//));
+    fireEvent.click(link);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Topic pages for Language open once this grouping has a full week of data.",
+      { variant: "info" },
+    );
+    expect(screen.queryByTestId("landed")).toBeNull();
+  });
+
   it("keeps Split by on Who is hit hardest", async () => {
     setup({ entry: "/?view=hurt" });
     expect(
@@ -1513,9 +1636,13 @@ describe("How users feel, by request", () => {
     fireEvent.click(
       within(picture).getByRole("button", { name: "What the colours mean" }),
     );
+    // In the design's words (overview.js:554-557).
     const meaning = await screen.findByTestId("feel-legend-meaning");
     expect(meaning).toHaveTextContent(
-      "Frustrated: Complained, swore, or gave up angry.",
+      "Topics reads the whole conversation and its tool results and picks one ending.",
+    );
+    expect(meaning).toHaveTextContent(
+      "Frustrated: complained, swore, or gave up angry.",
     );
     expect(meaning).not.toHaveTextContent("Ended badly");
     expect(meaning).not.toHaveTextContent("Resolved");

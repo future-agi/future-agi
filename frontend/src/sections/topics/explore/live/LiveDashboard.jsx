@@ -1389,7 +1389,9 @@ function ReadyDashboard({
       { variant: "info" },
     );
   const open = (topic, action, example, more) => {
-    if (youngGrouping) {
+    // Only this grouping's own topics wait: Review's Open topic may name a
+    // topic of another grouping, which opens as ever.
+    if (youngGrouping && (topic?.lens || lensId) === lensId) {
       sayYoung();
       return;
     }
@@ -1589,25 +1591,33 @@ function ReadyDashboard({
     </Stack>
   );
   // Split view: every topic's values of the Split by property as dots, or
-  // why there is nothing to split and the way on.
+  // why there is nothing to split and the way on. Its topic links wait on
+  // a new grouping's first sort, as the list's do.
   const splitView = breakdown && (
-    <LiveSplitView
-      breakdown={breakdown}
-      topics={shown}
-      measure={model.measure}
-      lens={lens}
-      units={counted}
-      topicPath={topicPath}
-      filterCount={filters.length}
-      keyFiltered={
-        rowsWithoutSplitKey(rows, breakdown.property?.key).length < rows.length
-      }
-      onBack={() => setSplit(null)}
-      onSplit={(item) => setSplit(splitFromKey(item))}
-      onRemoveFilter={() =>
-        setRows(rowsWithoutSplitKey(rows, breakdown.property?.key))
-      }
-    />
+    <Box
+      onClickCapture={guardYoung}
+      data-testid="split-results"
+      sx={{ display: "contents" }}
+    >
+      <LiveSplitView
+        breakdown={breakdown}
+        topics={shown}
+        measure={model.measure}
+        lens={lens}
+        units={counted}
+        topicPath={topicPath}
+        filterCount={filters.length}
+        keyFiltered={
+          rowsWithoutSplitKey(rows, breakdown.property?.key).length <
+          rows.length
+        }
+        onBack={() => setSplit(null)}
+        onSplit={(item) => setSplit(splitFromKey(item))}
+        onRemoveFilter={() =>
+          setRows(rowsWithoutSplitKey(rows, breakdown.property?.key))
+        }
+      />
+    </Box>
   );
   // A grouping still sorting (or whose sort failed) says so above the list,
   // with skeleton rows: it has no topics yet, rather than none this period.

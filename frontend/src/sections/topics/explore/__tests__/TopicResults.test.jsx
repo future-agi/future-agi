@@ -536,7 +536,74 @@ describe("live topics table", () => {
     ).toBeInTheDocument();
   });
 
-  it("says what each feeling means on How users feel", async () => {
+  // QA: on How users feel the key still led with the outcome colours and
+  // Ended badly. The design fills that lens by feeling, its bars and its
+  // key alike (overview.js:553-566, 1974, 2735).
+  it.each(["bars", "table"])(
+    "fills How users feel by feeling and defines only the feelings (%s)",
+    async (view) => {
+      const felt = (id, count) => ({
+        lens: "feel",
+        feelings: {
+          satisfied: 0,
+          neutral: 0,
+          confused: 0,
+          frustrated: 0,
+          [id]: count,
+        },
+      });
+      const feelTopics = [
+        row("satisfied", "Satisfied", 750, 0.9, 0.9, felt("satisfied", 750)),
+        row("frustrated", "Frustrated", 250, 0.2, 0.2, felt("frustrated", 250)),
+      ];
+      render(
+        <ThemeProvider theme={theme}>
+          <MemoryRouter>
+            <Results
+              topics={feelTopics}
+              model={{
+                measure,
+                splits: [],
+                source: "live",
+                feelings: {
+                  satisfied: 750,
+                  neutral: 0,
+                  confused: 0,
+                  frustrated: 250,
+                },
+              }}
+              view={view}
+              lens={{ id: "feel", name: "How users feel" }}
+              topicPath={(t) => `/topics/${t.id}`}
+              onOpen={vi.fn()}
+              handoffs={{ live: true, busy: false, whyOn: false }}
+            />
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+      // Each feeling's bar is its own colour, not its outcomes.
+      expect(
+        screen.getByRole("img", { name: "Frustrated 100%" }),
+      ).toBeInTheDocument();
+      const key = screen.getByRole("button", { name: "What the colours mean" });
+      expect(key).toHaveAccessibleDescription("Satisfied 75%, Frustrated 25%");
+      fireEvent.click(key);
+      const meaning = await screen.findByTestId("feel-legend-meaning");
+      expect(meaning).toHaveTextContent(
+        "When a session ends, Topics reads the whole conversation and its tool results and picks one ending.",
+      );
+      expect(meaning).toHaveTextContent(
+        "Satisfied: thanked the agent or left happy.",
+      );
+      expect(meaning).toHaveTextContent(
+        "Frustrated: complained, swore, or gave up angry.",
+      );
+      expect(meaning).not.toHaveTextContent("Resolved");
+      expect(screen.queryByTestId("ended-badly-meaning")).toBeNull();
+    },
+  );
+
+  it("keeps the outcome key on How users feel when its rows carry no feelings", async () => {
     render(
       <ThemeProvider theme={theme}>
         <MemoryRouter>
@@ -568,14 +635,11 @@ describe("live topics table", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "What the colours mean" }),
     );
-    const feelings = await screen.findByTestId("feelings-meaning");
-    expect(feelings).toHaveTextContent(
-      "Satisfied75%Thanked the agent or left happy",
-    );
-    expect(feelings).toHaveTextContent(
-      "Frustrated25%Complained, swore, or gave up angry",
-    );
-    expect(feelings).toHaveTextContent("Neutral0%No clear feeling either way");
+    // The bars are drawn by outcome, so the key says what those mean.
+    expect(
+      await screen.findByTestId("ended-badly-meaning"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("feel-legend-meaning")).toBeNull();
   });
 
   it("says New where a new topic's change would be", () => {

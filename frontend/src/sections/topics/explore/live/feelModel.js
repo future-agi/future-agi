@@ -7,13 +7,40 @@
 
 import { formatPercent } from "src/sections/projects/Insights/insightsFormat";
 
-// The four feelings, in the bar's order.
+// The four feelings, in the bar's order, each with what it means in "What
+// the colours mean" (overview.js:554) and its colour.
 export const FEELINGS = [
-  { id: "satisfied", label: "Satisfied" },
-  { id: "neutral", label: "Neutral" },
-  { id: "confused", label: "Confused" },
-  { id: "frustrated", label: "Frustrated" },
+  {
+    id: "satisfied",
+    label: "Satisfied",
+    meaning: "thanked the agent or left happy",
+  },
+  { id: "neutral", label: "Neutral", meaning: "no clear feeling either way" },
+  {
+    id: "confused",
+    label: "Confused",
+    meaning: "asked what the agent meant, or repeated themselves",
+  },
+  {
+    id: "frustrated",
+    label: "Frustrated",
+    meaning: "complained, swore, or gave up angry",
+  },
 ];
+const FEELING_COLOURS = {
+  satisfied: (status) => status.success.solid,
+  neutral: (status) => status.neutral.solid,
+  confused: (status) => status.warning.solid,
+  frustrated: (status) => status.danger.solid,
+};
+/** A feeling's colour, from the theme. */
+export const feelingColour = (theme, id) =>
+  FEELING_COLOURS[id](theme.palette.status);
+
+// Who decides how a session ended, the intro of "What the colours mean"
+// for outcomes and feelings alike (overview.js:557).
+export const colourIntro = (one = "session") =>
+  `When a ${one} ends, Topics reads the whole conversation and its tool results and picks one ending. Nobody labels them by hand. Open any conversation to see why it got its colour.`;
 
 // The feel picture's measures, in the design's order (overview.js:2087).
 export const FEEL_SHARES = [

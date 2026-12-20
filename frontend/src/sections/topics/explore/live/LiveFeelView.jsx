@@ -24,8 +24,10 @@ import {
   averageAt,
   feelHow,
   feelRows,
+  feelingColour,
   feelingTotals,
 } from "./feelModel";
+import { FeelingsMeaning } from "../OutcomeBars";
 
 // How users feel, by request (overview.js:2085-2128): one bar of every
 // session by how the user felt at the end (a feeling opens its topic), then
@@ -33,13 +35,7 @@ import {
 // dashed line at the average, the chosen feeling's share and "↑N" where it
 // is 5 points or more past the average the wrong way.
 
-const COLOURS = {
-  satisfied: (status) => status.success.solid,
-  neutral: (status) => status.neutral.solid,
-  confused: (status) => status.warning.solid,
-  frustrated: (status) => status.danger.solid,
-};
-const fill = (id) => (theme) => COLOURS[id](theme.palette.status);
+const fill = (id) => (theme) => feelingColour(theme, id);
 
 const columns = {
   display: "grid",
@@ -119,13 +115,6 @@ FeelBar.propTypes = {
   onPart: PropTypes.func,
 };
 
-// What each feeling means, in the design's words (overview.js:556).
-const FEELING_MEANING = {
-  satisfied: "Thanked the agent or left happy",
-  neutral: "No clear feeling either way",
-  confused: "Asked what the agent meant, or repeated themselves",
-  frustrated: "Complained, swore, or gave up angry",
-};
 const LEGEND_LABEL = "What the colours mean";
 
 // The picture's key is a button, as the outcome bars' is: it opens what
@@ -186,37 +175,7 @@ function FeelLegend({ one = "session" }) {
         onClose={popover.onClose}
         arrow="top-right"
       >
-        <Stack
-          spacing={1}
-          sx={{ p: 1.5, width: 340 }}
-          data-testid="feel-legend-meaning"
-        >
-          <Typography variant="m3">{LEGEND_LABEL}</Typography>
-          <Typography variant="s1" color="text.secondary">
-            {`When a ${one} ends, Topics reads the whole conversation and picks how the user felt. Nobody labels them by hand. Open any conversation to see why it got its colour.`}
-          </Typography>
-          {FEELINGS.map(({ id, label }) => (
-            <Stack key={id} direction="row" spacing={1} alignItems="flex-start">
-              <Box
-                aria-hidden="true"
-                sx={{
-                  mt: 0.5,
-                  width: 10,
-                  height: 10,
-                  flexShrink: 0,
-                  borderRadius: "3px",
-                  bgcolor: fill(id),
-                }}
-              />
-              <Typography variant="s1">
-                <Box component="span" sx={{ fontWeight: 500 }}>
-                  {label}
-                </Box>
-                {`: ${FEELING_MEANING[id]}.`}
-              </Typography>
-            </Stack>
-          ))}
-        </Stack>
+        <FeelingsMeaning one={one} />
       </CustomPopover>
     </>
   );

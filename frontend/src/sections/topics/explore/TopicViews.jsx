@@ -298,6 +298,7 @@ function TopicGrid({
   noProblem = null,
   tableSort,
   onTableSort,
+  feel = false,
 }) {
   const { measure, splits } = model;
   const split = splits.length > 0;
@@ -386,6 +387,7 @@ function TopicGrid({
         noProblem={noProblem}
         sort={tableSort}
         onSort={onTableSort}
+        feel={feel}
       />
     );
   return (
@@ -667,6 +669,7 @@ function TopicGrid({
                               soft={live}
                               muted={live && !worsened(topic.measure, measure)}
                               labels={model.outcome_labels}
+                              feel={feel}
                             />
                           )}
                         </Box>
@@ -769,6 +772,9 @@ TopicGrid.propTypes = {
   // so its Sort button names it, and where a header click sends it.
   tableSort: PropTypes.object,
   onTableSort: PropTypes.func,
+  // How users feel: its bars are filled by feeling, as the design fills
+  // that lens (overview.js:1974, 2735).
+  feel: PropTypes.bool,
 };
 
 export function Results({ lens, releases, crossScope = null, ...props }) {
@@ -926,7 +932,11 @@ export function Results({ lens, releases, crossScope = null, ...props }) {
               Sessions per day
             </Typography>
           )}
-          <TopicGrid {...props} limit={limit} />
+          <TopicGrid
+            {...props}
+            limit={limit}
+            feel={model.source === "live" && lens.id === "feel"}
+          />
         </>
       )}
       {limit < topics.length && (

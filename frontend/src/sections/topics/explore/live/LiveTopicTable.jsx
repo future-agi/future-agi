@@ -97,6 +97,7 @@ export default function LiveTopicTable({
   noProblem = null,
   sort: heldSort,
   onSort,
+  feel = false,
 }) {
   const navigate = useNavigate();
   // The page holds the header sort when it names it on its Sort button;
@@ -248,15 +249,17 @@ export default function LiveTopicTable({
                     gap={1}
                   >
                     {/* The design's 120px bar: its length the sessions, its
-                        segments each outcome's share. */}
+                        segments each outcome's share (each feeling's, on
+                        How users feel). */}
                     <Box sx={{ width: 120, display: "flex" }}>
-                      {topic.outcomes && (
+                      {(topic.outcomes || (feel && topic.feelings)) && (
                         <OutcomeBar
                           topic={topic}
                           max={max}
                           soft
                           dense
                           labels={model.outcome_labels}
+                          feel={feel}
                         />
                       )}
                     </Box>
@@ -382,4 +385,6 @@ LiveTopicTable.propTypes = {
   // where a header click sends the next one.
   sort: PropTypes.object,
   onSort: PropTypes.func,
+  // How users feel: the small bars are filled by feeling.
+  feel: PropTypes.bool,
 };
