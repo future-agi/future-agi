@@ -5,7 +5,11 @@ import json
 import pytest
 from cryptography.fernet import Fernet
 
-from agentcc.guardrail_settings import without_client_policy_refs
+from agentcc.guardrail_settings import (
+    DESTINATION_FINGERPRINT_KEY,
+    destination_fingerprint,
+    without_client_policy_refs,
+)
 from agentcc.models import AgentccGuardrailPolicy, AgentccOrgConfig
 from agentcc.services.config_push import _build_payload
 from integrations.services.credentials import CredentialManager
@@ -163,7 +167,14 @@ def _policy_update(policy, endpoint, **extra):
 def test_policy_edit_keeps_the_secret_for_the_same_destination(policy):
     secrets = _policy_update(policy, STORED_ENDPOINT)
 
-    assert secrets == {CHECK: {"api_key": SECRET}}
+    assert secrets == {
+        CHECK: {
+            "api_key": SECRET,
+            DESTINATION_FINGERPRINT_KEY: destination_fingerprint(
+                {"endpoint": STORED_ENDPOINT}
+            ),
+        }
+    }
 
 
 def test_policy_edit_to_another_destination_drops_the_kept_secret(policy):

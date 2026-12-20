@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "mighty-networks"
-version: "1.0.0"
+version: "1.0.1"
 name: "Mighty Networks"
 description: "Creator community platform combining member feeds, structured articles, events, and plans."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.mightynetworks.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.mightynetworks.com/"

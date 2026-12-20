@@ -407,8 +407,9 @@ export const LOCK_COPY = {
   lockAction: "Lock versions",
   unlockTitle: (pair) => `Unlock ${pair}?`,
   // Earlier locks lists only the newest unlocked ones, so the body promises no place there.
+  // Said for every lock: whether a training run is still going isn't known here.
   unlockBody: (label) =>
-    `Lock ${label} is kept; its scores stay, but they're no longer a locked comparison. Each scenario keeps its train and test split.`,
+    `Lock ${label} is kept and its scores stay. If training runs are running on it, they stop, and their attempts still running end Not scored. Each scenario keeps its train and test split.`,
   unlockAction: "Unlock versions",
   earlier: "Earlier locks",
   // An environment built from a ready one: whether its scores compare with every other

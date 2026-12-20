@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "adobe-analytics"
-version: "1.0.0"
+version: "1.0.1"
 name: "Adobe Analytics"
 description: "Enterprise omnichannel digital analytics for report suites, segments, and CJA."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.adobe.com/analytics-apis/docs/2.0"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.adobe.com/analytics-apis/docs/2.0"

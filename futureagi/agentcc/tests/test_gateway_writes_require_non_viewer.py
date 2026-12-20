@@ -1,4 +1,5 @@
-"""Changing gateway settings needs the Member role or above in the organization.
+"""Changing gateway settings needs the Member role or above in the organization,
+and the gateway's own configuration needs an organization Owner or Admin.
 
 Gateway settings belong to the whole organization: the gateway, its config
 versions, provider credentials, gateway keys, outbound webhooks and their
@@ -9,6 +10,13 @@ signed-in member. Every other request, the health probe included, needs
 GATEWAY_SETTINGS_WRITE_PERMISSION (agentcc/permissions.py): the Member role or
 above in the organization, since the organization role decides who may change
 organization-wide settings.
+
+The gateway's own configuration is stricter: the gateway settings writes
+(config, providers, guardrails, budgets, reload and the MCP server and MCP
+guardrail writes), every org-config version change and every provider
+credential change also need an organization Owner or Admin (IsOrgGatewayAdmin
+in agentcc/permissions.py). A Viewer is refused by the role check first, with
+its message; a Member is refused by the Owner/Admin check, with its own.
 
 Two layers answer a write. The ``test_signed_in_*`` tests log in for real, so
 the sign-in step runs first: it refuses a write to a workspace the user can
@@ -31,6 +39,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import WorkspaceMembership
 from accounts.tests.test_rbac_regressions import (
+    _admin_client,
     _jwt_client,
     _make_workspace_user,
     _member_client,
@@ -48,7 +57,11 @@ from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.models.routing_policy import AgentccRoutingPolicy
 from agentcc.models.shadow_experiment import AgentccShadowExperiment
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
-from agentcc.permissions import IsOrganizationAdminOrAbove, IsOrganizationMemberOrAbove
+from agentcc.permissions import (
+    GATEWAY_ADMIN_MESSAGE,
+    IsOrganizationAdminOrAbove,
+    IsOrganizationMemberOrAbove,
+)
 from agentcc.views.gateway import AgentccGatewayViewSet
 from agentcc.views.prompt_template import AgentccPromptTemplateViewSet
 from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
@@ -114,6 +127,12 @@ ROLES = {
         Level.WORKSPACE_ADMIN,
         OrganizationRoles.WORKSPACE_ADMIN,
     ),
+    "owner": (
+        Level.OWNER,
+        OrganizationRoles.OWNER,
+        Level.WORKSPACE_ADMIN,
+        OrganizationRoles.WORKSPACE_ADMIN,
+    ),
 }
 
 GATEWAY_WRITES = [
@@ -131,6 +150,11 @@ GATEWAY_WRITES = [
     ("set-budget", {"level": "org", "config": {"limit": 50}}),
     ("remove-budget", {"level": "org"}),
     (
+        "update-alert-channel",
+        {"name": "ops", "channel": {"name": "ops", "type": "log"}},
+    ),
+    ("test-alert-channel", {"name": "ops"}),
+    (
         "update-mcp-server",
         {"server_id": "search", "config": {"url": "https://mcp.example.com/search"}},
     ),
@@ -140,6 +164,7 @@ GATEWAY_WRITES = [
     ("submit-batch", {"requests": [{"model": "gpt-4o", "messages": []}]}),
     ("cancel-batch", {"batch_id": "batch-test-1"}),
     ("test-playground", {"prompt": "Hello", "model": "gpt-4o"}),
+    ("test-playground-stream", {"prompt": "Hello", "model": "gpt-4o"}),
     ("test-mcp-tool", {"name": "search", "arguments": {}}),
     # Sent as POST, the health probe gets the same rule as every change.
     ("health_check", {}),
@@ -186,6 +211,13 @@ WRITES = [
         pytest.param("post", f"{GATEWAY}/{name}/", body, id=f"gateway-{name}")
         for name, body in GATEWAY_WRITES
     ],
+    # DELETE on the update-guardrail route removes the rule.
+    pytest.param(
+        "delete",
+        f"{GATEWAY}/update-guardrail/",
+        {"name": "pii-detection"},
+        id="gateway-remove-guardrail",
+    ),
     pytest.param(
         "post",
         f"{ORG_CONFIGS}/",
@@ -250,6 +282,46 @@ WRITES = [
         id="guardrail-config-validate-cel",
     ),
 ]
+
+# The writes that also need an organization Owner or Admin (IsOrgGatewayAdmin):
+# the gateway's own configuration, every org-config version change and every
+# provider credential change. The ids are WRITES ids.
+ADMIN_ONLY_WRITE_IDS = frozenset(
+    {
+        *(
+            f"gateway-{name}"
+            for name in (
+                "update-config",
+                "update-provider",
+                "remove-provider",
+                "toggle-guardrail",
+                "update-guardrail",
+                "remove-guardrail",
+                "set-budget",
+                "remove-budget",
+                "update-alert-channel",
+                "test-alert-channel",
+                "update-mcp-server",
+                "remove-mcp-server",
+                "update-mcp-guardrails",
+                "reload",
+            )
+        ),
+        "org-config-create",
+        "org-config-destroy",
+        "org-config-activate",
+        "org-config-update",
+        "org-config-partial-update",
+        "provider-credential-create",
+        "provider-credential-update",
+        "provider-credential-partial-update",
+        "provider-credential-destroy",
+        "provider-credential-rotate",
+    }
+)
+ADMIN_ONLY_WRITES = [w for w in WRITES if w.id in ADMIN_ONLY_WRITE_IDS]
+MEMBER_WRITES = [w for w in WRITES if w.id not in ADMIN_ONLY_WRITE_IDS]
+assert len(ADMIN_ONLY_WRITES) == len(ADMIN_ONLY_WRITE_IDS)
 
 # One change per viewset: a create, or the one POST a viewset has.
 ONE_WRITE_PER_VIEWSET = [
@@ -649,10 +721,41 @@ def test_signed_in_viewer_reads_gateway_settings(
     assert response.status_code == status.HTTP_200_OK, response.data
 
 
-def test_signed_in_member_changes_gateway_settings(
+def test_signed_in_member_is_refused_a_gateway_settings_change(
     organization, workspace, saved_settings, outbound
 ):
+    # The gateway's own configuration is Owner or Admin only.
+    before = _saved_state(organization)
+
     response = _member_client(organization, workspace).post(
+        f"{GATEWAY}/update-config/", {"cache": {"enabled": True}}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+    assert response.data["detail"] == GATEWAY_ADMIN_MESSAGE
+    assert _saved_state(organization) == before
+    _assert_nothing_sent(outbound)
+
+
+def test_signed_in_member_is_refused_a_gateway_config_version(
+    organization, workspace, saved_settings, outbound
+):
+    before = _saved_state(organization)
+
+    response = _member_client(organization, workspace).post(
+        f"{ORG_CONFIGS}/", {"cache": {"enabled": True}}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+    assert response.data["detail"] == GATEWAY_ADMIN_MESSAGE
+    assert _saved_state(organization) == before
+    _assert_nothing_sent(outbound)
+
+
+def test_signed_in_admin_changes_gateway_settings(
+    organization, workspace, saved_settings, outbound
+):
+    response = _admin_client(organization, workspace).post(
         f"{GATEWAY}/update-config/", {"cache": {"enabled": True}}, format="json"
     )
 
@@ -665,10 +768,10 @@ def test_signed_in_member_changes_gateway_settings(
     outbound.push.assert_called_once()
 
 
-def test_signed_in_member_saves_a_gateway_config_version(
+def test_signed_in_admin_saves_a_gateway_config_version(
     organization, workspace, saved_settings, outbound
 ):
-    response = _member_client(organization, workspace).post(
+    response = _admin_client(organization, workspace).post(
         f"{ORG_CONFIGS}/", {"cache": {"enabled": True}}, format="json"
     )
 
@@ -713,7 +816,7 @@ def test_view_permission_alone_refuses_an_organization_viewer(
     _assert_nothing_sent(outbound)
 
 
-@pytest.mark.parametrize("method,path,body", WRITES)
+@pytest.mark.parametrize("method,path,body", MEMBER_WRITES)
 def test_view_permission_alone_lets_a_member_change(
     client_as, saved_settings, outbound, method, path, body
 ):
@@ -723,6 +826,38 @@ def test_view_permission_alone_lets_a_member_change(
 
     response = _send(
         client_as("member"), method, path, minimal, _missing_rows(saved_settings)
+    )
+
+    assert response.status_code != status.HTTP_403_FORBIDDEN, response.json()
+
+
+@pytest.mark.parametrize("method,path,body", ADMIN_ONLY_WRITES)
+def test_view_permission_alone_refuses_a_member_an_admin_only_change(
+    client_as, organization, saved_settings, outbound, method, path, body
+):
+    before = _saved_state(organization)
+
+    response = _send(
+        client_as("member"), method, path, body, _real_rows(saved_settings)
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.json()
+    assert response.json()["detail"] == GATEWAY_ADMIN_MESSAGE
+    assert _saved_state(organization) == before
+    _assert_nothing_sent(outbound)
+
+
+@pytest.mark.parametrize("role", ["admin", "owner"])
+@pytest.mark.parametrize("method,path,body", ADMIN_ONLY_WRITES)
+def test_view_permission_alone_lets_an_owner_or_admin_make_an_admin_only_change(
+    client_as, saved_settings, outbound, role, method, path, body
+):
+    # As for a Member's changes: minimal bodies and missing rows, so a 400 or
+    # 404 is fine; only the permission's 403 is not.
+    minimal = None if body is None else {}
+
+    response = _send(
+        client_as(role), method, path, minimal, _missing_rows(saved_settings)
     )
 
     assert response.status_code != status.HTTP_403_FORBIDDEN, response.json()
@@ -870,11 +1005,30 @@ def _client_without_membership_row(organization, workspace, organization_role):
     return client
 
 
-def test_view_permission_alone_lets_a_member_without_a_membership_row(
+def test_view_permission_alone_refuses_a_member_without_a_membership_row(
+    organization, workspace, saved_settings, outbound
+):
+    # The role is read from the user, and a Member is not an Owner or Admin.
+    client = _client_without_membership_row(
+        organization, workspace, OrganizationRoles.MEMBER
+    )
+    before = _saved_state(organization)
+
+    response = client.post(
+        f"{GATEWAY}/update-config/", {"cache": {"enabled": True}}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.json()
+    assert response.json()["detail"] == GATEWAY_ADMIN_MESSAGE
+    assert _saved_state(organization) == before
+    _assert_nothing_sent(outbound)
+
+
+def test_view_permission_alone_lets_an_owner_without_a_membership_row(
     organization, workspace, saved_settings, outbound
 ):
     client = _client_without_membership_row(
-        organization, workspace, OrganizationRoles.MEMBER
+        organization, workspace, OrganizationRoles.OWNER
     )
 
     response = client.post(

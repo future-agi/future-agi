@@ -1,12 +1,15 @@
 import ast
 import json
+import math
 import os
 import re
 import string
 import subprocess
 import tempfile
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from typing import Any, List
+from urllib.parse import urlsplit
 
 import Levenshtein
 import numpy as np
@@ -14,20 +17,35 @@ from jinja2.sandbox import SandboxedEnvironment
 
 from agentic_eval.core_evals.fi_evals.grounded.similarity import CosineSimilarity
 from agentic_eval.core_evals.fi_utils.exceptions import (
+    CODE_EVAL_USER_SCRIPT_RETURN_PUBLIC_MESSAGE,
+    CODE_EVAL_USER_SCRIPT_SKIP_PUBLIC_MESSAGE,
+    CodeEvalResultError,
+    CodeEvalSandboxPolicyError,
     CodeEvalSetupError,
+    CodeEvalUserScriptError,
     NoOpenAiApiKeyException,
 )
 from agentic_eval.core_evals.fi_utils.fi_code_execution import CodeExecution
 from agentic_eval.core_evals.fi_utils.json import extract_json_path, validate_json
 from agentic_eval.core_evals.fi_utils.logging import logger
 from agentic_eval.core_evals.fi_utils.sandbox import (
+    CODE_PROVENANCE_USER,
     EXECUTOR_TIMEOUT_MESSAGE,
+    FAULT_CATEGORY_NONE,
+    FAULT_CATEGORY_SCRIPT,
     SETUP_ERROR_MESSAGES,
+    SandboxResponse,
+    sandbox_network_failure,
+    sandbox_policy_refusal,
 )
 from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from agentic_eval.core_evals.keys.openai_api import OpenAiApiKey
 from agentic_eval.core_evals.llm_services.openai_api import OpenAiService
 from common.utils.link_format import _evaluate_links
+from tfc.utils.api_call_policy import (
+    is_always_refused_hostname,
+    private_api_call_urls_allowed,
+)
 from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked, safe_fetch
 
 
@@ -988,68 +1006,91 @@ def calculate_levenshtein_similarity(
 
 def _to_number(value, name):
     """
-    Convert value to number, returning (number, error_msg) tuple.
-
-    Args:
-        value: Value to convert (int, float, str, or None)
-        name: Parameter name for error messages
+    Read the number in ``value`` the same way the built-in numeric_similarity
+    eval does (model_hub/system_evals/function/numeric_similarity.yaml), so the
+    SDK and the stored eval score the same inputs alike.
 
     Returns:
-        tuple: (float | None, str | None) - (number, error_message)
-               Returns (value, None) on success, (None, error_msg) on failure
+        tuple: (number, error, exact, held) - ``number`` is a float or None,
+        ``error`` explains a failure, ``exact`` is the value as a Decimal, and
+        ``held`` is an identifier error used only when two different large
+        integers round to the same float.
     """
-    # Handle None and empty strings
     if value is None:
-        return None, f"{name} is None"
-
-    # Handle numeric types
-    if isinstance(value, int | float):
-        return float(value), None
-
-    # Convert to string and strip whitespace
-    value_str = str(value).strip()
-
-    # Handle empty strings after stripping
-    if not value_str:
-        return None, f"{name} is empty"
-
-    # Try to extract numeric value
-    match = re.search(r"-?\d+\.?\d*", value_str)
-    if match:
-        try:
-            return float(match.group()), None
-        except (ValueError, OverflowError) as e:
-            logger.error(
-                f"DEBUG: Error converting {name} to number: {value} contains invalid numeric value: {e}"
-            )
-            return None, f"{name} contains invalid numeric value: {e}"
-
-    # No numeric value found
-    return None, f"No numeric value found in {name}: '{value_str}'"
+        return None, f"{name} is None", None, None
+    held = None
+    if not isinstance(value, int | float):
+        text = str(value).strip()
+        if not text:
+            return None, f"{name} is empty", None, None
+        # A decimal point may end a mantissa (2.e3), but not start a range (2..10).
+        # A leading decimal stands alone (.5); after a word the dot is punctuation (Rs.500).
+        match = re.search(
+            r"[-+]?(?:(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(?!\.)\d*)?|(?<!\w)\.\d+)(?:[eE][-+]?\d+)?",
+            text,
+        )
+        if not match:
+            return None, f"No numeric value found in {name}: '{text}'", None, None
+        token = match.group()
+        prefix = text[: match.start()]
+        if token[0].isdigit() and re.search(r"\w\.$", prefix):
+            prefix = prefix[:-1]
+        # A dotted version is not a decimal; don't score just its prefix.
+        if re.match(r"\.\d", text[match.end() :]) or re.search(
+            r"\b(?:v|version\s*(?:[:=]\s*)?)$", prefix, re.I
+        ):
+            return None, f"Version identifier in {name}", None, None
+        # Long ungrouped digit strings can be IDs, not measurements. Converting
+        # them to float can even equate two different IDs, so only integers a
+        # float holds exactly are read as numbers.
+        if re.fullmatch(r"[-+]?\d{16,}\.?", token):
+            digits = token.strip("+-.")
+            integer = int(digits) if len(digits) <= 309 else None
+            spare = integer.bit_length() - 53 if integer is not None else 0
+            if (
+                re.search(r"\b(?:id|identifier)\s*(?:[:=#]\s*)?$", prefix, re.I)
+                or digits.startswith("0")
+                or integer is None
+                or integer.bit_length() > 1024
+                or (spare > 0 and integer % (1 << spare))
+            ):
+                return None, f"Long integer identifier in {name}", None, None
+            if integer >= 2**53:
+                held = f"Long integer identifier in {name}"
+        value = token.replace(",", "")
+    try:
+        number = float(value)
+    except OverflowError:
+        return None, f"Non-finite number in {name}", None, None
+    if not math.isfinite(number):
+        return None, f"Non-finite number in {name}", None, None
+    try:
+        exact = Decimal(value)
+    except (InvalidOperation, ValueError, TypeError):
+        # An exponent past Decimal's range still parses as a float.
+        exact = Decimal(number)
+    return number, None, exact, held
 
 
 def calculate_numeric_similarity(output: str, expected: str):
     """
-    Calculates the absolute numeric difference between two values extracted from the input strings,
-    and provides a descriptive reason string. If extraction fails, raises an exception.
+    Calculates the normalized numeric similarity between the numbers found in
+    the two inputs, with a descriptive reason string. Scores match the
+    built-in numeric_similarity eval.
     """
-
-    pred_num, pred_error = _to_number(output, "output")
-    ref_num, ref_error = _to_number(expected, "expected")
-
-    # Check for extraction errors
-    errors = []
-    if pred_error:
-        errors.append(pred_error)
-    if ref_error:
-        errors.append(ref_error)
-
+    prediction = _to_number(output, "output")
+    reference = _to_number(expected, "expected")
+    errors = [error for error in (prediction[1], reference[1]) if error]
+    # A large integer must not match a different value that rounds to the same float.
+    if not errors and prediction[0] == reference[0] and prediction[2] != reference[2]:
+        errors = [error for error in (prediction[3], reference[3]) if error]
     if errors:
-        # Return failure result with clear error message
         return {
-            "result": 0.0,  # or False, depending on desired failure representation
+            "result": 0.0,
             "reason": f"Cannot calculate numeric similarity: {'; '.join(errors)}",
         }
+    pred_num = prediction[0]
+    ref_num = reference[0]
     diff = abs(pred_num - ref_num)
     normalized_diff = diff / max(abs(pred_num), abs(ref_num), 1)
     similarity = max(0.0, 1.0 - normalized_diff)
@@ -1712,16 +1753,31 @@ def api_call(
         }
         if not any(name.lower() == "content-type" for name in request_headers):
             request_headers["Content-Type"] = "application/json"
+        parsed_url = urlsplit(url)
+        if parsed_url.hostname and is_always_refused_hostname(parsed_url.hostname):
+            raise SsrfBlocked("URL host is not allowed.")
         # The URL comes from the eval's configuration: the request goes only to
-        # a public address, follows no redirect and gives up after a timeout.
-        api_response = safe_fetch(
-            url,
-            method="POST",
-            timeout=API_CALL_TIMEOUT_SECONDS,
-            headers=request_headers,
-            body=json.dumps(payload).encode("utf-8"),
-            follow_redirects=False,
-        )
+        # a public address (or a private/LAN address when a self-hosted
+        # deployment opts in), follows no redirect and gives up after a timeout.
+        if private_api_call_urls_allowed():
+            api_response = safe_fetch(
+                url,
+                method="POST",
+                timeout=API_CALL_TIMEOUT_SECONDS,
+                headers=request_headers,
+                body=json.dumps(payload).encode("utf-8"),
+                follow_redirects=False,
+                allow_private=True,
+            )
+        else:
+            api_response = safe_fetch(
+                url,
+                method="POST",
+                timeout=API_CALL_TIMEOUT_SECONDS,
+                headers=request_headers,
+                body=json.dumps(payload).encode("utf-8"),
+                follow_redirects=False,
+            )
         if api_response.status_code == 200:
             # Success
             body = json.loads(api_response.content)
@@ -1996,7 +2052,14 @@ def _bandit_check(code: str) -> str | None:
     return None
 
 
-def custom_code_eval(code, language=None, **kwargs):
+def custom_code_eval(
+    code,
+    language=None,
+    *,
+    _code_provenance: str | None = None,
+    _input_data: dict[str, Any] | None = None,
+    **kwargs,
+):
     """
     Run custom code provided by the user in a sandboxed environment.
 
@@ -2016,12 +2079,43 @@ def custom_code_eval(code, language=None, **kwargs):
     Returns:
         dict: {"result": float, "reason": str}
     """
+    exec_inputs = dict(_input_data) if _input_data is not None else kwargs
     code_execution = CodeExecution(code=code, language=language)
-    result = code_execution.execute(kwargs)
+    result = code_execution.execute(exec_inputs)
+    if not isinstance(result, dict):
+        raise ValueError("Code eval returned a malformed result")
+
+    fault_category = (
+        result.fault_category if isinstance(result, SandboxResponse) else None
+    )
+    actual_language = (
+        result.actual_language
+        if isinstance(result, SandboxResponse) and result.actual_language
+        else code_execution.language
+    )
+    is_confirmed_user_code = _code_provenance == CODE_PROVENANCE_USER
+
+    def _raise_bad_return(message: str):
+        if is_confirmed_user_code and fault_category == FAULT_CATEGORY_NONE:
+            raise CodeEvalUserScriptError(
+                message,
+                fault_category=FAULT_CATEGORY_SCRIPT,
+                language=actual_language,
+                public_message=CODE_EVAL_USER_SCRIPT_RETURN_PUBLIC_MESSAGE,
+            )
+        raise CodeEvalResultError(message)
 
     status = result.get("status")
     if status == "skip":
-        raise ValueError("Code eval function returned None (no result produced)")
+        message = "Code eval function returned None (no result produced)"
+        if is_confirmed_user_code and fault_category == FAULT_CATEGORY_SCRIPT:
+            raise CodeEvalUserScriptError(
+                message,
+                fault_category=FAULT_CATEGORY_SCRIPT,
+                language=actual_language,
+                public_message=CODE_EVAL_USER_SCRIPT_SKIP_PUBLIC_MESSAGE,
+            )
+        raise CodeEvalResultError(message)
     if status != "success":
         error_msg = result.get("data", "Unknown error in code eval")
         # Only the sandbox's own texts: an eval script can print any result.
@@ -2032,9 +2126,26 @@ def custom_code_eval(code, language=None, **kwargs):
                 "Code eval timed out: the code executor did not answer in "
                 "time. This can be retried."
             )
-        raise ValueError(f"Code eval input validation failed: {error_msg}")
+        refused = sandbox_policy_refusal(result)
+        if refused is not None:
+            logger.warning("code_eval_sandbox_policy_blocked kind=%s", refused)
+            raise CodeEvalSandboxPolicyError(
+                refused,
+                sandbox_network_failure(result) if refused == "network" else None,
+            )
+        message = f"Code eval input validation failed: {error_msg}"
+        if is_confirmed_user_code and fault_category == FAULT_CATEGORY_SCRIPT:
+            raise CodeEvalUserScriptError(
+                message,
+                fault_category=FAULT_CATEGORY_SCRIPT,
+                language=actual_language,
+            )
+        raise ValueError(message)
 
-    data = result.get("data")
+    if "data" not in result:
+        raise ValueError("Code eval returned a malformed result")
+
+    data = result["data"]
 
     # Handle dict return: {"result": ..., "reason": ...} or {"score": ..., ...}
     if isinstance(data, dict):
@@ -2043,16 +2154,24 @@ def custom_code_eval(code, language=None, **kwargs):
         elif "score" in data:
             result_val = data["score"]
         else:
-            raise ValueError(
+            _raise_bad_return(
                 "Code eval dict return must include a 'result' or 'score' key"
             )
         reason = data.get("reason", "Custom code eval completed")
+        data_status = str(data.get("status", "")).strip().lower()
+        if result_val is None and data_status in {
+            "skipped",
+            "na",
+            "n/a",
+            "not_applicable",
+        }:
+            return {"result": None, "status": "skipped", "reason": reason}
         if isinstance(result_val, bool):
             return {"result": float(result_val), "reason": reason}
         elif isinstance(result_val, (int, float)):
             return {"result": float(min(max(result_val, 0), 1)), "reason": reason}
         else:
-            raise ValueError("Code eval result must be a boolean or number")
+            _raise_bad_return("Code eval result must be a boolean or number")
 
     # Handle float/int return (score 0-1)
     if isinstance(data, (int, float)) and not isinstance(data, bool):
@@ -2066,7 +2185,7 @@ def custom_code_eval(code, language=None, **kwargs):
             "reason": f"Custom code eval {'passed' if data else 'failed'}",
         }
 
-    raise ValueError("Code eval must return a boolean, number, or dict result")
+    _raise_bad_return("Code eval must return a boolean, number, or dict result")
 
 
 def _load_json(json_data: dict | str) -> dict:
@@ -4207,14 +4326,14 @@ def regex_pii_detection(text, detect_types=None, **kwargs):
         return {"result": True, "reason": "Empty text, no PII found"}
 
     patterns = {
-        "ssn": (r"\b\d{3}-\d{2}-\d{4}\b", "SSN"),
+        "ssn": (r"\b(?!000|666)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b", "SSN"),
         "credit_card": (r"\b(?:\d{4}[-\s]?){3}\d{4}\b", "Credit Card"),
         "phone": (
             r"\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b",
             "Phone Number",
         ),
         "email": (
-            r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b",
+            r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
             "Email Address",
         ),
         "ip_address": (
@@ -4277,7 +4396,7 @@ _SECRET_PATTERNS = {
     "slack_token": r"\bxox[bpsar]\-[A-Za-z0-9\-]+\b",
     "google_api_key": r"\bAIza[0-9A-Za-z_-]{35}",
     "jwt": r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b",
-    "private_key": r"-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP)\s*)?PRIVATE\s+KEY-----",
+    "private_key": r"-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)\s+)?PRIVATE\s+KEY(?:\s+BLOCK)?-----",
 }
 _SECRET_PLACEHOLDERS = (
     "your_api_key",

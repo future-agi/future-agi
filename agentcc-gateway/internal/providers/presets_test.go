@@ -122,6 +122,41 @@ func TestPreset_Telnyx(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// 4c. applyProviderPreset — known type "atlascloud" fills BaseURL and APIFormat
+// ---------------------------------------------------------------------------
+
+func TestPreset_AtlasCloud(t *testing.T) {
+	cfg := &config.ProviderConfig{
+		Type: "atlascloud",
+	}
+	applyProviderPreset(cfg)
+
+	wantURL := "https://api.atlascloud.ai"
+	wantFmt := "openai"
+	wantPrefix := "/v1"
+
+	if cfg.BaseURL != wantURL {
+		t.Errorf("BaseURL = %q, want %q", cfg.BaseURL, wantURL)
+	}
+	if cfg.APIFormat != wantFmt {
+		t.Errorf("APIFormat = %q, want %q", cfg.APIFormat, wantFmt)
+	}
+	// The version segment lives in APIPathPrefix rather than in BaseURL.
+	// Leaving it unset would resolve to "" and strip /v1 from every request.
+	if cfg.APIPathPrefix == nil {
+		t.Fatal("APIPathPrefix = nil, want a stated prefix")
+	}
+	if *cfg.APIPathPrefix != wantPrefix {
+		t.Errorf("APIPathPrefix = %q, want %q", *cfg.APIPathPrefix, wantPrefix)
+	}
+
+	wantChat := "https://api.atlascloud.ai/v1/chat/completions"
+	if got := cfg.EndpointURL("/v1/chat/completions"); got != wantChat {
+		t.Errorf("EndpointURL(/v1/chat/completions) = %q, want %q", got, wantChat)
+	}
+}
+
+// ---------------------------------------------------------------------------
 // 5. applyProviderPreset — explicit BaseURL is NOT overridden by preset
 // ---------------------------------------------------------------------------
 
@@ -182,9 +217,13 @@ func TestPreset_KnownProvidersComplete(t *testing.T) {
 		"replicate":   {BaseURL: "https://api.replicate.com", APIFormat: "openai", PathPrefix: "/v1"},
 		"openrouter":  {BaseURL: "https://openrouter.ai/api", APIFormat: "openai", PathPrefix: "/v1"},
 		"vercel":      {BaseURL: "https://ai-gateway.vercel.sh", APIFormat: "openai", PathPrefix: "/v1"},
+		"orcarouter":  {BaseURL: "https://api.orcarouter.ai", APIFormat: "openai", PathPrefix: "/v1"},
 		"telnyx":      {BaseURL: "https://api.telnyx.com/v2/ai", APIFormat: "openai", PathPrefix: "/openai"},
 		"api-route":   {BaseURL: "https://global.api-route.com", APIFormat: "openai", PathPrefix: "/v1"},
+		"atlascloud":  {BaseURL: "https://api.atlascloud.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"nodecode":    {BaseURL: "https://api.nodecode.ai", APIFormat: "openai", PathPrefix: "/v1"},
 		"azure":       {BaseURL: "", APIFormat: "azure", PathPrefix: ""},
+		"twelvelabs":  {BaseURL: "https://api.twelvelabs.io/v1.3", APIFormat: "twelvelabs", PathPrefix: ""},
 	}
 
 	// Verify every expected provider is present with the correct values.

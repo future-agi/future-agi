@@ -11,7 +11,9 @@ from ee.agenthub.synthetic_data_agent.synthetic_data_agent import SyntheticDataA
 @pytest.mark.parametrize(
     "contents", [[], [None]], ids=["transport-retry", "json-repair"]
 )
-def test_empty_generation_can_recover(contents):
+def test_empty_generation_can_recover(contents, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
+
     def reply(texts):
         choices = [SimpleNamespace(message=SimpleNamespace(content=t)) for t in texts]
         return SimpleNamespace(choices=choices)

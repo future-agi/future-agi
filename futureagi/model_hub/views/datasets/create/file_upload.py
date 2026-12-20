@@ -1,6 +1,7 @@
 # Removed ThreadPoolExecutor import to avoid gevent conflicts
 import json
 import os
+import re
 import tempfile
 import traceback
 import uuid
@@ -14,7 +15,7 @@ from django.db.models import Q
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.generics import CreateAPIView
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -45,7 +46,7 @@ from model_hub.utils.file_reader import FileProcessor
 from model_hub.validators import dataset_validators
 from model_hub.views.utils.dataset_limit import (
     dataset_add_refusal,
-    dataset_row_limit_reached_response,
+    dataset_row_add_refusal,
 )
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
@@ -53,6 +54,7 @@ from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.base_viewset import no_workspace_q
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.storage import (
@@ -141,6 +143,23 @@ def normalize_cell_value(value):
         return str(value)
 
 
+# What a stored dataset file's name keeps of the uploaded one.
+_KEY_NAME_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def dataset_file_key(organization_id, file_name: str) -> str:
+    """The key an uploaded dataset file is stored under:
+    ``datasets/<organization>/<uuid>/<name>``. The name is the uploaded one
+    with each character other than an ASCII letter, a digit, ``.``, ``-`` or
+    ``_`` written as ``_``, so the stored URL gives the same key back
+    (``tfc.utils.storage_client.extract_object_key`` reads no ``?``, ``%``
+    or backslash). The uploaded name itself is kept on the dataset."""
+    name: str = _KEY_NAME_UNSAFE.sub("_", str(file_name or ""))
+    if not name.strip("."):
+        name = "file"
+    return f"datasets/{organization_id}/{uuid.uuid4()}/{name}"
+
+
 def upload_file_to_minio(file_obj, object_key, org_id=None):
     """Upload file to Minio and return the URL"""
     try:
@@ -203,14 +222,77 @@ def upload_file_to_minio(file_obj, object_key, org_id=None):
         raise
 
 
-def download_file_from_minio(file_url, original_filename=None):
-    """Download file from Minio URL to a temporary file"""
+def queued_import_key(
+    file_url: str, original_filename: str | None, bucket_name: str
+) -> str | None:
+    """The key of a dataset file an earlier release stored under its uploaded
+    name as it was (``datasets/<organization>/<uuid>/<name>``) and queued for
+    import by that URL, when the name holds a literal ``?`` or ``%`` (such as
+    ``%2E`` or ``%2f``): ``extract_object_key`` rejects raw query markers and
+    encoded dot/separator sequences.
+
+    Only literal ``?`` and ``%`` inside the leaf filename are accounted for.
+    The same URL with ``%`` written ``%25`` and ``?`` written ``%3F`` in the
+    leaf name must give a key under the rules every stored URL is read with
+    (``extract_object_key``: our storage, the bucket, no user name, no query,
+    no encoded separator or dot segment in the folder path), in that layout and
+    ending in the encoded name. The key is then the stored one, with the leaf
+    name restored. None otherwise."""
+    name: str = str(original_filename or "")
+    if (
+        ("?" not in name and "%" not in name)
+        or "/" in name
+        or "\\" in name
+        or name in (".", "..")
+        or not str(file_url).endswith(f"/{name}")
+    ):
+        return None
+    encoded: str = name.replace("%", "%25").replace("?", "%3F")
+    url: str = str(file_url)[: -len(name)] + encoded
+    key: str | None = extract_object_key(url, bucket_name)
+    if key is None or not key.endswith(f"/{encoded}"):
+        return None
+    folder: str = key[: -len(encoded)]
+    parts: list[str] = folder.split("/")
+    if len(parts) != 4 or parts[0] != "datasets" or parts[3] != "":
+        return None
+    return folder + name
+
+
+def dataset_file_of_organization(object_key: str, organization_id) -> bool:
+    """Whether ``object_key`` is a dataset file uploaded for
+    ``organization_id``: exactly ``datasets/<organization>/<folder>/<name>``
+    (dataset_file_key) under that organization's id as written. False when
+    no organization is given."""
+    if not isinstance(organization_id, str | uuid.UUID) or not str(organization_id):
+        return False
+    parts: list[str] = str(object_key or "").split("/")
+    return (
+        len(parts) == 4
+        and parts[0] == "datasets"
+        and parts[1] == str(organization_id)
+        and all(parts[2:])
+    )
+
+
+def download_file_from_minio(file_url, original_filename=None, *, organization_id):
+    """Download a dataset file of ``organization_id`` from its storage URL to
+    a temporary file. The key, read from the URL or from an import an earlier
+    release queued (queued_import_key), must be a dataset file of that
+    organization (dataset_file_of_organization); nothing is read otherwise."""
     try:
         bucket_name = UPLOAD_BUCKET_NAME
         minio_client = get_storage_client()
 
-        # Extract object key from URL (supports S3, GCS, and local formats)
-        object_key = extract_object_key(file_url, bucket_name)
+        # Extract object key from URL (supports S3, GCS, and local formats). An
+        # import queued by an earlier release may name a file with a "?".
+        object_key = extract_object_key(file_url, bucket_name) or queued_import_key(
+            file_url, original_filename, bucket_name
+        )
+        if not object_key:
+            raise ValueError("Storage URL does not contain an object key")
+        if not dataset_file_of_organization(object_key, organization_id):
+            raise ValueError("Dataset file is not available to this organization")
 
         # Preserve file extension from original filename
         file_extension = ""
@@ -424,7 +506,9 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
         dataset.save()
 
         # Download file from Minio to temporary location
-        temp_file_path = download_file_from_minio(file_url, original_filename)
+        temp_file_path = download_file_from_minio(
+            file_url, original_filename, organization_id=dataset.organization_id
+        )
 
         try:
             # Process the file
@@ -450,9 +534,15 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
 
             data.columns = data.columns.str.strip()
 
-            # Strip whitespace and convert empty strings to None (pandas will convert to NaN)
-            # This ensures empty cells are properly handled as null values instead of empty strings
+            # Convert empty or whitespace-only strings to None (pandas will convert to NaN)
+            # while preserving legitimate leading/trailing whitespace in non-empty cells
+            # so persisted text values match the upload preview parser.
             def process_value(x):
+                if isinstance(x, str):
+                    return None if x.strip() == "" else x
+                return x
+
+            def strip_value(x):
                 if isinstance(x, str):
                     stripped = x.strip()
                     return None if stripped == "" else stripped
@@ -472,7 +562,10 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
             # Prepare columns
             for column_name in data.columns:
                 column_id = uuid.uuid4()
-                data_type = determine_data_type(data[column_name])
+                stripped_column = data[column_name].map(strip_value)
+                data_type = determine_data_type(stripped_column)
+                if data_type != DataTypeChoices.TEXT.value:
+                    data[column_name] = stripped_column
                 status = StatusType.RUNNING.value
                 if data_type in [
                     DataTypeChoices.IMAGE.value,
@@ -1076,15 +1169,15 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                     config={"total_rows": rows_in_dataset},
                     workspace=workspace,
                 )
-                if (
-                    call_log_row is None
-                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-                ):
-                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
+                row_refusal = dataset_row_add_refusal(
+                    call_log_row, ROW_LIMIT_REACHED_MESSAGE
+                )
+                if row_refusal is not None:
+                    return row_refusal
 
             # Upload file to Minio immediately
             _org = organization
-            file_key = f"datasets/{_org.id}/{uuid.uuid4()}/{file.name}"
+            file_key = dataset_file_key(_org.id, file.name)
             file_url = upload_file_to_minio(file, file_key, org_id=str(_org.id))
             logger.info(f"File uploaded to Minio: {file_url}")
             logger.info(f"File key: {file_key}")

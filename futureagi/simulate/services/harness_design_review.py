@@ -37,7 +37,8 @@ STATUSES = (AWAITING_APPROVAL, APPROVED, DISCARDED)
 AWAITING_STAGE = "awaiting_approval"
 DISCARD_REASON = "design_discarded"
 
-OPS = ("remove", "edit")
+OPS = ("remove", "edit", "add")
+MAX_RULE_CHARS = 2000
 COLLECTIONS = {
     "table": "tables",
     "tool": "tools",
@@ -523,50 +524,128 @@ def reading_version_id(job_id: str) -> str | None:
     return str(waiting[1].get("agent_version_id") or "") or None
 
 
+def any_reading_waiting(version_id: str, *, job_id: str) -> bool:
+    """True while ``job_id`` or any sibling build in its organization is still
+    waiting on an agent reading for ``version_id``."""
+    if reading_version_id(job_id) == str(version_id):
+        return True
+    org_id = (
+        HostedHarnessJob.no_workspace_objects.filter(id=job_id)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
+    if org_id is None:
+        return False
+    return bool(_readings_of([str(version_id)], {str(org_id)}).exists())
+
+
 def _readings_of(version_ids: list[str], organization_ids: set[str]):
-    return HostedHarnessJob.no_workspace_objects.filter(
-        organization_id__in=organization_ids,
-        state=HostedHarnessJob.State.RECEIVED,
-        deleted=False,
-        payload__metadata__design_review__status=READING,
-        payload__metadata__design_review__agent_version_id__in=version_ids,
-    ).order_by("created_at")
+    return (
+        HostedHarnessJob.no_workspace_objects.filter(
+            organization_id__in=organization_ids,
+            state=HostedHarnessJob.State.RECEIVED,
+            deleted=False,
+            payload__metadata__design_review__status=READING,
+            payload__metadata__design_review__agent_version_id__in=version_ids,
+        )
+        .select_related("workspace")
+        .order_by("created_at")
+    )
 
 
-def reading_environment(
-    version_id: Any, *, organization_id: Any, exclude_job_id: Any = None
-) -> dict[str, str] | None:
-    """The environment of the version's own organization still reading this
-    version, if one is."""
+def _workspaces_of(workspace_ids: set[str]) -> dict[str, Any]:
+    from accounts.models import Workspace
+
+    if not workspace_ids:
+        return {}
+    return {
+        str(workspace.id): workspace
+        for workspace in Workspace.no_workspace_objects.filter(pk__in=workspace_ids)
+    }
+
+
+def _reader(
+    job: HostedHarnessJob, workspace_id: Any, workspace: Any
+) -> dict[str, str | None]:
     from simulate.services.harness_environment import environment_name
 
-    jobs = _readings_of([str(version_id)], {str(organization_id)})
-    if exclude_job_id is not None:
-        jobs = jobs.exclude(id=exclude_job_id)
-    job = jobs.first()
-    if job is None:
-        return None
+    if workspace_id is None:
+        in_scope = job.workspace_id is None
+    elif workspace is None:
+        in_scope = False
+    elif workspace.organization_id != job.organization_id:
+        in_scope = False
+    else:
+        job_workspace = job.workspace
+        in_scope = job.workspace_id == workspace.id or (
+            workspace.is_default
+            and (
+                job_workspace is None
+                or (
+                    job_workspace.is_default
+                    and job_workspace.organization_id == job.organization_id
+                )
+            )
+        )
+    if not in_scope:
+        return {"id": None, "name": None}
     return {"id": str(job.id), "name": environment_name(job)}
 
 
-def reading_environments(versions: list[Any]) -> dict[str, dict[str, str]]:
-    """For each of these versions an environment of its own organization is still
-    reading, that environment."""
-    from simulate.services.harness_environment import environment_name
+def reading_environment(
+    version_id: Any,
+    *,
+    organization_id: Any,
+    workspace_id: Any,
+    exclude_job_id: Any = None,
+) -> dict[str, str | None] | None:
+    """The environment of the version's own organization still reading this
+    version, if one is, named only when it is in the version's workspace."""
+    jobs = _readings_of([str(version_id)], {str(organization_id)})
+    if exclude_job_id is not None:
+        jobs = jobs.exclude(id=exclude_job_id)
+    jobs = list(jobs)
+    if not jobs:
+        return None
+    workspaces = _workspaces_of({str(workspace_id)} if workspace_id else set())
+    workspace = workspaces.get(str(workspace_id))
+    readers = [_reader(job, workspace_id, workspace) for job in jobs]
+    return next((reader for reader in readers if reader["id"]), readers[0])
 
-    found: dict[str, dict[str, str]] = {}
-    owners = {str(version.id): str(version.organization_id) for version in versions}
+
+def reading_environments(versions: list[Any]) -> dict[str, dict[str, str | None]]:
+    """For each of these versions an environment of its own organization is still
+    reading, that environment, named only when it is in the version's workspace."""
+    found: dict[str, dict[str, str | None]] = {}
+    owners = {str(version.id): version for version in versions}
     if not owners:
         return found
-    for job in _readings_of(list(owners), set(owners.values())):
+    jobs = list(
+        _readings_of(
+            list(owners), {str(version.organization_id) for version in versions}
+        )
+    )
+    if not jobs:
+        return found
+    workspaces = _workspaces_of(
+        {str(version.workspace_id) for version in versions if version.workspace_id}
+    )
+    for job in jobs:
         version_id = str(
             ((job.payload or {}).get("metadata") or {})
             .get(REVIEW_KEY, {})
             .get("agent_version_id")
         )
-        if owners.get(version_id) != str(job.organization_id):
+        version = owners.get(version_id)
+        if version is None or str(version.organization_id) != str(job.organization_id):
             continue
-        found.setdefault(version_id, {"id": str(job.id), "name": environment_name(job)})
+        if (found.get(version_id) or {}).get("id"):
+            continue
+        found[version_id] = _reader(
+            job,
+            version.workspace_id,
+            workspaces.get(str(version.workspace_id)),
+        )
     return found
 
 
@@ -604,6 +683,11 @@ def _close_reading(
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     project_terminal_job_onto_run(job, now)
     logger.info("design_reading_failed", environment_id=str(job.id), code=code)
 
@@ -807,6 +891,20 @@ def _effective(proposal: dict[str, Any], edits: list[dict[str, Any]]) -> dict[st
         for item in view.get(key) or []
     }
     for edit in edits:
+        if edit["op"] == "add" and edit["kind"] == "rule":
+            rule_id = str(edit.get("id") or "")
+            if rule_id and ("rule", rule_id) not in by_id:
+                added_rule = {
+                    "id": rule_id,
+                    "text": edit["text"],
+                    "source": "your_change",
+                    "removed": False,
+                    "edited": True,
+                    "original_text": None,
+                }
+                view.setdefault("rules", []).append(added_rule)
+                by_id[("rule", rule_id)] = added_rule
+            continue
         item = by_id.get((edit["kind"], edit.get("id")))
         if item is None:
             continue
@@ -1051,6 +1149,27 @@ def _require_open(review: dict[str, Any]) -> None:
 
 def _validate(view: dict[str, Any], edit: dict[str, Any]) -> None:
     op, kind = edit["op"], edit["kind"]
+    if op == "add":
+        if kind != "rule":
+            raise HostedHarnessError(
+                "design_edit_invalid",
+                "Only rules can be added; other changes go through the builder",
+                status_code=422,
+            )
+        rule_text = str(edit.get("text") or "").strip()
+        if not rule_text:
+            raise HostedHarnessError(
+                "design_edit_invalid",
+                "The rule needs some text",
+                status_code=422,
+            )
+        if len(rule_text) > MAX_RULE_CHARS:
+            raise HostedHarnessError(
+                "design_edit_invalid",
+                f"A rule can be at most {MAX_RULE_CHARS} characters",
+                status_code=422,
+            )
+        return
     if op == "edit" and kind != "rule":
         raise HostedHarnessError(
             "design_edit_invalid",
@@ -1109,8 +1228,13 @@ def add_edit(
     with transaction.atomic():
         locked, review = _locked(job)
         _require_open(review)
-        record: dict[str, Any] = {"op": op, "kind": kind, "id": str(item_id)}
-        if op == "edit":
+        resolved_id = (
+            f"rule-added-{uuid.uuid4().hex[:12]}"
+            if op == "add"
+            else str(item_id).strip()
+        )
+        record: dict[str, Any] = {"op": op, "kind": kind, "id": resolved_id}
+        if op in ("edit", "add"):
             record["text"] = str(text or "").strip()
         edits = [
             one
@@ -1510,6 +1634,13 @@ def approve(
                     "approved_seed_key": seed_key,
                 },
             )
+            # The approval starts a new build under this job's id: what an earlier
+            # attempt's lapsed lease left must not carry its place into it.
+            from simulate.services.sandbox_admission import (
+                fence_lapsed_hosted_job_slots,
+            )
+
+            fence_lapsed_hosted_job_slots(locked.id)
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = AWAITING_REVIEW if sourced else "queued"
             locked.save(

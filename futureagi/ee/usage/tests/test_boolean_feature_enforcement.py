@@ -223,7 +223,13 @@ class TestBooleanFeatureEnforcement:
         mock_org = MagicMock()
         mock_org.id = "org-1"
 
-        for level in (Level.OWNER, Level.ADMIN, Level.MEMBER, Level.VIEWER):
+        for level in (
+            Level.OWNER,
+            Level.ADMIN,
+            Level.MEMBER,
+            Level.OPERATOR,
+            Level.VIEWER,
+        ):
             request = MagicMock()
             request.data = {"user_id": "u-1", "org_level": level}
             request.validated_data = {"user_id": "u-1", "org_level": level}
@@ -278,12 +284,20 @@ class TestBooleanFeatureEnforcement:
         for ws_level in (
             Level.WORKSPACE_ADMIN,
             Level.WORKSPACE_MEMBER,
+            Level.WORKSPACE_OPERATOR,
             Level.WORKSPACE_VIEWER,
         ):
             request = MagicMock()
             request.data = {"user_id": "u-1", "ws_level": ws_level}
             request.validated_data = {"user_id": "u-1", "ws_level": ws_level}
             request.user = MagicMock()
+            target_seat = MagicMock(
+                user_id="u-1",
+                workspace_id=mock_ws.id,
+                is_active=True,
+                deleted=False,
+                level_or_legacy=Level.WORKSPACE_MEMBER,
+            )
 
             with (
                 patch("accounts.views.rbac_views.resolve_org", return_value=mock_org),
@@ -304,17 +318,23 @@ class TestBooleanFeatureEnforcement:
                 ),
                 # The view looks up and locks the target before it decides;
                 # this test needs no database, so those steps are stubbed.
-                patch("accounts.views.rbac_views.User.objects.filter"),
+                patch("accounts.views.rbac_views.User.objects.filter") as mock_users,
                 patch(
-                    "accounts.views.rbac_views.lock_account_and_membership",
-                    return_value=MagicMock(level_or_legacy=Level.MEMBER),
+                    "accounts.views.rbac_views.member_role_service.lock_member_role_rows",
+                    return_value=MagicMock(
+                        active_by_id={request.user.pk: True},
+                        org_memberships=[],
+                        workspace_seats=[target_seat],
+                    ),
                 ),
                 patch(
-                    "accounts.views.rbac_views.WorkspaceMembership.no_workspace_objects.select_for_update"
+                    "accounts.views.rbac_views.member_role_service.locked_org_level",
+                    return_value=Level.OWNER,
                 ),
                 patch("accounts.views.rbac_views.transaction.atomic"),
                 patch("accounts.views.rbac_views.log_audit"),
             ):
+                mock_users.return_value.first.return_value = MagicMock(pk="u-1")
                 mock_org_filter.return_value.first.return_value = MagicMock(
                     level_or_legacy=Level.MEMBER
                 )
@@ -507,7 +527,7 @@ class TestBooleanFeatureEnforcement:
 
         view = WorkspaceMemberRoleUpdateAPIView()
         request = MagicMock()
-        request.data = {"user_id": "u-1", "ws_level": 2}
+        request.data = {"user_id": "u-1", "ws_level": 5}
 
         mock_org = MagicMock()
         mock_org.id = "org-1"

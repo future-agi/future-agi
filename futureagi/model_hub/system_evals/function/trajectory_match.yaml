@@ -1,5 +1,6 @@
 eval_id: 175
 name: trajectory_match
+display_name: "Trajectory Match"
 description: Validates agent action/tool call sequences. Supports strict (same order), unordered (any order), subset (expected
   in actual), and superset (actual in expected) matching modes.
 criteria: Measures how well an agent's actual execution trajectory matches the expected sequence of actions.

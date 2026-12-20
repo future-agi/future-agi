@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from statistics import median
+from time import perf_counter
+from unittest.mock import patch
 
 import pytest
 from django.core.cache import cache
@@ -28,7 +31,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.models.agent_definition import ProviderCredentials
-from simulate.services import rl_sessions
+from simulate.services import harness_environment, rl_sessions
 from simulate.services.harness_environment import status_counts
 from simulate.services.run_reliability_v3 import scenario_ref
 from simulate.services.run_results_v3_queries import (
@@ -79,14 +82,17 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
     from collections import Counter
 
     from simulate.services.run_reliability_v3 import (
+        rollup_trial_outcome,
         run_ended,
         scenario_counts,
         scenario_result,
+        stopped_skip_expression,
         trial_pass_from,
     )
 
     calls_qs = run_calls_queryset(execution).annotate(
         result_environment_error=_environment_error(),
+        result_stopped_skip=stopped_skip_expression(),
         result_scenario_ref=scenario_ref(),
     )
     if exclude_call_ids:
@@ -95,6 +101,7 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
         calls_qs.values(
             "result_outcome",
             "result_environment_error",
+            "result_stopped_skip",
             "result_scenario_ref",
             "call_metadata",
         )
@@ -104,10 +111,12 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
     not_comparable = 0
     env_errors = 0
     by_scenario: dict[str, list[str]] = {}
+    by_scenario_rollup: dict[str, list[str]] = {}
     for row in call_rows:
         outcome = row["result_outcome"]
+        is_env_error = bool(row["result_environment_error"])
         all_outcomes[outcome] += 1
-        if row["result_environment_error"]:
+        if is_env_error:
             env_errors += 1
         meta = row["call_metadata"] if isinstance(row["call_metadata"], dict) else {}
         trial_state = meta.get(TRIAL_STATE_KEY)
@@ -117,7 +126,15 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
             not_comparable += 1
         else:
             comparable[outcome] += 1
-        by_scenario.setdefault(str(row["result_scenario_ref"]), []).append(outcome)
+        ref = str(row["result_scenario_ref"])
+        by_scenario.setdefault(ref, []).append(outcome)
+        by_scenario_rollup.setdefault(ref, []).append(
+            rollup_trial_outcome(
+                outcome,
+                environment_error=is_env_error,
+                stopped_skip=bool(row["result_stopped_skip"]),
+            )
+        )
 
     passed = all_outcomes["passed"]
     graded_failed = all_outcomes["failed"] + max(all_outcomes["error"] - env_errors, 0)
@@ -125,9 +142,10 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
     return {
         "trial_pass": trial_pass_from(comparable, not_comparable),
         "scenario_outcomes": by_scenario,
+        "scenario_rollup_outcomes": by_scenario_rollup,
         "scenario_counts": scenario_counts(
             scenario_result(outcomes, ended=run_ended(execution))
-            for outcomes in by_scenario.values()
+            for outcomes in by_scenario_rollup.values()
         ),
         "graded_passed": passed,
         "graded_measured": measured,
@@ -258,6 +276,13 @@ def test_scan_run_verdicts_matches_sql_read_model_in_one_bounded_query(
                 "harness_scenario_key": f"sc-{idx}-nc",
             },
         )
+        # 6) Non-hosted errored call (counted as failed in scenario rollups)
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.FAILED,
+            call_metadata={"harness_scenario_key": f"sc-{idx}-non-hosted-err"},
+        )
 
     specs = live_eval_specs_by_run_test({e.run_test_id for e in executions})
     with CaptureQueriesContext(connection) as captured:
@@ -277,6 +302,9 @@ def test_scan_run_verdicts_matches_sql_read_model_in_one_bounded_query(
         assert {k: sorted(v) for k, v in actual["scenario_outcomes"].items()} == {
             k: sorted(v) for k, v in expected["scenario_outcomes"].items()
         }
+        assert {
+            k: sorted(v) for k, v in actual["scenario_rollup_outcomes"].items()
+        } == {k: sorted(v) for k, v in expected["scenario_rollup_outcomes"].items()}
 
     # Verify exclude_call_ids matches the SQL reference too.
     assert excluded_call_id is not None
@@ -372,6 +400,62 @@ def test_harness_environments_list_bounds_sql_size_and_skips_verdict_scan_when_w
     assert verdict_scans == [], "Warm environments list should not re-scan eval_outputs"
 
 
+@pytest.mark.benchmark
+def test_environment_list_timing(auth_client, organization, workspace):
+    agent = _agent(organization, workspace, "Northwind")
+    for minute in range(30):
+        job = _environment(agent, minute)
+        if minute:
+            _set(job, state=HostedHarnessJob.State.COMPLETED)
+        else:
+            assert job.state == HostedHarnessJob.State.RECEIVED
+        _run_of(job, minute + 30, ["s1"])
+
+    expected = _get(auth_client, workspace)["status_counts"]
+    assert expected["completed"] == 29 and expected["building"] == 1
+    assert sum(expected.values()) == 30
+    times = []
+    for _ in range(50):
+        start = perf_counter()
+        body = _get(auth_client, workspace)
+        times.append(1000 * (perf_counter() - start))
+        assert body["status_counts"] == expected
+    print(f"50 calls, median {median(times):.1f} ms, p95 {sorted(times)[47]:.1f} ms")
+
+
+def test_list_builds_source_predicates_once_with_one_received_job(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    received = _payload(_environment(agent, 0), data="x" * 256_000)
+    for minute in range(1, 31):
+        _run_of(received, minute, ["s1"])
+
+    def check_page(completed, **params):
+        with patch.object(
+            harness_environment,
+            "_active_source_review_in",
+            wraps=harness_environment._active_source_review_in,
+        ) as build:
+            body = _get(auth_client, workspace, limit=30, **params)
+
+        assert build.call_count <= 5
+        counts = body["status_counts"]
+        assert counts["building"] == 1
+        assert counts["completed"] == completed
+        assert sum(counts.values()) == completed + 1
+        rows = {row["id"]: row for row in body["results"]}
+        assert len(rows) == (1 if params else completed + 1)
+        assert rows[str(received.id)]["status"] == "building"
+        assert rows[str(received.id)]["runs_count"] == 30
+
+    check_page(0)
+    for minute in range(1, 30):
+        _set(_environment(agent, minute), state=HostedHarnessJob.State.COMPLETED)
+    check_page(29)
+    check_page(29, status="building")
+
+
 def test_status_counts_fast_path_for_terminal_only_and_parity_with_in_flight(
     organization, workspace
 ):
@@ -385,9 +469,13 @@ def test_status_counts_fast_path_for_terminal_only_and_parity_with_in_flight(
     scoped = HostedHarnessJob.no_workspace_objects.filter(
         organization=organization, workspace=workspace, environment__isnull=True
     )
-    with CaptureQueriesContext(connection) as terminal_queries:
+    with (
+        CaptureQueriesContext(connection) as terminal_queries,
+        patch.object(harness_environment, "_active_source_review_in") as build,
+    ):
         terminal_counts = status_counts(scoped)
 
+    build.assert_not_called()
     assert len(terminal_queries.captured_queries) == 1
     assert terminal_counts == {
         "reading": 0,

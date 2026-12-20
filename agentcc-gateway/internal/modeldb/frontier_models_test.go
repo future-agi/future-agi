@@ -139,18 +139,40 @@ func TestFrontierModelsBundledCompletenessAndPricing(t *testing.T) {
 		}
 	}
 
-	// Verify provider-qualified fallback aliases resolve cleanly.
+	// Verify primary provider-qualified aliases resolve cleanly and fallback
+	// chains remain available via ResolveFallbackChain without synthesizing
+	// unsourced third-party prices.
 	for _, qualified := range []string{
-		"bedrock/claude-sonnet-4-5",
-		"vertex/gemini-3-pro",
-		"azure/gpt-5",
-		"together/qwen3-235b",
-		"fireworks/llama-4-maverick",
-		"groq/llama-3.3-70b",
+		"anthropic/claude-sonnet-4-5",
+		"gemini/gemini-3-pro",
+		"openai/gpt-5",
 		"deepseek/deepseek-r1",
 	} {
 		if info, ok := db.Get(qualified); !ok || !info.Pricing.HasPricing() {
-			t.Errorf("qualified alias %q missing or unpriced", qualified)
+			t.Errorf("primary qualified alias %q missing or unpriced", qualified)
+		}
+	}
+	// Unsourced fallback aliases must NOT inherit first-party prices.
+	rawLite, err := parseLiteLLM(liteLLMData)
+	if err != nil {
+		t.Fatalf("parseLiteLLM: %v", err)
+	}
+	for _, alias := range []string{"openrouter/grok-4", "azure/grok-4"} {
+		if _, inLite := rawLite[alias]; !inLite {
+			if info, ok := BundledModels[alias]; ok && info.Pricing.HasPricing() {
+				t.Errorf("fallback alias %q inherited unsourced pricing %+v", alias, info.Pricing)
+			}
+		}
+	}
+	for _, spec := range frontierModelSpecs {
+		for _, fb := range spec.FallbackProviders {
+			alias := fb + "/" + spec.ID
+			if _, inLite := rawLite[alias]; fb == spec.Provider || inLite {
+				continue
+			}
+			if info, ok := BundledModels[alias]; ok && info.Pricing.HasPricing() {
+				t.Errorf("fallback alias %q inherited unsourced pricing %+v", alias, info.Pricing)
+			}
 		}
 	}
 
@@ -208,5 +230,74 @@ func TestModelDBBundledFreshnessAndFrontierAgreement(t *testing.T) {
 	}
 	if checked < 20 {
 		t.Fatalf("expected >=20 frontier specs matched against litellm.json, got %d", checked)
+	}
+}
+
+func TestFrontierCatalogDeprecationsAndUnsourcedFallbackIsolation(t *testing.T) {
+	db := New(BundledModels, nil)
+
+	wantDeprecated := map[string]string{
+		"gpt-5":             "2026-12-11",
+		"gpt-5-mini":        "2026-12-11",
+		"gpt-5-nano":        "2026-12-11",
+		"o3":                "2026-12-11",
+		"o3-mini":           "2026-10-23",
+		"grok-4":            "2026-05-15",
+		"grok-3":            "2026-05-15",
+		"grok-3-mini":       "2026-02-28",
+		"claude-3-7-sonnet": "2026-02-19",
+		"claude-3-5-sonnet": "2025-10-01",
+		"claude-3-5-haiku":  "2025-10-01",
+		"gemini-2.5-pro":    "2026-10-20",
+	}
+	byID := make(map[string]*ModelInfo)
+	for _, item := range FrontierCatalog() {
+		byID[item.ID] = item
+	}
+	for _, currentID := range []string{"gpt-6-luna", "gpt-6.1-terra", "gpt-5.4", "gpt-5.4-mini", "gpt-6.2-sol", "claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2", "gemini-4-argon", "grok-4.7"} {
+		item, ok := byID[currentID]
+		if !ok || !item.Pricing.HasPricing() {
+			t.Errorf("FrontierCatalog[%q] missing or unpriced", currentID)
+		} else if item.DeprecationDate != "" {
+			t.Errorf("FrontierCatalog[%q] unexpectedly deprecated (%q)", currentID, item.DeprecationDate)
+		}
+	}
+	for id, wantDate := range wantDeprecated {
+		item, ok := byID[id]
+		if !ok {
+			t.Errorf("FrontierCatalog[%q] missing", id)
+			continue
+		}
+		if item.DeprecationDate != wantDate {
+			t.Errorf("FrontierCatalog[%q].DeprecationDate = %q, want %q", id, item.DeprecationDate, wantDate)
+		}
+	}
+
+	// CalculateProviderCost must refuse unsourced cross-vendor fallback pricing
+	// while keeping exact 0%% catalog pricing on the vendor or reseller own entry.
+	for _, tc := range []struct{ model, provider string }{
+		{"grok-4", "azure"},
+		{"grok-4", "openrouter"},
+		{"openrouter/grok-4", "openrouter"},
+		{"xai/grok-4", "openrouter"},
+		{"claude-sonnet-4.5", "azure"},
+		{"claude-sonnet-4-5", "bedrock"},
+	} {
+		if cost, ok := db.CalculateProviderCost(tc.model, tc.provider, "", 1_000_000, 1_000_000, CostOptions{}); ok || cost != 0 {
+			t.Errorf("CalculateProviderCost(%q, %q) = (%v, %t), want unpriced cross-vendor fallback", tc.model, tc.provider, cost, ok)
+		}
+	}
+	for _, tc := range []struct {
+		model, provider string
+		wantCost        float64
+	}{
+		{"xai/grok-4", "xai", 0.0375},
+		{"grok-4", "xai", 0.0375},
+		{"x-ai/grok-4", "openrouter", 0.18},
+		{"claude-sonnet-4.5", "anthropic", 0.18},
+	} {
+		if cost, ok := db.CalculateProviderCost(tc.model, tc.provider, "", 10_000, 10_000, CostOptions{}); !ok || math.Abs(cost-tc.wantCost) > 1e-6 {
+			t.Errorf("CalculateProviderCost(%q, %q) = (%v, %t), want %v", tc.model, tc.provider, cost, ok, tc.wantCost)
+		}
 	}
 }

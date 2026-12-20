@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "usgs-hazards-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "USGS Earthquakes & Water MCP"
 description: "Monitor real-time global seismic earthquake feeds, river gauges, and elevation via USGS MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://earthquake.usgs.gov/fdsnws/event/1/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://earthquake.usgs.gov/fdsnws/event/1/"

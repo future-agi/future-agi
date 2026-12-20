@@ -30,7 +30,9 @@ export default function LivePlaygroundPanel({ deployment }) {
   const isHealthy =
     Boolean(deployment?.id) &&
     !deployment?.stopped &&
-    (depStatus === "live" || depStatus === "running" || depStatus === "healthy");
+    (depStatus === "live" ||
+      depStatus === "running" ||
+      depStatus === "healthy");
   const hasCanary = Boolean(
     deployment?.canary && deployment.canary.status === "active",
   );
@@ -88,7 +90,16 @@ export default function LivePlaygroundPanel({ deployment }) {
         spans: Array.isArray(data?.spans) ? data.spans : [],
       });
     } catch (err) {
-      setInvokeError(err?.message || "Deployment invocation failed.");
+      // 501: the runtime does not serve the playground; show its own
+      // (customer-safe) explanation rather than a generic failure.
+      if (err?.status === 501) {
+        setInvokeError(
+          err?.message ||
+            "This deployment does not support the playground yet (HTTP 501).",
+        );
+      } else {
+        setInvokeError(err?.message || "Deployment invocation failed.");
+      }
     } finally {
       setRunning(false);
     }
@@ -135,7 +146,14 @@ export default function LivePlaygroundPanel({ deployment }) {
             onSubmit={handleInvoke}
             sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}
           >
-            <Box sx={{ display: "flex", alignItems: "flex-end", gap: 1, flexWrap: "wrap" }}>
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "flex-end",
+                gap: 1,
+                flexWrap: "wrap",
+              }}
+            >
               <TextField
                 select
                 size="small"
@@ -147,7 +165,8 @@ export default function LivePlaygroundPanel({ deployment }) {
                 inputProps={{ "data-testid": "playground-lane-select" }}
               >
                 <MenuItem value="stable">
-                  Stable ({deployment?.liveRevision || deployment?.revision || "—"})
+                  Stable (
+                  {deployment?.liveRevision || deployment?.revision || "—"})
                 </MenuItem>
                 {hasCanary && (
                   <MenuItem value="canary">
@@ -174,7 +193,7 @@ export default function LivePlaygroundPanel({ deployment }) {
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               disabled={!isHealthy}
-              InputProps={{ sx: { px: 1.5, py: 1 } }}
+              sx={{ "& .MuiInputBase-input": { px: 1.5, py: 1 } }}
               inputProps={{
                 "aria-label": "Playground prompt",
                 "data-testid": "playground-prompt-input",
@@ -231,112 +250,107 @@ export default function LivePlaygroundPanel({ deployment }) {
           {/* Right: Live traceAI spans & evals */}
           <Box
             data-testid="playground-trace-pane"
+            sx={{
+              display: "flex",
+              p: 1.5,
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: 1,
+              bgcolor: "background.default",
+              flexDirection: "column",
+              gap: 1.25,
+            }}
+          >
+            <Box
               sx={{
                 display: "flex",
-                p: 1.5,
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: 1,
-                bgcolor: "background.default",
-                flexDirection: "column",
-                gap: 1.25,
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 0.75,
               }}
             >
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  flexWrap: "wrap",
-                  gap: 0.75,
-                }}
-              >
-                <Typography typography="s2" fontWeight={600}>
-                  traceAI live spans
-                </Typography>
-                {run && (run.tokensIn !== null || run.tokensOut !== null) && (
-                  <Typography
-                    typography="s3"
-                    color="text.secondary"
-                    sx={{ fontVariantNumeric: "tabular-nums" }}
-                  >
-                    {run.tokensIn ?? 0} in / {run.tokensOut ?? 0} out tokens
-                  </Typography>
-                )}
-              </Box>
-              {run?.spans?.length > 0 ? (
-                <Box
-                  sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}
+              <Typography typography="s2" fontWeight={600}>
+                traceAI live spans
+              </Typography>
+              {run && (run.tokensIn !== null || run.tokensOut !== null) && (
+                <Typography
+                  typography="s3"
+                  color="text.secondary"
+                  sx={{ fontVariantNumeric: "tabular-nums" }}
                 >
-                  {run.spans.map((span) => (
-                    <Box
-                      key={span.name}
-                      sx={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 1,
-                      }}
-                    >
-                      <Typography
-                        typography="s3"
-                        sx={{ fontFamily: "monospace" }}
-                      >
-                        {span.name}
-                      </Typography>
-                      <Typography
-                        typography="s3"
-                        color="text.secondary"
-                        sx={{ fontVariantNumeric: "tabular-nums" }}
-                      >
-                        {span.ms} ms
-                      </Typography>
-                    </Box>
-                  ))}
-                </Box>
-              ) : (
-                <Typography typography="s3" color="text.secondary">
-                  {run
-                    ? "No trace spans returned for this invocation."
-                    : "Run a live request to inspect real traceAI spans and token usage."}
+                  {run.tokensIn ?? 0} in / {run.tokensOut ?? 0} out tokens
                 </Typography>
-              )}
-              {run?.evals && (
-                <Box
-                  sx={{
-                    pt: 1,
-                    borderTop: "1px solid",
-                    borderColor: "divider",
-                    display: "flex",
-                    gap: 2,
-                    flexWrap: "wrap",
-                  }}
-                >
-                  {Object.entries(run.evals).map(([key, val]) => (
-                    <Typography
-                      key={key}
-                      typography="s3"
-                      color="success.main"
-                      fontWeight={600}
-                    >
-                      {key}:{" "}
-                      {typeof val === "number"
-                        ? `${(val * 100).toFixed(0)}%`
-                        : String(val)}
-                    </Typography>
-                  ))}
-                </Box>
               )}
             </Box>
+            {run?.spans?.length > 0 ? (
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
+                {run.spans.map((span) => (
+                  <Box
+                    key={span.name}
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 1,
+                    }}
+                  >
+                    <Typography
+                      typography="s3"
+                      sx={{ fontFamily: "monospace" }}
+                    >
+                      {span.name}
+                    </Typography>
+                    <Typography
+                      typography="s3"
+                      color="text.secondary"
+                      sx={{ fontVariantNumeric: "tabular-nums" }}
+                    >
+                      {span.ms} ms
+                    </Typography>
+                  </Box>
+                ))}
+              </Box>
+            ) : (
+              <Typography typography="s3" color="text.secondary">
+                {run
+                  ? "No trace spans returned for this invocation."
+                  : "Run a live request to inspect real traceAI spans and token usage."}
+              </Typography>
+            )}
+            {run?.evals && (
+              <Box
+                sx={{
+                  pt: 1,
+                  borderTop: "1px solid",
+                  borderColor: "divider",
+                  display: "flex",
+                  gap: 2,
+                  flexWrap: "wrap",
+                }}
+              >
+                {Object.entries(run.evals).map(([key, val]) => (
+                  <Typography
+                    key={key}
+                    typography="s3"
+                    color="success.main"
+                    fontWeight={600}
+                  >
+                    {key}:{" "}
+                    {typeof val === "number"
+                      ? `${(val * 100).toFixed(0)}%`
+                      : String(val)}
+                  </Typography>
+                ))}
+              </Box>
+            )}
+          </Box>
         </Box>
       </Section>
 
       {/* Protocol Surfaces (/mcp, /a2a, SSE) */}
       {endpoints.length > 0 && (
-        <Section
-          variant="panel"
-          title="Protocol endpoints (/mcp · /a2a · SSE)"
-        >
+        <Section variant="panel" title="Protocol endpoints (/mcp · /a2a · SSE)">
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
             {endpoints.map((ep) => (
               <Box

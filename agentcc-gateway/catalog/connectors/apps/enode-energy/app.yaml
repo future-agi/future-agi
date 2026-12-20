@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "enode-energy"
-version: "1.0.0"
+version: "1.0.1"
 name: "Enode"
 description: "Connect EVs, solar inverters, home batteries, and smart chargers for grid optimization via Enode."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developers.enode.com/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.enode.com/docs"

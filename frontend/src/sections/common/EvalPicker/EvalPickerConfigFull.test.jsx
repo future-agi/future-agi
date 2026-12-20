@@ -1053,3 +1053,31 @@ describe("EvalPickerConfigFull: host default context options", () => {
     );
   });
 });
+
+describe("EvalPickerConfigFull — saved eval name in edit mode", () => {
+  const savedEval = {
+    ...DEFAULT_EVAL_DATA,
+    userEvalId: "binding-1",
+    name: "toxicity_dataset",
+  };
+  const nameInput = () =>
+    screen.findByPlaceholderText("e.g. toxicity-check, my-custom-eval");
+
+  it("lets a dataset host rename the saved eval", async () => {
+    renderConfigFull({ source: "dataset", evalData: savedEval });
+
+    const input = await nameInput();
+    await waitFor(() => expect(input).toHaveValue("toxicity_dataset"));
+    expect(input).not.toBeDisabled();
+  });
+
+  it("keeps the name locked on hosts whose edit does not rename the eval", async () => {
+    for (const source of ["simulation", "task", "experiment"]) {
+      const { unmount } = renderConfigFull({ source, evalData: savedEval });
+      const input = await nameInput();
+      await waitFor(() => expect(input).toHaveValue("toxicity_dataset"));
+      expect(input).toBeDisabled();
+      unmount();
+    }
+  });
+});

@@ -17,9 +17,15 @@ func TestValidateKeyRequiresActiveOrgMembershipForPersonalKey(t *testing.T) {
 	wsB := f.workspace(orgB, true, true, false)
 	userID := uuid.NewString()
 
-	f.exec(`INSERT INTO accounts_user (id, email, organization_id, is_active) VALUES ($1, 'member@example.com', $2, true)`, userID, orgA)
-	f.exec(`INSERT INTO accounts_organization_membership (id, user_id, organization_id, is_active, deleted) VALUES ($1, $2, $3, true, false)`, uuid.NewString(), userID, orgA)
-	f.exec(`INSERT INTO accounts_organization_membership (id, user_id, organization_id, is_active, deleted) VALUES ($1, $2, $3, true, false)`, uuid.NewString(), userID, orgB)
+	// orgA's founding user, created first, is the user orgA's system key acts
+	// as; the member whose keys this test revokes is a later user of orgA.
+	founderID := uuid.NewString()
+	f.exec(`INSERT INTO accounts_user (id, email, name, is_active, organization_id, created_at) VALUES ($1, 'founder@example.com', 'Founder', true, $2, now() - interval '1 hour')`, founderID, orgA)
+	f.exec(`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Owner', true, false, now())`, uuid.NewString(), founderID, orgA)
+
+	f.exec(`INSERT INTO accounts_user (id, email, name, is_active, organization_id, created_at) VALUES ($1, 'member@example.com', 'Member', true, $2, now())`, userID, orgA)
+	f.exec(`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Member', true, false, now())`, uuid.NewString(), userID, orgA)
+	f.exec(`INSERT INTO accounts_organization_membership (id, user_id, organization_id, role, is_active, deleted, created_at) VALUES ($1, $2, $3, 'Member', true, false, now())`, uuid.NewString(), userID, orgB)
 
 	apiA, secretA := "personal-a-"+uuid.NewString(), "secret-a-"+uuid.NewString()
 	apiB, secretB := "personal-b-"+uuid.NewString(), "secret-b-"+uuid.NewString()

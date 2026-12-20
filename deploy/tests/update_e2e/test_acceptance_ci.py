@@ -458,8 +458,18 @@ class AcceptancePlanTests(unittest.TestCase):
                 command.assert_not_called()
                 self.assertFalse((out/'source-tag').exists())
                 self.assertFalse((out/'upgrade-source.json').exists())
-                self.assertEqual(json.loads((out/'failure.json').read_bytes()),{'status':'failed','reason':reason})
-                self.assertIn('upgrade source not resolved: '+reason,stderr.getvalue())
+                self.assertEqual(
+                    json.loads((out / 'failure.json').read_bytes()),
+                    {
+                        'status': 'failed',
+                        'code': 'upgrade_source_unresolved',
+                        'error_type': 'ValueError',
+                    },
+                )
+                self.assertIn(
+                    'upgrade source not resolved: upgrade_source_unresolved (ValueError)',
+                    stderr.getvalue(),
+                )
 
     def latest_release(self, minutes_ago, **fields):
         published=datetime.now(timezone.utc)-timedelta(minutes=minutes_ago)
@@ -867,6 +877,9 @@ class AcceptancePlanTests(unittest.TestCase):
                          'scripts/update_rehearsal_usage_reference.py',
                          'scripts/update_rehearsal_call_snapshot_reference.py',
                          'scripts/update_rehearsal_test_execution_reference.py',
+                         'scripts/update_rehearsal_model_hub_reference.py',
+                         'scripts/update_rehearsal_model_hub_cell_reference.py',
+                         'scripts/update_rehearsal_inventory.py',
                          'deploy/standalone/bin/bootstrap.py'):
                 self.assertEqual(inventory[name],hashlib.sha256((ROOT/name).read_bytes()).hexdigest())
             self.assertFalse(any(name.endswith('.pyc') for name in inventory))

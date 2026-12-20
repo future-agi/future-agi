@@ -1,5 +1,6 @@
 eval_id: 121
 name: customer_agent_clarification_seeking
+display_name: "Customer Agent Clarification Seeking"
 description: Assesses if the bot seeks clarification when needed rather than guessing.
 criteria: "You are evaluating whether the agent seeks clarification when the customer's request is ambiguous.\n\n## Criteria\n\
   \n1. Ambiguity detection: The agent should identify when a message is unclear or could mean multiple things.\n   - Always:\

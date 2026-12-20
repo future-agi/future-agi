@@ -128,7 +128,7 @@ func redactAnthropicRelayedEvent(ev streaming.Event) streaming.Event {
 		return streaming.RedactErrorEvent(ev)
 	}
 	if !anthropicStreamEventNames[name] {
-		return streaming.RedactEvent(ev)
+		return streaming.RedactErrorEvent(ev)
 	}
 	return redactEventOutsideOutput(ev, func(path []string) bool {
 		return anthropicStreamOutput(name, path)

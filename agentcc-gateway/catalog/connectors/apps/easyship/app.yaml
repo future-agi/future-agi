@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "easyship"
-version: "1.0.0"
+version: "1.0.1"
 name: "Easyship"
 description: "Quote cross-border multi-carrier rates, pre-pay DDP customs taxes, and buy labels via Easyship."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.easyship.com/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.easyship.com/reference"

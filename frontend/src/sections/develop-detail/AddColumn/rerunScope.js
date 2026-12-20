@@ -7,7 +7,7 @@ export const RERUN_EVERY_ROW_LINE = "Save re-runs every row.";
  * Edit request definitions whose live backend contract accepts a `scope` field.
  * Kept empty on dev until RerunOperationRequestSerializer / EditRunPromptColumn
  * declare `scope`, so editing an existing column never sends an unknown field
- * that triggers HTTP 400 (OME-1866).
+ * that triggers HTTP 400.
  */
 export const SUPPORTED_RERUN_SCOPE_DEFINITIONS = Object.freeze([]);
 

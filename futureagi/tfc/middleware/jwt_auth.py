@@ -4,6 +4,7 @@ from urllib.parse import parse_qs, unquote, urlencode
 
 import structlog
 from channels.db import database_sync_to_async
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import close_old_connections, connection
 from django.utils import timezone
@@ -33,6 +34,7 @@ from sockets.exceptions import (
     is_transport_disconnect,
     live_update_send,
 )
+from tfc.middleware.ws_session_guard import SessionGuard
 
 logger = structlog.get_logger(__name__)
 
@@ -62,6 +64,9 @@ BEARER_PREFIX = "bearer."
 # optional here for clients that do not send it. Sent in the offer rather than
 # the query string, which is access-logged.
 USER_ID_PREFIX = "uid."
+# Response header advertised on GET /accounts/user-info/ so browser clients know
+# this backend accepts the 3-entry [fi.auth.v1, bearer.<tok>, uid.<id>] offer.
+WS_AUTH_UID_CAPABILITY_HEADER = "X-FI-WS-Auth-Uid"
 # Routes whose browser clients send the credential in the subprotocol offer.
 # Matched exactly against the path with root_path removed; the query string is
 # not part of the ASGI path, so query parameters such as test_id and
@@ -72,9 +77,16 @@ AUTH_PATHS = {
     "/ws/prompt-stream/",
     "/ws/simulation-updates/",
 }
-# Emitted once per handshake that authenticates with ``?token=``. Carries the
-# path only, never the token.
+# Emitted once per handshake that authenticates with ``?token=`` when legacy
+# query-token auth is explicitly enabled. Carries the path only, never the token.
 QUERY_TOKEN_AUTH_EVENT = "ws_query_token_auth"
+# Emitted once per handshake refused for carrying ``?token=`` in the URL query
+# string. Carries the path only, never the token.
+QUERY_TOKEN_REFUSED_EVENT = "ws_query_token_refused"
+
+
+def _allow_query_token_auth() -> bool:
+    return bool(getattr(settings, "WS_ALLOW_QUERY_TOKEN_AUTH", False))
 
 
 def _access_token_id(token: str) -> str | None:
@@ -208,6 +220,11 @@ class JWTAuthMiddleware:
             # Consumers keep their existing workspace/test query contract, but these
             # parameters came from the authenticated ticket POST, not the socket URL.
             scope["query_string"] = urlencode(parameters).encode("utf-8")
+            user_id = getattr(user, "id", None)
+            if session_id and user_id is not None:
+                return await SessionGuard(session_id, user_id).run(
+                    self.inner, scope, receive, send
+                )
             return await self.inner(scope, receive, send)
 
         reply = send
@@ -220,6 +237,15 @@ class JWTAuthMiddleware:
                 await send(message)
 
             reply = select_protocol
+
+        if "token" in query_params and not _allow_query_token_auth():
+            logger.warning(QUERY_TOKEN_REFUSED_EVENT, path=path)
+            await self.close_connection(
+                reply, INVALID_TOKEN_CLOSE_CODE, "Invalid token provided"
+            )
+            return
+
+        if path in AUTH_PATHS and AUTH_PROTOCOL in protocols:
             token = None
             # Exactly [fi.auth.v1, bearer.<token>] or, with the tab's user id,
             # [fi.auth.v1, bearer.<token>, uid.<id>]; anything else is refused.
@@ -234,16 +260,15 @@ class JWTAuthMiddleware:
                 # An empty user id offer is malformed, not absent.
                 if offered_user_id != "":
                     token = unquote(protocols[1].removeprefix(BEARER_PREFIX))
-        else:
-            # Older clients and routes not yet migrated use the original handshake.
-            # Keep this fallback until QUERY_TOKEN_AUTH_EVENT stops appearing for
-            # the migrated paths; removing it is a separate, later change.
-            # A query string that is not UTF-8 must not raise here; its token
-            # cannot be valid and is refused like any other.
+        elif _allow_query_token_auth():
+            # Explicit legacy opt-in for environments still transitioning off
+            # query-string tokens. Refused by default above.
             query = scope["query_string"].decode("utf-8", errors="replace")
             token = parse_qs(query).get("token", [""])[0]
             if token:
                 logger.info(QUERY_TOKEN_AUTH_EVENT, path=path)
+        else:
+            token = None
 
         if token:
             auth_result = await self.get_user_from_token(token)
@@ -285,6 +310,12 @@ class JWTAuthMiddleware:
         scope["auth_token_id"] = token_id or _access_token_id(bearer)
         # Whether the bearer is a session support started for the user.
         scope["support_session"] = support_session
+        session_id = scope["auth_token_id"]
+        user_id = getattr(user, "id", None)
+        if session_id and user_id is not None:
+            return await SessionGuard(session_id, user_id).run(
+                self.inner, scope, receive, reply
+            )
         return await self.inner(scope, receive, reply)
 
     @database_sync_to_async

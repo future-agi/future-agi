@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ibm-cognos"
-version: "1.0.0"
+version: "1.0.1"
 name: "IBM Cognos Analytics"
 description: "Enterprise AI-assisted BI reporting, data modules, and governed dashboards MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.ibm.com/docs/en/cognos-analytics"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.ibm.com/docs/en/cognos-analytics"

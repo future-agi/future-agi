@@ -1110,14 +1110,37 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		b.Results[i] = &Result{Index: i, Status: "pending"}
 	}
 
+	if key != "" {
+		if _, expired := p.expiredKeys.Load(id); expired {
+			cancel()
+			return nil, ErrIdempotencyKeyExpired
+		}
+	}
+
 	if prev, loaded := p.batches.LoadOrStore(b.ID, b); loaded {
 		// Only an id derived from an idempotency key can be taken already.
 		cancel()
 		existing := prev.(*Batch)
+		if ct := existing.GetCompletedAt(); ct != nil && time.Since(*ct) > p.retention {
+			p.expiredKeys.Store(existing.ID, time.Now())
+			p.batches.Delete(existing.ID)
+			return nil, ErrIdempotencyKeyExpired
+		}
 		if existing.Owner != owner || existing.requestHash != hash {
 			return nil, ErrIdempotencyKeyReused
 		}
 		return existing, nil
+	}
+
+	// Re-check expiredKeys after winning LoadOrStore to close the TOCTOU window
+	// where evictExpiredLocal stored the tombstone and deleted the old batch
+	// between our initial Load and LoadOrStore.
+	if key != "" {
+		if _, expired := p.expiredKeys.Load(id); expired {
+			p.batches.CompareAndDelete(b.ID, b)
+			cancel()
+			return nil, ErrIdempotencyKeyExpired
+		}
 	}
 
 	go p.processBatch(ctx, b, requests)

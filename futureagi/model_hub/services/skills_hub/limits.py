@@ -7,6 +7,8 @@ the STORED_MAX_* bounds, the larger of each configured bound and its default,
 so lowering a setting does not hide skills stored under the defaults.
 """
 
+import unicodedata
+
 from django.conf import settings
 
 _KIB = 1024
@@ -71,6 +73,12 @@ FRONTMATTER_KEY_RE = (
 MAX_FRONTMATTER_KEY = 128
 MAX_FRONTMATTER_VALUE = 200
 MAX_FRONTMATTER_TERMS = 5
+MIN_CONTENT_QUERY = 3
+MAX_CONTENT_QUERY = 128
+MAX_CONTENT_HEADS = 1000
+MAX_CONTENT_FILES = 2048
+MAX_CONTENT_BYTES = 16 * _MIB
+MAX_CONTENT_SNIPPET = 160
 LABEL_RE = r"^[a-z0-9][a-z0-9-]{0,39}$"
 RESERVED_LABELS = {"latest"}
 MAX_NAME = 64
@@ -104,3 +112,12 @@ MAX_PAGE_SIZE = 100
 DEFAULT_CHUNK_BYTES = 32768
 MAX_CHUNK_BYTES = 49152
 MCP_CHUNK_BYTES = 24000
+
+
+def clean_content_query(text: str) -> str:
+    if not isinstance(text, str) or any(unicodedata.category(c) == "Cc" for c in text):
+        raise ValueError("Enter text without control characters.")
+    text = text.strip()
+    if not MIN_CONTENT_QUERY <= len(text) <= MAX_CONTENT_QUERY:
+        raise ValueError(f"Enter {MIN_CONTENT_QUERY}–{MAX_CONTENT_QUERY} characters.")
+    return text

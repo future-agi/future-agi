@@ -381,6 +381,9 @@ def _peer_is_routable(peer: str | None) -> bool:
     except ValueError:
         return False
     addr = getattr(addr, "ipv4_mapped", None) or addr
+    # A loopback peer is a local proxy or sidecar, never the client itself.
+    if addr.is_loopback:
+        return False
     return bool(_is_routable(addr))
 
 

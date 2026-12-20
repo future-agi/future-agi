@@ -36,6 +36,8 @@ class LayoutTests(unittest.TestCase):
         self.model = {"services": {}, "volumes": copy.deepcopy(self.contract["volumes"])}
         for name, row in self.contract["services"].items():
             self.model["services"][name] = {"profiles": row["profiles"], "restart": row["restart"], "volumes": copy.deepcopy(row["mounts"])}
+            if row.get("tmpfs"):
+                self.model["services"][name]["tmpfs"] = [target + ":rw,nosuid,nodev" for target in row["tmpfs"]]
 
     def fails(self):
         with self.assertRaisesRegex(gate.GateError, "update .*automatic-layout|update docker-compose"):
@@ -105,7 +107,7 @@ class LayoutTests(unittest.TestCase):
         self.fails()
 
     def test_indirect_mount_and_swarm_restart_fail(self):
-        for field, value in (("volumes_from", ["other"]), ("tmpfs", ["/data"]),
+        for field, value in (("volumes_from", ["other"]),
                              ("deploy", {"restart_policy": {"condition": "any"}})):
             with self.subTest(field=field):
                 self.model["services"]["app"][field] = value
@@ -114,6 +116,48 @@ class LayoutTests(unittest.TestCase):
 
     def test_external_volume_fails(self):
         self.model["volumes"]["app-data"] = {"external": True}
+        self.fails()
+
+    def test_code_executor_runs_by_default_with_reviewed_tmpfs_scratch(self):
+        self.assertEqual(self.contract["services"]["code-executor"],
+                         {"profiles": [], "restart": "unless-stopped", "mounts": [], "tmpfs": ["/sandbox/scripts", "/tmp"]})
+        self.assertEqual(self.contract["service_storage"]["code-executor"]["ephemeral"], True)
+        self.assertEqual(self.contract["automatic_unsupported"]["services"], {})
+        gate.check_layout(self.model, self.contract)
+
+    def test_tmpfs_options_do_not_change_the_reviewed_target(self):
+        for entries in (["/tmp", "/sandbox/scripts"], ["/tmp:size=64m", "/sandbox/scripts:rw,noexec,uid=65534"]):
+            with self.subTest(entries=entries):
+                self.model["services"]["code-executor"]["tmpfs"] = entries
+                gate.check_layout(self.model, self.contract)
+
+    def test_every_tmpfs_target_must_be_named(self):
+        service = self.model["services"]["code-executor"]
+        for entries in (["/tmp"], ["/tmp", "/sandbox/scripts", "/scratch"], ["/tmp", "/sandbox/other"],
+                        ["/tmp", "/tmp:size=1m", "/sandbox/scripts"]):
+            with self.subTest(entries=entries):
+                service["tmpfs"] = entries
+                self.fails()
+        del service["tmpfs"]
+        self.fails()
+        self.model["services"]["app"]["tmpfs"] = ["/scratch"]
+        self.fails()
+
+    def test_tmpfs_target_cannot_shadow_a_mount(self):
+        self.model["services"]["app"]["tmpfs"] = ["/data"]
+        self.contract["services"]["app"]["tmpfs"] = ["/data"]
+        self.fails()
+
+    def test_not_covered_entries_need_a_reason_and_a_known_name(self):
+        self.contract["automatic_unsupported"]["services"]["serving"] = "  "
+        self.fails()
+        self.contract["automatic_unsupported"]["services"]["serving"] = "Optional model-serving service is excluded in this fixture."
+        gate.check_layout(self.model, self.contract)
+        self.contract["automatic_unsupported"]["services"]["writer"] = "Not defined by Compose"
+        self.fails()
+        del self.contract["automatic_unsupported"]["services"]["writer"]
+        del self.contract["automatic_unsupported"]["services"]["serving"]
+        del self.contract["automatic_unsupported"]
         self.fails()
 
 
@@ -719,7 +763,7 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
         'fi-collector/pkg/ingestbench/integration_test.go':
             ('ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d', 'CREATE TABLE', 159),
         'futureagi/tfc/utils/error_codes.py':
-            ('81b8159b6b743121be2f682b01cd42e5303fb207bac2122216b6cd8d82afe03c', 'CREATE USER', 363),
+            ('28f67c193c507021f93768d77d48f5650608f20f5dc690942d1fa1c07983d4f1', 'CREATE USER', 375),
         'futureagi/tracer/services/instant_eval_answers.py':
             ('043da8d09743ad2a44be4c1538c2ada5423cd9d1f307f0fd8e6ea983050906a7', 'DELETE FROM', 184),
     }
@@ -829,7 +873,12 @@ class StaticEntryPointTests(unittest.TestCase):
         contract = gate.document(self.root / 'deploy/update/automatic-layout.json')
         self.model = self.root / 'model.json'
         self.model.write_text(json.dumps({'volumes': contract['volumes'], 'services': {
-            name: {'profiles': row['profiles'], 'restart': row['restart'], 'volumes': row['mounts']}
+            name: {
+                'profiles': row['profiles'],
+                'restart': row['restart'],
+                'volumes': row['mounts'],
+                **({'tmpfs': [t + ':rw,nosuid,nodev' for t in row['tmpfs']]} if row.get('tmpfs') else {}),
+            }
             for name, row in contract['services'].items()}}))
 
     def run_changed_source(self, path, source, status='M', before=None, flags=('--static',)):
@@ -886,6 +935,11 @@ class StaticEntryPointTests(unittest.TestCase):
                     history.assert_called_once_with(self.root, 'merge-base', unittest.mock.ANY)
                 else:
                     history.assert_not_called()
+
+    def test_static_cli_logs_resolved_base_on_stderr(self):
+        code, _, err = self.run_changes([], {})
+        self.assertEqual(code, 0, err)
+        self.assertIn("update-safety: comparing against base merge-base", err)
 
     migration = 'futureagi/tracer/migrations/existing.py'
     migration_source = ('from django.db import migrations\n\n'
@@ -1506,7 +1560,7 @@ class LoaderChildTests(unittest.TestCase):
             file_map = {type(v[0]): str(v[1]) for v in migrations_by_key.values()}
             seen_states = []
 
-            def fake_risks(op, app, state, registry, fresh):
+            def fake_risks(op, app, state, registry, fresh, *_args, **_kwargs):
                 seen_states.append((op.label, list(state.applied)))
                 if op.label == fail_on:
                     raise gate.GateError(f"{op.label}: fixture failure")
@@ -1606,7 +1660,7 @@ class LoaderChildTests(unittest.TestCase):
                     replay_calls.append(tuple(parents))
                     return FakeProjectState(self.unmigrated_apps)
 
-            def fake_risks(op, app, state, registry, fresh):
+            def fake_risks(op, app, state, registry, fresh, *_args, **_kwargs):
                 seen.append(set(state.real_apps))
                 return []
 
@@ -1629,3 +1683,139 @@ class LoaderChildTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LowVolumeNotNullDefaultGateTests(unittest.TestCase):
+    def test_add_field_not_null_without_db_default_flagged_on_low_volume_table(self):
+        import types
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        not_provided = object()
+
+        class FakeValue:
+            pass
+
+        class FakeAddField:
+            def __init__(self, model_name, name, field):
+                self.model_name = model_name
+                self.name = name
+                self.field = field
+
+            def state_forwards(self, app_label, state):
+                state.models[(app_label, self.model_name.lower())].fields[
+                    self.name
+                ] = self.field
+
+        class FakeField:
+            def __init__(self, *, null=False, db_default=not_provided):
+                self.null = null
+                self.default = not_provided
+                self.db_default = db_default
+                self.db_index = False
+                self.unique = False
+                self.primary_key = False
+                self.remote_field = None
+
+            def db_parameters(self, connection):
+                return {"type": "varchar(32)", "check": None}
+
+        class FakeModelState:
+            def __init__(self, db_table):
+                self.options = {"db_table": db_table}
+                self.fields = {}
+
+        class FakeState:
+            def __init__(self, models_map):
+                self.models = models_map
+
+            def clone(self):
+                cloned = {}
+                for key, ms in self.models.items():
+                    copy = FakeModelState(ms.options["db_table"])
+                    copy.fields = dict(ms.fields)
+                    cloned[key] = copy
+                return FakeState(cloned)
+
+            @property
+            def apps(self):
+                models_map = self.models
+
+                class _Apps:
+                    def get_model(self, app_label, model_name):
+                        ms = models_map[(app_label, model_name.lower())]
+
+                        class _Meta:
+                            def get_field(self, field_name):
+                                return ms.fields[field_name]
+
+                        return SimpleNamespace(_meta=_Meta())
+
+                return _Apps()
+
+        fake_migrations = types.ModuleType("django.db.migrations")
+        for cls_name in (
+            "SeparateDatabaseAndState",
+            "CreateModel",
+            "RunPython",
+            "RunSQL",
+            "AlterField",
+            "AddConstraint",
+            "RemoveConstraint",
+            "RenameField",
+            "RemoveField",
+            "DeleteModel",
+            "RenameModel",
+        ):
+            setattr(fake_migrations, cls_name, type(cls_name, (), {}))
+        FakeAddField.__module__ = "django.db.migrations.operations.fields"
+        fake_migrations.AddField = FakeAddField
+
+        fake_models = types.ModuleType("django.db.models")
+        fake_models.Value = FakeValue
+        fake_models.NOT_PROVIDED = not_provided
+        fake_models.fields = types.ModuleType("django.db.models.fields")
+        fake_models.fields.NOT_PROVIDED = not_provided
+
+        fake_db = types.ModuleType("django.db")
+        fake_db.migrations = fake_migrations
+        fake_db.models = fake_models
+        fake_db.connection = object()
+
+        fake_django = {
+            "django": types.ModuleType("django"),
+            "django.db": fake_db,
+            "django.db.migrations": fake_migrations,
+            "django.db.models": fake_models,
+            "django.db.models.fields": fake_models.fields,
+        }
+
+        state = FakeState(
+            {("accounts", "smallsetting"): FakeModelState("accounts_small_setting")}
+        )
+        registry = {"schema_version": 1, "tables": []}
+
+        with patch.dict(sys.modules, fake_django), patch.object(gate, "fk_parents", return_value=[]):
+            op_missing = FakeAddField("smallsetting", "label", FakeField(null=False))
+            risks_missing = gate.operation_risks(
+                op_missing, "accounts", state, registry, set()
+            )
+            self.assertTrue(
+                any(
+                    r["table"] == "postgres:accounts_small_setting"
+                    and r["risk_class"] == "not_null"
+                    for r in risks_missing
+                ),
+                f"Expected not_null risk on low-volume table, got {risks_missing}",
+            )
+
+            op_with_default = FakeAddField(
+                "smallsetting", "label", FakeField(null=False, db_default="")
+            )
+            risks_ok = gate.operation_risks(
+                op_with_default, "accounts", state, registry, set()
+            )
+            self.assertFalse(
+                any(r["risk_class"] == "not_null" for r in risks_ok),
+                f"Unexpected not_null risk when db_default is set: {risks_ok}",
+            )

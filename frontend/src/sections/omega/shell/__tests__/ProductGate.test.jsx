@@ -6,7 +6,12 @@ import { describe, expect, it, vi } from "vitest";
 import { CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
 
 import ProductGate from "../ProductGate";
-import { OMEGA_PRODUCTS, PRODUCT_LABEL, capabilityIdFor } from "../rollout";
+import {
+  OMEGA_PRODUCTS,
+  PRODUCT_LABEL,
+  REQUEST_ACCESS_HREF,
+  capabilityIdFor,
+} from "../rollout";
 import { rolloutQueryClient } from "./rollout-fixtures";
 import { ShellTestProviders } from "./test-providers";
 
@@ -117,7 +122,41 @@ describe("ProductGate not-admitted behavior on self-hosted vs hosted", () => {
     (product) => {
       renderDenied(product, "cloud");
       expect(screen.getByTestId("fa-404")).toBeInTheDocument();
-      expect(screen.queryByTestId(`product-not-admitted-${product}`)).toBeNull();
+      expect(
+        screen.queryByTestId(`product-not-admitted-${product}`),
+      ).toBeNull();
+    },
+  );
+
+  it.each(["console", "sandboxes"])(
+    "shows a request-access state instead of 404 on hosted for unadmitted %s (OME-1753)",
+    (product) => {
+      renderDenied(product, "cloud");
+      const state = screen.getByTestId(`product-not-enabled-yet-${product}`);
+      expect(screen.queryByTestId("fa-404")).toBeNull();
+      expect(screen.queryByText("Product content")).toBeNull();
+      expect(state).toHaveTextContent(PRODUCT_LABEL[product]);
+      expect(state).toHaveTextContent("enabled for this workspace yet");
+      expect(
+        screen.getByRole("link", { name: /Request access/ }),
+      ).toHaveAttribute("href", REQUEST_ACCESS_HREF[product]);
+      // The website's request-access form, preset to this product's topic.
+      expect(REQUEST_ACCESS_HREF[product]).toMatch(
+        /^https:\/\/futureagi\.com\/talk-to-human\/\?topic=.+\+access$/,
+      );
+      // Hosted admission is staff-only: no operator command is shown.
+      expect(screen.queryByRole("button", { name: "For admins" })).toBeNull();
+    },
+  );
+
+  it.each(["console", "sandboxes"])(
+    "keeps the 404 for unadmitted %s when the deployment mode is unknown",
+    (product) => {
+      renderDenied(product, "unknown");
+      expect(screen.getByTestId("fa-404")).toBeInTheDocument();
+      expect(
+        screen.queryByTestId(`product-not-enabled-yet-${product}`),
+      ).toBeNull();
     },
   );
 });

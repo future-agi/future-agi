@@ -1031,11 +1031,10 @@ def pair_scenarios(
             row.save(update_fields=[*fields, "updated_at"])
         written[planned.key] = row
         pairs.append((row, planned.doc))
-    if not docs:
-        return pairs
-    # Only an amend prunes: a short suite on a poll may still be mid-write. The row is
-    # soft-deleted even when history points at it, so old Runs retain their foreign key
-    # while active-suite reads and new Run selection no longer expose it.
+    # Only an amend prunes: a short suite on a poll may still be mid-write. An amend to
+    # an empty suite removes every scenario. The row is soft-deleted even when history
+    # points at it, so old Runs retain their foreign key while active-suite reads and
+    # new Run selection no longer expose it.
     if prune:
         # An archived row keeps its identity, runs and evidence: it is never pruned.
         prunable = (
@@ -1550,6 +1549,25 @@ def grouped(rows: list[dict[str, Any]], group_by: str) -> list[dict[str, Any]]:
         ]
         batch_tagged.sort(key=_batch_sort_key)
         return batch_tagged
+    if group_by == "suite":
+        # A scenario sits under each named suite it's in; the old suite label is the fallback.
+        by_suite = [
+            {**row, "group": name or "Ungrouped"}
+            for row in rows
+            for name in (
+                [suite["name"] for suite in row.get("named_suites") or []]
+                or [row.get("suite")]
+            )
+        ]
+        by_suite.sort(
+            key=lambda row: (
+                row["group"] == "Ungrouped",
+                row["group"].lower(),
+                row["group"],
+                row.get("number") or 0,
+            )
+        )
+        return by_suite
     field = (
         GROUP_BY.get(group_by)
         or SCENARIO_LIST_GROUP_BY.get(group_by)
@@ -1577,9 +1595,11 @@ def group_counts(
     tags: Mapping[str, list[str]] | None = None,
     provenance: Mapping[str, Mapping[str, Any]] | None = None,
     batch_groups: Mapping[str, tuple[str, str]] | None = None,
+    suites: Mapping[str, list[str]] | None = None,
 ) -> list[dict[str, Any]]:
     """The sections on this page: `count` on the page, `total` in the whole filtered suite.
-    A label grouping counts through ``labels`` (``scenario_labels``)."""
+    A label grouping counts through ``labels`` (``scenario_labels``); the suite grouping
+    through ``suites`` (named-suite names by scenario key) when the environment has any."""
     if group_by == "batch":
         from simulate.models.harness_scenario_batches import UNBATCHED_GROUP_KEY
 
@@ -1625,6 +1645,12 @@ def group_counts(
     if group_by == "tag" and tags is not None:
         values: Iterable[Any] = (
             tags.get(key) for key in queryset.values_list("scenario_key", flat=True)
+        )
+    elif group_by == "suite" and suites:
+        found = labels or {}
+        values = (
+            suites.get(key) or getattr(found.get(key), "suite", None)
+            for key in queryset.values_list("scenario_key", flat=True)
         )
     elif group_by in LABEL_GROUP_BY:
         found = labels or {}

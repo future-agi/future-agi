@@ -22,14 +22,31 @@ import {
 // `operator.images` or `provider.bindingId` are code, so the patterns match the
 // words only in the shapes a sentence uses.
 
-const SKIP_FILES = new Set([
-  "shared/customerSafe.js",
-  // Server-error pattern translators that match raw backend text to rewrite
-  // it into customer-safe copy.
-  "sandboxes/api/queries.js",
-  "sandboxes/api/sandboxesApi.js",
-  "sandboxes/lib/offerCopy.js",
-]);
+// Server-error translators: these lines match a server's own sentence word
+// for word so the page can show customer-safe copy in its place, so they must
+// spell the server's words. Each file is still swept; only these exact lines
+// (comments and regex literals removed, trimmed) may hit, and each must still
+// hit, so a new or edited line in the same file fails here and is looked at.
+const SERVER_TEXT = {
+  "sandboxes/api/queries.js": [
+    "`^The container host (?:only )?has ${quantity}(?:; this size needs ${quantity})?(?=[.!?](?:\\\\s|$)|[;:]|$)`,",
+    "`^This size needs ${quantity}, but (?:(?:the container host (?:only )?has ${quantity})|(?:(?:only )?${quantity} (?:is|are) available on the container host))(?=[.!?](?:\\\\s|$)|[;:]|$)`,",
+  ],
+  "sandboxes/api/sandboxesApi.js": [
+    '"Sandboxes are off on this deployment. An operator enables them with OMEGA_WORKSPACE_SANDBOXES=1 and a container sandbox binding.",',
+    '"Sandboxes are not available on this deployment right now: its sandbox machine is not ready. Try again later. The reason is in the server log for an operator.",',
+    '"Sandboxes are unavailable on this deployment right now: part of the sandbox service could not start. The reason is in the server log for an operator.",',
+    '"Sandboxes are unavailable on this deployment: the sandbox host\'s one-use key store could not be opened. The reason is in the server log for an operator.",',
+    '"Sandboxes are unavailable on this deployment: the warm pool\'s claims could not be read. The reason is in the server log for an operator.",',
+    '"Sandboxes are unavailable on this deployment: the sandbox runtime could not be configured. The reason is in the server log for an operator.",',
+    '"Sandboxes are unavailable on this deployment: the sandbox snapshot store could not be configured. The reason is in the server log for an operator.",',
+    '"Sandboxes are off: a cloud-only Console daemon does not send sandboxes to a sandbox machine. Leave OMEGA_CLOUD_ONLY unset on a Console whose sandboxes run on one.",',
+    '"Sandboxes are off: a daemon either is a sandbox host or sends its sandboxes to one, not both. Remove one set of settings.",',
+  ],
+  "sandboxes/lib/offerCopy.js": [
+    "`^(This size needs ${QUANTITY}, but (?:the container host (?:only )?has ${QUANTITY}|(?:only )?${QUANTITY} (?:is|are) available on the container host)|The container host (?:only )?has ${QUANTITY}(?:; this size needs ${QUANTITY})?)(?=[.!?]?$|\\\\s*[;:])`,",
+  ],
+};
 
 const INTERNAL = [
   /\b(?:your|the|an?|this|deployment(?:'|&apos;)s)\s+operators?\b/i,
@@ -54,7 +71,7 @@ const ALLOWED_EXACT_COPY = new Map([
   [DISCLOSURE, "deployments/components/DeploymentPreviewNotice.jsx"],
 ]);
 
-const files = sources().filter((file) => !SKIP_FILES.has(relative(file)));
+const files = sources();
 
 /**
  * Mask only approved complete literals, before comment/regex stripping can
@@ -102,11 +119,15 @@ function maskExactCopy(source, file) {
   return masked;
 }
 
-function internalCopyHits(candidates) {
-  return sweep(candidates, INTERNAL, maskExactCopy).filter(
+function internalCopyHits(candidates, plant = (source) => source) {
+  return sweep(candidates, INTERNAL, (source, file) =>
+    maskExactCopy(plant(source, file), file),
+  ).filter(
     (hit) => !(ALLOWED[hit.file] && /control[- ]plane/i.test(hit.match)),
   );
 }
+
+const isServerText = (hit) => SERVER_TEXT[hit.file]?.includes(hit.text);
 
 // Independent acceptance fixture: the exception must not follow a changed word.
 const E06_DISCLOSURE =
@@ -192,11 +213,14 @@ describe("E06's exact-copy exception to COPY1", () => {
     `const extra = \`prefix\n${JSON.stringify(E06_DISCLOSURE)};\nsuffix\`;`,
     `const extra = \`\n${JSON.stringify(E06_DISCLOSURE)};\n\`;`,
     `const extra = \`prefix \${value}\n${JSON.stringify(E06_DISCLOSURE)};\nsuffix\`;`,
-  ])("rejects the approved physical line inside a larger template: %s", (code) => {
-    expect(fixtureHits(NOTICE_FILE, code)).toEqual([
-      expect.objectContaining({ line: 2, match: "daemon" }),
-    ]);
-  });
+  ])(
+    "rejects the approved physical line inside a larger template: %s",
+    (code) => {
+      expect(fixtureHits(NOTICE_FILE, code)).toEqual([
+        expect.objectContaining({ line: 2, match: "daemon" }),
+      ]);
+    },
+  );
 
   it("does not let an approved literal hide a larger template elsewhere", () => {
     expect(
@@ -223,16 +247,39 @@ describe("No internal words in the Omega tabs' own copy", () => {
   });
 
   it("finds no operator, binding, Colima, container host, daemon or control-plane wording", () => {
-    const hits = internalCopyHits(files).map(
-      (hit) => `${hit.file}:${hit.line}: ${hit.text}`,
-    );
+    const hits = internalCopyHits(files)
+      .filter((hit) => !isServerText(hit))
+      .map((hit) => `${hit.file}:${hit.line}: ${hit.text}`);
     expect(hits).toEqual([]);
+  });
+
+  it("sweeps the server-error translators, which hit on exactly their listed lines", () => {
+    const swept = files.map(relative);
+    const hits = internalCopyHits(files);
+    for (const [file, lines] of Object.entries(SERVER_TEXT)) {
+      expect(swept, file).toContain(file);
+      const mine = [
+        ...new Set(hits.filter((hit) => hit.file === file).map((h) => h.text)),
+      ];
+      expect(mine.sort(), file).toEqual([...lines].sort());
+    }
+  });
+
+  it("catches a new internal sentence planted in a server-error translator", () => {
+    const target = "sandboxes/api/sandboxesApi.js";
+    const planted = 'const copy = "Ask your operator to turn sandboxes on.";';
+    const hits = internalCopyHits(files, (source, file) =>
+      relative(file) === target ? `${source}\n${planted}\n` : source,
+    ).filter((hit) => !isServerText(hit));
+    expect(hits).toEqual([
+      expect.objectContaining({ file: target, text: planted }),
+    ]);
   });
 
   it("allows the CLI flag only behind its readiness gate", () => {
     for (const [file, gate] of Object.entries(ALLOWED)) {
       const match = files.find((candidate) => relative(candidate) === file);
-      if (!match) continue;
+      expect(match, `${file} is swept`).toBeDefined();
       expect(readCode(match)).toContain(gate);
     }
   });

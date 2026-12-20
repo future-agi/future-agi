@@ -20,6 +20,7 @@ and the judge stay on our models, and each episode is graded as any run's is.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Mapping
 from typing import Any
@@ -27,7 +28,8 @@ from urllib.parse import urlsplit
 
 import structlog
 from django.conf import settings
-from django.db.models import Prefetch
+from django.db.models import F, Prefetch, Window
+from django.db.models.functions import RowNumber
 
 from agentcc.services.url_safety import ensure_public_http_url
 from simulate.models import (
@@ -53,10 +55,14 @@ POLICY_SECRET_PURPOSE = "policy_endpoint"
 # As agent-learning-kit ``fi/alk/harness/terminal_verdict.py`` defines them (the web backend does
 # not ship that package): ``reward_for`` gives 1 to passed, 0 to failed and None to anything else,
 # and every reward names the definition that scored it.
-REWARD_DEFINITION = "futureagi.reward.v2"
-# The definitions whose verdicts this mapping turns into rewards. v2 (TH-12811) changed only which
-# off-script trials are graded, not what a verdict earns, so a receipt ALK stamped v1 keeps its reward.
-KNOWN_REWARD_DEFINITIONS = frozenset({"futureagi.reward.v1", REWARD_DEFINITION})
+# v3 scores agent-domain errored trials with policy calls as 0.0 and leaves all-not_applicable or
+# proof-withheld passes ungraded (None with code ``no_score`` or ``inconclusive``).
+REWARD_DEFINITION = "futureagi.reward.v3"
+# The definitions whose verdicts this mapping turns into rewards. Prior v1/v2 receipts remain
+# accepted so they are scored under v3's receipt_reward rules rather than rejected.
+KNOWN_REWARD_DEFINITIONS = frozenset(
+    {"futureagi.reward.v1", "futureagi.reward.v2", REWARD_DEFINITION}
+)
 REWARDS = {"passed": 1.0, "failed": 0.0}
 POLICY_NOT_CALLED = "policy_not_called"
 POLICY_NOT_ROUTED = "policy_not_routed"
@@ -417,6 +423,8 @@ def start_run(
                 suite_version_id=lock.suite_version_id,
             ),
             extra_metadata=extra_metadata,
+            max_credits=body.get("max_credits"),
+            apply_policy=True,
         )
     except Exception:
         _forget_policy_key(environment.organization_id, secret.name)
@@ -498,7 +506,8 @@ def run_view(run: HostedHarnessJob) -> dict[str, Any]:
         "task_specs": list(metadata.get("selected_scenario_keys") or []),
         "trials": int(metadata.get("trials") or 1),
         "parallelism": int(runtime.get("parallelism") or 1),
-        "episodes": len(metadata.get("execution_manifest") or []),
+        "episodes": len(metadata.get("execution_manifest") or [])
+        or int(run.scenario_count or 0),
         "policy": policy_view,
         "state": run.state,
         "training_run": metadata.get("training_run"),
@@ -650,6 +659,58 @@ def reward(
     return REWARDS.get(status), None
 
 
+def receipt_reward(
+    receipt: Any,
+    *,
+    call_metadata: Mapping[str, Any] | None = None,
+) -> tuple[float | None, str | None]:
+    """Score a sealed receipt using the same graded outcome as run results.
+
+    Unmeasured or proof-withheld trials earn no reward (``no_score`` /
+    ``inconclusive``); agent-domain errored trials earn ``0.0``; platform-domain
+    errored trials remain ungraded (``None``).
+    """
+    from simulate.services.hosted_harness_ingestion import (
+        graded_call_receipt,
+        receipt_outcome_status,
+    )
+
+    raw_body = getattr(receipt, "body", None) or {}
+    graded_body = (
+        graded_call_receipt(call_metadata)
+        if isinstance(call_metadata, Mapping)
+        and isinstance(call_metadata.get("hosted_harness_receipt"), Mapping)
+        else raw_body
+    )
+    if not isinstance(graded_body, Mapping):
+        graded_body = raw_body
+    call = graded_body.get("call") if isinstance(graded_body, Mapping) else None
+    call = call if isinstance(call, Mapping) else {}
+    failure = graded_body.get("failure") if isinstance(graded_body, Mapping) else None
+    failure = failure if isinstance(failure, Mapping) else {}
+
+    policy_calls = call.get("policy_calls")
+    reward_definition = call.get("reward_definition")
+    if (
+        reward_definition is not None
+        and reward_definition not in KNOWN_REWARD_DEFINITIONS
+    ):
+        return None, REWARD_DEFINITION_MISMATCH
+
+    outcome = (
+        receipt_outcome_status(dict(graded_body))
+        if isinstance(graded_body, Mapping) and "status" in graded_body
+        else str(getattr(receipt, "status", "") or "")
+    )
+    if outcome in ("no_score", "inconclusive"):
+        return None, outcome
+    if outcome == "errored" and failure.get("domain") == "agent":
+        if not policy_calls:
+            return None, POLICY_NOT_CALLED
+        return 0.0, None
+    return reward(outcome, policy_calls, reward_definition)
+
+
 def _provenance(run: HostedHarnessJob, task: str) -> dict[str, Any]:
     """What was scored: the locked environment and suite versions, by content hash."""
     lock = _locked(run)
@@ -675,8 +736,20 @@ def _observations(body: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+MAX_EPISODES_WITH_TOOL_CALLS = 50
+MAX_EPISODE_TRANSCRIPT_TURNS = 200
+MAX_EPISODE_TRANSCRIPT_BYTES = 131_072
+TRUNCATED_TRANSCRIPT_MARKER: dict[str, Any] = {
+    "role": "system",
+    "content": "[truncated]",
+}
+
+
 def _episode(
-    run: HostedHarnessJob, execution, *, include_tool_calls: bool = False
+    run: HostedHarnessJob,
+    execution,
+    *,
+    include_tool_calls: bool = False,
 ) -> dict[str, Any]:
     task = execution.source_scenario.scenario_key
     receipt = getattr(execution, "receipt", None)
@@ -725,7 +798,15 @@ def _episode(
     )
     policy_calls = call.get("policy_calls")
     reward_definition = call.get("reward_definition")
-    value, code = reward(receipt.status, policy_calls, reward_definition)
+    call_metadata = getattr(
+        getattr(execution, "call_execution", None), "call_metadata", None
+    )
+    value, code = receipt_reward(receipt, call_metadata=call_metadata)
+    scored_definition = (
+        reward_definition
+        if code == REWARD_DEFINITION_MISMATCH and reward_definition
+        else REWARD_DEFINITION
+    )
     episode.update(
         attempt_number=attempt_number,
         attempt_id=attempt_id,
@@ -736,19 +817,67 @@ def _episode(
             "status": receipt.status,
             "code": code or failure.get("code"),
             "detail": failure.get("message") or body.get("reason"),
-            "reward_definition": reward_definition or REWARD_DEFINITION,
+            "reward_definition": scored_definition,
             "provenance": _provenance(run, task),
             # An episode with no label has no sub-goal outcomes to shape from either.
             "observations": _observations(body if value is not None else {}),
         },
         transcript=_transcript(
-            execution.call_execution, include_tool_calls=include_tool_calls
+            execution.call_execution,
+            include_tool_calls=include_tool_calls,
+            max_turns=MAX_EPISODE_TRANSCRIPT_TURNS,
+            max_bytes=MAX_EPISODE_TRANSCRIPT_BYTES,
         ),
     )
     return episode
 
 
-def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any]]:
+def _transcript_entry_bytes(entry: dict[str, Any]) -> int:
+    total = len(str(entry.get("role") or "").encode("utf-8")) + len(
+        str(entry.get("content") or "").encode("utf-8")
+    )
+    if "tool_calls" in entry and entry["tool_calls"] is not None:
+        total += len(
+            json.dumps(entry["tool_calls"], default=str, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        )
+    return total
+
+
+def _cap_transcript(
+    entries: list[dict[str, Any]],
+    *,
+    max_turns: int | None,
+    max_bytes: int | None,
+) -> list[dict[str, Any]]:
+    if max_turns is None and max_bytes is None:
+        return entries
+    out: list[dict[str, Any]] = []
+    used_bytes = 0
+    truncated = False
+    for entry in entries:
+        if max_turns is not None and len(out) >= max_turns:
+            truncated = True
+            break
+        entry_bytes = _transcript_entry_bytes(entry)
+        if max_bytes is not None and used_bytes + entry_bytes > max_bytes:
+            truncated = True
+            break
+        out.append(entry)
+        used_bytes += entry_bytes
+    if truncated:
+        out.append(dict(TRUNCATED_TRANSCRIPT_MARKER))
+    return out
+
+
+def _transcript(
+    call,
+    *,
+    include_tool_calls: bool = False,
+    max_turns: int | None = None,
+    max_bytes: int | None = None,
+) -> list[dict[str, Any]]:
     """The episode's conversation. A hosted chat run stores it as chat messages, one row per
     exchange with each turn in ``content``; a spoken one as transcript lines."""
     prefetched = getattr(call, "_prefetched_objects_cache", {})
@@ -761,12 +890,12 @@ def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any
         {"role": line.speaker_role, "content": line.content} for line in transcripts_qs
     ]
     if lines:
-        return lines
+        return _cap_transcript(lines, max_turns=max_turns, max_bytes=max_bytes)
     out: list[dict[str, Any]] = []
     chat_qs = (
         call.chat_messages.all()
         if "chat_messages" in prefetched
-        else call.chat_messages.order_by("created_at", "id")
+        else call.chat_messages.order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
     )
     for row in chat_qs:
         saw_tool_calls = False
@@ -801,7 +930,7 @@ def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any
                     "tool_calls": row.tool_calls,
                 }
             )
-    return out
+    return _cap_transcript(out, max_turns=max_turns, max_bytes=max_bytes)
 
 
 def _episodes_queryset(run: HostedHarnessJob, *, finished: bool | None):
@@ -846,21 +975,48 @@ def _episodes_slice(
     offset: int,
     include_tool_calls: bool,
 ) -> list[dict[str, Any]]:
-    effective_limit = 100 if limit is None else max(1, limit)
+    default_limit = MAX_EPISODES_WITH_TOOL_CALLS if include_tool_calls else 100
+    effective_limit = default_limit if limit is None else max(1, limit)
+    if include_tool_calls:
+        effective_limit = min(effective_limit, MAX_EPISODES_WITH_TOOL_CALLS)
     effective_offset = max(0, offset)
+    row_cap = MAX_EPISODE_TRANSCRIPT_TURNS + 1
+    bounded_transcripts = (
+        CallTranscript.objects.annotate(
+            _turn_num=Window(
+                expression=RowNumber(),
+                partition_by=[F("call_execution_id")],
+                order_by=[F("start_time_ms").asc(), F("id").asc()],
+            )
+        )
+        .filter(_turn_num__lte=row_cap)
+        .order_by("start_time_ms", "id")
+        .only("call_execution_id", "speaker_role", "content")
+    )
+    bounded_chat_messages = (
+        ChatMessageModel.objects.annotate(
+            _msg_num=Window(
+                expression=RowNumber(),
+                partition_by=[F("call_execution_id")],
+                order_by=[
+                    F(field).asc() for field in ChatMessageModel.TRANSCRIPT_ORDER
+                ],
+            )
+        )
+        .filter(_msg_num__lte=row_cap)
+        .order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
+        .only(
+            "call_execution_id",
+            "role",
+            "content",
+            "tool_calls",
+            "created_at",
+            "receipt_ordinal",
+        )
+    )
     page = executions.prefetch_related(
-        Prefetch(
-            "call_execution__transcripts",
-            queryset=CallTranscript.objects.order_by("start_time_ms", "id").only(
-                "call_execution_id", "speaker_role", "content"
-            ),
-        ),
-        Prefetch(
-            "call_execution__chat_messages",
-            queryset=ChatMessageModel.objects.order_by("created_at", "id").only(
-                "call_execution_id", "role", "content", "tool_calls", "created_at"
-            ),
-        ),
+        Prefetch("call_execution__transcripts", queryset=bounded_transcripts),
+        Prefetch("call_execution__chat_messages", queryset=bounded_chat_messages),
     ).order_by("source_scenario__scenario_key", "trial_index", "id")[
         effective_offset : effective_offset + effective_limit
     ]
@@ -1095,7 +1251,9 @@ def fail_fast_if_policy_not_routed(
     )
     if not relevant_count:
         return None
-    total_episodes = len(metadata.get("execution_manifest") or [])
+    total_episodes = len(metadata.get("execution_manifest") or []) or int(
+        run.scenario_count or 0
+    )
     threshold = 1 if (has_explicit_bypass or total_episodes <= 1) else 2
     if relevant_count < threshold:
         return None
@@ -1188,11 +1346,12 @@ def _attempt_status(
 
     receipt = getattr(execution, "receipt", None)
     value = None
+    code = None
     if receipt is not None:
-        call = (receipt.body or {}).get("call") or {}
-        value, _ = reward(
-            receipt.status, call.get("policy_calls"), call.get("reward_definition")
+        call_metadata = getattr(
+            getattr(execution, "call_execution", None), "call_metadata", None
         )
+        value, code = receipt_reward(receipt, call_metadata=call_metadata)
     if value is not None:
         return "complete", value, None
     # A cancelled run's unfinished episodes also get a receipt with no reward: the cancel,
@@ -1203,7 +1362,9 @@ def _attempt_status(
     ):
         return "cancelled", None, (run.cancel_reason or run.state)
     if receipt is not None:
-        return "grading_error", None, None
+        if code in ("no_score", "inconclusive"):
+            return code, None, code
+        return "grading_error", None, code
     if run.state in TERMINAL_JOB_STATES:
         return "cancelled", None, (run.cancel_reason or run.state)
     return "running", None, None
@@ -1234,7 +1395,7 @@ def attempt_rows(
             Prefetch(
                 "scenario_executions",
                 queryset=HostedHarnessExecution.no_workspace_objects.select_related(
-                    "source_scenario", "receipt"
+                    "source_scenario", "receipt", "call_execution"
                 ).order_by("source_scenario__scenario_key", "trial_index"),
             )
         )

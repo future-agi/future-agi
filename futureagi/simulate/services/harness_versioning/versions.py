@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
@@ -807,18 +807,26 @@ def add_members(
     )
 
 
-def suite_cases(suite_version: HarnessSuiteVersion) -> list[tuple[str, Any, Any]]:
-    """Each case of a suite version as ``(key, scenario row id, content)``.
+def suite_cases(
+    suite_version: HarnessSuiteVersion, keys: Iterable[str] | None = None
+) -> list[tuple[str, Any, Any]]:
+    """Each case of a suite version as ``(key, scenario row id, content)``; given ``keys``, only those cases
+    are read, so one case of a large suite never loads the rest.
 
     A candidate is paired with identity rows only when Save promotes it, so until then its cases are its own
     documents, under the keys that pairing will give them and with no row. Writes nothing.
     """
+    wanted = None if keys is None else set(keys)
+    rows = HarnessSuiteMember.no_workspace_objects.filter(suite_version=suite_version)
     members = list(
-        HarnessSuiteMember.no_workspace_objects.filter(
-            suite_version=suite_version
-        ).values_list("scenario_key", "scenario_id", "content")
+        (rows if wanted is None else rows.filter(scenario_key__in=wanted)).values_list(
+            "scenario_key", "scenario_id", "content"
+        )
     )
     if members or suite_version.status != VersionStatus.CANDIDATE:
+        return members
+    if wanted is not None and rows.exists():
+        # A candidate that has members keeps them, even when none is one of these keys.
         return members
     from simulate.services.harness_scenarios import plan_pairs
 
@@ -830,6 +838,7 @@ def suite_cases(suite_version: HarnessSuiteVersion) -> list[tuple[str, Any, Any]
     return [
         (planned.key, None, _member_content(planned.doc))
         for planned in plan_pairs(suite_version.job, documents, exact=True)
+        if wanted is None or planned.key in wanted
     ]
 
 
@@ -1640,6 +1649,25 @@ def _remember_pair(
     metadata["default_pairs"] = dict(newest[-DEFAULT_PAIRS_KEPT:])
 
 
+def pair_default_since(job: HostedHarnessJob, pair: DefaultPair) -> datetime | None:
+    """When the job's pair log (``_remember_pair``) last stamped ``pair``; None when the log
+    has no entry for it or its time is unreadable."""
+    metadata = (job.payload or {}).get("metadata") or {}
+    pairs = metadata.get("default_pairs") if isinstance(metadata, dict) else None
+    entry = (
+        pairs.get(_pair_name(pair.environment, pair.suite))
+        if isinstance(pairs, dict)
+        else None
+    )
+    if not isinstance(entry, dict) or not entry.get("at"):
+        return None
+    try:
+        at = datetime.fromisoformat(str(entry["at"]))
+    except ValueError:
+        return None
+    return at if at.tzinfo is not None else None
+
+
 def _rollback_unavailable(piece: str) -> HostedHarnessError:
     return HostedHarnessError(
         "rollback_unavailable",
@@ -2092,12 +2120,12 @@ def set_defaults(
     locked.environment_version = environment_version
     locked.suite_version = suite_version
     if "suite" in pieces:
-        # Reads the new default's members off the job: its rows come back.
-        harness_scenarios.index_scenarios(
-            locked,
-            (suite_version.documents or {}).get("scenarios") or [],
-            prune=True,
-        )
+        documents = (suite_version.documents or {}).get("scenarios") or []
+        # Reads the new default's members off the job: its rows come back. A version
+        # that counts scenarios but keeps no documents for them (a backfill that lost
+        # its archive) leaves the rows as they are.
+        if documents or not suite_version.scenario_count:
+            harness_scenarios.index_scenarios(locked, documents, prune=True)
         _bind_added_scenarios(locked)
     _default_outputs(locked, environment_version, suite_version)
     update_fields = [

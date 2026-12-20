@@ -9,7 +9,6 @@ from uuid import uuid4
 import pytest
 
 from accounts.models.organization import Organization
-from accounts.models.workspace import Workspace
 from agentcc.guardrail_settings import (
     DESTINATION_FINGERPRINT_KEY,
     destination_fingerprint,
@@ -57,9 +56,6 @@ class TestGuardrailDestinationFingerprint:
         self,
     ):
         org = Organization.objects.create(name=f"GuardOrg-{uuid4().hex[:8]}")
-        ws = Workspace.objects.create(
-            name=f"GuardWS-{uuid4().hex[:8]}", organization=org
-        )
         # Simulate a row whose plaintext endpoint was moved to guard-b while
         # encrypted_check_configs still holds the fingerprint for guard-a.
         stale_fp = destination_fingerprint(
@@ -67,7 +63,6 @@ class TestGuardrailDestinationFingerprint:
         )
         policy = AgentccGuardrailPolicy.no_workspace_objects.create(
             organization=org,
-            workspace=ws,
             name="moved-policy",
             checks=[
                 {
@@ -107,20 +102,16 @@ class TestGuardrailDestinationFingerprint:
             ]
         }
 
-        _inject_guardrail_credentials(org, guardrails)
+        _inject_guardrail_credentials(guardrails["checks"], org.id)
         assert "api_key" not in guardrails["checks"][0]["config"]
         assert "api_key" not in guardrails["checks"][1]["config"]
 
     @pytest.mark.django_db
     def test_policy_edit_drops_secret_when_saved_side_has_repeated_check_name(self):
         org = Organization.objects.create(name=f"GuardDupOrg-{uuid4().hex[:8]}")
-        ws = Workspace.objects.create(
-            name=f"GuardDupWS-{uuid4().hex[:8]}", organization=org
-        )
         fp = destination_fingerprint({"endpoint": "https://guard-a.example.com/check"})
         policy = AgentccGuardrailPolicy.no_workspace_objects.create(
             organization=org,
-            workspace=ws,
             name="dup-policy",
             checks=[
                 {

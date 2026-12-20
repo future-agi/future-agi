@@ -140,6 +140,23 @@ describe("Email alerts on General", () => {
     );
   });
 
+  it("warns when no Temporal worker is there to send event emails", () => {
+    state.alerts = [{ ...ALERT, delivery_worker_available: false }];
+    render(<EmailAlertsCard />);
+    const panel = screen.getByRole("region", { name: "Email alerts" });
+    expect(within(panel).getByRole("alert")).toHaveTextContent(
+      /No Temporal worker is sending alert emails/,
+    );
+  });
+
+  it("shows no worker warning while a worker sends them", () => {
+    state.alerts = [{ ...ALERT, delivery_worker_available: true }];
+    render(<EmailAlertsCard />);
+    expect(
+      screen.queryByTestId("gateway-email-alerts-no-worker"),
+    ).not.toBeInTheDocument();
+  });
+
   it("sends a test email from the row and says how it went", async () => {
     const user = userEvent.setup();
     state.test = vi.fn((_vars, { onSuccess }) =>

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dun-bradstreet"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dun & Bradstreet Direct+"
 description: "Global commercial credit and corporate hierarchy API anchored by D-U-N-S numbers and PAYDEX scores."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://directplus.documentation.dnb.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://directplus.documentation.dnb.com/"

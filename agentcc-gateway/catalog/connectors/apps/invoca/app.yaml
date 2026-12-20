@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "invoca"
-version: "1.0.0"
+version: "1.0.1"
 name: "Invoca"
 description: "AI call tracking and conversation intelligence attributing high-value inbound calls to campaigns."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developers.invoca.net/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.invoca.net/"

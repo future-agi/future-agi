@@ -1,6 +1,8 @@
 import json
 import logging
-from unittest.mock import patch
+import uuid
+from types import SimpleNamespace
+from unittest.mock import call, patch
 
 import pytest
 import requests
@@ -11,7 +13,16 @@ from ai_tools.base import ToolContext
 from ai_tools.tools.web import brave_search
 
 MARKER = "ORCHID-47"
+
 QUERY = f"{MARKER} release date"
+
+
+def _context():
+    # Brave calls are metered per organization; a context without one is
+    # refused, so each test searches as its own organization.
+    return ToolContext(
+        user=None, organization=SimpleNamespace(id=uuid.uuid4()), workspace=None
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -100,15 +111,23 @@ def test_brave_http_errors_keep_the_response_status(web_status, monkeypatch):
     with patch.object(brave_search.logger, "warning") as warning:
         result = brave_search.BraveSearchTool().run(
             {"query": "example"},
-            ToolContext(user=None, organization=None, workspace=None),
+            _context(),
         )
 
-    warning.assert_called_once_with(
-        "brave_llm_context_unavailable",
-        endpoint=brave_search.BRAVE_LLM_CONTEXT_ENDPOINT,
-        status=403,
-        correlation_id=None,
-    )
+    assert warning.call_args_list == [
+        call(
+            "brave_llm_context_unavailable",
+            endpoint=brave_search.BRAVE_LLM_CONTEXT_ENDPOINT,
+            status=403,
+            correlation_id=None,
+        ),
+        call(
+            "brave_search_request_failed",
+            endpoint=brave_search.BRAVE_WEB_SEARCH_URL,
+            status=web_status,
+            error_class="HTTPError",
+        ),
+    ]
     assert result.error_code == "API_ERROR"
     assert f"HTTP {web_status}" in result.content
 
@@ -135,7 +154,7 @@ def test_context_503_falls_back_to_web_without_logging_query(monkeypatch, caplog
     ):
         result = brave_search.BraveSearchTool().run(
             {"query": QUERY},
-            ToolContext(user=None, organization=None, workspace=None),
+            _context(),
         )
 
     assert not result.is_error
@@ -190,7 +209,7 @@ def test_context_connection_error_falls_back_to_web_without_logging_query(
     ):
         result = brave_search.BraveSearchTool().run(
             {"query": QUERY},
-            ToolContext(user=None, organization=None, workspace=None),
+            _context(),
         )
 
     assert not result.is_error
@@ -233,7 +252,7 @@ def test_context_http_error_without_response_logs_error_type(monkeypatch, caplog
     ):
         result = brave_search.BraveSearchTool().run(
             {"query": QUERY},
-            ToolContext(user=None, organization=None, workspace=None),
+            _context(),
         )
 
     assert not result.is_error
@@ -269,7 +288,7 @@ def test_context_timeout_returns_timeout_without_web_fallback(monkeypatch, caplo
     with patch.object(brave_search, "logger", fresh_logger):
         result = brave_search.BraveSearchTool().run(
             {"query": QUERY},
-            ToolContext(user=None, organization=None, workspace=None),
+            _context(),
         )
 
     assert result.is_error

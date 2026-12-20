@@ -53,14 +53,19 @@ def request_read_scope(request, model=None):
 def run_test_workspace_filter(request, relation_prefix=""):
     """Return a Q object limiting a RunTest relation to the active workspace.
 
-    With no workspace, every workspace for an organization Admin or Owner and
-    none for anyone else (``no_workspace_q``).
+    With no workspace, every workspace of the request's explicit organization
+    for an organization Admin or Owner and none for anyone else
+    (``no_workspace_q``).
     """
+    prefix = f"{relation_prefix}__" if relation_prefix else ""
     workspace = getattr(request, "workspace", None)
     if workspace is None:
-        return no_workspace_q(request)
+        return no_workspace_q(
+            request,
+            organization=getattr(request, "organization", None),
+            organization_lookup=f"{prefix}organization",
+        )
 
-    prefix = f"{relation_prefix}__" if relation_prefix else ""
     workspace_query = Q(**{f"{prefix}workspace": workspace})
     if getattr(workspace, "is_default", False):
         workspace_query |= Q(

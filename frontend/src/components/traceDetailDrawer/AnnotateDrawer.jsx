@@ -2,13 +2,12 @@ import {
   Box,
   Button,
   Divider,
-  Drawer,
   IconButton,
   LinearProgress,
   Link,
   Typography,
 } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeleteAnnotationLabel } from "./useDeleteAnnotationLabel";
 import PropTypes from "prop-types";
@@ -306,13 +305,12 @@ const AnnotateDrawer = ({
       notes: spanAnnotationData?.notes?.[0]?.notes ?? "",
     };
   }, [spanAnnotationData]);
-  const covered = useDrawerCovered(open, { overlay: true });
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
+      overlay
       open={open}
       onClose={onClose}
-      sx={coveredDrawerSx(covered)}
       BackdropProps={{ invisible: true }}
       PaperProps={{
         sx: { width: "40%", p: 2, display: "flex", flexDirection: "column" },
@@ -409,7 +407,7 @@ const AnnotateDrawer = ({
           </ShowComponent>
         </Box>
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

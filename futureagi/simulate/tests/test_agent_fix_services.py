@@ -1484,7 +1484,7 @@ class TestLaunchTreeLimits:
         ("state", "launch", "options"),
         [
             (State.FAILED, retry_fix_run, {}),
-            (State.OUT_OF_BUDGET, continue_fix_run, {"budget_credits": 1500}),
+            (State.OUT_OF_BUDGET, continue_fix_run, {"budget_credits": 15}),
         ],
         ids=["retry", "continue"],
     )
@@ -1750,7 +1750,7 @@ class TestLaunchTreeLimits:
             cache.set.side_effect = ConnectionInterrupted(connection=None)
             refused = _refusal(_launch, source_run, user)
 
-        cache.incr.assert_called_once()
+        assert cache.incr.call_count == 3
         get.assert_called_once()
         cache.set.assert_called_once_with("harness:gh-remaining:None", 17, 3600)
         assert refused == ("fix_tree_too_large", 413)
@@ -1777,7 +1777,9 @@ class TestLaunchTreeLimits:
 
         assert options.blocked is None
         assert refused == ("fix_tree_too_large", 413)
-        take.assert_called_with(source_run.workspace_id)
+        take.assert_called_with(
+            source_run.workspace_id, organization_id=source_run.organization_id
+        )
         github.listing.assert_not_called()
         github.archive.assert_called_once()
 
@@ -3589,39 +3591,58 @@ class TestCheckRunStatus:
         assert check_failure(None) is None
 
     @pytest.mark.parametrize(
-        ("cause", "owner"),
+        ("cause", "detail", "owner"),
         [
             (
+                "chat_target_timeout",
                 "chat_target_failed: HTTPCallFailure: The read operation timed out",
                 FailureOwner.OURS,
             ),
-            ("chat_target_failed: ReadTimeout: ", FailureOwner.OURS),
-            ("chat_target_failed: ReadTimeout: timed out", FailureOwner.OURS),
-            ("chat_target_failed: ConnectTimeout: timed out", FailureOwner.USER),
             (
+                "chat_target_timeout",
+                "chat_target_failed: ReadTimeout: ",
+                FailureOwner.OURS,
+            ),
+            (
+                "chat_target_timeout",
+                "chat_target_failed: ReadTimeout: timed out",
+                FailureOwner.OURS,
+            ),
+            (
+                "chat_target_refused",
+                "chat_target_failed: ConnectTimeout: timed out",
+                FailureOwner.USER,
+            ),
+            (
+                "dependency_not_ready_in_time",
                 "depends_on/depends_on_timeout (agent): agent: started_check did not "
                 "pass within 180.0s; last output",
                 FailureOwner.OURS,
             ),
             (
+                "agent_failed",
                 "chat_target_failed: HTTPCallFailure: Completed tool evidence "
                 "collection failed: invalid or duplicate tool event identity",
                 FailureOwner.USER,
             ),
             (
+                "agent_failed",
                 "chat_target_failed: HTTPCallFailure: Error code: 400 - Function call "
                 "is missing a thought_signature in functionCall parts.",
                 FailureOwner.USER,
             ),
             (
+                "chat_target_refused",
                 "chat_target_failed: HTTPCallFailure: [Errno 111] Connection refused",
                 FailureOwner.USER,
             ),
             (
+                "chat_target_refused",
                 "chat_target_failed: HTTPCallFailure: [Errno 110] Connection timed out",
                 FailureOwner.USER,
             ),
             (
+                "unknown",
                 "BundleAuthorError: target_runtime_configuration_missing: "
                 "environment:LIVEKIT_URL",
                 FailureOwner.USER,
@@ -3640,20 +3661,48 @@ class TestCheckRunStatus:
             "setup-missing",
         ],
     )
-    def test_a_certification_that_ran_out_of_time_is_ours(self, cause, owner):
+    def test_a_certification_that_ran_out_of_time_is_ours(self, cause, detail, owner):
         failure = {
             "domain": "environment",
             "code": "authoring_runtime_validation_failed",
+            "cause": cause,
             "message": "Generated environment failed real-runtime validation after "
-            f"bounded repair: {cause}",
+            f"bounded repair: {detail}",
         }
 
         assert check_failure(failure).owner == owner
-        # The same words on another of the environment's failures stay the user's.
+        # The message alone (with an agent or unknown cause) never moves ownership to us.
+        assert check_failure({**failure, "cause": "unknown"}).owner == FailureOwner.USER
+        # The same cause on another of the environment's failures stays the user's.
         assert (
             check_failure({**failure, "code": "provider_credentials_invalid"}).owner
             == FailureOwner.USER
         )
+
+    def test_egress_blocked_is_owned_by_the_user_and_names_validated_hosts(self):
+        failure = {
+            "domain": "agent",
+            "stage": "running",
+            "code": "egress_blocked",
+            "message": "raw guest secret (not in allowed egress hosts)",
+            "details": {"blocked_hosts": ["api.stripe.com", "not a host"]},
+        }
+        receipt = {"status": "errored", "failure": failure}
+        record = _record("refund-key", 2, receipt, "")
+        attributed = record.failure
+
+        assert record.status == "error"
+        assert attributed == check_failure(failure)
+        assert attributed is not None
+        assert attributed.owner == FailureOwner.USER
+        assert attributed.code == "egress_blocked"
+        assert "api.stripe.com" in attributed.message
+        assert (
+            "Additional egress domains (security.allowed_egress_domains)"
+            in attributed.message
+        )
+        assert "raw guest secret" not in attributed.message
+        assert "not a host" not in attributed.message
 
     def test_a_failed_run_and_its_errored_trials_say_who_can_fix_them(self, source_run):
         fix_run = _fix_run(source_run)
@@ -4270,10 +4319,20 @@ class TestClose:
             AgentFixRun.no_workspace_objects.get(id=fix_run.id).state == State.STOPPED
         )
 
-    def test_a_cancel_that_fails_does_not_stop_the_close(self, source_run, temporal):
+    def test_a_cancel_that_fails_does_not_stop_the_close(
+        self, source_run, temporal, monkeypatch
+    ):
         fix_run = _fix_run(source_run)
         open_run = _check(fix_run)
         temporal.cancel_run.side_effect = RuntimeError("temporal is down")
+
+        def _gateway_cancel_fails(*_args, **_kwargs):
+            raise RuntimeError("gateway is down")
+
+        monkeypatch.setattr(
+            "simulate.services.agent_fix_runs.HostedHarnessGateway.cancel",
+            _gateway_cancel_fails,
+        )
 
         closed = close_fix_run(
             fix_run.id,
@@ -6237,22 +6296,24 @@ class TestPullRequestDescription:
         )
 
         assert title == "Epoch: fix 2 diagnosed causes in 3 files"
-        # The fix page's headline: the pass rates and the must-pass cases it broke.
-        # A normal result carries no strength label.
+        # The pull request never writes held-back pass rates into repository text;
+        # a normal result carries no strength label.
         assert (
-            "Held-back pass rate 25% → 75%. No must-pass scenario broke."
+            "Target pass rate 0% → 63%. No must-pass scenario broke."
             "\n\n### Verdict\n\n| Check |" in body
         )
+        assert "Held-back pass rate" not in body
+        assert "25%" not in body and "75%" not in body
         assert "Verified" not in title and "Verified" not in body
         # The engine's own reason is not product text: the checks say it in words.
         assert "passed every tier" not in body
-        # The fix page's words for each check, from the verdict's own numbers.
+        # The fix page's words for each check, from the filtered verdict.
         table, decided = body.split("<details><summary>How it was decided</summary>")
         for row in (
             "| Change is valid | Passed | Applies cleanly and edits only allowed files. |",
             "| Target scenarios | Passed | 0% → 63%, a clear gain. |",
-            "| Held-back scenarios | Passed | 25% → 75% on scenarios the epoch never"
-            " saw, a clear gain. |",
+            "| Held-back scenarios | Passed | A clear gain on scenarios the epoch never"
+            " saw. |",
             "| Must-pass scenarios | Passed | None of the 6 must-pass scenarios broke,"
             " including the 2 you protected. |",
             "| Holds over repeats | Passed | Held up over the repeat runs. |",
@@ -6263,9 +6324,11 @@ class TestPullRequestDescription:
         assert "| target |" not in body and "| passed |" not in body
         # The engine's statistics are folded below, never in the table.
         assert "0/8 → 5/8" not in table
-        # The engine's words stay text: its pipe is escaped, so it reads as written.
+        # The engine's feedback-tier words stay text: its pipe is escaped.
         assert "- Target scenarios: 0/8 → 5/8 \\| 2 repeats" in decided
-        assert "The held-back pass rate above comes from the repeat runs." in decided
+        assert (
+            "The held-back pass rate above comes from the repeat runs." not in decided
+        )
         # The platform did not measure the calls itself, so nothing says how it does.
         assert "Measured automatically" not in body
         # The feature is Epoch wherever the user reads it.
@@ -6426,16 +6489,15 @@ class TestPullRequestDescription:
 
         assert title == "Epoch: fix 6 diagnosed causes in instructions.md"
         table, decided = body.split("<details><summary>How it was decided</summary>")
-        # The headline and its row quote the verdict's one held-back rate.
+        # The headline and table never write held-back pass rates into the repository.
         assert table.startswith(
-            "Held-back pass rate 0% → 56%. No must-pass scenario broke."
+            "Target pass rate 3% → 58%. No must-pass scenario broke."
         )
-        assert table.count("0% → 56%") == 2
         assert (
-            "| Held-back scenarios | Passed | 0% → 56% on scenarios the epoch never saw,"
-            " a clear gain. |" in table
+            "| Held-back scenarios | Passed | A clear gain on scenarios the epoch never"
+            " saw. |" in table
         )
-        assert "50%" not in table
+        assert "0% → 56%" not in body and "50%" not in body
         # An unmetered agent's cost was never measured: it never reads passed.
         assert (
             "| Reply time and cost | Couldn't measure |  |\n"
@@ -6445,10 +6507,17 @@ class TestPullRequestDescription:
             " Python SDK on its own. For other agents, add traceAI tracing. |" in table
         )
         assert "Measured automatically" not in body
-        # The statistics stay folded, with the engine's numbers as it sent them.
-        assert "p < 0.001" not in table and "chance predicts" not in table
-        assert "- Held-back scenarios: 50% pass vs baseline 0%" in decided
-        assert "The held-back pass rate above comes from the repeat runs." in decided
+        # Only feedback-tier statistics stay folded; non-feedback tiers stay out.
+        assert "p < 0.001" not in table and "chance predicts" not in body
+        assert "- Change is valid: 6 checks passed, no model call" in decided
+        assert "- Target scenarios: 58% pass vs baseline 3%" in decided
+        for hidden_tier in (
+            "- Held-back scenarios:",
+            "- Must-pass scenarios:",
+            "- Holds over repeats:",
+            "The held-back pass rate above comes from the repeat runs.",
+        ):
+            assert hidden_tier not in decided
 
     def test_the_measured_line_shows_only_when_the_platform_measured_the_calls(
         self, source_run
@@ -6583,11 +6652,10 @@ class TestPullRequestDescription:
             "| Model unchanged | Couldn't measure | This agent sends no traces. The"
             " change names no new model. |" in body
         )
-        # The engine's own words for each part stay folded below.
-        assert (
-            "- Reply time and cost: Cost not measured.\n  - Reply time: 1.2 s of 1.5 s"
-            in body
-        )
+        # Feedback-tier details stay folded; non-feedback tiers are omitted.
+        assert "- Target scenarios: 0/8 → 5/8 \\| 2 repeats" in body
+        assert "- Reply time and cost:" not in body
+        assert "1.2 s of 1.5 s" not in body
         # No cost was measured, so nothing says how one is.
         assert "Measured automatically" not in body
         # A protected scenario reads once, by its name; one without a name is only
@@ -6653,7 +6721,8 @@ class TestPullRequestDescription:
         assert "Target pass rate 0% → 63%. 1 must-pass scenario broke." in body
         assert "### Verdict: Known regression" in body
         assert "| Must-pass scenarios | Failed | 1 must-pass scenario broke. |" in body
-        assert "- Must-pass scenarios: 1 of 6 regressed." in body
+        assert "- Must-pass scenarios:" not in body
+        assert "1 of 6 regressed." not in body
         assert (
             "- A must-pass scenario passed less often, within normal noise, so it was"
             " not counted." in body
@@ -6796,7 +6865,9 @@ def test_relaunched_candidates_use_sequential_display_numbers_in_notes_and_refus
     fix_run = _fix_run(source_run)
     c1 = _candidate(fix_run, attempt=1)
     c2 = _candidate(fix_run, attempt=102)
-    c3 = _candidate(fix_run, attempt=104)
+    c3 = _candidate(
+        fix_run, attempt=104, tree=_tree({"agent.py": b"PROMPT = 'winner'\n"})
+    )
 
     AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
         state=AgentFixRun.State.READY

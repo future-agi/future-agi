@@ -308,7 +308,11 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 
 	h.setAgentccHeaders(w, rc)
 	if statusCode >= 400 {
-		body, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
+		body, truncated := readBoundedErrorBody(stream, 1024*1024)
+		if truncated {
+			logUpstreamErrorWithheld(rc, statusCode)
+			body = withheldErrorBody
+		}
 		models.WriteError(w, withheldNativeFailure(rc, statusCode, body))
 		return
 	}

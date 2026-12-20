@@ -363,14 +363,14 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 }
 
 // RedactParam is an error's param as a client may see it, with its URL
-// credentials removed: a provider's param is relayed as the provider wrote
-// it, next to its metadata. A param with no credential, or none, is returned
-// itself; the caller's string is never modified.
+// credentials and registered secrets removed: a provider's param is relayed
+// as the provider wrote it, next to its metadata. A param with no credential,
+// or none, is returned itself; the caller's string is never modified.
 func RedactParam(param *string) *string {
 	if param == nil {
 		return nil
 	}
-	if r := RedactCredentials(*param); r != *param {
+	if r := RedactForCaller(*param); r != *param {
 		return &r
 	}
 	return param

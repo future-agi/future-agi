@@ -1,15 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  Alert,
-  Box,
-  Button,
-  Chip,
-  Grid,
-  Typography,
-  useTheme,
-} from "@mui/material";
+import { Alert, Box, Button, Grid, Typography, useTheme } from "@mui/material";
 import ErrorState from "src/components/error-state";
 import PageHeader from "src/components/page-header";
 import Section from "src/components/section";
@@ -29,7 +21,8 @@ import IntegrationCard from "./IntegrationCard";
 import StatusBadge from "./StatusBadge";
 import PlatformLogo from "./PlatformLogo";
 import AddIntegrationWizard from "./AddIntegrationWizard";
-import { GITHUB_INSTALL_OUTCOMES, INSTALL_FLOWS, PLATFORMS } from "./constants";
+import { GITHUB_INSTALL_OUTCOMES, INSTALL_FLOWS } from "./constants";
+import useOfferedPlatforms from "./useOfferedPlatforms";
 import { useAuthContext } from "src/auth/hooks";
 import {
   PERMISSIONS,
@@ -64,6 +57,7 @@ export default function IntegrationsList() {
   const { data: githubConnection } = useGitHubConnection();
   const githubConnected = githubConnection?.status === "active";
   const githubSettled = githubConnected || githubRequested;
+  const offeredPlatforms = useOfferedPlatforms();
   const settled = (platformId) => platformId === "github" && githubSettled;
   const wasGitHubRequested = useRef(false);
   const completingGitHub = useRef(false);
@@ -364,12 +358,11 @@ export default function IntegrationsList() {
         Available Platforms
       </Typography>
       <Grid container spacing={1.5}>
-        {PLATFORMS.map((platform) => (
+        {offeredPlatforms.map((platform) => (
           <Grid item xs={12} sm={6} md={4} key={platform.id}>
             <Section
               variant="panel"
-              sx={{ opacity: platform.available ? 1 : 0.5 }}
-              disabled={!platform.available || settled(platform.id)}
+              disabled={settled(platform.id)}
               onClick={() => selectPlatform(platform.id)}
             >
               <Box display="flex" alignItems="center" gap={theme.spacing(1.5)}>
@@ -389,13 +382,7 @@ export default function IntegrationsList() {
                     >
                       {platform.name}
                     </Typography>
-                    {!platform.available && (
-                      <Chip
-                        label="Coming Soon"
-                        size="small"
-                        variant="outlined"
-                      />
-                    )}
+
                     {platform.id === "github" && githubConnected && (
                       <StatusBadge status="active" />
                     )}
@@ -427,7 +414,7 @@ export default function IntegrationsList() {
                       </Button>
                     )}
                 </Box>
-                {platform.available && !settled(platform.id) && (
+                {!settled(platform.id) && (
                   <Iconify
                     icon="solar:alt-arrow-right-linear"
                     width={16}

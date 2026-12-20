@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "nebius-ai"
-version: "1.0.0"
+version: "1.0.1"
 name: "Nebius AI Studio"
 description: "High-throughput European AI Studio serving open-weight LLMs, LoRAs, and embeddings."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.nebius.com"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.nebius.com"

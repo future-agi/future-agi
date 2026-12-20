@@ -7,6 +7,7 @@ import {
   connectorServerIds,
   parseMember,
   toolCandidates,
+  trustedServerIds,
   formFromEntry,
   globMatch,
   mcpEndpoint,
@@ -145,6 +146,48 @@ describe("virtual server helpers", () => {
     expect(accessSummary({ keys: ["k1", "k2"], agents: ["a1"] })).toBe(
       "2 keys, 1 agent",
     );
+  });
+
+  it("persists workspace groups in access.users while keeping direct users, keys, and agents compatible", () => {
+    expect(
+      accessSummary({
+        keys: ["k1"],
+        users: ["group:ws-eng", "group:ws-ops", "user-42"],
+      }),
+    ).toBe("1 key, 2 groups, 1 user");
+
+    const stored = {
+      title: "Engineering bundle",
+      members: ["github"],
+      naming: "prefixed",
+      access: {
+        keys: ["k1"],
+        users: ["user-42", "group:ws-eng"],
+      },
+    };
+    const form = formFromEntry(stored, "eng-bundle");
+    expect(form.groups).toEqual(["ws-eng"]);
+
+    // Adding a second group keeps direct user-42 untouched.
+    const patchAdd = virtualServerPatch(
+      { ...form, groups: ["ws-eng", "ws-ops"] },
+      stored,
+    );
+    expect(patchAdd.virtual_servers["eng-bundle"].access).toEqual({
+      keys: ["k1"],
+      agents: null,
+      users: ["user-42", "group:ws-eng", "group:ws-ops"],
+      default_for_org: null,
+    });
+
+    // Clearing all groups preserves direct user-42.
+    const patchClear = virtualServerPatch({ ...form, groups: [] }, stored);
+    expect(patchClear.virtual_servers["eng-bundle"].access).toEqual({
+      keys: ["k1"],
+      agents: null,
+      users: ["user-42"],
+      default_for_org: null,
+    });
   });
 
   it("derives and checks slugs the way the API does", () => {
@@ -310,5 +353,43 @@ describe("connector servers", () => {
     for (const id of ["acme-docs", "acme-docs@", "@work"]) {
       expect(parseMember(id)).toEqual({ id, server: id, account: "" });
     }
+  });
+});
+
+describe("trustedServerIds", () => {
+  it("reads trusted_annotations under the first spelling present; unset or null is not trusted", () => {
+    expect(
+      trustedServerIds({
+        servers: {
+          plain: {},
+          snake: { trusted_annotations: true },
+          camel: { trustedAnnotations: true },
+          off: { trusted_annotations: false, trustedAnnotations: true },
+          nulled: { trusted_annotations: null, trustedAnnotations: true },
+          text: { trusted_annotations: "true" },
+          broken: null,
+        },
+      }),
+    ).toEqual(["camel", "snake"]);
+    expect(trustedServerIds(undefined)).toEqual([]);
+  });
+});
+
+describe("toolCandidates approval inputs", () => {
+  it("carries each tool's hints and the names an approval pattern matches", () => {
+    const [candidate] = toolCandidates({ members: ["docs@work"] }, [
+      {
+        name: "docs__search",
+        server_id: "docs",
+        upstream_name: "search",
+        annotations: { readOnlyHint: true },
+      },
+    ]);
+    expect(candidate.annotations).toEqual({ readOnlyHint: true });
+    expect(candidate.approvalNames).toEqual([
+      "docs@work/search",
+      "docs/search",
+      "docs__search",
+    ]);
   });
 });

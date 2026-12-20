@@ -17,6 +17,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1013,15 +1014,19 @@ type KeyGuardrailOverride struct {
 }
 
 type ServerConfig struct {
-	Port                  int           `yaml:"port" json:"port"`
-	Host                  string        `yaml:"host" json:"host"`
-	ReadHeaderTimeout     time.Duration `yaml:"read_header_timeout" json:"read_header_timeout"`
-	ReadTimeout           time.Duration `yaml:"read_timeout" json:"read_timeout"`
-	WriteTimeout          time.Duration `yaml:"write_timeout" json:"write_timeout"`
-	IdleTimeout           time.Duration `yaml:"idle_timeout" json:"idle_timeout"`
-	ShutdownTimeout       time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
-	MaxRequestBodySize    int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
-	MaxHeaderBytes        int           `yaml:"max_header_bytes" json:"max_header_bytes"`
+	Port               int           `yaml:"port" json:"port"`
+	Host               string        `yaml:"host" json:"host"`
+	ReadHeaderTimeout  time.Duration `yaml:"read_header_timeout" json:"read_header_timeout"`
+	ReadTimeout        time.Duration `yaml:"read_timeout" json:"read_timeout"`
+	WriteTimeout       time.Duration `yaml:"write_timeout" json:"write_timeout"`
+	IdleTimeout        time.Duration `yaml:"idle_timeout" json:"idle_timeout"`
+	ShutdownTimeout    time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
+	MaxRequestBodySize int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
+	MaxHeaderBytes     int           `yaml:"max_header_bytes" json:"max_header_bytes"`
+	// MaxInFlight caps concurrent data-plane requests; past it the gateway
+	// answers 503 with Retry-After: 1 before any auth or quota Redis work.
+	// Defaults to DefaultMaxInFlight(); 0 or less turns the gate off.
+	// AGENTCC_MAX_IN_FLIGHT overrides it.
 	MaxInFlight           int           `yaml:"max_in_flight" json:"max_in_flight"`
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
@@ -1092,6 +1097,10 @@ type ProviderConfig struct {
 	// ConnPoolSize is how many idle upstream connections the instance keeps
 	// per host. Unset (0): 1024 remote, 10 local. A value set here wins.
 	ConnPoolSize int `yaml:"conn_pool_size" json:"conn_pool_size"`
+	// RateLimit sets optional operator-wide distributed rate limits (shared via
+	// Redis across replicas) for this provider entry. Separate from the per-pod
+	// MaxConcurrent transport bulkhead above.
+	RateLimit *ProviderRateLimitConfig `yaml:"rate_limit" json:"rate_limit,omitempty"`
 	// QueueTimeout is the longest a call waits for one of the MaxConcurrent
 	// slots. Past it the call is refused before it is sent upstream: 503
 	// provider_busy with Retry-After, charged nothing. Unset (0):
@@ -1195,6 +1204,15 @@ type CostTrackingConfig struct {
 type CustomPricing struct {
 	InputPerMTok  float64 `yaml:"input_per_mtok" json:"input_per_mtok"`
 	OutputPerMTok float64 `yaml:"output_per_mtok" json:"output_per_mtok"`
+}
+
+// ProviderRateLimitConfig holds optional operator-wide distributed rate limits
+// for a single gateway provider entry (shared via Redis across replicas).
+type ProviderRateLimitConfig struct {
+	RPM           int `yaml:"rpm" json:"rpm"`
+	TPM           int `yaml:"tpm" json:"tpm"`
+	RPS           int `yaml:"rps" json:"rps"`
+	MaxConcurrent int `yaml:"max_concurrent" json:"max_concurrent"`
 }
 
 // RateLimitConfig controls request rate limiting.
@@ -1688,6 +1706,15 @@ type OTelConfig struct {
 	// someone passes service-account JSON through extra_body — is never
 	// exported. Values are redacted with the privacy config. nil = default true.
 	BodyAttributes *bool `yaml:"body_attributes" json:"body_attributes"`
+
+	// RefusalSpansPerSecond caps the SERVER spans exported for requests
+	// refused before tracing (the key gate, IP ACL, auth and RBAC refusals),
+	// after sampling. Their callers are often unauthenticated, so a
+	// key-scanning burst would otherwise fill the export queue and push out
+	// spans for real traffic. 0 = the default, 10 per second with a burst of
+	// 20; negative = no cap. Refusals past the cap are still counted in the
+	// request log and metrics, they only get no span.
+	RefusalSpansPerSecond float64 `yaml:"refusal_spans_per_second" json:"refusal_spans_per_second"`
 }
 
 // PrometheusConfig controls the Prometheus metrics endpoint.
@@ -1894,6 +1921,20 @@ func DefaultConfig() *Config {
 	return cfg
 }
 
+// DefaultMaxInFlight is the admission gate's default: 64 concurrent requests
+// per usable CPU, and never fewer than 512. Without a gate, a burst past a few
+// thousand concurrent requests piles up on the Redis pool, and the auth and
+// quota lookups that time out there fail requests for valid keys.
+// DefaultRedisPoolSize scales the Redis connection pool with available CPUs
+// (at least 64) so high-concurrency standalone nodes avoid pool starvation.
+func DefaultRedisPoolSize() int {
+	return max(runtime.GOMAXPROCS(0)*16, 64)
+}
+
+func DefaultMaxInFlight() int {
+	return max(runtime.GOMAXPROCS(0)*64, 512)
+}
+
 // loadDefaults contains only defaults compatible with an existing deployment.
 func loadDefaults() *Config {
 	return &Config{
@@ -1908,6 +1949,7 @@ func loadDefaults() *Config {
 			ShutdownTimeout:       30 * time.Second,
 			MaxRequestBodySize:    50 * 1024 * 1024, // 50MB
 			MaxHeaderBytes:        1 << 20,          // 1MB (matches Go's default)
+			MaxInFlight:           DefaultMaxInFlight(),
 			DefaultRequestTimeout: 60 * time.Second,
 			// Unset: Load reads it as WriteTimeout, whatever that is set to.
 			MaxRequestTimeout: 0,
@@ -2431,6 +2473,11 @@ func loadFromEnv(cfg *Config) {
 		cfg.MCP.Vendors.K2RuntimeURL = v
 	}
 	envInt("AGENTCC_PORT", &cfg.Server.Port)
+	if cfg.Redis.Enabled && cfg.Redis.PoolSize == 0 {
+		cfg.Redis.PoolSize = DefaultRedisPoolSize()
+	}
+	envInt("AGENTCC_REDIS_POOL_SIZE", &cfg.Redis.PoolSize)
+	envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
 		cfg.Server.Host = v
 	}
@@ -2713,6 +2760,9 @@ func (c *Config) Validate() error {
 		}
 		if p.MaxConcurrent < 0 || p.ConnPoolSize < 0 || p.QueueTimeout < 0 {
 			return fmt.Errorf("provider %q: max_concurrent, conn_pool_size and queue_timeout must not be negative (0 takes the default)", name)
+		}
+		if p.RateLimit != nil && (p.RateLimit.RPM < 0 || p.RateLimit.TPM < 0 || p.RateLimit.RPS < 0 || p.RateLimit.MaxConcurrent < 0) {
+			return fmt.Errorf("provider %q: rate_limit.rpm, tpm, rps and max_concurrent must not be negative", name)
 		}
 	}
 	if c.ProviderDefaults.QueueTimeout < 0 {

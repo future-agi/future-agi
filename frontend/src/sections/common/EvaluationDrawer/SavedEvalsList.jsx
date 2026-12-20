@@ -19,6 +19,7 @@ import { ConfirmDialog } from "src/components/custom-dialog";
 import { useEvaluationContext } from "./context/EvaluationContext";
 import { formatDistanceToNow } from "date-fns";
 import { canonicalEntries, canonicalValues } from "src/utils/utils";
+import { displayEvalDescription } from "src/sections/develop-detail/Common/EvaluationConfigure/instanceDescription";
 
 // ── Constants ──
 
@@ -665,8 +666,8 @@ const EvalRow = ({
                   <Row label="Owner" value={isSystem ? "System" : "User"} />
                 )}
                 {item.evalGroup && <Row label="Group" value={item.evalGroup} />}
-                {item.description && (
-                  <Row label="About" value={item.description} />
+                {displayEvalDescription(item) && (
+                  <Row label="About" value={displayEvalDescription(item)} />
                 )}
               </Box>
             </Sec>
@@ -763,6 +764,7 @@ const Row = ({ label, value }) => (
 const SavedEvalsList = ({
   evals,
   onDeleteEvalClick,
+  onBulkDeleteEvalClick,
   onRunEvalClick,
   onStopEvalClick,
   onEditEvalClick,
@@ -816,6 +818,7 @@ const SavedEvalsList = ({
     onAutoSelectApplied(applied.map(({ token }) => token));
   }, [evals, autoSelectRequests, onAutoSelectApplied]);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const toggle = (item) =>
     setSel((p) => {
       const n = new Set(p);
@@ -843,12 +846,39 @@ const SavedEvalsList = ({
   const bulkDeleteHidden = Boolean(reasonFor(null, "bulkDelete"));
 
   const handleBulkDelete = async () => {
+    if (bulkDeleting || selected.length === 0) return;
+    setBulkDeleting(true);
     try {
-      await Promise.all(selected.map((e) => onDeleteEvalClick?.(e)));
+      if (onBulkDeleteEvalClick) {
+        const result = await onBulkDeleteEvalClick(selected);
+        const failedIds = Array.isArray(result?.failed)
+          ? result.failed.map((f) => f?.id).filter(Boolean)
+          : [];
+        if (failedIds.length > 0) {
+          setSel(new Set(failedIds));
+        } else {
+          setSel(new Set());
+          onClose?.();
+        }
+      } else {
+        const outcomes = await Promise.allSettled(
+          selected.map((e) => onDeleteEvalClick?.(e)),
+        );
+        const failedIds = selected
+          .filter((_, idx) => outcomes[idx]?.status === "rejected")
+          .map((e) => e.id);
+        if (failedIds.length > 0) {
+          setSel(new Set(failedIds));
+        } else {
+          setSel(new Set());
+          onClose?.();
+        }
+      }
+    } catch {
+      // Keep selection intact so the user can retry failed deletions.
     } finally {
+      setBulkDeleting(false);
       setConfirmBulkDelete(false);
-      setSel(new Set());
-      onClose?.();
     }
   };
 
@@ -1030,6 +1060,7 @@ const SavedEvalsList = ({
             variant="contained"
             color="error"
             size="small"
+            disabled={bulkDeleting}
             onClick={handleBulkDelete}
           >
             Delete
@@ -1043,6 +1074,7 @@ const SavedEvalsList = ({
 SavedEvalsList.propTypes = {
   evals: PropTypes.array,
   onDeleteEvalClick: PropTypes.func,
+  onBulkDeleteEvalClick: PropTypes.func,
   onRunEvalClick: PropTypes.func,
   onStopEvalClick: PropTypes.func,
   onEditEvalClick: PropTypes.func,

@@ -1,6 +1,9 @@
 import json
+import math
 
 from django.conf import settings
+from drf_yasg import openapi
+from drf_yasg.inspectors import FieldInspector, NotHandled
 from rest_framework import serializers
 
 from model_hub.constants import (
@@ -306,6 +309,61 @@ class CustomAIModelCreateRequestSerializer(serializers.Serializer):
     output_token_cost = serializers.FloatField(required=False, allow_null=True)
     config_json = serializers.JSONField(required=False, default=dict)
     key = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+
+class _TokenPriceField(serializers.FloatField):
+    """A price per million tokens: a finite, non-negative number."""
+
+    def to_internal_value(self, data):
+        value = super().to_internal_value(data)
+        if not math.isfinite(value) or value < 0:
+            raise serializers.ValidationError(
+                "Price must be a finite, non-negative number."
+            )
+        return value
+
+
+class CustomAIModelPriceRequestSerializer(serializers.Serializer):
+    """A new effective-dated price, USD per 1M tokens. A null cache rate uses
+    the input rate and a null reasoning rate the output rate."""
+
+    effective_from = serializers.DateTimeField()
+    input_token_cost = _TokenPriceField()
+    output_token_cost = _TokenPriceField()
+    cache_read_token_cost = _TokenPriceField(required=False, allow_null=True)
+    cache_write_token_cost = _TokenPriceField(required=False, allow_null=True)
+    reasoning_token_cost = _TokenPriceField(required=False, allow_null=True)
+    late_spans_only = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "A price dated more than a few minutes in the past is refused "
+            "unless this is true. A backdated price never changes stored "
+            "span costs; it only prices spans that arrive late with a start "
+            "time inside the backdated window."
+        ),
+    )
+
+
+class CustomAIModelPriceSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    effective_from = serializers.DateTimeField()
+    input_token_cost = serializers.FloatField()
+    output_token_cost = serializers.FloatField()
+    cache_read_token_cost = serializers.FloatField(allow_null=True)
+    cache_write_token_cost = serializers.FloatField(allow_null=True)
+    reasoning_token_cost = serializers.FloatField(allow_null=True)
+    created_at = serializers.DateTimeField()
+
+
+class CustomAIModelPriceListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = CustomAIModelPriceSerializer(many=True)
+
+
+class CustomAIModelPriceResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = CustomAIModelPriceSerializer()
 
 
 class CustomAIModelUpdateRequestSerializer(serializers.Serializer):
@@ -807,6 +865,14 @@ class LegacyKnowledgeBaseMutationRequestSerializer(serializers.Serializer):
         required=False,
         default=list,
     )
+    # Alternative source to `file` uploads: build the KB from an existing
+    # dataset's rows instead, indexing only the chosen columns.
+    dataset_id = serializers.UUIDField(required=False)
+    column_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        default=list,
+    )
 
 
 class LegacyKnowledgeBaseFilesRequestSerializer(serializers.Serializer):
@@ -1188,6 +1254,7 @@ class EvalStructureQuerySerializer(StrictInputSerializer):
     eval_type = serializers.ChoiceField(
         choices=["preset", "user", "previously_configured"]
     )
+    experiment_id = serializers.UUIDField(required=False)
 
 
 PERFORMANCE_FILTER_TYPES = ("property", "performanceMetric", "performanceTag")
@@ -1537,6 +1604,16 @@ class DatasetEvalStatsItemSerializer(serializers.Serializer):
     output_type = serializers.CharField()
     result = DatasetEvalStatsMetricSerializer(many=True)
     total_pass_rate = serializers.FloatField(required=False, allow_null=True)
+    total_fail_rate = serializers.FloatField(required=False, allow_null=True)
+    total_error_rate = serializers.FloatField(required=False, allow_null=True)
+    total_unknown_rate = serializers.FloatField(required=False, allow_null=True)
+    total_error_count = serializers.IntegerField(required=False, allow_null=True)
+    total_unknown_count = serializers.IntegerField(required=False, allow_null=True)
+    status = serializers.ChoiceField(
+        choices=("ok", "error", "unknown"),
+        required=False,
+        allow_null=True,
+    )
     total_avg = serializers.JSONField(required=False, allow_null=True)
     total_choices_avg = serializers.JSONField(required=False, allow_null=True)
     is_numeric_eval = serializers.BooleanField(required=False)
@@ -1986,6 +2063,29 @@ class EvalTemplateDetailResponseResultSerializer(serializers.Serializer):
     config = serializers.JSONField(required=False, allow_null=True)
     created_at = serializers.CharField()
     updated_at = serializers.CharField()
+
+
+class EvalTemplateChoicesInspector(FieldInspector):
+    """Swagger 2 has no union type. Avoid JSONField's object-only fallback."""
+
+    def field_to_swagger_object(
+        self, field, swagger_object_type, use_references, **kwargs
+    ):
+        if (
+            swagger_object_type is openapi.Schema
+            and isinstance(field.parent, EvalTemplateDetailResponseResultSerializer)
+            and field.field_name == "choices"
+        ):
+            return {
+                "title": field.label,
+                "description": "Template choices as a list, an object, or null.",
+                "x-nullable": field.allow_null,
+                "x-anyOf": [
+                    {"type": "array", "items": {}},
+                    {"type": "object", "additionalProperties": True},
+                ],
+            }
+        return NotHandled
 
 
 class EvalTemplateDetailResponseSerializer(serializers.Serializer):
@@ -2631,6 +2731,49 @@ class EvalTemplateCreateV2RequestSerializer(serializers.Serializer):
         required=False,
         default="mustache",
     )
+
+
+class EvaluatorDocumentConfigSerializer(serializers.Serializer):
+    """Allowlisted config of an evaluator document; llm or code fields only."""
+
+    instructions = serializers.CharField(required=False, allow_blank=True)
+    messages = serializers.ListField(
+        child=serializers.DictField(), required=False, allow_null=True
+    )
+    model = serializers.CharField(required=False)
+    output_type = serializers.ChoiceField(
+        choices=["pass_fail", "percentage", "deterministic"], required=False
+    )
+    pass_threshold = serializers.FloatField(
+        required=False, allow_null=True, min_value=0, max_value=1
+    )
+    choice_scores = serializers.DictField(
+        child=serializers.FloatField(), required=False, allow_null=True
+    )
+    multi_choice = serializers.BooleanField(required=False)
+    template_format = serializers.ChoiceField(
+        choices=["mustache", "jinja"], required=False
+    )
+    check_internet = serializers.BooleanField(required=False)
+    code = serializers.CharField(required=False, allow_blank=True)
+    code_language = serializers.ChoiceField(
+        choices=["python", "javascript"], required=False
+    )
+
+
+class EvaluatorDocumentSerializer(serializers.Serializer):
+    """A portable evaluator: format futureagi-evaluator/1. Unknown fields are 400."""
+
+    format = serializers.ChoiceField(choices=["futureagi-evaluator/1"])
+    name = serializers.CharField()
+    description = serializers.CharField(allow_blank=True, allow_null=True)
+    kind = serializers.ChoiceField(choices=["llm", "code"])
+    config = EvaluatorDocumentConfigSerializer()
+
+
+class EvaluatorExportResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = EvaluatorDocumentSerializer()
 
 
 class EvalTemplateUpdateV2RequestSerializer(serializers.Serializer):
@@ -3407,6 +3550,11 @@ class DatasetCellDataRequestSerializer(serializers.Serializer):
     column_ids = serializers.ListField(child=serializers.UUIDField())
 
 
+# The role a user column plays in a dataset (stored per column in
+# Dataset.column_config[<column id>]["role"]); "none" or null clears it.
+DATASET_COLUMN_ROLES = ("input", "expected", "metadata", "id")
+
+
 class DatasetStaticColumnRequestSerializer(serializers.Serializer):
     new_column_name = serializers.CharField()
     column_type = serializers.CharField()
@@ -3466,6 +3614,7 @@ class DatasetAddRowsRequestSerializer(StrictInputSerializer):
 class DatasetAddRowsFromExistingRequestSerializer(serializers.Serializer):
     source_dataset_id = serializers.UUIDField()
     column_mapping = serializers.DictField(child=serializers.UUIDField())
+    num_rows = serializers.IntegerField(required=False, min_value=1)
 
 
 class DatasetUpdateColumnNameRequestSerializer(serializers.Serializer):
@@ -3511,6 +3660,7 @@ class DatasetUpdateColumnTypeRequestSerializer(serializers.Serializer):
 
 class DatasetRowDataRequestSerializer(StrictInputSerializer):
     filters = filter_list_field(required=False, default=list)
+    search = JsonObjectRequestField(required=False, default=dict)
     # Row navigation can express one stable scalar key plus the row UUID
     # tie-breaker. Multiple independent cell sorts do not have a bounded
     # continuation predicate and were never applied consistently here.

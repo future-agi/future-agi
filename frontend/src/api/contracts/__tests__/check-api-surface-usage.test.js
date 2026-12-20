@@ -52,14 +52,14 @@ describe("check-api-surface-usage checker", () => {
     expect(violations[0]).toContain("not registered in api-contract-exceptions.js");
   });
 
-  it("allows registered uncontractedApiPath constants and route helpers", () => {
+  it("allows registered uncontractedApiPath constants and contracted apiPath route helpers", () => {
     const source = `
       import axios from "src/utils/axios";
-      import { uncontractedApiPath } from "src/api/contracts/api-surface";
+      import { apiPath, uncontractedApiPath } from "src/api/contracts/api-surface";
       const SESSION_EXCHANGE_PATH = uncontractedApiPath("/accounts/omega/session-exchange/");
       const observeRoutes = Object.freeze({
         ensure: (deploymentId) =>
-          uncontractedApiPath("/tracer/omega/deployments/{deployment_id}/observe/", {
+          apiPath("/tracer/omega/deployments/{deployment_id}/observe/", {
             deployment_id: deploymentId,
           }),
       });

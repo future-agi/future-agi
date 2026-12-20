@@ -12,7 +12,7 @@ import base64
 import hashlib
 import json
 import time
-from unittest.mock import patch
+from unittest.mock import call, patch
 from urllib.parse import parse_qs, urlparse
 
 import jwt
@@ -21,17 +21,20 @@ import requests
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.core.cache import cache
+from django.http import HttpResponse
 from django.test import RequestFactory
 from django.urls import reverse
-from django.utils.http import urlsafe_base64_decode
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework.test import APIClient
 
 from accounts import gcp_marketplace_utils as marketplace
 from accounts.models.auth_token import AuthToken
 from accounts.models.gcp_marketplace import GCPMarketplaceAccount
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from saml2_auth import oauth_state, views
+from accounts.utils import WORK_EMAIL_REQUIRED_MESSAGE, WorkEmailRequired
+from saml2_auth import google_oauth, oauth_state, views
 from saml2_auth.models import MicrosoftIdentityLink
 from saml2_auth.oauth_state import (
     OAUTH_BROWSER_COOKIE,
@@ -49,6 +52,7 @@ GOOGLE_HOST = "google.provider.invalid"
 GITHUB_HOST = "github.provider.invalid"
 GITHUB_API = "https://api.github.provider.invalid"
 MICROSOFT_HOST = "microsoft.provider.invalid"
+MICROSOFT_GRAPH = "https://graph.provider.invalid"
 GOOGLE_KEYS_URL = "https://keys.google.provider.invalid/certs"
 MICROSOFT_KEYS_URL = "https://keys.microsoft.provider.invalid/keys"
 KID = "synthetic-state-key"
@@ -59,6 +63,15 @@ MARKETPLACE_EMAIL = "oauth-state-marketplace@example.test"
 DIRECTORY = "3f2a8c1e-5b7d-4e9a-8c6f-1a2b3c4d5e6f"
 OBJECT_ID = "b5c1e7a2-9d3f-4a6b-8e2c-0f1a2b3c4d5e"
 GENERIC = b"Unable to process OAuth callback"
+CANCELLED = b"Sign-in was cancelled. Please try again."
+START_AGAIN = (
+    b"This sign-in is no longer available. "
+    b"Restart from your original sign-in or Marketplace setup page."
+)
+INCOMPLETE = (
+    b"Google sign-in was not completed. "
+    b"Restart from your original sign-in or Marketplace setup page."
+)
 # The API's public URL (BASE_URL) on an http and an https deployment.
 HTTP_BASE_URL = "http://api.example.test"
 HTTPS_BASE_URL = "https://api.example.test"
@@ -113,6 +126,7 @@ class _Providers:
         self._private_key = private_key
         self.calls = []
         self.email = EMAIL
+        self.google_name = "Synthetic Google"
         # The nonce signed into the next Microsoft ID token; None leaves it out.
         self.nonce = None
 
@@ -132,7 +146,7 @@ class _Providers:
             "sub": "synthetic-google-subject",
             "email": self.email,
             "email_verified": True,
-            "name": "Synthetic Google",
+            "name": self.google_name,
             "iat": now,
             "exp": now + 300,
         }
@@ -182,6 +196,15 @@ class _Providers:
                 200,
                 [{"email": self.email, "primary": True, "verified": True}],
             )
+        if url == f"{MICROSOFT_GRAPH}/me":
+            return _Reply(
+                200,
+                {
+                    "mail": self.email,
+                    "userPrincipalName": self.email,
+                    "displayName": "Synthetic Microsoft",
+                },
+            )
         return _Reply(404, {})
 
 
@@ -190,6 +213,7 @@ def providers(signing_key, settings, monkeypatch):
     private, public = signing_key
     fake = _Providers(private)
     monkeypatch.setattr(views, "requests", fake)
+    monkeypatch.setattr(google_oauth, "requests", fake)
     monkeypatch.setattr(views, "AUTH0_DOMAIN", GOOGLE_HOST)
     monkeypatch.setattr(views, "AUTH0_CLIENT_ID", GOOGLE_CLIENT)
     monkeypatch.setattr(
@@ -199,7 +223,7 @@ def providers(signing_key, settings, monkeypatch):
     monkeypatch.setattr(views, "GITHUB_API_ENDPOINT", GITHUB_API)
     monkeypatch.setattr(views, "MICROSOFT_OAUTH_URL", f"https://{MICROSOFT_HOST}")
     monkeypatch.setattr(views, "MICROSOFT_CLIENT_ID", MICROSOFT_CLIENT)
-    monkeypatch.setattr(views, "MICROSOFT_GRAPH_API", "https://graph.provider.invalid")
+    monkeypatch.setattr(views, "MICROSOFT_GRAPH_API", MICROSOFT_GRAPH)
     settings.GOOGLE_OAUTH_JWKS_URL = GOOGLE_KEYS_URL
     settings.MICROSOFT_OAUTH_JWKS_URL = MICROSOFT_KEYS_URL
     cache.clear()
@@ -248,18 +272,34 @@ def _callback(client, provider, state):
 
 def _signed_in(response):
     assert response.status_code == 302
-    query = parse_qs(urlparse(response["Location"]).query)
+    parsed = urlparse(response["Location"])
+    assert "sso_code" not in parse_qs(parsed.query)
+    query = parse_qs(parsed.fragment)
     assert "denied" not in query
-    assert query["sso_token"]
+    assert query["sso_code"]
+    assert "sso_token" not in query
     return query
 
 
-def _assert_refused(response):
+def _assert_refused(
+    response: HttpResponse, reason: bytes = GENERIC, reason_code: str | None = None
+) -> None:
     assert response.status_code == 302
+    encoded = urlsafe_base64_encode(reason)
+    expected = f"{views.default_error_next_url}&reason={encoded}"
+    if reason_code:
+        expected += f"&reason_code={reason_code}"
+    assert response["Location"] == expected
     query = parse_qs(urlparse(response["Location"]).query)
     assert query["denied"] == ["true"]
-    assert urlsafe_base64_decode(query["reason"][0]) == GENERIC
+    assert urlsafe_base64_decode(query["reason"][0]) == reason
+    assert "sso_code" not in query
     assert "sso_token" not in query
+
+
+def _failed_code(provider: str) -> str | None:
+    """The reason_code on a failed callback; only Google's callback sets one."""
+    return "oauth_callback_failed" if provider == "google" else None
 
 
 def _counts():
@@ -267,6 +307,8 @@ def _counts():
         AuthToken.objects.count(),
         User.objects.count(),
         MicrosoftIdentityLink.objects.count(),
+        Organization.objects.count(),
+        OrganizationMembership.objects.count(),
     )
 
 
@@ -379,7 +421,9 @@ def test_only_the_cookie_name_for_the_current_mode_is_read(
     assert str(refused.value) == "browser_mismatch"
     other = APIClient()
     other.cookies[other_name] = value
-    _assert_refused(_callback(other, provider, state))
+    _assert_refused(
+        _callback(other, provider, state), reason_code=_failed_code(provider)
+    )
     assert providers.token_exchanges() == []
     # Neither refusal used the state up for the browser that started it.
     _signed_in(_callback(client, provider, state))
@@ -473,6 +517,270 @@ def test_each_sign_in_gets_a_new_state(providers, provider):
         assert first["nonce"] != second["nonce"]
 
 
+def _denied(reason: str):
+    return call.warning("oauth_callback_denied", provider="auth0", reason=reason)
+
+
+def _authorize_failed(error_code: str):
+    return call.error("oauth_authorize_failed", provider="auth0", error_code=error_code)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("params", "expected", "message", "reason_code"),
+    [
+        (
+            {"error": "access_denied"},
+            _denied("authorization_cancelled"),
+            CANCELLED,
+            "authorization_cancelled",
+        ),
+        (
+            {"error": "access_denied", "code": CODE},
+            _denied("authorization_cancelled"),
+            CANCELLED,
+            "authorization_cancelled",
+        ),
+        (
+            {"error": "consent_required", "code": CODE},
+            _denied("authorization_incomplete"),
+            INCOMPLETE,
+            "authorization_incomplete",
+        ),
+        (
+            {"error": "server_error"},
+            _authorize_failed("server_error"),
+            GENERIC,
+            "oauth_callback_failed",
+        ),
+        (
+            {"error": "synthetic-provider-detail", "code": CODE},
+            _authorize_failed("other"),
+            GENERIC,
+            "oauth_callback_failed",
+        ),
+        ({}, _denied("code_missing"), GENERIC, "code_missing"),
+        ({"code": ""}, _denied("code_missing"), GENERIC, "code_missing"),
+    ],
+    ids=[
+        "cancelled",
+        "cancelled-with-code",
+        "incomplete-with-code",
+        "provider-error",
+        "unknown-error-with-code",
+        "no-code",
+        "blank-code",
+    ],
+)
+def test_google_authorization_return_stops_before_exchange(
+    providers, params, expected, message, reason_code
+):
+    client = APIClient()
+    state = _start(client, "google", providers)["state"]
+    counts = _counts()
+    with patch.object(views, "logger") as log:
+        response = client.get(
+            reverse("auth0_callback"),
+            {**params, "state": state, "error_description": EMAIL},
+        )
+    _assert_refused(response, message, reason_code)
+    assert log.mock_calls == [expected]
+    assert providers.calls == []
+    assert _counts() == counts
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("reply", "event", "fields"),
+    [
+        (
+            requests.Timeout(CODE),
+            "oauth_callback_failed",
+            {"reason": "token_exchange_failed", "error_class": "Timeout"},
+        ),
+        (
+            _Reply(503, {"error_description": EMAIL}),
+            "oauth_token_exchange_failed",
+            {"status_code": 503},
+        ),
+        (
+            _Reply(200, []),
+            "oauth_callback_failed",
+            {"reason": "token_exchange_failed", "error_class": "AttributeError"},
+        ),
+        (_Reply(200, {"access_token": ACCESS_TOKEN}), "oauth_id_token_missing", {}),
+        (
+            _Reply(200, {"id_token": CODE}),
+            "oauth_identity_rejected",
+            {"error_class": "DecodeError"},
+        ),
+    ],
+    ids=["timeout", "status", "not-an-object", "no-id-token", "unreadable-id-token"],
+)
+def test_google_exchange_fault_returns_a_fixed_reason(providers, reply, event, fields):
+    client = APIClient()
+    state = _start(client, "google", providers)["state"]
+    counts = _counts()
+    with (
+        patch.object(providers, "post", side_effect=[reply]) as post,
+        patch.object(views, "logger") as log,
+    ):
+        response = _callback(client, "google", state)
+    post.assert_called_once()
+    _assert_refused(response, reason_code="oauth_callback_failed")
+    log.error.assert_called_once_with(event, provider="auth0", **fields)
+    log.warning.assert_not_called()
+    for marker in (CODE, state, ACCESS_TOKEN, EMAIL):
+        assert marker not in repr(log.mock_calls)
+    assert _counts() == counts
+
+
+@pytest.mark.django_db
+def test_google_state_store_fault_is_reported_before_exchange(providers):
+    client = APIClient()
+    state = _start(client, "google", providers)["state"]
+    with (
+        patch.object(oauth_state, "cache") as store,
+        patch.object(views, "logger") as log,
+    ):
+        store.get.side_effect = RuntimeError(state)
+        response = _callback(client, "google", state)
+    _assert_refused(response, reason_code="oauth_callback_failed")
+    log.error.assert_called_once_with(
+        "oauth_callback_failed",
+        provider="auth0",
+        reason="state_check_failed",
+        error_class="RuntimeError",
+    )
+    assert state not in repr(log.mock_calls)
+    assert providers.calls == []
+
+
+@pytest.mark.django_db
+def test_google_profile_fault_stops_sign_in(providers, owner):
+    client = APIClient()
+    state = _start(client, "google", providers)["state"]
+    counts = _counts()
+    providers.google_name = None
+    with patch.object(views, "logger") as log:
+        response = _callback(client, "google", state)
+    _assert_refused(response, reason_code="oauth_callback_failed")
+    # The fake profile endpoint answers 404.
+    log.error.assert_called_once_with(
+        "oauth_profile_exchange_failed", provider="auth0", status_code=404
+    )
+    assert [method for method, _url in providers.calls] == ["POST", "GET"]
+    assert _counts() == counts
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("model", "method", "reason"),
+    [
+        (User, "filter", "account_resolution_failed"),
+        (AuthToken, "create", "session_issue_failed"),
+    ],
+)
+def test_google_account_store_fault_does_not_complete_sign_in(
+    providers, owner, model, method, reason
+):
+    client = APIClient()
+    state = _start(client, "google", providers)["state"]
+    counts = _counts()
+    with (
+        patch.object(model.objects, method, side_effect=RuntimeError(EMAIL)) as store,
+        patch.object(views, "logger") as log,
+    ):
+        response = _callback(client, "google", state)
+    store.assert_called_once()
+    _assert_refused(response, reason_code="oauth_callback_failed")
+    log.error.assert_called_once_with(
+        "oauth_callback_failed",
+        provider="auth0",
+        reason=reason,
+        error_class="RuntimeError",
+    )
+    assert EMAIL not in repr(log.mock_calls)
+    assert len(providers.token_exchanges()) == 1
+    assert _counts() == counts
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("step", "reason"),
+    [
+        ("identity", "identity_verification_failed"),
+        ("profile", "profile_exchange_failed"),
+    ],
+)
+def test_google_identity_and_profile_unexpected_faults_log_step_reason(
+    providers, owner, step, reason
+):
+    client = APIClient()
+    state = _start(client, "google", providers)["state"]
+    counts = _counts()
+    if step == "identity":
+        patcher = patch.object(
+            views, "verify_google_id_token", side_effect=RuntimeError(EMAIL)
+        )
+    else:
+        providers.google_name = None
+        patcher = patch.object(views.requests, "get", side_effect=RuntimeError(EMAIL))
+    with patcher, patch.object(views, "logger") as log:
+        response = _callback(client, "google", state)
+    _assert_refused(response, reason_code="oauth_callback_failed")
+    log.error.assert_called_once_with(
+        "oauth_callback_failed",
+        provider="auth0",
+        reason=reason,
+        error_class="RuntimeError",
+    )
+    assert EMAIL not in repr(log.mock_calls)
+    assert len(providers.token_exchanges()) == 1
+    assert _counts() == counts
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_callback_without_session_cookie_gives_uniform_answer_for_unknown_expired_and_live_state(
+    providers, owner, monkeypatch, provider
+):
+    starter = APIClient()
+    live_state = _start(starter, provider, providers)["state"]
+    expired_state = _start(starter, provider, providers)["state"]
+    unknown_state = "synthetic-unknown-state-never-issued"
+
+    started = time.time()
+    # Expire only expired_state while keeping live_state valid.
+    expired_key = (
+        "oauth_login_state:" + hashlib.sha256(expired_state.encode()).hexdigest()
+    )
+    expired_entry = cache.get(expired_key)
+    assert isinstance(expired_entry, dict)
+    expired_entry["expires_at"] = started - 1
+    cache.set(expired_key, expired_entry, timeout=OAUTH_LOGIN_TTL_SECONDS)
+
+    counts = _counts()
+    answers = {}
+    for label, candidate in (
+        ("unknown", unknown_state),
+        ("expired", expired_state),
+        ("live", live_state),
+    ):
+        cookieless = APIClient()
+        with patch.object(oauth_state, "logger") as store:
+            response = _callback(cookieless, provider, candidate)
+        store.info.assert_called_once_with(
+            "oauth_state_refused", provider=provider, reason="browser_mismatch"
+        )
+        _assert_refused(response, reason_code=_failed_code(provider))
+        answers[label] = (response.status_code, response["Location"])
+
+    assert answers["unknown"] == answers["expired"] == answers["live"]
+    assert providers.token_exchanges() == []
+    assert _counts() == counts
+
+
 REFUSALS = ["missing", "blank", "forged", "other-browser", "expired", "other-provider"]
 
 
@@ -505,11 +813,71 @@ def test_callback_this_browser_did_not_start_is_refused_before_token_exchange(
         other = PROVIDERS[(PROVIDERS.index(provider) + 1) % len(PROVIDERS)]
         state = _start(client, other, providers)["state"]
     counts = _counts()
-    _assert_refused(_callback(client, provider, state))
+    with (
+        patch.object(views, "logger", wraps=views.logger) as log,
+        patch.object(oauth_state, "logger", wraps=oauth_state.logger) as store,
+    ):
+        response = _callback(client, provider, state)
+    if provider == "google" and case in {"expired", "forged"}:
+        reason = "state_expired" if case == "expired" else "state_unknown"
+        _assert_refused(response, START_AGAIN, reason)
+        store.info.assert_called_once_with(
+            "oauth_state_refused", provider="google", reason=reason
+        )
+        log.warning.assert_called_once_with(
+            "oauth_callback_denied", provider="auth0", reason=reason
+        )
+        log.error.assert_not_called()
+    else:
+        _assert_refused(response, reason_code=_failed_code(provider))
+        if provider == "google":
+            log.error.assert_called_once_with(
+                "oauth_callback_failed", provider="auth0", reason="state_refused"
+            )
     assert providers.token_exchanges() == []
     assert _counts() == counts
     if state:
         assert state not in caplog.text
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize("cookie", ["none", "other-browser"])
+def test_expired_state_from_another_browser_gets_the_browser_refusal(
+    providers, monkeypatch, provider, cookie
+):
+    client = APIClient()
+    state = _start(client, provider, providers)["state"]
+    other = APIClient()
+    if cookie == "other-browser":
+        # A browser holding a cookie of its own, from a sign-in it started.
+        _start(other, provider, providers)
+
+    def refusal(browser):
+        request = RequestFactory().get(reverse(CALLBACKS[provider]))
+        request.COOKIES = {
+            name: morsel.value for name, morsel in browser.cookies.items()
+        }
+        with pytest.raises(OAuthStateRefused) as refused:
+            consume_oauth_login(request, provider, state)
+        return str(refused.value)
+
+    started = time.time()
+    monkeypatch.setattr(
+        oauth_state, "_now", lambda: started + OAUTH_LOGIN_TTL_SECONDS + 1
+    )
+    # The browser that started the sign-in is told the state expired.
+    assert refusal(client) == "state_expired"
+    # Any other browser is refused for not holding the cookie, whatever the
+    # state's age, so it cannot tell an expired state from a current one.
+    assert refusal(other) == "browser_mismatch"
+    with patch.object(oauth_state, "logger") as store:
+        response = _callback(other, provider, state)
+    store.info.assert_called_once_with(
+        "oauth_state_refused", provider=provider, reason="browser_mismatch"
+    )
+    _assert_refused(response, reason_code=_failed_code(provider))
+    assert providers.token_exchanges() == []
 
 
 @pytest.mark.django_db
@@ -521,7 +889,17 @@ def test_replayed_state_is_refused_before_token_exchange(providers, owner, provi
     assert len(providers.token_exchanges()) == 1
     counts = _counts()
     # The same browser, the same state and code: the state is already used.
-    _assert_refused(_callback(client, provider, state))
+    with patch.object(views, "logger") as log:
+        response = _callback(client, provider, state)
+    if provider == "google":
+        # A completed sign-in removes its stored entry, so the state is unknown.
+        _assert_refused(response, START_AGAIN, "state_unknown")
+        log.warning.assert_called_once_with(
+            "oauth_callback_denied", provider="auth0", reason="state_unknown"
+        )
+        log.error.assert_not_called()
+    else:
+        _assert_refused(response)
     assert len(providers.token_exchanges()) == 1
     assert _counts() == counts
 
@@ -538,7 +916,18 @@ def test_two_callbacks_for_one_state_complete_at_most_once(providers, owner):
     _signed_in(_callback(client, "google", state))
     cache.set(key, stored, timeout=OAUTH_LOGIN_TTL_SECONDS)
     counts = _counts()
-    _assert_refused(_callback(client, "google", state))
+    with (
+        patch.object(views, "logger") as log,
+        patch.object(oauth_state, "logger") as store,
+    ):
+        _assert_refused(_callback(client, "google", state), START_AGAIN, "state_used")
+    store.info.assert_called_once_with(
+        "oauth_state_refused", provider="google", reason="state_used"
+    )
+    log.warning.assert_called_once_with(
+        "oauth_callback_denied", provider="auth0", reason="state_used"
+    )
+    log.error.assert_not_called()
     assert len(providers.token_exchanges()) == 1
     assert _counts() == counts
 
@@ -550,7 +939,9 @@ def test_state_shown_to_another_browser_still_completes_in_its_own(
 ):
     started = APIClient()
     state = _start(started, provider, providers)["state"]
-    _assert_refused(_callback(APIClient(), provider, state))
+    _assert_refused(
+        _callback(APIClient(), provider, state), reason_code=_failed_code(provider)
+    )
     assert providers.token_exchanges() == []
     # The refusal did not use the state up for the browser that started it.
     _signed_in(_callback(started, provider, state))
@@ -672,3 +1063,93 @@ def test_microsoft_id_token_must_carry_the_sign_in_nonce(providers, owner, nonce
         assert _counts() == counts
     # The nonce is in the ID token, so it is checked after the code exchange.
     assert len(providers.token_exchanges()) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize("failing_step", ["encrypt", "cache"])
+def test_oauth_token_issue_rolls_back_on_encrypt_or_cache_failure(
+    providers, owner, monkeypatch, provider, failing_step
+):
+    client = APIClient()
+    query = _start(client, provider, providers)
+    before_active = AuthToken.objects.filter(is_active=True).count()
+
+    if failing_step == "encrypt":
+        monkeypatch.setattr(
+            views,
+            "generate_encrypted_message",
+            lambda _payload: (_ for _ in ()).throw(RuntimeError("encrypt boom")),
+        )
+    else:
+        real_set = views.cache.set
+
+        def fail_token_cache(key, *args, **kwargs):
+            if str(key).startswith("access_token_"):
+                raise RuntimeError("cache boom")
+            return real_set(key, *args, **kwargs)
+
+        monkeypatch.setattr(views.cache, "set", fail_token_cache)
+
+    response = _callback(client, provider, query["state"])
+    assert response.status_code == 302
+    redirect_query = parse_qs(urlparse(response["Location"]).query)
+    assert redirect_query["denied"] == ["true"]
+    assert "sso_code" not in redirect_query
+    assert AuthToken.objects.filter(is_active=True).count() == before_active
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_error_with_code_is_refused_and_consumes_state_across_all_providers(
+    providers, owner, provider
+):
+    client = APIClient()
+    query = _start(client, provider, providers)
+    counts = _counts()
+
+    response = client.get(
+        reverse(CALLBACKS[provider]),
+        {"error": "access_denied", "code": CODE, "state": query["state"]},
+    )
+    assert response.status_code == 302
+    assert parse_qs(urlparse(response["Location"]).query)["denied"] == ["true"]
+    assert len(providers.token_exchanges()) == 0
+    assert _counts() == counts
+
+    # State was consumed by the refused error-with-code callback.
+    replay = _callback(client, provider, query["state"])
+    assert replay.status_code == 302
+    assert parse_qs(urlparse(replay["Location"]).query)["denied"] == ["true"]
+    assert len(providers.token_exchanges()) == 0
+    assert _counts() == counts
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_work_email_required_uses_fixed_message_and_reason_code(
+    providers, monkeypatch, provider
+):
+    client = APIClient()
+    query = _start(client, provider, providers)
+    counts = _counts()
+
+    def raise_work_email(*_args, **_kwargs):
+        raise WorkEmailRequired("synthetic")
+
+    if provider == "microsoft":
+        monkeypatch.setattr(views, "first_signup", raise_work_email)
+        providers.email = "new-ms-user@example.test"
+    else:
+        monkeypatch.setattr(views, "resolve_sso_user", raise_work_email)
+
+    response = _callback(client, provider, query["state"])
+    assert response.status_code == 302
+    redirect_query = parse_qs(urlparse(response["Location"]).query)
+    assert redirect_query["denied"] == ["true"]
+    assert (
+        urlsafe_base64_decode(redirect_query["reason"][0])
+        == WORK_EMAIL_REQUIRED_MESSAGE.encode()
+    )
+    assert redirect_query["reason_code"] == ["work_email_required"]
+    assert _counts() == counts

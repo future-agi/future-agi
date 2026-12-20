@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/futureagi/agentcc-gateway/internal/capability"
+	// Registers the capability answer probe models.AnswerStatus reads.
+	_ "github.com/futureagi/agentcc-gateway/internal/capability"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/credentials"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -98,12 +98,13 @@ type TraceRecord struct {
 	AuthKeyOwner string `json:"auth_key_owner,omitempty"`
 
 	// Response metrics.
-	StatusCode       int    `json:"status_code"`
-	LatencyMs        int64  `json:"latency_ms"`
-	PromptTokens     int    `json:"prompt_tokens"`
-	CompletionTokens int    `json:"completion_tokens"`
-	TotalTokens      int    `json:"total_tokens"`
-	FinishReason     string `json:"finish_reason,omitempty"`
+	StatusCode         int    `json:"status_code"`
+	LatencyMs          int64  `json:"latency_ms"`
+	PromptTokens       int    `json:"prompt_tokens"`
+	CompletionTokens   int    `json:"completion_tokens"`
+	TotalTokens        int    `json:"total_tokens"`
+	FinishReason       string `json:"finish_reason,omitempty"`
+	NativeFinishReason string `json:"native_finish_reason,omitempty"`
 
 	// Pipeline flags.
 	CacheHit           bool `json:"cache_hit"`
@@ -186,78 +187,16 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 	rec.AuthKeyOwner = rc.Metadata["auth_key_owner"]
 
 	// Response metrics.
-	if rc.Response != nil {
-		rec.StatusCode = 200
-		if len(rc.Response.Choices) > 0 {
-			rec.FinishReason = rc.Response.Choices[0].FinishReason
-		}
+	if rc.Response != nil && len(rc.Response.Choices) > 0 {
+		rec.FinishReason = rc.Response.Choices[0].FinishReason
+		rec.NativeFinishReason = rc.Response.Choices[0].NativeFinishReason
 	}
 	if u := answerUsage(rc); u != nil {
 		rec.PromptTokens = u.PromptTokens
 		rec.CompletionTokens = u.CompletionTokens
 		rec.TotalTokens = u.TotalTokens
 	}
-	if rec.StatusCode == 0 {
-		switch rc.EndpointType {
-		case "embedding":
-			if rc.EmbeddingResponse != nil {
-				rec.StatusCode = 200
-			}
-		case "image":
-			if rc.ImageResponse != nil {
-				rec.StatusCode = 200
-			}
-		case "speech_relay", "transcription_relay":
-			// The session ran; a failed dial or upgrade records its error below.
-			rec.StatusCode = 200
-		case "speech", "speech_stream":
-			if rc.Metadata["response_content_type"] != "" {
-				rec.StatusCode = 200
-			}
-		case "transcription":
-			if rc.TranscriptionResp != nil {
-				rec.StatusCode = 200
-			}
-		case "translation":
-			if rc.TranslationResp != nil {
-				rec.StatusCode = 200
-			}
-		case "rerank":
-			if rc.RerankResponse != nil {
-				rec.StatusCode = 200
-			}
-		case "search":
-			if rc.SearchResponse != nil {
-				rec.StatusCode = 200
-			}
-		case "ocr":
-			if rc.OCRResponse != nil {
-				rec.StatusCode = 200
-			}
-		case "decision":
-			if rc.DecisionResponse != nil {
-				rec.StatusCode = 200
-			}
-		case "anthropic_count_tokens", "genai_count_tokens", "genai_embed", "assistants", "vector_stores", "files":
-			// The handler passes the provider's answer through as it is (or,
-			// for the Files API, serves it from the gateway's file store), so
-			// rc holds no answer: it records the status it answered with,
-			// the provider's own when the provider refused the call. A
-			// count's tokens stay 0 here (it consumes none); the count is in
-			// the metadata (models.CountedTokensMetadataKey).
-			if status, err := strconv.Atoi(rc.Metadata[models.ResponseStatusMetadataKey]); err == nil && status > 0 {
-				rec.StatusCode = status
-			}
-		}
-	}
-	// A capability call keeps its response on the core's call record, not on
-	// rc.
-	if rec.StatusCode == 0 {
-		if call, ok := capability.CallOf(rc); ok && call.Response() != nil {
-			rec.StatusCode = 200
-		}
-	}
-	if rec.ResolvedModel == "" && rec.StatusCode > 0 {
+	if models.AnswerStatus(rc) > 0 && rec.ResolvedModel == "" {
 		rec.ResolvedModel = rc.Model
 	}
 
@@ -268,7 +207,6 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		rec.ErrorSource = errorSource(rc, lastErr)
 		var apiErr *models.APIError
 		if errors.As(lastErr, &apiErr) {
-			rec.StatusCode = apiErr.Status
 			rec.ErrorCategory = errorCategory(apiErr, rec.ErrorSource)
 			// A provider's parsed error body is built without a constructor,
 			// so its text and its code, which can be the provider's own, are
@@ -281,14 +219,15 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 				// the code and status say what happened.
 				rec.ErrorMessage = http.StatusText(apiErr.Status)
 			}
+			// The client went away during the call: the gateway's account of
+			// the broken call (a 502) is not what happened to the request.
+			if rec.ErrorSource == errorSourceClient {
+				rec.ErrorCode = "client_cancelled"
+			}
 		} else if errors.Is(lastErr, context.Canceled) {
-			rec.StatusCode = 499
 			rec.ErrorCode = "client_cancelled"
 			rec.ErrorMessage = rc.RedactForLog(lastErr.Error())
 		} else {
-			if rec.StatusCode == 0 {
-				rec.StatusCode = 500
-			}
 			// Not an APIError, so not redacted by its constructor: a
 			// transport failure names the URL it called, which can carry
 			// the provider's key.
@@ -296,18 +235,13 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		}
 	}
 
-	if rc.Flags.Timeout && rec.StatusCode == 0 {
-		rec.StatusCode = 408
-	}
-
-	// Client-initiated cancellation (stream or non-stream) logs 499 client_cancelled
-	// rather than 502/504 so aborts never inflate gateway error rates.
-	clientCancelled := rc.Metadata["call_end"] == "client_cancelled" || rc.Metadata["stream_outcome"] == "cancelled"
-	if !clientCancelled && len(rc.Errors) > 0 {
-		clientCancelled = errors.Is(rc.Errors[len(rc.Errors)-1], context.Canceled)
-	}
-	if clientCancelled && (rec.StatusCode == 0 || rec.StatusCode == http.StatusOK || rec.StatusCode == 408 || rec.StatusCode == 500 || rec.StatusCode == 502 || rec.StatusCode == 504) {
-		rec.StatusCode = 499
+	// The status the gateway answered with, from the one derivation the
+	// request's trace span exports too (models.ResponseStatus): 408 for a
+	// timeout with no other status, and 499 client_cancelled rather than
+	// 502/504 when the client ended the request (stream or non-stream), so
+	// aborts never inflate gateway error rates.
+	rec.StatusCode = models.ResponseStatus(rc)
+	if rec.StatusCode == models.StatusClientClosedRequest && models.ClientCancelled(rc) {
 		rec.Timeout = false
 		rec.ErrorCode = "client_cancelled"
 		if rec.ErrorMessage == "" {

@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -80,7 +81,39 @@ const (
 	// observationTypeUnknown is the fallback for an absent/unrecognized span
 	// kind — mirrors Python get_observation_type, which returns "unknown".
 	observationTypeUnknown = "unknown"
+
+	// The LiveKit SDK marks no conversation root. A call's true root is
+	// `job_entrypoint` when tracing is set up before the job starts, or
+	// `agent_session` when it is set up inside the entrypoint (the LiveKit
+	// README Quick Start, with no job_entrypoint span). With attachments
+	// enabled, an untyped, parentless span of either name carrying
+	// `lk.job_id` is the call's conversation root, so a LiveKit call with a
+	// recording is listed in Voice. Mirrors Python
+	// tracer.utils.otel.resolve_observation_type.
+	liveKitJobIDKey             = "lk.job_id"
+	observationTypeConversation = "conversation"
 )
+
+// liveKitJobRootNames are the span names a LiveKit call's root can carry.
+var liveKitJobRootNames = map[string]struct{}{"job_entrypoint": {}, "agent_session": {}}
+
+// attachmentsEnabled mirrors Django's FI_ATTACHMENTS_ENABLED (default off):
+// with it unset the converter's output is unchanged.
+var attachmentsEnabled = strings.ToLower(os.Getenv("FI_ATTACHMENTS_ENABLED")) == "true"
+
+// liveKitJobRoot reports an untyped LiveKit job root that is a Voice call.
+func liveKitJobRoot(observationType, parentID, name string, attrsStr map[string]string) bool {
+	return attachmentsEnabled &&
+		observationType == observationTypeUnknown &&
+		parentID == "" &&
+		isLiveKitJobRootName(name) &&
+		attrsStr[liveKitJobIDKey] != ""
+}
+
+func isLiveKitJobRootName(name string) bool {
+	_, ok := liveKitJobRootNames[name]
+	return ok
+}
 
 // knownObservationTypes mirrors ObservationSpan.OBSERVATION_SPAN_TYPES; the
 // read layer filters LOWERCASE, so store lowercased + validated.
@@ -256,6 +289,11 @@ type ConvertOptions struct {
 	// Gate must be open for any span to be extracted. Nil is closed: rows
 	// are byte-identical to dedup off whatever Trajectory says.
 	Gate trajectory.DedupGate
+	// BillingKey is the request's usage event key (its single trace id in
+	// hex, or "" for a request with several traces). Items are classified
+	// for its committer token (trajectory.SeenCommitterToken), so an item
+	// earns credit only when a different billing key committed it.
+	BillingKey string
 }
 
 // ConvertResult bundles the converted span rows with their curated dimension
@@ -266,6 +304,9 @@ type ConvertResult struct {
 	Identities *curatedwriter.Batch
 	Trajectory *trajectory.Batch
 	Usage      trajectory.UsageReport
+	// SentinelNameSpans counts dedup spans left unextracted because a
+	// producer attribute carries a compaction sentinel's name.
+	SentinelNameSpans int
 }
 
 func ConvertWithIdentities(ctx context.Context, traces ptrace.Traces, pricer Pricer) ([]map[string]any, *curatedwriter.Batch, error) {
@@ -301,6 +342,11 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 	dedupApplied := false
 
 	var report trajectory.UsageReport
+	sentinelNameSpans := 0
+	var projectSet map[string]struct{}
+	if dedupOpen {
+		projectSet = make(map[string]struct{}, 1)
+	}
 
 	simHeaderSecret := strings.TrimSpace(os.Getenv(simulationHeaderSecretEnv))
 	allowUnsignedSimHeader := parseBoolEnv(os.Getenv(simulationHeaderAllowUnsignedEnv))
@@ -326,9 +372,6 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 		projectType := stringAttr(rs.Resource().Attributes(), resAttrProjectTy, "")
 		fromOpenRouter := isOpenRouterResource(rs, serviceName)
 		dedupProject := dedupOpen && cfg.EnabledForProject(projectID)
-		// Compaction exists only inside dedup: a project that is not deduped
-		// keeps dev's attributes byte for byte.
-		compactAttrs := dedupProject
 
 		sss := rs.ScopeSpans()
 		for j := 0; j < sss.Len(); j++ {
@@ -352,16 +395,27 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 						traceSim.suppressID = true
 					}
 				}
-				row, identity, origInput, origOutput, err := spanToRow(ctx, span, projectID, orgID, serviceName, semconv, projectType, resourceAttrs, fromOpenRouter, pricer, compactAttrs, traceSim)
+				row, identity, content, err := spanToRow(ctx, span, projectID, orgID, serviceName, semconv, projectType, resourceAttrs, fromOpenRouter, pricer, traceSim)
 				if err != nil {
 					return ConvertResult{}, fmt.Errorf("span %s: %w", span.SpanID().String(), err)
 				}
+				origInput, origOutput := content.input, content.output
 				// collectTrace runs against the original lossless input/output
 				// BEFORE Phase 1 replaces spans.input/output with 512B previews,
 				// because trace-level evals read traces.input/output directly.
-				collectTraceWithIO(ids, row, projectID, origInput, origOutput)
+				curatedRoot := collectTraceWithIO(ids, row, projectID, origInput, origOutput)
+				if dedupOpen {
+					if pid, _ := row["project_id"].(string); pid != "" {
+						projectSet[pid] = struct{}{}
+					}
+				}
 
-				if dedupProject {
+				if dedupProject && hasSentinelNamedAttr(row) {
+					// A producer attribute named like a compaction sentinel
+					// would be read as one: the span is not extracted, so
+					// its row is the dedup-off row.
+					sentinelNameSpans++
+				} else if dedupProject {
 					pid, _ := row["project_id"].(string)
 					tid, _ := row["trace_id"].(string)
 					sid, _ := row["trace_session_id"].(string)
@@ -371,21 +425,12 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 						if trajBatch == nil {
 							trajBatch = trajectory.NewBatch()
 						}
-						// Strip redundant flattened message/tool keys from attrs_string and
-						// overflow once their structured input/output was extracted into items.
-						var stripped map[string]any
-						var strippedStr map[string]string
-						var strippedBytes int64
-						of, _ := row["attributes_extra"].(map[string]any)
-						as, _ := row["attrs_string"].(map[string]string)
-						stripped, strippedStr, strippedBytes = stripFlattenedTrajectoryAttrs(as, of)
-						trajBatch.AddFallback(trajectory.SpanFallback{
-							Row:                 row,
-							OrigInput:           origInput,
-							OrigOutput:          origOutput,
-							StrippedAttrs:       stripped,
-							StrippedStringAttrs: strippedStr,
-						})
+						fb := trajectory.SpanFallback{Row: row, OrigInput: origInput, OrigOutput: origOutput}
+						// Only the attributes_extra copy of an extracted side
+						// leaves the span; attrs_string and every other
+						// attribute (flattened llm.input_messages.*,
+						// gen_ai.prompt.N.* and so on) stay as on dev.
+						fb.PromotedInput, fb.PromotedOutput = compactExtractedSides(row, content, ext)
 						row["input"] = ext.InputPreview
 						row["output"] = ext.OutputPreview
 						row["input_item_hashes"] = ext.InputHashes
@@ -394,54 +439,96 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 						row["item_scope_id"] = ext.ItemScopeID
 						row["payload_encoding"] = trajectory.EncodingItemsV1
 						row["payload_envelope"] = ext.EnvelopeJSON
+						trajBatch.AddFallback(fb)
 
-						report.OrigExtractedBytes += int64(len(origInput)) + int64(len(origOutput)) + strippedBytes
-						report.KeptSpanOverheadBytes += int64(len(ext.InputPreview)) + int64(len(ext.OutputPreview)) +
-							int64(len(ext.ItemScopeID)) + int64(len(ext.EnvelopeJSON)) +
+						// Storage credit: the bytes of the raw request that
+						// are no longer stored. That is an extracted side
+						// whose attribute copy was removed, counted once as
+						// raw carries it (the spans.input column copy was
+						// never billed). A side whose content stays in
+						// attrs_string, or that was not extracted, is still
+						// stored and earns nothing. Neither does a root span
+						// whose full input/output is copied into the curated
+						// traces table: that copy is stored.
+						inCredit := promotedCredit(span, fb.PromotedInput, origInput)
+						outCredit := promotedCredit(span, fb.PromotedOutput, origOutput)
+						report.PromotedCopyBytes += inCredit + outCredit
+						if !curatedRoot {
+							report.OrigExtractedBytes += inCredit + outCredit
+						}
+						if ext.InputApplied {
+							report.KeptSpanOverheadBytes += int64(len(ext.InputPreview))
+						}
+						if ext.OutputApplied {
+							report.KeptSpanOverheadBytes += int64(len(ext.OutputPreview))
+						}
+						report.KeptSpanOverheadBytes += int64(len(ext.ItemScopeID)) + int64(len(ext.EnvelopeJSON)) +
 							stringSliceBytes(ext.InputHashes) + stringSliceBytes(ext.OutputHashes) + stringSliceBytes(ext.ToolDefHashes)
 						allTrajItems = append(allTrajItems, ext.Items...)
 					}
 				}
 
+				if curatedRoot {
+					report.CuratedCopyBytes += int64(len(origInput) + len(origOutput))
+				}
 				rows = append(rows, row)
 				identity.addTo(ids)
 			}
 		}
 	}
 
+	// Propagate non-empty SDK tag.tags from any span (including child spans)
+	// onto the batch's curated Trace row so trace-level Tag filters find SDK tags
+	// without unindexed span-table scans.
+	for _, r := range rows {
+		tags, _ := r["tags"].(string)
+		if tags == "" || tags == "[]" {
+			continue
+		}
+		pid, _ := r["project_id"].(string)
+		tid, _ := r["trace_id"].(string)
+		if pid != "" && tid != "" {
+			ids.AddTraceTags(pid, tid, tags)
+		}
+	}
+
 	report.DedupApplied = dedupApplied
+	if dedupApplied {
+		report.ProjectIDs = sortedCapped(projectSet, trajectory.MaxUsageProjectIDs)
+	}
 	if len(allTrajItems) > 0 {
-		var newItems []trajectory.Item
-		if opts.Seen != nil {
-			// Read-only check at convert time: items are only marked committed
-			// in SeenStore AFTER ClickHouse commits `trajectory_items` in drainNow.
-			newItems, report.ReusedItems, report.ReusedItemBytes = opts.Seen.CheckNew(ctx, allTrajItems)
-		} else {
-			// Still deduplicate within the batch when no SeenStore is wired.
-			seen := make(map[trajectory.ItemKey]struct{}, len(allTrajItems))
-			for _, it := range allTrajItems {
-				k := it.Key()
-				if _, dup := seen[k]; dup {
-					report.ReusedItems++
-					report.ReusedItemBytes += int64(len(it.Content))
-					continue
-				}
-				seen[k] = struct{}{}
-				newItems = append(newItems, it)
+		check := classifyItems(ctx, opts.Seen, allTrajItems, opts.BillingKey)
+		for _, d := range check.Decisions {
+			n := int64(len(d.Item.Content))
+			switch d.Class {
+			case trajectory.SeenNew:
+				report.NewItems++
+				report.NewItemBytes += n
+				report.ItemMetaBytes += trajectory.ItemRowMetaBytes(d.Item)
+			case trajectory.SeenReuseSelf:
+				report.SelfReusedItems++
+				report.ReusedItems++
+				report.SelfReusedBytes += n
+				report.ItemMetaBytes += trajectory.ItemRowMetaBytes(d.Item)
+			case trajectory.SeenRefresh:
+				report.RefreshItems++
+				report.RefreshItemBytes += n
+			default: // ReuseOther, Duplicate
+				report.ReusedItems++
+				report.ReusedItemBytes += n
 			}
 		}
-		for _, it := range newItems {
+		for _, it := range check.CommitItems() {
 			trajBatch.AddItem(it)
-			report.NewItems++
-			report.NewItemBytes += int64(len(it.Content))
 		}
 	}
 
 	return ConvertResult{
-		Rows:       rows,
-		Identities: ids,
-		Trajectory: trajBatch,
-		Usage:      report,
+		Rows:              rows,
+		Identities:        ids,
+		Trajectory:        trajBatch,
+		Usage:             report,
+		SentinelNameSpans: sentinelNameSpans,
 	}, nil
 }
 
@@ -457,22 +544,24 @@ func collectTrace(ids *curatedwriter.Batch, row map[string]any, rawProjectID str
 	collectTraceWithIO(ids, row, rawProjectID, input, output)
 }
 
-func collectTraceWithIO(ids *curatedwriter.Batch, row map[string]any, rawProjectID, input, output string) {
+// collectTraceWithIO adds the root span's traces row, with input and output
+// as given, and reports whether it did.
+func collectTraceWithIO(ids *curatedwriter.Batch, row map[string]any, rawProjectID, input, output string) bool {
 	if parent, _ := row["parent_span_id"].(string); parent != "" {
-		return // not the root — the root span of this trace writes the row
+		return false // not the root — the root span of this trace writes the row
 	}
 	// Key on the CANONICAL project (lowercase-dashed, as end_users / the app mirror
 	// use) so a noncanonical producer id can't drift project_id for a co-owned
 	// trace; also rejects an orphan span whose project coalesceUUID randomized.
 	pid, ok := canonicalUUID(rawProjectID)
 	if !ok {
-		return // orphan span (no real project) — nothing to resolve to
+		return false // orphan span (no real project) — nothing to resolve to
 	}
 	traceID, _ := row["trace_id"].(string)
 	// A zero trace id formats to all-zeros (never ""); skip it, else every
 	// malformed trace collapses onto one trace_dict entry → last-writer's project.
 	if traceID == "" || traceID == zeroUUIDString {
-		return
+		return false
 	}
 	// No/zero StartTimestamp yields _version 0 and a 1970 created_at. `traces` is
 	// PARTITION BY toYYYYMM(created_at) with partition-local RMT dedup, so a 1970
@@ -480,7 +569,7 @@ func collectTraceWithIO(ids *curatedwriter.Batch, row map[string]any, rawProject
 	// merge. Skip the poisoned trace.
 	version, ok := row["_version"].(uint64)
 	if !ok || version == 0 {
-		return
+		return false
 	}
 	name, _ := row["name"].(string)
 	createdAt, _ := row["start_time"].(string)
@@ -502,7 +591,64 @@ func collectTraceWithIO(ids *curatedwriter.Batch, row map[string]any, rawProject
 	if vid, ok := row["project_version_id"].(string); ok {
 		t.ProjectVersionID = vid
 	}
+	if tags, ok := row["tags"].(string); ok && tags != "" && tags != "[]" {
+		t.Tags = tags
+	}
 	ids.AddTrace(t)
+	return true
+}
+
+// promotedCredit is the credit for one compacted side: its bytes as the raw
+// request carries them, once. A string side is its value; a non-string side
+// (the column holds its JSON encoding) is no more than the OTLP encoding of
+// the attribute, so the credit never exceeds what raw carried. nil p (the
+// side's attribute copy was not removed) earns nothing.
+func promotedCredit(span ptrace.Span, p *trajectory.PromotedAttr, content string) int64 {
+	if p == nil {
+		return 0
+	}
+	n := int64(len(content))
+	v, ok := span.Attributes().Get(p.Key)
+	if !ok {
+		return 0
+	}
+	if v.Type() == pcommon.ValueTypeStr {
+		return min(n, int64(len(v.Str())))
+	}
+	return min(n, attrProtoBytes(p.Key, v))
+}
+
+// attrProtoBytes is the OTLP protobuf size of one span attribute (its
+// KeyValue entry, key included).
+func attrProtoBytes(key string, v pcommon.Value) int64 {
+	td := ptrace.NewTraces()
+	sp := td.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	m := &ptrace.ProtoMarshaler{}
+	base := m.TracesSize(td)
+	v.CopyTo(sp.Attributes().PutEmpty(key))
+	return int64(m.TracesSize(td) - base)
+}
+
+// classifyItems classifies a request's items for its billing key. Without a
+// seen store, only repeats within the request are reused.
+func classifyItems(ctx context.Context, seen *trajectory.SeenStore, items []trajectory.Item, billingKey string) trajectory.SeenCheck {
+	if seen != nil {
+		return seen.Check(ctx, items, trajectory.SeenCommitterToken(billingKey))
+	}
+	return trajectory.CheckWithinRequest(items, trajectory.SeenCommitterToken(billingKey))
+}
+
+// sortedCapped returns the set's members sorted, at most n of them.
+func sortedCapped(set map[string]struct{}, n int) []string {
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	if len(out) > n {
+		out = out[:n]
+	}
+	return out
 }
 
 // spanToRow does the per-span conversion. Keeping this in one function
@@ -520,9 +666,8 @@ func spanToRow(
 	resourceAttrs map[string]any,
 	fromOpenRouter bool,
 	pricer Pricer,
-	compactAttrs bool,
 	traceSim traceSimState,
-) (map[string]any, spanIdentity, string, string, error) {
+) (map[string]any, spanIdentity, spanContent, error) {
 	// Pre-allocate destination maps. Sizing is a heuristic — typical LLM
 	// spans have 20-50 attrs, but customer-instrumented spans run smaller.
 	attrsStr := make(map[string]string, 16)
@@ -547,7 +692,9 @@ func spanToRow(
 	// when that slug has no exact key.
 	cost := hot.Cost
 	nonAdditive := normalization.NonAdditive(span.Attributes())
-	trackCost := nonAdditive || attrsStr["fi.normalization.profile"] != ""
+	qualifiedProfile := attrsStr["fi.normalization.profile"] != ""
+	hasTokenUsage := hot.PromptTokens > 0 || hot.CompletionTokens > 0 || hot.TotalTokens > 0
+	trackCost := nonAdditive || qualifiedProfile || (resolveObservationType(attrsStr) == "llm" && hasTokenUsage)
 	if nonAdditive {
 		cost = 0
 	}
@@ -557,20 +704,8 @@ func spanToRow(
 	// Explicit reported USD (including zero) still takes precedence. Unqualified
 	// legacy producers keep their existing compatibility path.
 	unknownDetailedCost := false
-	if trackCost && !nonAdditive && !hot.CostUserSet {
-		for _, key := range []string{
-			"gen_ai.usage.cache_read_tokens", "gen_ai.usage.cache_write_tokens",
-			"gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.cache_write.input_tokens",
-			"gen_ai.usage.output_tokens.reasoning", "gen_ai.usage.reasoning.output_tokens",
-		} {
-			// A sender may report the count as a string; Split keeps it in
-			// attrsStr, so check both maps or it would be priced as uncached.
-			_, inNum := attrsNum[key]
-			if inNum || strings.TrimSpace(attrsStr[key]) != "" {
-				unknownDetailedCost = true
-				break
-			}
-		}
+	if qualifiedProfile && !nonAdditive && !hot.CostUserSet {
+		unknownDetailedCost = hasDetailedUsageAttr(span.Attributes(), attrsStr, attrsNum)
 	}
 	// estimated is earned by this conversion's own pricer result, never taken
 	// from an incoming fi.cost.kind: a span the pricer skipped (detailed usage)
@@ -586,6 +721,14 @@ func spanToRow(
 		if saved, ok := pricingname.SavedNamesFrom(ctx).Lookup(projectID, span.TraceID(), span.SpanID()); ok {
 			model = saved.Model()
 			viaOpenRouter = fromOpenRouter || saved.ProviderIs(openRouterName)
+		}
+		// Price at the span's own time: its start, else its end, else none
+		// (the pricer then reads the clock). Test the raw timestamp: a zero
+		// one reads as 1970 through AsTime, which would pick the oldest row.
+		if span.StartTimestamp() != 0 {
+			ctx = pricingname.WithPricedAt(ctx, span.StartTimestamp().AsTime())
+		} else if span.EndTimestamp() != 0 {
+			ctx = pricingname.WithPricedAt(ctx, span.EndTimestamp().AsTime())
 		}
 		var c float64
 		var ok bool
@@ -661,36 +804,21 @@ func spanToRow(
 	if observationType == observationTypeUnknown && fromOpenRouter {
 		observationType = openRouterUntypedSpanType
 	}
+	if liveKitJobRoot(observationType, parentID, span.Name(), attrsStr) {
+		observationType = observationTypeConversation
+	}
 
 	// Inputs/outputs: the first non-empty content key in inputContentKeys /
 	// outputContentKeys. OpenInference `input.value` / `output.value` still
 	// win; the GenAI keys after them fill spans that only carry those
-	// (OpenRouter Broadcast, plain OTel GenAI).
-	//
-	// When compactAttrs (Phase 0) is enabled, remove the duplicate full text
-	// from attributes_extra / attrs_string and record a ~40-byte sentinel key
-	// so span_reader.merge_span_attributes() restores the exact attribute on
-	// read without storing the payload twice on disk.
+	// (OpenRouter Broadcast, plain OTel GenAI). spanToRow changes no
+	// attribute: the dedup path decides, after extraction, which attribute
+	// copy leaves the row (compactExtractedSides).
 	input, inKey, inWasJSON := contentValueWithSource(attrsStr, overflow, inputContentKeys)
 	output, outKey, outWasJSON := contentValueWithSource(attrsStr, overflow, outputContentKeys)
-	if compactAttrs {
-		if inKey != "" {
-			delete(attrsStr, inKey)
-			delete(overflow, inKey)
-			overflow[trajectory.SentinelPromotedInputKey] = inKey
-			if inWasJSON {
-				overflow[trajectory.SentinelPromotedInputJSON] = true
-			}
-		}
-		if outKey != "" {
-			delete(attrsStr, outKey)
-			delete(overflow, outKey)
-			overflow[trajectory.SentinelPromotedOutputKey] = outKey
-			if outWasJSON {
-				overflow[trajectory.SentinelPromotedOutputJSON] = true
-			}
-		}
-	}
+	content := spanContent{input: input, output: output}
+	content.in = newContentSource(attrsStr, overflow, inKey, inWasJSON)
+	content.out = newContentSource(attrsStr, overflow, outKey, outWasJSON)
 
 	// CH-derived dimensions (P3b step2): stamp the DETERMINISTIC end_user_id /
 	// trace_session_id so collector-written spans unify with the read-side
@@ -777,7 +905,63 @@ func spanToRow(
 	versionID, _ := resourceAttrs["fi.project_version_id"].(string)
 	versionID, _ = canonicalUUID(versionID)
 	row["project_version_id"] = nullableUUID(versionID)
-	return row, identity, input, output, nil
+	return row, identity, content, nil
+}
+
+// spanContent is a span's input/output column values and the attribute each
+// came from.
+type spanContent struct {
+	input, output string
+	in, out       contentSource
+}
+
+// contentSource names the attribute a content column was read from. overflow
+// reports that it lives in attributes_extra (the overflow tier); wasJSON that
+// its value is not a string and the column holds its JSON encoding.
+type contentSource struct {
+	key      string
+	overflow bool
+	wasJSON  bool
+}
+
+// newContentSource records where contentValueWithSource found key: in
+// attrs_string when it holds a non-empty string there (checked first), else
+// in the overflow tier.
+func newContentSource(attrsStr map[string]string, overflow map[string]any, key string, wasJSON bool) contentSource {
+	if key == "" {
+		return contentSource{}
+	}
+	_, inOverflow := overflow[key]
+	return contentSource{key: key, overflow: inOverflow && attrsStr[key] == "", wasJSON: wasJSON}
+}
+
+// compactExtractedSides removes, for each side ExtractSpan extracted, the
+// attributes_extra copy of the side's content and writes that side's
+// sentinels; readers restore the attribute from the hydrated column. Nothing
+// else is touched: a side that was not extracted, or whose content came from
+// attrs_string, keeps the dedup-off attributes, and attrs_string is never
+// changed. Spans carrying a sentinel-named attribute never get here
+// (hasSentinelNamedAttr).
+func compactExtractedSides(row map[string]any, c spanContent, ext trajectory.ExtractionResult) (in, out *trajectory.PromotedAttr) {
+	extra, ok := row["attributes_extra"].(map[string]any)
+	if !ok {
+		return nil, nil
+	}
+	if ext.InputApplied && c.in.overflow {
+		in = trajectory.CompactPromoted(extra, c.in.key, c.in.wasJSON, true)
+	}
+	if ext.OutputApplied && c.out.overflow {
+		out = trajectory.CompactPromoted(extra, c.out.key, c.out.wasJSON, false)
+	}
+	return in, out
+}
+
+// hasSentinelNamedAttr reports whether a producer attribute of row carries
+// the name of a compaction sentinel, in attrs_string or attributes_extra.
+func hasSentinelNamedAttr(row map[string]any) bool {
+	extra, _ := row["attributes_extra"].(map[string]any)
+	attrs, _ := row["attrs_string"].(map[string]string)
+	return trajectory.HasSentinelKey(extra) || trajectory.HasSentinelKey(attrs)
 }
 
 // spanIdentity is the per-span CURATED dimension identity (P3b step2 HALF 2):
@@ -1067,6 +1251,29 @@ func isTruthyAttr(v pcommon.Value) bool {
 func flattenAttrs(m pcommon.Map) map[string]any {
 	out := make(map[string]any, m.Len())
 	m.Range(func(k string, v pcommon.Value) bool {
+		if adapter.IsFileReadKey(k) {
+			return true
+		}
+		// A container that holds file-read evidence nested inside it is
+		// stored without it; an unchanged value is stored as below.
+		if adapter.IsFileReadContainer(k) {
+			if text, keep, changed := adapter.FileReadContainerText(k, v); changed {
+				if keep {
+					out[k] = text
+				}
+				return true
+			}
+		} else if text, keep, changed := adapter.NestedFileReadText(k, v); changed {
+			// Any other map or list is stored without the keys nested in
+			// it that name the namespace or a container. Text that names
+			// the namespace is stored cleaned when it reads as a JSON
+			// object or list, dropped when it only looks like JSON, and
+			// kept as sent when it is prose that mentions it.
+			if keep {
+				out[k] = text
+			}
+			return true
+		}
 		switch v.Type() {
 		case pcommon.ValueTypeStr:
 			out[k] = v.Str()
@@ -1170,68 +1377,6 @@ func overflowAsStringWithKind(overflow map[string]any, key string) (string, bool
 		return "", false
 	}
 	return string(b), true
-}
-
-// isIndexedAttrPrefix reports whether k starts with prefix followed immediately
-// by an ASCII digit (e.g. "gen_ai.prompt.0.content"). This prevents stripping
-// non-message metadata such as "gen_ai.prompt.name" or "gen_ai.prompt.template.variables".
-func isIndexedAttrPrefix(k, prefix string) bool {
-	if !strings.HasPrefix(k, prefix) || len(k) <= len(prefix) {
-		return false
-	}
-	c := k[len(prefix)]
-	return c >= '0' && c <= '9'
-}
-
-func isFlattenedTrajectoryAttrKey(k string) bool {
-	return isIndexedAttrPrefix(k, "llm.input_messages.") ||
-		isIndexedAttrPrefix(k, "llm.output_messages.") ||
-		isIndexedAttrPrefix(k, "gen_ai.prompt.") ||
-		isIndexedAttrPrefix(k, "gen_ai.completion.") ||
-		isIndexedAttrPrefix(k, "gen_ai.input.messages.") ||
-		isIndexedAttrPrefix(k, "gen_ai.output.messages.") ||
-		isIndexedAttrPrefix(k, "llm.tools.")
-}
-
-// stripFlattenedTrajectoryAttrs removes redundant OpenInference/OpenLLMetry
-// flattened message/tool keys from both attrs_string and overflow once the
-// span's messages have been extracted into trajectory_items. Returns the
-// stripped key/values (for lossless inline fallback) and their approximate byte size.
-func stripFlattenedTrajectoryAttrs(attrsStr map[string]string, overflow map[string]any) (map[string]any, map[string]string, int64) {
-	var stripped map[string]any
-	var strippedStr map[string]string
-	var totalBytes int64
-	for k, v := range overflow {
-		if isFlattenedTrajectoryAttrKey(k) {
-			if stripped == nil {
-				stripped = make(map[string]any)
-			}
-			stripped[k] = v
-			totalBytes += int64(len(k)) + attrValueBytes(v)
-			delete(overflow, k)
-		}
-	}
-	for k, v := range attrsStr {
-		if isFlattenedTrajectoryAttrKey(k) {
-			if strippedStr == nil {
-				strippedStr = make(map[string]string)
-			}
-			strippedStr[k] = v
-			totalBytes += int64(len(k)) + int64(len(v))
-			delete(attrsStr, k)
-		}
-	}
-	return stripped, strippedStr, totalBytes
-}
-
-func attrValueBytes(v any) int64 {
-	if s, ok := v.(string); ok {
-		return int64(len(s))
-	}
-	if b, err := json.Marshal(v); err == nil {
-		return int64(len(b))
-	}
-	return 0
 }
 
 func stringSliceBytes(ss []string) int64 {
@@ -1343,9 +1488,35 @@ func spanEventsJSON(events ptrace.SpanEventSlice) string {
 	values := make([]map[string]any, 0, events.Len())
 	for i := 0; i < events.Len(); i++ {
 		ev := events.At(i)
+		attrs := ev.Attributes().AsRaw()
+		for key, value := range attrs {
+			if adapter.IsFileReadKey(key) {
+				delete(attrs, key)
+				continue
+			}
+			// A container is stored without the evidence nested inside it.
+			if adapter.IsFileReadContainer(key) {
+				if cleaned, keep, changed := adapter.CheckFileReadContainerValue(key, value); changed {
+					if keep {
+						attrs[key] = cleaned
+					} else {
+						delete(attrs, key)
+					}
+				}
+			} else if cleaned, keep, changed := adapter.CheckNestedFileReadValue(key, value); changed {
+				// So is any other map or list, of the keys nested in it that
+				// name the namespace or a container, and so is JSON text that
+				// names the namespace.
+				if keep {
+					attrs[key] = cleaned
+				} else {
+					delete(attrs, key)
+				}
+			}
+		}
 		values = append(values, map[string]any{
 			"name": ev.Name(), "timestamp": formatDateTime64(ev.Timestamp().AsTime()),
-			"attributes": ev.Attributes().AsRaw(), "dropped_attributes_count": ev.DroppedAttributesCount(),
+			"attributes": attrs, "dropped_attributes_count": ev.DroppedAttributesCount(),
 		})
 	}
 	encoded, _ := json.Marshal(values) // only finite sanitized scalars
@@ -1631,4 +1802,59 @@ func detectForwardedSimulationHeader(
 		return false, "", ""
 	}
 	return false, "", "invalid_value"
+}
+// detailedUsageKeys lists cache and reasoning token keys that prevent two-count
+// estimation on qualified spans. Keep in sync with _DETAILED_USAGE_LOOKUP_KEYS
+// in futureagi/tracer/utils/otel.py.
+var detailedUsageKeys = []string{
+	"gen_ai.usage.cache_read_tokens",
+	"gen_ai.usage.cache_write_tokens",
+	"gen_ai.usage.cache_read.input_tokens",
+	"gen_ai.usage.cache_write.input_tokens",
+	"gen_ai.usage.output_tokens.reasoning",
+	"gen_ai.usage.reasoning.output_tokens",
+	"llm.token_count.prompt_tokens_details.cached",
+	"llm.token_count.prompt_tokens_details.cache_write",
+	"llm.token_count.prompt_details.cache_read",
+	"llm.token_count.prompt_details.cache_write",
+	"llm.token_count.completion_details.reasoning",
+}
+
+func hasNestedDetailedUsageKey(attrs pcommon.Map, dottedKey string) bool {
+	parts := strings.Split(dottedKey, ".")
+	cur := attrs
+	for i, part := range parts {
+		v, ok := cur.Get(part)
+		if !ok {
+			return false
+		}
+		if i == len(parts)-1 {
+			switch v.Type() {
+			case pcommon.ValueTypeEmpty:
+				return false
+			case pcommon.ValueTypeStr:
+				return strings.TrimSpace(v.Str()) != ""
+			default:
+				return true
+			}
+		}
+		if v.Type() != pcommon.ValueTypeMap {
+			return false
+		}
+		cur = v.Map()
+	}
+	return false
+}
+
+func hasDetailedUsageAttr(attrs pcommon.Map, attrsStr map[string]string, attrsNum map[string]float64) bool {
+	for _, key := range detailedUsageKeys {
+		// A sender may report the count as a string or nested OTLP map;
+		// check flat split maps and nested map attributes so it is never
+		// priced as uncached.
+		_, inNum := attrsNum[key]
+		if inNum || strings.TrimSpace(attrsStr[key]) != "" || hasNestedDetailedUsageKey(attrs, key) {
+			return true
+		}
+	}
+	return false
 }

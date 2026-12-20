@@ -17,6 +17,7 @@ from simulate.models import (
 )
 from simulate.services import harness_releases
 from simulate.services.harness_releases import (
+    ANY_WORKSPACE,
     complete_customization,
     customization_launch_for,
     design_name,
@@ -284,9 +285,17 @@ class TestSettleCustomization:
     ):
         registered = {}
 
-        def register(environment_dir, suite_dir, *, organization, expected_design=None):
+        def register(
+            environment_dir,
+            suite_dir,
+            *,
+            organization,
+            workspace=None,
+            expected_design=None,
+        ):
             environment = HarnessEnvironmentRelease.no_workspace_objects.create(
                 organization=organization,
+                workspace=workspace,
                 digest="sha256:" + "c" * 64,
                 name=job.payload["metadata"]["design"]["name"],
                 object_key="releases/copy",
@@ -300,6 +309,7 @@ class TestSettleCustomization:
             )
             suite = HarnessSuiteRelease.no_workspace_objects.create(
                 organization=organization,
+                workspace=workspace,
                 digest="sha256:" + "d" * 64,
                 name=f"{environment.name}_base",
                 environment=environment,
@@ -324,16 +334,18 @@ class TestSettleCustomization:
         assert result["environment_release_id"] == str(registered["environment"].id)
         assert result["suite_release_id"] == str(registered["suite"].id)
         assert result["scenario_count"] == 1
+        # The copy stays in the workspace it was made in.
+        assert registered["suite"].workspace_id == job.workspace_id
         copy = next(
             entry
-            for entry in list_releases(organization)
+            for entry in list_releases(organization, ANY_WORKSPACE)
             if entry["id"] == str(registered["environment"].id)
         )
         assert copy["system"] is False
         assert copy["derived_from"]["digest"] == retail.environment.digest
         original = next(
             entry
-            for entry in list_releases(organization)
+            for entry in list_releases(organization, ANY_WORKSPACE)
             if entry["id"] == str(retail.environment.id)
         )
         assert original["derived_from"] is None
@@ -673,7 +685,14 @@ def test_a_parked_copy_continues_and_seals(
     assert len(scheduled) == 2
 
     # 5. Answered and approved in the chat, the design seals the copy.
-    def register(environment_dir, suite_dir, *, organization, expected_design=None):
+    def register(
+        environment_dir,
+        suite_dir,
+        *,
+        organization,
+        workspace=None,
+        expected_design=None,
+    ):
         environment = HarnessEnvironmentRelease.no_workspace_objects.create(
             organization=organization,
             digest="sha256:" + "c" * 64,
@@ -713,6 +732,8 @@ def test_a_parked_copy_continues_and_seals(
     assert settled.state == HostedHarnessJob.State.COMPLETED
     assert settled.payload["metadata"]["customization_result"]["scenario_count"] == 2
     assert settled.current_attempt_number == 2
+    assert harness_releases.parked_checkpoint(settled) is None
+    assert kept["object_key"] not in store
 
 
 @pytest.mark.django_db
@@ -812,13 +833,61 @@ class TestParkedCopy:
 
         assert response.status_code == 404, response.content
 
-    def test_cancelling_a_parked_copy_ends_it(self, parked, monkeypatch):
+    def test_cancelling_a_parked_copy_ends_it(self, parked, store):
         from simulate.services.hosted_harness import request_cancellation
+
+        kept = harness_releases.parked_checkpoint(parked)
+        assert kept is not None
+        assert kept["object_key"] in store
 
         canceled = request_cancellation(parked, "user_canceled")
 
         assert canceled.state == HostedHarnessJob.State.CANCELED
         assert canceled.terminal_at is not None
+        assert harness_releases.parked_checkpoint(canceled) is None
+        assert kept["object_key"] not in store
+
+    def test_continuing_and_reparking_with_new_workspace_removes_old_checkpoint(
+        self, parked, store, auth_client
+    ):
+        from simulate.tests.test_harness_compositions import _targz
+
+        first = harness_releases.parked_checkpoint(parked)
+        assert first is not None
+        first_key = first["object_key"]
+        assert first_key in store
+
+        resumed = auth_client.post(
+            f"{CUSTOMIZE}{parked.id}/continue/", {}, format="json"
+        )
+        assert resumed.status_code == 202, resumed.content
+
+        second_archive = _targz({"design.json": b'{"step": 2}'})
+        reparked = harness_releases.park_customization(parked, second_archive)
+        second = harness_releases.parked_checkpoint(reparked)
+        assert second is not None
+        second_key = second["object_key"]
+        assert second_key != first_key
+        assert first_key not in store
+        assert store[second_key] == second_archive
+
+    def test_settling_a_resumed_copy_with_failure_removes_its_checkpoint(
+        self, parked, store, auth_client
+    ):
+        first = harness_releases.parked_checkpoint(parked)
+        assert first is not None
+        first_key = first["object_key"]
+        assert first_key in store
+
+        resumed = auth_client.post(
+            f"{CUSTOMIZE}{parked.id}/continue/", {}, format="json"
+        )
+        assert resumed.status_code == 202, resumed.content
+
+        settled = harness_releases.fail_customization(parked, "design_failed", "failed")
+        assert settled.state == HostedHarnessJob.State.FAILED
+        assert harness_releases.parked_checkpoint(settled) is None
+        assert first_key not in store
 
     def test_a_parked_copy_keeps_waiting(self, parked):
         from simulate.services.harness_environment import (

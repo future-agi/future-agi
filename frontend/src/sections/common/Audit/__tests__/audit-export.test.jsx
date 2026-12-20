@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("src/api/develop/dataset-access", () => ({
+  isAuditLogConfigured: () => true,
   useAuditInfinite: () => h.page,
   fetchAllAudit: (...args) => h.fetchAllAudit(...args),
 }));

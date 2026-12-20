@@ -5,12 +5,13 @@ import ipaddress
 import re
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import httpx
 import structlog
 
 from tfc.ee_loader import is_cloud_env
+from tfc.utils.path_redaction import redact_url_for_label
 from tfc.utils.ssrf_guard import safe_fetch
 
 logger = structlog.get_logger(__name__)
@@ -62,29 +63,13 @@ class HTMLTextExtractor(HTMLParser):
         return " ".join(p for p in self.text_parts if p).strip()
 
 
-def _url_for_log(url: str) -> str:
-    """Return scheme, host/port, and path without userinfo, query, or fragment."""
-    try:
-        parsed = urlparse(url)
-        host = parsed.hostname or ""
-        if ":" in host and not host.startswith("["):
-            host = f"[{host}]"
-        if parsed.port is not None:
-            host = f"{host}:{parsed.port}"
-        if parsed.scheme and host:
-            return f"{parsed.scheme}://{host}{parsed.path}"
-        return parsed.path or "<redacted-url>"
-    except (ValueError, TypeError, AttributeError):
-        return "<redacted-url>"
-
-
 def extract_urls(text):
     """Extract URLs from text."""
     return URL_PATTERN.findall(text)
 
 
 def _could_not_fetch(url):
-    return f"[This link could not be fetched: {url}]"
+    return f"[This link could not be fetched: {redact_url_for_label(url)}]"
 
 
 def _names_a_public_host(url):
@@ -112,6 +97,7 @@ def _names_a_public_host(url):
 
 def fetch_url_content(url, timeout=15):
     """Fetch a URL and extract readable text content."""
+    label = redact_url_for_label(url)
     try:
         from django.conf import settings
 
@@ -151,17 +137,19 @@ def fetch_url_content(url, timeout=15):
         content_type = (
             resp.headers.get("content-type", "").split(";")[0].strip().lower()
         )
+        excerpt = response_text[:MAX_CONTENT_LENGTH]
 
         # JSON
         if "json" in content_type:
-            return f"[URL: {url}]\n```json\n{response_text[:MAX_CONTENT_LENGTH]}\n```"
+            return f"[URL: {label}]\n```json\n{excerpt}\n```"
 
         # Plain text / markdown
         if "text/plain" in content_type or "text/markdown" in content_type:
-            return f"[URL: {url}]\n{response_text[:MAX_CONTENT_LENGTH]}"
+            return f"[URL: {label}]\n{excerpt}"
 
         # Jupyter notebook (.ipynb)
-        if url.endswith(".ipynb") or "nbviewer" in url:
+        parsed = urlsplit(url)
+        if parsed.path.endswith(".ipynb") or "nbviewer" in label:
             try:
                 import json
 
@@ -175,7 +163,7 @@ def fetch_url_content(url, timeout=15):
                     elif cell_type == "code":
                         cells_text.append(f"```python\n{source}\n```")
                 return (
-                    f"[Notebook: {url}]\n"
+                    f"[Notebook: {label}]\n"
                     + "\n\n".join(cells_text)[:MAX_CONTENT_LENGTH]
                 )
             except Exception:
@@ -186,18 +174,18 @@ def fetch_url_content(url, timeout=15):
             extractor = HTMLTextExtractor()
             extractor.feed(response_text)
             text = extractor.get_text()
-            return f"[URL: {url}]\n{text[:MAX_CONTENT_LENGTH]}"
+            return f"[URL: {label}]\n{text[:MAX_CONTENT_LENGTH]}"
 
         # GitHub raw files
-        if "raw.githubusercontent.com" in url:
-            return f"[GitHub: {url}]\n```\n{response_text[:MAX_CONTENT_LENGTH]}\n```"
+        if (parsed.hostname or "").lower() == "raw.githubusercontent.com":
+            return f"[GitHub: {label}]\n```\n{excerpt}\n```"
 
-        return f"[URL: {url}]\n{response_text[:MAX_CONTENT_LENGTH]}"
+        return f"[URL: {label}]\n{excerpt}"
     except Exception as e:
         # One line for every link that could not be fetched, whatever the reason.
         logger.warning(
             "url_fetch_failed",
-            url=_url_for_log(url),
+            url=label,
             error_type=type(e).__name__,
         )
         return _could_not_fetch(url)

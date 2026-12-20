@@ -190,7 +190,7 @@ function HeaderCell(props) {
       </Stack>
       {sort && (
         <Iconify
-          icon={sort === "asc" ? "mdi:arrow-up" : "mdi:arrow-down"}
+          icon={sort === "asc" ? "solar:arrow-up-linear" : "solar:arrow-down-linear"}
           width={14}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
@@ -382,7 +382,7 @@ function RunCell({ data, colDef }) {
             }}
           >
             {run.is_pinned_baseline && (
-              <Iconify icon="mdi:pin-outline" width={12} />
+              <Iconify icon="solar:book-bookmark-linear" width={12} />
             )}
             Baseline
           </Typography>
@@ -958,7 +958,7 @@ const AllRunsTable = ({
   return (
     <AnalysisCard
       id="analysis-all-runs"
-      icon="mdi:format-list-bulleted"
+      icon="solar:checklist-linear"
       title="All runs"
       titleAdornment={
         <Typography typography="s2" color="text.secondary" noWrap>
@@ -1023,9 +1023,9 @@ const AllRunsTable = ({
                     icon={
                       view === "table"
                         ? chartWord === "Radar"
-                          ? "mdi:radar"
-                          : "mdi:chart-bar"
-                        : "mdi:table"
+                          ? "solar:radar-2-linear"
+                          : "solar:chart-2-linear"
+                        : "solar:table-linear"
                     }
                     width={16}
                   />

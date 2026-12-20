@@ -55,6 +55,23 @@ origin. */}}
 {{- with .Values.omega.gateway.console.host -}}{{ printf "https://%s" . }}{{- end -}}
 {{- end -}}
 
+{{/* Non-empty when a prebuilt Console static bundle initContainer is enabled. */}}
+{{- define "futureagi.omega.console.hasBundleImage" -}}
+{{- $c := .Values.omega.gateway.console | default dict -}}
+{{- $cb := $c.bundleImage | default dict -}}
+{{- if and $c.enabled $cb.repository -}}true{{- end -}}
+{{- end -}}
+
+{{/* Effective OMEGA_CONSOLE_STATIC_DIR inside the gateway container. */}}
+{{- define "futureagi.omega.console.staticDir" -}}
+{{- $c := .Values.omega.gateway.console | default dict -}}
+{{- if $c.staticDir -}}
+{{- $c.staticDir -}}
+{{- else if include "futureagi.omega.console.hasBundleImage" . -}}
+/srv/omega-console
+{{- end -}}
+{{- end -}}
+
 {{/* ---------------------------------------------------------------------
 The API pods: the issuer key and the internal TLS listener
 --------------------------------------------------------------------- */}}
@@ -72,6 +89,9 @@ channel names it, and futureagi.omega.errors refuses an override). */}}
 {{- $_ := set $out "OMEGA_SQUAD_DELEGATION_ISSUER" $i.url -}}
 {{- $_ := set $out "OMEGA_SQUAD_DELEGATION_KEY_ID" $i.keyId -}}
 {{- $_ := set $out "OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE" (printf "%s/private.pem" (include "futureagi.omega.issuer.keyDir" .)) -}}
+{{- with .Values.omega.gateway.ee.url -}}
+{{- $_ := set $out "OMEGA_EE_INTERNAL_URL" . -}}
+{{- end -}}
 {{- end -}}
 {{- toYaml $out -}}
 {{- end -}}
@@ -289,13 +309,11 @@ lane NEW:ENCRYPTION); NetworkPolicies decide who may connect. */}}
 - name: omega-tls
   image: {{ include "futureagi.image" (dict "root" . "image" $t.image) }}
   imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" . "image" $t.image) }}
-  {{- if not .Values.hosted.enabled }}
   # The API Deployment carries the startup schema guard on every container
   # (hack/rendered_checks.py); the TLS proxy itself does not read it.
   env:
     - name: STARTUP_SCHEMA_GUARD_ENABLED
       value: "true"
-  {{- end }}
   args:
     - server
     - --listen=0.0.0.0:{{ $t.port }}
@@ -370,6 +388,20 @@ non-loopback upstreams, signatures checked, limits in Redis. */}}
 {{- if not (hasKey $overrides "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL") }}
 {{ include "futureagi.secretEnv" (dict "name" "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL" "secret" $g.rateLimitRedis.existingSecret "key" $g.rateLimitRedis.key) }}
 {{- end }}
+{{- $revRedis := $g.authRevocationRedis | default dict }}
+{{- $stackRevRedisUrl := include "futureagi.redis.url" (dict "root" $root "db" 0) }}
+{{- $explicitInsecureOverride := hasKey $overrides "OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD" }}
+{{- $allowInsecureCloudRedis := has (get $overrides "OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD" | default "" | toString | trim | lower) (list "on" "true" "1") }}
+{{- $stackIsTls := hasPrefix "rediss://" $stackRevRedisUrl }}
+{{- $autoAllowStackInsecure := and (not $explicitInsecureOverride) (not $stackIsTls) (not (hasKey $overrides "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL")) (not $revRedis.existingSecret) }}
+{{- $useStackRevRedis := and (not (hasKey $overrides "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL")) (not $revRedis.existingSecret) (or $stackIsTls $allowInsecureCloudRedis $autoAllowStackInsecure) }}
+{{- if not (hasKey $overrides "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL") }}
+{{- if $revRedis.existingSecret }}
+{{ include "futureagi.secretEnv" (dict "name" "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL" "secret" $revRedis.existingSecret "key" ($revRedis.key | default "url")) }}
+{{- else if and $useStackRevRedis (eq (include "futureagi.redis.auth" $root) "true") }}
+{{ include "futureagi.redis.passwordEnv" (dict "root" $root "name" "REDIS_PASSWORD") }}
+{{- end }}
+{{- end }}
 {{- $plain := dict
       "OMEGA_GATEWAY_MODE" "cloud"
       "HOST" "0.0.0.0"
@@ -397,7 +429,11 @@ non-loopback upstreams, signatures checked, limits in Redis. */}}
 {{- $_ := set $plain "OMEGA_CONSOLE_ORIGIN" (include "futureagi.omega.consoleOrigin" $root) -}}
 {{- $_ := set $plain "OMEGA_CONSOLE_PORT" "8081" -}}
 {{- $_ := set $plain "OMEGA_CONSOLE_TRUSTED_TYPES" $g.console.trustedTypes -}}
-{{- with $g.console.staticDir }}{{ $_ := set $plain "OMEGA_CONSOLE_STATIC_DIR" . }}{{ end -}}
+{{- with (include "futureagi.omega.console.staticDir" $root) }}{{ $_ := set $plain "OMEGA_CONSOLE_STATIC_DIR" . }}{{ end -}}
+{{- end -}}
+{{- if $o.hostEvents.existingSecret -}}
+{{- $_ := set $plain "OMEGA_HOST_EVENTS_SECRETS_FILE" "/var/run/secrets/futureagi/omega-host-events/keyring.json" -}}
+{{- with $o.hostEvents.keyId }}{{ $_ := set $plain "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID" . }}{{ end -}}
 {{- end -}}
 {{- with $g.otlp.tracesUrl -}}
 {{- $_ := set $plain "OMEGA_GATEWAY_OTLP_TRACES_URL" . -}}
@@ -406,12 +442,51 @@ non-loopback upstreams, signatures checked, limits in Redis. */}}
 {{- $_ := set $plain "OMEGA_GATEWAY_OTLP_CREDENTIALS_FILE" (include "futureagi.omega.gateway.otlpPath" $root) -}}
 {{- end -}}
 {{- end -}}
-{{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "omega-gateway") | fromYaml) (omit $overrides "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL") -}}
+{{- if $useStackRevRedis -}}
+{{- $_ := set $plain "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL" $stackRevRedisUrl -}}
+{{- if $autoAllowStackInsecure -}}
+{{- $_ := set $plain "OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD" "on" -}}
+{{- end -}}
+{{- end -}}
+{{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "omega-gateway") | fromYaml) (omit $overrides "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL" "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL") -}}
 {{- if hasKey $overrides "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL" -}}
 {{- $_ := set $plain "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL" (get $overrides "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL") -}}
+{{- end -}}
+{{- if hasKey $overrides "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL" -}}
+{{- $_ := set $plain "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL" (get $overrides "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL") -}}
 {{- end -}}
 {{- range $name := keys $plain | sortAlpha }}
 - name: {{ $name | quote }}
   value: {{ get $plain $name | toString | quote }}
 {{- end }}
+{{- end -}}
+
+{{/* Every user-supplied env map on API, worker and bootstrap pods as a JSON
+list of [valuesPath, map] pairs so omega validation can refuse conflicting
+overrides of chart-managed Omega settings. */}}
+{{- define "futureagi.env.userMaps" -}}
+{{- $v := .Values -}}
+{{- $out := list -}}
+{{- range $pair := list
+  (list "config.extraEnv" (($v.config | default dict).extraEnv | default dict))
+  (list "backend.extraEnv" (($v.backend | default dict).extraEnv | default dict))
+  (list "worker.extraEnv" (($v.worker | default dict).extraEnv | default dict))
+  (list "bootstrap.extraEnv" (($v.bootstrap | default dict).extraEnv | default dict))
+  (list "secrets.extra" (($v.secrets | default dict).extra | default dict))
+-}}
+{{- if kindIs "map" (index $pair 1) -}}
+{{- $out = append $out $pair -}}
+{{- end -}}
+{{- end -}}
+{{- range $i, $queue := (($v.worker | default dict).queues | default list) -}}
+{{- if and (kindIs "map" $queue) (kindIs "map" ($queue.extraEnv | default dict)) -}}
+{{- $out = append $out (list (printf "worker.queues[%d].extraEnv" $i) ($queue.extraEnv | default dict)) -}}
+{{- end -}}
+{{- end -}}
+{{- range $i, $pool := (($v.worker | default dict).pools | default list) -}}
+{{- if and (kindIs "map" $pool) (kindIs "map" ($pool.extraEnv | default dict)) -}}
+{{- $out = append $out (list (printf "worker.pools[%d].extraEnv" $i) ($pool.extraEnv | default dict)) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $out -}}
 {{- end -}}

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "amadeus-travel"
-version: "1.0.0"
+version: "1.0.1"
 name: "Amadeus Travel"
 description: "Search global GDS flight offers, book PNRs, compare hotel rates, and airport stats on Amadeus."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.amadeus.com/self-service"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.amadeus.com/self-service"

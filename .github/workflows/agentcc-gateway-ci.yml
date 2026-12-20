@@ -2,17 +2,11 @@ name: AgentCC Gateway CI
 
 on:
   pull_request:
-    # Every base branch, so stacked PRs into feature branches get CI too.
-    paths:
-      - "agentcc-gateway/**"
-      - "api_contracts/gateway/**"
-      - "futureagi/agentcc/connector_catalog/**"
-      - "futureagi/agentcc/contracts/**"
-      - "futureagi/agentcc/tests/fixtures/gateway_org_config.full.json"
-      - "scripts/generate-agentcc-gateway-contracts.py"
-      - "scripts/sync-connector-catalog.py"
-      - "scripts/test_sync_connector_catalog.py"
-      - ".github/workflows/agentcc-gateway-ci.yml"
+    # No paths filter: Gateway Tests Pass always reports so it can be a required
+    # status check without stalling non-gateway PRs. The changes job applies the
+    # gateway path list to the PR diff. Default activity types (not draft-gated).
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main, develop, dev]
     paths:
@@ -25,6 +19,10 @@ on:
       - "scripts/sync-connector-catalog.py"
       - "scripts/test_sync_connector_catalog.py"
       - ".github/workflows/agentcc-gateway-ci.yml"
+      - ".github/actions/pull-pinned-buildkit/**"
+  schedule:
+    # Weekly live DNS/HTTP liveness sweep across the served connector catalog.
+    - cron: "15 5 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -40,13 +38,46 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.run_attempt == '1' }}
 
 jobs:
+  changes:
+    name: Gateway changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      gateway: ${{ steps.filter.outputs.gateway }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: ${{ github.event_name == 'pull_request' }}
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check gateway path relevance
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            echo "gateway=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}" || git diff --name-only "${BASE_SHA}" "${HEAD_SHA}")
+          if printf '%s\n' "$changed" | grep -Eq '^(agentcc-gateway/|api_contracts/gateway/|futureagi/agentcc/connector_catalog/|futureagi/agentcc/contracts/|futureagi/agentcc/tests/fixtures/gateway_org_config\.full\.json$|scripts/generate-agentcc-gateway-contracts\.py$|scripts/sync-connector-catalog\.py$|scripts/test_sync_connector_catalog\.py$|\.github/workflows/agentcc-gateway-ci\.yml$|\.github/actions/pull-pinned-buildkit/)'; then
+            echo "gateway=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "gateway=false" >> "$GITHUB_OUTPUT"
+          fi
+
   gateway:
     name: Gateway contracts and tests
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.gateway == 'true' }}
     runs-on: ubuntu-latest
 
     services:
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7
         ports:
           - 6379:6379
         options: >-
@@ -72,11 +103,34 @@ jobs:
       - name: Check connector catalog sync parity
         run: |
           python3 -I scripts/test_sync_connector_catalog.py
-          python3 scripts/sync-connector-catalog.py --check
+          python3 scripts/sync-connector-catalog.py --check --require-present
 
       - name: Download gateway deps
         working-directory: agentcc-gateway
         run: go mod download
+
+      - name: Run govulncheck
+        working-directory: agentcc-gateway
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+      # The duplicate-app and REST spec hygiene checks run here, not in the
+      # runtime loader, so a catalog finding never stops the gateway loading
+      # its catalog. The committed catalog still holds known findings; the
+      # ceilings fail any new one. Lower them as the data is cleaned up.
+      - name: Audit the connector catalog
+        working-directory: agentcc-gateway
+        run: |
+          go run ./cmd/agentcc-catalog check --sources-only
+          go run ./cmd/agentcc-catalog check
+          go run ./cmd/agentcc-catalog audit --strict --max-duplicates 50 --max-rest-spec-issues 0
+          go run ./cmd/agentcc-catalog audit --bundle catalog/connectors/dist/catalog.json.gz --strict --max-duplicates 50 --max-rest-spec-issues 0
+
+      - name: Scheduled live catalog liveness sweep
+        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        working-directory: agentcc-gateway
+        run: go run ./cmd/agentcc-catalog audit --bundle catalog/connectors/dist/catalog.json.gz --check-dns --probe-http --strict --max-duplicates 50 --max-rest-spec-issues 0
 
       - name: Check generated Go formatting
         working-directory: agentcc-gateway
@@ -93,12 +147,14 @@ jobs:
       # racing Close only -race checks. internal/auth, internal/config,
       # internal/redisstate and cmd/agentcc are gated too, so any test there
       # that exercises concurrent key sync runs under it. Scoped rather than
-      # `make test-race` because internal/server has an unrelated pre-existing
-      # race in the A2A
-      # cancel path; widen this once that is fixed.
+      # `make test-race`: the full suite under -race took 68-84 min on a
+      # hosted runner and ran internal/server, connectorcatalog/manifest and
+      # connectorcatalog/restmcp past their 30 min -timeout (catalogue tests
+      # run about 17x slower under the detector), with no race reported.
+      # Widen this once the race build of those packages fits.
       - name: Run gateway tests under the race detector
         working-directory: agentcc-gateway
-        run: go test -race -count=1 ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/... ./internal/auth/... ./internal/config/... ./internal/redisstate/... ./cmd/agentcc/...
+        run: go test -race -count=1 -timeout 30m ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/... ./internal/auth/... ./internal/config/... ./internal/redisstate/... ./internal/connectorcatalog/liveness/... ./cmd/agentcc/...
 
       - name: Pull pinned BuildKit image (mirror, then Docker Hub)
         uses: ./.github/actions/pull-pinned-buildkit
@@ -120,3 +176,30 @@ jobs:
           file: ./agentcc-gateway/Dockerfile
           push: false
           tags: agentcc-gateway:ci
+
+  gateway-pass:
+    name: Gateway Tests Pass
+    if: ${{ always() }}
+    needs: [changes, gateway]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail closed unless gateway tests passed or no gateway paths changed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          GATEWAY_CHANGED: ${{ needs.changes.outputs.gateway }}
+          GATEWAY: ${{ needs.gateway.result }}
+        run: |
+          echo "changes=$CHANGES gateway_changed=${GATEWAY_CHANGED:-<none>} gateway=$GATEWAY"
+          if [ "$CHANGES" != "success" ]; then
+            echo "::error::Gateway changes job did not succeed ($CHANGES)."
+            exit 1
+          fi
+          if [ "$GATEWAY" = "success" ]; then
+            echo "Gateway contracts and tests passed."
+          elif [ "$GATEWAY" = "skipped" ] && [ "$GATEWAY_CHANGED" = "false" ]; then
+            echo "No gateway paths changed; Gateway contracts and tests skipped."
+          else
+            echo "::error::Gateway contracts and tests did not pass (gateway=$GATEWAY, changed=${GATEWAY_CHANGED:-<none>})."
+            exit 1
+          fi

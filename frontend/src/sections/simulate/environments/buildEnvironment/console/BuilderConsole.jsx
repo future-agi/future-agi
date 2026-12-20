@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useReducer,
   useRef,
   useState,
@@ -38,13 +39,23 @@ import useReaderScroll from "./useReaderScroll";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import { JumpToLatestBar, StopOrbit } from "./BuilderProgress";
 import { Turn } from "./ConsoleTurn";
+import { mergeActivityTurns } from "./stepGroups";
 // Voice input is temporarily disabled (Web Speech is blocked in Brave); re-enable
 // with a server-side transcription path. Kept for that follow-up.
 // import VoiceInput from "./VoiceInput";
 import { subscribeComposerScaffold } from "./composerScaffoldBus";
 import { POLICY_LABEL } from "../../workspace/sources/sources.constants";
+import AddSourceMenu from "../../workspace/sources/AddSourceMenu";
+import KnowledgeBasePicker from "../../workspace/sources/KnowledgeBasePicker";
+import { knowledgeSelectionOf } from "../../buildDrawer/forms/shared/useBuildSources";
 
-const INITIAL = { draft: "", scaffolds: [], files: [], policyFiles: [] };
+const INITIAL = {
+  draft: "",
+  scaffolds: [],
+  files: [],
+  policyFiles: [],
+  knowledge: [],
+};
 
 // Not the build forms' by-name merge: a message can carry two files that share a name.
 const sameFile = (a, b) => a.name === b.name && a.size === b.size;
@@ -90,6 +101,22 @@ function composerReducer(state, action) {
           (f) => f !== state.files[action.index],
         ),
       };
+    // One chip per Knowledge base: picking it again replaces the pick.
+    case "attachKnowledge":
+      return {
+        ...state,
+        knowledge: [
+          ...state.knowledge.filter(
+            (one) => one.selection.kb_id !== action.item.selection.kb_id,
+          ),
+          action.item,
+        ],
+      };
+    case "unattachKnowledge":
+      return {
+        ...state,
+        knowledge: state.knowledge.filter((_, i) => i !== action.index),
+      };
     case "clear":
       return INITIAL;
     default:
@@ -132,7 +159,9 @@ const countMessages = (turns) =>
  *
  * `canAttach` adds a paperclip: picked files show as chips above the input
  * and go with the message as `onSend(text, files)`. `attachHold` shows the
- * paperclip disabled, with the hold as its tooltip.
+ * paperclip disabled, with the hold as its tooltip. With `sourceMenu` the
+ * paperclip opens the Sources Add source menu instead, and Knowledge base
+ * picks go with the message too: `onSend(text, files, policyFiles, knowledge)`.
  *
  * `onCollapse` adds a collapse button to the header. `active` is false while
  * the console is collapsed (mounted but hidden); it skips the auto-scroll then
@@ -153,21 +182,45 @@ export default function BuilderConsole({
   emptyMessage,
   frozen = false,
   frozenReason,
+  unavailable = false,
+  initialDraft = "",
+  onDraftChange,
   answerWithOptions = false,
   canAttach = false,
   attachHold,
   canChooseFilePurpose = false,
+  sourceMenu,
   onCollapse,
   collapseRef,
   scrollRef,
   active = true,
 }) {
-  const [state, dispatch] = useReducer(composerReducer, INITIAL);
+  const [state, dispatch] = useReducer(composerReducer, INITIAL, (initial) => ({
+    ...initial,
+    draft: initialDraft || "",
+  }));
   const { canEdit } = useSimulationAccess();
-  const { draft, scaffolds, files } = state;
+  const { draft, scaffolds, files, knowledge } = state;
+  const draftChangeRef = useRef(onDraftChange);
+  draftChangeRef.current = onDraftChange;
+  useEffect(() => {
+    draftChangeRef.current?.(draft);
+  }, [draft]);
   const fileRef = useRef(null);
+  const [menuAnchor, setMenuAnchor] = useState(null);
+  const [kbOpen, setKbOpen] = useState(false);
+  // Lets the owner reopen the Knowledge base picker, after a file it can't read.
+  useEffect(() => {
+    if (!sourceMenu?.openRef) return undefined;
+    const ref = sourceMenu.openRef;
+    ref.current = () => setKbOpen(true);
+    return () => {
+      ref.current = null;
+    };
+  }, [sourceMenu?.openRef]);
   const theme = useTheme();
   const listRef = useRef(null);
+  const displayTurns = useMemo(() => mergeActivityTurns(turns), [turns]);
   // Where the held messages and steps start.
   const starts = (turns || []).filter((turn) => turn.role === "history");
   // Messages and steps load one at a time, the one that starts lower first, so
@@ -327,7 +380,7 @@ export default function BuilderConsole({
   // Keep typing enabled while building so users can draft messages; block send
   // with an inline note without clearing the draft.
   const locked = frozen || !canEdit;
-  const hardLocked = !canEdit || answerWithOptions;
+  const hardLocked = !canEdit || answerWithOptions || unavailable;
   const buildingBlocked = !hardLocked && (frozen || running);
   // An open question that takes only its options holds the composer too, saying so.
   const blocked = hardLocked || buildingBlocked;
@@ -344,7 +397,11 @@ export default function BuilderConsole({
     if (!buildingBlocked) setBlockedSendNote(null);
   }, [buildingBlocked]);
 
-  const hasContent = draft.trim() || scaffolds.length > 0 || files.length > 0;
+  const hasContent =
+    draft.trim() ||
+    scaffolds.length > 0 ||
+    files.length > 0 ||
+    knowledge.length > 0;
 
   // "Busy" drives the working indicator: the brief send round-trip (running) OR a
   // turn still in flight (canStop = a queued/responding message waiting on the
@@ -363,7 +420,7 @@ export default function BuilderConsole({
     const combined = [scaffoldText, text]
       .filter(Boolean)
       .join(scaffoldText && text ? ". " : "");
-    if (!combined && !files.length) return;
+    if (!combined && !files.length && !knowledge.length) return;
     if (buildingBlocked) {
       setBlockedSendNote(blockedSendMessage);
       if (frozen && typeof enqueueSnackbar === "function") {
@@ -374,7 +431,9 @@ export default function BuilderConsole({
     if (hardLocked) return;
     setBlockedSendNote(null);
     dispatch({ type: "clear" });
-    if (canChooseFilePurpose && files.length)
+    if (knowledge.length)
+      onSend?.(combined, files, state.policyFiles, knowledge);
+    else if (canChooseFilePurpose && files.length)
       onSend?.(combined, files, state.policyFiles);
     else onSend?.(combined, files);
   };
@@ -505,7 +564,7 @@ export default function BuilderConsole({
                 </Typography>
               </Stack>
             ) : (
-              (turns || []).map((turn) =>
+              displayTurns.map((turn) =>
                 turn.role === "history" ? (
                   <Fragment key={turn.id}>
                     {turn.withoutSteps && <WithoutSteps aboveBar={showJump} />}
@@ -706,6 +765,59 @@ export default function BuilderConsole({
             </Stack>
           )}
 
+          {knowledge.length > 0 && (
+            <Stack
+              direction="row"
+              spacing={0.75}
+              sx={{ flexWrap: "wrap", rowGap: 0.75, mb: 1 }}
+            >
+              {knowledge.map((item, i) => (
+                <Stack
+                  key={item.selection.kb_id}
+                  direction="row"
+                  alignItems="center"
+                  spacing={0.75}
+                  sx={{
+                    px: 1,
+                    py: 0.5,
+                    borderRadius: "4px",
+                    border: "1px solid",
+                    borderColor: "divider",
+                    maxWidth: "100%",
+                    minWidth: 0,
+                  }}
+                >
+                  <Iconify
+                    icon="solar:document-text-linear"
+                    width={12}
+                    sx={{ color: "text.secondary", flexShrink: 0 }}
+                  />
+                  <Typography
+                    noWrap
+                    title={item.label}
+                    sx={{ typography: "s3", flex: 1, minWidth: 0 }}
+                  >
+                    {item.label}
+                  </Typography>
+                  <IconButton
+                    size="small"
+                    aria-label={`Remove ${item.label}`}
+                    onClick={() =>
+                      dispatch({ type: "unattachKnowledge", index: i })
+                    }
+                    sx={{ p: 0, ml: 0.25 }}
+                  >
+                    <Iconify
+                      icon="solar:close-circle-linear"
+                      width={13}
+                      sx={{ color: "text.disabled" }}
+                    />
+                  </IconButton>
+                </Stack>
+              ))}
+            </Stack>
+          )}
+
           {/* Row 1: the text field on its own line so long drafts get the full width. */}
           <TextField
             fullWidth
@@ -771,7 +883,11 @@ export default function BuilderConsole({
                 <IconButton
                   aria-label={CONSOLE_COPY.attach}
                   disabled={blocked}
-                  onClick={() => fileRef.current?.click()}
+                  onClick={(event) =>
+                    sourceMenu
+                      ? setMenuAnchor(event.currentTarget)
+                      : fileRef.current?.click()
+                  }
                   size="small"
                   sx={{ color: "text.secondary" }}
                 >
@@ -779,7 +895,34 @@ export default function BuilderConsole({
                 </IconButton>
               </CustomTooltip>
             )}
-            {canAttach && (
+            {canAttach && sourceMenu && (
+              <AddSourceMenu
+                anchorEl={menuAnchor}
+                onClose={() => setMenuAnchor(null)}
+                limits={sourceMenu.limits}
+                onAddFiles={(picked) =>
+                  dispatch({ type: "attach", files: picked })
+                }
+                onAddKb={
+                  sourceMenu.knowledgeBase ? () => setKbOpen(true) : undefined
+                }
+              />
+            )}
+            {kbOpen && (
+              <KnowledgeBasePicker
+                envId={sourceMenu?.envId}
+                open
+                onClose={() => setKbOpen(false)}
+                onPick={(pick) => {
+                  setKbOpen(false);
+                  dispatch({
+                    type: "attachKnowledge",
+                    item: knowledgeSelectionOf(pick),
+                  });
+                }}
+              />
+            )}
+            {canAttach && !sourceMenu && (
               <input
                 ref={fileRef}
                 hidden
@@ -875,12 +1018,24 @@ BuilderConsole.propTypes = {
   preComposer: PropTypes.node,
   frozen: PropTypes.bool,
   frozenReason: PropTypes.string,
+  unavailable: PropTypes.bool,
+  initialDraft: PropTypes.string,
+  onDraftChange: PropTypes.func,
   // The open question takes only one of its options; free text is held.
   answerWithOptions: PropTypes.bool,
   // Shows the paperclip; `onSend` then gets `(text, files)`.
   canAttach: PropTypes.bool,
   attachHold: PropTypes.string,
   canChooseFilePurpose: PropTypes.bool,
+  // The paperclip opens the Add source menu: upload under `limits`, and the
+  // Knowledge base picker for `envId` when `knowledgeBase` is on.
+  sourceMenu: PropTypes.shape({
+    envId: PropTypes.string,
+    limits: PropTypes.object,
+    knowledgeBase: PropTypes.bool,
+    // Gets a function that opens the Knowledge base picker.
+    openRef: PropTypes.shape({ current: PropTypes.any }),
+  }),
   onCollapse: PropTypes.func,
   // Attached to the collapse button so focus can return to it on reopen.
   collapseRef: PropTypes.oneOfType([

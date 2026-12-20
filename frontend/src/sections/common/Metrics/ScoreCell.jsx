@@ -169,7 +169,7 @@ const ScoreCell = ({
                 flexShrink: 0,
               }}
             >
-              <Iconify icon="mdi:account-outline" width={14} />
+              <Iconify icon="solar:user-linear" width={14} />
             </Box>
           </CustomTooltip>
         )}
@@ -192,7 +192,7 @@ const ScoreCell = ({
               }}
               sx={{ p: 0.25, transition: "opacity 120ms" }}
             >
-              <Iconify icon="material-symbols:filter-list-rounded" width={14} />
+              <Iconify icon="solar:filter-linear" width={14} />
             </IconButton>
           </CustomTooltip>
         )}

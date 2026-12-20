@@ -36,6 +36,7 @@ UNIT_NOUNS = {
     "traces": "a single request handled by the agent",
     "sessions": "a whole conversation (session) between a user and the agent",
     "users": "one user's recent activity across their sessions with the agent",
+    "calls": "one recorded call between a customer and the agent",
 }
 
 
@@ -148,24 +149,19 @@ def _system(unit: str, agent_description: str) -> str:
 # end the data block early and put what follows outside it.
 _CONTENT_TAG = re.compile(r"<(?=\s*/?\s*content\b)", re.IGNORECASE)
 
+SUMMARY_FIELD = '"summary": "1-2 sentences on what happened, privacy-safe"'
 
-def build_prompt(
-    unit: str,
-    content: str,
-    *,
-    lens_key: str,
-    question: str,
-    instructions: str,
-    attributes: list[dict],
-) -> str:
-    lens = lens_for(lens_key)
-    lens_text = lens.instruction
-    if lens_key == "custom":
-        lens_text = f"Report question: {question}\n{lens.instruction}"
-    fields = [
-        '"summary": "1-2 sentences on what happened, privacy-safe"',
-        f'"lens_answer": "{lens_text}"',
-        '"topic": "2-5 word label for the lens answer"',
+
+def escape_content(text: str) -> str:
+    """``text`` with any <content> or </content> tag of its own escaped."""
+    return _CONTENT_TAG.sub("&lt;", text)
+
+
+def shared_fields() -> list[str]:
+    """The fields every reading asks for whatever its lens: how the unit
+    ended, how the user felt, whether and how the agent fell short, the
+    language and the quotes that show it."""
+    return [
         f'"outcome": one of {list(OUTCOMES)}',
         '"sentiment": the user\'s sentiment from 1 (very negative) to 5 (very positive)',
         '"failure_present": true only if the content shows the agent made a '
@@ -183,6 +179,27 @@ def build_prompt(
         '"summary"}; for a failure, quote the agent\'s words that went wrong and '
         "the tool result, error or user message that shows it",
     ]
+
+
+def build_prompt(
+    unit: str,
+    content: str,
+    *,
+    lens_key: str,
+    question: str,
+    instructions: str,
+    attributes: list[dict],
+) -> str:
+    lens = lens_for(lens_key)
+    lens_text = lens.instruction
+    if lens_key == "custom":
+        lens_text = f"Report question: {question}\n{lens.instruction}"
+    fields = [
+        SUMMARY_FIELD,
+        f'"lens_answer": "{lens_text}"',
+        '"topic": "2-5 word label for the lens answer"',
+        *shared_fields(),
+    ]
     if unit == "sessions":
         fields.append(
             '"broke_at_turn": the turn number where things first went wrong, or null'
@@ -198,7 +215,7 @@ def build_prompt(
         if instructions.strip()
         else ""
     )
-    content = _CONTENT_TAG.sub("&lt;", content)
+    content = escape_content(content)
     return (
         f"<content>\n{content}\n</content>{guidance}\n\n"
         "Return a JSON object with these keys:\n- " + "\n- ".join(fields)

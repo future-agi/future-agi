@@ -90,12 +90,56 @@ describe("AgentRecordPage Evals, Memory, and Waiting Approvals tabs (OME-1276)",
     expect(within(approvalsPanel).getByText("run-991")).toBeInTheDocument();
   });
 
-  it("renders truthful empty states when Evals, Memory, and Approvals are empty", async () => {
+  it("hides Evals, Memory, and Waiting Approvals when the record does not carry those fields", async () => {
+    // The registry contract record has no evals, memory or approvals fields.
+    // A missing field must not read as "nothing recorded" (OME-1856).
+    expect(supportTriage).not.toHaveProperty("evals");
+    expect(supportTriage).not.toHaveProperty("evaluations");
+    expect(supportTriage).not.toHaveProperty("memory");
+    expect(supportTriage).not.toHaveProperty("waitingApprovals");
+    expect(supportTriage).not.toHaveProperty("approvals");
+
     renderAgents(<AgentRecordPage />, {
       route: hostedRoute(supportTriage),
     });
 
     await screen.findByRole("heading", { level: 1, name: supportTriage.name });
+
+    expect(screen.getByTestId("agent-tab-overview")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-tab-evals")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("agent-tab-memory")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("agent-tab-approvals")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/No evaluations recorded for this agent yet/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/No memory entries stored for this agent yet/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/No approvals waiting for this agent/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders truthful empty states when the record carries empty lists", async () => {
+    const emptyLists = {
+      ...supportTriage,
+      evals: [],
+      memory: { entries: [] },
+      waitingApprovals: [],
+    };
+    const hosted = fakeHosted({
+      get: vi.fn(async () => emptyLists),
+    });
+
+    renderAgents(<AgentRecordPage />, {
+      route: hostedRoute(emptyLists),
+      hosted,
+    });
+
+    await screen.findByRole("heading", { level: 1, name: emptyLists.name });
+    expect(screen.getByTestId("agent-tab-approvals")).toHaveTextContent(
+      /^Waiting Approvals$/,
+    );
 
     fireEvent.click(screen.getByTestId("agent-tab-evals"));
     expect(

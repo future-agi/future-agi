@@ -29,6 +29,7 @@ import {
 } from "src/api/develop/dataset-access";
 import { fToNow } from "src/utils/format-time";
 import AuditDrawer from "src/sections/common/Audit/AuditDrawer";
+import AccessUnavailableAlert from "./AccessUnavailableState";
 import StatusLine from "./StatusLine";
 import useStatusLine from "./useStatusLine";
 import {
@@ -143,7 +144,10 @@ export default function AccessSection({ datasetId }) {
     meId: view?.me?.user_id,
   });
 
-  if (isLoading || !view) return null;
+  if (isLoading) return null;
+  // No access route in this build, or the read failed: say so, never assume
+  // a permission and never offer an action that would have nowhere to go.
+  if (!view) return <AccessUnavailableAlert />;
 
   const save = (body, toast) =>
     update.mutate(body, {

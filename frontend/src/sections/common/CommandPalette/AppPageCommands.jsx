@@ -19,7 +19,6 @@ import {
 } from "src/layouts/dashboard/config-navigation";
 import { useShellNavData } from "src/layouts/dashboard/useShellNavData";
 import { getAllItems } from "src/layouts/common/searchbar/utils";
-import useGatewayCommands from "src/sections/gateway/hooks/useGatewayCommands";
 import { isOmegaConsoleEnabled } from "src/sections/omega/shell/flags";
 import { useOmegaProducts } from "src/sections/omega/shell/useOmegaProducts";
 import { OMEGA_PRODUCT } from "src/sections/omega/shell/rollout";
@@ -70,11 +69,14 @@ export function pageCommandsOf(sections, { role, area } = {}) {
     items: visibleRows(section.items, shown),
   }));
   const seen = new Set();
-  return getAllItems({ data }).flatMap(({ group, title, path }) => {
+  return getAllItems({ data }).flatMap(({ group, title, path, keywords }) => {
     if (!isAppPath(path) || typeof title !== "string" || seen.has(path))
       return [];
     seen.add(path);
     const where = sentenceCase(group);
+    // The search box's aliases (e.g. "RL environments" and the retired
+    // "Simulate" for Environments) are matched here too, never shown.
+    const aliases = Array.isArray(keywords) ? keywords : [];
     return [
       {
         id: `go.page:${path}`,
@@ -82,7 +84,13 @@ export function pageCommandsOf(sections, { role, area } = {}) {
         label: WORKSPACE_SETTINGS.test(path)
           ? `Open ${title} settings`
           : `Go to ${title}`,
-        keywords: [title, where, path, "open", "navigate"].filter(Boolean),
+        keywords: [
+          ...new Set(
+            [title, where, ...aliases, path, "open", "navigate"].filter(
+              Boolean,
+            ),
+          ),
+        ],
         hint: [area, where].filter(Boolean).join(" · ") || undefined,
         href: path,
         // Listed in Recent only while the menu still offers it to this person.
@@ -123,9 +131,19 @@ export default function AppPageCommands() {
     return once([
       ...pageCommandsOf([...home, ...main, ...resources], { role }),
       ...pageCommandsOf(settings, { role, area: "Settings" }),
+      ...pageCommandsOf(gateway, { role, area: "AI Gateway" }),
       ...(consoleOffered ? consoleLinks({ viewer: consoleViewer }) : []),
     ]);
-  }, [main, home, resources, settings, role, consoleOffered, consoleViewer]);
+  }, [
+    main,
+    home,
+    resources,
+    settings,
+    gateway,
+    role,
+    consoleOffered,
+    consoleViewer,
+  ]);
 
   // The menu hooks hand back new arrays on every render, so the list is
   // registered again only when what it shows changes, and in place: the
@@ -141,7 +159,5 @@ export default function AppPageCommands() {
     () => () => useCommandStore.getState().unregister(APP_PAGES_SOURCE),
     [],
   );
-  // The AI Gateway's pages and actions, with the gateway's own ids and gates.
-  useGatewayCommands(gateway);
   return null;
 }

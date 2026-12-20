@@ -30,7 +30,7 @@ func checkKeyACL(c *checker) (string, string) {
 	if in.Key.AllowedModels != "" && !CSVContains(in.Key.AllowedModels, model) {
 		return CodeKeyModelDenied, "API key does not have access to model: " + model + ". " + keyModelsRestriction(in.Key.AllowedModels)
 	}
-	if !in.Key.Internal && in.Key.AllowedProviders != "" && !CSVContains(in.Key.AllowedProviders, in.ProviderID) {
+	if in.Key.AllowedProviders != "" && !CSVContains(in.Key.AllowedProviders, in.ProviderID) {
 		return CodeKeyProviderDenied, "API key does not have access to provider: " + in.ProviderID
 	}
 	if in.Key.GroupCheck != nil && len(in.Key.Groups) > 0 {

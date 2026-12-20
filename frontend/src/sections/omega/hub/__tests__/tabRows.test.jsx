@@ -41,7 +41,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe("HUB-22: a Hub tab row that does not fit says so", () => {
+describe("a Hub tab row that does not fit says so", () => {
   it("the shared row settings show the chevrons only while the row overflows, on phones too", () => {
     expect(TAB_ROW_PROPS).toEqual({
       variant: "scrollable",

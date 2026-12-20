@@ -30,6 +30,9 @@ DESCRIPTIONS = {
     "prompt.label.changed": "A label is assigned, moved or removed on a prompt's versions.",
     "deployment.run.completed": "A deployment run completes.",
     "deployment.run.failed": "A deployment run fails, is cancelled or is interrupted.",
+    "epoch.completed": "An Epoch finishes.",
+    "epoch.ready_for_review": "An Epoch finishes with a verified candidate ready for review.",
+    "epoch.failed": "An Epoch fails because of an error.",
 }
 
 
@@ -42,7 +45,7 @@ def catalog() -> dict:
                 "type": t,
                 "group": t.rsplit(".", 1)[0] + ".*"
                 if t.startswith("deployment.")
-                else "prompt.*",
+                else ("epoch.*" if t.startswith("epoch.") else "prompt.*"),
                 "description": DESCRIPTIONS[t],
                 "filters": sorted(FILTER_KEYS[t]),
                 "schema": json.loads((SCHEMAS / f"{t}.v1.schema.json").read_text()),
@@ -50,7 +53,7 @@ def catalog() -> dict:
         )
     # The per-type schemas refer to these by $id (urn:futureagi:webhooks:v1:...): a client resolves them from here.
     shared = {}
-    for name in ("envelope", "deployment.run"):
+    for name in ("envelope", "deployment.run", "epoch"):
         doc = json.loads((SCHEMAS / f"{name}.v1.schema.json").read_text())
         shared[doc["$id"]] = doc
     return {"results": out, "groups": list(GROUPS), "shared_schemas": shared}

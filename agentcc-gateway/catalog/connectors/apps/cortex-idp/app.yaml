@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "cortex-idp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Cortex"
 description: "Manage Cortex engineering catalog entities, readiness scorecards, initiatives, and deploys."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.cortex.io/docs/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.cortex.io/docs/api"

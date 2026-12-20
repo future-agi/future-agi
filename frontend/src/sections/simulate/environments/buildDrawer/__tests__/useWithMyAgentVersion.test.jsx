@@ -242,6 +242,37 @@ describe("a version that hasn't passed its check", () => {
     }
   });
 
+  it("is not adapted while an environment outside the workspace is still reading it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      onlyVersion(
+        {
+          preflight_status: "passed",
+          check_step: null,
+          reading_environment: { id: null, name: null },
+        },
+        {
+          preflight_status: "passed",
+          check_step: null,
+          reading_environment: null,
+        },
+      );
+      render();
+      const text =
+        "v1 is still being read for another environment in your organization. This updates on its own.";
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(fitVersions()).toEqual([]);
+      actions().forEach((button) => expect(button).toBeDisabled());
+
+      await vi.advanceTimersByTimeAsync(5000);
+
+      await waitFor(() => expect(fitVersions()).toEqual(["version-1"]));
+      expect(screen.queryByText(text)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("is fitted on its own once its read passes", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

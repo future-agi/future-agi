@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "firstpromoter"
-version: "1.0.0"
+version: "1.0.1"
 name: "FirstPromoter"
 description: "Affiliate and referral tracking platform tailored for SaaS subscriptions and recurring rewards."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.firstpromoter.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.firstpromoter.com/"

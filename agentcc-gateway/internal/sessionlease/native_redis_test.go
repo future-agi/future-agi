@@ -18,13 +18,13 @@ func nativeStore(t *testing.T) (*Store, Request) {
 	if addr == "" {
 		t.Skip("NOT_QUALIFIED: isolated real Redis fixture required")
 	}
-	s, err := NewSingle(redis.Options{Addr: addr}, fixturePolicy())
+	s, err := NewSingle(redis.Options{Addr: addr}, fixturePolicy(), fixtureIDKey())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	r := fixtureRequest(fmt.Sprintf("synthetic-%d", time.Now().UnixNano()))
-	r.Scope.OrgID = r.ID
+	r := fixtureRequest(fixtureID(t))
+	r.Scope.OrgID = fmt.Sprintf("synthetic-%d", time.Now().UnixNano())
 	return s, r
 }
 func TestNativeDuplicateRenewReleaseAndNoResurrection(t *testing.T) {
@@ -75,17 +75,17 @@ func TestNativeSiblingQuotaAndReleaseBeforeAcquire(t *testing.T) {
 	if _, err := s.Acquire(ctx, r); err != ErrGone {
 		t.Fatal("late acquire survived release")
 	}
-	r.ID += "-active"
+	r.ID = fixtureID(t)
 	if _, err := s.Acquire(ctx, r); err != nil {
 		t.Fatal(err)
 	}
 	blocked := r
-	blocked.ID += "-blocked"
+	blocked.ID = fixtureID(t)
 	if _, err := s.Acquire(ctx, blocked); err != ErrCapacity {
 		t.Fatalf("session cap: %v", err)
 	}
 	sibling := blocked
-	sibling.ID += "-sibling"
+	sibling.ID = fixtureID(t)
 	sibling.Scope.WorkspaceID += "-sibling"
 	if _, err := s.Acquire(ctx, sibling); err != nil {
 		t.Fatalf("sibling starvation: %v", err)
@@ -105,7 +105,7 @@ func TestNativeExpiryAndPoison(t *testing.T) {
 		t.Fatal("expired lease revived")
 	}
 	fresh := r
-	fresh.ID += "-new"
+	fresh.ID = fixtureID(t)
 	if _, err := s.Acquire(ctx, fresh); err != nil {
 		t.Fatalf("expired occupancy retained: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestNativePolicyMismatchUsesCleanGuard(t *testing.T) {
 	}
 	// Prove same-policy admission works, with capacity free for the drift case.
 	healthy := r
-	healthy.ID += "-healthy"
+	healthy.ID = fixtureID(t)
 	if _, err := s.Acquire(ctx, healthy); err != nil {
 		t.Fatalf("clean same-policy control: %v", err)
 	}
@@ -148,8 +148,82 @@ func TestNativePolicyMismatchUsesCleanGuard(t *testing.T) {
 	other := *s
 	other.policy.Version = "synthetic-other-policy"
 	drift := r
-	drift.ID += "-policy"
+	drift.ID = fixtureID(t)
 	if _, err := other.Acquire(ctx, drift); err != ErrBinding {
 		t.Fatalf("policy drift: got %v, want ErrBinding", err)
+	}
+}
+
+// A released id is never admitted again: inside the id horizon its closed
+// record refuses it, and once retention has expired every key it wrote, the
+// id is past the horizon and refused without touching Redis, so Redis state
+// stays bounded and no key for it is written again.
+func TestNativeReleasedIDIsNeverAdmittedAfterRetention(t *testing.T) {
+	s, r := nativeStore(t)
+	ctx := context.Background()
+	issued := time.Now()
+	clock := issued
+	s.now = func() time.Time { return clock }
+	id, err := s.MintID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ID = id
+	if _, err := s.Acquire(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Release(ctx, r.Binding); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Acquire(ctx, r); err != ErrGone {
+		t.Fatalf("released id re-acquired inside the horizon: %v", err)
+	}
+
+	// Retention passes: every key this id wrote expires, as Redis expires
+	// them RETENTION_MS after they were set.
+	route := routeFor(r, s.policy)
+	perID := []string{route.directoryKey(), route.keys[0], route.keys[1]}
+	exists := func() int64 {
+		t.Helper()
+		n := int64(0)
+		for _, k := range perID {
+			v, err := s.eval(ctx, "return redis.call('EXISTS',KEYS[1])", []string{k})
+			if err != nil {
+				t.Fatal(err)
+			}
+			n += v.(int64)
+		}
+		return n
+	}
+	for _, k := range perID {
+		if _, err := s.eval(ctx, "return redis.call('PEXPIRE',KEYS[1],1)", []string{k}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for exists() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("per-id keys did not expire")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	clock = issued.Add(retention + time.Minute)
+	if _, err := s.Acquire(ctx, r); err != ErrGone {
+		t.Fatalf("released id re-admitted after its records expired: %v", err)
+	}
+	if n := exists(); n != 0 {
+		t.Fatalf("refused acquire wrote %d per-id keys", n)
+	}
+
+	// Control: an id minted now is admitted.
+	fresh := r
+	if fresh.ID, err = s.MintID(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Acquire(ctx, fresh); err != nil {
+		t.Fatalf("fresh id refused: %v", err)
+	}
+	if err := s.Release(ctx, fresh.Binding); err != nil {
+		t.Fatal(err)
 	}
 }

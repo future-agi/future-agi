@@ -1239,18 +1239,23 @@ describe("AddProviderDialog presets from the hosts registry", () => {
       expect(screen.getByText(group)).toBeInTheDocument();
     }
     for (const name of [
+      "API Route",
       "Cerebras",
+      "Deepgram",
       "DeepInfra",
+      "DeepSeek",
       "Hugging Face",
+      "Perplexity",
+      "Telnyx",
       "xAI",
       "Vercel AI Gateway",
       "Custom / Self-hosted",
     ]) {
       expect(screen.getByRole("option", { name })).toBeInTheDocument();
     }
-    // Hosts whose vendors document no route the gateway can use.
-    expect(screen.queryByRole("option", { name: "Perplexity" })).toBeNull();
+    // Hosts whose vendors document no OpenAI chat route the gateway can use.
     expect(screen.queryByRole("option", { name: "Anyscale" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Replicate" })).toBeNull();
   });
 
   it("fills a registry host's endpoint, path prefix and key hint", async () => {
@@ -2363,27 +2368,19 @@ describe("AddProviderDialog provider names", () => {
     );
   });
 
-  it("saves Perplexity on its Agent API endpoint through Custom / Self-hosted", async () => {
-    // The composed picker has no Perplexity preset. Keep the endpoint and
-    // path-prefix submission contract through the supported custom flow.
+  it("saves Perplexity Sonar from the dropdown preset with an empty API path prefix (OME-1511)", async () => {
     fetchMutate.mockImplementation(
       deferred((_vars, opts) =>
-        opts?.onSuccess?.({ models: ["perplexity/sonar"] }),
+        opts?.onSuccess?.({ models: ["sonar"] }),
       ),
     );
     renderWithNames([]);
     await userEvent.click(screen.getByLabelText(/^Provider/));
     await userEvent.click(
-      screen.getByRole("option", { name: "Custom / Self-hosted" }),
+      screen.getByRole("option", { name: "Perplexity" }),
     );
-    await userEvent.clear(screen.getByLabelText(/^Name/));
-    await userEvent.type(screen.getByLabelText(/^Name/), "perplexity");
-    await userEvent.type(
-      connectionField(/Base URL/),
-      "https://api.perplexity.ai",
-    );
-    await userEvent.clear(connectionField("API path prefix"));
-    await userEvent.type(connectionField("API path prefix"), "/v1");
+    expect(connectionField(/Base URL/)).toHaveValue("https://api.perplexity.ai");
+    expect(connectionField("API path prefix")).toHaveValue("");
     await userEvent.type(screen.getByLabelText(/API Key/i), "pplx-test");
 
     await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(1), {
@@ -2393,11 +2390,11 @@ describe("AddProviderDialog provider names", () => {
       baseUrl: "https://api.perplexity.ai",
       apiKey: "pplx-test",
       apiFormat: "openai",
-      apiPathPrefix: "/v1",
+      apiPathPrefix: "",
     });
     await userEvent.type(
       await screen.findByPlaceholderText(/Select models|type manually/i),
-      "perplexity/sonar{enter}{escape}",
+      "sonar{enter}{escape}",
     );
     await waitFor(() =>
       expect(
@@ -2413,9 +2410,9 @@ describe("AddProviderDialog provider names", () => {
       config: {
         base_url: "https://api.perplexity.ai",
         api_format: "openai",
-        api_path_prefix: "/v1",
+        api_path_prefix: "",
         api_key: "pplx-test",
-        models: ["perplexity/sonar"],
+        models: ["sonar"],
       },
     });
   });

@@ -1,5 +1,6 @@
--- Immutable, single-ID-slot preparation with bounded retention horizon (24h).
--- Prevents ID reuse for the full validity horizon while keeping Redis state bounded.
+-- Immutable, single-ID-slot preparation. Keys expire RETENTION_MS (24h) after
+-- they are set. Ids carry a signed issue time and the store refuses an id past
+-- its 23h horizon before this runs (ids.go), so an expired key never re-admits one.
 local RETENTION_MS = 86400000
 local op, value, id = ARGV[1], ARGV[2], ARGV[3]
 if #KEYS ~= 1 or #id ~= 64 or id:find('[^0-9a-f]') or KEYS[1] ~= 'mcpl4:dir:{i:' .. id .. '}' then return 'CORRUPT' end

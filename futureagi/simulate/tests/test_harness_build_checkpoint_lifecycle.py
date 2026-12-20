@@ -925,7 +925,8 @@ class TestRecordCleanupParkedExemption:
             job, attempt_number=1, provider_ref="sbx-park", terminal_stage="failed"
         )
         attempt_mgr = MagicMock()
-        attempt_mgr.select_for_update.return_value.select_related.return_value.get.return_value = attempt
+        attempt_mgr.values_list.return_value.get.return_value = job.id
+        attempt_mgr.select_for_update.return_value.get.return_value = attempt
         job_mgr = _mock_job_manager(job)
 
         with (
@@ -1483,7 +1484,8 @@ class TestPerStageLaunchCommands:
             ),
             patch("simulate.services.hosted_harness_gateway._validate_egress_domains"),
             patch(
-                "simulate.services.hosted_harness_gateway._validate_resolved_egress_domains"
+                "simulate.services.hosted_harness_gateway._validate_resolved_egress_domains",
+                side_effect=lambda domains, **_kw: set(domains),
             ),
             patch(
                 "simulate.services.hosted_harness_gateway._plan_observability_export",
@@ -1557,17 +1559,20 @@ class TestPerStageLaunchCommands:
                 "simulate.services.harness_design_review.approved_seed_key",
                 return_value="",
             ),
-            patch("simulate.services.hosted_harness_gateway.ensure_launch_not_stopped"),
+            patch(
+                "simulate.services.hosted_harness_gateway.claim_dispatch",
+                return_value=True,
+            ),
             patch(
                 "simulate.services.hosted_harness_gateway._store_entrypoint_command_id"
             ),
             patch(
-                "simulate.services.hosted_harness_gateway._mark_running_after_submission",
+                "simulate.services.hosted_harness_gateway._claim_stands_after_submission",
                 return_value=True,
             ),
             patch(
-                "simulate.services.hosted_harness_gateway._ask_harness_to_build",
-                side_effect=lambda _j, _a, _u, resume_stage=None: captured[
+                "simulate.services.hosted_harness_gateway._resume_follow_up",
+                side_effect=lambda _a, _u, resume_stage=None: captured[
                     "ask_build"
                 ].append(resume_stage),
             ),

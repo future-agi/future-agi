@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useSnackbar } from "notistack";
 import {
@@ -18,7 +19,9 @@ import {
 } from "@mui/material";
 import type { SelectChangeEvent } from "@mui/material";
 import {
+  useAgentVersionValues,
   useCodeTree,
+  useStoredAgent,
   useUpdateAgentConstraints,
 } from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
@@ -26,8 +29,11 @@ import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
+import { useOrganization } from "src/contexts/OrganizationContext";
+import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
+import axios, { endpoints } from "src/utils/axios";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import {
@@ -38,14 +44,19 @@ import {
   CONSTRAINT_BUDGET_STEPS,
   CONSTRAINT_MINUTE_STEPS,
   constraintsReadOnlyReason,
+  detectedProvidersFor,
+  extractCatalogModelsByProvider,
   isCodeAgentForConstraints,
   isCustomConstraints,
+  modelKey,
   modelOptionsFor,
   normalizeConstraints,
   plural,
   stepsWithCurrent,
+  suggestedModelsForProviders,
   surfacesForAgent,
   unavailableSurfaceReasons,
+  unknownModelWarningFor,
   type AgentEpochConstraints,
   type AgentEpochConstraintsPatch,
   type AgentMustPassSummary,
@@ -58,6 +69,8 @@ import useAgentRoute from "./useAgentRoute";
 
 const SUITE_SIZED = "";
 const MUST_PASS_COLLAPSED = 4;
+const ORG_CATALOG_PAGE_LIMIT = 200;
+const ORG_CATALOG_MAX_PAGES = 5;
 
 const selectSx = {
   height: 30,
@@ -355,11 +368,31 @@ export default function AgentConstraintsTab() {
   const { agentId, agent, query, versionId } = useAgentRoute();
   const { enqueueSnackbar } = useSnackbar();
   const { role } = useAuthContext() as { role?: string };
+  const { currentOrganizationId } = useOrganization() as {
+    currentOrganizationId?: string | null;
+  };
+  const { currentWorkspaceId } = useWorkspace() as {
+    currentWorkspaceId?: string | null;
+  };
   const canEdit = Boolean(
     role && RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role],
   );
   const updateConstraints = useUpdateAgentConstraints(agentId);
   const [customModel, setCustomModel] = useState("");
+  const [debouncedCustomModel, setDebouncedCustomModel] = useState("");
+  const [typedModelsByAgent, setTypedModelsByAgent] = useState<
+    Record<string, string[]>
+  >({});
+
+  useEffect(() => {
+    if (!customModel.trim()) {
+      setDebouncedCustomModel("");
+      return undefined;
+    }
+    const timer = setTimeout(() => setDebouncedCustomModel(customModel), 300);
+    return () => clearTimeout(timer);
+  }, [customModel]);
+  const typedModels = typedModelsByAgent[agentId] ?? [];
 
   const isCodeAgent = isCodeAgentForConstraints(agent);
   // The edit route refuses an agent an environment manages (409
@@ -373,6 +406,105 @@ export default function AgentConstraintsTab() {
   const codeTreeQuery = useCodeTree(agentId, versionId, {
     enabled: !!agent && isCodeAgent && !!versionId,
   });
+
+  const wantProviderModels =
+    !!agent &&
+    isCodeAgent &&
+    !!versionId &&
+    normalizeConstraints(agent.epochConstraints).model.mode === "approved";
+
+  const versionValuesQuery = useAgentVersionValues(
+    wantProviderModels ? agentId : null,
+    wantProviderModels ? versionId : null,
+  );
+  const storedAgentQuery = useStoredAgent(agentId, versionId, {
+    enabled: wantProviderModels,
+  });
+  const modelListUrl = (
+    endpoints as { develop?: { modelList?: string } } | undefined
+  )?.develop?.modelList;
+  const orgModelCatalogQuery = useQuery({
+    queryKey: [
+      "agent-constraints-model-catalog",
+      currentOrganizationId ?? null,
+      currentWorkspaceId ?? null,
+    ],
+    queryFn: async ({ signal }) => {
+      const firstRes = await axios.get(modelListUrl!, {
+        params: { model_type: "llm", limit: ORG_CATALOG_PAGE_LIMIT },
+        signal,
+      });
+      const firstData = firstRes.data;
+      if (!firstData || !Array.isArray(firstData.results)) {
+        return firstData;
+      }
+      const results: unknown[] = [...firstData.results];
+      let next = firstData.next;
+      let page = 1;
+      while (
+        next &&
+        page < ORG_CATALOG_MAX_PAGES &&
+        !results.some((row) =>
+          Boolean(
+            row &&
+              typeof row === "object" &&
+              (row as Record<string, unknown>).is_available === false,
+          ),
+        )
+      ) {
+        page += 1;
+        const nextRes = await axios.get(modelListUrl!, {
+          params: { model_type: "llm", limit: ORG_CATALOG_PAGE_LIMIT, page },
+          signal,
+        });
+        const pageRows = nextRes.data?.results;
+        if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+        results.push(...pageRows);
+        next = nextRes.data?.next;
+      }
+      return { results };
+    },
+    enabled: wantProviderModels && Boolean(modelListUrl),
+    staleTime: 30 * 60 * 1000,
+    retry: false,
+  });
+  const catalogByProvider = useMemo(
+    () => extractCatalogModelsByProvider(orgModelCatalogQuery.data),
+    [orgModelCatalogQuery.data],
+  );
+
+  const detectedProviders = useMemo(() => {
+    const values = versionValuesQuery.data;
+    const envNames: string[] = [];
+    if (values) {
+      for (const entry of values.names ?? []) {
+        if (entry?.name) envNames.push(entry.name);
+      }
+      for (const name of values.missingRequired ?? []) {
+        if (name) envNames.push(name);
+      }
+      for (const group of values.requiredChoices ?? []) {
+        if (Array.isArray(group)) {
+          for (const name of group) {
+            if (name) envNames.push(name);
+          }
+        }
+      }
+    }
+    const storedModel = storedAgentQuery.data?.agent?.model;
+    return detectedProvidersFor({
+      provider: agent?.provider,
+      model: agent?.model,
+      envNames,
+      storedModelProvider: storedModel?.provider,
+      storedModelName: storedModel?.name,
+    });
+  }, [
+    agent?.provider,
+    agent?.model,
+    versionValuesQuery.data,
+    storedAgentQuery.data,
+  ]);
 
   const codeFiles = useMemo<string[]>(() => {
     const raw = codeTreeQuery.data?.files;
@@ -413,7 +545,56 @@ export default function AgentConstraintsTab() {
   const unavailableRows = unavailableSurfaceReasons(agent);
   const onCount = isCodeAgent ? constraints.surfaces.length : 0;
   const custom = isCustomConstraints(constraints);
-  const modelOptions = modelOptionsFor(agent.model, constraints.model.approved);
+  const currentModelKey = agent.model ? modelKey(agent.model) : null;
+  const approvedKeySet = new Set(constraints.model.approved.map(modelKey));
+  const suggestionsPending =
+    wantProviderModels &&
+    (versionValuesQuery.isLoading ||
+      storedAgentQuery.isLoading ||
+      (Boolean(modelListUrl) && orgModelCatalogQuery.isLoading));
+  const suggestedModels = suggestedModelsForProviders(
+    detectedProviders,
+    catalogByProvider,
+  );
+  const suggestedKeySet = new Set(suggestedModels.map(modelKey));
+  const modelOptions = modelOptionsFor(
+    agent.model,
+    constraints.model.approved,
+    {
+      providers: detectedProviders,
+      customModels: typedModels,
+      catalogByProvider,
+    },
+  );
+  const draftModelWarning = unknownModelWarningFor(
+    debouncedCustomModel,
+    detectedProviders,
+    catalogByProvider,
+  );
+  const listedModelWarnings = modelOptions
+    .filter((name) => {
+      const key = modelKey(name);
+      return key !== currentModelKey && !suggestedKeySet.has(key);
+    })
+    .map((name) =>
+      unknownModelWarningFor(name, detectedProviders, catalogByProvider),
+    )
+    .filter((warning): warning is string => Boolean(warning));
+  const modelWarnings = draftModelWarning
+    ? [
+        draftModelWarning,
+        ...listedModelWarnings.filter((w) => w !== draftModelWarning),
+      ]
+    : listedModelWarnings;
+
+  const keepTypedModel = (name: string) => {
+    const key = modelKey(name);
+    setTypedModelsByAgent((prev) => {
+      const existing = prev[agentId] ?? [];
+      if (existing.some((item) => modelKey(item) === key)) return prev;
+      return { ...prev, [agentId]: [...existing, name] };
+    });
+  };
 
   const savePatch = (
     patch: AgentEpochConstraintsPatch | null,
@@ -455,9 +636,19 @@ export default function AgentConstraintsTab() {
   };
 
   const toggleApprovedModel = (name: string) => {
-    const exists = constraints.model.approved.includes(name);
+    const key = modelKey(name);
+    const exists = approvedKeySet.has(key);
+    if (
+      exists &&
+      key !== currentModelKey &&
+      (!suggestedKeySet.has(key) ||
+        detectedProviders.length === 0 ||
+        suggestionsPending)
+    ) {
+      keepTypedModel(name);
+    }
     const nextApproved = exists
-      ? constraints.model.approved.filter((m) => m !== name)
+      ? constraints.model.approved.filter((m) => modelKey(m) !== key)
       : [...constraints.model.approved, name];
     savePatch({
       model: { mode: constraints.model.mode, approved: nextApproved },
@@ -468,18 +659,41 @@ export default function AgentConstraintsTab() {
     const trimmed = customModel.trim();
     if (!trimmed) return;
     setCustomModel("");
-    if (
-      trimmed === agent.model ||
-      constraints.model.approved.includes(trimmed)
-    ) {
-      return;
+    setDebouncedCustomModel("");
+    const key = modelKey(trimmed);
+    if (key === currentModelKey) return;
+    if (!suggestedKeySet.has(key) || suggestionsPending) {
+      keepTypedModel(trimmed);
     }
+    if (approvedKeySet.has(key)) return;
     savePatch({
       model: {
         mode: constraints.model.mode,
         approved: [...constraints.model.approved, trimmed],
       },
     });
+  };
+
+  const removeCustomModel = (name: string) => {
+    const key = modelKey(name);
+    setTypedModelsByAgent((prev) => {
+      const existing = prev[agentId] ?? [];
+      if (!existing.some((m) => modelKey(m) === key)) return prev;
+      return {
+        ...prev,
+        [agentId]: existing.filter((m) => modelKey(m) !== key),
+      };
+    });
+    if (approvedKeySet.has(key)) {
+      savePatch({
+        model: {
+          mode: constraints.model.mode,
+          approved: constraints.model.approved.filter(
+            (m) => modelKey(m) !== key,
+          ),
+        },
+      });
+    }
   };
 
   const handleBudgetChange = (event: SelectChangeEvent<number>) => {
@@ -495,6 +709,12 @@ export default function AgentConstraintsTab() {
   };
 
   const handleReset = () => {
+    setTypedModelsByAgent((prev) => {
+      if (!(agentId in prev)) return prev;
+      const next = { ...prev };
+      delete next[agentId];
+      return next;
+    });
     savePatch(null, "Reset to safe defaults");
   };
 
@@ -711,89 +931,138 @@ export default function AgentConstraintsTab() {
           </SettingRow>
 
           {constraints.model.mode === "approved" && (
-            <Stack
-              direction="row"
-              flexWrap="wrap"
-              alignItems="center"
-              gap={0.75}
-              data-testid="constraints-approved-models"
-              sx={{ px: 2, pb: 1.25 }}
-            >
-              {modelOptions.map((modelName) => {
-                const isCurrent = !!agent.model && modelName === agent.model;
-                const selected =
-                  isCurrent || constraints.model.approved.includes(modelName);
-                return (
-                  <CustomTooltip
-                    key={modelName}
-                    show={isCurrent}
-                    type="dark"
-                    title="Current model — always allowed"
-                    size="small"
-                    arrow
-                  >
-                    <Box component="span">
-                      <Chip
-                        size="small"
-                        label={modelName}
-                        clickable={!controlsDisabled && !isCurrent}
-                        disabled={controlsDisabled}
-                        onClick={
-                          controlsDisabled || isCurrent
-                            ? undefined
-                            : () => toggleApprovedModel(modelName)
-                        }
-                        icon={
-                          selected ? (
-                            <Iconify
-                              icon={
-                                isCurrent
-                                  ? "solar:lock-keyhole-minimalistic-linear"
-                                  : "solar:check-linear"
-                              }
-                              width={14}
-                            />
-                          ) : undefined
-                        }
-                        sx={{
-                          fontFamily: MONO,
-                          color: "text.primary",
-                          "& .MuiChip-icon": { color: "text.primary" },
-                          bgcolor: "transparent",
-                          border: "1px solid",
-                          borderColor: selected ? "text.primary" : "divider",
-                        }}
-                      />
-                    </Box>
-                  </CustomTooltip>
-                );
-              })}
+            <Box sx={{ px: 2, pb: 1.25 }}>
+              <Stack
+                direction="row"
+                flexWrap="wrap"
+                alignItems="center"
+                gap={0.75}
+                data-testid="constraints-approved-models"
+              >
+                {modelOptions.map((modelName) => {
+                  const key = modelKey(modelName);
+                  const isCurrent = key === currentModelKey;
+                  const isSuggested = suggestedKeySet.has(key);
+                  const isRemovable = !isCurrent && !isSuggested;
+                  const isUnknown =
+                    isRemovable &&
+                    Boolean(
+                      unknownModelWarningFor(
+                        modelName,
+                        detectedProviders,
+                        catalogByProvider,
+                      ),
+                    );
+                  const selected = isCurrent || approvedKeySet.has(key);
+                  return (
+                    <CustomTooltip
+                      key={modelName}
+                      show={isCurrent}
+                      type="dark"
+                      title="Current model — always allowed"
+                      size="small"
+                      arrow
+                    >
+                      <Box component="span">
+                        <Chip
+                          size="small"
+                          data-testid={`approved-model-chip-${modelName}`}
+                          label={modelName}
+                          clickable={!controlsDisabled && !isCurrent}
+                          disabled={controlsDisabled}
+                          onClick={
+                            controlsDisabled || isCurrent
+                              ? undefined
+                              : () => toggleApprovedModel(modelName)
+                          }
+                          onDelete={
+                            controlsDisabled || !isRemovable
+                              ? undefined
+                              : () => removeCustomModel(modelName)
+                          }
+                          icon={
+                            selected ? (
+                              <Iconify
+                                icon={
+                                  isCurrent
+                                    ? "solar:lock-keyhole-minimalistic-linear"
+                                    : "solar:check-linear"
+                                }
+                                width={14}
+                              />
+                            ) : undefined
+                          }
+                          sx={{
+                            fontFamily: MONO,
+                            color: "text.primary",
+                            "& .MuiChip-icon": { color: "text.primary" },
+                            bgcolor: "transparent",
+                            border: "1px solid",
+                            borderColor: isUnknown
+                              ? "warning.main"
+                              : selected
+                                ? "text.primary"
+                                : "divider",
+                          }}
+                        />
+                      </Box>
+                    </CustomTooltip>
+                  );
+                })}
 
-              {!controlsDisabled && (
-                <InputBase
-                  value={customModel}
-                  onChange={(e) => setCustomModel(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      addCustomModel();
-                    }
-                  }}
-                  onBlur={addCustomModel}
-                  placeholder="Add model, press Enter"
-                  inputProps={{ "aria-label": "Add an approved model" }}
-                  sx={{
-                    minWidth: 160,
-                    px: 1,
-                    height: 24,
-                    border: "1px solid",
-                    borderColor: "divider",
-                    borderRadius: "4px",
-                    "& .MuiInputBase-input": { typography: "s3", p: 0 },
-                  }}
-                />
+                {!controlsDisabled && (
+                  <InputBase
+                    value={customModel}
+                    onChange={(e) => setCustomModel(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addCustomModel();
+                      }
+                    }}
+                    onBlur={addCustomModel}
+                    placeholder="Add model, press Enter"
+                    inputProps={{ "aria-label": "Add an approved model" }}
+                    sx={{
+                      minWidth: 160,
+                      px: 1,
+                      height: 24,
+                      border: "1px solid",
+                      borderColor: draftModelWarning
+                        ? "warning.main"
+                        : "divider",
+                      borderRadius: "4px",
+                      "& .MuiInputBase-input": { typography: "s3", p: 0 },
+                    }}
+                  />
+                )}
+              </Stack>
+
+              {modelWarnings.length > 0 && (
+                <Stack
+                  spacing={0.5}
+                  data-testid="constraints-unknown-model-warning"
+                  sx={{ mt: 1 }}
+                >
+                  {modelWarnings.map((warning) => (
+                    <Stack
+                      key={warning}
+                      direction="row"
+                      alignItems="center"
+                      spacing={0.5}
+                      sx={{ color: "warning.main" }}
+                    >
+                      <Iconify icon="solar:danger-triangle-linear" width={14} />
+                      <Typography
+                        sx={{ typography: "s3", color: "warning.main" }}
+                      >
+                        {warning}
+                      </Typography>
+                    </Stack>
+                  ))}
+                </Stack>
               )}
-            </Stack>
+            </Box>
           )}
 
           <MustPassSection summary={agent.mustPassSummary} />

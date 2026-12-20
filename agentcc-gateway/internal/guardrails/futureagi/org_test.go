@@ -266,3 +266,46 @@ func TestFutureAGIForOperatorReadsEnvironment(t *testing.T) {
 		t.Errorf("headers = %+v, want the FI_* values", s)
 	}
 }
+
+func TestFutureAGIForOrgEmptyBaseURLUsesLocalFIBaseURL(t *testing.T) {
+	var hits atomic.Int32
+	localAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": true,
+			"result": []map[string]any{
+				{
+					"evaluations": []map[string]any{
+						{
+							"name":       "toxicity",
+							"output":     "Passed",
+							"reason":     "clean",
+							"runtime":    50.0,
+							"outputType": "string",
+							"evalId":     "1",
+						},
+					},
+				},
+			},
+		})
+	}))
+	defer localAPI.Close()
+
+	t.Setenv("FI_BASE_URL", localAPI.URL)
+
+	g := NewForOrg("org-local-eval", map[string]interface{}{
+		"provider":   "futureagi",
+		"eval_ids":   []interface{}{"1"},
+		"api_key":    "org-key",
+		"secret_key": "org-secret",
+	}, false)
+
+	res := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hello world")}))
+	if res.Err != nil || !res.Pass {
+		t.Fatalf("Check() = (pass=%v, err=%v), want (true, nil) against local FI_BASE_URL", res.Pass, res.Err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("local FI_BASE_URL hits = %d, want 1", hits.Load())
+	}
+}

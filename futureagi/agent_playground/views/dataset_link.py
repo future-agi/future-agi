@@ -28,6 +28,8 @@ from agent_playground.utils.graph import (
 from common.utils.pagination import paginate_queryset
 from model_hub.models.develop_dataset import Cell, Column, Row
 from tfc.routers import primary_required
+from tfc.temporal.agent_playground.client import GraphExecutionDeletedError
+from tfc.utils.base_viewset import reads_every_workspace_of
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -58,8 +60,11 @@ class GraphDatasetViewSet(GenericViewSet):
 
     def get_queryset(self):
         """GraphDataset filtered by user's organization and workspace."""
-        organization = self.request.organization
-        workspace = self.request.workspace
+        organization = getattr(self.request, "organization", None)
+        workspace = getattr(self.request, "workspace", None)
+
+        if organization is None:
+            return GraphDataset.no_workspace_objects.none()
 
         queryset = GraphDataset.no_workspace_objects.select_related(
             "graph", "dataset"
@@ -68,8 +73,15 @@ class GraphDatasetViewSet(GenericViewSet):
             graph__is_template=False,
         )
 
-        if workspace:
-            queryset = queryset.filter(graph__workspace=workspace)
+        if workspace is not None:
+            if getattr(workspace, "organization_id", None) != getattr(
+                organization, "pk", None
+            ):
+                return GraphDataset.no_workspace_objects.none()
+            return queryset.filter(graph__workspace=workspace)
+
+        if not reads_every_workspace_of(self.request, organization):
+            return GraphDataset.no_workspace_objects.none()
 
         return queryset
 
@@ -394,6 +406,8 @@ class GraphDatasetViewSet(GenericViewSet):
             return self._gm.not_found(get_error_message("GRAPH_DATASET_NOT_FOUND"))
         except GraphVersion.DoesNotExist:
             return self._gm.not_found(get_error_message("GRAPH_VERSION_NOT_ACTIVE"))
+        except GraphExecutionDeletedError:
+            return self._gm.not_found(get_error_message("GRAPH_NOT_FOUND"))
         except ValueError as e:
             return self._gm.bad_request(str(e))
         except Exception as e:

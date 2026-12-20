@@ -35,6 +35,7 @@ from simulate.services import (
 )
 from simulate.services.harness_environment import environment_sub_goals
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness_diagnostics import redact_log_text
 
 logger = structlog.get_logger(__name__)
 
@@ -424,8 +425,8 @@ def support(
             known = rl_built.unserved_known(target.lock)
             raw_unserved = rl_built.unserved(target.lock) if known else {}
             items = [
-                {"scenario": key, "why": why}
-                for key, why in sorted(raw_unserved.items())
+                {"scenario": key, "reason": reason}
+                for key, reason in sorted(raw_unserved.items())
             ]
         else:
             known = False
@@ -1303,7 +1304,7 @@ def _hosted_attempt_log_lines(
             {
                 "at": entry.logged_at.isoformat() if entry.logged_at else None,
                 "level": (entry.severity_text or "info").lower(),
-                "text": entry.body or "",
+                "text": redact_log_text(entry.body or ""),
             }
             for entry in entries
         ], False

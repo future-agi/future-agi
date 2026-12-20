@@ -1,6 +1,7 @@
 """Exercise complete Git object diffs and the immutable policy loader offline."""
 
 import ast
+import contextlib
 import hashlib
 import io
 import json
@@ -2007,6 +2008,7 @@ class CandidateScope(unittest.TestCase):
         for job in (
             "plan",
             "test",
+            "attachment-schema-isolated",
             "collection",
             "terminal-parity",
             "saml-multiworker",
@@ -2147,6 +2149,7 @@ class CandidateScope(unittest.TestCase):
             "test",
             "gce-result",
             "gce-rerun",
+            "attachment-schema-isolated",
             "collection",
             "terminal-parity",
             "saml-multiworker",
@@ -2211,6 +2214,9 @@ class CandidateScope(unittest.TestCase):
         for job in ("plan", "test", "collection", "terminal-parity", "saml-multiworker",
                     "migrated-database", "agentic-eval", "slim-smoke"):
             needs[job] = {"result": "success"}
+        # The isolated attachment schema leg runs with the backend suite,
+        # Metrics or not, so the aggregate requires it too.
+        needs["attachment-schema-isolated"] = {"result": "success"}
 
         def accepts(case):
             return subprocess.run(
@@ -2223,6 +2229,7 @@ class CandidateScope(unittest.TestCase):
         for job in ("test", "collection", "terminal-parity", "agentic-eval"):
             with self.subTest(failed=job):
                 self.assertFalse(accepts({**needs, job: {"result": "failure"}}))
+        self.assertFalse(accepts({**needs, "attachment-schema-isolated": {"result": "failure"}}))
         # Metrics without the backend suite is no plan Backend CI makes.
         outputs = {**needs["changes"]["outputs"], "backend": "false", "metrics": "true",
                    "shards": json.dumps({"include": []})}
@@ -2230,6 +2237,7 @@ class CandidateScope(unittest.TestCase):
         for job in ("plan", "test", "collection", "terminal-parity", "saml-multiworker",
                     "migrated-database", "agentic-eval", "slim-smoke"):
             skipped[job] = {"result": "skipped"}
+        skipped["attachment-schema-isolated"] = {"result": "skipped"}
         self.assertFalse(accepts(skipped))
         # The Metrics flag and the planned matrix must agree, both ways.
         full = main + [{"suite": "metrics", "name": "metrics", "group": 1}]
@@ -2262,7 +2270,10 @@ class CandidateScope(unittest.TestCase):
                          "AGENTIC_EVAL": backend, "GITHUB_OUTPUT": str(out)},
                     check=True, capture_output=True,
                 )
-                legs = json.loads(out.read_text().split("=", 1)[1])["include"]
+                outputs = dict(
+                    line.split("=", 1) for line in out.read_text().splitlines()
+                )
+                legs = json.loads(outputs["matrix"])["include"]
                 found = {}
                 for leg in legs:
                     found[leg["suite"]] = found.get(leg["suite"], 0) + 1
@@ -2485,6 +2496,46 @@ class CandidateScope(unittest.TestCase):
         self.git("checkout", "-q", "--detach", merge)
         self.assertIsNone(run(unrelated, head))
 
+    def test_pr_workflows_cancel_superseded_runs_and_cap_fanout(self):
+        workflows = SCRIPTS.parent / "workflows"
+        for name in (
+            "ci-scope-pilot.yml",
+            "devflow-approval-selftest.yml",
+            "reviewer-assigner-selftest.yml",
+            "worker-release-checks.yml",
+        ):
+            text = (workflows / name).read_text(encoding="utf-8")
+            self.assertIn("\nconcurrency:\n", text, name)
+            self.assertIn("cancel-in-progress: true", text, name)
+            self.assertIn("${{ github.ref }}", text, name)
+
+        base_digest = (workflows / "base-digest-check.yml").read_text(encoding="utf-8")
+        self.assertIn("\nconcurrency:\n", base_digest)
+        self.assertIn(
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+            base_digest,
+        )
+        self.assertIn("github.run_id", base_digest)
+
+        expected_cap = (
+            "max-parallel: ${{ fromJSON(github.event_name == 'pull_request' "
+            "&& github.base_ref != 'main' "
+            "&& !startsWith(github.head_ref, 'release-please--') "
+            "&& vars.PR_MATRIX_MAX_PARALLEL != '' "
+            "&& vars.PR_MATRIX_MAX_PARALLEL != '0' "
+            "&& vars.PR_MATRIX_MAX_PARALLEL || '256') }}"
+        )
+        for workflow_name, job_name, expected_fail_fast in (
+            ("backend-ci.yml", "test", "fail-fast: ${{ github.event_name == 'merge_group' }}"),
+            ("e2e-ci.yml", "e2e", "fail-fast: false"),
+        ):
+            job_block = workflow_job(
+                (workflows / workflow_name).read_text(encoding="utf-8"), job_name
+            )
+            self.assertIn(expected_cap, job_block, f"{workflow_name}:{job_name}")
+            self.assertIn("github.base_ref != 'main'", job_block, f"{workflow_name}:{job_name}")
+            self.assertIn(expected_fail_fast, job_block, f"{workflow_name}:{job_name}")
+
 
 def receipt_script():
     """The candidate-receipt step's script from backend-ci.yml."""
@@ -2492,6 +2543,96 @@ def receipt_script():
     job = workflow_job(workflow, "candidate-receipt")
     script = job.split("        run: |\n", 1)[1].split("\n      - uses:", 1)[0]
     return textwrap.dedent(script)
+
+
+class ForcedFullScope(unittest.TestCase):
+    """CI_FORCE_SCOPE=full (the release gate) never narrows the plan."""
+
+    # The fixture repository only; CandidateScope's tests are not re-run here.
+    setUp = CandidateScope.setUp
+    git = CandidateScope.git
+    write = CandidateScope.write
+    commit = CandidateScope.commit
+
+    def metadata_only_group(self, **kwargs):
+        self.write("BRANCH_NAMING_CONVENTION.md", "changed")
+        head = self.commit()
+        return plan("merge_group", head, self.base, head, "qualified", **kwargs)
+
+    def test_forced_full_selects_every_suite_on_a_metadata_only_diff(self):
+        narrowed = self.metadata_only_group()
+        self.assertEqual(narrowed["mode"], "qualified")
+        self.assertFalse(narrowed["flags"]["backend"])
+        self.base = self.git("rev-parse", "HEAD~1")
+        forced = plan(
+            "merge_group",
+            self.git("rev-parse", "HEAD"),
+            self.base,
+            self.git("rev-parse", "HEAD"),
+            "qualified",
+            force_full=True,
+        )
+        self.assertEqual(forced["mode"], "full")
+        self.assertTrue(forced["forced_full"])
+        self.assertEqual(forced["reason"], "forced full scope")
+        for key in (*scope["SUITES"], "update_safety", "error_feed_needed"):
+            self.assertTrue(forced["flags"][key], key)
+        self.assertFalse(forced["backend_left_to_queue"])
+        self.assertFalse(forced["metrics_left_to_queue"])
+        self.assertIsNone(forced["backend_carried_from"])
+
+    def test_forced_full_on_a_tag_push_is_full(self):
+        head = self.git("rev-parse", "HEAD")
+        result = plan("push", head, head, head, "", force_full=True)
+        self.assertEqual(result["mode"], "full")
+        self.assertTrue(all(result["flags"][key] for key in scope["SUITES"]))
+
+    def test_unforced_plans_say_so(self):
+        head = self.git("rev-parse", "HEAD")
+        self.assertFalse(plan("push", head, head, head, "")["forced_full"])
+
+    def test_forced_scope_accepts_only_empty_or_full(self):
+        forced_scope = scope["forced_scope"]
+        self.assertFalse(forced_scope({}))
+        self.assertFalse(forced_scope({"CI_FORCE_SCOPE": ""}))
+        self.assertTrue(forced_scope({"CI_FORCE_SCOPE": "full"}))
+        for bad in ("Full", "qualified", "none", "full "):
+            with self.assertRaises(ValueError, msg=bad):
+                forced_scope({"CI_FORCE_SCOPE": bad})
+
+    def test_main_forwards_the_forced_scope_and_keeps_e2e(self):
+        seen = []
+
+        def fake_plan(*args, **kwargs):
+            seen.append(kwargs["force_full"])
+            return {"flags": {"any": True}}
+
+        env = {
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_SHA": "1" * 40,
+            "BASE_SHA": "2" * 40,
+            "HEAD_SHA": "3" * 40,
+            "GITHUB_BASE_REF": "dev",
+            "CI_FULL_LABEL": "false",
+        }
+        with (
+            tempfile.NamedTemporaryFile() as output,
+            patch.dict(os.environ, {**env, "GITHUB_OUTPUT": output.name}, clear=True),
+            patch.dict(scope["main"].__globals__, plan=fake_plan),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            scope["main"]()
+            os.environ["CI_FORCE_SCOPE"] = "full"
+            scope["main"]()
+            written = Path(output.name).read_text()
+            os.environ["CI_FORCE_SCOPE"] = "narrow"
+            with self.assertRaises(ValueError):
+                scope["main"]()
+        self.assertEqual(seen, [False, True])
+        # The unforced pull request into dev leaves E2E to the queue; the
+        # forced run keeps it.
+        self.assertIn("any=false", written)
+        self.assertIn("any=true", written)
 
 
 class BackendCarry(unittest.TestCase):
@@ -3394,8 +3535,19 @@ class FullLabelRerun(unittest.TestCase):
             return calls, summary + result.stdout
 
     def runs(self, status="completed", **extra):
-        old = {"id": 1, "head_sha": "b" * 40, "created_at": "2026-12-07T09:00:00Z"}
-        new = {"id": 2, "head_sha": self.HEAD, "created_at": "2026-12-07T08:00:00Z"}
+        own = {"full_name": "o/r"}
+        old = {
+            "id": 1,
+            "head_sha": "b" * 40,
+            "created_at": "2026-12-07T09:00:00Z",
+            "head_repository": own,
+        }
+        new = {
+            "id": 2,
+            "head_sha": self.HEAD,
+            "created_at": "2026-12-07T08:00:00Z",
+            "head_repository": own,
+        }
         return [
             {**old, "status": status},
             {**new, "status": status, "run_attempt": 1, **extra},
@@ -3443,6 +3595,26 @@ class FullLabelRerun(unittest.TestCase):
         self.assertEqual(calls, ["POST repos/o/r/actions/runs/2/rerun"])
         self.assertIn("Re-ran Backend CI run 2", summary)
 
+    def test_a_fork_run_on_the_same_head_is_never_re_run(self):
+        fork = {
+            "id": 3,
+            "head_sha": self.HEAD,
+            "created_at": "2026-12-07T10:00:00Z",
+            "status": "completed",
+            "run_attempt": 1,
+            "head_repository": {"full_name": "fork/r"},
+        }
+        calls, summary = self.label_script(
+            {
+                "head": self.HEAD,
+                "runs": [*self.runs(), fork],
+                "plan": ["completed/skipped"],
+            }
+        )
+        # The fork's run is newer, but only this repository's run is re-run.
+        self.assertEqual(calls, ["POST repos/o/r/actions/runs/2/rerun"])
+        self.assertIn("Re-ran Backend CI run 2", summary)
+
     def test_a_run_that_selected_the_suite_is_left_alone(self):
         # Full means its Metrics legs: a "metrics shard N" job exists.
         for status in ("in_progress", "completed"):
@@ -3463,9 +3635,11 @@ class FullLabelRerun(unittest.TestCase):
         # as the batch train reads them (devflow_train.metrics_gap).
         runs = [
             {"id": 2, "head_sha": self.HEAD, "created_at": "2026-12-07T09:00:00Z",
-             "run_started_at": "2026-12-07T09:00:00Z", "status": "completed", "run_attempt": 1},
+             "run_started_at": "2026-12-07T09:00:00Z", "status": "completed", "run_attempt": 1,
+             "head_repository": {"full_name": "o/r"}},
             {"id": 3, "head_sha": self.HEAD, "created_at": "2026-12-07T08:00:00Z",
-             "run_started_at": "2026-12-07T10:00:00Z", "status": "completed", "run_attempt": 2},
+             "run_started_at": "2026-12-07T10:00:00Z", "status": "completed", "run_attempt": 2,
+             "head_repository": {"full_name": "o/r"}},
         ]
         calls, _ = self.label_script(
             {"head": self.HEAD, "runs": runs, "plan": ["completed/skipped"]}

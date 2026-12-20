@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "simplepractice"
-version: "1.0.0"
+version: "1.0.1"
 name: "SimplePractice"
 description: "Manage behavioral health therapy calendars, intake questionnaires, progress notes, and superbills."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.simplepractice.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.simplepractice.com/"

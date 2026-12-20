@@ -16,7 +16,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -168,13 +167,8 @@ func TestSpeechRelayHandshakeRefusalCarriesNoURLCredential(t *testing.T) {
 }
 
 func TestSpeechRelayDialFailureCarriesNoURLCredential(t *testing.T) {
-	// A loopback port nothing listens on.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
+	// A loopback port that refuses connections and no other test can claim.
+	addr := refusedAddr(t)
 
 	bases := []struct{ name, url string }{
 		{"key", "http://" + addr + "/?key=SYNTHKEYvalue0201"},

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "acuity-scheduling"
-version: "1.0.0"
+version: "1.0.1"
 name: "Acuity Scheduling"
 description: "Online appointment booking, client calendars, availability slots, and packages."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.acuityscheduling.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.acuityscheduling.com"

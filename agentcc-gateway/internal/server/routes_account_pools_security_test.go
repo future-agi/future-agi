@@ -55,7 +55,7 @@ func TestSecurity_AccountPoolSpoofedUserAndRoleHeadersIgnoredForCustomerKey(t *t
 	// Alice creates one personal account; non-admin Alice MUST be refused creating workspace_pool (P0-3).
 	w := send(aliceKey, http.MethodPost, "/v1/account-pools", `{
 		"provider":"xai","label":"Alice Secret Personal","auth_type":"oauth2",
-		"scope":"personal","oauth_access_token":"test-fixture-alice-personal-1111","models":["gpt-4o-alice"]
+		"scope":"personal","oauth_access_token":"test-fixture-alice-personal-1111","models":["grok-4.5"]
 	}`, nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("alice create personal = %d; body=%s", w.Code, w.Body.String())
@@ -67,7 +67,7 @@ func TestSecurity_AccountPoolSpoofedUserAndRoleHeadersIgnoredForCustomerKey(t *t
 
 	w = send(aliceKey, http.MethodPost, "/v1/account-pools", `{
 		"provider":"xai","label":"Unauthorized Shared Pool","auth_type":"oauth2",
-		"scope":"workspace_pool","oauth_access_token":"test-fixture-shared-pool-unauth","models":["gpt-4o-shared"]
+		"scope":"workspace_pool","oauth_access_token":"test-fixture-shared-pool-unauth","models":["grok-4.7"]
 	}`, nil)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("non-admin alice create workspace_pool = %d, want 403; body=%s", w.Code, w.Body.String())
@@ -76,7 +76,7 @@ func TestSecurity_AccountPoolSpoofedUserAndRoleHeadersIgnoredForCustomerKey(t *t
 	// Admin Carol creates the org's workspace_pool account.
 	w = send(carolAdminKey, http.MethodPost, "/v1/account-pools", `{
 		"provider":"xai","label":"Org Shared Pool","auth_type":"oauth2",
-		"scope":"workspace_pool","oauth_access_token":"test-fixture-shared-pool-2222","models":["gpt-4o-shared"]
+		"scope":"workspace_pool","oauth_access_token":"test-fixture-shared-pool-2222","models":["grok-4.7"]
 	}`, nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("carol admin create workspace_pool = %d; body=%s", w.Code, w.Body.String())
@@ -134,7 +134,7 @@ func TestSecurity_AccountPoolSpoofedUserAndRoleHeadersIgnoredForCustomerKey(t *t
 
 	// 5. Bob MUST NOT be able to test-run Alice's personal account via spoofed headers.
 	w = send(bobKey, http.MethodPost, "/v1/account-pools/test",
-		`{"model":"openai/gpt-4o-alice","account_id":"`+alicePersonal.ID+`","prompt":"ping"}`, spoofHeaders)
+		`{"model":"openai/grok-4.5","account_id":"`+alicePersonal.ID+`","prompt":"ping"}`, spoofHeaders)
 	if w.Code != http.StatusConflict {
 		t.Fatalf("bob spoofed /test alice personal = %d, want 409; body=%s", w.Code, w.Body.String())
 	}
@@ -211,7 +211,7 @@ func TestSecurity_TrustedConfigInternalServiceKeyCanForwardHeaders(t *testing.T)
 	// Proxy creates personal account for alice, then queries for bob -> bob must NOT see alice's personal account.
 	reqCreate := httptest.NewRequest(http.MethodPost, "/v1/account-pools", bytes.NewBufferString(`{
 		"provider":"xai","label":"Alice Proxy Acct","auth_type":"oauth2",
-		"scope":"personal","oauth_access_token":"test-fixture-proxy-1111","models":["gpt-4o"]
+		"scope":"personal","oauth_access_token":"test-fixture-proxy-1111","models":["grok-4.5"]
 	}`))
 	reqCreate.Header.Set("Authorization", "Bearer internal-proxy-key-value")
 	reqCreate.Header.Set("X-Account-Pool-User-Id", "alice")
@@ -252,7 +252,7 @@ func TestSecurity_ResolveAccountPoolProviderIgnoresSpoofedMetadataUserID(t *test
 	// Alice creates a personal account via HTTP.
 	req := httptest.NewRequest(http.MethodPost, "/v1/account-pools", bytes.NewBufferString(`{
 		"provider":"xai","label":"Alice Only","auth_type":"oauth2",
-		"scope":"personal","oauth_access_token":"test-fixture-alice-only-1234","models":["gpt-alice-only"]
+		"scope":"personal","oauth_access_token":"test-fixture-alice-only-1234","models":["grok-4.5"]
 	}`))
 	req.Header.Set("Authorization", "Bearer "+aliceKey)
 	w := httptest.NewRecorder()
@@ -290,26 +290,26 @@ func TestSecurity_ResolveAccountPoolProviderIgnoresSpoofedMetadataUserID(t *test
 			"user_id": "alice",
 		},
 	}
-	if p, _, ok := srv.handlers.resolveAccountPoolProvider(bobCtx, spoofRC, "org-prov", "gpt-alice-only"); ok || p != nil {
+	if p, _, ok := srv.handlers.resolveAccountPoolProvider(bobCtx, spoofRC, "org-prov", "grok-4.5"); ok || p != nil {
 		t.Fatalf("Bob resolved Alice's personal provider using spoofed rc.Metadata[user_id]!")
 	}
 
 	// Sanity check: Alice's own context resolves her personal account.
 	aliceCtx := captureKeyAuthCtx(aliceKey)
-	if p, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, &models.RequestContext{}, "org-prov", "gpt-alice-only"); !ok || p == nil {
+	if p, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, &models.RequestContext{}, "org-prov", "grok-4.5"); !ok || p == nil {
 		t.Fatalf("Alice failed to resolve her own personal provider")
 	}
 
 	// P1-3: Managed-only or internal-key calls MUST NOT be hijacked by account pool resolution.
 	managedRC := &models.RequestContext{}
 	managedRC.Billing.ModeRestriction = models.BillingModeManaged
-	if p, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, managedRC, "org-prov", "gpt-alice-only"); ok || p != nil {
+	if p, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, managedRC, "org-prov", "grok-4.5"); ok || p != nil {
 		t.Fatalf("P1-3: resolveAccountPoolProvider hijacked a BillingModeManaged call!")
 	}
 	internalRC := &models.RequestContext{
 		Metadata: map[string]string{"key_type": "internal"},
 	}
-	if p, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, internalRC, "org-prov", "gpt-alice-only"); ok || p != nil {
+	if p, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, internalRC, "org-prov", "grok-4.5"); ok || p != nil {
 		t.Fatalf("P1-3: resolveAccountPoolProvider hijacked a key_type=internal call!")
 	}
 
@@ -317,13 +317,13 @@ func TestSecurity_ResolveAccountPoolProviderIgnoresSpoofedMetadataUserID(t *test
 	bobHeaderRC := &models.RequestContext{
 		RequestHeaders: http.Header{"X-Account-Pool-User-Id": {"alice"}},
 	}
-	if p, _, ok := srv.handlers.resolveAccountPoolProvider(bobCtx, bobHeaderRC, "org-prov", "gpt-alice-only"); ok || p != nil {
+	if p, _, ok := srv.handlers.resolveAccountPoolProvider(bobCtx, bobHeaderRC, "org-prov", "grok-4.5"); ok || p != nil {
 		t.Fatalf("P0-4: customer key spoofed X-Account-Pool-User-Id on resolveAccountPoolProvider!")
 	}
 
 	// P0-4: Trusted admin-token proxy context CAN resolve Alice's personal account via X-Account-Pool-User-Id.
 	trustedBobCtx := context.WithValue(bobCtx, trustedAccountPoolAdminContextKey{}, true)
-	if p, _, ok := srv.handlers.resolveAccountPoolProvider(trustedBobCtx, bobHeaderRC, "org-prov", "gpt-alice-only"); !ok || p == nil {
+	if p, _, ok := srv.handlers.resolveAccountPoolProvider(trustedBobCtx, bobHeaderRC, "org-prov", "grok-4.5"); !ok || p == nil {
 		t.Fatalf("P0-4: trusted admin-token proxy failed to resolve Alice's personal provider via X-Account-Pool-User-Id")
 	}
 }
@@ -382,7 +382,7 @@ func TestSecurityP04_AdminProxyRouteAndWorkspaceIsolation(t *testing.T) {
 
 	// Member (role=member) cannot create workspace_pool.
 	w = sendProxy(http.MethodPost, "/-/account-pools",
-		`{"provider":"xai","label":"Shared A","auth_type":"oauth2","scope":"workspace_pool","oauth_access_token":"test-fixture-shared-aaaa","models":["gpt-4o"]}`,
+		`{"provider":"xai","label":"Shared A","auth_type":"oauth2","scope":"workspace_pool","oauth_access_token":"test-fixture-shared-aaaa","models":["grok-4.7"]}`,
 		"org-A", "u-member", "member")
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("member proxy create workspace_pool = %d, want 403; body=%s", w.Code, w.Body.String())
@@ -390,7 +390,7 @@ func TestSecurityP04_AdminProxyRouteAndWorkspaceIsolation(t *testing.T) {
 
 	// Admin creates workspace_pool in org-A.
 	w = sendProxy(http.MethodPost, "/-/account-pools",
-		`{"provider":"xai","label":"Shared A","auth_type":"oauth2","scope":"workspace_pool","oauth_access_token":"test-fixture-shared-aaaa","models":["gpt-4o"]}`,
+		`{"provider":"xai","label":"Shared A","auth_type":"oauth2","scope":"workspace_pool","oauth_access_token":"test-fixture-shared-aaaa","models":["grok-4.7"]}`,
 		"org-A", "u-admin", "admin")
 	if w.Code != http.StatusOK {
 		t.Fatalf("admin proxy create workspace_pool = %d; body=%s", w.Code, w.Body.String())
@@ -415,7 +415,7 @@ func TestSecurityP04_AdminProxyRouteAndWorkspaceIsolation(t *testing.T) {
 	bridgeSrv.ready.Store(true)
 
 	reqA := httptest.NewRequest(http.MethodPost, "/v1/account-pools", bytes.NewBufferString(
-		`{"provider":"xai","label":"WS-A Pool","auth_type":"oauth2","scope":"workspace_pool","oauth_access_token":"test-fixture-wsa-1111","models":["gpt-4o"]}`))
+		`{"provider":"xai","label":"WS-A Pool","auth_type":"oauth2","scope":"workspace_pool","oauth_access_token":"test-fixture-wsa-1111","models":["grok-4.7"]}`))
 	reqA.Header.Set("Authorization", "Bearer bridge-shared-key")
 	reqA.Header.Set("X-Gateway-Admin-Token", routeTestAdminToken)
 	reqA.Header.Set("X-Workspace-Id", "ws-A")
@@ -435,7 +435,7 @@ func TestSecurityP04_AdminProxyRouteAndWorkspaceIsolation(t *testing.T) {
 	reqB.Header.Set("X-Account-Pool-Role", "member")
 	recB := httptest.NewRecorder()
 	bridgeSrv.httpServer.Handler.ServeHTTP(recB, reqB)
-	if recB.Code != http.StatusOK || strings.Contains(recB.Body.String(), "gpt-4o") {
+	if recB.Code != http.StatusOK || strings.Contains(recB.Body.String(), "grok-4.7") {
 		t.Fatalf("P0-4 tenant collapse: ws-B saw ws-A models: status=%d body=%s", recB.Code, recB.Body.String())
 	}
 }
@@ -454,7 +454,7 @@ func TestSecurityP12_OrgProviderCacheEvictedOnAccountKeyRotationAndDelete(t *tes
 		"user_id": "alice",
 	})
 	reqCreate := httptest.NewRequest(http.MethodPost, "/v1/account-pools", bytes.NewBufferString(
-		`{"provider":"xai","label":"Alice Evict","auth_type":"oauth2","scope":"personal","oauth_access_token":"test-fixture-old-tok-1111","models":["gpt-evict"]}`))
+		`{"provider":"xai","label":"Alice Evict","auth_type":"oauth2","scope":"personal","oauth_access_token":"test-fixture-old-tok-1111","models":["grok-4.5"]}`))
 	reqCreate.Header.Set("Authorization", "Bearer "+aliceKey)
 	w := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(w, reqCreate)
@@ -475,7 +475,7 @@ func TestSecurityP12_OrgProviderCacheEvictedOnAccountKeyRotationAndDelete(t *tes
 	rAuth.Header.Set("Authorization", "Bearer "+aliceKey)
 	gate.ServeHTTP(httptest.NewRecorder(), rAuth)
 
-	p1, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, &models.RequestContext{}, "org-evict", "gpt-evict")
+	p1, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, &models.RequestContext{}, "org-evict", "grok-4.5")
 	if !ok || p1 == nil {
 		t.Fatalf("initial resolveAccountPoolProvider failed")
 	}
@@ -498,7 +498,7 @@ func TestSecurityP12_OrgProviderCacheEvictedOnAccountKeyRotationAndDelete(t *tes
 	}
 
 	// Re-populate cache, then DELETE account -> cached provider MUST be evicted immediately!
-	if p2, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, &models.RequestContext{}, "org-evict", "gpt-evict"); !ok || p2 == nil {
+	if p2, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, &models.RequestContext{}, "org-evict", "grok-4.5"); !ok || p2 == nil {
 		t.Fatalf("re-resolve after update failed")
 	}
 	if orgCache.Get(cacheOrg, "xai") == nil {

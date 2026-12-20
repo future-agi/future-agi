@@ -50,7 +50,8 @@ const (
 	StatusPaused  AccountStatus = "paused"
 	StatusCooling AccountStatus = "cooling"
 	StatusCapped  AccountStatus = "capped"
-	StatusExpired AccountStatus = "expired"
+	StatusExpired        AccountStatus = "expired"
+	StatusReauthRequired AccountStatus = "reauth_required"
 )
 
 var (
@@ -130,6 +131,7 @@ type Account struct {
 	MonthlyUSDCap       float64    `json:"monthly_usd_cap,omitempty"`
 	Strategy            Strategy   `json:"strategy"`
 	Paused              bool       `json:"paused"`
+	ReauthRequired      bool       `json:"reauth_required,omitempty"`
 	KeyFingerprint      string     `json:"key_fingerprint"`
 	BaseURL             string     `json:"base_url,omitempty"`
 	OAuthProvider       string     `json:"oauth_provider,omitempty"`
@@ -268,6 +270,7 @@ type AccountView struct {
 	MonthlyUSDCap       float64       `json:"monthly_usd_cap,omitempty"`
 	Strategy            Strategy      `json:"strategy"`
 	Paused              bool          `json:"paused"`
+	ReauthRequired      bool          `json:"reauth_required,omitempty"`
 	Status              AccountStatus `json:"status"`
 	KeyFingerprint      string        `json:"key_fingerprint"`
 	BaseURL             string        `json:"base_url,omitempty"`

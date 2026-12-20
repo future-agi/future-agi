@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "walkscore-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Walk Score MCP"
 description: "Retrieve neighborhood Walk Score, Transit Score, and Bike Score ratings via Walk Score MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.walkscore.com/professional/api.php"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.walkscore.com/professional/api.php"

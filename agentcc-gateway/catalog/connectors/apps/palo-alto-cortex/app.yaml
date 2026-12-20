@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "palo-alto-cortex"
-version: "1.0.0"
+version: "1.0.1"
 name: "Palo Alto Cortex XDR"
 description: "Extended detection and response platform correlating endpoint, network, and cloud telemetry."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs-cortex.paloaltonetworks.com/r/Cortex-XDR/Cortex-XDR-API-Reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs-cortex.paloaltonetworks.com/r/Cortex-XDR/Cortex-XDR-API-Reference"

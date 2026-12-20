@@ -2,6 +2,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Mapping
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from accounts.models import User
@@ -196,6 +197,19 @@ class AnnotationsLabelsSerializer(serializers.ModelSerializer):
         name = attrs.get("name", getattr(self.instance, "name", None))
         label_type = attrs.get("type", getattr(self.instance, "type", None))
         project = attrs.get("project", getattr(self.instance, "project", None))
+
+        if self.instance is None or "settings" in attrs:
+            settings_value = attrs.get(
+                "settings",
+                {} if self.instance is None else getattr(self.instance, "settings", {}),
+            )
+            try:
+                AnnotationsLabels(
+                    type=label_type,
+                    settings=settings_value,
+                ).validate_settings(require_non_empty=True)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError({"settings": exc.messages}) from exc
 
         organization = attrs.get("organization")
 

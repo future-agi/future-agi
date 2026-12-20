@@ -54,6 +54,7 @@ LEGACY_ENV_EXAMPLE_KEYS: dict[str, str] = {}
 # ("KEY"), shell and config files on the bare word.
 PYTHON_READER_ROOT = ROOT / "futureagi"
 GO_READER_ROOTS = (ROOT / "fi-collector", ROOT / "agentcc-gateway")
+JS_READER_ROOTS = (ROOT / "services" / "omega-gateway" / "src",)
 WORD_READER_FILES = (
     "bin/install",
     "bin/install.ps1",
@@ -149,6 +150,9 @@ def read_keys() -> frozenset[str]:
     sources += [
         (path, quoted) for root in GO_READER_ROOTS for path in _walk(root, ".go")
     ]
+    sources += [
+        (path, quoted) for root in JS_READER_ROOTS for path in _walk(root, ".mjs")
+    ]
     sources += [(ROOT / name, word) for name in WORD_READER_FILES]
     sources += [
         (path, word)
@@ -214,13 +218,39 @@ def test_every_compose_variable_is_documented() -> None:
     )
 
 
+def test_optional_admin_token_documents_its_deployment_modes() -> None:
+    [row] = [
+        row
+        for row in env_reference.rows(reference())
+        if "AGENTCC_ADMIN_TOKEN_PREVIOUS" in row["keys"]
+    ]
+    assert row["default"] == "empty"
+    assert set(row["setups"]) == {"S", "D", "H"}
+
+
+def test_ephemeral_sandbox_key_requirement_is_documented() -> None:
+    [row] = [
+        row
+        for row in env_reference.rows(reference())
+        if "AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY" in row["keys"]
+    ]
+    assert row["default"].startswith("`false` on self-hosted installs")
+    cloud_default = "`true` when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region"
+    assert cloud_default in row["default"]
+    assert set(row["setups"]) == {"S", "D", "H"}
+    assert "503" in row["text"]
+    assert "sandbox_ephemeral_key_unavailable" in row["text"]
+    assert "`false` turns it off on Cloud" in row["text"]
+    assert "AGENTCC_HARNESS_API_KEY" in row["text"]
+
+
 def test_admin_token_reference_covers_configuration_and_retirement() -> None:
     row = next(
         row
         for row in env_reference.rows(reference())
         if "AGENTCC_ADMIN_TOKEN_PREVIOUS" in row["keys"]
     )
-    assert set(row["setups"]) == {"S", "D"}
+    assert set(row["setups"]) == {"S", "D", "H"}
     row_text = row["text"]
     for token in (
         "`admin.token`",
@@ -246,6 +276,9 @@ def test_admin_token_reference_covers_configuration_and_retirement() -> None:
         "`AGENTCC_ADMIN_TOKEN_PREVIOUS`",
         "`AGENTCC_ADMIN_TOKEN_PREVIOUS=`",
         "docker compose",
+        # The production overlay takes both tokens from its env file through the helper.
+        "python3 -I deploy/update/production_compose.py docker compose "
+        "--env-file deploy/.env.production",
         "GET /-/config",
         "GET /agentcc/api-keys/bulk/",
         "`X-Agentcc-Batch-Owner`",
@@ -350,6 +383,17 @@ def test_env_example_never_turns_on_a_risky_opt_in(key: str, why: str) -> None:
     assert value not in {"true", "1", "yes"}, (
         f".env.example must not enable {key}: {why}"
     )
+
+
+def test_trace_retention_keys_are_documented_and_keep_everything() -> None:
+    keys = {
+        "TRACE_RETENTION_DAYS",
+        "TRACE_RETENTION_GRACE_DAYS",
+        "TRACE_RETENTION_CH_CLUSTER",
+    }
+    assert keys <= documented_keys() & read_keys()
+    # Shipping a window would delete data on the first --apply.
+    assert dict(env_example()[0]).get("TRACE_RETENTION_DAYS", "0") == "0"
 
 
 def test_backend_ci_runs_when_a_file_read_here_changes() -> None:
@@ -481,3 +525,27 @@ def test_the_page_shows_public_rows_only() -> None:
             assert f"| {cell} |" in page, cell
         else:
             assert cell not in page, cell
+
+
+def test_collector_redaction_and_id_token_settings_are_documented() -> None:
+    rows_by_key = {
+        key: row
+        for row in env_reference.rows(reference())
+        for key in row.get("keys", ())
+    }
+    for key in ("FI_PII_SCRUB", "FI_REQUIRE_ID_TOKEN_SECRET", "ID_TOKEN_SECRET"):
+        assert key in rows_by_key, f"{key} missing from deploy/env-reference.toml"
+
+    require_text = rows_by_key["FI_REQUIRE_ID_TOKEN_SECRET"]["text"].lower()
+    assert "collector" in require_text
+    assert "refuse to start" in require_text
+    assert "id_token_secret" in require_text
+
+    scrub_text = rows_by_key["FI_PII_SCRUB"]["text"].lower()
+    assert "enforce" in scrub_text
+    assert "off" in scrub_text
+    assert "id_token_secret" in scrub_text
+
+    page = docs_site.render_reference(reference())
+    for key in ("FI_PII_SCRUB", "FI_REQUIRE_ID_TOKEN_SECRET", "ID_TOKEN_SECRET"):
+        assert f"`{key}`" in page, key

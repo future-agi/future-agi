@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "tipalti"
-version: "1.0.0"
+version: "1.0.1"
 name: "Tipalti"
 description: "Global payables automation for supplier onboarding, W-8/W-9 tax checks, PO match, and wires."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://documentation.tipalti.com/reference/rest-api-overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://documentation.tipalti.com/reference/rest-api-overview"

@@ -66,11 +66,17 @@ const DrawerHeader = ({
   onNext,
   hasPrev = true,
   hasNext = true,
+  // False while another view owns J and K (the Conversation transcript).
+  // Escape still closes the drawer.
+  navigationShortcuts = true,
   onFullscreen,
   isFullscreen = false,
   onOpenNewTab,
   onDownload,
   onShare,
+  onDelete,
+  canDelete = true,
+  deleteDisabledReason = null,
 }) => {
   // Keyboard shortcuts: J = next, K = prev, Esc = close. They belong to the
   // open drawer only: the persistent Drawer keeps this header mounted while
@@ -99,6 +105,9 @@ const DrawerHeader = ({
         if (!closeOnEscape) return;
         e.preventDefault();
         onClose?.();
+      } else if (!navigationShortcuts) {
+        // Left unhandled so the view that owns J/K still receives them.
+        return;
       } else if ((e.key === "j" || e.key === "J") && hasNext) {
         e.preventDefault();
         onNext?.();
@@ -107,7 +116,15 @@ const DrawerHeader = ({
         onPrev?.();
       }
     },
-    [closeOnEscape, onClose, onPrev, onNext, hasPrev, hasNext],
+    [
+      closeOnEscape,
+      navigationShortcuts,
+      onClose,
+      onPrev,
+      onNext,
+      hasPrev,
+      hasNext,
+    ],
   );
 
   useEffect(() => {
@@ -194,13 +211,15 @@ const DrawerHeader = ({
         <Stack direction="row" spacing={0.5}>
           <NavButton
             icon="solar:alt-arrow-up-linear"
-            tooltip="Previous trace (K)"
+            tooltip={
+              navigationShortcuts ? "Previous trace (K)" : "Previous trace"
+            }
             onClick={onPrev}
             disabled={!hasPrev}
           />
           <NavButton
             icon="solar:alt-arrow-down-linear"
-            tooltip="Next trace (J)"
+            tooltip={navigationShortcuts ? "Next trace (J)" : "Next trace"}
             onClick={onNext}
             disabled={!hasNext}
           />
@@ -241,6 +260,18 @@ const DrawerHeader = ({
               onClick={onShare}
             />
           )}
+          {onDelete && (
+            <HeaderButton
+              icon="solar:trash-bin-trash-linear"
+              tooltip={
+                !canDelete && deleteDisabledReason
+                  ? deleteDisabledReason
+                  : "Delete trace"
+              }
+              onClick={canDelete ? onDelete : undefined}
+              disabled={!canDelete}
+            />
+          )}
         </Stack>
 
         {/* Close button */}
@@ -279,11 +310,15 @@ DrawerHeader.propTypes = {
   onNext: PropTypes.func,
   hasPrev: PropTypes.bool,
   hasNext: PropTypes.bool,
+  navigationShortcuts: PropTypes.bool,
   onFullscreen: PropTypes.func,
   isFullscreen: PropTypes.bool,
   onOpenNewTab: PropTypes.func,
   onDownload: PropTypes.func,
   onShare: PropTypes.func,
+  onDelete: PropTypes.func,
+  canDelete: PropTypes.bool,
+  deleteDisabledReason: PropTypes.string,
 };
 
 export default React.memo(DrawerHeader);

@@ -1,5 +1,5 @@
 import axios from "src/utils/axios";
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 
 import { observeLinkForTarget } from "./observeLinks";
 
@@ -25,7 +25,7 @@ export const observeRouteTemplates = Object.freeze({
 
 export const observeRoutes = Object.freeze({
   ensure: (deploymentId) =>
-    uncontractedApiPath("/tracer/omega/deployments/{deployment_id}/observe/", {
+    apiPath("/tracer/omega/deployments/{deployment_id}/observe/", {
       deployment_id: deploymentId,
     }),
 });

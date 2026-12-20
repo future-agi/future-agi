@@ -78,6 +78,7 @@ def _format_results(raw: str) -> str | None:
 
 @register_tool
 class SearchDocsTool(BaseTool):
+    uses_database = False
     name = "search_docs"
     description = (
         "Search the Future AGI documentation for answers about platform "

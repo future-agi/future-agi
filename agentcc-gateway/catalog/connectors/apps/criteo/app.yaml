@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "criteo"
-version: "1.0.0"
+version: "1.0.1"
 name: "Criteo"
 description: "Commerce media and retargeting advertising platform for ad sets, audiences, and retail feeds."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.criteo.com/marketing-solutions/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.criteo.com/marketing-solutions/docs"

@@ -10,6 +10,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
+# chart refuses to render without one ("API key pepper" in the chart README).
+RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+
+
 class SelfHostComposeAndSetupTests(unittest.TestCase):
     def test_standalone_compose_pins_release_version_instead_of_latest(self):
         manifest = json.loads((ROOT / ".release-please-manifest.json").read_text())
@@ -43,7 +48,11 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
         standalone = (ROOT / "docker-compose.yml").read_text()
         distributed = (ROOT / "docker-compose.distributed.yml").read_text()
 
-        for var in ("VITE_AG_GRID_LICENSE_KEY", "VITE_OMEGA_CONSOLE_URL"):
+        for var in (
+            "VITE_AG_GRID_LICENSE_KEY",
+            "VITE_OMEGA_CONSOLE",
+            "VITE_OMEGA_CONSOLE_URL",
+        ):
             with self.subTest(var=var):
                 self.assertIn(var, entrypoint)
                 self.assertIn(f"{var}: ${{{var}:-}}", standalone)
@@ -74,6 +83,7 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
                 str(chart),
                 "-f",
                 str(chart / "examples/bundled.yaml"),
+                *RENDER_ONLY_PEPPER,
             ],
             check=True,
             capture_output=True,
@@ -96,6 +106,7 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
                 str(chart),
                 "-f",
                 str(chart / "examples/bundled.yaml"),
+                *RENDER_ONLY_PEPPER,
                 "--set",
                 f"agentccGateway.hostedMcpQualification={mcp_digest}",
                 "--set",
@@ -127,7 +138,9 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
             "PEERDB_UI_PASSWORD",
             "PEERDB_UI_NEXTAUTH_SECRET",
         )
-        match = re.search(r"^SECRET_NAMES=\(([^)]*)\)", setup_text, re.MULTILINE)
+        match = re.search(
+            r"^INITIAL_SECRET_NAMES=\(([^)]*)\)", setup_text, re.MULTILINE
+        )
         self.assertIsNotNone(match)
         secret_names = set(match.group(1).split())
 
@@ -138,6 +151,71 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
                 self.assertIn(f"{secret}=", example_text)
 
         self.assertIn("APP_URL=${APP_URL:-${FRONTEND_URL}}", setup_text)
+
+    def test_distributed_serving_does_not_receive_code_executor_api_token(self):
+        distributed = (ROOT / "docker-compose.distributed.yml").read_text()
+        match = re.search(
+            r"^  serving:\n(?P<body>(?:    .*\n|\n)+?)(?=^  \S|\Z)",
+            distributed,
+            re.MULTILINE,
+        )
+        self.assertIsNotNone(match)
+        serving_block = match.group("body")
+        self.assertIn('CODE_EXECUTOR_API_TOKEN: ""', serving_block)
+
+    def test_standalone_supervisord_drops_embedded_sandbox(self):
+        conf = (ROOT / "deploy/standalone/supervisord.conf").read_text()
+        self.assertNotIn("[program:sandbox]", conf)
+        compose_text = (ROOT / "docker-compose.yml").read_text()
+        match = re.search(
+            r"^  code-executor:\n(?P<body>(?:    .*\n|\n)+?)(?=^(?:  \S|\S)|\Z)",
+            compose_text,
+            re.MULTILINE,
+        )
+        self.assertIsNotNone(match)
+        executor_block = match.group("body")
+        self.assertNotIn("profiles:", executor_block)
+        self.assertNotIn("privileged:", executor_block)
+
+    def test_standalone_start_persists_integration_encryption_key(self):
+        import tempfile
+
+        start_script = ROOT / "deploy/standalone/bin/start"
+        with tempfile.TemporaryDirectory() as tmp:
+            key_file = Path(tmp) / ".integration-encryption-key"
+            cmd = (
+                f'source "{start_script}" && '
+                f'resolve_standalone_integration_encryption_key "{key_file}" && '
+                'printf "%s" "$INTEGRATION_ENCRYPTION_KEY"'
+            )
+            env = {"PATH": "/usr/local/bin:/usr/bin:/bin"}
+            first = subprocess.run(
+                ["bash", "-c", cmd],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=env,
+            ).stdout
+            second = subprocess.run(
+                ["bash", "-c", cmd],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=env,
+            ).stdout
+            self.assertTrue(first)
+            self.assertEqual(first, second)
+            self.assertEqual(key_file.stat().st_mode & 0o777, 0o600)
+
+            explicit = subprocess.run(
+                ["bash", "-c", cmd],
+                check=True,
+                capture_output=True,
+                text=True,
+                env={**env, "INTEGRATION_ENCRYPTION_KEY": "explicit-operator-key"},
+            ).stdout
+            self.assertEqual(explicit, "explicit-operator-key")
+            self.assertEqual(key_file.read_text().strip(), first)
 
 
 if __name__ == "__main__":

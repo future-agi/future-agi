@@ -10,7 +10,6 @@ import {
   Alert,
   Autocomplete,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -18,6 +17,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import {
   useDevelopDatasetList,
   useGetDatasetColumns,
@@ -84,9 +84,10 @@ const CopyLayoutDialog = ({ open, view, datasetId, viewer, onClose }) => {
   };
   if (!view) return null;
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
+      closeLabel="Close dialog"
       fullWidth
       maxWidth="sm"
       data-testid="copy-layout-dialog"
@@ -191,7 +192,7 @@ const CopyLayoutDialog = ({ open, view, datasetId, viewer, onClose }) => {
           </Button>
         )}
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

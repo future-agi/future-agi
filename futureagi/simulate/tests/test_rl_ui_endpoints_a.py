@@ -281,7 +281,7 @@ def test_support_unserved_scenarios_known_and_bundle_change(
     assert res2.json()["outside_agent"]["unserved_scenarios"] == {
         "known": True,
         "count": 1,
-        "items": [{"scenario": scenario_key, "why": "tool missing"}],
+        "items": [{"scenario": scenario_key, "reason": "tool missing"}],
     }
 
     # Bundle key changes -> known becomes False again.

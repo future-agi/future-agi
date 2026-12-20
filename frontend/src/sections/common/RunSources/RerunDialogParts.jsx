@@ -106,7 +106,7 @@ export function WherePicker({ value, options, onChange, currentBlock }) {
     <Stack spacing={0.75} data-testid="rerun-where">
       <Stack direction="row" alignItems="center" gap={1}>
         <Iconify
-          icon="mdi:map-marker-outline"
+          icon="solar:map-point-wave-linear"
           width={16}
           sx={{ color: "text.secondary" }}
         />

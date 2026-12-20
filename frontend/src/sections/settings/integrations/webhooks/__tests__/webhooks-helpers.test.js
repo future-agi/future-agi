@@ -554,3 +554,30 @@ describe("downloadEnvLine (WH-3 review S9)", () => {
     }
   });
 });
+describe("epoch webhook subscriptions", () => {
+  it("round-trips epoch.ready_for_review, epoch.completed, and epoch.failed", () => {
+    const form = emptyForm();
+    form.name = "Epoch alerts";
+    form.url = "https://hooks.example.com/epochs";
+    form.events["epoch.ready_for_review"] = true;
+    form.events["epoch.failed"] = true;
+    const body = createBody(form, { workspaceId: "ws-1" });
+    expect(body.subscriptions).toEqual([
+      { event_type: "epoch.ready_for_review", filters: {} },
+      { event_type: "epoch.failed", filters: {} },
+    ]);
+
+    const restored = formOf({
+      name: "Epoch alerts",
+      url: "https://hooks.example.com/epochs",
+      subscriptions: [
+        { event_type: "epoch.ready_for_review", filters: {} },
+        { event_type: "epoch.completed", filters: {} },
+      ],
+    });
+    expect(restored.events["epoch.ready_for_review"]).toBe(true);
+    expect(restored.events["epoch.completed"]).toBe(true);
+    expect(restored.events["epoch.failed"]).toBe(false);
+    expect(restored.keptSubs).toEqual([]);
+  });
+});

@@ -9,7 +9,6 @@ import {
   Button,
   Collapse,
   Divider,
-  Drawer,
   IconButton,
   MenuItem,
   Select,
@@ -19,10 +18,13 @@ import {
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import {
   fetchAllAudit,
+  isAuditLogConfigured,
   useAuditInfinite,
 } from "src/api/develop/dataset-access";
+import AccessUnavailableAlert from "src/sections/common/Access/AccessUnavailableState";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { toCsv } from "src/sections/common/export/writers";
 import { fToNow } from "src/utils/format-time";
@@ -207,6 +209,7 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
   const [actor, setActor] = useState("anyone");
   const [period, setPeriod] = useState(DEFAULT_PERIOD);
   const [facets, setFacets] = useState({ groups: [], actors: [] });
+  const configured = isAuditLogConfigured();
   const params = useMemo(
     () =>
       auditParams({
@@ -349,6 +352,13 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
       </Stack>
       <Divider sx={{ mt: 1 }} />
       <Box sx={{ flex: 1, overflowY: "auto" }}>
+        {!configured && (
+          <AccessUnavailableAlert
+            title="Audit log unavailable"
+            description="This server doesn't serve the audit log, so there is nothing to show or export."
+            testId="audit-unavailable"
+          />
+        )}
         {isError && (
           <Alert
             severity="error"
@@ -428,7 +438,7 @@ AuditLogPanel.propTypes = {
 
 export default function AuditDrawer({ open, onClose, scope, title }) {
   return (
-    <Drawer
+    <SideDrawer
       anchor="right"
       open={open}
       onClose={onClose}
@@ -442,7 +452,7 @@ export default function AuditDrawer({ open, onClose, scope, title }) {
         enabled={Boolean(open)}
         onClose={onClose}
       />
-    </Drawer>
+    </SideDrawer>
   );
 }
 

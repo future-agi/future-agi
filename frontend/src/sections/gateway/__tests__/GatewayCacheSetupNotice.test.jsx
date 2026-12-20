@@ -32,13 +32,19 @@ const expectSetupNotice = () => {
 describe("gateway response cache setup notice", () => {
   it("links to the INSTALLATION.md cache section", () => {
     expect(CACHE_SETUP_DOCS_URL).toMatch(
-      /\/blob\/main\/INSTALLATION\.md#gateway-response-cache$/,
+      /\/blob\/dev\/INSTALLATION\.md#gateway-response-cache$/,
     );
   });
 
   it("Providers > Cache names the config key and links the doc when the gateway cache is off", () => {
     render(
-      <CacheStatusView config={{ cache: { enabled: false } }} gatewayId="g" />,
+      <CacheStatusView
+        config={{
+          cache: { enabled: false },
+          gateway: { cache_enabled: false },
+        }}
+        gatewayId="g"
+      />,
     );
     expectSetupNotice();
     expect(
@@ -52,7 +58,10 @@ describe("gateway response cache setup notice", () => {
 
   it("Providers > Cache shows no setup notice when the gateway cache is on", () => {
     render(
-      <CacheStatusView config={{ cache: { enabled: true } }} gatewayId="g" />,
+      <CacheStatusView
+        config={{ cache: { enabled: true }, gateway: { cache_enabled: true } }}
+        gatewayId="g"
+      />,
     );
     expect(setupLink()).not.toBeInTheDocument();
   });

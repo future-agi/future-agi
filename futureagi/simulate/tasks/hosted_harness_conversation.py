@@ -44,13 +44,19 @@ def ensure_hosted_harness_conversation_runtime(
         close_old_connections()
 
 
-def schedule_conversation_runtime(conversation_id: str, endpoint_base_url: str):
-    """Ask for a runtime; requests for one conversation coalesce while a start is running."""
+def schedule_conversation_runtime(
+    conversation_id: str, endpoint_base_url: str, *, wakeup: str | None = None
+):
+    """Ask for a runtime; requests for one conversation coalesce while a start runs.
+
+    A ``wakeup`` uses its own task ID so a start already running cannot absorb it;
+    repeated wakeups with the same tag still coalesce."""
     from temporalio.common import WorkflowIDConflictPolicy
 
+    task_id = f"hosted-conversation-runtime-{conversation_id}"
     return ensure_hosted_harness_conversation_runtime.apply_async(
         args=[conversation_id, endpoint_base_url],
-        task_id=f"hosted-conversation-runtime-{conversation_id}",
+        task_id=f"{task_id}-{wakeup}" if wakeup else task_id,
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
     )
 
@@ -63,7 +69,9 @@ def promote_hosted_harness_conversation_checkpoint(
     from simulate.services.hosted_harness import HostedHarnessError, is_harness_refusal
     from simulate.services.hosted_harness_conversation import (
         promote_turn_checkpoint,
+        record_platform_landing_refused,
         report_checkpoint_rejection,
+        start_chat_after_platform_landing,
     )
 
     try:
@@ -89,7 +97,16 @@ def promote_hosted_harness_conversation_checkpoint(
         }:
             # The person has to act (rename, or ask again), so they need to see why.
             report_checkpoint_rejection(conversation_id, exc.message)
+        record_platform_landing_refused(
+            conversation_id=conversation_id, turn_sequence=turn_sequence
+        )
+        start_chat_after_platform_landing(
+            conversation_id=conversation_id, turn_sequence=turn_sequence
+        )
         return ""
+    start_chat_after_platform_landing(
+        conversation_id=conversation_id, turn_sequence=turn_sequence
+    )
     return str(environment.id) if environment is not None else ""
 
 
@@ -120,6 +137,11 @@ def recover_hosted_harness_conversations() -> dict[str, int]:
             counts["reviewed_designs_dispatched"] = dispatched
     finally:
         close_old_connections()
-    if counts.get("restarted") or counts.get("settled") or counts.get("abandoned"):
+    if (
+        counts.get("restarted")
+        or counts.get("settled")
+        or counts.get("abandoned")
+        or counts.get("reaped")
+    ):
         logger.info("hosted_conversation_recovery", **counts)
     return counts

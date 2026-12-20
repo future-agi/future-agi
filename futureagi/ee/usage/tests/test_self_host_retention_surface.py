@@ -30,7 +30,14 @@ def test_self_hosted_usage_urls_do_not_offer_retention_controls() -> None:
         soft_delete_expired_data=None,
         hard_delete_expired_data=None,
     )
-    with patch.dict("sys.modules", {"ee.usage.tasks.retention": fake_sentinel}):
+    # ``from ee.usage.tasks import retention`` reads the package attribute
+    # first, so a worker module another test imported must be hidden there too.
+    import ee.usage.tasks as usage_tasks
+
+    with (
+        patch.dict("sys.modules", {"ee.usage.tasks.retention": fake_sentinel}),
+        patch.object(usage_tasks, "retention", fake_sentinel, create=True),
+    ):
         assert retention_svc._retention_deletion_worker_available() is False
 
     fake_org = SimpleNamespace(id="org-self-hosted", name="Self Hosted Org")
@@ -66,3 +73,31 @@ def test_self_hosted_usage_urls_do_not_offer_retention_controls() -> None:
             )
     assert exc_info.value.status_code == 409
     assert exc_info.value.code == "retention_enforcement_unavailable"
+
+
+def test_admin_retention_policy_form_rejects_when_enforcement_unavailable(
+    monkeypatch,
+) -> None:
+    """Self-hosted Django admin must not persist OrganizationRetentionPolicy rows
+    when automatic deletion enforcement (ee.cloud.tasks.retention) is unavailable.
+    """
+    from django.core.exceptions import ValidationError
+
+    from ee.usage import admin as usage_admin
+    from ee.usage.admin import (
+        OrganizationRetentionPolicyAdmin,
+        OrganizationRetentionPolicyAdminForm,
+    )
+
+    assert OrganizationRetentionPolicyAdmin.form is OrganizationRetentionPolicyAdminForm
+
+    form = OrganizationRetentionPolicyAdminForm()
+    form.cleaned_data = {"data_type": "traces", "retention_days": 30}
+
+    monkeypatch.setattr(usage_admin, "retention_enforcement_available", lambda: False)
+    with pytest.raises(ValidationError, match="not enforced in this build"):
+        form.clean()
+
+    monkeypatch.setattr(usage_admin, "retention_enforcement_available", lambda: True)
+    cleaned = form.clean()
+    assert cleaned["retention_days"] == 30

@@ -639,6 +639,19 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                     api_key,
                     api_key_provider,
                 )
+                if execution_model_name == optimization_model_name:
+                    execution_api_key, execution_api_key_provider = (
+                        api_key,
+                        api_key_provider,
+                    )
+                else:
+                    execution_api_key, execution_api_key_provider = (
+                        get_credentials_for_model(
+                            model_name=execution_model_name,
+                            organization_id=organization.id,
+                            workspace_id=workspace.id if workspace else None,
+                        )
+                    )
             except ValueError as e:
                 # No usable key for this org; fail without retries
                 raise ApplicationError(str(e), non_retryable=True) from e
@@ -662,6 +675,8 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                 execution_model=execution_model_name,  # Model to run prompts and generate outputs
                 api_key=api_key,
                 api_key_provider=api_key_provider,
+                execution_api_key=execution_api_key,
+                execution_api_key_provider=execution_api_key_provider,
             )
 
             # Mark step 3 as completed

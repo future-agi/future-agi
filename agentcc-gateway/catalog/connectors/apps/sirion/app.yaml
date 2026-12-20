@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sirion"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sirion AI CLM"
 description: "AI enterprise CLM specializing in post-signature obligations, SLAs, and invoice audits."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.sirion.ai/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.sirion.ai/"

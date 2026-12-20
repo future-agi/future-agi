@@ -11,6 +11,7 @@ import {
   sourceLabel,
 } from "src/sections/agent-playground/connected/connectedAgentLabels";
 import { newVersionAction } from "src/sections/agent-playground/connected/detail/newVersionAction";
+import { noCodeChangesLabel } from "src/sections/agent-playground/connected/detail/versionLabels";
 import { T12 } from "../../buildDrawer/drawerStyles";
 
 // The agent page's Sync, beside the version to test: an agent changed on its platform or
@@ -40,9 +41,13 @@ export default function SyncVersionButton({ agent, onSynced }) {
             );
             return;
           }
-          enqueueSnackbar(`${label} synced from ${from}`, {
-            variant: "success",
-          });
+          const unchanged = noCodeChangesLabel(
+            data.version.no_code_changes_from,
+          );
+          enqueueSnackbar(
+            `${label} synced from ${from}${unchanged ? `. ${unchanged}` : ""}`,
+            { variant: "success" },
+          );
         },
         onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
       },
@@ -51,7 +56,7 @@ export default function SyncVersionButton({ agent, onSynced }) {
   return (
     <Tooltip title={next.hint}>
       <span>
-        <Button
+        <Button variant="outlined"
           size="small"
           color="inherit"
           onClick={sync}

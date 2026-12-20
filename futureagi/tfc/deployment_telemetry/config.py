@@ -18,6 +18,9 @@ DEFAULT_EVENT_FLUSH_SECONDS = 60
 BUFFER_FLUSH_BATCH_SIZE = 10
 BUFFER_RETENTION_DAYS = 30
 REGISTRATION_CLAIM_TIMEOUT_SECONDS = 10 * 60
+# After a failed registration attempt (last_registration_error set), no new
+# attempt starts until this long after it: caps retries at 1/hour.
+REGISTRATION_RETRY_SECONDS = 60 * 60
 
 
 _ON_VALUES = {"1", "true", "yes", "on"}
@@ -52,6 +55,12 @@ def telemetry_is_disabled() -> bool:
     # Default off (opt-in): even FUTURE_AGI_TELEMETRY_DISABLED=false does not
     # implicitly opt in when FUTURE_AGI_ANALYTICS is unset.
     return True
+
+
+def telemetry_shares_admin_emails() -> bool:
+    """Opt-in: whether registration carries emails and domains of owner/admin
+    and staff/superuser accounts. Off by default unless set to 1/true/yes/on."""
+    return _env("FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS") in _ON_VALUES
 
 
 def get_telemetry_interval_hours() -> int:
@@ -114,10 +123,10 @@ def get_event_flush_seconds() -> int:
 
 
 def get_telemetry_url() -> str:
-    return os.getenv(
-        "FUTURE_AGI_TELEMETRY_URL",
-        "https://api.futureagi.com",
-    ).rstrip("/")
+    configured = (os.getenv("FUTURE_AGI_TELEMETRY_URL") or "").strip()
+    if not configured:
+        return "https://api.futureagi.com"
+    return configured.rstrip("/")
 
 
 def get_telemetry_timeout_seconds() -> float:

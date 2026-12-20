@@ -3,8 +3,10 @@ package modeldb
 import (
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -40,30 +42,234 @@ type Prices struct {
 // Sonar "perplexity/sonar", and the table files the Agent API's rate under
 // "perplexity/perplexity/sonar", apart from the legacy Sonar API's
 // "perplexity/sonar".
+//
+// A provider is never priced from an entry that lists it as an unsourced
+// fallback, and a known vendor never from another vendor's entry, unless the
+// table files that entry under the provider's own vendor (entryVendor folds
+// the table's sub-provider names, so Vertex AI's "vertex_ai-language-models"
+// entries price "vertex"). A model named with the provider's own vendor
+// prefix ("google/gemini-3.6-flash" on "gemini") is priced as the bare model.
+// An id with no entry of its own falls back as Get does (first segment
+// stripped, else the last segment, for a Bedrock inference-profile ARN), and
+// the entry found counts only when it is the provider's own vendor's. With no
+// provider, only the exact entry counts.
+//
+// A scheduled entry is priced at the prices in force now.
 func (db *ModelDB) Prices(providerID, model string) (Prices, bool) {
+	return db.PricesAt(providerID, model, Now())
+}
+
+// PricesAt is Prices at the prices in force at at. The entry is found
+// undated; only the prices it hands out are dated.
+func (db *ModelDB) PricesAt(providerID, model string, at time.Time) (Prices, bool) {
 	if db == nil {
 		return Prices{}, false
 	}
 	if providerID != "" {
 		if info, ok := db.models[providerID+"/"+model]; ok {
-			if p, ok := pricesOf(info, providerID); ok {
+			if p, ok := pricesOf(db.datedInfo(info, at), providerID); ok {
 				return p, true
 			}
+			return Prices{}, false
 		}
 		if prefix := DBPrefix(providerID); prefix != providerID {
 			if info, ok := db.models[prefix+"/"+model]; ok {
-				if p, ok := pricesOf(info, providerID); ok {
+				if p, ok := pricesOf(db.datedInfo(info, at), providerID); ok {
 					return p, true
 				}
+				return Prices{}, false
 			}
 		}
 	}
-	if info, ok := db.Get(model); ok {
-		return pricesOf(info, providerID)
+	exact, hasExact := db.models[model]
+	if hasExact && !isUnsourcedFallbackProvider(exact, providerID) {
+		return pricesOf(db.datedInfo(exact, at), providerID)
+	}
+	if providerID == "" {
+		return Prices{}, false
+	}
+	if vendor, bare, ok := strings.Cut(model, "/"); ok && bare != "" && providerVendor(vendor) == providerVendor(providerID) {
+		if p, ok := db.PricesAt(providerID, bare, at); ok {
+			return p, true
+		}
+	}
+	if hasExact {
+		return Prices{}, false
+	}
+	if info, ok := db.strippedEntry(model); ok && isOwnVendorEntry(info, providerID) {
+		return pricesOf(db.datedInfo(info, at), providerID)
 	}
 	return Prices{}, false
 }
 
+// strippedEntry is the entry Get falls back to for an id with no entry of its
+// own: the id without its first segment ("openai/gpt-4o" -> "gpt-4o"), else
+// its last segment, for a Bedrock inference-profile ARN
+// ("arn:aws:bedrock:...:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0").
+func (db *ModelDB) strippedEntry(model string) (*ModelInfo, bool) {
+	if i := strings.IndexByte(model, '/'); i >= 0 {
+		if info, ok := db.models[model[i+1:]]; ok {
+			return info, true
+		}
+	}
+	if i := strings.LastIndexByte(model, '/'); i >= 0 && i < len(model)-1 {
+		if info, ok := db.models[model[i+1:]]; ok {
+			return info, true
+		}
+	}
+	return nil, false
+}
+
+var knownCatalogVendors = map[string]bool{
+	"anthropic":    true,
+	"azure":        true,
+	"bedrock":      true,
+	"cohere":       true,
+	"deepseek":     true,
+	"fireworks":    true,
+	"fireworks_ai": true,
+	"gemini":       true,
+	"google":       true,
+	"groq":         true,
+	"mistral":      true,
+	"openai":       true,
+	"openrouter":   true,
+	"perplexity":   true,
+	"together":     true,
+	"together_ai":  true,
+	"vercel":       true,
+	"vertex":       true,
+	"vertex_ai":    true,
+	"x-ai":         true,
+	"xai":          true,
+}
+
+// tableVendorAliases are table provider names that file a known vendor's own
+// prices under a name that does not start with the vendor's prefix.
+var tableVendorAliases = map[string]string{
+	"text-completion-openai": "openai",
+}
+
+// catalogVendorPrefixes are the known vendors' table prefixes (DBPrefix),
+// longest first.
+var catalogVendorPrefixes = func() []string {
+	seen := map[string]bool{}
+	var out []string
+	for id := range knownCatalogVendors {
+		if p := DBPrefix(id); !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	slices.SortFunc(out, func(a, b string) int {
+		if len(a) != len(b) {
+			return len(b) - len(a)
+		}
+		return strings.Compare(a, b)
+	})
+	return out
+}()
+
+// providerVendor is the table prefix a provider id's own models are filed
+// under ("vertex" -> "vertex_ai").
+func providerVendor(providerID string) string {
+	return DBPrefix(strings.ToLower(providerID))
+}
+
+// entryVendor is the vendor whose own price a table entry's provider name
+// states. The table files a vendor's prices under sub-provider names, which
+// fold into the vendor: "vertex_ai-language-models", "vertex_ai-embedding-models"
+// and every other "vertex_ai-*" name are Vertex AI's, "cohere_chat" Cohere's,
+// "bedrock_mantle" Bedrock's, "azure_text" Azure's, "fireworks_ai-embedding-models"
+// Fireworks', "vercel_ai_gateway" Vercel's and "text-completion-openai" OpenAI's.
+func entryVendor(provider string) string {
+	v := providerVendor(normalizeProvider(strings.ToLower(provider)))
+	if alias, ok := tableVendorAliases[v]; ok {
+		return alias
+	}
+	for _, prefix := range catalogVendorPrefixes {
+		if strings.HasPrefix(v, prefix+"-") || strings.HasPrefix(v, prefix+"_") {
+			return prefix
+		}
+	}
+	return v
+}
+
+// isUnsourcedFallbackProvider reports whether info's price is not
+// providerID's own: info is not filed under the provider's vendor and either
+// lists the provider as an unsourced fallback, or the provider is a known
+// vendor.
+func isUnsourcedFallbackProvider(info *ModelInfo, providerID string) bool {
+	if providerID == "" || info == nil {
+		return false
+	}
+	vendor := providerVendor(providerID)
+	// The table's own provider wins over a fallback list a frontier spec laid
+	// over its entry: Vertex AI's "gemini-2.5-flash" is Vertex's own price
+	// even though the Gemini spec lists "vertex" as a fallback.
+	if info.Provider != "" && entryVendor(info.Provider) == vendor {
+		return false
+	}
+	for _, fallback := range info.FallbackProviders {
+		if fallback == providerID || providerVendor(fallback) == vendor {
+			return true
+		}
+	}
+	if info.Provider != "" && entryVendor(info.Provider) != vendor && knownCatalogVendors[strings.ToLower(providerID)] {
+		return true
+	}
+	return false
+}
+
+// isSourcedEntry reports whether info's prices belong to provider (or its price
+// table) rather than borrowing another vendor's fallback entry.
+func (db *ModelDB) isSourcedEntry(info *ModelInfo, key, model, provider, table string) bool {
+	if info == nil || provider == "" {
+		return true
+	}
+	if db != nil && (db.priceOverridden[key] || db.priceOverridden[info.ID] || db.priceOverridden[model]) {
+		return true
+	}
+	// Preserve exact non-catalog-vendor prefixed models declared explicitly with
+	// no fallback claim (e.g. "coralbricks/glm-5.3-fast" on an openai-format provider).
+	if info.ID == model && info.Provider != "" && strings.HasPrefix(model, info.Provider+"/") &&
+		!knownCatalogVendors[strings.ToLower(info.Provider)] && len(info.FallbackProviders) == 0 {
+		return true
+	}
+	if table != "" && info.Provider != "" && entryVendor(info.Provider) == entryVendor(table) {
+		return !isUnsourcedFallbackProvider(info, table)
+	}
+	if isUnsourcedFallbackProvider(info, provider) {
+		return false
+	}
+	if table != "" && isUnsourcedFallbackProvider(info, table) {
+		return false
+	}
+	return true
+}
+
+// WithSourcedPricing returns info with Pricing cleared when info comes from an
+// unsourced cross-vendor fallback rather than provider's own price table.
+// Capabilities, limits, and deprecation metadata stay intact.
+func (db *ModelDB) WithSourcedPricing(info *ModelInfo, key, model, provider, table string) *ModelInfo {
+	if info == nil || db == nil || !info.Pricing.HasPricing() || db.isSourcedEntry(info, key, model, provider, table) {
+		return info
+	}
+	cpy := *info
+	cpy.Pricing = PricingInfo{}
+	return &cpy
+}
+
+// isOwnVendorEntry reports whether info is filed under providerID's own
+// vendor and does not list it as an unsourced fallback.
+func isOwnVendorEntry(info *ModelInfo, providerID string) bool {
+	if providerID == "" || info == nil || info.Provider == "" {
+		return false
+	}
+	return entryVendor(info.Provider) == providerVendor(providerID) && !isUnsourcedFallbackProvider(info, providerID)
+}
+
+// pricesOf is info's prices. A dated entry's reasoning price is its row's.
 func pricesOf(info *ModelInfo, providerID string) (Prices, bool) {
 	ext := extFor(info)
 	cw := ext.CacheWrite
@@ -78,7 +284,7 @@ func pricesOf(info *ModelInfo, providerID string) (Prices, bool) {
 			CacheWrite: cw,
 			Request:    ext.Request,
 			Image:      nonTokenPrice(info.Pricing.OutputPerImage, info.Pricing.outputPerImageSet, ext.PerImage),
-			Reasoning:  ext.Reasoning,
+			Reasoning:  firstPositive(info.Pricing.reasoningRate, ext.Reasoning),
 			Source:     models.PriceSourceModelDB,
 		},
 		PerCharacter: firstPositive(info.Pricing.InputPerCharacter, ext.PerCharacter),
@@ -253,8 +459,13 @@ func (e extPricing) empty() bool {
 }
 
 // extFor returns info's bundled extension, or none when info is not the
-// bundled entry it shares an id with.
+// bundled entry it shares an id with. A dated copy is matched by the stored
+// entry it was made from: its dated token prices no longer equal the bundled
+// base, and its extension must not be dropped for that.
 func extFor(info *ModelInfo) extPricing {
+	if info.undated != nil {
+		info = info.undated
+	}
 	ext := bundledExt()
 	if e, ok := ext[info.ID]; ok && e.baseIn == info.Pricing.InputPerToken && e.baseOut == info.Pricing.OutputPerToken {
 		return e

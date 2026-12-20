@@ -16,7 +16,7 @@ base('AUTH-E2E-001: user signs in with email and password', {
             'land on the organization setup step'],
     backendChecks: ['POST /accounts/token/ returns 200 with the access token; the refresh token comes back only in the HttpOnly fi_refresh cookie',
                     'the UI login persists a new active AuthToken row in PG for the user',
-                    'the login page carries a Content-Security-Policy-Report-Only header',
+                    'the login page carries a Content-Security-Policy header',
                     'localStorage holds no refresh token after sign-in, nor after a reload'],
   }),
 }, async ({ page }) => {

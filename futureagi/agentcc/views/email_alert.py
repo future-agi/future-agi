@@ -11,7 +11,10 @@ from agentcc.serializers.email_alert import (
     AgentccEmailAlertTestSerializer,
     AgentccEmailAlertWriteSerializer,
 )
-from agentcc.services.email_sender import send_alert_email
+from agentcc.services.email_sender import (
+    alert_email_worker_available,
+    send_alert_email,
+)
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -32,7 +35,18 @@ class AgentccEmailAlertViewSet(
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()
-            serializer = AgentccEmailAlertSerializer(queryset, many=True)
+            # Asked only when an alert could email: with no worker on the
+            # queue, events are queued but never sent, and the page warns.
+            worker_available = (
+                alert_email_worker_available()
+                if queryset.filter(is_active=True).exists()
+                else None
+            )
+            serializer = AgentccEmailAlertSerializer(
+                queryset,
+                many=True,
+                context={"delivery_worker_available": worker_available},
+            )
             return self._gm.success_response(serializer.data)
         except Exception as e:
             logger.exception("email_alert_list_error", error=str(e))

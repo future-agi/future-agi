@@ -55,7 +55,7 @@ const customRender = (ui, options = {}) => {
 
   const Wrapper = ({ children }) => {
     let tree = (
-      <BrowserRouter>
+      <BrowserRouter useTransitions={false}>
         <ThemeProvider theme={customTheme}>
           <CssBaseline />
           {children}

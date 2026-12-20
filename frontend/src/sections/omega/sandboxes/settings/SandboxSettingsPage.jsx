@@ -897,14 +897,15 @@ function SettingsBody({ onRead }) {
     return (
       <SandboxesUnavailable
         reason={unavailable.reason}
-        // Only those who can edit sandbox settings reach this page (the route's
-        // RoleProtection), so with no data to say, the reader is one of them.
-        // On a 200 deployment-off response, EE's unavailableSandboxCaps sets
+        cause={unavailable.cause}
+        // With no data to say (a 503), the reader's Future AGI role decides,
+        // the same roles the route's RoleProtection admits. On a 200
+        // deployment-off response, EE's unavailableSandboxCaps sets
         // canEdit=false unconditionally; respect Owner/Admin role so Owners are
         // never told to ask their workspace admin.
         canEdit={
           unavailable.fromError
-            ? (unavailable.canEdit ?? true)
+            ? (unavailable.canEdit ?? byRole)
             : Boolean(unavailable.canEdit || byRole)
         }
         fromError={unavailable.fromError}

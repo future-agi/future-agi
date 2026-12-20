@@ -12,21 +12,30 @@ function readyReplicasOf(deployment) {
   return Number.isFinite(ready) && ready > 0 ? ready : 0;
 }
 
-function frameworkOf(deployment) {
-  const raw =
-    deployment?.framework ??
-    deployment?.detectedFramework ??
-    deployment?.runtime?.framework ??
-    deployment?.spec?.framework;
-  if (typeof raw !== "string") return "";
-  return raw.trim();
+function frameworkNames(frameworks) {
+  if (!Array.isArray(frameworks)) return [];
+  return Array.from(
+    new Set(
+      frameworks
+        .filter((name) => typeof name === "string")
+        .map((name) => name.trim())
+        .filter(Boolean),
+    ),
+  );
 }
 
 /**
  * Operational telemetry strip for Deployments driven strictly from live
- * deployment records. Hidden when the deployment list is empty.
+ * deployment records. Hidden when the deployment list is empty. A tile or
+ * line shows only what the server reported: no routing strategy without a
+ * reported canary split, and no framework tile unless the install reports
+ * the frameworks it can deploy (`deployableFrameworks`); a framework on a
+ * deployment record is not that fact.
  */
-export default function DeployInstrumentStrip({ deployments = [] }) {
+export default function DeployInstrumentStrip({
+  deployments = [],
+  deployableFrameworks,
+}) {
   const list = Array.isArray(deployments) ? deployments.filter(Boolean) : [];
   if (list.length === 0) return null;
 
@@ -57,11 +66,9 @@ export default function DeployInstrumentStrip({ deployments = [] }) {
     .map((d) => Number(d.canary.trafficPct))
     .filter((pct) => Number.isFinite(pct) && pct > 0);
   const canarySubline =
-    activeCanaries > 0 && canaryPcts.length > 0
+    canaryPcts.length > 0
       ? `Canary traffic split: ${canaryPcts.map((pct) => `${pct}%`).join(", ")}`
-      : activeCanaries > 0
-        ? "Traffic split active on staged revisions"
-        : "Single-revision traffic routing";
+      : null;
 
   let totalReqPerMin = 0;
   let reportingTrafficCount = 0;
@@ -79,17 +86,9 @@ export default function DeployInstrumentStrip({ deployments = [] }) {
       ? `Reported by ${reportingTrafficCount} ${reportingTrafficCount === 1 ? "deployment" : "deployments"}`
       : "No traffic metrics reported";
 
-  const detectedFrameworks = Array.from(
-    new Set(list.map(frameworkOf).filter(Boolean)),
-  );
-  const frameworkSummary =
-    detectedFrameworks.length > 0
-      ? `${detectedFrameworks.length} ${detectedFrameworks.length === 1 ? "framework" : "frameworks"}`
-      : "—";
-  const frameworkSubline =
-    detectedFrameworks.length > 0
-      ? detectedFrameworks.slice(0, 3).join(" · ")
-      : "Reported per deployment";
+  const frameworks = frameworkNames(deployableFrameworks);
+  const showFrameworks = frameworks.length > 0;
+  const tileCount = showFrameworks ? 4 : 3;
 
   return (
     <Box
@@ -103,7 +102,7 @@ export default function DeployInstrumentStrip({ deployments = [] }) {
         display: "grid",
         gridTemplateColumns: {
           xs: "repeat(2, minmax(0, 1fr))",
-          md: "repeat(4, minmax(0, 1fr))",
+          md: `repeat(${tileCount}, minmax(0, 1fr))`,
         },
         overflow: "hidden",
       }}
@@ -153,16 +152,23 @@ export default function DeployInstrumentStrip({ deployments = [] }) {
             ? `${activeCanaries} active ${activeCanaries === 1 ? "canary" : "canaries"}`
             : "No active canaries"}
         </Typography>
-        <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
-          {canarySubline}
-        </Typography>
+        {canarySubline && (
+          <Typography
+            typography="s3"
+            color="text.secondary"
+            sx={{ mt: 0.25 }}
+            data-testid="deploy-instrument-routing"
+          >
+            {canarySubline}
+          </Typography>
+        )}
       </Box>
 
       <Box
         sx={{
           px: 2,
           py: 1.25,
-          borderRight: "1px solid",
+          borderRight: showFrameworks ? "1px solid" : "none",
           borderColor: "divider",
         }}
       >
@@ -181,21 +187,27 @@ export default function DeployInstrumentStrip({ deployments = [] }) {
         </Typography>
       </Box>
 
-      <Box sx={{ px: 2, py: 1.25 }}>
-        <Typography typography="s3" color="text.secondary">
-          Detected frameworks
-        </Typography>
-        <Typography typography="s1" fontWeight={600} sx={{ mt: 0.5 }}>
-          {frameworkSummary}
-        </Typography>
-        <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
-          {frameworkSubline}
-        </Typography>
-      </Box>
+      {showFrameworks && (
+        <Box
+          sx={{ px: 2, py: 1.25 }}
+          data-testid="deploy-instrument-frameworks"
+        >
+          <Typography typography="s3" color="text.secondary">
+            Deployable frameworks
+          </Typography>
+          <Typography typography="s1" fontWeight={600} sx={{ mt: 0.5 }}>
+            {`${frameworks.length} ${frameworks.length === 1 ? "framework" : "frameworks"}`}
+          </Typography>
+          <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
+            {frameworks.join(" · ")}
+          </Typography>
+        </Box>
+      )}
     </Box>
   );
 }
 
 DeployInstrumentStrip.propTypes = {
   deployments: PropTypes.array,
+  deployableFrameworks: PropTypes.arrayOf(PropTypes.string),
 };

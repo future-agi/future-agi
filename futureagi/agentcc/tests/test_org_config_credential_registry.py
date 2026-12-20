@@ -12,17 +12,20 @@ MCP server auth.token and auth.key are agentcc.mcp_settings's, covered by
 test_mcp_saved_credentials.py; here only their order with the URL is.
 """
 
+import copy
 import json
 import socket
 import types
 import typing
 import uuid
+from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.db import DataError
 from pydantic import BaseModel
 
+from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import WorkspaceMembership
@@ -38,7 +41,6 @@ from agentcc.serializers.org_config import AgentccOrgConfigSerializer
 from agentcc.services import org_config_secrets, outbound_settings
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.org_config_secrets import (
-    MASKED_SECTIONS,
     OrgConfigSecretMissing,
     OrgConfigSecretTargetChanged,
     OrgConfigTextRefused,
@@ -48,6 +50,7 @@ from agentcc.services.org_config_secrets import (
     restore_entry_secrets,
     restore_mcp_secrets,
     restore_mcp_server_secrets,
+    restore_org_config_secrets,
 )
 from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
 from agentcc.services.settings_errors import (
@@ -632,6 +635,277 @@ def test_new_version_from_the_read_config_keeps_every_credential(
 
 
 # ---------------------------------------------------------------------------
+# Identity, managed models and capability tools
+# ---------------------------------------------------------------------------
+
+IDP_SECRET = "test-idp-secret-1"
+UPSTREAM_KEY = "test-upstream-key-1"
+TOOL_KEY = "test-tool-key-1"
+TOOL_HEADER = "test-tool-header-1"
+V2_SECRETS = (IDP_SECRET, UPSTREAM_KEY, TOOL_KEY, TOOL_HEADER)
+
+
+def _v2_stored(number=1):
+    return {
+        "identity": {
+            "require_human_sponsor": True,
+            "idp": {
+                "issuer": "https://idp.example.com",
+                "token_endpoint": "https://idp.example.com/oauth/token",
+                "client_id": "test-client-1",
+                "client_secret": f"test-idp-secret-{number}",
+            },
+        },
+        "managed_models": {
+            "enabled": True,
+            "upstream_keys": {
+                "openrouter": {
+                    "api_key": f"test-upstream-key-{number}",
+                    "key_hash": "test-hash-1",
+                },
+            },
+        },
+        "tools": {
+            "capabilities": {
+                "search": {
+                    "providers": ["exa"],
+                    "defaults": {"api_key": f"test-tool-key-{number}", "limit": 5},
+                    "pinned": {
+                        "provider": "exa",
+                        "headers": {"X-Tool": f"test-tool-header-{number}"},
+                    },
+                },
+            },
+        },
+    }
+
+
+# section, where the credential is, its stored value, a target change, and a
+# new value.
+V2_CASES = [
+    pytest.param(
+        "identity",
+        ("idp", "client_secret"),
+        IDP_SECRET,
+        (("idp", "token_endpoint"), "https://idp-2.example.com/oauth/token"),
+        "test-idp-secret-2",
+        id="identity-idp-client-secret",
+    ),
+    pytest.param(
+        "managed_models",
+        ("upstream_keys", "openrouter", "api_key"),
+        UPSTREAM_KEY,
+        (("upstream_keys", "openrouter", "key_hash"), "test-hash-2"),
+        "test-upstream-key-2",
+        id="managed-upstream-key",
+    ),
+    pytest.param(
+        "tools",
+        ("capabilities", "search", "defaults", "api_key"),
+        TOOL_KEY,
+        (("capabilities", "search", "providers"), ["tavily"]),
+        "test-tool-key-2",
+        id="tools-default-api-key",
+    ),
+    pytest.param(
+        "tools",
+        ("capabilities", "search", "pinned", "headers", "X-Tool"),
+        TOOL_HEADER,
+        (("capabilities", "search", "pinned", "provider"), "tavily"),
+        "test-tool-header-2",
+        id="tools-pinned-header",
+    ),
+]
+
+
+@pytest.mark.parametrize(("section", "path", "stored", "moved", "new"), V2_CASES)
+class TestV2SectionCredential:
+    """What both save views run for these sections: the read mask, and the
+    restore of a placeholder sent back."""
+
+    def test_read_shows_the_placeholder(self, section, path, stored, moved, new):
+        masked = mask_org_config_secrets(section, _v2_stored()[section])
+
+        assert _at(masked, path) == S
+        for secret in V2_SECRETS:
+            assert secret not in json.dumps(masked)
+
+    def test_placeholder_sent_back_keeps_the_stored_value(
+        self, section, path, stored, moved, new
+    ):
+        saved = _v2_stored()[section]
+
+        restored = restore_org_config_secrets(
+            section, mask_org_config_secrets(section, saved), saved
+        )
+
+        assert restored == saved
+
+    def test_new_value_replaces_the_stored_one(self, section, path, stored, moved, new):
+        saved = _v2_stored()[section]
+        sent = mask_org_config_secrets(section, saved)
+        _set(sent, path, new)
+
+        restored = restore_org_config_secrets(section, sent, saved)
+
+        assert _at(restored, path) == new
+        assert stored not in json.dumps(restored)
+
+    def test_new_value_with_a_new_target_is_kept(
+        self, section, path, stored, moved, new
+    ):
+        saved = _v2_stored()[section]
+        sent = copy.deepcopy(saved)
+        _set(sent, *moved)
+        _set(sent, path, new)
+
+        restored = restore_org_config_secrets(section, sent, saved)
+
+        assert _at(restored, path) == new
+        assert _at(restored, moved[0]) == moved[1]
+
+    def test_placeholder_with_a_changed_target_is_refused(
+        self, section, path, stored, moved, new
+    ):
+        saved = _v2_stored()[section]
+        sent = mask_org_config_secrets(section, saved)
+        _set(sent, *moved)
+
+        with pytest.raises(OrgConfigSecretTargetChanged) as refusal:
+            restore_org_config_secrets(section, sent, saved)
+        assert stored not in str(refusal.value)
+
+    def test_placeholder_with_nothing_stored_is_refused(
+        self, section, path, stored, moved, new
+    ):
+        sent = mask_org_config_secrets(section, _v2_stored()[section])
+
+        with pytest.raises(OrgConfigSecretMissing):
+            restore_org_config_secrets(section, sent, None)
+
+
+def _v2_secrets(*numbers):
+    return [secret[:-1] + str(number) for number in numbers for secret in V2_SECRETS]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_v2_sections_read_as_the_placeholder_on_every_read(
+    organization, viewer_client, healthy_gateway
+):
+    first = _config(organization, 1, False, **_v2_stored(1))
+    second = _config(organization, 2, True, **_v2_stored(2))
+
+    responses = [
+        viewer_client.get(GATEWAY_CONFIG),
+        viewer_client.get(ACTIVE),
+        viewer_client.get(ORG_CONFIGS),
+        viewer_client.get(f"{ORG_CONFIGS}{first.id}/"),
+        viewer_client.get(f"{ORG_CONFIGS}{second.id}/diff/?compare_to={first.id}"),
+    ]
+
+    for response in responses:
+        assert response.status_code == 200, response.data
+        body = _body(response)
+        for secret in _v2_secrets(1, 2):
+            assert secret not in body
+    active = responses[1].data["result"]
+    for case in V2_CASES:
+        section, path = case.values[0], case.values[1]
+        assert _at(active[section], path) == S
+    diff = responses[4].data["result"]
+    for section in ("identity", "managed_models", "tools"):
+        assert diff[section]["credentials_changed"] is True
+        assert diff[section]["changed"] == {}
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_new_version_from_the_read_config_keeps_the_v2_credentials(
+    organization, auth_client, org_config_push, public_dns
+):
+    _config(organization, **_v2_stored())
+    read = auth_client.get(ACTIVE).data["result"]
+    sent = {section: read[section] for section in _v2_stored()}
+    for secret in V2_SECRETS:
+        assert secret not in json.dumps(sent)
+
+    response = auth_client.post(ORG_CONFIGS, sent, format="json")
+
+    assert response.status_code == 200, response.data
+    active = _active(organization)
+    assert active.version == 2
+    for section, value in _v2_stored().items():
+        assert getattr(active, section) == value
+    body = _body(response)
+    for secret in V2_SECRETS:
+        assert secret not in body
+
+
+def _masked_v2_sections():
+    return {
+        section: mask_org_config_secrets(section, value)
+        for section, value in _v2_stored().items()
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_gateway_patch_takes_none_of_the_v2_sections(
+    organization, auth_client, gateway_push
+):
+    before = _config(organization, **_v2_stored())
+
+    for section, value in _masked_v2_sections().items():
+        response = auth_client.post(UPDATE_CONFIG, {section: value}, format="json")
+
+        assert response.status_code == 400
+    active = _active(organization)
+    assert active.pk == before.pk
+    for section, value in _v2_stored().items():
+        assert getattr(active, section) == value
+    gateway_push.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_another_organizations_v2_credentials_are_out_of_reach(
+    organization, auth_client, org_config_push
+):
+    foreign = Organization.objects.create(name="Registry Foreign Org")
+    theirs = _config(foreign, **_v2_stored())
+    ours = _config(organization, identity={"require_human_sponsor": False})
+
+    refused = [
+        auth_client.get(f"{ORG_CONFIGS}{theirs.id}/"),
+        auth_client.get(f"{ORG_CONFIGS}{theirs.id}/diff/?compare_to={ours.id}"),
+        auth_client.get(f"{ORG_CONFIGS}{ours.id}/diff/?compare_to={theirs.id}"),
+        auth_client.post(f"{ORG_CONFIGS}{theirs.id}/activate/"),
+    ]
+    listed = auth_client.get(ORG_CONFIGS)
+
+    for response in refused:
+        assert response.status_code in (400, 404), response.status_code
+    for response in (*refused, listed):
+        body = _body(response)
+        for secret in V2_SECRETS:
+            assert secret not in body
+    assert listed.status_code == 200, listed.data
+    assert [row["id"] for row in listed.data["result"]] == [str(ours.id)]
+    theirs.refresh_from_db()
+    assert theirs.is_active
+    assert theirs.identity == _v2_stored()["identity"]
+    assert _active(organization).pk == ours.pk
+    # A placeholder sent for our organization never takes their value.
+    with pytest.raises(OrgConfigSecretMissing):
+        restore_org_config_secrets(
+            "identity",
+            mask_org_config_secrets("identity", theirs.identity),
+            _active(organization).identity,
+        )
+
+
+# ---------------------------------------------------------------------------
 # Version diff
 # ---------------------------------------------------------------------------
 
@@ -849,10 +1123,12 @@ _rebuild_contract_models()
 
 # The org config sections whose credentials reads mask: MCP, shared with
 # agentcc.mcp_settings, and those only the registry masks.
+_STORED_ORG_CONFIG_SECTIONS = {f.name for f in AgentccOrgConfig._meta.get_fields()}
+
 CONTRACT_SECTIONS = [
     section
     for section, field in gateway_admin.OrgConfig.model_fields.items()
-    if section in ("mcp", *MASKED_SECTIONS) and _is_model(_unwrap(field.annotation))
+    if section in _STORED_ORG_CONFIG_SECTIONS and _is_model(_unwrap(field.annotation))
 ]
 
 CONTRACT_FIELDS = [
@@ -866,7 +1142,18 @@ CONTRACT_FIELDS = [
 
 def test_contract_names_credentials_in_these_sections():
     sections = {param.values[0] for param in CONTRACT_FIELDS}
-    assert sections == {"mcp", "a2a", "cache", "alerting", "audit"}
+    assert sections == {
+        "mcp",
+        "a2a",
+        "cache",
+        "alerting",
+        "audit",
+        "guardrails",
+        "routing",
+        "identity",
+        "managed_models",
+        "tools",
+    }
 
 
 @pytest.mark.parametrize(("section", "path", "value"), CONTRACT_FIELDS)
@@ -1169,6 +1456,13 @@ def test_diff_error_is_not_repeated(organization, auth_client):
             GatewayClientError,
         ),
         (
+            "get",
+            f"{GATEWAY}get-batch/?batch_id=batch-0123456789abcdef0123456789abcdef",
+            None,
+            GATEWAY_FAILED,
+            GatewayClientError,
+        ),
+        (
             "post",
             f"{GATEWAY}test-playground/",
             {"prompt": "hello"},
@@ -1181,6 +1475,16 @@ def test_gateway_error_is_not_repeated(
     organization, auth_client, method, path, body, message, error
 ):
     _config(organization)
+    # Batch submission is off on this deployment unless turned on; the
+    # submit-batch row turns it on so the request reaches the gateway client.
+    submission_on = (
+        patch(
+            "agentcc.views.gateway.console_batch_submission_available",
+            return_value=True,
+        )
+        if path.endswith("submit-batch/")
+        else nullcontext()
+    )
 
     with (
         patch(
@@ -1188,6 +1492,7 @@ def test_gateway_error_is_not_repeated(
             side_effect=error(ERROR_TEXT),
         ),
         patch("agentcc.views.gateway.logger") as logger,
+        submission_on,
     ):
         if method == "get":
             response = auth_client.get(path)
@@ -1283,6 +1588,10 @@ ENTRY_CREDENTIALS = {
     ("cache", "semantic.pinecone"): ("api_key", "test-pinecone-key-1"),
     ("alerting", "channels"): ("headers.Authorization", f"Bearer {CHANNEL_HEADER}"),
     ("audit", "sinks"): ("headers.X-Audit-Token", AUDIT_HEADER),
+    ("identity", "idp"): ("client_secret", "test-idp-secret-1"),
+    ("managed_models", "upstream_keys"): ("api_key", "test-upstream-key-1"),
+    ("managed_models", "upstreamKeys"): ("apiKey", "test-upstream-key-1"),
+    ("tools", "capabilities"): ("pinned.api_key", "test-tool-key-1"),
 }
 # What an entry of a collection added later holds.
 NEW_CREDENTIAL = ("password", "test-new-credential-1")
@@ -1323,6 +1632,20 @@ CHANGED_TARGETS = [
     ("audit", "sinks", "type", UNSET, "webhook", "from-unset"),
     ("audit", "sinks", "url", STORED_URL, MOVED_URL),
     ("audit", "sinks", "path", "/var/log/test-audit.log", "/var/log/other.log"),
+    ("identity", "idp", "issuer", STORED_URL, MOVED_URL),
+    ("identity", "idp", "token_endpoint", STORED_URL, MOVED_URL),
+    ("identity", "idp", "tokenEndpoint", STORED_URL, MOVED_URL),
+    ("identity", "idp", "client_id", "test-client-1", "test-client-2"),
+    ("identity", "idp", "clientId", "test-client-1", "test-client-2"),
+    ("identity", "idp", "clientID", "test-client-1", "test-client-2"),
+    ("managed_models", "upstream_keys", "key_hash", "test-hash-1", "test-hash-2"),
+    ("managed_models", "upstream_keys", "keyHash", "test-hash-1", "test-hash-2"),
+    ("managed_models", "upstreamKeys", "key_hash", "test-hash-1", "test-hash-2"),
+    ("managed_models", "upstreamKeys", "keyHash", "test-hash-1", "test-hash-2"),
+    ("tools", "capabilities", "providers", ["exa"], ["tavily"]),
+    ("tools", "capabilities", "providers", ["exa"], ["exa", "tavily"], "extend"),
+    ("tools", "capabilities", "pinned.provider", "exa", "tavily"),
+    ("tools", "capabilities", "pinned.provider", UNSET, "tavily", "from-unset"),
 ]
 
 # A target sent as the value an unset one reads as: unchanged, so the
@@ -1914,6 +2237,31 @@ class TestAuditSinksThatReadAlike:
 
         assert response.status_code == 400
         for number in (1, 2):
+            assert f"test-alike-key-{number}" not in _body(response)
+            assert f"test-alike-header-{number}" not in _body(response)
+        assert _versions(organization) == 1
+        gateway_push.assert_not_called()
+
+    def test_dropping_one_of_three_alike_sinks_is_refused(
+        self, organization, auth_client, gateway_push
+    ):
+        three_sinks = [
+            *_alike_sinks(),
+            {
+                "type": "webhook",
+                "url": "https://audit.example.com/in?api_key=test-alike-key-3",
+                "headers": {"X-Token": "test-alike-header-3"},
+            },
+        ]
+        _config(organization, audit={"enabled": True, "sinks": three_sinks})
+        read = auth_client.get(ACTIVE).data["result"]["audit"]
+        assert len(read["sinks"]) == 3
+        del read["sinks"][2]
+
+        response = auth_client.post(UPDATE_CONFIG, {"audit": read}, format="json")
+
+        assert response.status_code == 400
+        for number in (1, 2, 3):
             assert f"test-alike-key-{number}" not in _body(response)
             assert f"test-alike-header-{number}" not in _body(response)
         assert _versions(organization) == 1

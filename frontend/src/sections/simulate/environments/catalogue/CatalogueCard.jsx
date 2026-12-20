@@ -14,8 +14,8 @@ import InterestAction from "./InterestAction";
 import { formatCardMetaLine, labelForFilterValue } from "./catalogueParams";
 
 // The card follows the Build environment drawer's ReadyEnvironmentCard: name and
-// agent type, one line of description, a divider, one meta line, then compact
-// outlined actions on the left.
+// agent type, one line of description, a divider, one meta line. The card opens
+// on Use with my agent; only a card that can't run here keeps its own actions.
 const CLAMP_SX = {
   ...T12,
   color: "text.secondary",
@@ -72,9 +72,6 @@ const CatalogueCard = forwardRef(function CatalogueCard(
     entry.agent_type_label ||
     labelForFilterValue("agent_type", entry.agent_type);
   const metaLine = formatCardMetaLine(entry);
-  const isLockedBenchmark =
-    entry.source_kind === "public_benchmark" ||
-    Boolean(entry.release?.benchmark_release?.is_locked);
 
   return (
     <Box
@@ -88,7 +85,8 @@ const CatalogueCard = forwardRef(function CatalogueCard(
         minWidth: 0,
         display: "flex",
         flexDirection: "column",
-        transition: "border-color .12s ease, box-shadow .12s ease",
+        transition:
+          "border-color .12s ease, box-shadow .12s ease, background-color .12s ease",
         ...(highlighted && {
           borderColor: "primary.main",
           boxShadow: (t) => `0 0 0 1px ${alpha(t.palette.primary.main, 0.35)}`,
@@ -98,16 +96,18 @@ const CatalogueCard = forwardRef(function CatalogueCard(
             highlighted
               ? t.palette.primary.main
               : alpha(t.palette.text.primary, 0.3),
+          bgcolor: (t) => alpha(t.palette.text.primary, 0.02),
         },
       }}
     >
       <ButtonBase
-        onClick={() => onOpen(entry, "world")}
+        onClick={() => onOpen(entry, "start")}
         aria-label={`Open ${entry.name}`}
         sx={{
           p: 1.5,
-          pb: 1.25,
-          display: "block",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "stretch",
           textAlign: "left",
           flex: 1,
           borderRadius: "inherit",
@@ -151,65 +151,49 @@ const CatalogueCard = forwardRef(function CatalogueCard(
           </Typography>
         )}
 
-        <Typography component="span" sx={CLAMP_SX}>
+        <Typography component="span" sx={{ ...CLAMP_SX, mb: 1.25 }}>
           {entry.tagline}
         </Typography>
-      </ButtonBase>
 
-      <Box
-        sx={{
-          mx: 1.5,
-          pt: 1.25,
-          pb: 1,
-          borderTop: "1px solid",
-          borderColor: "divider",
-        }}
-      >
-        <Typography
+        <Box
+          component="span"
           sx={{
-            ...T12,
-            color: "text.secondary",
-            fontVariantNumeric: "tabular-nums",
+            display: "block",
+            mt: "auto",
+            pt: 1.25,
+            borderTop: "1px solid",
+            borderColor: "divider",
           }}
         >
-          <Box component="span" data-support-status={entry.support_status}>
-            {entry.support_label}
-          </Box>
-          {metaLine && (
-            <>
-              {" · "}
-              <Box component="span">{metaLine}</Box>
-            </>
-          )}
-        </Typography>
-      </Box>
+          <Typography
+            component="span"
+            sx={{
+              ...T12,
+              display: "block",
+              color: "text.secondary",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            <Box component="span" data-support-status={entry.support_status}>
+              {entry.support_label}
+            </Box>
+            {metaLine && (
+              <>
+                {" · "}
+                <Box component="span">{metaLine}</Box>
+              </>
+            )}
+          </Typography>
+        </Box>
+      </ButtonBase>
 
-      <Stack
-        direction="row"
-        sx={{ px: 1.5, pb: 1.5, flexWrap: "wrap", gap: 0.75 }}
-      >
-        {entry.can_run ? (
-          <>
-            <Button
-              size="small"
-              variant="outlined"
-              color="inherit"
-              onClick={() => onOpen(entry, "start")}
-              sx={ACTION_BTN_SX}
-            >
-              Use with my agent
-            </Button>
-            <Button
-              size="small"
-              variant="outlined"
-              color="inherit"
-              onClick={() => onOpen(entry, "customize")}
-              sx={ACTION_BTN_SX}
-            >
-              {isLockedBenchmark ? "Copy to edit" : "Customize"}
-            </Button>
-          </>
-        ) : (
+      {/* Ready to run: Use with my agent and Customize are in the details.
+          Not runnable here: the way to its source stays on the card. */}
+      {!entry.can_run && (
+        <Stack
+          direction="row"
+          sx={{ px: 1.5, pb: 1.5, flexWrap: "wrap", gap: 0.75 }}
+        >
           <>
             {entry.source_url && (
               <Button
@@ -237,8 +221,8 @@ const CatalogueCard = forwardRef(function CatalogueCard(
               onRequestInterest={onRequestInterest}
             />
           </>
-        )}
-      </Stack>
+        </Stack>
+      )}
     </Box>
   );
 });

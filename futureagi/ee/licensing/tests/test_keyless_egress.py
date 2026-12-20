@@ -329,15 +329,21 @@ def test_licensed_activation_payload_and_cache_unchanged(
     assert len(wire.attempts) == 1
     method, url, kwargs = wire.attempts[0]
     assert (method, url) == ("POST", activation_client.get_activation_url())
+    ts = kwargs["json"]["activation_timestamp"]
+    assert isinstance(ts, int) and abs(time.time() - ts) < 300
     assert kwargs["json"] == {
         "instance_id": INSTANCE_ID,
         "version": "1.8.0",
-        "license_key_hash": hashlib.sha256(license_key.encode()).hexdigest(),
+        "license_key": license_key,
+        "activation_timestamp": ts,
+        "activation_proof": hmac.new(
+            license_key.encode(),
+            f"futureagi-activation-v2:{INSTANCE_ID}:{ts}".encode(),
+            hashlib.sha256,
+        ).hexdigest(),
     }
     assert kwargs["timeout"] == 10.0
-    headers = kwargs.get("headers") or {}
-    assert "X-FutureAGI-Activation-Proof" in headers
-    assert "X-FutureAGI-Activation-Timestamp" in headers
+    assert not kwargs.get("headers")
 
 
 def test_licensed_heartbeat_still_sends_signed_payload(wire, settings, monkeypatch):

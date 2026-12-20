@@ -41,11 +41,11 @@ func inspectOrgProvider(id string, cfg config.ProviderConfig) (Provider, error) 
 		if cfg.APIKey == "" {
 			err = fmt.Errorf("speech provider %q: api_key is required", id)
 		}
-	case "anthropic", "gemini", "google", "bedrock", "cohere":
+	case "anthropic", "gemini", "google", "bedrock", "cohere", "twelvelabs":
 		// Native adapters do not use the OpenRouter wire format. Do not
 		// initialize their credential loaders for an org-level policy read.
 	default:
-		err = fmt.Errorf("unsupported api_format %q (supported: openai, anthropic, gemini, bedrock, cohere, azure, systemone, deepgram, cartesia)", cfg.APIFormat)
+		err = fmt.Errorf("unsupported api_format %q (supported: openai, anthropic, gemini, bedrock, cohere, azure, systemone, deepgram, cartesia, twelvelabs)", cfg.APIFormat)
 	}
 	if err != nil {
 		return nil, err

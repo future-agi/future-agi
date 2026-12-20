@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sendcloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sendcloud"
 description: "Automate European multi-carrier parcel shipping, PUDO pickup points, and returns in Sendcloud."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://api.sendcloud.dev/docs/sendcloud-public-api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.sendcloud.dev/docs/sendcloud-public-api/"

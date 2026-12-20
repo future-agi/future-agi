@@ -18,7 +18,9 @@ from simulate.models import (
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers.chat_message import ChatMessageSerializer
 from simulate.services.call_provider import call_agent_provider
+from simulate.services.run_results_v3_scoring import HARNESS_PASSED
 from simulate.utils.eval_summary import iter_live_eval_outputs
+from simulate.utils.processing_outcomes import is_harness_verdict_withheld
 from simulate.utils.recording_visibility import (
     RECORDINGS_KEPT_CONTEXT_KEY,
     call_recording_source,
@@ -665,7 +667,13 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
     def get_harness_outcome_status(self, obj):
         metadata = obj.call_metadata if isinstance(obj.call_metadata, dict) else {}
-        return metadata.get("harness_outcome_status")
+        status = metadata.get("harness_outcome_status")
+        if (
+            is_harness_verdict_withheld(metadata)
+            and str(status or "").strip().lower() in HARNESS_PASSED
+        ):
+            return None
+        return status
 
     def get_trial_index(self, obj):
         return (obj.call_metadata or {}).get("harness_trial_index")
@@ -794,7 +802,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             from simulate.utils.speaker_roles import SpeakerRoleResolver
 
             provider = SpeakerRoleResolver.detect_provider(
-                getattr(obj, "provider_call_data", None)
+                getattr(obj, "provider_call_data", None),
+                call_metadata=call_metadata,
             )
             is_outbound = SpeakerRoleResolver.detect_is_outbound(obj)
             if not hosted_speaker_tracks and SpeakerRoleResolver.is_simulator(
@@ -990,7 +999,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         return SpeakerRoleResolver.align_transcript_rows(
             rows,
             provider=SpeakerRoleResolver.detect_provider(
-                getattr(obj, "provider_call_data", None)
+                getattr(obj, "provider_call_data", None),
+                call_metadata=call_metadata,
             ),
             is_outbound=SpeakerRoleResolver.detect_is_outbound(obj),
         )
@@ -1235,6 +1245,31 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         # For grouped results, return empty dict as scenario columns are not available
         if isinstance(obj, dict) and "count" in obj:
             return {}
+
+        # Reconciled external calls must never leak unrelated template row cells.
+        if call_metadata.get("persona_attribution") in ("mapped", "unknown"):
+            row_data = call_metadata.get("row_data")
+            if not isinstance(row_data, dict):
+                return {}
+            scenario_data = {}
+            for raw_key, value in row_data.items():
+                if raw_key == "outcome" and "ideal_outcome" in row_data:
+                    continue
+                col_name = canonical_scenario_column_name(str(raw_key))
+                if col_name == "persona":
+                    data_type = "persona"
+                elif isinstance(value, (dict, list)):
+                    data_type = "json"
+                else:
+                    data_type = "text"
+                scenario_data[col_name] = {
+                    "value": value,
+                    "visible": True,
+                    "dataset_column_id": None,
+                    "column_name": col_name,
+                    "data_type": data_type,
+                }
+            return scenario_data
 
         # Prefer the authoritative FK column over call_metadata: a rerun wipes
         # call_metadata (to drop the ALK batch claim), which used to blank these
@@ -1941,7 +1976,8 @@ class CallExecutionSerializer(serializers.ModelSerializer):
         return SpeakerRoleResolver.align_transcript_rows(
             rows,
             provider=SpeakerRoleResolver.detect_provider(
-                getattr(obj, "provider_call_data", None)
+                getattr(obj, "provider_call_data", None),
+                call_metadata=call_metadata,
             ),
             is_outbound=SpeakerRoleResolver.detect_is_outbound(obj),
         )
@@ -2117,6 +2153,8 @@ class TestExecutionSerializer(serializers.ModelSerializer):
 
     def get_calls_attempted(self, obj):
         """Count calls that are not pending or queued for this test execution."""
+        if hasattr(obj, "_calls_total"):
+            return obj._calls_total - obj._calls_pending - obj._calls_queued
         if "calls" in getattr(obj, "_prefetched_objects_cache", {}):
             calls = obj.calls.all()
             total_calls = len(calls)
@@ -2150,6 +2188,11 @@ class TestExecutionSerializer(serializers.ModelSerializer):
 
     def get_calls_connected_percentage(self, obj):
         """Calculate percentage of calls connected (duration > 0 seconds) for this test execution."""
+        if hasattr(obj, "_calls_total") and hasattr(obj, "_calls_connected"):
+            calls_attempted = obj._calls_total - obj._calls_pending - obj._calls_queued
+            if calls_attempted == 0:
+                return 0.0
+            return round((obj._calls_connected / calls_attempted) * 100, 2)
         if "calls" in getattr(obj, "_prefetched_objects_cache", {}):
             calls = obj.calls.all()
             total_calls = len(calls)

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "hiver"
-version: "1.0.0"
+version: "1.0.1"
 name: "Hiver"
 description: "Gmail and Outlook customer service helpdesk for shared inboxes, SLAs, and CSAT tracking."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.hiverhq.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.hiverhq.com/"

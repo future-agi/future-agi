@@ -38,11 +38,11 @@ export const ENFORCEMENT = {
       "Race mode does not run on this gateway: a stored race setting is kept and not applied.",
   },
 
-  // The cache: the gateway reads only on/off and the TTL for an organization.
+  // The cache: the gateway reads on/off, default TTL, and semantic cache toggle/threshold for an organization.
   "cache.backends": {
     kind: "not-enforced",
     reason:
-      "Only on/off and the TTL apply. The backend, its connection, size limits, semantic and edge settings are recorded only.",
+      "On/off, default TTL, and semantic cache toggle and similarity threshold apply per organization. The cache backend, its connection, size limits, and edge settings are recorded only.",
   },
 
   "mcp.guardrails": {

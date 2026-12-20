@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "clickhouse-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "ClickHouse Cloud MCP"
 description: "Remote MCP server for running read-only ClickHouse SQL queries and inspecting MergeTree tables."
 vendor:
@@ -22,7 +22,9 @@ tags:
 docsUrl: "https://clickhouse.com/docs/use-cases/AI/MCP/overview"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-12"
+  replacedBy: "clickhouse"
 sources:
   - fact: "vendor.domains"
     url: "https://clickhouse.com/docs/use-cases/AI/MCP/overview"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dwolla"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dwolla"
 description: "US account-to-account payment API for same-day ACH, RTP, FedNow, and bank verification."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developers.dwolla.com/docs/api-reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.dwolla.com/docs/api-reference"

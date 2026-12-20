@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "finch-hr"
-version: "1.0.0"
+version: "1.0.1"
 name: "Finch"
 description: "Unified employment API providing standardized HRIS directories and payroll data."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.tryfinch.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.tryfinch.com"

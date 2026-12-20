@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,7 +45,7 @@ type APIKey struct {
 	Owner               string            `json:"owner"`
 	Status              string            `json:"status"`   // active, revoked, expired
 	KeyType             string            `json:"key_type"` // "byok" or "managed"
-	Source              string            `json:"source"`   // "config", "sync" (control plane), or "delegated" (in-process only)
+	Source              string            `json:"source"`   // "config", "sync" (control plane), "ephemeral", or "delegated" (in-process only)
 	AllowedModels       []string          `json:"allowed_models,omitempty"`
 	AllowedProviders    []string          `json:"allowed_providers,omitempty"`
 	AllowedIPs          []string          `json:"allowed_ips,omitempty"`
@@ -420,7 +421,7 @@ func (ks *KeyStore) Identity(key *APIKey) Identity {
 	// write authority metadata. Config seeds (including standalone ones) and
 	// keys of unknown provenance never identify a person. The same canonical
 	// UUID syntax as fe1 is exactly str(Django User.pk); do not normalize input.
-	if key.Source == "sync" || key.Source == "delegated" {
+	if key.Source == "sync" || key.Source == "delegated" || key.Source == "ephemeral" {
 		if user := key.Metadata["user_id"]; uuidRE.MatchString(user) {
 			id.UserID = user
 		}
@@ -572,6 +573,27 @@ func (ks *KeyStore) CreateExpiring(name, owner string, models, providers []strin
 	return ks.create(name, owner, models, providers, metadata, enforcement, expiresAt)
 }
 
+// metadataExpiry is the expiry an ephemeral key's metadata asks for:
+// expires_at (RFC 3339, with or without fractional seconds), else a positive
+// ttl_seconds from now. nil when neither is set or parses.
+func metadataExpiry(metadata map[string]string, now time.Time) *time.Time {
+	if rawExp := strings.TrimSpace(metadata["expires_at"]); rawExp != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, rawExp); err == nil {
+			return &parsed
+		}
+		if parsed, err := time.Parse(time.RFC3339, rawExp); err == nil {
+			return &parsed
+		}
+	}
+	if rawTTL := strings.TrimSpace(metadata["ttl_seconds"]); rawTTL != "" {
+		if ttlSec, err := strconv.Atoi(rawTTL); err == nil && ttlSec > 0 {
+			t := now.Add(time.Duration(ttlSec) * time.Second)
+			return &t
+		}
+	}
+	return nil
+}
+
 func (ks *KeyStore) create(name, owner string, models, providers []string, metadata map[string]string, enforcementMode string, expiresAt *time.Time) (*APIKey, string) {
 	// Own the authority map: the caller cannot mutate it after Create.
 	ownedMetadata := make(map[string]string, len(metadata))
@@ -599,6 +621,20 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 	}
 
 	now := ks.now()
+	// A platform-minted ephemeral key (a sandbox run's key) may carry its
+	// expiry in metadata instead of the admin API's expires_at: honour
+	// metadata expires_at (RFC 3339) or ttl_seconds when none was passed.
+	if expiresAt == nil {
+		expiresAt = metadataExpiry(metadata, now)
+	}
+	source := "sync"
+	if expiresAt != nil && strings.EqualFold(strings.TrimSpace(metadata["ephemeral"]), "true") {
+		// Kept through key syncs until it expires (the control plane never
+		// lists it); an ephemeral key always has an expiry, so it cannot
+		// outlive a sync forever.
+		source = "ephemeral"
+	}
+
 	key := &APIKey{
 		ID:               id,
 		KeyHash:          hash,
@@ -606,7 +642,7 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 		Name:             name,
 		Owner:            owner,
 		Status:           "active",
-		Source:           "sync", // mark as sync-sourced so periodic SyncFromHashes can manage lifecycle
+		Source:           source,
 		AllowedModels:    models,
 		AllowedProviders: providers,
 		Metadata:         metadata,
@@ -626,6 +662,27 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 	ks.byID[id] = key
 
 	return key, rawKey
+}
+
+// maxHeldEphemeralKeyLife is the longest life a key sync holds an unlisted
+// ephemeral key for: the platform's longest sandbox key life, plus room for
+// the minting host's clock running ahead of the gateway's.
+const maxHeldEphemeralKeyLife = 24*time.Hour + 5*time.Minute
+
+// heldUntilExpiry reports whether a key sync at fetchedAt keeps this key,
+// created here and not listed, past the new-key grace: an ephemeral key
+// (metadata ephemeral=true) the admin API created with an expiry at most
+// maxHeldEphemeralKeyLife after its mint, until that expiry. The control
+// plane never lists such a key (a sandbox run's has no row there). Revoke
+// clears mintedAt, so a revoked key is never held. The caller holds ks.mu.
+func (k *APIKey) heldUntilExpiry(fetchedAt time.Time) bool {
+	if k.mintedAt.IsZero() || k.createdExpiresAt == nil || k.Metadata["ephemeral"] != "true" || k.Status == "revoked" {
+		return false
+	}
+	if k.createdExpiresAt.Sub(k.mintedAt) > maxHeldEphemeralKeyLife {
+		return false
+	}
+	return fetchedAt.Before(*k.createdExpiresAt)
 }
 
 // markAddedLocked gives a key being added with Create or LoadFromHashes the
@@ -748,11 +805,16 @@ func AuthorityMetadataKeys() []string {
 // guardrail playground key. A platform-minted key may also carry its scope
 // and spend budget (scopes, budget_limit_usd, budget_period; see
 // internal/keyscope) and, on a key the platform pays for itself, its billing
-// (billing: platform_funded; see models.PlatformFunded). No platform mint in
-// this build sets them, so Django sends none of them; a mint that does must
-// take them from records no tenant can write and send them on the create and
-// on every sync, since they only narrow a key and the sync rebuilds each key
-// from its payload.
+// (billing: platform_funded; see models.PlatformFunded). A mint that sets them
+// must take them from records no tenant can write and send them on the create
+// and on every sync, since they only narrow a key and the sync rebuilds each
+// key from its payload. The only such mint in this build is Simulate's sandbox
+// key (simulate/services/sandbox_ephemeral_key.py): it sets budget_limit_usd
+// and budget_period from settings no tenant can write, org_id and, on a
+// platform-org key, billing from the platform's own records, never scopes.
+// The sync clause does not apply to it: the control plane never lists a
+// sandbox key, so the sync never rebuilds it; it is held as minted until it
+// expires or is revoked (APIKey.heldUntilExpiry).
 // The other reserved names never come from the platform (Django drops them
 // before it calls the gateway): access_groups, role and team are authority a
 // config-file key may hold, type, key_type, id, name and owner would stand in
@@ -1010,8 +1072,7 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 	refused := ks.legacyBalanceRefusals(keys)
 
 	ks.mu.Lock()
-	defer ks.mu.Unlock()
-
+	refused, newlyRefused := ks.recheckLegacyBalanceLocked(keys, refused)
 	added := 0
 	for _, sk := range keys {
 		if sk.KeyHash == "" || refused[sk.ID] {
@@ -1043,7 +1104,9 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 		ks.byID[id] = key
 		added++
 	}
+	ks.mu.Unlock()
 
+	logLegacyBalanceRefusals(newlyRefused)
 	return added
 }
 
@@ -1073,13 +1136,16 @@ func (ks *KeyStore) syncFromList(keys []SyncedKey, fetchedAt time.Time, states .
 	refused := ks.legacyBalanceRefusals(keys)
 
 	ks.mu.Lock()
-	defer ks.mu.Unlock()
+	refused, newlyRefused := ks.recheckLegacyBalanceLocked(keys, refused)
 	var state KeySyncState
 	if len(states) > 0 {
 		state = states[0]
 	}
 
 	loaded, _ := ks.syncFromListLocked(keys, fetchedAt, state, refused)
+	ks.mu.Unlock()
+
+	logLegacyBalanceRefusals(newlyRefused)
 	return loaded
 }
 
@@ -1117,15 +1183,21 @@ func (ks *KeyStore) ApplyPulledKeys(p KeySyncPull, keys []SyncedKey) (loaded int
 	refused := ks.legacyBalanceRefusals(keys)
 
 	ks.mu.Lock()
-	defer ks.mu.Unlock()
-
 	if ks.pullSupersededLocked(p) {
+		ks.mu.Unlock()
 		return 0, false
 	}
-	loaded, replaced := ks.syncFromHashesLocked(keys, refused, &p)
+	refused, newlyRefused := ks.recheckLegacyBalanceLocked(keys, refused)
+	loaded, replaced, skippedEmpty := ks.syncFromHashesLocked(keys, refused, &p)
 	if replaced {
 		ks.appliedPullSeq = p.seq
 	}
+	ks.mu.Unlock()
+
+	if skippedEmpty {
+		slog.Warn("key sync: received empty set but store has synced keys, skipping destructive sync")
+	}
+	logLegacyBalanceRefusals(newlyRefused)
 	return loaded, true
 }
 
@@ -1135,25 +1207,48 @@ func (ks *KeyStore) applyPulledList(p KeySyncPull, keys []SyncedKey, fetchedAt t
 	refused := ks.legacyBalanceRefusals(keys)
 
 	ks.mu.Lock()
-	defer ks.mu.Unlock()
-
 	if ks.pullSupersededLocked(p) {
+		ks.mu.Unlock()
 		return 0, false
 	}
+	refused, newlyRefused := ks.recheckLegacyBalanceLocked(keys, refused)
 	loaded, replaced := ks.syncFromListLocked(keys, fetchedAt, state, refused)
 	if replaced {
 		ks.appliedPullSeq = p.seq
 	}
+	ks.mu.Unlock()
+
+	logLegacyBalanceRefusals(newlyRefused)
 	return loaded, true
+}
+
+// pruneExpiredEphemeralLocked removes ephemeral keys (platform-minted
+// sandbox keys, Source "ephemeral") a key sync no longer holds: expired,
+// revoked, or past the new-key grace with an expiry beyond
+// maxHeldEphemeralKeyLife (heldUntilExpiry). A key sync keeps the others: the
+// control plane never lists them. The caller holds ks.mu.
+func (ks *KeyStore) pruneExpiredEphemeralLocked(now time.Time) {
+	for hash, key := range ks.byHash {
+		if key.Source != "ephemeral" {
+			continue
+		}
+		inGrace := !key.mintedAt.IsZero() && now.Sub(key.mintedAt) < ks.syncGrace
+		if key.ExpiresAt != nil && !now.After(*key.ExpiresAt) && (key.heldUntilExpiry(now) || inGrace) {
+			continue
+		}
+		delete(ks.byHash, hash)
+		if byIDKey, ok := ks.byID[key.ID]; ok && byIDKey == key {
+			delete(ks.byID, key.ID)
+		}
+	}
 }
 
 // syncFromHashesLocked replaces synced keys, preserving keys added after the
 // pull started or within the new-key grace window when pull is non-nil.
 // The caller holds ks.mu.
-func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bool, pull *KeySyncPull) (loaded int, replaced bool) {
+func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bool, pull *KeySyncPull) (loaded int, replaced bool, skippedEmpty bool) {
 	if len(keys) == 0 && ks.hasUnrevokedSyncedLocked() {
-		slog.Warn("key sync: received empty set but store has synced keys, skipping destructive sync")
-		return 0, false
+		return 0, false, true
 	}
 
 	for id, key := range ks.byID {
@@ -1164,6 +1259,8 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 	// Remove all previously synced keys (not from config), preserving keys
 	// added after the pull started or within the new-key grace window so a
 	// newly minted key is not dropped before the control plane persists it.
+	// Active ephemeral sandbox keys stay; expired ones are pruned.
+	ks.pruneExpiredEphemeralLocked(ks.now())
 	for hash, key := range ks.byHash {
 		if key.Source != "sync" {
 			continue
@@ -1202,7 +1299,7 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 		ks.byID[id] = key
 		loaded++
 	}
-	return loaded, true
+	return loaded, true, false
 }
 
 // syncFromListLocked applies a control-plane key list under ks.mu.
@@ -1272,6 +1369,8 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 	// The expiry the admin API set on a key it created: the reloaded key keeps
 	// it whatever the list says (see APIKey.createdExpiresAt).
 	createdExpiry := make(map[string]time.Time)
+	// Ephemeral keys made here are never listed: they stay until they expire.
+	ks.pruneExpiredEphemeralLocked(fetchedAt)
 	for hash, key := range ks.byHash {
 		if key.Source != "sync" {
 			continue
@@ -1390,7 +1489,7 @@ func (ks *KeyStore) ApplyCompleteEmptyPull(p KeySyncPull) (removed, kept int, ok
 		return 0, 0, false
 	}
 	ks.appliedPullSeq = p.seq
-	removed, kept = ks.clearCompleteEmptyLocked(p)
+	removed, kept = ks.clearCompleteEmptyLocked(p, ks.now())
 	return removed, kept, true
 }
 
@@ -1415,11 +1514,12 @@ func (ks *KeyStore) applyCompleteEmptyPull(p KeySyncPull, fetchedAt time.Time, s
 	if ks.controlPlane && ks.latched733 {
 		ks.dropUnownedSyncedLocked()
 	}
-	removed, kept = ks.clearCompleteEmptyLocked(p)
+	removed, kept = ks.clearCompleteEmptyLocked(p, fetchedAt)
 	return removed, kept, true
 }
 
-func (ks *KeyStore) clearCompleteEmptyLocked(p KeySyncPull) (removed, kept int) {
+func (ks *KeyStore) clearCompleteEmptyLocked(p KeySyncPull, fetchedAt time.Time) (removed, kept int) {
+	ks.pruneExpiredEphemeralLocked(fetchedAt)
 	for hash, key := range ks.byHash {
 		if key.Source == "sync" && !ks.keptThroughPullLocked(key, p) {
 			delete(ks.byHash, hash)
@@ -1490,6 +1590,39 @@ func (ks *KeyStore) legacyBalanceRefusals(keys []SyncedKey) map[string]bool {
 			"code", "legacy_config_balance", "id", sk.ID)
 	}
 	return refused
+}
+
+// recheckLegacyBalanceLocked re-evaluates legacyBalanceHeld under ks.mu for
+// any legacy config ID not already refused in the pre-lock scan so a balance
+// written concurrently cannot slip past refusal. Caller holds ks.mu.
+func (ks *KeyStore) recheckLegacyBalanceLocked(keys []SyncedKey, refused map[string]bool) (map[string]bool, []string) {
+	if len(ks.legacyConfigIDs) == 0 || ks.legacyBalanceHeld == nil {
+		return refused, nil
+	}
+	var newlyRefused []string
+	checked := make(map[string]bool)
+	for _, sk := range keys {
+		if !ks.legacyConfigIDs[sk.ID] || refused[sk.ID] || checked[sk.ID] {
+			continue
+		}
+		checked[sk.ID] = true
+		if !ks.legacyBalanceHeld(sk.ID) {
+			continue
+		}
+		if refused == nil {
+			refused = make(map[string]bool)
+		}
+		refused[sk.ID] = true
+		newlyRefused = append(newlyRefused, sk.ID)
+	}
+	return refused, newlyRefused
+}
+
+func logLegacyBalanceRefusals(ids []string) {
+	for _, id := range ids {
+		slog.Warn("key sync: refusing key whose id holds a config key's legacy credit balance",
+			"code", "legacy_config_balance", "id", id)
+	}
 }
 
 // KeyListLoaded reports whether a key list from the control plane has been

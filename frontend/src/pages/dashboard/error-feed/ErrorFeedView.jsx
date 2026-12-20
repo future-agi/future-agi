@@ -33,6 +33,7 @@ import {
   useErrorFeedStore,
 } from "./store";
 import { useErrorFeedListTimer } from "./errorFeedActionTimers";
+import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
 
 // Re-read on every visit/focus: a first Observe project is created by SDK
 // instrumentation, not by a mutation this page could invalidate, so a user
@@ -52,10 +53,14 @@ export default function ErrorFeedView() {
   const [configureProjectId, setConfigureProjectId] = useState(null);
   const { currentWorkspaceId } = useWorkspace();
   const { currentOrganizationId } = useOrganization();
+  const canTriage = useCanTriageErrorFeed();
   useEffect(() => {
     setSettingsOpen(false);
     setConfigureProjectId(null);
   }, [currentWorkspaceId, currentOrganizationId]);
+  useEffect(() => {
+    if (!canTriage) setSelected([]);
+  }, [canTriage]);
 
   const apiParams = useErrorFeedApiParams();
   const selectedProject = useErrorFeedStore((s) => s.selectedProject);
@@ -153,6 +158,8 @@ export default function ErrorFeedView() {
     navigate(`/dashboard/error-feed/alerts${qs ? `?${qs}` : ""}`);
   };
 
+  const alertsButtonVariant = activeAlertCount === 0 ? "contained" : "outlined";
+
   return (
     <Box
       sx={{
@@ -211,7 +218,7 @@ export default function ErrorFeedView() {
                 </span>
               </Tooltip>
               <Button
-                variant={activeAlertCount === 0 ? "contained" : "outlined"}
+                variant={alertsButtonVariant}
                 size="small"
                 startIcon={<Iconify icon="solar:bell-bing-linear" width={15} />}
                 onClick={openAlertsSetup}
@@ -378,6 +385,7 @@ export default function ErrorFeedView() {
           onClearSelection={handleClearSelection}
           projectOptions={projectOptions}
           stats={stats.data}
+          canTriage={canTriage}
         />
 
         {/* Table */}
@@ -394,6 +402,7 @@ export default function ErrorFeedView() {
           selected={selected}
           onSelect={handleSelect}
           onSelectAll={handleSelectAll}
+          canTriage={canTriage}
         />
       </Box>
     </Box>

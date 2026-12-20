@@ -8,6 +8,7 @@ import * as Sentry from "@sentry/react";
 import { mainRoutes } from "./main";
 import { authRoutes } from "./auth";
 import { dashboardRoutes } from "./dashboard";
+import { omegaStandaloneRoutes } from "./omega";
 import { useAuthContext } from "src/auth/hooks";
 import { AuthGuard } from "src/auth/guard";
 import { SplashScreen } from "src/components/loading-screen";
@@ -16,17 +17,34 @@ import {
   useDeploymentMode,
   usePostLoginPath,
 } from "src/hooks/useDeploymentMode";
-import SOSLoginPage from "src/pages/SOSLoginPage";
 import { paths } from "src/routes/paths";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
+import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
+import { useWhyExplainerRoute } from "src/sections/topics/why/whyExplainerFlag";
 
 // Lets Sentry name page loads by route pattern rather than raw URL. Wrapped
 // on first render, not at import: the wrapper needs Sentry.init (main.jsx) to
 // have run, and main.jsx imports this module before calling it.
 let useSentryRoutes;
 
+const SOSLoginPage = lazyWithRetry(() => import("src/pages/SOSLoginPage"));
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
+const GatewayOAuthConsent = lazyWithRetry(
+  () => import("src/pages/mcp/GatewayOAuthConsent"),
+);
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
+import { SHOW_UNRELEASED_PARTS } from "src/launch/launchSwitch";
+import { madeRealSurfaceIds } from "src/launch/madeReal";
+
+const PROTOTYPE_BUILD =
+  import.meta.env.VITE_ENVIRONMENT === "local" &&
+  import.meta.env.VITE_PROTOTYPE_MODE === "true";
+const ReviewLinkPage =
+  PROTOTYPE_BUILD ||
+  SHOW_UNRELEASED_PARTS ||
+  madeRealSurfaceIds().has("dataset.collab.reviews")
+    ? lazyWithRetry(() => import("src/pages/review-link/ReviewLinkPage"))
+    : null;
 const OssSetupView = lazyWithRetry(
   () => import("src/sections/oss-first-run/OssSetupView"),
 );
@@ -51,6 +69,7 @@ function ConsoleAliasRedirect() {
 export default function Router() {
   const { user, authenticated } = useAuthContext();
   const { currentWorkspaceRole } = useWorkspace();
+  const location = useLocation();
   const {
     isOSS,
     isSuccess: isDeploymentModeConfirmed,
@@ -58,10 +77,26 @@ export default function Router() {
     isCloud,
   } = useDeploymentMode();
   const postLoginPath = usePostLoginPath();
+  // The change explainer route exists only while its flag is on (or its
+  // PostHog answer is still on the way).
+  const whyExplainer = useWhyExplainerRoute();
+  const { enabled: omegaEnabled, pending: omegaPending } = useOmegaConsole();
 
   const dashboardRoutesArray = useMemo(
-    () => dashboardRoutes(user, currentWorkspaceRole, { isCloud }),
-    [user, currentWorkspaceRole, isCloud],
+    () =>
+      dashboardRoutes(user, currentWorkspaceRole, {
+        isCloud,
+        whyExplainer,
+        omega: { enabled: omegaEnabled, pending: omegaPending },
+      }),
+    [
+      user,
+      currentWorkspaceRole,
+      isCloud,
+      whyExplainer,
+      omegaEnabled,
+      omegaPending,
+    ],
   );
   registerPreloadRoutes(dashboardRoutesArray);
 
@@ -83,7 +118,11 @@ export default function Router() {
     () => [
       {
         path: "/",
-        element: <Navigate to={rootTarget} replace />,
+        element: omegaPending ? (
+          <SplashScreen />
+        ) : (
+          <Navigate to={rootTarget} replace />
+        ),
       },
       {
         path: paths.ossSetup,
@@ -95,7 +134,11 @@ export default function Router() {
       },
       {
         path: "/sos",
-        element: <SOSLoginPage />,
+        element: (
+          <Suspense fallback={<SplashScreen />}>
+            <SOSLoginPage />
+          </Suspense>
+        ),
       },
       {
         path: "/setup-org",
@@ -122,8 +165,26 @@ export default function Router() {
         ),
       },
 
+      // Gateway authorization server; distinct from the platform MCP flow.
+      {
+        path: "/gateway/mcp/authorize",
+        element: (
+          <AuthGuard>
+            <Suspense fallback={<SplashScreen />}>
+              <GatewayOAuthConsent />
+            </Suspense>
+          </AuthGuard>
+        ),
+      },
+
       // Auth routes
       ...authRoutes,
+
+      // Standalone Omega routes
+      ...omegaStandaloneRoutes({
+        enabled: omegaEnabled,
+        pending: omegaPending,
+      }),
 
       // Dashboard routes
       ...dashboardRoutesArray,
@@ -137,6 +198,32 @@ export default function Router() {
           </Suspense>
         ),
       },
+      // Outside reviewer's capability link (public; launch claim required).
+      ...(ReviewLinkPage
+        ? [
+            {
+              path: "/review/:token",
+              element: (
+                <Suspense fallback={<SplashScreen />}>
+                  <ReviewLinkPage />
+                </Suspense>
+              ),
+            },
+          ]
+        : []),
+      // CLI & TUI billing shortcuts
+      {
+        path: "/billing",
+        element: <Navigate to="/dashboard/settings/billing" replace />,
+      },
+      {
+        path: "/billing/credits",
+        element: <Navigate to="/dashboard/settings/billing#credits" replace />,
+      },
+      {
+        path: "/billing/subscribe",
+        element: <Navigate to="/dashboard/settings/pricing" replace />,
+      },
 
       // Main routes
       ...mainRoutes,
@@ -144,7 +231,7 @@ export default function Router() {
       // No match 404
       { path: "*", element: <Navigate to="/404" replace /> },
     ],
-    [rootTarget, dashboardRoutesArray],
+    [rootTarget, dashboardRoutesArray, omegaEnabled, omegaPending],
   );
   useSentryRoutes ??= Sentry.wrapUseRoutesV6(useRoutes);
   const element = useSentryRoutes(routes);
@@ -156,13 +243,11 @@ export default function Router() {
     return undefined;
   }, [isDeploymentModeLoading, routes]);
 
-  // Wait for deployment-mode resolution before rendering the route tree.
-  // Otherwise the first render uses the hook's default (self-hosted), which
-  // omits cloud routes (billing/pricing/etc.). Stripe Checkout redirects
-  // back to /dashboard/settings/pricing?upgrade=success&session_id=... — if
-  // that route isn't registered yet, the catch-all sends users to /404 and
-  // the session_id is lost before PricingPage can confirm the upgrade.
-  if (isDeploymentModeLoading) {
+  // Wait for deployment-mode resolution before rendering routes that depend on
+  // cloud/OSS route registration (billing/pricing, root redirect, OSS setup).
+  // Login is deliberately unguarded by OssSetupGuard and already handles
+  // provisional deployment mode safely, so it paints without waiting on the API.
+  if (isDeploymentModeLoading && location.pathname !== paths.auth.jwt.login) {
     return <SplashScreen />;
   }
 

@@ -567,7 +567,10 @@ export default function LeaderboardEditor({
                       variant={ranks ? "filled" : "outlined"}
                       icon={
                         ranks ? (
-                          <Iconify icon="mdi:medal" width={14} />
+                          <Iconify
+                            icon="solar:medal-ribbon-linear"
+                            width={14}
+                          />
                         ) : undefined
                       }
                       title={

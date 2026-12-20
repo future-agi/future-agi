@@ -1646,6 +1646,49 @@
         }
       }
     },
+    "RateLimitBucket": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rpm": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tpm": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_concurrent": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "RateLimitDefaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "team": {
+          "$ref": "#/$defs/RateLimitBucket"
+        },
+        "key": {
+          "$ref": "#/$defs/RateLimitBucket"
+        },
+        "user": {
+          "$ref": "#/$defs/RateLimitBucket"
+        },
+        "model": {
+          "$ref": "#/$defs/RateLimitBucket"
+        },
+        "provider": {
+          "$ref": "#/$defs/RateLimitBucket"
+        }
+      }
+    },
     "RateLimitConfig": {
       "type": "object",
       "additionalProperties": false,
@@ -1658,6 +1701,18 @@
         },
         "global_tpm": {
           "type": "integer"
+        },
+        "global_rps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "global_max_concurrent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "default_output_tokens": {
+          "type": "integer",
+          "minimum": 0
         },
         "per_key_rpm": {
           "type": "integer"
@@ -1674,6 +1729,39 @@
         "per_key_max_parallel": {
           "type": "integer",
           "minimum": 1
+        },
+        "defaults": {
+          "$ref": "#/$defs/RateLimitDefaults"
+        },
+        "teams": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/RateLimitBucket"
+          }
+        },
+        "keys": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/RateLimitBucket"
+          }
+        },
+        "users": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/RateLimitBucket"
+          }
+        },
+        "models": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/RateLimitBucket"
+          }
+        },
+        "providers": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/RateLimitBucket"
+          }
         }
       }
     },
@@ -2005,6 +2093,56 @@
             "critical"
           ],
           "description": "Sent with every alert the rule fires (webhook payload severity, Slack text). Empty: warning."
+        },
+        "filters": {
+          "$ref": "#/$defs/AlertRuleFilter",
+          "description": "Narrows the requests the rule counts by key, metadata and status class. Absent or empty: every request of the org."
+        }
+      }
+    },
+    "AlertRuleFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "api_keys": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "description": "Gateway key ids or key names. A request of any one of them matches."
+        },
+        "metadata": {
+          "type": "object",
+          "maxProperties": 20,
+          "propertyNames": {
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "additionalProperties": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "description": "Metadata key (application, service, featureId, ...) to the values that match. A request must match every key named."
+        },
+        "status_classes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "4xx",
+              "5xx",
+              "provider"
+            ]
+          },
+          "description": "4xx (a gateway refusal), 5xx (a gateway failure) or provider (a provider's error, or a provider that answered badly or not at all). A request that did not fail has none."
         }
       }
     },
@@ -2497,6 +2635,18 @@
             "maxLength": 253,
             "pattern": "^[!-~]+$"
           }
+        },
+        "managed_by_platform": {
+          "type": "boolean",
+          "description": "Marks a platform-managed (Instant Managed) connector pushed by the control plane so the gateway supplies the platform vendor key and enforces managed tool credit billing."
+        },
+        "billing_mode": {
+          "type": "string",
+          "enum": [
+            "managed",
+            "byok"
+          ],
+          "description": "Billing mode for this MCP server (managed or byok)."
         }
       }
     },
@@ -2695,6 +2845,7 @@
           "type": "string",
           "enum": [
             "none",
+            "write",
             "destructive",
             "listed"
           ]
@@ -4541,7 +4692,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "metadata_schema": {"$ref": "#/$defs/MetadataSchema"},
+        "metadata_schema": {
+          "$ref": "#/$defs/MetadataSchema"
+        },
         "providers": {
           "type": "object",
           "additionalProperties": {
@@ -4761,6 +4914,37 @@
         },
         "expires_at": {
           "type": "string"
+        },
+        "budget": {
+          "$ref": "#/$defs/KeyBudgetReport"
+        }
+      }
+    },
+    "KeyBudgetReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "period",
+        "state"
+      ],
+      "description": "A budgeted key's budget (GET /-/keys/{id} only). state is ok with spent_usd, unreadable when the spend store cannot be read, or invalid when the key's budget entries do not parse (then limit_usd is absent).",
+      "properties": {
+        "limit_usd": {
+          "type": "number"
+        },
+        "period": {
+          "type": "string"
+        },
+        "spent_usd": {
+          "type": "number"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "unreadable",
+            "invalid"
+          ]
         }
       }
     },

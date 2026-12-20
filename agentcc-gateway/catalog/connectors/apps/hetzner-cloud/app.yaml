@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "hetzner-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Hetzner Cloud"
 description: "Provision Hetzner Cloud servers, block volumes, floating IPs, and private networks."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.hetzner.cloud"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.hetzner.cloud"

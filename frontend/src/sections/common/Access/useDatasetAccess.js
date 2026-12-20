@@ -6,7 +6,7 @@
 // "loading" or "unavailable" rather than assuming actions are permitted.
 import { useCallback, useMemo } from "react";
 import { useDatasetAccessQuery } from "src/api/develop/dataset-access";
-import { reasonFor } from "./accessModel";
+import { ACCESS_UNAVAILABLE_REASON, reasonFor } from "./accessModel";
 
 const DENIED = Object.freeze({
   view: false,
@@ -29,7 +29,14 @@ export default function useDatasetAccess(datasetId) {
     [hasPerms, view],
   );
   const status = isLoading ? "loading" : hasPerms ? "ready" : "unavailable";
-  const reason = useCallback((perm) => reasonFor(perm, view), [view]);
+  // An unavailable read still says why an action is off (no silent disable).
+  const reason = useCallback(
+    (perm) =>
+      status === "unavailable"
+        ? ACCESS_UNAVAILABLE_REASON
+        : reasonFor(perm, view),
+    [status, view],
+  );
   return {
     can,
     reason,

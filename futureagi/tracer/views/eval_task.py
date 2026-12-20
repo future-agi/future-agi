@@ -35,6 +35,10 @@ from rest_framework.response import Response
 from rest_framework.utils.urls import replace_query_param
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.models.organization_membership import (
+    OrganizationMembership,
+    org_admin_q,
+)
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_input_validation import (
     PARTIAL_INPUT_MESSAGE,
@@ -50,7 +54,7 @@ from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
     EmptyRequestSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin, withholds_workspace_rows
+from tfc.utils.base_viewset import BaseModelViewSetMixin, reads_every_workspace_of
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -67,6 +71,7 @@ from tracer.models.project import Project
 from tracer.selectors.eval_tasks.scope import (
     eval_tasks_in_scope,
     project_workspace_scope_q,
+    public_eval_config_scope,
 )
 from tracer.serializers.eval_task import (
     EVAL_TASK_USAGE_MAX_PAGE,
@@ -1467,6 +1472,137 @@ def _eval_task_list_orm_queryset(
     return candidate
 
 
+# Saved filter keys a continuous task's selection reads, and the ones it
+# ignores: it answers arrivals, so the editor's saved ``date_range`` and the
+# display-only ``date_preset`` don't narrow it. Any other key is unknown here.
+_CONTINUOUS_SCOPE_KEYS = frozenset(
+    {
+        "filters",
+        "span_attributes_filters",
+        "session_id",
+        "trace_id",
+        "span_id",
+        "observation_type",
+        "created_at",
+    }
+)
+_CONTINUOUS_SCOPE_IGNORED_KEYS = frozenset({"project_id", "date_range", "date_preset"})
+_LIVE_TASK_REUSE_BATCH = 100
+
+
+def _continuous_scope_key(filters, row_type):
+    """What a continuous task with these saved filters answers, as one value.
+
+    Built from the predicates its selection applies, in any order, with JSON
+    types kept: a filter on ``true`` and one on ``1`` select different rows.
+    None when the filters hold a key it doesn't know or can't be read.
+    """
+
+    from tracer.selectors.eval_tasks.row_resolver import _task_ui_filters
+
+    filters = {} if filters is None else filters
+    if not isinstance(filters, dict) or (
+        set(filters) - _CONTINUOUS_SCOPE_KEYS - _CONTINUOUS_SCOPE_IGNORED_KEYS
+    ):
+        return None
+    try:
+        items = _task_ui_filters(
+            filters,
+            row_type=row_type,
+            bounded_trace_root=True,
+            include_legacy_date_range=False,
+        )
+    except Exception:  # noqa: BLE001 - saved filters of any shape that cannot be read match nothing
+        # Unreadable saved filters match nothing; a new task is saved instead.
+        return None
+    return tuple(
+        sorted(json.dumps(item, sort_keys=True, default=str) for item in items)
+    )
+
+
+def _locked_matching_live_task(validated_data, *, can_see_project):
+    """The live task that already answers this create request, as
+    ``(id, status)``, or None.
+
+    Called inside the create transaction. The project row is locked first, so
+    two identical requests at once take turns: the second sees the first's
+    committed task and gets it back instead of saving (and billing) another.
+    Under that lock ``can_see_project`` checks again that the caller may use
+    the project, which can have moved since the request was validated.
+
+    A match has the same row type, evaluators and sampling, and its saved
+    filters select the same rows. A paused match is still returned, with its
+    status, so the caller can say so instead of saving a second task; a
+    running or pending match is preferred to it, whichever is older.
+    """
+
+    if validated_data.get("run_type") != RunType.CONTINUOUS:
+        return None
+    if validated_data.get("sampling_policy"):
+        return None
+    project_id = validated_data["project"].id
+    # The base manager adds no workspace filter, so no outer join: Postgres
+    # refuses to lock the nullable side of one.
+    locked = list(
+        Project._base_manager.using("default")
+        .select_for_update(no_key=True)
+        .filter(id=project_id, deleted=False)
+        .values_list("id", flat=True)
+    )
+    if not locked or not can_see_project(project_id):
+        raise ValidationError("Project not found")
+    row_type = validated_data.get("row_type", RowType.SPANS)
+    wanted = _continuous_scope_key(validated_data.get("filters"), row_type)
+    if wanted is None:
+        return None
+    eval_ids = {config.id for config in validated_data["evals"]}
+    # Only the requested sampling and exactly the requested evaluators reach
+    # Python; their saved filters are compared in bounded batches.
+    candidates = (
+        EvalTask.objects.using("default")
+        .filter(
+            project_id=project_id,
+            run_type=RunType.CONTINUOUS,
+            row_type=row_type,
+            sampling_rate=validated_data.get("sampling_rate"),
+        )
+        .filter(Q(sampling_policy__isnull=True) | Q(sampling_policy={}))
+        .exclude(status__in=[EvalTaskStatus.DELETED, EvalTaskStatus.FAILED])
+        .annotate(
+            eval_total=Count("evals", filter=Q(evals__deleted=False), distinct=True),
+            eval_wanted=Count(
+                "evals",
+                filter=Q(evals__deleted=False, evals__in=eval_ids),
+                distinct=True,
+            ),
+        )
+        .filter(eval_total=len(eval_ids), eval_wanted=len(eval_ids))
+        # A task already answering (running or pending) comes before a paused
+        # one, so a paused match is handed back only when none is answering.
+        .annotate(
+            reuse_rank=models.Case(
+                models.When(
+                    status__in=[EvalTaskStatus.RUNNING, EvalTaskStatus.PENDING],
+                    then=Value(0),
+                ),
+                default=Value(1),
+                output_field=models.IntegerField(),
+            )
+        )
+        .order_by("reuse_rank", "created_at", "id")
+        .values_list("id", "status", "filters")
+    )
+    offset = 0
+    while True:
+        batch = list(candidates[offset : offset + _LIVE_TASK_REUSE_BATCH])
+        for task_id, task_status, task_filters in batch:
+            if _continuous_scope_key(task_filters, row_type) == wanted:
+                return task_id, task_status
+        if len(batch) < _LIVE_TASK_REUSE_BATCH:
+            return None
+        offset += _LIVE_TASK_REUSE_BATCH
+
+
 def _serialize_eval_task_list_page(tasks, *, include_project_name):
     datetime_field = DateTimeField()
     result = []
@@ -1539,6 +1675,129 @@ def _eval_task_view_context(request):
 
 def _eval_task_edit_preflight_context(request):
     return {**_eval_task_view_context(request), "sampling_edit_preflight": True}
+
+
+class EvalTaskCreateRefused(Exception):
+    """The app's 400 answer to an eval task create; ``detail`` is its body.
+
+    ``task`` is the saved task when the refusal came after the save (its
+    workflow did not start), else None.
+    """
+
+    def __init__(self, detail, task=None):
+        super().__init__(detail)
+        self.detail = detail
+        self.task = task
+
+
+def create_eval_task(view, data):
+    """Validate, save and start an eval task as the app's create does.
+
+    ``view`` is an ``EvalTaskView`` bound to the caller's request: it scopes
+    the project and the eval configs to the caller. ``data`` is the app's
+    create body and is changed in place. Returns the saved task, or raises
+    ``EvalTaskCreateRefused`` with the message the app answers 400 with.
+    """
+    eval_task = None
+    try:
+        data["status"] = EvalTaskStatus.PENDING
+        filters = dict(data.get("filters") or {})
+        project_id = data.get("project")
+        if (
+            project_id
+            and not view._scope_project_queryset(Project.objects.all())
+            .filter(id=project_id)
+            .exists()
+        ):
+            raise EvalTaskCreateRefused("Project not found")
+        if project_id:
+            filters["project_id"] = project_id
+
+        source_type = data.pop("source_type", None) or filters.get("source_type")
+        is_dataset_source = source_type == "dataset"
+        if is_dataset_source:
+            from tracer.services.eval_tasks.dataset_source import (
+                SOURCE_TYPE_DATASET,
+                DatasetSourceError,
+                attach_dataset_source_to_filters,
+                resolve_tenant_scoped_dataset,
+                score_dataset_for_task,
+                validate_dataset_source_config,
+            )
+
+            raw_dataset_source = {
+                "source_type": SOURCE_TYPE_DATASET,
+                "dataset_id": data.pop("dataset_id", None) or filters.get("dataset_id"),
+                "dataset_name": data.pop("dataset_name", None)
+                or filters.get("dataset_name"),
+                "dataset_version_id": data.pop("dataset_version_id", None)
+                or filters.get("dataset_version_id"),
+                "row_ids": data.pop("row_ids", None)
+                if "row_ids" in data
+                else filters.get("row_ids"),
+                "column_mapping": data.pop("column_mapping", None)
+                or filters.get("column_mapping"),
+            }
+            organization = view._get_request_organization()
+            workspace = getattr(view.request, "workspace", None)
+            try:
+                config = validate_dataset_source_config(raw_dataset_source)
+                dataset = resolve_tenant_scoped_dataset(
+                    config.dataset_id,
+                    organization_id=getattr(organization, "id", None),
+                    workspace_id=getattr(workspace, "id", None),
+                    workspace_is_default=bool(getattr(workspace, "is_default", False)),
+                )
+                if not config.dataset_name and getattr(dataset, "name", None):
+                    config = validate_dataset_source_config(
+                        {**config.to_dict(), "dataset_name": dataset.name}
+                    )
+            except DatasetSourceError as exc:
+                raise EvalTaskCreateRefused(str(exc)) from exc
+            filters = attach_dataset_source_to_filters(filters, config)
+        data["filters"] = filters
+
+        data["last_run"] = timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        serializer = view.get_serializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        invalid_eval_ids = view._invalid_eval_ids_for_project(
+            [eval_config.id for eval_config in serializer.validated_data["evals"]],
+            project_id,
+        )
+        if invalid_eval_ids:
+            raise EvalTaskCreateRefused(
+                "Eval configs not found for project: " + ", ".join(invalid_eval_ids)
+            )
+        eval_task = serializer.save()
+
+        if is_dataset_source:
+            organization = view._get_request_organization()
+            workspace = getattr(view.request, "workspace", None)
+            score_dataset_for_task(
+                eval_task,
+                organization_id=getattr(organization, "id", None),
+                workspace_id=getattr(workspace, "id", None),
+                workspace_is_default=bool(getattr(workspace, "is_default", False)),
+            )
+        else:
+            start_eval_task_workflow_sync(eval_task)
+
+        return eval_task
+
+    except EvalTaskCreateRefused:
+        raise
+    except ValidationError as exc:
+        raise EvalTaskCreateRefused(exc.detail) from exc
+    except FilterPrincipalContextError as exc:
+        raise EvalTaskCreateRefused(str(exc)) from exc
+    except Exception as exc:
+        logger.exception(
+            "eval_task.create_failed",
+            error_type=type(exc).__name__,
+        )
+        raise EvalTaskCreateRefused(
+            "Evaluation task could not be created", task=eval_task
+        ) from exc
 
 
 class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
@@ -1733,53 +1992,94 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             return None
         return getattr(user, "organization", None)
 
-    def _project_workspace_scope_q(self, organization_id):
+    def _reads_every_workspace_for_request(self, organization) -> bool:
+        if organization is None:
+            return False
+        cache_key = (id(self.request), getattr(organization, "pk", None))
+        cached = getattr(self, "_cached_reads_every_workspace", None)
+        if cached is not None and cached[0] == cache_key:
+            return bool(cached[1])
+        allowed = reads_every_workspace_of(self.request, organization)
+        self._cached_reads_every_workspace = (cache_key, allowed)
+        return allowed
+
+    def _project_workspace_scope_q(
+        self, organization_id, *, organization=None, project_prefix="project__"
+    ):
+        workspace = getattr(self.request, "workspace", None)
+        if workspace is None:
+            target_org = (
+                organization
+                if organization is not None
+                else getattr(self.request, "organization", None)
+            )
+            reads_all = (
+                target_org is not None
+                and getattr(target_org, "id", None) == organization_id
+                and self._reads_every_workspace_for_request(target_org)
+            )
+        else:
+            reads_all = False
         return project_workspace_scope_q(
-            organization_id, getattr(self.request, "workspace", None)
+            organization_id,
+            workspace,
+            reads_every_workspace=reads_all,
+            project_prefix=project_prefix,
         )
 
     def _scope_eval_task_queryset(self, queryset):
         # Shared with the AI tool's Resume, so a task id resolves to the same
         # task, or to none, whichever surface asks.
+        organization = getattr(self.request, "organization", None)
+        if organization is None:
+            return queryset.none()
+        workspace = getattr(self.request, "workspace", None)
+        reads_all = (
+            self._reads_every_workspace_for_request(organization)
+            if workspace is None
+            else False
+        )
         return eval_tasks_in_scope(
             queryset,
-            organization=self._get_request_organization(),
-            workspace=getattr(self.request, "workspace", None),
+            organization=organization,
+            workspace=workspace,
+            reads_every_workspace=reads_all,
         )
 
     def _scope_project_queryset(self, queryset):
-        organization = self._get_request_organization()
+        organization = getattr(self.request, "organization", None)
         if organization is None:
             return queryset.none()
         organization_id = organization.id
         workspace = getattr(self.request, "workspace", None)
-        queryset = queryset.filter(organization_id=organization_id, deleted=False)
-        if not workspace:
-            # A request that reads no workspace rows reads no project.
-            if withholds_workspace_rows(self.request):
-                return queryset.none()
-            return queryset
-        if getattr(workspace, "is_default", False):
-            return queryset.filter(
-                Q(workspace=workspace)
-                | Q(
-                    workspace__is_default=True,
-                    workspace__organization_id=organization_id,
-                )
-                | Q(workspace__isnull=True, organization_id=organization_id)
+        reads_all = (
+            self._reads_every_workspace_for_request(organization)
+            if workspace is None
+            else False
+        )
+        return queryset.filter(organization_id=organization_id, deleted=False).filter(
+            project_workspace_scope_q(
+                organization_id,
+                workspace,
+                reads_every_workspace=reads_all,
+                project_prefix="",
             )
-        return queryset.filter(workspace=workspace)
+        )
 
     def _scope_custom_eval_config_queryset(self, queryset, project_id=None):
-        organization = self._get_request_organization()
+        organization = getattr(self.request, "organization", None)
         if organization is None:
             return queryset.none()
         organization_id = organization.id
         queryset = queryset.filter(
+            public_eval_config_scope(self.request),
             deleted=False,
-            project__organization_id=organization_id,
             project__deleted=False,
-        ).filter(self._project_workspace_scope_q(organization_id))
+        ).filter(
+            self._project_workspace_scope_q(
+                organization_id, organization=organization, project_prefix="project__"
+            )
+        )
         if project_id:
             queryset = queryset.filter(project_id=project_id)
         return queryset
@@ -2065,6 +2365,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 data["last_run"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
                 serializer = self.get_serializer(data=data)
                 serializer.is_valid(raise_exception=True)
+                reuse_existing = serializer.validated_data.pop("reuse_existing", False)
                 invalid_eval_ids = self._invalid_eval_ids_for_project(
                     [
                         eval_config.id
@@ -2077,9 +2378,50 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         "Eval configs not found for project: "
                         + ", ".join(invalid_eval_ids)
                     )
+
+                def can_see_project(locked_id):
+                    # Read again on the primary, under the project lock. A
+                    # request with no workspace is handed no existing task
+                    # unless its caller administers the organization.
+                    organization = self._get_request_organization()
+                    if organization is None:
+                        return False
+                    if not getattr(request, "workspace", None) and not (
+                        OrganizationMembership.no_workspace_objects.using("default")
+                        .filter(
+                            organization_id=organization.id,
+                            user_id=request.user.id,
+                            is_active=True,
+                        )
+                        .filter(org_admin_q())
+                        .exists()
+                    ):
+                        return False
+                    return (
+                        self._scope_project_queryset(Project.objects.using("default"))
+                        .filter(id=locked_id)
+                        .exists()
+                    )
+
                 # DRF saves the row before assigning its M2M relations. Both must
                 # roll back together if any part of persistence fails.
                 with transaction.atomic(using="default"):
+                    # Opt-in: a matching live task is handed back with its
+                    # status, not saved again, and its workflow is not started
+                    # a second time.
+                    existing = (
+                        _locked_matching_live_task(
+                            serializer.validated_data,
+                            can_see_project=can_see_project,
+                        )
+                        if reuse_existing
+                        else None
+                    )
+                    if existing is not None:
+                        existing_id, existing_status = existing
+                        return self._gm.success_response(
+                            {"id": existing_id, "matched_status": existing_status}
+                        )
                     eval_task = serializer.save()
 
         except ValidationError as exc:

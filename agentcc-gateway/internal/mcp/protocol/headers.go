@@ -80,6 +80,22 @@ type mirroredBody struct {
 	Arguments json.RawMessage `json:"arguments"`
 }
 
+// CheckEnvelope refuses a JSON-RPC envelope whose reserved members (jsonrpc,
+// id, method, params) are not each spelled exactly and sent at most once. The
+// typed decode matches member names ignoring case, so "Method" alone, or
+// beside "method", would otherwise choose the method that is dispatched. The
+// POST handler calls it on the raw body before decoding it.
+func CheckEnvelope(raw []byte) *Error {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	ms, err := objectMembers(raw)
+	if err != nil {
+		return HeaderMismatch("envelope must be an object")
+	}
+	return oneSpelling(ms, "envelope", "jsonrpc", "id", "method", "params")
+}
+
 // CheckHeaders validates a stateless request's mirrored headers against its
 // body, before anything routes on them or applies policy:
 //   - MCP-Protocol-Version equals _meta's protocolVersion;
@@ -104,20 +120,6 @@ type mirroredBody struct {
 // header that no marked parameter names is not the gateway's to judge: it
 // stays on the request, and the upstream client carries it on by value, as
 // the spec requires of intermediaries.
-// CheckEnvelope validates the spelling and uniqueness of reserved JSON-RPC
-// envelope members (jsonrpc, id, method, params) on the raw body before typed
-// decoding, preventing alias or case-variant smuggling (e.g. "Method" + "method").
-func CheckEnvelope(raw []byte) *Error {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return nil
-	}
-	ms, err := objectMembers(raw)
-	if err != nil {
-		return HeaderMismatch("envelope must be an object")
-	}
-	return oneSpelling(ms, "envelope", "jsonrpc", "id", "method", "params")
-}
-
 func CheckHeaders(h http.Header, method string, params json.RawMessage, meta Meta, schemas SchemaLookup) *Error {
 	if err := mirrors(h, HeaderProtocolVersion, meta.ProtocolVersion); err != nil {
 		return err

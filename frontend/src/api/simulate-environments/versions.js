@@ -11,6 +11,7 @@ import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
+import { invalidateRlTraining } from "src/api/rl-training/keys";
 import {
   benchmarkReleaseFromApi,
   upstreamUpdateFromApi,
@@ -969,15 +970,55 @@ const useLockAction = (envId, action) => {
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: (args) => action(envId, args),
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
+      await queryClient.cancelQueries({
+        queryKey: environmentVersionsKey(envId),
+        exact: true,
+      });
       if (data) queryClient.setQueryData(environmentVersionsKey(envId), data);
-      queryClient.invalidateQueries({ queryKey: lockPreviewKey(envId) });
+      queryClient.invalidateQueries({
+        queryKey: lockPreviewKey(envId),
+        exact: true,
+      });
+      invalidateRlTraining(queryClient, envId);
     },
     onError: (error) => {
-      if ([404, 409, 422].includes(errorStatus(error))) {
+      const status = errorStatus(error);
+      if (!status || status >= 500) {
+        // Lost response (network error or 5xx): refetch to reconcile server state.
+        queryClient.invalidateQueries({
+          queryKey: environmentVersionsKey(envId),
+          exact: true,
+        });
+        queryClient.invalidateQueries({
+          queryKey: lockPreviewKey(envId),
+          exact: true,
+        });
+        invalidateRlTraining(queryClient, envId);
+        return;
+      }
+      const code = error?.error || error?.response?.data?.error;
+      if (status === 409 && code === "version_conflict") {
+        // Default pair moved underneath the user: refresh Overview followers too.
         queryClient.invalidateQueries({
           queryKey: environmentVersionsKey(envId),
         });
+        queryClient.invalidateQueries({
+          queryKey: ["harness-environment", envId],
+        });
+        invalidateRlTraining(queryClient, envId);
+        return;
+      }
+      if ([404, 409, 422].includes(status)) {
+        queryClient.invalidateQueries({
+          queryKey: environmentVersionsKey(envId),
+          exact: true,
+        });
+        queryClient.invalidateQueries({
+          queryKey: lockPreviewKey(envId),
+          exact: true,
+        });
+        invalidateRlTraining(queryClient, envId);
       }
     },
   });

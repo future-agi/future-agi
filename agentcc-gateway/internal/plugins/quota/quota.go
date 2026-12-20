@@ -59,6 +59,8 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	period := time.Now().UTC().Format("2006-01")
 	quotaKey := fmt.Sprintf("quota:%s:gateway_requests", orgID)
 	usageKey := fmt.Sprintf("usage:%s:gateway_requests:%s", orgID, period)
+	// The non-expiring Developer lifetime counter EE writes (OME-1595).
+	lifetimeKey := fmt.Sprintf("usage:%s:gateway_requests:lifetime", orgID)
 	pauseKey := fmt.Sprintf("pause:%s:gateway_requests", orgID)
 	totalSpendPauseKey := fmt.Sprintf("pause:%s:total_spend", orgID)
 
@@ -68,16 +70,18 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	pipe := p.rdb.Pipeline()
 	quotaCmd := pipe.Get(ctx, quotaKey)
 	usageCmd := pipe.Get(ctx, usageKey)
+	lifetimeCmd := pipe.Get(ctx, lifetimeKey)
 	pauseCmd := pipe.Get(ctx, pauseKey)
 	totalSpendPauseCmd := pipe.Get(ctx, totalSpendPauseKey)
 	_, err := pipe.Exec(ctx)
 	if err != nil && err != redis.Nil {
 		slog.Warn("quota redis pipeline error, failing closed", "error", err, "org_id", orgID)
 		return pipeline.ResultError(&models.APIError{
-			Status:  http.StatusServiceUnavailable,
-			Type:    models.ErrTypeServer,
-			Code:    "budget_state_unavailable",
-			Message: "Unable to verify organization quota and spend-cap state. Retry shortly.",
+			Status:     http.StatusServiceUnavailable,
+			Type:       models.ErrTypeServer,
+			Code:       "budget_state_unavailable",
+			Message:    "Unable to verify organization quota and spend-cap state. Retry shortly.",
+			RetryAfter: "1",
 		})
 	}
 
@@ -110,7 +114,13 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	}
 
 	var current int64
-	if usageVal, err := usageCmd.Result(); err == nil {
+	// Prefer the lifetime counter over the monthly key when EE has written it,
+	// so a Developer org's allowance does not reset at the month boundary.
+	if lifetimeVal, err := lifetimeCmd.Result(); err == nil && strings.TrimSpace(lifetimeVal) != "" {
+		if f, parseErr := strconv.ParseFloat(strings.TrimSpace(lifetimeVal), 64); parseErr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			current = int64(f)
+		}
+	} else if usageVal, err := usageCmd.Result(); err == nil {
 		if f, parseErr := strconv.ParseFloat(strings.TrimSpace(usageVal), 64); parseErr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 			current = int64(f)
 		}
@@ -121,7 +131,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 			Status:  http.StatusTooManyRequests,
 			Type:    models.ErrTypeRateLimit,
 			Code:    "quota_exceeded",
-			Message: fmt.Sprintf("Free tier gateway request limit reached (%d / %d). Upgrade to Pay-as-you-go for unlimited requests.", current, limit),
+			Message: fmt.Sprintf("Free tier gateway request limit reached (%d / %d). Upgrade to a paid plan or add credits to continue.", current, limit),
 		})
 	}
 

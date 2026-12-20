@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "blackline"
-version: "1.0.0"
+version: "1.0.1"
 name: "BlackLine"
 description: "Enterprise financial close platform automating account reconciliations, tasks, and journal matching."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.blackline.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.blackline.com/"

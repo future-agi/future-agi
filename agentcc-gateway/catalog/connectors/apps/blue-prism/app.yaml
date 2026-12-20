@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "blue-prism"
-version: "1.0.0"
+version: "1.0.1"
 name: "SS&C Blue Prism"
 description: "Enterprise RPA digital worker platform for sessions, schedules, and work queues."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://bpdocs.blueprism.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://bpdocs.blueprism.com"

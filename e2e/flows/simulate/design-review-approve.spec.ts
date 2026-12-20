@@ -9,6 +9,8 @@ const ENVIRONMENTS = '/simulate/api/harness-environments';
 // Button and line copy from frontend/.../designReview/designReview.constants.js (REVIEW_COPY).
 const APPROVE = 'Approve and build';
 const removeNamed = (name: string) => `Remove ${name}`;
+const AGENT_STILL_CALLS = "Your agent still calls it, so the world won't answer and those calls fail. Keep it unless you're testing that.";
+const REMOVE_ANYWAY = 'Remove anyway';
 // A removed item keeps its row, marked Removed, with its own Undo (REVIEW_COPY.removed).
 const REMOVED = 'Removed';
 // Rule buttons name the rule by its place: REVIEW_COPY.editNamed(REVIEW_COPY.ruleN(1)).
@@ -65,7 +67,8 @@ test('SIM-E2E-051: a person reviews a read design, removes and restores items, r
                     'the approved design is stored on the environment, apart from the copy the review opened with',
                     'the design read back after approval marks notify removed, holds the new rule-1 wording, '
                       + 'and is approved'],
-    browserChecks: ['notify stays in its place, marked Removed, with its own Undo instead of Remove',
+    browserChecks: ['removing an agent-called tool warns before confirming with Remove anyway',
+                    'notify stays in its place, marked Removed, with its own Undo instead of Remove',
                     'both removals show on their own rows, each with its own Undo',
                     'undoing the first removal brings Change address back and leaves notify with its own Undo',
                     'a rule over 2000 characters says so, keeps every character, and cannot be saved',
@@ -100,6 +103,10 @@ test('SIM-E2E-051: a person reviews a read design, removes and restores items, r
 
   await test.step('browser: remove notify from the design', async () => {
     await page.getByRole('button', { name: removeNamed('notify') }).click({ timeout: UI_READY });
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText(AGENT_STILL_CALLS, { exact: true })).toBeVisible({ timeout: UI_READY });
+    await dialog.getByRole('button', { name: REMOVE_ANYWAY, exact: true }).click({ timeout: UI_READY });
+    await expect(dialog).toHaveCount(0, { timeout: UI_READY });
     await expect(page.getByRole('button', { name: removeNamed('notify') })).toHaveCount(0, { timeout: UI_READY });
     await expect(page.getByRole('button', { name: removeNamed('issue_refund') }).first())
       .toBeVisible({ timeout: UI_READY });
@@ -162,11 +169,15 @@ test('SIM-E2E-051: a person reviews a read design, removes and restores items, r
   });
 
   await test.step('storage: the review is approved with both changes and its own stored design', async () => {
-    const rows = await probe.pg<{ review: StoredReview }>(
-      `SELECT payload->'metadata'->'design_review' AS review FROM ${JOBS_TABLE} WHERE id = $1`,
+    const rows = await probe.pg<{ review: StoredReview; stored: boolean }>(
+      `SELECT j.payload->'metadata'->'design_review' AS review, a.id IS NOT NULL AS stored FROM ${JOBS_TABLE} j
+         LEFT JOIN simulate_code_archive a ON a.organization_id = j.organization_id AND a.workspace_id = j.workspace_id
+          AND NOT a.deleted AND a.repository = j.payload->'source'->>'repository' AND a.commit_sha = j.payload->'source'->>'commit_sha'
+        WHERE j.id = $1`,
       [seed.environmentId],
     );
     expect(rows).toHaveLength(1);
+    expect(rows[0].stored, 'the approved build pins a stored source in its workspace').toBe(true);
     const { review } = rows[0];
     expect(review.status).toBe('approved');
     expect(review.edits.map(({ op, kind, id, text }) => ({ op, kind, id, text })))

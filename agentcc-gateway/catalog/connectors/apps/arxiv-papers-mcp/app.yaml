@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "arxiv-papers-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "arXiv Preprints MCP"
 description: "Search and fetch full-text scientific preprints across CS, physics, and math via arXiv MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://info.arxiv.org/help/api/index.html"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://info.arxiv.org/help/api/index.html"

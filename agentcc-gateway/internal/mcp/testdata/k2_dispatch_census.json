@@ -75,9 +75,9 @@
     "count": 1,
     "reason": "Account pool live model discovery HTTP dispatch"
   },
-  "internal/alerting/alerting.go|*WebhookChannel.Send|Do": {
+  "internal/alerting/alerting.go|*WebhookChannel.Deliver|Do": {
     "count": 1,
-    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+    "reason": "Alert webhook delivery; moved from Send, which now wraps Deliver so a test notification can report the destination status. Still the one sender."
   },
   "internal/auth/sync.go|SyncKeysFromControlPlane|AuthorizationSet": {
     "count": 1,
@@ -159,11 +159,11 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/cache/semantic_pinecone.go|*PineconeBackend.Search|Do": {
+  "internal/cache/semantic_pinecone.go|*PineconeBackend.search|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/cache/semantic_pinecone.go|*PineconeBackend.Set|Do": {
+  "internal/cache/semantic_pinecone.go|*PineconeBackend.set|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
@@ -171,19 +171,19 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/cache/semantic_qdrant.go|*QdrantBackend.Search|Do": {
-    "count": 1,
-    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
-  },
-  "internal/cache/semantic_qdrant.go|*QdrantBackend.Set|Do": {
-    "count": 1,
-    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
-  },
   "internal/cache/semantic_qdrant.go|*QdrantBackend.ensureCollection|Do": {
     "count": 2,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/cache/semantic_qdrant.go|*QdrantBackend.ensureScopeIndex|Do": {
+  "internal/cache/semantic_qdrant.go|*QdrantBackend.ensureKeywordIndex|Do": {
+    "count": 1,
+    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+  },
+  "internal/cache/semantic_qdrant.go|*QdrantBackend.search|Do": {
+    "count": 1,
+    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+  },
+  "internal/cache/semantic_qdrant.go|*QdrantBackend.set|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
@@ -191,23 +191,23 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
-  "internal/cache/semantic_weaviate.go|*WeaviateBackend.Search|Do": {
-    "count": 1,
-    "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
-  },
-  "internal/cache/semantic_weaviate.go|*WeaviateBackend.Set|Do": {
-    "count": 1,
-    "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
-  },
   "internal/cache/semantic_weaviate.go|*WeaviateBackend.ensureClass|Do": {
     "count": 2,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
-  "internal/cache/semantic_weaviate.go|*WeaviateBackend.ensureScopeProperty|Do": {
+  "internal/cache/semantic_weaviate.go|*WeaviateBackend.ensureProperty|Do": {
+    "count": 1,
+    "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
+  },
+  "internal/cache/semantic_weaviate.go|*WeaviateBackend.search|Do": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
   "internal/cache/semantic_weaviate.go|*WeaviateBackend.setAuth|AuthorizationSet": {
+    "count": 1,
+    "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
+  },
+  "internal/cache/semantic_weaviate.go|*WeaviateBackend.set|Do": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
@@ -294,6 +294,18 @@
   "internal/connectortriggers/delivery.go|*Sender.Send|Do": {
     "count": 1,
     "reason": "Trigger delivery sends a dedicated HMAC-signed event to the bound HTTPS receiver with public-address dialing and no redirects, not an MCP personal credential; exact function/count only."
+  },
+  "internal/connectortriggers/gmail_poller.go|*GmailPollAdapter.doGmailJSON|AuthorizationSet": {
+    "count": 1,
+    "reason": "Gmail poll trigger adapter sets short-lived OAuth2 Bearer header fetched per poll cycle from GmailTokenSource on outbound Gmail API requests; exact function/count only."
+  },
+  "internal/connectortriggers/gmail_poller.go|*GmailPollAdapter.doGmailJSON|Do": {
+    "count": 1,
+    "reason": "Gmail poll trigger adapter calls Gmail REST v1 profile/history/messages endpoints via SSRF-guarded public-address HTTP client with no redirects; exact function/count only."
+  },
+  "internal/connectortriggers/poll_control_plane.go|*HTTPPollControlPlane.doJSON|Do": {
+    "count": 1,
+    "reason": "Production connector trigger poll control plane calls Django internal poll-targets and upstream-token endpoints exclusively with X-Agentcc-MCP-Internal (never Authorization or admin token), bounded timeout/body size, and no redirects; exact function/count only."
   },
   "internal/guardrails/external/crowdstrike.go|*crowdstrikeAdapter.getToken|Do": {
     "count": 1,
@@ -671,6 +683,14 @@
     "count": 1,
     "reason": "Existing OpenAI provider credential attachment on the Responses GET that retrieves a background answer from the same provider instance (provider-owned key, as CreateResponse), not an MCP connector credential; its send goes through Provider.do; exact function/count only."
   },
+  "internal/providers/registry.go|getModels|AuthorizationSet": {
+    "count": 1,
+    "reason": "Startup model discovery and connectivity probe for a config.yaml provider: sets only that provider's operator-configured key, and only when one is set, as a bearer token on GET /v1/models at the provider's own configured base URL; not an MCP connector credential; exact function/count only."
+  },
+  "internal/providers/registry.go|getModels|Do": {
+    "count": 1,
+    "reason": "Startup model discovery and connectivity probe send: one GET /v1/models to a config.yaml provider's own configured base URL under the probe's client timeout, carrying at most that provider's operator-configured key; not an MCP connector send; exact function/count only."
+  },
   "internal/providers/speech/speech.go|<package>|AuthorizationSet": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
@@ -678,6 +698,14 @@
   "internal/providers/systemone/systemone.go|*Provider.SystemOne|Do": {
     "count": 1,
     "reason": "c2.6 existing structured-decisions provider HTTP send, not a personal MCP connector send; exact function/count only."
+  },
+  "internal/providers/twelvelabs/twelvelabs.go|*Provider.ChatCompletion|Do": {
+    "count": 1,
+    "reason": "TwelveLabs Pegasus analyze HTTP dispatch; provider API key in the x-api-key header"
+  },
+  "internal/providers/twelvelabs/twelvelabs.go|*Provider.embedText|Do": {
+    "count": 1,
+    "reason": "TwelveLabs Marengo embed HTTP dispatch; provider API key in the x-api-key header"
   },
   "internal/providers/video/byteplus/adapter.go|*Adapter.Fetch|Do": {
     "count": 1,
@@ -815,13 +843,13 @@
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
-  "internal/redisstate/credits.go|*CreditStore.GetBalance|Do": {
-    "count": 1,
-    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
-  },
   "internal/redisstate/credits.go|*CreditStore.HasBalance|Do": {
     "count": 1,
     "reason": "Redis circuit breaker Do call for credit balance check"
+  },
+  "internal/redisstate/credits.go|*CreditStore.LookupBalance|Do": {
+    "count": 1,
+    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
   "internal/redisstate/credits.go|*CreditStore.ReleaseKeyHold|Do": {
     "count": 1,
@@ -891,13 +919,29 @@
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
+  "internal/redisstate/license.go|*LicenseStore.ReleaseMonthlyUsage|Do": {
+    "count": 1,
+    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
+  },
+  "internal/redisstate/license.go|*LicenseStore.ReserveMonthlyUsage|Do": {
+    "count": 1,
+    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
+  },
   "internal/redisstate/license.go|*LicenseStore.SessionActive|Do": {
+    "count": 1,
+    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
+  },
+  "internal/redisstate/license.go|*LicenseStore.SettleMonthlyUsage|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
   "internal/redisstate/managedcredits.go|*ManagedCreditStore.run|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
+  },
+  "internal/redisstate/mcp_billing.go|mcpBillingRedisDo|Do": {
+    "count": 1,
+    "reason": "Redis circuit-breaker Do wrapper for durable MCP pending settlements and per-key in-flight billing holds on the gateway's own Redis; sends no caller, provider, or platform credential. Exact function/count only."
   },
   "internal/redisstate/mcpapprovals.go|*MCPApprovalStore.do|Do": {
     "count": 1,
@@ -911,13 +955,25 @@
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
+  "internal/redisstate/ratelimit_lease.go|*RateLimiter.AcquireN|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client (atomic multi-scope in-flight concurrency leases); keys and expiry scores only, no provider, customer or platform credential."
+  },
   "internal/redisstate/ratelimit_lease.go|*RateLimiter.Acquire|Do": {
     "count": 1,
     "reason": "The gateway's own Redis client (per-key in-flight lease); keys and values only, no provider, customer or platform credential."
   },
+  "internal/redisstate/ratelimit_lease.go|*RateLimiter.ReleaseN|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client (batched multi-scope in-flight lease release); keys and lease IDs only, no provider, customer or platform credential."
+  },
   "internal/redisstate/ratelimit_lease.go|*RateLimiter.Release|Do": {
     "count": 1,
     "reason": "The gateway's own Redis client (per-key in-flight lease); keys and values only, no provider, customer or platform credential."
+  },
+  "internal/redisstate/ratelimit_lease.go|*RateLimiter.RenewN|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client (multi-scope lease TTL keepalive); keys and expiry scores only, no provider, customer or platform credential."
   },
   "internal/redisstate/ratelimit_multi.go|*RateLimiter.AllowN|Do": {
     "count": 1,
@@ -926,6 +982,14 @@
   "internal/redisstate/ratelimit_multi.go|*RateLimiter.Settle|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
+  },
+  "internal/redisstate/ratelimit_usage.go|*RateLimiter.ReadCounters|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client (bounded rate-limit counter read via MGET); keys and integer counts only, no provider, customer or platform credential."
+  },
+  "internal/redisstate/ratelimit_usage.go|*RateLimiter.ReadLeases|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client (bounded active concurrency lease count via ZCOUNT); keys and integer counts only, no provider, customer or platform credential."
   },
   "internal/redisstate/ratelimit_window.go|*RateLimiter.AllowWindow|Do": {
     "count": 1,
@@ -1050,6 +1114,14 @@
   "internal/server/mcp_search_embedding.go|searchAdmission|Do": {
     "count": 1,
     "reason": "Redis wrapper Do, no credential (key ID is not secret): searchAdmission runs the per-org fixed-window quota script (EVAL) on the gateway's own Redis at key agentcc:mcp-search:<sha256(org)>; it sends no key and no key ID. Exact function/count only."
+  },
+  "internal/server/routes_account_pools.go|pushRefreshedOAuthCredentialsToControlPlane|Do": {
+    "count": 1,
+    "reason": "Account pool OAuth token refresh mirrors rotated credentials back to the Future AGI control plane using X-Agentcc-Admin-Token; not an MCP personal-grant sender."
+  },
+  "internal/server/routes_account_pools.go|rehydrateAccountPoolOnce|Do": {
+    "count": 1,
+    "reason": "Account pool startup rehydration fetches durable pool state from the Future AGI control plane using X-Agentcc-Admin-Token; not an MCP personal-grant sender."
   },
   "internal/server/run_charges.go|*redisRunCharges.Put|Do": {
     "count": 1,

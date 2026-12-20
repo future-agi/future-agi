@@ -105,7 +105,7 @@ export default function CiConfig({
     <Stack spacing={1} data-testid="ci-config">
       <Stack direction="row" alignItems="center" gap={1}>
         <Iconify
-          icon="mdi:source-branch-check"
+          icon="solar:git-branch-linear"
           width={16}
           sx={{ color: "text.secondary" }}
         />
@@ -177,7 +177,9 @@ export default function CiConfig({
                 key={f.fileName}
                 size="small"
                 variant="outlined"
-                startIcon={<Iconify icon="mdi:download" width={14} />}
+                startIcon={
+                  <Iconify icon="solar:download-minimalistic-linear" width={14} />
+                }
                 onClick={() => downloadText(f.fileName, f.text)}
                 data-testid="ci-commit-download"
                 sx={{ typography: "s2" }}

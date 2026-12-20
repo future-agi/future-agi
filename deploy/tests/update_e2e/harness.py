@@ -664,8 +664,14 @@ def write_deployment_files(root: Path, *, registry: str, prefix: str, variant: s
         path.write_text(text, encoding="utf-8")
 
 
+E2E_OPERATOR_PEPPER = "e2e-operator-pepper-0123456789abcdef0123456789abcdef"
+E2E_OPERATOR_EXECUTOR_TOKEN = "e2e-operator-executor-token-0123456789abcdef0123456789abcdef"
+
+
 def env_lines(project: str, *, version: Optional[str], backend_port: int, frontend_port: int,
-              secret: str, extra: Iterable[str] = ()) -> str:
+              secret: str, extra: Iterable[str] = (),
+              pepper: Optional[str] = E2E_OPERATOR_PEPPER,
+              executor_token: Optional[str] = E2E_OPERATOR_EXECUTOR_TOKEN) -> str:
     """A .env like the one ./bin/install writes. version=None leaves
     FUTURE_AGI_VERSION out entirely; "" keeps an empty (follow :latest) key."""
 
@@ -676,6 +682,8 @@ def env_lines(project: str, *, version: Optional[str], backend_port: int, fronte
         "",
         "# --- secrets -----------------------------------------------------------",
         f"SECRET_KEY={secret}",
+        *([f"FI_API_SECRET_PEPPER={pepper}"] if pepper is not None else []),
+        *([f"CODE_EXECUTOR_API_TOKEN={executor_token}"] if executor_token is not None else []),
         f'PG_PASSWORD="e2e pg password {secret[-8:]}"',
         "EXTRA_SETTING=kept byte for byte # with a trailing comment",
         "",

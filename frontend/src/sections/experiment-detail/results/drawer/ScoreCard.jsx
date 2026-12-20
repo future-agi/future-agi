@@ -243,7 +243,7 @@ const ScoreCard = ({
           aria-label="Close score card"
           onClick={onClose}
         >
-          <Iconify icon="mdi:close" width={16} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       </Stack>
 
@@ -343,7 +343,7 @@ const ScoreCard = ({
           }}
         >
           <Iconify
-            icon="mdi:account-outline"
+            icon="solar:user-linear"
             width={16}
             sx={{ color: "text.secondary" }}
           />
@@ -401,7 +401,7 @@ const ScoreCard = ({
               }}
               sx={{ p: 0.25 }}
             >
-              <Iconify icon="basil:copy-outline" width={14} />
+              <Iconify icon="solar:copy-linear" width={14} />
             </IconButton>
           </Stack>
           <ReasonText text={reason} />
@@ -444,7 +444,7 @@ const ScoreCard = ({
               disabled={!evalTraceId}
               onClick={() => setEvalTraceOpen(true)}
               data-testid="score-card-eval-trace"
-              endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+              endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
               sx={{ typography: "s2" }}
             >
               Eval trace
@@ -463,7 +463,7 @@ const ScoreCard = ({
           <Button
             size="small"
             variant="outlined"
-            startIcon={<Iconify icon="mdi:pencil-outline" width={14} />}
+            startIcon={<Iconify icon="solar:pen-linear" width={14} />}
             onClick={() => setEditing(true)}
             disabled={!canOverride}
           >

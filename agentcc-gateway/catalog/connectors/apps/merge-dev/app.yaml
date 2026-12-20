@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "merge-dev"
-version: "1.0.0"
+version: "1.0.1"
 name: "Merge"
 description: "Unified B2B API platform syncing linked customer HRIS, ATS, CRM, and tickets."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.merge.dev"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.merge.dev"

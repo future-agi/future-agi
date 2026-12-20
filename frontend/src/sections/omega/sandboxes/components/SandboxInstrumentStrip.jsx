@@ -123,6 +123,30 @@ function formatObservedWindow(timestampsMs, explicitWindow) {
   return `Last ${days}d`;
 }
 
+function trimmedStatement(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/**
+ * Isolation wording for the strip. Prefers the observed per-sandbox provider
+ * statements of the rows in scope (running rows, or every live row when none
+ * run). The list-level provider describes the deployment default (default size
+ * and network policy), not the observed fleet, so it is only shown when rows
+ * report nothing and always labelled as the deployment default.
+ */
+function describeIsolation(scopeSandboxes, listProvider) {
+  const rowStatements = scopeSandboxes.map((s) =>
+    trimmedStatement(s?.provider?.isolationStatement),
+  );
+  const distinct = [...new Set(rowStatements.filter(Boolean))];
+  if (distinct.length > 1) return "Isolation varies by sandbox";
+  if (distinct.length === 1 && rowStatements.every(Boolean)) {
+    return distinct[0];
+  }
+  const deploymentDefault = trimmedStatement(listProvider?.isolationStatement);
+  return deploymentDefault ? `Deployment default: ${deploymentDefault}` : "";
+}
+
 /**
  * Compact KPI strip for Sandboxes derived strictly from live sandbox records
  * and provider metadata. Hidden when there are no live sandboxes, omits cold-start
@@ -143,17 +167,10 @@ export default function SandboxInstrumentStrip({
   const runningCount = runningList.length;
   const stoppedCount = liveSandboxes.filter(isStoppedSandbox).length;
 
-  const isolationStatement =
-    (typeof provider?.isolationStatement === "string" &&
-      provider.isolationStatement.trim()) ||
-    liveSandboxes
-      .map((s) =>
-        typeof s?.provider?.isolationStatement === "string"
-          ? s.provider.isolationStatement.trim()
-          : "",
-      )
-      .find(Boolean) ||
-    "";
+  const isolationStatement = describeIsolation(
+    runningCount > 0 ? runningList : liveSandboxes,
+    provider,
+  );
 
   let totalCpu = 0;
   let reportedCpuCount = 0;
@@ -255,7 +272,7 @@ export default function SandboxInstrumentStrip({
     },
     {
       id: "compute",
-      label: "Compute Active",
+      label: "Compute active",
       value: computeText,
       sub: computeSub,
       dotColor: "primary.main",
@@ -269,7 +286,7 @@ export default function SandboxInstrumentStrip({
       coldStartEntries.length;
     cards.push({
       id: "cold-start",
-      label: "Avg Cold Start",
+      label: "Avg cold start",
       value: formatDurationMs(avgMs),
       sub: `${observedWindow} · ${coldStartEntries.length} sandbox${coldStartEntries.length === 1 ? "" : "es"}`,
       dotColor: "info.main",

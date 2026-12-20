@@ -7,6 +7,7 @@ is replaced, by a task that waits until it is stopped.
 
 import asyncio
 from unittest.mock import patch
+from urllib.parse import quote
 
 import pytest
 from asgiref.sync import sync_to_async
@@ -57,7 +58,9 @@ def falcon_environment(settings):
 async def open_falcon_socket(user, workspace):
     token = await sync_to_async(lambda: issue_tokens(user)["access"])()
     socket = WebsocketCommunicator(
-        APPLICATION, f"/ws/falcon-ai/?token={token}&workspace_id={workspace.pk}"
+        APPLICATION,
+        f"/ws/falcon-ai/?workspace_id={workspace.pk}",
+        subprotocols=["fi.auth.v1", f"bearer.{quote(token, safe='')}"],
     )
     connected, code = await socket.connect(timeout=10)
     assert connected, code
@@ -282,7 +285,8 @@ def test_logout_closes_the_falcon_socket_and_stops_its_run(falcon_environment):
     async def open_with(token):
         socket = WebsocketCommunicator(
             APPLICATION,
-            f"/ws/falcon-ai/?token={token}&workspace_id={workspace.pk}",
+            f"/ws/falcon-ai/?workspace_id={workspace.pk}",
+            subprotocols=["fi.auth.v1", f"bearer.{quote(token, safe='')}"],
         )
         connected, code = await socket.connect(timeout=10)
         assert connected, code

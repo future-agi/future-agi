@@ -5,7 +5,6 @@ import {
   Box,
   Button,
   ButtonBase,
-  Drawer,
   IconButton,
   Skeleton,
   Stack,
@@ -13,9 +12,12 @@ import {
 } from "@mui/material";
 import { useNavigate } from "react-router";
 import Iconify from "src/components/iconify";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { EvidenceQuote } from "./Citation";
+import SideDrawer from "src/components/side-drawer";
 import { useCitedImage, useRunUnit } from "./insightsApi";
+import { citedInCategory, citedLine, refForUnit } from "./insightsCitations";
 import { categoriesFor } from "./insightsDistribution";
 import {
   evidenceRanges,
@@ -112,6 +114,31 @@ function withSpeakers(text, brokeAt) {
   parts.push(text.slice(at));
   return parts;
 }
+
+// A "[Turn 2]" marker at the start of a line.
+const TURN_MARK = /(^|\n)\[Turn (\d+)\]/g;
+
+// The turns the content holds: its "[Turn N]" markers or, without any, the
+// lines of its most frequent speaker. A speaker can take more than one line
+// in a turn, so a whole conversation is never counted short. Null when it
+// has neither, so there is nothing to count.
+function turnsShown(content) {
+  const marked = [...content.matchAll(TURN_MARK)].length;
+  if (marked) return marked;
+  const lines = new Map();
+  for (const match of content.matchAll(SPEAKER)) {
+    lines.set(match[4], (lines.get(match[4]) || 0) + 1);
+  }
+  return lines.size ? Math.max(...lines.values()) : null;
+}
+
+// Content with fewer turns than the unit has is an excerpt of it; content
+// whose turns can't be counted is not called one.
+const isExcerpt = (content, turns) => {
+  if (!Number.isFinite(turns)) return false;
+  const shown = turnsShown(content);
+  return shown !== null && shown < turns;
+};
 
 // A long conversation opens with the end of the turn before the one where it
 // broke still in view, so it reads as the middle of something.
@@ -328,6 +355,7 @@ CitedImage.propTypes = {
 export default function ExamplePanel({ open, unitId, onClose }) {
   const navigate = useNavigate();
   const report = useReport();
+  const { inHub } = useInsightsHub();
   const query = useRunUnit(report.runId, open ? unitId : null, {
     content: true,
   });
@@ -353,6 +381,10 @@ export default function ExamplePanel({ open, unitId, onClose }) {
     (data?.summary ? highlightTitle({ summary: data.summary }) : "") ||
     data?.unit_id;
   const content = typeof data?.content === "string" ? data.content : "";
+  // In the hub, content holding fewer turns than the unit has is called an
+  // excerpt, not the conversation.
+  const excerpt =
+    inHub && unit !== "traces" && isExcerpt(content, data?.metrics?.turns);
   // Quotes are marked in the content where they are found and listed when
   // not; an image (v2 media evidence) is always shown on its own.
   const quotes = evidence.filter((item) => item?.quote);
@@ -361,15 +393,36 @@ export default function ExamplePanel({ open, unitId, onClose }) {
   );
   const loose = content ? unplacedEvidence(content, quotes) : quotes;
   const metrics = metricParts(data?.metrics, unit);
+  // In the hub a cited example is named by its number, says why it was
+  // picked, and leads on to others cited from its category.
+  const ref = inHub ? refForUnit(report.refIndex, unitId) : null;
+  const heading = ref !== null ? `Example #${ref}` : `Example ${noun}`;
+  // "Session ID", "Trace ID", "User ID".
+  const idLabel = `${noun.charAt(0).toUpperCase()}${noun.slice(1)} ID`;
+  const reason = inHub ? preview?.reason : "";
+  const topOf = (id) => {
+    const category = report.categoriesById?.get(id);
+    if (!category) return id;
+    return category.level === 2 ? category.parent_id : category.id;
+  };
+  const related =
+    inHub && data
+      ? citedInCategory(report.refIndex, report.previews, {
+          unitId,
+          categoryIds: [data.category_id, data.sub_category_id],
+          topOf,
+        })
+      : [];
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
+      overlay
       open={open}
       onClose={onClose}
       PaperProps={{
-        sx: { width: EXAMPLE_PANEL_WIDTH, maxWidth: "100vw" },
-        "aria-label": `Example ${noun}`,
+        sx: { width: EXAMPLE_PANEL_WIDTH },
+        "aria-label": heading,
       }}
     >
       <Stack sx={{ height: "100%" }}>
@@ -390,7 +443,7 @@ export default function ExamplePanel({ open, unitId, onClose }) {
             fontWeight="fontWeightMedium"
             sx={{ flex: 1 }}
           >
-            Example {noun}
+            {heading}
           </Typography>
           <IconButton aria-label="Close example" onClick={onClose} size="small">
             <Iconify icon="solar:close-linear" width={18} />
@@ -429,6 +482,22 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                     .filter(Boolean)
                     .join(" · ")}
                 </Typography>
+                {inHub && data.unit_id && (
+                  <Box sx={{ mt: 1 }}>
+                    <Label>{idLabel}</Label>
+                    <Typography
+                      variant="caption"
+                      component="div"
+                      data-testid="example-unit-id"
+                      sx={{
+                        fontFamily: "ui-monospace, SFMono-Regular, monospace",
+                        overflowWrap: "anywhere",
+                      }}
+                    >
+                      {data.unit_id}
+                    </Typography>
+                  </Box>
+                )}
                 {path.length > 0 && (
                   <Stack
                     direction="row"
@@ -476,6 +545,15 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                 <Typography variant="body2" sx={{ typography: "s1_2" }}>
                   {data.summary}
                 </Typography>
+              )}
+
+              {reason && (
+                <Box>
+                  <Label>Why it was picked</Label>
+                  <Typography variant="body2" sx={{ typography: "s1_2" }}>
+                    {reason}
+                  </Typography>
+                </Box>
               )}
 
               {data.lens_answer && data.lens_answer !== data.summary && (
@@ -540,6 +618,52 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                 </Box>
               )}
 
+              {related.length > 0 && (
+                <Box component="nav" aria-label="More from this category">
+                  <Label>More from this category</Label>
+                  <Stack spacing={0.25}>
+                    {related.map((item) => (
+                      <ButtonBase
+                        key={item.n}
+                        onClick={() => report.openExample(item.unitId)}
+                        sx={{
+                          justifyContent: "flex-start",
+                          gap: 1,
+                          py: 0.5,
+                          px: 0.5,
+                          mx: -0.5,
+                          borderRadius: "4px",
+                          textAlign: "left",
+                          "&:hover": { bgcolor: "action.hover" },
+                          "&.Mui-focusVisible": {
+                            outline: "2px solid",
+                            outlineColor: "border.focus",
+                            outlineOffset: -2,
+                          },
+                        }}
+                      >
+                        <Typography
+                          variant="caption"
+                          fontWeight={600}
+                          color="text.secondary"
+                          sx={{ fontVariantNumeric: "tabular-nums" }}
+                        >
+                          #{item.n}
+                        </Typography>
+                        <Typography
+                          variant="body2"
+                          component="span"
+                          noWrap
+                          sx={{ typography: "s1", minWidth: 0 }}
+                        >
+                          {citedLine(report.previews, item.unitId)}
+                        </Typography>
+                      </ButtonBase>
+                    ))}
+                  </Stack>
+                </Box>
+              )}
+
               {content ? (
                 <Box>
                   <Stack
@@ -548,7 +672,11 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                     justifyContent="space-between"
                   >
                     <Label>
-                      {unit === "traces" ? "Trace" : "Conversation"}
+                      {unit === "traces"
+                        ? "Trace"
+                        : excerpt
+                          ? "Excerpt"
+                          : "Conversation"}
                     </Label>
                     {quotes.length > loose.length && (
                       <Typography variant="caption" color="text.secondary">
@@ -639,7 +767,7 @@ export default function ExamplePanel({ open, unitId, onClose }) {
           </Stack>
         )}
       </Stack>
-    </Drawer>
+    </SideDrawer>
   );
 }
 

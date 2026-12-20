@@ -233,6 +233,68 @@ def test_pre_session_tools_matches_in_session_and_caches(
     assert _call(trainer, "post", "/delete_session", sid).status_code == 200
 
 
+def test_pre_session_tools_answers_a_named_error_when_the_sandbox_cannot_start(
+    trainer, ors_lock, provider, monkeypatch
+):
+    """OME-2209: with no working sandbox provider, discovery used to answer a retryable
+    "starting" forever and boot a new sandbox on every poll. A boot failure is now
+    negative-cached: the next call returns the session path's terminal named error and
+    repeated calls start no new boots."""
+    from simulate.services import hosted_sandbox
+    from simulate.services.hosted_sandbox.base import SandboxProviderUnavailableError
+
+    boots = []
+
+    def unavailable():
+        boots.append(1)
+        raise SandboxProviderUnavailableError("No module named 'daytona'")
+
+    monkeypatch.setattr(hosted_sandbox, "get_sandbox_provider", unavailable)
+
+    cold = trainer.get(f"{BASE}/{ENV}/tools")
+    assert cold.status_code == 503, cold.content
+    assert len(boots) == 1
+
+    for _ in range(3):
+        again = trainer.get(f"{BASE}/{ENV}/tools")
+        assert again.status_code == 503, again.content
+        body = again.json()
+        assert body["error"] == "sandbox_start_failed"
+        assert body["retryable"] is False
+        assert again.get("X-Backend-State") != "starting"
+    # No poll after the first starts another boot.
+    assert len(boots) == 1
+    assert not RlSession.no_workspace_objects.filter(
+        state__in=[RlSession.State.OPEN, RlSession.State.STARTING]
+    ).exists()
+
+
+def test_tools_discovery_negative_caches_a_retryable_refusal_as_retryable(
+    ors_lock, monkeypatch
+):
+    """A refusal that is itself retryable (a full organization) is cached for the backoff
+    and answered as retryable, not as a terminal failure."""
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    def full(*_args, **_kwargs):
+        raise HostedHarnessError(
+            "sandbox_capacity_reached",
+            "the organization holds its maximum sandboxes",
+            status_code=429,
+            retryable=True,
+        )
+
+    monkeypatch.setattr(rl_sessions, "open_session_for", full)
+    rl_sessions.run_tools_discovery(locked_version_id=str(ors_lock.id))
+
+    playable = rl_sessions.Playable.of(ors_lock)
+    with pytest.raises(HostedHarnessError) as refused:
+        rl_sessions._cached_or_negative(playable, "ors")
+    assert refused.value.code == "sandbox_capacity_reached"
+    assert refused.value.status_code == 429
+    assert refused.value.retryable is True
+
+
 def test_pre_session_tools_works_for_built_lock_and_matches_in_session(
     user, workspace, storage, provider, monkeypatch
 ):

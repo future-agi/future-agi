@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "procore"
-version: "1.0.0"
+version: "1.0.1"
 name: "Procore"
 description: "Manage commercial construction projects, RFIs, submittals, drawings, and punch lists in Procore."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.procore.com/reference/rest"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.procore.com/reference/rest"

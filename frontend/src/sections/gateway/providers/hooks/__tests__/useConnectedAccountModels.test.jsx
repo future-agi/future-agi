@@ -14,6 +14,7 @@ import useConnectedAccountModels, {
   parseConnectedModelKey,
   testConnectedModel,
 } from "../useConnectedAccountModels";
+import { useAccountPoolModels } from "../useAccountPools";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("src/utils/axios", () => ({ default: api }));
@@ -136,20 +137,28 @@ describe("normalizers never throw on foreign payloads", () => {
 describe("useConnectedAccountModels", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("loads connected accounts and models silently (no session-refresh path)", async () => {
+  it("loads connected accounts silently without calling gated /models route on dev", async () => {
     api.get.mockImplementation((url) =>
       Promise.resolve({ data: url.endsWith("/models") ? MODELS : POOLS }),
     );
     const { result } = renderHook(() => useConnectedAccountModels(), {
       wrapper,
     });
-    await waitFor(() => expect(result.current.connectedModels).toHaveLength(3));
+    await waitFor(() => expect(result.current.connectedModels).toHaveLength(2));
     expect(result.current.hasConnectedAccounts).toBe(true);
     expect(result.current.strategy).toBe("least_utilized");
     expect(result.current.groupedByProvider[0].providerLabel).toBe("OpenAI");
     expect(typeof result.current.testConnectedModel).toBe("function");
+    expect(api.get.mock.calls.some(([url]) => url.endsWith("/models"))).toBe(
+      false,
+    );
     for (const [, config] of api.get.mock.calls)
       expect(config._retry).toBe(true);
+  });
+
+  it("gates useAccountPoolModels behind POOL_MODELS_ROUTES_AVAILABLE even when enabled is true", () => {
+    renderHook(() => useAccountPoolModels({ enabled: true }), { wrapper });
+    expect(api.get).not.toHaveBeenCalled();
   });
 
   it("is empty, not an error, when the gateway refuses or is missing", async () => {

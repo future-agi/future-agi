@@ -25,6 +25,7 @@ import SectionTitle from "../components/SectionTitle";
 import {
   NAMING,
   deleteVirtualServerPatch,
+  extractDirectUserIds,
   toolCandidates,
   formFromEntry,
   mcpEndpoint,
@@ -129,9 +130,11 @@ export default function VirtualServerDrawer({
   baseUrl,
   serverIds,
   connectorIds = [],
+  trustedServers = [],
   tools,
   inventory = { known: true },
   keys,
+  groups = [],
   takenSlugs,
 }) {
   const { canEdit, disabledReason } = useGatewayAdmin();
@@ -205,6 +208,19 @@ export default function VirtualServerDrawer({
     [form, entry, tools],
   );
 
+  // Each candidate with what the gateway needs to decide its approval: its
+  // hints and whether its server's hints are trusted.
+  const approvalPreview = useMemo(() => {
+    const trusted = new Set(trustedServers);
+    return preview.map((tool) => ({
+      ref: tool.ref,
+      server: tool.server,
+      names: tool.approvalNames,
+      annotations: tool.annotations,
+      serverTrusted: trusted.has(tool.server),
+    }));
+  }, [preview, trustedServers]);
+
   const toolPatterns = useMemo(() => {
     const options = [];
     form.members.forEach((member) => {
@@ -234,10 +250,30 @@ export default function VirtualServerDrawer({
   if (entry?.overrides && Object.keys(entry.overrides).length) {
     kept.push(`${Object.keys(entry.overrides).length} tool overrides`);
   }
+  const groupLabels = useMemo(() => {
+    const labels = {};
+    (Array.isArray(groups) ? groups : []).forEach((group) => {
+      const id = String(group?.id ?? group?.value ?? group ?? "").trim();
+      if (!id) return;
+      labels[id] = group?.name || group?.label || id;
+    });
+    return labels;
+  }, [groups]);
+  const groupOptions = useMemo(
+    () => [
+      ...new Set([
+        ...Object.keys(groupLabels),
+        ...(Array.isArray(form.groups) ? form.groups : []),
+      ]),
+    ],
+    [groupLabels, form.groups],
+  );
+
   if (entry?.access?.rules?.length)
     kept.push(`${entry.access.rules.length} access rules`);
-  if (entry?.access?.users?.length)
-    kept.push(`${entry.access.users.length} user ids`);
+  const directUsers = extractDirectUserIds(entry?.access?.users);
+  if (directUsers.length)
+    kept.push(`${directUsers.length} user ids`);
 
   const endpoint =
     form.slug && !slugProblem ? mcpEndpoint(baseUrl, form.slug) : null;
@@ -494,7 +530,7 @@ export default function VirtualServerDrawer({
 
         <Field
           title="Who can use it"
-          note="With no keys or agents named, every key in the organization can."
+          note="With no keys, agents, or groups named, every key in the organization can."
         >
           <ListInput
             disabled={!canEdit}
@@ -511,6 +547,19 @@ export default function VirtualServerDrawer({
             onChange={set("agents")}
             options={[]}
             placeholder="The x-agentcc-agent-id a caller sends"
+          />
+          <ListInput
+            disabled={!canEdit}
+            label="Workspace groups / teams"
+            value={form.groups}
+            onChange={set("groups")}
+            options={groupOptions}
+            getOptionLabel={
+              Object.keys(groupLabels).length > 0
+                ? (id) => groupLabels[id] || id
+                : undefined
+            }
+            placeholder="Select workspace groups or enter a group id"
           />
           <FormControlLabel
             control={
@@ -541,6 +590,7 @@ export default function VirtualServerDrawer({
           <ApprovalPolicyFields
             policy={entry?.approval}
             disabled={!canEdit || patch.isPending}
+            toolsPreview={inventory.known ? approvalPreview : undefined}
             onChange={(approvalPatch, approvalError) =>
               setForm((prev) => ({ ...prev, approvalPatch, approvalError }))
             }
@@ -690,8 +740,10 @@ VirtualServerDrawer.propTypes = {
   baseUrl: PropTypes.string,
   serverIds: PropTypes.arrayOf(PropTypes.string).isRequired,
   connectorIds: PropTypes.arrayOf(PropTypes.string),
+  trustedServers: PropTypes.arrayOf(PropTypes.string),
   tools: PropTypes.array.isRequired,
   inventory: PropTypes.shape(ToolInventoryNotice.propTypes),
   keys: PropTypes.array.isRequired,
+  groups: PropTypes.array,
   takenSlugs: PropTypes.arrayOf(PropTypes.string).isRequired,
 };

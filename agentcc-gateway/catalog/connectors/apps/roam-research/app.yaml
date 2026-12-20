@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "roam-research"
-version: "1.0.0"
+version: "1.0.1"
 name: "Roam Research"
 description: "Bidirectional networked-thought note graph with daily pages and block backlinks."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://roamresearch.com/help"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://roamresearch.com/help"

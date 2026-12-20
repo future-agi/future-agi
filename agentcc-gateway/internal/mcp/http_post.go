@@ -80,6 +80,18 @@ func (s *Server) HandlePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The typed decode below matches member names ignoring case, so the
+	// envelope's reserved members are checked on the raw body first: an
+	// alias ("Method") or an alias beside the exact name is refused here.
+	if perr := protocol.CheckEnvelope(body); perr != nil {
+		if stateless {
+			writeProtocolError(w, json.RawMessage("null"), perr)
+			return
+		}
+		writeJSONRPCError(w, nil, ErrCodeInvalidRequest, perr.Message)
+		return
+	}
+
 	// Parse the JSON-RPC message.
 	var msg Message
 	if err := json.Unmarshal(body, &msg); err != nil {

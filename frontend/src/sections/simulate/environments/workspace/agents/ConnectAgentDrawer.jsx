@@ -36,13 +36,17 @@ import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import UiOnlyFlag from "../../components/UiOnlyFlag";
+import { uiOnlyText } from "../../uiOnlyText";
 import SyncVersionButton from "./SyncVersionButton";
 import { useConnectedAgentsInfinite } from "src/api/agents/connectedAgents";
 import { useInView } from "src/hooks/use-in-view";
 import { useDebounce } from "src/hooks/use-debounce";
 import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
 import ConnectSection from "../../buildDrawer/ConnectSection";
-import { connectItemsFor } from "../../buildDrawer/buildDrawerCatalog";
+import {
+  connectItemsFor,
+  connectNoteFor,
+} from "../../buildDrawer/buildDrawerCatalog";
 import useConnectWays from "../../buildDrawer/useConnectWays";
 import {
   ConnectModeContext,
@@ -688,7 +692,10 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
         onConnected: (agent) => {
           setSamples((s) => [agent, ...s]);
           enqueueSnackbar(
-            `UI only: ${agent.name} is connected as a sample agent.`,
+            uiOnlyText(
+              `UI only: ${agent.name} is connected as a sample agent.`,
+              `${agent.name} was added.`,
+            ),
             { variant: "info" },
           );
           connecting.onConnected?.(agent);
@@ -844,7 +851,7 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
                         severity="error"
                         sx={T12}
                         action={
-                          <Button
+                          <Button variant="outlined"
                             size="small"
                             color="inherit"
                             onClick={() => fitQuery.retry()}
@@ -991,6 +998,8 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
                   />
                 )}
                 availabilityNote={ways.note}
+                availabilityHint={ways.operatorHint}
+                channelNote={connectNoteFor(modality)}
                 head={false}
                 selectedId={pickedWay}
                 onPick={(item) => setConnecting((c) => ({ ...c, item }))}

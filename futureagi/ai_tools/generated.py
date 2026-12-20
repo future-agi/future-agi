@@ -14,6 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel as PydanticBaseModel
 
+from accounts.permissions import RefusesSupportSession
 from ai_tools import error_codes
 from ai_tools.base import BaseTool, EmptyInput, ToolContext, ToolResult
 from ai_tools.registry import registry as tool_registry
@@ -103,11 +104,18 @@ class GeneratedAPITool(BaseTool):
         return self._invoke(dict(params or {}), context)
 
     def _invoke(self, arguments: dict[str, Any], context: ToolContext) -> ToolResult:
+        if context.support_session and not self.is_read_only:
+            return ToolResult.error(
+                RefusesSupportSession.message,
+                data={"code": "support_session"},
+                error_code=error_codes.PERMISSION_DENIED,
+            )
         _ensure_urlconf_loaded_once()
         request_context = MCPRequestContext(
             user=context.user,
             organization=context.organization,
             workspace=context.workspace,
+            support_session=bool(context.support_session),
         )
         try:
             result = self._executor.execute_sync(
@@ -121,12 +129,13 @@ class GeneratedAPITool(BaseTool):
                 error_code=_error_code(exc.status_code, data),
             )
         except Exception as exc:
-            from ai_tools.error_codes import code_from_exception
+            from ai_tools.error_codes import public_tool_error
 
             logger.exception("Generated tool %s failed: %s", self.name, exc)
+            safe_msg, error_code = public_tool_error(exc)
             return ToolResult.error(
-                f"Tool execution failed: {exc}",
-                error_code=code_from_exception(exc),
+                safe_msg,
+                error_code=error_code,
             )
         return ToolResult(
             content=render_result(result),
@@ -252,6 +261,47 @@ def _fit_to_budget(result: Any, budget: int) -> tuple[Any, int, int] | None:
     return rebuild(items[:shown]), shown, len(items)
 
 
+def _strip_stale_exact_continuation(payload: Any) -> tuple[Any, bool]:
+    """Withhold exact-snapshot cursor metadata when rows were trimmed out.
+
+    A cursor signed for the full page starts after the last row the API
+    returned, not after the last row kept in the preview. Exposing it would
+    cause the caller to skip every omitted row.
+    """
+    if not isinstance(payload, dict):
+        return payload, False
+
+    stripped = False
+    updated = dict(payload)
+
+    metadata = updated.get("metadata")
+    if isinstance(metadata, dict) and (
+        metadata.get("next_cursor") is not None
+        or metadata.get("is_exact") is True
+        or metadata.get("snapshot_bound") is True
+    ):
+        new_meta = dict(metadata)
+        new_meta["next_cursor"] = None
+        new_meta["next_page_index"] = None
+        new_meta["is_exact"] = False
+        updated["metadata"] = new_meta
+        stripped = True
+
+    if (
+        updated.get("next_cursor") is not None
+        or updated.get("is_exact") is True
+        or updated.get("snapshot_bound") is True
+    ):
+        updated["next_cursor"] = None
+        if "next_page_index" in updated:
+            updated["next_page_index"] = None
+        if "is_exact" in updated:
+            updated["is_exact"] = False
+        stripped = True
+
+    return updated, stripped
+
+
 def render_result(result: Any) -> str:
     """Serialize an API result for the model. JSON keeps field names exact."""
     if result is None:
@@ -267,12 +317,23 @@ def render_result(result: Any) -> str:
         return text
 
     payload, shown, total = fitted
+    exact_cursor_withheld = False
+    if shown < total:
+        payload, exact_cursor_withheld = _strip_stale_exact_continuation(payload)
     text = _compact(payload)
     if shown < total:
-        text += (
-            f"\n[showing {shown} of {total} items — narrow the filters "
-            f"or fetch a specific id to see the rest]"
-        )
+        if exact_cursor_withheld:
+            text += (
+                f"\n[showing {shown} of {total} items — page was trimmed to fit so "
+                f"its exact continuation cursor was withheld to avoid skipping rows. "
+                f"Restart at page_index=0 with a smaller page_size (at most {shown}) "
+                f"to traverse every row without gaps]"
+            )
+        else:
+            text += (
+                f"\n[showing {shown} of {total} items — narrow the filters "
+                f"or fetch a specific id to see the rest]"
+            )
     return text
 
 

@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
@@ -204,7 +206,9 @@ const StartReviewDialog = ({
     );
   }, [open, initialMode, initialA, initialB, user?.id]);
 
-  const runsQ = useDatasetRuns(datasetId, { enabled: open });
+  const runsQ = useDatasetRuns(datasetId, {
+    enabled: open && isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list),
+  });
   const runs = useMemo(
     () =>
       (runsQ.data?.results ?? []).filter((r) =>

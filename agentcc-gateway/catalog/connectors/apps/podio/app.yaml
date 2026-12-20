@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "podio"
-version: "1.0.0"
+version: "1.0.1"
 name: "Podio"
 description: "Customizable collaborative workspaces, structured team apps, items, and comments."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.podio.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.podio.com"

@@ -740,7 +740,9 @@ def admit_input_request(
         if not ENV_NAME_RE.fullmatch(subject):
             _reject(job, "invalid_env_var_name", question_id=qid, question_type=qtype)
             return None
-        if ENV_DENYLIST.fullmatch(subject):
+        from simulate.credential_validation import is_reserved_environment_name
+
+        if ENV_DENYLIST.fullmatch(subject) or is_reserved_environment_name(subject):
             _reject(job, "denylisted_env_var", question_id=qid, question_type=qtype)
             return None
         try:
@@ -1224,6 +1226,91 @@ def _live_sandbox_for_job(job: HostedHarnessJob) -> Any | None:
         return None
 
 
+def _store_env_answer(
+    locked_job: HostedHarnessJob,
+    payload: dict[str, Any],
+    metadata: dict[str, Any],
+    env_name: str,
+    value: str,
+    user: Any,
+    *,
+    question_id: str,
+    secret: bool = True,
+) -> tuple[Any | None, list[str]]:
+    """Mint a secret ref and (when versioned) create a chained non-activated child version.
+
+    Mutates ``payload["agent"]["secret_refs"]`` and ``metadata["pending_agent_version_id"]``.
+    Returns ``(child_version, created_keys)``.
+    """
+    from simulate.credential_validation import is_reserved_environment_name
+    from simulate.services.harness_agent_versions import change_credentials
+    from simulate.services.harness_credentials import mint_secret_refs
+    from simulate.services.harness_versioning.versions import versioning_enabled
+
+    if ENV_DENYLIST.fullmatch(env_name) or is_reserved_environment_name(env_name):
+        raise HostedHarnessError(
+            "denylisted_env_var",
+            f"Environment variable {env_name!r} is reserved and cannot be supplied.",
+            status_code=422,
+        )
+
+    created_keys: list[str] = []
+    child_version = None
+    try:
+        refs = mint_secret_refs(
+            locked_job.organization, {env_name: value}, created=created_keys
+        )
+        if locked_job.agent_version_id and versioning_enabled():
+            child_version = change_credentials(
+                locked_job,
+                secret_values={env_name: value},
+                user=user,
+                activate=False,
+                parent=verified_pending_agent_version(locked_job),
+            )
+    except (
+        HostedHarnessError,
+        DatabaseError,
+        ValueError,
+        TypeError,
+        RuntimeError,
+        OSError,
+    ) as exc:
+        if created_keys:
+            HostedHarnessSecret.no_workspace_objects.filter(
+                organization=locked_job.organization,
+                name__in=created_keys,
+            ).delete()
+        logger.warning(
+            "build_secret_store_failed" if secret else "build_env_store_failed",
+            job_id=str(locked_job.id),
+            question_id=question_id,
+            error_type=type(exc).__name__,
+        )
+        if not secret:
+            if isinstance(exc, HostedHarnessError):
+                raise
+            raise HostedHarnessError(
+                "build_env_store_failed",
+                "Could not save this environment variable. Try again.",
+                status_code=400,
+            ) from None
+        raise HostedHarnessError(
+            "build_secret_store_failed",
+            "Could not store this secret securely. Try again.",
+            status_code=400,
+        ) from None
+
+    agent = dict(payload.get("agent") or {})
+    secret_refs = dict(agent.get("secret_refs") or {})
+    secret_refs[env_name] = refs[env_name]
+    agent["secret_refs"] = secret_refs
+    payload["agent"] = agent
+    if child_version is not None:
+        metadata["pending_agent_version_id"] = str(child_version.id)
+    return child_version, created_keys
+
+
 def answer_build_question(
     conversation: HostedHarnessConversation,
     *,
@@ -1238,6 +1325,7 @@ def answer_build_question(
     """Answer an open **non-secret** typed build question (warm upload or parked resume)."""
     from simulate.services.harness_build_retry import (
         _parked_attempt_stopping,
+        _refuse_while_workflow_exits,
         resume_parked_build,
     )
 
@@ -1296,13 +1384,34 @@ def answer_build_question(
             )
 
         canonical_value, message_text = _validate_build_answer_value(admitted, value)
+        if is_parked:
+            # Asked before the answer is stored: while the previous gateway workflow
+            # is still returning, the question stays open and nothing is written.
+            _refuse_while_workflow_exits(locked_job)
 
-        build_inputs[question_id] = {
+        created_keys: list[str] = []
+        child_version = None
+        if admitted["type"] == "supply_missing_env_var":
+            child_version, created_keys = _store_env_answer(
+                locked_job,
+                payload,
+                metadata,
+                str(admitted["subject"]),
+                str(canonical_value),
+                user,
+                question_id=question_id,
+                secret=False,
+            )
+
+        entry: dict[str, Any] = {
             "type": str(admitted["type"]),
             "subject": str(admitted["subject"]),
             "value": canonical_value,
             "secret_ref_alias": None,
         }
+        if child_version is not None:
+            entry["agent_version_id"] = str(child_version.id)
+        build_inputs[question_id] = entry
         metadata["build_inputs"] = build_inputs
         # Also mirror build overrides into build_overrides so resumed runs see them.
         if admitted["type"] == "choose_build_override":
@@ -1371,6 +1480,11 @@ def answer_build_question(
                     HostedHarnessConversationMessage.no_workspace_objects.filter(
                         id=msg.id
                     ).delete()
+                    if created_keys:
+                        HostedHarnessSecret.no_workspace_objects.filter(
+                            organization=reverted_job.organization,
+                            name__in=created_keys,
+                        ).delete()
             raise
     else:
         target_sandbox = (
@@ -1400,13 +1514,11 @@ def answer_build_secret(
     - Uploads ``{"action": "park_now"}`` if warm, or calls ``resume_parked_build`` if parked.
     - NEVER stores, logs, or echoes secret bytes in messages, payloads, logs, or live sandboxes.
     """
-    from simulate.services.harness_agent_versions import change_credentials
     from simulate.services.harness_build_retry import (
         _parked_attempt_stopping,
+        _refuse_while_workflow_exits,
         resume_parked_build,
     )
-    from simulate.services.harness_credentials import mint_secret_refs
-    from simulate.services.harness_versioning.versions import versioning_enabled
 
     if not isinstance(value, str) or not value or len(value) > 4096:
         raise HostedHarnessError(
@@ -1481,51 +1593,21 @@ def answer_build_secret(
                 "This build question has already been answered.",
                 status_code=409,
             )
+        if is_parked:
+            # Asked before any secret or agent version is made: while the previous
+            # gateway workflow is still returning, nothing of the answer is kept.
+            _refuse_while_workflow_exits(locked_job)
 
         env_name = str(admitted["subject"])
-        created_keys: list[str] = []
-        child_version = None
-        try:
-            refs = mint_secret_refs(
-                locked_job.organization, {env_name: value}, created=created_keys
-            )
-            if locked_job.agent_version_id and versioning_enabled():
-                child_version = change_credentials(
-                    locked_job,
-                    secret_values={env_name: value},
-                    user=user,
-                    activate=False,
-                )
-        except (
-            HostedHarnessError,
-            DatabaseError,
-            ValueError,
-            TypeError,
-            RuntimeError,
-            OSError,
-        ) as exc:
-            if created_keys:
-                HostedHarnessSecret.no_workspace_objects.filter(
-                    organization=locked_job.organization,
-                    name__in=created_keys,
-                ).delete()
-            logger.warning(
-                "build_secret_store_failed",
-                job_id=str(locked_job.id),
-                question_id=question_id,
-                error_type=type(exc).__name__,
-            )
-            raise HostedHarnessError(
-                "build_secret_store_failed",
-                "Could not store this secret securely. Try again.",
-                status_code=400,
-            ) from None
-
-        agent = dict(payload.get("agent") or {})
-        secret_refs = dict(agent.get("secret_refs") or {})
-        secret_refs[env_name] = refs[env_name]
-        agent["secret_refs"] = secret_refs
-        payload["agent"] = agent
+        child_version, created_keys = _store_env_answer(
+            locked_job,
+            payload,
+            metadata,
+            env_name,
+            value,
+            user,
+            question_id=question_id,
+        )
 
         entry: dict[str, Any] = {
             "type": str(admitted["type"]),
@@ -1535,7 +1617,6 @@ def answer_build_secret(
         }
         if child_version is not None:
             entry["agent_version_id"] = str(child_version.id)
-            metadata["pending_agent_version_id"] = str(child_version.id)
         build_inputs[question_id] = entry
         metadata["build_inputs"] = build_inputs
         payload["metadata"] = metadata
@@ -1768,7 +1849,7 @@ def verified_pending_agent_version(job: HostedHarnessJob) -> Any | None:
 
     Enforces P0-2 isolation:
     1. ``metadata.pending_agent_version_id`` must match a server-recorded
-       ``agent_version_id`` on a secret entry inside ``metadata.build_inputs``.
+       ``agent_version_id`` on a secret or env-var entry inside ``metadata.build_inputs``.
     2. ``job.agent_version_id`` must resolve to a version in ``job.organization_id``.
     3. The pending ``AgentVersion`` must belong to BOTH ``job.organization_id`` AND
        the exact same ``agent_definition_id`` as ``job.agent_version`` — never another
@@ -1784,7 +1865,10 @@ def verified_pending_agent_version(job: HostedHarnessJob) -> Any | None:
         return None
     backed = any(
         isinstance(entry, Mapping)
-        and bool(entry.get("secret_ref_alias"))
+        and (
+            bool(entry.get("secret_ref_alias"))
+            or entry.get("type") == "supply_missing_env_var"
+        )
         and str(entry.get("agent_version_id") or "") == pending_str
         for entry in build_inputs.values()
     )
@@ -1807,11 +1891,15 @@ def verified_pending_agent_version(job: HostedHarnessJob) -> Any | None:
     )
     if base_version is None:
         return None
-    candidate = AgentVersion.no_workspace_objects.filter(
-        id=pending_str,
-        organization_id=job.organization_id,
-        agent_definition_id=base_version.agent_definition_id,
-    ).first()
+    candidate = (
+        AgentVersion.no_workspace_objects.select_related("agent_definition")
+        .filter(
+            id=pending_str,
+            organization_id=job.organization_id,
+            agent_definition_id=base_version.agent_definition_id,
+        )
+        .first()
+    )
     if candidate is None:
         logger.warning(
             "pending_agent_version_scope_mismatch_rejected",
@@ -1975,6 +2063,11 @@ def expire_parked_builds(now: datetime | None = None) -> int:
                     "updated_at",
                 ]
             )
+            from simulate.services.hosted_harness_key_retirement import (
+                schedule_job_sandbox_key_retirement,
+            )
+
+            schedule_job_sandbox_key_retirement(locked.id)
             HostedHarnessConversation.no_workspace_objects.filter(job=locked).update(
                 blocking_input=None,
                 state=HostedHarnessConversation.State.COLD,

@@ -9,7 +9,8 @@ import (
 
 // FA-2 (one-key design): a per-deployment grant is a gateway key whose
 // reserved metadata scopes = "models". Through the full middleware chain it
-// reaches POST /v1/chat/completions, /v1/embeddings and /v1/responses, and
+// reaches POST /v1/chat/completions, /v1/embeddings, /v1/responses,
+// /v1/messages and /v1/messages/count_tokens (keyscope.modelRoutes), and
 // every other mounted route (MCP and its virtual servers, GET /v1/models,
 // admin, A2A, ...) answers 403 key_scope_denied. An unrestricted key on MCP
 // is unchanged.

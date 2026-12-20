@@ -1,5 +1,6 @@
 eval_id: 162
 name: image_properties
+display_name: "Image Properties"
 description: Validates image properties including dimensions, format, and file size. Useful for ensuring generated images meet
   specific requirements.
 eval_tags:

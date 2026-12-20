@@ -7,6 +7,7 @@ different LLM providers (OpenAI, Vertex AI, Bedrock, etc.).
 """
 
 import base64
+import copy
 import json
 import mimetypes
 import os
@@ -710,6 +711,19 @@ def _enforce_strict_json_schema(node):
     return node
 
 
+def strict_json_schema_response_format(
+    name: str, schema: dict[str, Any]
+) -> dict[str, Any]:
+    """Build a strict OpenAI-compatible ``json_schema`` response_format dict."""
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": name,
+            "schema": _enforce_strict_json_schema(copy.deepcopy(schema)),
+        },
+    }
+
+
 def response_format_schema(
     output_type: str,
     choices: list[str] | None = None,
@@ -735,7 +749,8 @@ def response_format_schema(
     else:
         result_schema = {"type": "string"}
 
-    schema = _enforce_strict_json_schema(
+    return strict_json_schema_response_format(
+        "eval_result",
         {
             "type": "object",
             "properties": {
@@ -743,16 +758,8 @@ def response_format_schema(
                 "explanation": {"type": "string"},
             },
             "required": ["result", "explanation"],
-            "additionalProperties": False,
-        }
-    )
-    return {
-        "type": "json_schema",
-        "json_schema": {
-            "name": "eval_result",
-            "schema": schema,
         },
-    }
+    )
 
 
 def choices_judge_instructions(

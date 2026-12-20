@@ -44,6 +44,18 @@ def test_production_compose_backend_ignores_root_dotenv_password_reset_override(
         encoding="utf-8",
     )
 
+    # The admin tokens come from the protected service env files.
+    admin_dir = tmp_path / "admin-env"
+    admin_dir.mkdir(mode=0o700)
+    (admin_dir / "backend.env").write_text(
+        "AGENTCC_ADMIN_TOKEN=test-admin-token\n", encoding="utf-8"
+    )
+    (admin_dir / "gateway.env").write_text(
+        "AGENTCC_ADMIN_TOKEN=test-admin-token\n"
+        "AGENTCC_CONTROL_PLANE_TOKEN=test-admin-token\n",
+        encoding="utf-8",
+    )
+
     # Simulate a checkout root .env carrying a local password-reset opt-in.
     root_dotenv = REPO_ROOT / ".env"
     existed = root_dotenv.exists()
@@ -67,9 +79,12 @@ def test_production_compose_backend_ignores_root_dotenv_password_reset_override(
             ],
             cwd=str(REPO_ROOT),
             env={
-                k: v
-                for k, v in os.environ.items()
-                if k != "OSS_RETURN_PASSWORD_RESET_LINK"
+                **{
+                    k: v
+                    for k, v in os.environ.items()
+                    if k != "OSS_RETURN_PASSWORD_RESET_LINK"
+                },
+                "FI_ADMIN_ENV_DIR": str(admin_dir),
             },
             capture_output=True,
             text=True,
@@ -85,3 +100,4 @@ def test_production_compose_backend_ignores_root_dotenv_password_reset_override(
     backend_env = rendered["services"]["backend"].get("environment", {})
     assert str(backend_env.get("OSS_RETURN_PASSWORD_RESET_LINK")).lower() == "false"
     assert "LOCAL_ONLY_BLEED_TEST" not in backend_env
+    assert backend_env.get("AGENTCC_ADMIN_TOKEN") == "test-admin-token"

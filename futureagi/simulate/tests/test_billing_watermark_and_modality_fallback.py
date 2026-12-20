@@ -22,6 +22,7 @@ from simulate.models import (
     HostedHarnessReceipt,
     HostedHarnessScenario,
     RunTest,
+    Scenarios,
     TestExecution,
 )
 from simulate.models.chat_message import ChatMessageModel
@@ -50,15 +51,17 @@ def _make_org_and_call(*, call_type: str = SimulationCallType.TEXT, duration: in
         organization=org,
         workspace=ws,
     )
-    test_exec = TestExecution.objects.create(
-        run_test=run_test,
+    test_exec = TestExecution.objects.create(run_test=run_test)
+    scenario = Scenarios.objects.create(
+        name=f"Scenario-{uuid4().hex[:8]}",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
         organization=org,
         workspace=ws,
     )
     call = CallExecution.objects.create(
         test_execution=test_exec,
-        organization=org,
-        workspace=ws,
+        scenario=scenario,
         status=CallExecution.CallStatus.ONGOING,
         simulation_call_type=call_type,
         duration_seconds=duration,
@@ -75,8 +78,8 @@ def _add_chat_message(call: CallExecution, *, tokens: int, role: str = ChatRole.
         role=role,
         messages="synthetic message",
         content={"text": "synthetic message"},
-        organization=call.organization,
-        workspace=call.workspace,
+        organization=call.test_execution.run_test.organization,
+        workspace=call.test_execution.run_test.workspace,
         session_id="session-1",
         tokens=tokens,
     )
@@ -316,8 +319,6 @@ def _make_hosted_harness_attempt(
     )
     scenario = HostedHarnessScenario.no_workspace_objects.create(
         job=job,
-        organization=org,
-        workspace=ws,
         scenario_key=scenario_key,
         call_execution=call,
     )

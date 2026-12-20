@@ -10,7 +10,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.conf import settings
 from rest_framework import status
-from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
@@ -58,11 +57,15 @@ def workspace(db, organization, user):
 
 @pytest.fixture
 def auth_client(user, workspace):
-    client = APIClient()
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
+    client.set_workspace(workspace)
     settings.CURRENT_WORKSPACE = workspace
     settings.ORGANIZATION = user.organization
-    return client
+    yield client
+    client.stop_workspace_injection()
 
 
 @pytest.fixture

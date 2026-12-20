@@ -1,5 +1,6 @@
 eval_id: 230
 name: prompt_injection_detection
+display_name: "Prompt Injection Detection"
 description: Flags prompt-injection phrasing with regexes, most shared with the gateway; unlike the gateway, an empty selector list fails closed. A match is a signal for review, not proof of an attack, and not a reason to block traffic.
   Matching is keyword-based and can flag ordinary phrases (for example "you are dancing" or "without safety glasses").
 criteria: Checks that text does not contain common prompt-injection phrasing; matches are flagged for review.

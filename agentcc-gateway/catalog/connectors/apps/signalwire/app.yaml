@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "signalwire"
-version: "1.0.0"
+version: "1.0.1"
 name: "SignalWire"
 description: "Programmable telecom cloud built by FreeSWITCH creators for AI voice, SWML, video, and SMS."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.signalwire.com/rest/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.signalwire.com/rest/"

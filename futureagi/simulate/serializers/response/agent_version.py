@@ -5,9 +5,13 @@ from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
 from agentcc.services.credential_manager import mask_key
+from simulate.constants.agent_reading import GatewayFailureKind
 from simulate.models import AgentVersion
 from simulate.serializers.harness_environment import HarnessEnvironmentWorkerSerializer
-from simulate.services.agent_definition import resolve_api_key_for_version
+from simulate.services.agent_definition import (
+    has_vapi_public_key,
+    resolve_api_key_for_version,
+)
 from simulate.services.agent_setup import agent_summary
 from tfc.permissions.utils import cached_is_read_only_user
 from tracer.services.observability_switch import snapshot_as_shown
@@ -43,6 +47,14 @@ class AgentVersionCheckFailureSerializer(serializers.Serializer):
     files = serializers.ListField(child=serializers.CharField(), required=False)
     calls = serializers.IntegerField(required=False)
     limit = serializers.IntegerField(required=False)
+    provider_failure = serializers.ChoiceField(
+        choices=(
+            GatewayFailureKind.PROVIDER_BUSY.value,
+            GatewayFailureKind.PROVIDER_REFUSED.value,
+            GatewayFailureKind.GATEWAY_DENIED.value,
+        ),
+        required=False,
+    )
 
 
 class AgentVersionSkillSelectorResponseSerializer(serializers.Serializer):
@@ -69,8 +81,8 @@ class AgentVersionLibrarySkillSerializer(serializers.Serializer):
 
 
 class AgentVersionReadingEnvironmentSerializer(serializers.Serializer):
-    id = serializers.CharField(read_only=True)
-    name = serializers.CharField(read_only=True)
+    id = serializers.CharField(read_only=True, allow_null=True)
+    name = serializers.CharField(read_only=True, allow_null=True)
 
 
 class VersionCheckFields(serializers.Serializer):
@@ -84,6 +96,7 @@ class VersionCheckFields(serializers.Serializer):
     check_started_at = serializers.SerializerMethodField()
     environments_count = serializers.SerializerMethodField()
     reading_environment = serializers.SerializerMethodField()
+    no_code_changes_from = serializers.SerializerMethodField()
 
     def _runtime(self, obj):
         return (self.context.get("runtimes") or {}).get(obj.id)
@@ -129,6 +142,22 @@ class VersionCheckFields(serializers.Serializer):
         from simulate.services.agent_version_steps import check_failure
 
         return check_failure(self._runtime(obj))
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
+    def get_no_code_changes_from(self, obj) -> int | None:
+        runtime = self._runtime(obj)
+        found = (
+            (runtime.agent_payload or {}).get("no_code_changes_from")
+            if runtime
+            else None
+        )
+        return (
+            int(found)
+            if isinstance(found, int) and not isinstance(found, bool)
+            else None
+        )
 
     def get_environments_count(self, obj) -> int:
         return int((self.context.get("environments_count") or {}).get(obj.id, 0))
@@ -188,6 +217,7 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
             "check_started_at",
             "environments_count",
             "reading_environment",
+            "no_code_changes_from",
             "created_at",
             "updated_at",
         ]
@@ -219,6 +249,12 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
                     creds.get_masked_api_key() if creds.api_key else ""
                 )
                 snapshot["livekit_api_secret"] = creds.get_masked_api_secret()
+                data["configuration_snapshot"] = snapshot
+            # Display-only, never persisted: whether a Vapi public key is saved.
+            # The key itself is never returned.
+            if isinstance(snapshot, dict) and creds.provider_type == "vapi":
+                snapshot = {**snapshot}
+                snapshot["has_vapi_public_key"] = has_vapi_public_key(creds)
                 data["configuration_snapshot"] = snapshot
         except AgentVersion.credentials.RelatedObjectDoesNotExist:
             pass
@@ -334,6 +370,7 @@ class AgentVersionListResponseSerializer(
             "check_started_at",
             "environments_count",
             "reading_environment",
+            "no_code_changes_from",
             "source",
             "library_skills",
             "created_at",

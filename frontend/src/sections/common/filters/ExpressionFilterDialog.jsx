@@ -260,7 +260,7 @@ const ExpressionFilterDialog = ({
                     sx={{
                       fontFamily:
                         "ui-monospace, SFMono-Regular, Menlo, monospace",
-                      fontSize: 12.5,
+                      fontSize: 12,
                     }}
                   >
                     {ex.expr}

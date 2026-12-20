@@ -85,6 +85,111 @@
       "shutdown_date": "2026-06-25",
       "replacement": "gemini-3.1-flash-image",
       "source": "https://ai.google.dev/gemini-api/docs/deprecations"
+    },
+    "gpt-5": {
+      "shutdown_date": "2026-12-11",
+      "replacement": "gpt-6.2-sol",
+      "source": "https://platform.openai.com/docs/deprecations"
+    },
+    "gpt-5-mini": {
+      "shutdown_date": "2026-12-11",
+      "replacement": "gpt-6.1-terra",
+      "source": "https://platform.openai.com/docs/deprecations"
+    },
+    "gpt-5-nano": {
+      "shutdown_date": "2026-12-11",
+      "replacement": "gpt-6-luna",
+      "source": "https://platform.openai.com/docs/deprecations"
+    },
+    "gpt-5-pro": {
+      "shutdown_date": "2026-12-11",
+      "replacement": "gpt-6.2-sol",
+      "source": "https://platform.openai.com/docs/deprecations"
+    },
+    "o3": {
+      "shutdown_date": "2026-12-11",
+      "replacement": "gpt-6.2-sol",
+      "source": "https://platform.openai.com/docs/deprecations"
+    },
+    "o3-pro": {
+      "shutdown_date": "2026-12-11",
+      "replacement": "gpt-6.2-sol",
+      "source": "https://platform.openai.com/docs/deprecations"
+    },
+    "codestral-2508": {
+      "shutdown_date": "2026-12-31",
+      "replacement": "devstral-latest",
+      "source": "https://openrouter.ai/models"
+    },
+    "gpt-5-2025-08-07": {
+      "shutdown_date": "2026-12-11",
+      "replacement": "gpt-6.2-sol",
+      "source": "https://platform.openai.com/docs/deprecations"
+    },
+    "gpt-5-mini-2025-08-07": {
+      "shutdown_date": "2026-12-11",
+      "replacement": "gpt-6.1-terra",
+      "source": "https://platform.openai.com/docs/deprecations"
+    },
+    "gpt-5-nano-2025-08-07": {
+      "shutdown_date": "2026-12-11",
+      "replacement": "gpt-6-luna",
+      "source": "https://platform.openai.com/docs/deprecations"
+    },
+    "gpt-5-pro-2025-10-06": {
+      "shutdown_date": "2026-12-11",
+      "replacement": "gpt-6.2-sol",
+      "source": "https://platform.openai.com/docs/deprecations"
+    },
+    "o3-2025-04-16": {
+      "shutdown_date": "2026-12-11",
+      "replacement": "gpt-6.2-sol",
+      "source": "https://platform.openai.com/docs/deprecations"
+    },
+    "o3-pro-2025-06-10": {
+      "shutdown_date": "2026-12-11",
+      "replacement": "gpt-6.2-sol",
+      "source": "https://platform.openai.com/docs/deprecations"
+    },
+    "azure/gpt-5": {
+      "shutdown_date": "2027-02-09",
+      "replacement": "gpt-6.2-sol",
+      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
+    },
+    "azure/gpt-5-2025-08-07": {
+      "shutdown_date": "2027-02-09",
+      "replacement": "gpt-6.2-sol",
+      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
+    },
+    "azure/gpt-5-mini": {
+      "shutdown_date": "2027-02-09",
+      "replacement": "gpt-6.1-terra",
+      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
+    },
+    "azure/gpt-5-mini-2025-08-07": {
+      "shutdown_date": "2027-02-09",
+      "replacement": "gpt-6.1-terra",
+      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
+    },
+    "azure/gpt-5-nano": {
+      "shutdown_date": "2027-02-09",
+      "replacement": "gpt-6-luna",
+      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
+    },
+    "azure/gpt-5-nano-2025-08-07": {
+      "shutdown_date": "2027-02-09",
+      "replacement": "gpt-6-luna",
+      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
+    },
+    "azure/gpt-5-pro": {
+      "shutdown_date": "2027-04-07",
+      "replacement": "gpt-6.2-sol",
+      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
+    },
+    "azure/gpt-5-pro-2025-10-06": {
+      "shutdown_date": "2027-04-07",
+      "replacement": "gpt-6.2-sol",
+      "source": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements"
     }
   }
 }

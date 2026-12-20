@@ -25,10 +25,30 @@ import { copyText, useCopiedFlash } from "src/sections/common/ux/CopyButton";
 // R3 G0 (B11): a 6 px verdict dot; the shape differs per tone so colour is
 // never the only signal (pass ● · fail ■ · flaky ◐ ring · error ○ red ring).
 export const VERDICT_DOT = Object.freeze({
-  pass: { color: "green.600", radius: "50%", ring: false, label: "Passed" },
-  fail: { color: "red.600", radius: "1px", ring: false, label: "Failed" },
-  flaky: { color: "amber.500", radius: "50%", ring: true, label: "Flaky" },
-  error: { color: "red.600", radius: "50%", ring: true, label: "Errored" },
+  pass: {
+    color: "status.success.fg",
+    radius: "50%",
+    ring: false,
+    label: "Passed",
+  },
+  fail: {
+    color: "status.danger.fg",
+    radius: "1px",
+    ring: false,
+    label: "Failed",
+  },
+  flaky: {
+    color: "status.warning.fg",
+    radius: "50%",
+    ring: true,
+    label: "Flaky",
+  },
+  error: {
+    color: "status.danger.fg",
+    radius: "50%",
+    ring: true,
+    label: "Errored",
+  },
   none: { color: "text.disabled", radius: "50%", ring: true, label: "Not run" },
 });
 
@@ -87,17 +107,20 @@ function CopyRunId({ runId, label, placement = "top" }) {
           border: "1px solid",
           borderColor: "divider",
           bgcolor: "background.paper",
-          color: copied ? "green.600" : "text.secondary",
+          color: copied ? "status.success.fg" : "text.secondary",
           cursor: "pointer",
           opacity: copied ? 1 : 0,
           pointerEvents: copied ? "auto" : "none",
           transition: "opacity 120ms",
           zIndex: 1,
-          "&:hover": { color: copied ? "green.600" : "text.primary" },
+          "&:hover": { color: copied ? "status.success.fg" : "text.primary" },
           "&:focus-visible": { opacity: 1, pointerEvents: "auto" },
         }}
       >
-        <Iconify icon={copied ? "mdi:check" : "mdi:content-copy"} width={11} />
+        <Iconify
+          icon={copied ? "solar:check-linear" : "solar:copy-linear"}
+          width={11}
+        />
       </Box>
     </CustomTooltip>
   );
@@ -174,7 +197,7 @@ function StateBadge({ run }) {
       >
         <Stack direction="row" alignItems="center" gap={0.25}>
           <Iconify
-            icon="material-symbols:hourglass-empty-rounded"
+            icon="solar:hourglass-linear"
             width={12}
             sx={{ color: "amber.700" }}
           />
@@ -410,7 +433,7 @@ const RunChip = ({
                 flexShrink: 0,
               }}
             >
-              <Iconify icon="mdi:pin" width={12} />
+              <Iconify icon="solar:flag-linear" width={12} />
             </Box>
           </CustomTooltip>
         )}
@@ -428,7 +451,7 @@ const RunChip = ({
               "&:hover": { color: "text.primary" },
             }}
           >
-            <Iconify icon="mdi:chevron-down" width={16} />
+            <Iconify icon="solar:alt-arrow-down-linear" width={16} />
           </Box>
         )}
       </Stack>
@@ -501,17 +524,24 @@ const RunChip = ({
               }}
               sx={{
                 typography: "s1",
-                color: item.danger ? "error.main" : undefined,
               }}
             >
               {item.icon && (
-                <ListItemIcon sx={{ minWidth: 28, color: "inherit" }}>
+                <ListItemIcon
+                  sx={{
+                    minWidth: 28,
+                    color: item.danger ? "error.main" : "inherit",
+                  }}
+                >
                   <Iconify icon={item.icon} width={16} />
                 </ListItemIcon>
               )}
               <ListItemText
                 primary={item.label}
-                primaryTypographyProps={{ typography: "s1" }}
+                primaryTypographyProps={{
+                  typography: "s1",
+                  color: item.danger ? "error.main" : undefined,
+                }}
               />
               {/* L7c g5: a Simulate stand-in carries its Simulated tag on
                   every door (here: the RunBar chip menu). */}

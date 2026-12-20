@@ -95,14 +95,29 @@ def schedule_reconcile_task(environment_id: Any):
     )
 
 
-def _unique(task: Any, args: list[Any], task_id: str):
+def _unique(
+    task: Any,
+    args: list[Any],
+    task_id: str,
+    *,
+    dispatch_timeout_seconds: float | None = None,
+):
     from temporalio.common import WorkflowIDConflictPolicy
 
-    return task.apply_async(
-        args=args,
-        task_id=task_id,
-        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-    )
+    options: dict[str, Any] = {
+        "args": args,
+        "task_id": task_id,
+        "id_conflict_policy": WorkflowIDConflictPolicy.USE_EXISTING,
+    }
+    if dispatch_timeout_seconds is not None:
+        options["dispatch_timeout_seconds"] = dispatch_timeout_seconds
+    return task.apply_async(**options)
+
+
+# Bound request-path on-commit dispatches so a slow Temporal frontend does not hold
+# committed HTTP requests; missed stops fall back to durable pending-stop markers.
+REQUEST_PATH_DISPATCH_TIMEOUT_SECONDS = 2.0
+SANDBOX_STOP_DISPATCH_TIMEOUT_SECONDS = REQUEST_PATH_DISPATCH_TIMEOUT_SECONDS
 
 
 @temporal_activity(time_limit=60, max_retries=0, queue="default")
@@ -189,6 +204,7 @@ def schedule_nudge_check_task(environment_id: Any):
         check_harness_nudges,
         [str(environment_id)],
         f"harness-nudge-check-{environment_id}",
+        dispatch_timeout_seconds=REQUEST_PATH_DISPATCH_TIMEOUT_SECONDS,
     )
 
 
@@ -211,6 +227,7 @@ def schedule_fix_check(environment_id: Any):
         check_harness_readiness_fix,
         [str(environment_id)],
         f"harness-readiness-fix-check-{environment_id}",
+        dispatch_timeout_seconds=REQUEST_PATH_DISPATCH_TIMEOUT_SECONDS,
     )
 
 
@@ -219,6 +236,7 @@ def schedule_finish_turn(conversation_id: Any, turn_sequence: int):
         finish_harness_nudge_turn,
         [str(conversation_id), int(turn_sequence)],
         f"harness-nudge-finish-{conversation_id}-{turn_sequence}",
+        dispatch_timeout_seconds=REQUEST_PATH_DISPATCH_TIMEOUT_SECONDS,
     )
 
 
@@ -227,6 +245,7 @@ def schedule_sandbox_stop(conversation_id: Any, provider_ref: str):
         stop_harness_nudge_sandbox,
         [str(conversation_id), str(provider_ref)],
         f"harness-nudge-sandbox-stop-{provider_ref}",
+        dispatch_timeout_seconds=SANDBOX_STOP_DISPATCH_TIMEOUT_SECONDS,
     )
 
 

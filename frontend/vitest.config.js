@@ -1,4 +1,5 @@
 import path from "node:path";
+import process from "node:process";
 import { defineConfig } from "vitest/config";
 import { BaseSequencer } from "vitest/node";
 import { mergeConfig } from "vite";
@@ -45,6 +46,10 @@ export default mergeConfig(
         },
       ],
     },
+    // Tests supply their environment explicitly; never load developer dotenv files.
+    envDir: false,
+    // Source tests may opt into census holds without changing launch/backend mode.
+    define: { __DSX_CENSUS_B_TEST_BUILD__: "true" },
     test: {
       globals: true,
       environment: "jsdom",
@@ -54,6 +59,8 @@ export default mergeConfig(
       cache: true,
       sequence: { sequencer: DurationSequencer },
       maxConcurrency: 4,
+      maxWorkers: "50%",
+      minWorkers: 1,
       testTimeout: 30000,
       hookTimeout: 30000,
       // Coverage configuration
@@ -70,6 +77,9 @@ export default mergeConfig(
           "dist/",
           "build/",
           ".storybook/",
+          // offlineIconPlugin's virtual modules ("\0virtual:offline-icons/...")
+          // are not files; the html reporter cannot write a page for them.
+          "**/*virtual:offline-icons/**",
         ],
         thresholds: {
           global: {

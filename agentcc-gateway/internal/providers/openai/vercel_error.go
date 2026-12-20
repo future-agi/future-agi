@@ -39,10 +39,15 @@ func (p *Provider) isManagedVercel() bool {
 // ProviderRejected stays true so any credit hold is voided once, while
 // ProviderStatus stays 0 so the server preserves the gateway refusal code.
 func (p *Provider) parseError(status int, retryAfter string, body []byte) *models.APIError {
+	if p != nil && len(body) > 500 && models.ContainsSecretValue(body, p.apiKey) {
+		e := models.ErrUpstreamProvider(status, "The provider returned an error whose details are not shown.")
+		e.ProviderStatus = status
+		return e
+	}
 	if p.isManagedVercel() && (status == http.StatusUnauthorized || status == http.StatusPaymentRequired || status == http.StatusForbidden) {
 		return managedVercelBillingUnavailable(status, retryAfter)
 	}
-	e := parseProviderError(status, body)
+	e := parseProviderError(status, body, p.apiKey)
 	if e != nil && (status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable) {
 		if trimmed := strings.TrimSpace(retryAfter); trimmed != "" {
 			e.RetryAfter = trimmed

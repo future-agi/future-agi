@@ -3,6 +3,7 @@ package sessionlease
 import (
 	"context"
 	_ "embed"
+	"time"
 )
 
 //go:embed scripts/directory.lua
@@ -13,11 +14,31 @@ var leaseScript string
 
 type Store struct {
 	policy Policy
-	eval   func(context.Context, string, []string, ...any) (any, error)
-	close  func() error
+	// idKey signs and verifies lease ids (ids.go); a store without one
+	// mints and admits no id.
+	idKey []byte
+	now   func() time.Time
+	eval  func(context.Context, string, []string, ...any) (any, error)
+	close func() error
 }
 
 var _ Leases = (*Store)(nil)
+
+func (s *Store) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+// MintID returns a new lease id for a Binding, signed with the store's id key
+// and stamped with its issue time. It is the only source of ids Acquire takes.
+func (s *Store) MintID() (string, error) {
+	if s == nil {
+		return "", ErrUnavailable
+	}
+	return mintID(s.idKey, s.clock())
+}
 
 func (s *Store) execute(ctx context.Context, script string, keys []string, args ...any) (any, error) {
 	if s == nil || s.eval == nil || ctx.Err() != nil {
@@ -55,6 +76,11 @@ func (s *Store) Acquire(parent context.Context, req Request) (Lease, error) {
 	if err := validateRequest(req, s.policy); err != nil {
 		return Lease{}, err
 	}
+	// Refused without reading Redis: an id this key never minted, or one
+	// past IDHorizon, whose records may have expired.
+	if err := admitID(s.idKey, req.ID, s.clock()); err != nil {
+		return Lease{}, err
+	}
 	ctx, cancel := context.WithTimeout(parent, operationBudget)
 	defer cancel()
 	r := routeFor(req, s.policy)
@@ -76,6 +102,10 @@ func (s *Store) Renew(parent context.Context, b Binding, activity bool) (Lease, 
 		return Lease{}, ErrUnavailable
 	}
 	if err := validateBinding(b); err != nil {
+		return Lease{}, err
+	}
+	// A lease acquired inside the horizon renews past it: no horizon here.
+	if _, err := verifyID(s.idKey, b.ID); err != nil {
 		return Lease{}, err
 	}
 	ctx, cancel := context.WithTimeout(parent, operationBudget)
@@ -104,6 +134,9 @@ func (s *Store) Release(parent context.Context, b Binding) error {
 		return ErrUnavailable
 	}
 	if err := validateBinding(b); err != nil {
+		return err
+	}
+	if _, err := verifyID(s.idKey, b.ID); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(parent, operationBudget)

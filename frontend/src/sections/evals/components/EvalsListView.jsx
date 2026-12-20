@@ -236,8 +236,63 @@ function getInitials(name) {
 const COLUMN_VISIBILITY_STORAGE_KEY = "evals-list-column-visibility";
 const COLUMN_ORDER_STORAGE_KEY = "evals-list-column-order";
 
+const EVAL_NAME_ACRONYMS = {
+  ai: "AI",
+  api: "API",
+  bleu: "BLEU",
+  codebleu: "CodeBLEU",
+  csv: "CSV",
+  faq: "FAQ",
+  gleu: "GLEU",
+  html: "HTML",
+  http: "HTTP",
+  id: "ID",
+  json: "JSON",
+  llm: "LLM",
+  map: "MAP",
+  mcc: "MCC",
+  mrr: "MRR",
+  ndcg: "NDCG",
+  ner: "NER",
+  nli: "NLI",
+  pdf: "PDF",
+  pii: "PII",
+  qa: "QA",
+  rag: "RAG",
+  rouge: "ROUGE",
+  sql: "SQL",
+  url: "URL",
+  wer: "WER",
+  xml: "XML",
+  yaml: "YAML",
+};
+
+export const formatEvalDisplayName = (name, displayName, owner) => {
+  if (displayName && String(displayName).trim()) {
+    return String(displayName).trim();
+  }
+  const raw = String(name || "");
+  if (owner !== "system" || !raw.includes("_")) {
+    return raw;
+  }
+  return raw
+    .split("_")
+    .filter(Boolean)
+    .map((part) => {
+      const low = part.toLowerCase();
+      if (EVAL_NAME_ACRONYMS[low]) return EVAL_NAME_ACRONYMS[low];
+      return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+    })
+    .join(" ");
+};
+
 const normalizeEvalListItem = (item) => {
   const templateType = item.template_type ?? item.templateType;
+  const displayName = formatEvalDisplayName(
+    item.name,
+    item.display_name ?? item.displayName,
+    item.owner,
+  );
   const evalType = item.eval_type ?? item.evalType;
   const outputType = item.output_type ?? item.outputType;
   const createdByName = item.created_by_name ?? item.createdByName;
@@ -251,6 +306,8 @@ const normalizeEvalListItem = (item) => {
 
   return {
     ...item,
+    display_name: displayName,
+    displayName,
     template_type: templateType,
     templateType,
     eval_type: evalType,
@@ -522,7 +579,11 @@ const EvalsListView = () => {
               type="black"
               show
               arrow
-              title={name || ""}
+              title={
+                row.original?.displayName && row.original.displayName !== name
+                  ? `${row.original.displayName} (${name})`
+                  : row.original?.displayName || name || ""
+              }
               placement="top"
             >
               <Link
@@ -542,7 +603,7 @@ const EvalsListView = () => {
                   },
                 }}
               >
-                {name}
+                {row.original?.displayName || name}
               </Link>
             </CustomTooltip>
           );

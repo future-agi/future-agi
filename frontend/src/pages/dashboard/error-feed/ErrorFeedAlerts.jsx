@@ -793,7 +793,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
                 {connectionsQuery.isLoading ? null : connectionsQuery.isError ? (
                   <MuiAlert severity="error" variant="outlined">
                     Could not load Slack connections.{" "}
-                    <Button size="small" onClick={() => connectionsQuery.refetch?.()}>
+                    <Button variant="outlined" size="small" onClick={() => connectionsQuery.refetch?.()}>
                       Retry
                     </Button>
                   </MuiAlert>
@@ -944,7 +944,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
                             (channelsQuery.isError ? (
                               <>
                                 Could not load channels.{" "}
-                                <Button
+                                <Button variant="outlined"
                                   size="small"
                                   onClick={() => channelsQuery.refetch?.()}
                                 >
@@ -1052,7 +1052,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
                   <Stack direction="row" alignItems="center">
                     <Button
                       size="small"
-                      variant="text"
+                      variant="outlined"
                       startIcon={<Iconify icon="solar:add-linear" width={14} />}
                       onClick={() => {
                         setEmailRecipients((prev) =>

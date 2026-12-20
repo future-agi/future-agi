@@ -90,3 +90,18 @@ def dataset_row_limit_reached_response(message: str | None = None) -> Response:
         code=PLAN_LIMIT_CODE,
     )
     return response
+
+
+def dataset_row_add_refusal(
+    call_log_row: DatasetAddUsageEntry | None, message: str | None = None
+) -> Response | None:
+    """Return the response refusing a ROW_ADD usage entry, or None to proceed.
+
+    No entry means the row limit could not be verified, so return a transient
+    503 instead of a plan-limit refusal.
+    """
+    if call_log_row is None:
+        return dataset_limit_check_failed_response()
+    if call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value:
+        return dataset_row_limit_reached_response(message)
+    return None

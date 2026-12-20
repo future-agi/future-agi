@@ -39,7 +39,6 @@ import (
 var rf14CallerSettable = map[string]string{
 	// Caller requests the gateway reads by design; no plugin writes them.
 	"provider_lock": "the x-agentcc-provider-lock header's metadata form, checked against provider_lock's allow and deny lists like the header",
-	"if_none_match": "the edge cache's conditional request: a 304 only for the caller's own matching ETag",
 	// Ordinary caller dimensions the gateway writes only on one path, after
 	// intake and unconditionally there, so its own value always wins.
 	"customer_id":  "written by the auth plugin (priority 20, after intake) from the license claims under license auth",
@@ -191,6 +190,7 @@ var rf14NotRequestMetadata = map[[3]string]string{
 	// that names a person is refused at load.
 	{"internal/auth/keystore.go", "keyCfg", "user_id"}: "a config key's own user_id, which refuses the key in control-plane mode",
 	{"internal/auth/keystore.go", "key", "user_id"}:    "the API key's reserved user_id, read under the store lock only for trusted issuance, never request metadata",
+	{"internal/auth/keystore.go", "k", "ephemeral"}:    "an admin-created key's own ephemeral flag, which a key sync holds until the key's expiry",
 	// The scenario mock's control plane (agentcc-mockup) stands in for the
 	// app: a key registered with it must name its person, as the app lists
 	// only person-owned keys (733). Never request metadata.

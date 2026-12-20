@@ -259,7 +259,7 @@ describe("MyEnvironmentsTab", () => {
     ).toBeNull();
     expect(
       screen.queryByPlaceholderText(
-        "Search by environment name, repository or exact ID",
+        "Search by environment or agent name, repository or exact ID",
       ),
     ).toBeNull();
   });

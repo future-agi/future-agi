@@ -1,8 +1,11 @@
 import hmac
 from typing import TYPE_CHECKING
 
+from rest_framework import status
+from rest_framework.exceptions import ErrorDetail, PermissionDenied
 from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 
+from agentcc.admin_token import insecure_admin_token_allowed, usable_admin_token
 from agentcc.services.gateway_client import (
     AGENTCC_ADMIN_TOKEN,
     AGENTCC_ADMIN_TOKEN_PREVIOUS,
@@ -10,6 +13,8 @@ from agentcc.services.gateway_client import (
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.permissions.utils import VIEWER_READ_ONLY_CODE, viewer_denied_message
+from tfc.utils.api_errors import build_error_envelope, error_details
+from tfc.utils.refusals import RefusalError
 
 GATEWAY_ADMIN_MESSAGE = (
     "Only an organization Owner or Admin can change the gateway's configuration."
@@ -50,13 +55,14 @@ class IsAdminToken(BasePermission):
     """Authenticate requests using the gateway admin token."""
 
     def has_permission(self, request, view):
+        allow_insecure = insecure_admin_token_allowed()
+        current = usable_admin_token(AGENTCC_ADMIN_TOKEN, allow_insecure)
+        previous = usable_admin_token(AGENTCC_ADMIN_TOKEN_PREVIOUS, allow_insecure)
         auth = request.headers.get("Authorization", "")
         token = auth[7:].encode() if auth.startswith("Bearer ") else b""
-        current_match = hmac.compare_digest(token, AGENTCC_ADMIN_TOKEN.encode())
-        previous_match = hmac.compare_digest(
-            token, AGENTCC_ADMIN_TOKEN_PREVIOUS.encode()
-        )
-        return bool(AGENTCC_ADMIN_TOKEN and token) and (current_match or previous_match)
+        current_match = hmac.compare_digest(token, current.encode())
+        previous_match = hmac.compare_digest(token, previous.encode())
+        return bool(current and token) and (current_match or previous_match)
 
 
 def _organization_level(request):
@@ -109,7 +115,9 @@ class IsOrganizationAdminOrAbove(BasePermission):
 # that use GatewaySettingsWritePermissionMixin. Reads stay open to every
 # signed-in member. IsOrganizationMemberOrAbove lets organization Members,
 # Admins and Owners make changes; to limit changes to organization Admins and
-# Owners, use IsOrganizationAdminOrAbove instead.
+# Owners, use IsOrganizationAdminOrAbove instead. The gateway's own
+# configuration (the gateway, org-config and provider credential writes) also
+# needs IsOrgGatewayAdmin, which those viewsets add in get_permissions.
 GATEWAY_SETTINGS_WRITE_PERMISSION = IsOrganizationMemberOrAbove
 
 
@@ -179,3 +187,46 @@ class CanManageGatewayAPIKeys(BasePermission):
                 return False
 
         return True
+
+
+GATEWAY_ADMIN_ONLY = "GATEWAY_ADMIN_ONLY"
+
+GATEWAY_ADMIN_CAUSE = (
+    "Only Owners and Admins of this organization can change gateway settings."
+)
+
+GATEWAY_ADMIN_NEXT = "Ask an Owner or Admin of this organization to make the change."
+
+
+def _legacy_denied_body() -> dict:
+    """The 403 body these writes returned before the refusal envelope."""
+    data = {"detail": ErrorDetail(GATEWAY_ADMIN_MESSAGE, code="permission_denied")}
+    return build_error_envelope(
+        data,
+        status_code=status.HTTP_403_FORBIDDEN,
+        code="permission_denied",
+        details=error_details(data),
+    )
+
+
+class GatewayAdminRefused(RefusalError, PermissionDenied):
+    """403 GATEWAY_ADMIN_ONLY refusal preserving DRF PermissionDenied compatibility."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+
+    def __init__(self) -> None:
+        super().__init__(
+            kind="auth",
+            code=GATEWAY_ADMIN_ONLY,
+            cause=GATEWAY_ADMIN_CAUSE,
+            next=GATEWAY_ADMIN_NEXT,
+            status=status.HTTP_403_FORBIDDEN,
+            legacy=_legacy_denied_body(),
+        )
+        self.detail = ErrorDetail(GATEWAY_ADMIN_MESSAGE, code="permission_denied")
+
+
+def require_gateway_admin(request) -> None:
+    """Raise 403 GATEWAY_ADMIN_ONLY unless ``is_gateway_admin(request)``."""
+    if not is_gateway_admin(request):
+        raise GatewayAdminRefused()

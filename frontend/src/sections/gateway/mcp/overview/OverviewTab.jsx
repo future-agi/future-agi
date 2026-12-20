@@ -24,6 +24,11 @@ import { NOT_AVAILABLE_IN_DEPLOYMENT } from "src/sections/omega/shell/agent-infr
 import { useMCPToolCalls } from "../hooks/useMCPToolCalls";
 import { useMCPToolCallFeatures } from "../hooks/useMCPToolCallFeatures";
 import { isMCPRuntimeOff } from "../hooks/mcpRuntimeState";
+import {
+  isGatewayRuntimeSurfaceOff,
+  isHostedClosed,
+  isHostedDeployment,
+} from "../hooks/hostedAvailability";
 import RuntimeNotice from "../runtimeNotice";
 import CopyField from "../components/CopyField";
 import SectionTitle from "../components/SectionTitle";
@@ -91,7 +96,22 @@ export default function OverviewTab({ gatewayId }) {
   const { data: status, isLoading: statusLoading } = statusQuery;
   const statusError =
     statusQuery.isError || status?.reason === "gateway_unreachable";
-  const runtimeOff = isMCPRuntimeOff(status);
+  const hostedDeployment = isHostedDeployment({
+    status,
+    gatewayHosted: hosted,
+    deploymentModeConfirmed,
+  });
+  const hostedClosed = isHostedClosed({
+    status,
+    isError: statusQuery.isError,
+    isLoading: statusLoading,
+    gatewayHosted: hosted,
+    deploymentModeConfirmed,
+  });
+  const runtimeOff =
+    isMCPRuntimeOff(status) ||
+    isGatewayRuntimeSurfaceOff(status) ||
+    hostedClosed;
   const configQuery = useGatewayConfig(gatewayId, {
     meta: { errorHandled: true },
   });
@@ -155,7 +175,7 @@ export default function OverviewTab({ gatewayId }) {
 
   // The shell normally mounts SavedOverview instead; do not expose live
   // actions if this view retains a deployment-off status during a transition.
-  if (runtimeOff) return <RuntimeNotice />;
+  if (runtimeOff) return <RuntimeNotice hosted={hostedDeployment} status={status} />;
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -164,6 +184,7 @@ export default function OverviewTab({ gatewayId }) {
           severity={config ? "warning" : "error"}
           action={
             <Button
+              variant="outlined"
               aria-label="Try loading server configuration again"
               disabled={configQuery.isFetching}
               onClick={() => configQuery.refetch()}
@@ -190,7 +211,7 @@ export default function OverviewTab({ gatewayId }) {
             actionLabel="Add server"
             onAction={canEdit ? () => goTab("servers", "&add=1") : undefined}
           />
-          {catalog && !isGatewayPageHidden("integrations") && (
+          {catalog && !hostedDeployment && !isGatewayPageHidden("integrations") && (
             <Box sx={{ display: "flex", justifyContent: "center" }}>
               <Button
                 variant="outlined"
@@ -274,9 +295,15 @@ export default function OverviewTab({ gatewayId }) {
             <SectionTitle
               title="Server health"
               actions={
-                <Button variant="text" onClick={() => goTab("servers")}>
+                <Link
+                  component="button"
+                  type="button"
+                  underline="always"
+                  typography="s2"
+                  onClick={() => goTab("servers")}
+                >
                   All servers
-                </Button>
+                </Link>
               }
             />
             {configLoading && <Skeleton variant="rounded" height={96} />}
@@ -390,9 +417,15 @@ export default function OverviewTab({ gatewayId }) {
               <SectionTitle
                 title="Recent tool calls"
                 actions={
-                  <Button variant="text" onClick={() => goTab("calls")}>
+                  <Link
+                    component="button"
+                    type="button"
+                    underline="always"
+                    typography="s2"
+                    onClick={() => goTab("calls")}
+                  >
                     View all
-                  </Button>
+                  </Link>
                 }
               />
               {callsError && (
@@ -400,6 +433,7 @@ export default function OverviewTab({ gatewayId }) {
                   severity={firstPage ? "warning" : "error"}
                   action={
                     <Button
+                      variant="outlined"
                       aria-label="Try loading tool calls again"
                       disabled={callsQuery.isFetching}
                       onClick={() => callsQuery.refetch()}

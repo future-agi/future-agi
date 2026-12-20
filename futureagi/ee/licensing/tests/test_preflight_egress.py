@@ -22,6 +22,7 @@ from ee.licensing.tests.test_retained_gateway_egress import (
     assert_denial,
     remove_key,
 )
+from ee.licensing.validator import compute_activation_proof
 
 # Autouse fixture from test_keyless_egress, bound here so it applies.
 isolated_install = keyless_tests.isolated_install
@@ -159,10 +160,16 @@ def test_licensed_preflight_controls(transport, monkeypatch):
     assert len(transport) == 2
     activation, checkin = transport
     assert activation.url.path.endswith("/v1/self-hosted/activations")
-    assert json.loads(activation.content) == {
+    activation_body = json.loads(activation.content)
+    ts = activation_body["activation_timestamp"]
+    assert activation_body == {
         "instance_id": keyless_tests.INSTANCE_ID,
         "version": "1.8.0",
-        "license_key_hash": activation_client.hash_key("fixture-license"),
+        "license_key": "fixture-license",
+        "activation_timestamp": ts,
+        "activation_proof": compute_activation_proof(
+            "fixture-license", keyless_tests.INSTANCE_ID, ts
+        ),
     }
     assert checkin.url.path.endswith("/v1/enterprise/heartbeats")
     assert json.loads(checkin.content)["license_id"] == "fixture-id"

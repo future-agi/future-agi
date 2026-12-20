@@ -2,12 +2,18 @@ import { flattenArray } from "src/utils/flatten-array";
 
 // ----------------------------------------------------------------------
 
+// Search-only names for a page: matched, never shown. "Simulate" and
+// "Simulation" are the retired product name, kept so old habits still find
+// the RL environments pages.
 const SEARCH_ALIASES_BY_PATH = Object.freeze({
   "/dashboard/simulate/environments": [
     "RL Environments",
     "RL",
     "Reinforcement Learning",
+    "Environment",
     "Environments",
+    "Simulation",
+    "Simulate",
   ],
   "/dashboard/simulate/improvements": [
     "RL Environments",
@@ -15,6 +21,8 @@ const SEARCH_ALIASES_BY_PATH = Object.freeze({
     "Reinforcement Learning",
     "Epochs",
     "Improvements",
+    "Simulation",
+    "Simulate",
   ],
 });
 

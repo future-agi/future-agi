@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "hundredms"
-version: "1.0.0"
+version: "1.0.1"
 name: "100ms"
 description: "Live video, audio room, and interactive HLS streaming SDK API with roles and recordings."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.100ms.live/docs/server-side/v2/api-reference/overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.100ms.live/docs/server-side/v2/api-reference/overview"

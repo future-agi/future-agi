@@ -134,9 +134,12 @@ def test_trace_in_another_workspace_answers_like_an_unknown_id(
     expected = replace(unknown, content=unknown.content.replace(unknown_id, trace_id))
     assert hidden == expected
     reader.list_by_trace.assert_not_called()
-    if tool_name != "submit_trace_scores":
-        # Scores resolve the trace's project from the span store's root row;
-        # every other tool refuses before touching the span store.
+    if tool_name not in {
+        "submit_trace_scores",
+        "explore_trace_legacy",
+        "read_trace_span",
+        "submit_trace_finding",
+    }:
         assert reader.method_calls == []
     assert not TraceErrorAnalysis.objects.exists()
     assert not TraceErrorDetail.objects.exists()

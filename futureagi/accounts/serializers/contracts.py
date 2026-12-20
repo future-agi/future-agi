@@ -1,5 +1,11 @@
 from rest_framework import serializers
 
+from accounts.models.waitlist import (
+    WaitlistNeededBy,
+    WaitlistRejectionReason,
+    WaitlistStage,
+    WaitlistStatus,
+)
 from tfc.utils.api_serializers import ApiErrorResponseSerializer, EmptyRequestSerializer
 from tfc.utils.email_fields import IDNAEmailField
 
@@ -187,10 +193,16 @@ class AccountsUserProfileResponseSerializer(serializers.Serializer):
     org_name = serializers.CharField(allow_blank=True, allow_null=True)
 
 
+class CreatedGatewayKeyRefSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+
+
 class AccountsBulkUserMutationItemSerializer(serializers.Serializer):
     user_id = serializers.UUIDField()
     message = serializers.CharField(required=False)
     error = serializers.CharField(required=False)
+    created_gateway_keys = CreatedGatewayKeyRefSerializer(many=True, required=False)
 
 
 class PublicRegionConfigSerializer(serializers.Serializer):
@@ -224,7 +236,25 @@ class UserChecksResponseSerializer(serializers.Serializer):
     result = UserChecksResultSerializer()
 
 
-class UserOnboardingResultSerializer(serializers.Serializer):
+class WaitlistBuildFieldsMixin(serializers.Serializer):
+    """Present only for a user's own waitlist entry (launch waitlist on)."""
+
+    building = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    stage = serializers.ChoiceField(
+        choices=WaitlistStage.choices,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+    )
+    needed_by = serializers.ChoiceField(
+        choices=WaitlistNeededBy.choices,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+    )
+
+
+class UserOnboardingResultSerializer(WaitlistBuildFieldsMixin):
     role = serializers.CharField(allow_blank=True)
     goals = serializers.ListField(child=serializers.CharField())
     completed = serializers.BooleanField()
@@ -235,7 +265,7 @@ class UserOnboardingResponseSerializer(serializers.Serializer):
     result = UserOnboardingResultSerializer()
 
 
-class UserOnboardingDataSerializer(serializers.Serializer):
+class UserOnboardingDataSerializer(WaitlistBuildFieldsMixin):
     role = serializers.CharField()
     goals = serializers.ListField(child=serializers.CharField())
 
@@ -353,6 +383,10 @@ class AdditionalOrganizationCreateResultSerializer(serializers.Serializer):
 class AdditionalOrganizationCreateResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = AdditionalOrganizationCreateResultSerializer()
+
+
+class AWSOnboardingExchangeResponseSerializer(serializers.Serializer):
+    onboarding_attempt = serializers.CharField()
 
 
 class AWSMarketplaceSignupResultSerializer(serializers.Serializer):
@@ -487,6 +521,10 @@ class AWSMarketplaceTokenFormSerializer(serializers.Serializer):
     x_amzn_marketplace_agreement_id = serializers.CharField(required=False)
 
 
+class AWSOnboardingExchangeRequestSerializer(serializers.Serializer):
+    code = serializers.CharField()
+
+
 class AWSMarketplaceSignupRequestSerializer(serializers.Serializer):
     onboarding_token = serializers.CharField()
     email = IDNAEmailField()
@@ -618,6 +656,71 @@ class OrgTwoFactorPolicyResponseSerializer(serializers.Serializer):
     require_2fa_enforced_at = serializers.DateTimeField(allow_null=True)
 
 
+class OrgTwoFactorAffectedKeySerializer(serializers.Serializer):
+    """A personal API key whose user has no second factor."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_blank=True)
+    type = serializers.CharField()
+    api_key = serializers.CharField(help_text="The key's public part, masked.")
+    workspace_id = serializers.UUIDField(allow_null=True)
+    workspace_name = serializers.CharField(allow_null=True, allow_blank=True)
+    created_at = serializers.DateTimeField()
+    expires_at = serializers.DateTimeField(allow_null=True)
+    user_id = serializers.UUIDField()
+    user_name = serializers.CharField(allow_blank=True)
+    user_email = serializers.CharField()
+
+
+class OrgTwoFactorAffectedMachineKeySerializer(serializers.Serializer):
+    """A machine API key minted or read without two-factor authentication."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_blank=True)
+    type = serializers.ChoiceField(choices=["system", "coding_agent", "rl_trainer"])
+    api_key = serializers.CharField(help_text="The key's public part, masked.")
+    workspace_id = serializers.UUIDField(allow_null=True)
+    workspace_name = serializers.CharField(allow_null=True, allow_blank=True)
+    created_at = serializers.DateTimeField()
+    expires_at = serializers.DateTimeField(allow_null=True)
+    minted_by_id = serializers.UUIDField(allow_null=True)
+    minted_by_name = serializers.CharField(allow_null=True, allow_blank=True)
+    minted_by_email = serializers.CharField(allow_null=True, allow_blank=True)
+    reason = serializers.ChoiceField(
+        choices=["minted_without_2fa", "read_without_2fa", "untraced_history"]
+    )
+    can_rotate = serializers.BooleanField()
+
+
+class OrgTwoFactorSystemKeyReadSerializer(serializers.Serializer):
+    """A recorded read of the active system key by a user without 2FA."""
+
+    id = serializers.UUIDField()
+    key_id = serializers.UUIDField()
+    api_key = serializers.CharField(help_text="The key's public part, masked.")
+    read_at = serializers.DateTimeField()
+    user_id = serializers.UUIDField(allow_null=True)
+    user_name = serializers.CharField(allow_null=True, allow_blank=True)
+    user_email = serializers.CharField(allow_null=True, allow_blank=True)
+
+
+class OrgTwoFactorAffectedKeysResponseSerializer(serializers.Serializer):
+    """API keys relevant to the organization's Require-2FA policy.
+
+    Personal keys are listed whatever the policy's state, so admins can preview
+    it; machine keys minted without 2FA and recorded non-2FA reads of the active
+    system key are included alongside them.
+    """
+
+    require_2fa = serializers.BooleanField()
+    status = serializers.ChoiceField(choices=["off", "grace", "enforced"])
+    grace_ends_at = serializers.DateTimeField(allow_null=True)
+    keys = OrgTwoFactorAffectedKeySerializer(many=True)
+    machine_keys = OrgTwoFactorAffectedMachineKeySerializer(many=True)
+    system_key_reads = OrgTwoFactorSystemKeyReadSerializer(many=True)
+    has_active_system_key = serializers.BooleanField()
+
+
 class PasskeyRegisterVerifyResponseSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
@@ -643,6 +746,19 @@ class SecretKeysResponseSerializer(serializers.Serializer):
     data = SecretKeyDataResponseSerializer()
 
 
+class SystemKeyRotateDataSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    api_key = serializers.CharField()
+    secret_key = serializers.CharField()
+    previous_key_id = serializers.UUIDField()
+    rotated_at = serializers.DateTimeField()
+
+
+class SystemKeyRotateResponseSerializer(serializers.Serializer):
+    status = serializers.CharField()
+    data = SystemKeyRotateDataSerializer()  # type: ignore[assignment]
+
+
 class SecretKeyListMetadataSerializer(serializers.Serializer):
     total_rows = serializers.IntegerField()
     total_pages = serializers.IntegerField()
@@ -662,6 +778,8 @@ class SecretKeyListItemSerializer(serializers.Serializer):
     can_switch = serializers.BooleanField()
     expires_at = serializers.DateTimeField(allow_null=True)
     is_expired = serializers.BooleanField()
+    scope = serializers.CharField(required=False)
+    retired_at = serializers.DateTimeField(allow_null=True, required=False)
 
 
 class SecretKeyListResultSerializer(serializers.Serializer):
@@ -682,6 +800,7 @@ class SecretKeyCreateResultSerializer(serializers.Serializer):
     secret_key = serializers.CharField()
     masked_secret_key = serializers.CharField()
     expires_at = serializers.DateTimeField(allow_null=True)
+    scope = serializers.CharField(required=False)
 
 
 class SecretKeyCreateResponseSerializer(serializers.Serializer):
@@ -736,6 +855,32 @@ class UserInfoResponseSerializer(serializers.Serializer):
     org_2fa_required = serializers.BooleanField(required=False)
     org_2fa_grace_ends_at = serializers.DateTimeField(required=False)
     restrict_simulate_to_environments = serializers.BooleanField()
+    waitlist_status = serializers.ChoiceField(
+        choices=WaitlistStatus.choices, allow_null=True
+    )
+    profiling_step = serializers.ChoiceField(
+        choices=["role", "goals", "building", "done"]
+    )
+    org_setup_pending = serializers.BooleanField(allow_null=True)
+
+
+class WaitlistStateSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=WaitlistStatus.choices)
+    post_url = serializers.CharField(allow_null=True)
+    rejection_reason = serializers.ChoiceField(
+        choices=WaitlistRejectionReason.choices, allow_null=True
+    )
+    call_url = serializers.CharField(allow_null=True)
+    building = serializers.CharField(allow_blank=True)
+
+
+class WaitlistStateResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = WaitlistStateSerializer()
+
+
+class WaitlistPostRequestSerializer(serializers.Serializer):
+    url = serializers.CharField(max_length=512, trim_whitespace=True)
 
 
 class AccountOrganizationDetailSerializer(serializers.Serializer):

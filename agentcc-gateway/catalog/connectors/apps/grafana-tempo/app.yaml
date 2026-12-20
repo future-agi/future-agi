@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "grafana-tempo"
-version: "1.0.0"
+version: "1.0.1"
 name: "Grafana Tempo"
 description: "Search distributed traces via TraceQL, inspect span metrics, and manage Grafana Tempo pipelines."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://grafana.com/docs/tempo/latest/api_docs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://grafana.com/docs/tempo/latest/api_docs/"

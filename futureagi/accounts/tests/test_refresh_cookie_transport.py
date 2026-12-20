@@ -279,6 +279,29 @@ def test_a_refresh_token_under_result_moves_into_the_cookie():
     assert response["Content-Length"] == str(len(response.content))
 
 
+def test_change_password_moves_result_refresh_into_the_cookie():
+    middleware = _middleware(
+        {
+            "status": True,
+            "result": {
+                "message": "Password changed successfully.",
+                "access": "a",
+                "refresh": "r",
+            },
+        }
+    )
+
+    response = middleware(_post("/accounts/change-password/"))
+
+    assert json.loads(response.content) == {
+        "status": True,
+        "result": {"message": "Password changed successfully.", "access": "a"},
+    }
+    assert response.cookies[REFRESH_COOKIE_NAME].value == "r"
+    assert response.cookies[REFRESH_COOKIE_NAME]["httponly"] is True
+    assert response["Content-Length"] == str(len(response.content))
+
+
 def test_an_error_response_sets_no_cookie():
     middleware = _middleware({"refresh": "r"}, status_code=400)
 

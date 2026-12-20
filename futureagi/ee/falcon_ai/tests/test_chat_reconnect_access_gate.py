@@ -66,7 +66,13 @@ def socket_harness(
     monkeypatch.setattr(Skill.no_workspace_objects, "filter", skill_reads)
     fetch = Mock(return_value="")
     monkeypatch.setattr("ee.falcon_ai.url_fetcher.fetch_urls_from_message", fetch)
-    stream = Mock(return_value=Mock())
+    # A bare mock would report a stop request to the run's stop watcher and hand
+    # each frame a mock sequence number that cannot be sent.
+    buffer = Mock(
+        is_stop_requested=Mock(return_value=False),
+        append_event=Mock(return_value=None),
+    )
+    stream = Mock(return_value=buffer)
     monkeypatch.setattr(consumers, "StreamBuffer", stream)
     quota = Mock(return_value=SimpleNamespace(allowed=True))
     monkeypatch.setattr(consumers, "check_usage", quota)

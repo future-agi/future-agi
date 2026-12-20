@@ -11,7 +11,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { focusPageSearch } from "../lib/focusPageSearch";
+import GlobalKeyboard from "src/sections/common/ux/GlobalKeyboard";
 import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { capabilitiesAnswer } from "src/sections/omega/shell/__tests__/rollout-answer";
 import { palette } from "src/theme/palette";
@@ -27,7 +27,10 @@ import { calls, respond } from "./mockAxios";
 import { renderAt } from "./render";
 
 vi.mock("src/utils/axios", () => import("./mockAxios"));
-vi.mock("src/config-global", () => ({ HOST_API: "http://localhost:8000" }));
+vi.mock("src/config-global", async (importOriginal) => ({
+  ...(await importOriginal()),
+  HOST_API: "http://localhost:8000",
+}));
 
 // The Hub home as a visitor meets it. It used to open on "Omega Hub" over
 // three rows of chips and tabs, with flat cards that were one big link and
@@ -945,7 +948,15 @@ describe("Hub home: search and filters", () => {
 
   it("is a search field the app's '/' key reaches", async () => {
     serve({ results: [card("a")] });
-    openBrowse();
+    // GlobalKeyboard owns the app's real `/` page-search fallback; the key
+    // goes to it as a real keydown, not through a copy of its helper.
+    renderAt(
+      <>
+        <HubBrowsePage />
+        <GlobalKeyboard />
+      </>,
+      { at: "/dashboard/hub" },
+    );
     await screen.findByTestId("hub-entry-card");
     const box = screen.getByTestId("hub-search");
     expect(box).toHaveAttribute("type", "search");
@@ -962,7 +973,10 @@ describe("Hub home: search and filters", () => {
       y: 0,
       toJSON: () => ({}),
     });
-    expect(focusPageSearch()).toBe(true);
+    box.blur();
+    expect(document.activeElement).not.toBe(box);
+    // fireEvent returns false when a listener called preventDefault.
+    expect(fireEvent.keyDown(window, { key: "/" })).toBe(false);
     rect.mockRestore();
     expect(document.activeElement).toBe(box);
   });

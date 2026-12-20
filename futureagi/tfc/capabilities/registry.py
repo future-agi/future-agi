@@ -32,14 +32,16 @@ class FeatureDefinition:
     # by default and run FREE on self-hosted deployments (OSS or EE, any
     # license state). Setting oss_locked=True additionally requires a valid
     # license off-cloud — reserved for managed compute, the error feed,
-    # Instant eval, Insights, Epoch (fix_my_agent), and Enterprise security /
-    # governance / retention / privacy features.
+    # Instant eval, Insights, Topics, Epoch (fix_my_agent), and Enterprise
+    # security / governance / retention / privacy features.
     oss_locked: bool = False
     required_service: str | None = None
     metering_dimension: str | None = None
     air_gap_behavior: AirGapBehavior = AirGapBehavior.AVAILABLE
     allowed_during_grace: bool = True
     quota_key: str | None = None
+    rollout_product: str | None = None
+    readiness_part: str | None = None
 
 
 # --- OSS Baseline Features (always available, may have quota) ---
@@ -173,7 +175,7 @@ FEATURE_ERROR_FEED = FeatureDefinition(
     execution_location=ExecutionLocation.LOCAL,
 )
 
-# Instant eval and Insights are Enterprise-only, like the error feed:
+# Instant eval, Insights and Topics are Enterprise-only, like the error feed:
 # self-hosted needs a licence that lists them, Cloud a plan that does.
 FEATURE_INSTANT_EVAL = FeatureDefinition(
     id="instant_eval",
@@ -188,6 +190,15 @@ FEATURE_INSIGHTS = FeatureDefinition(
     id="insights",
     oss_locked=True,
     display_name="Insights",
+    oss_baseline=False,
+    requires_license=True,
+    execution_location=ExecutionLocation.LOCAL,
+)
+
+FEATURE_TOPICS = FeatureDefinition(
+    id="topics",
+    oss_locked=True,
+    display_name="Topics",
     oss_baseline=False,
     requires_license=True,
     execution_location=ExecutionLocation.LOCAL,
@@ -308,6 +319,66 @@ FEATURE_REQUIRED_LABELS = FeatureDefinition(
 )
 
 
+def _omega_product(product: str, display_name: str) -> FeatureDefinition:
+    return FeatureDefinition(
+        id=f"omega_{product}",
+        display_name=display_name,
+        oss_baseline=False,
+        requires_license=False,
+        execution_location=ExecutionLocation.FUTUREAGI_SERVICE,
+        air_gap_behavior=AirGapBehavior.UNAVAILABLE,
+        rollout_product=product,
+    )
+
+
+FEATURE_OMEGA_CONSOLE = _omega_product("console", "Omega Console")
+FEATURE_OMEGA_SANDBOXES = _omega_product("sandboxes", "Sandboxes")
+FEATURE_OMEGA_DEPLOYMENTS = _omega_product("deployments", "Deployments")
+FEATURE_OMEGA_STUDIO_TAB = _omega_product("studio_tab", "Studio")
+FEATURE_OMEGA_HUB = _omega_product("hub", "Omega Hub")
+
+
+def _omega_part(part: str, display_name: str) -> FeatureDefinition:
+    return FeatureDefinition(
+        id=f"omega_part_{part}",
+        display_name=display_name,
+        oss_baseline=False,
+        requires_license=False,
+        execution_location=ExecutionLocation.FUTUREAGI_SERVICE,
+        air_gap_behavior=AirGapBehavior.UNAVAILABLE,
+        readiness_part=part,
+    )
+
+
+FEATURE_OMEGA_PART_HUB_CLI = _omega_part("hub_cli", "Omega Hub from the CLI")
+FEATURE_OMEGA_PART_HUB_PUBLISH = _omega_part("hub_publish", "Publish to the Omega Hub")
+FEATURE_OMEGA_PART_DEPLOY_CLI = _omega_part("deploy_cli", "Deploy from the CLI")
+FEATURE_OMEGA_PART_DEPLOYMENT_STUDIO = _omega_part(
+    "deployment_studio", "Open a deployment in Studio"
+)
+FEATURE_OMEGA_PART_DEPLOY_NO_DOWNTIME = _omega_part(
+    "deploy_no_downtime", "Revision switches without downtime"
+)
+FEATURE_OMEGA_PART_DEPLOY_LANGGRAPH_JS = _omega_part(
+    "deploy_langgraph_js", "Deploy LangGraph.js projects"
+)
+FEATURE_OMEGA_PART_SDK_PYTHON = _omega_part("sdk_python", "Python SDK published")
+FEATURE_OMEGA_PART_SDK_TYPESCRIPT = _omega_part(
+    "sdk_typescript", "TypeScript SDK published"
+)
+FEATURE_OMEGA_PART_HOSTED_SANDBOXES = _omega_part(
+    "hosted_sandboxes", "Sandboxes on hosted Future AGI"
+)
+FEATURE_OMEGA_PART_HOSTED_DEPLOYMENTS = _omega_part(
+    "hosted_deployments", "Deployments on hosted Future AGI"
+)
+FEATURE_OMEGA_PART_AGENT_OBSERVE = _omega_part(
+    "agent_observe", "An Observe project for each Console agent"
+)
+FEATURE_OMEGA_PART_LEARNING_CURVES = _omega_part(
+    "learning_curves", "Learning curves for each Console agent"
+)
+
 _ALL_FEATURES: tuple[FeatureDefinition, ...] = (
     FEATURE_KNOWLEDGE_BASE,
     FEATURE_REVIEW_WORKFLOW,
@@ -323,6 +394,7 @@ _ALL_FEATURES: tuple[FeatureDefinition, ...] = (
     FEATURE_ERROR_FEED,
     FEATURE_INSTANT_EVAL,
     FEATURE_INSIGHTS,
+    FEATURE_TOPICS,
     FEATURE_FIX_MY_AGENT,
     FEATURE_OPTIMIZATION,
     FEATURE_SCIM,
@@ -337,6 +409,23 @@ _ALL_FEATURES: tuple[FeatureDefinition, ...] = (
     FEATURE_AGREEMENT_METRICS,
     FEATURE_REQUIRED_LABELS,
     FEATURE_JEV_MODELS,
+    FEATURE_OMEGA_CONSOLE,
+    FEATURE_OMEGA_SANDBOXES,
+    FEATURE_OMEGA_DEPLOYMENTS,
+    FEATURE_OMEGA_STUDIO_TAB,
+    FEATURE_OMEGA_HUB,
+    FEATURE_OMEGA_PART_HUB_CLI,
+    FEATURE_OMEGA_PART_HUB_PUBLISH,
+    FEATURE_OMEGA_PART_DEPLOY_CLI,
+    FEATURE_OMEGA_PART_DEPLOYMENT_STUDIO,
+    FEATURE_OMEGA_PART_DEPLOY_NO_DOWNTIME,
+    FEATURE_OMEGA_PART_DEPLOY_LANGGRAPH_JS,
+    FEATURE_OMEGA_PART_SDK_PYTHON,
+    FEATURE_OMEGA_PART_SDK_TYPESCRIPT,
+    FEATURE_OMEGA_PART_HOSTED_SANDBOXES,
+    FEATURE_OMEGA_PART_HOSTED_DEPLOYMENTS,
+    FEATURE_OMEGA_PART_AGENT_OBSERVE,
+    FEATURE_OMEGA_PART_LEARNING_CURVES,
 )
 
 
@@ -352,7 +441,7 @@ PAID_FEATURES: frozenset[str] = frozenset(
 )
 
 # Paid features that stay license-gated even off-cloud (managed compute,
-# Error Feed, Instant eval, Insights, Epoch, and Enterprise security /
+# Error Feed, Instant eval, Insights, Topics, Epoch, and Enterprise security /
 # governance / retention / privacy features). Everything else in
 # PAID_FEATURES, Jev included, is free on self-hosted.
 OSS_LOCKED_FEATURES: frozenset[str] = frozenset(
@@ -363,6 +452,8 @@ MANAGED_SERVICE_FEATURES: frozenset[str] = frozenset(
     f.id
     for f in _ALL_FEATURES
     if f.execution_location == ExecutionLocation.FUTUREAGI_SERVICE
+    and f.rollout_product is None
+    and f.readiness_part is None
 )
 
 

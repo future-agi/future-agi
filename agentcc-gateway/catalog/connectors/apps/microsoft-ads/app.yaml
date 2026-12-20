@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "microsoft-ads"
-version: "1.0.0"
+version: "1.0.1"
 name: "Microsoft Advertising"
 description: "Microsoft Advertising API managing Bing search, Audience Network campaigns, keywords, and bids."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://learn.microsoft.com/en-us/advertising/guides/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://learn.microsoft.com/en-us/advertising/guides/"

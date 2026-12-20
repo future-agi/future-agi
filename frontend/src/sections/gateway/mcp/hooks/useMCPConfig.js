@@ -171,3 +171,29 @@ export function useTestMCPTool({ meta } = {}) {
     },
   });
 }
+
+export function useReadMCPResource({ meta } = {}) {
+  return useMutation({
+    meta,
+    mutationFn: async ({ gatewayId, uri }) => {
+      const { data } = await axios.post(
+        endpoints.gateway.readMcpResource(gatewayId),
+        { uri },
+      );
+      return data.result;
+    },
+  });
+}
+
+export function useGetMCPPrompt({ meta } = {}) {
+  return useMutation({
+    meta,
+    mutationFn: async ({ gatewayId, name, arguments: args }) => {
+      const { data } = await axios.post(
+        endpoints.gateway.getMcpPrompt(gatewayId),
+        { name, arguments: args || {} },
+      );
+      return data.result;
+    },
+  });
+}

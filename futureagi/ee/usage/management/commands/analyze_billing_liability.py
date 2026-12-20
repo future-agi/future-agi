@@ -9,7 +9,7 @@ from datetime import datetime
 
 from django.core.management.base import BaseCommand
 
-from ee.usage.management.cloud_only import cloud_only_error
+from ee.usage.management.cloud_only import import_stripe_service
 
 
 class Command(BaseCommand):
@@ -33,14 +33,7 @@ class Command(BaseCommand):
         parser.add_argument("--csv", default="", help="Write results to a CSV file")
 
     def handle(self, *args, **options):
-        try:
-            from ee.cloud.billing.stripe_service import StripeService
-        except ModuleNotFoundError as exc:
-            if not exc.name or not (
-                exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
-            ):
-                raise
-            raise cloud_only_error("analyze_billing_liability") from exc
+        StripeService = import_stripe_service("analyze_billing_liability")
         from ee.usage.models.usage import OrganizationSubscription
         from ee.usage.services.billing_engine import BillingEngine
 

@@ -13,13 +13,13 @@ export const replaySessionsFormSchema = z
     scenarioName: z.string().min(1, "Scenario name is required"),
     numOfScenarios: z.coerce
       .number({
-        invalid_type_error: "Number of scenarios is required",
+        error: "Number of scenarios is required",
       })
       .min(10, { message: "Number of scenarios must be at least 10" })
       .max(20000, { message: "Maximum 20000 scenarios are allowed" }),
     // numOfSessions: z.coerce
     //   .number({
-    //     invalid_type_error: "Number of sessions is required",
+    //     error: "Number of sessions is required",
     //   })
     //   .min(1, { message: "Number of sessions must be at least 1" }),
     addPersonaAutomatically: z.boolean().default(true),

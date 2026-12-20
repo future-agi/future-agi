@@ -10,7 +10,10 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Tab from "@mui/material/Tab";
 import Tooltip from "@mui/material/Tooltip";
+
+import { SegmentedTabs } from "src/components/tabs/tabs";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
 
@@ -75,7 +78,11 @@ import { createRecoveryRead } from "./lib/recoveryRead";
 import { useMayEditSandboxSettings } from "./lib/settingsRole";
 import { absentInstallAnswer } from "./lib/useListRecovery";
 import ListRecoveryOff, { GuardedRecoveryPanel } from "./list/ListRecoveryOff";
-import { STATE_FILTERS, filterSandboxes } from "./list/listView";
+import {
+  STATE_FILTERS,
+  availableLabelFilters,
+  filterSandboxes,
+} from "./list/listView";
 import SandboxesTable, { useCardLayout } from "./list/SandboxesTable";
 import SandboxesToolbar from "./list/SandboxesToolbar";
 
@@ -249,11 +256,13 @@ function activeCountLine(active, max, runningRuns) {
 function FilteredList({ sandboxes, running, runningRuns }) {
   const [query, setQuery] = useState("");
   const [states, setStates] = useState([]);
+  const [labels, setLabels] = useState([]);
   // No sort until one is chosen: rows keep the API's order.
   const [sort, setSort] = useState(null);
   const frame = useRef(null);
   const cards = useCardLayout(frame);
-  const shown = filterSandboxes(sandboxes, { query, states });
+  const shown = filterSandboxes(sandboxes, { query, states, labels });
+  const labelOptions = availableLabelFilters(sandboxes);
   const counts = Object.fromEntries(
     STATE_FILTERS.map((state) => [
       state,
@@ -263,6 +272,7 @@ function FilteredList({ sandboxes, running, runningRuns }) {
   const clear = () => {
     setQuery("");
     setStates([]);
+    setLabels([]);
   };
   const everything =
     sandboxes.length === 1
@@ -275,6 +285,9 @@ function FilteredList({ sandboxes, running, runningRuns }) {
         onQuery={setQuery}
         states={states}
         onStates={setStates}
+        labels={labels}
+        labelOptions={labelOptions}
+        onLabels={setLabels}
         counts={counts}
         shown={shown.length}
         total={sandboxes.length}
@@ -438,7 +451,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
   const [launchImage, setLaunchImage] = useState(null);
   const [sdkOpen, setSdkOpen] = useState(false);
   const pythonSdkReleased = useOmegaPart(OMEGA_PART.SDK_PYTHON);
-  const cliReleased = useOmegaPart(OMEGA_PART.DEPLOY_CLI);
+  const cliReleased = pythonSdkReleased;
   const [activeSurface, setActiveSurface] = useState("fleet");
   const [openedSetupFor, setOpenedSetupFor] = useState(null);
   const [dismissedCheck, setDismissedCheck] = useState(null);
@@ -657,7 +670,8 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
   // An older marker-free Query result cannot reopen submit on a refusal.
   const acceptedMarker = answer?.caps?.createRefusal;
   const drawerCaps =
-    explicitCanCreate || (usableDrawerList && (!acceptedMarker || marker !== null))
+    explicitCanCreate ||
+    (usableDrawerList && (!acceptedMarker || marker !== null))
       ? caps
       : undefined;
   const newButton = (
@@ -727,7 +741,10 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
     content = (
       <SandboxErrorState error={listError} onRetry={() => list.refetch()} />
     );
-  else if (activeSurface === "images" && isSandboxRouteEnabled(caps, "images")) {
+  else if (
+    activeSurface === "images" &&
+    isSandboxRouteEnabled(caps, "images")
+  ) {
     content = (
       <ImageRegistryView
         caps={caps}
@@ -884,36 +901,29 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
         ref={frameFocus}
         sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}
       >
-        {!off && !listError && data && isSandboxRouteEnabled(caps, "images") && (
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              gap: 1,
-              mb: 1.5,
-            }}
-            data-testid="sandboxes-surface-switch"
-          >
-            <Button
-              size="small"
-              variant={activeSurface === "fleet" ? "contained" : "outlined"}
-              color={activeSurface === "fleet" ? "primary" : "inherit"}
-              onClick={() => setActiveSurface("fleet")}
-              data-testid="surface-tab-fleet"
+        {!off &&
+          !listError &&
+          data &&
+          isSandboxRouteEnabled(caps, "images") && (
+            <SegmentedTabs
+              value={activeSurface}
+              onChange={(_e, next) => next && setActiveSurface(next)}
+              aria-label="Sandboxes surface"
+              data-testid="sandboxes-surface-switch"
+              sx={{ mb: 1.5 }}
             >
-              Fleet
-            </Button>
-            <Button
-              size="small"
-              variant={activeSurface === "images" ? "contained" : "outlined"}
-              color={activeSurface === "images" ? "primary" : "inherit"}
-              onClick={() => setActiveSurface("images")}
-              data-testid="surface-tab-images"
-            >
-              Images & templates
-            </Button>
-          </Box>
-        )}
+              <Tab
+                value="fleet"
+                label="Fleet"
+                data-testid="surface-tab-fleet"
+              />
+              <Tab
+                value="images"
+                label="Images & templates"
+                data-testid="surface-tab-images"
+              />
+            </SegmentedTabs>
+          )}
         {!off && !creating && visibleCheck && recovery.model?.check.outcome && (
           <RecoveryCheckResult recovery={recovery} />
         )}
@@ -921,6 +931,8 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
         <SandboxSdkModal
           open={sdkOpen}
           onClose={() => setSdkOpen(false)}
+          caps={caps}
+          canCreate={canCreate}
           pythonSdkReleased={pythonSdkReleased}
           cliReleased={cliReleased}
         />

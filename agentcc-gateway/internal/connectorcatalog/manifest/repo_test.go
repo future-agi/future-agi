@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -11,7 +12,8 @@ import (
 var repoCatalogRoot = filepath.Join("..", "..", "..", "catalog", "connectors")
 
 // validateRepoCatalog runs every check a data lane's commit must pass: the
-// strict loader with L0, L1, and the open-data rule.
+// strict loader with L0, L1, the open-data rule, and the shared vendor MCP
+// endpoint lint.
 func validateRepoCatalog(fsys fs.FS) (*Catalog, error) {
 	cat, err := LoadDir(fsys)
 	if err != nil {
@@ -21,6 +23,9 @@ func validateRepoCatalog(fsys fs.FS) (*Catalog, error) {
 		return nil, err
 	}
 	if err := CheckPublic(cat); err != nil {
+		return nil, err
+	}
+	if err := CheckSharedMCPURLs(cat); err != nil {
 		return nil, err
 	}
 	return cat, nil
@@ -64,4 +69,51 @@ func TestRepoCatalogValid(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestRepoCatalogSharedMCPURLLint pins the shared vendor MCP endpoint lint
+// on the real catalog: it passes today, every allowlisted or pending pair
+// still shares an endpoint, and a new app on an existing app's endpoint
+// fails it unless the pair is listed.
+func TestRepoCatalogSharedMCPURLLint(t *testing.T) {
+	cat, err := LoadDir(os.DirFS(repoCatalogRoot))
+	if err != nil {
+		t.Fatalf("catalog/connectors does not load: %v", err)
+	}
+	if err := CheckSharedMCPURLs(cat); err != nil {
+		t.Fatalf("catalog/connectors fails the shared MCP endpoint lint:\n%v", err)
+	}
+	if stale := StaleSharedMCPURLEntries(cat); len(stale) > 0 {
+		t.Fatalf("these listed pairs no longer share a vendor MCP endpoint; remove them: %v", stale)
+	}
+
+	grafana := cat.App("grafana")
+	if grafana == nil {
+		t.Fatal("grafana app missing")
+	}
+	var url string
+	for _, p := range grafana.Providers {
+		if p.Kind == KindVendorMCP && p.Transport.Kind == "http" {
+			url = p.Transport.URL
+			break
+		}
+	}
+	if url == "" {
+		t.Fatal("grafana has no http vendor_mcp provider")
+	}
+	cat.Apps = append(cat.Apps, &App{
+		ID:        "grafana-copy",
+		Lifecycle: Lifecycle{Status: "active"},
+		Providers: []*Provider{{
+			App:       "grafana-copy",
+			ID:        "vendor-mcp",
+			Kind:      KindVendorMCP,
+			Transport: Transport{Kind: "http", URL: url},
+			Lifecycle: ProviderLifecycle{Status: "active"},
+		}},
+	})
+	err = CheckSharedMCPURLs(cat)
+	if err == nil || !strings.Contains(err.Error(), "grafana-copy") {
+		t.Fatalf("a new app on grafana's MCP endpoint passed the lint (err = %v)", err)
+	}
 }

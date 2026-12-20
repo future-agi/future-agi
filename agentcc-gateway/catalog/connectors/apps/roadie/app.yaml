@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "roadie"
-version: "1.0.0"
+version: "1.0.1"
 name: "Roadie"
 description: "Deliver oversized, big-and-bulky, and same-day retail shipments via UPS Roadie crowdsourced drivers."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.roadie.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.roadie.com/"

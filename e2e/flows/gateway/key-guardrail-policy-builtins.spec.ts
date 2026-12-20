@@ -1,12 +1,11 @@
-import { test, expect } from '../../lib/fresh-actor';
+import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
 import {
   BUILTIN_CASES,
   POLICIES,
-  POLICIES_ROUTE,
   PROVIDER,
   UI_READY,
-  blockExternalTraffic,
   capturePolicyScreenshot,
+  openPoliciesPage,
   savePolicy,
   type CreatedKey,
   type Envelope,
@@ -23,9 +22,9 @@ import {
 // key-guardrail-policy-builtins.spec.ts and
 // key-guardrail-policy-builtins-extended.spec.ts so the two fresh-org tests
 // schedule onto separate shards/workers cleanly.
-test('GW-E2E-007: built-in PII, Content Moderation with threshold correction, and Secret Detection policies', async ({ page, context, actor, probe }, testInfo) => {
+test('GW-E2E-007: built-in PII, Content Moderation with threshold correction, and Secret Detection policies', async ({ page, actor, probe }, testInfo) => {
   test.setTimeout(1_200_000);
-  const blockedURLs = await blockExternalTraffic(context);
+  await signInThroughPage(page, actor, { timeout: UI_READY });
   const suffix = `${testInfo.workerIndex}-a-${Date.now().toString(36)}`;
   const cases = BUILTIN_CASES.slice(0, 3);
   const requestIds: Record<string, string> = {};
@@ -71,7 +70,7 @@ test('GW-E2E-007: built-in PII, Content Moderation with threshold correction, an
       page.on('request', observeR4Write);
       try {
         await test.step('check 14: reopen the existing Content Moderation configuration', async () => {
-          await page.goto(POLICIES_ROUTE);
+          await openPoliciesPage(page);
           await page.getByRole('button', { name: `Actions for ${moderation.stored.name}`, exact: true }).click({ timeout: UI_READY });
           await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
           await expect(parentR4.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(moderation.stored.description, { timeout: UI_READY });
@@ -125,6 +124,5 @@ test('GW-E2E-007: built-in PII, Content Moderation with threshold correction, an
     });
   } finally {
     await testInfo.attach('request-ids', { body: JSON.stringify({ requests: requestIds }), contentType: 'application/json' });
-    await testInfo.attach('blocked-external-urls', { body: JSON.stringify(blockedURLs), contentType: 'application/json' });
   }
 });

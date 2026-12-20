@@ -16,13 +16,13 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
+from common.utils.page_limits import clamp_page_size
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
-    no_rows_q,
-    withholds_workspace_rows,
+    no_workspace_q,
 )
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -55,6 +55,10 @@ from tracer.serializers.monitor import (
     UserAlertMonitorPreviewGraphSerializer,
     UserAlertMonitorSerializer,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+)
 from tracer.utils.helper import get_sort_query
 from tracer.utils.monitor import MonitorConfigError, uses_choice_threshold
 from tracer.utils.monitor_graphs import (
@@ -78,7 +82,7 @@ def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
     """
     page_number = int(query_params.get("page_number", 0))
     page_size = int(query_params.get("page_size", default_size))
-    return max(page_number, 0), max(page_size, 1)
+    return max(page_number, 0), clamp_page_size(max(page_size, 1), default=default_size)
 
 
 def _apply_monitor_list_filters(
@@ -143,10 +147,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _workspace_scope_q(self, field_name="workspace"):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            # A request that reads no workspace rows reads none here either.
-            if withholds_workspace_rows(self.request):
-                return no_rows_q()
-            return Q()
+            return no_workspace_q(
+                self.request,
+                organization=getattr(self.request, "organization", None),
+                organization_lookup="organization",
+            )
         if getattr(workspace, "is_default", False):
             return (
                 Q(**{field_name: workspace})
@@ -331,6 +336,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             raise
         except UserAlertMonitor.DoesNotExist:
             return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
+        except (ValidationError, ValueError):
+            return self._gm.bad_request("Invalid alert ID.")
         except Exception as e:
             # Server-side failure: 5xx, not a 400 that reads as a client bug.
             logger.error(f"Failed to get monitor details: {e}", exc_info=True)
@@ -393,6 +400,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.success_response(
                 {"message": f"{deleted_count} User Alerts deleted successfully"}
             )
+        except (ValidationError, ValueError):
+            return self._gm.bad_request("Invalid alert ID.")
         except Exception as e:
             return self._gm.internal_server_error_response(
                 f"Error occurred while deleting User Alerts: {str(e)}"
@@ -468,6 +477,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
                 updated_instance.save(update_fields=["logs"])
                 return self._gm.success_response(serializer.data)
+        except (Http404, UserAlertMonitor.DoesNotExist):
+            return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
         except ValidationError as exc:
             detail = (
                 exc.message_dict
@@ -820,6 +831,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             slack_webhook_url=monitor.slack_webhook_url,
             slack_notes=monitor.slack_notes,
             webhook_url=monitor.webhook_url,
+            pagerduty_routing_key=monitor.pagerduty_routing_key,
+            dynatrace_environment_url=monitor.dynatrace_environment_url,
+            dynatrace_api_token=monitor.dynatrace_api_token,
             is_mute=False,
             filters=monitor.filters,
             logs=[
@@ -950,10 +964,23 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             except ValueError as e:
                 return self._gm.bad_request(f"Invalid date parameter: {e}")
 
+            bucket_seconds_raw = request.query_params.get("bucket_seconds")
+            bucket_seconds = None
+            if bucket_seconds_raw is not None and bucket_seconds_raw != "":
+                try:
+                    bucket_seconds = int(bucket_seconds_raw)
+                except (TypeError, ValueError):
+                    return self._gm.bad_request("Invalid bucket_seconds parameter")
+                if bucket_seconds <= 0:
+                    return self._gm.bad_request(
+                        "bucket_seconds must be a positive integer"
+                    )
+
             graph_data = get_graph_data(
                 monitor=monitor,
                 time_window_start=start_time,
                 time_window_end=end_time,
+                bucket_seconds=bucket_seconds,
                 deadline=deadline,
             )
 
@@ -969,6 +996,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Monitor graph data is temporarily unavailable. Please retry.",
                 code="monitor_graph_unavailable",
             )
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # A monitor filter over trace content that cannot be answered
+            # exactly: the global handler answers the typed 503 (with
+            # Retry-After only when retrying can help), never a 500.
+            raise
         except Exception as e:
             logger.error(
                 f"Failed to get monitor preview graph data: {e}", exc_info=True
@@ -1017,10 +1049,23 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 return self._gm.bad_request(f"Invalid date parameter: {e}")
 
             # Call the graphing utility function to get the bucketed data.
+            bucket_seconds_raw = request.query_params.get("bucket_seconds")
+            bucket_seconds = None
+            if bucket_seconds_raw is not None and bucket_seconds_raw != "":
+                try:
+                    bucket_seconds = int(bucket_seconds_raw)
+                except (TypeError, ValueError):
+                    return self._gm.bad_request("Invalid bucket_seconds parameter")
+                if bucket_seconds <= 0:
+                    return self._gm.bad_request(
+                        "bucket_seconds must be a positive integer"
+                    )
+
             graph_data = get_graph_data(
                 monitor=monitor,
                 time_window_start=start_time,
                 time_window_end=end_time,
+                bucket_seconds=bucket_seconds,
                 deadline=deadline,
             )
 
@@ -1041,6 +1086,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Monitor graph data is temporarily unavailable. Please retry.",
                 code="monitor_graph_unavailable",
             )
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # The same typed 503 as the preview graph.
+            raise
         except Exception as e:
             # CH/query failures are server-side; 400 would mask them as client bugs.
             logger.error(f"Failed to get monitor graph data: {e}", exc_info=True)
@@ -1063,10 +1111,11 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     def _workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            # A request that reads no workspace rows reads none here either.
-            if withholds_workspace_rows(self.request):
-                return no_rows_q()
-            return Q()
+            return no_workspace_q(
+                self.request,
+                organization=getattr(self.request, "organization", None),
+                organization_lookup="alert__organization",
+            )
         if getattr(workspace, "is_default", False):
             return (
                 Q(alert__workspace=workspace)
@@ -1081,10 +1130,11 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     def _alert_workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            # A request that reads no workspace rows reads none here either.
-            if withholds_workspace_rows(self.request):
-                return no_rows_q()
-            return Q()
+            return no_workspace_q(
+                self.request,
+                organization=getattr(self.request, "organization", None),
+                organization_lookup="organization",
+            )
         if getattr(workspace, "is_default", False):
             return (
                 Q(workspace=workspace)
@@ -1242,3 +1292,6 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
             )
         except Exception as e:
             return self._gm.bad_request(f"Error resolving logs: {str(e)}")
+
+
+UserAlertMonitorView.preview_graph._read_query_post = True

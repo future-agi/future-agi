@@ -161,3 +161,44 @@ func TestParseProviderErrorRedactionIsIdempotentAcrossWriters(t *testing.T) {
 		t.Errorf("attempt Message lost diagnostic URL context: %q", attemptMsg)
 	}
 }
+
+func TestParseProviderErrorWithholdsCutNonJSONAndReadCapBodies(t *testing.T) {
+	t.Run("registered_credential_straddling_500_byte_cut", func(t *testing.T) {
+		straddling := "org-custom-cred-prefix-998877665544332211"
+		models.AddConfigSecrets(straddling)
+		prefix := strings.Repeat("x", 490)
+		raw := []byte(prefix + straddling + " trailing details")
+		e := parseProviderError(http.StatusBadGateway, raw)
+		if strings.Contains(e.Message, "org-custom-cred") {
+			t.Fatalf("cut non-JSON error body leaked credential prefix: %q", e.Message)
+		}
+		if e.Message != "The provider returned an error whose details are not shown." {
+			t.Fatalf("expected fixed withheld message, got %q", e.Message)
+		}
+	})
+
+	t.Run("provider_apikey_straddling_500_byte_cut", func(t *testing.T) {
+		provKey := "provider-byok-key-straddle-5544332211"
+		prov := &Provider{apiKey: provKey}
+		prefix := strings.Repeat("y", 492)
+		raw := []byte(prefix + provKey + " trailing details")
+		e := prov.parseError(http.StatusBadGateway, "", raw)
+		if strings.Contains(e.Message, "provider-byok-key") {
+			t.Fatalf("cut non-JSON error body leaked provider apiKey prefix: %q", e.Message)
+		}
+		if e.Message != "The provider returned an error whose details are not shown." {
+			t.Fatalf("expected fixed withheld message, got %q", e.Message)
+		}
+	})
+
+	t.Run("body_cut_at_10mib_read_cap", func(t *testing.T) {
+		oversized := make([]byte, 10*1024*1024+1)
+		for i := range oversized {
+			oversized[i] = 'a'
+		}
+		e := parseProviderError(http.StatusBadGateway, oversized)
+		if e.Message != "The provider returned an error whose details are not shown." {
+			t.Fatalf("expected fixed withheld message for oversized body, got %q", e.Message)
+		}
+	})
+}

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "bluesky"
-version: "1.0.0"
+version: "1.0.1"
 name: "Bluesky"
 description: "Decentralized AT Protocol social network API for posts, feeds, starter packs, and profiles."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.bsky.app/docs/category/http-reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.bsky.app/docs/category/http-reference"

@@ -9,11 +9,86 @@ import type {
 const COST_POLL_MS = 5000;
 
 export const MAX_RUN_CREDITS = 2_147_483_647;
-export const SIMULATION_CREDIT_USD = 0.01;
 
-export function formatRunCreditsUsd(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return "$0.00";
-  const usd = value * SIMULATION_CREDIT_USD;
+/**
+ * US dollars in one simulation credit. The backend charges runs and enforces
+ * their credit limits in the same unit (simulate/services/harness_usage.py),
+ * so every credit-to-dollar figure on screen reads from here.
+ */
+export const SIMULATION_CREDIT_USD = 1;
+
+/** The credit's dollar value as the limit fields show it ("$1/credit"). */
+export const SIMULATION_CREDIT_RATE_LABEL = `$${SIMULATION_CREDIT_USD.toLocaleString(
+  "en-US",
+  { maximumFractionDigits: 2 },
+)}/credit`;
+
+/** A credit amount as the API sends it: a number, or a decimal string ("130.00"). */
+export type CreditAmount = number | string | null | undefined;
+
+const DECIMAL_TEXT = /^-?\d+(\.\d+)?$/;
+
+/**
+ * Reads a credit amount from the API. Credit limits are stored as decimals, so
+ * a field can arrive as a number (130) or as decimal text ("130.00"); both read
+ * as 130. Anything else (null, "", "abc", NaN) reads as null.
+ */
+export function parseCredits(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!DECIMAL_TEXT.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * A credit limit exactly as set, grouped and with up to 2 decimals
+ * ("130", "1,500", "1.3"). Empty when the amount does not parse.
+ */
+export function formatCreditLimit(value: CreditAmount): string {
+  const credits = parseCredits(value);
+  if (credits == null) return "";
+  return credits.toLocaleString("en-US", { maximumFractionDigits: 2 });
+}
+
+/** The text a credit-limit input starts from: "130" for 130 or "130.00". */
+export function creditLimitInputValue(value: CreditAmount): string {
+  const credits = parseCredits(value);
+  if (credits == null) return "";
+  return String(Math.round(credits * 100) / 100);
+}
+
+export const CREDIT_LIMIT_INPUT_ERROR =
+  "Enter a number of credits from 0.01, with up to 2 decimals.";
+
+const CREDIT_LIMIT_TEXT = /^\d+(\.\d{1,2})?$/;
+
+/**
+ * Reads a typed credit limit. The API takes a limit in credits from 0.01 with
+ * up to 2 decimals, so "130", "12.5" and "0.25" are limits and "1.234", "-3",
+ * "0" and "abc" are not. Empty text is no limit (null value, no error).
+ */
+export function parseCreditLimitInput(raw: string): {
+  value: number | null;
+  error: string | null;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) return { value: null, error: null };
+  if (!CREDIT_LIMIT_TEXT.test(trimmed)) {
+    return { value: null, error: CREDIT_LIMIT_INPUT_ERROR };
+  }
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value < 0.01 || value > MAX_RUN_CREDITS) {
+    return { value: null, error: CREDIT_LIMIT_INPUT_ERROR };
+  }
+  return { value, error: null };
+}
+
+export function formatRunCreditsUsd(value: CreditAmount): string {
+  const credits = parseCredits(value);
+  if (credits == null) return "$0.00";
+  const usd = credits * SIMULATION_CREDIT_USD;
   return `$${usd.toLocaleString("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -28,8 +103,9 @@ export const runCostDetailKey = (executionId: string | null | undefined) =>
  * credits with grouping ("1,200"); smaller fractional figures keep up to 2
  * decimals without trailing zeros ("4.5", "0.25").
  */
-export function formatRunCredits(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return "0";
+export function formatRunCredits(amount: CreditAmount): string {
+  const value = parseCredits(amount);
+  if (value == null) return "0";
   const rounded =
     Math.abs(value) >= 10 || Number.isInteger(value)
       ? Math.round(value)
@@ -39,9 +115,7 @@ export function formatRunCredits(value: number | null | undefined): string {
   });
 }
 
-export function formatRunCreditsWithUnit(
-  value: number | null | undefined,
-): string {
+export function formatRunCreditsWithUnit(value: CreditAmount): string {
   const formatted = formatRunCredits(value);
   return `${formatted} ${formatted === "1" ? "credit" : "credits"}`;
 }

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "switchbot-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "SwitchBot IoT MCP"
 description: "Control SwitchBot robotic button pushers, curtain motors, and IR hubs via SwitchBot MCP."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://github.com/OpenWonderLabs/SwitchBotAPI"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://github.com/OpenWonderLabs/SwitchBotAPI"

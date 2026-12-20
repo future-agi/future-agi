@@ -155,6 +155,16 @@ def derive_activation_proof(license_key: str, instance_id: str, timestamp: str) 
     return hmac.new(key, msg, hashlib.sha256).hexdigest()
 
 
+def compute_activation_proof(license_key: str, instance_id: str, timestamp: int) -> str:
+    """Activation proof the control plane checks: HMAC(key, "futureagi-activation-v2:<id>:<ts>").
+
+    The control plane receives the raw key over TLS, hashes it for the grant
+    lookup and recomputes this proof, so the stored hash alone cannot activate.
+    """
+    message = f"futureagi-activation-v2:{instance_id}:{timestamp}".encode()
+    return hmac.new(license_key.encode(), message, hashlib.sha256).hexdigest()
+
+
 def verify_hmac_constant_time(expected: str, supplied: str) -> bool:
     """Constant-time hex HMAC comparison."""
     if not expected or not supplied:

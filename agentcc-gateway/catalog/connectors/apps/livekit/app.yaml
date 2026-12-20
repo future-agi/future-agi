@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "livekit"
-version: "1.0.0"
+version: "1.0.1"
 name: "LiveKit"
 description: "Open-source WebRTC and realtime AI voice infrastructure managing rooms, egress, and SIP trunks."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.livekit.io/reference/server/server-apis/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.livekit.io/reference/server/server-apis/"

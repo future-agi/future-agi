@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { approvalForm, approvalPatch } from "./approvalPolicy";
+import {
+  approvalForm,
+  approvalPatch,
+  classifyToolApproval,
+} from "./approvalPolicy";
 
 describe("approval policy preserves explicit user choice", () => {
   it("does not silently add a policy to an unconfigured server", () => {
@@ -23,5 +27,108 @@ describe("approval policy preserves explicit user choice", () => {
         ttl,
       }),
     ).toThrow();
+  });
+});
+
+// The same table as the gateway's TestW5ApprovalPolicy
+// (agentcc-gateway/internal/mcp/approval_test.go), so the drawer preview
+// makes the decision approvalPolicy makes for each case.
+describe("classifyToolApproval matches the gateway decision", () => {
+  const T = true;
+  const F = false;
+  it.each([
+    ["listed glob", "listed", undefined, F, T],
+    ["default none", "none", undefined, F, F],
+    ["untrusted missing", "destructive", undefined, F, T],
+    [
+      "untrusted destructive false",
+      "destructive",
+      { destructiveHint: F },
+      F,
+      T,
+    ],
+    [
+      "untrusted readonly still requires approval",
+      "destructive",
+      { readOnlyHint: T },
+      F,
+      T,
+    ],
+    ["trusted explicit readonly", "destructive", { readOnlyHint: T }, T, F],
+    [
+      "destructive wins",
+      "destructive",
+      { readOnlyHint: T, destructiveHint: T },
+      F,
+      T,
+    ],
+    ["trusted false", "destructive", { destructiveHint: F }, T, F],
+    ["trusted missing defaults destructive", "destructive", undefined, T, T],
+    [
+      "write blocks harmless non-destructive write on trusted server",
+      "write",
+      { readOnlyHint: F, destructiveHint: F },
+      T,
+      T,
+    ],
+    [
+      "write blocks unannotated tool on trusted server",
+      "write",
+      { destructiveHint: F },
+      T,
+      T,
+    ],
+    [
+      "write allows explicit readOnly on trusted server",
+      "write",
+      { readOnlyHint: T, destructiveHint: F },
+      T,
+      F,
+    ],
+    [
+      "write blocks destructive even with readOnly true",
+      "write",
+      { readOnlyHint: T, destructiveHint: T },
+      T,
+      T,
+    ],
+    [
+      "write blocks readOnly on untrusted server",
+      "write",
+      { readOnlyHint: T, destructiveHint: F },
+      F,
+      T,
+    ],
+  ])("%s", (_name, require, annotations, serverTrusted, want) => {
+    const decision = classifyToolApproval({
+      policy: { require, tools: ["mock/*"] },
+      tool: { names: ["mock/echo", "mock__echo"], annotations },
+      serverTrusted,
+    });
+    expect(decision.requiresApproval).toBe(want);
+  });
+
+  it("names a read held only because its server is unreviewed", () => {
+    const decision = classifyToolApproval({
+      policy: { require: "destructive" },
+      tool: {
+        names: ["aws-knowledge/aws___list_regions"],
+        annotations: { readOnlyHint: true, destructiveHint: false },
+      },
+    });
+    expect(decision).toEqual({
+      requiresApproval: true,
+      kind: "unreviewed-read",
+      label: "Needs approval (read-only, unreviewed server)",
+    });
+  });
+
+  it("does not hold a tool a listed policy does not name", () => {
+    expect(
+      classifyToolApproval({
+        policy: { require: "listed", tools: ["other/*"] },
+        tool: { names: ["mock/echo", "mock__echo"] },
+      }).requiresApproval,
+    ).toBe(false);
   });
 });

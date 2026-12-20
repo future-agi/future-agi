@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "novita-ai"
-version: "1.0.0"
+version: "1.0.1"
 name: "Novita AI"
 description: "Serverless open-model LLM, embedding, and multimodal inference cloud via MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://novita.ai/docs"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://novita.ai/docs"

@@ -82,7 +82,7 @@ const PatternCallout = ({
       })}
     >
       <Iconify
-        icon="mdi:lightbulb-on-outline"
+        icon="solar:lightbulb-linear"
         width={18}
         sx={{ color: "primary.main", flexShrink: 0 }}
       />
@@ -135,7 +135,7 @@ const PatternCallout = ({
           <Button
             size="small"
             color="inherit"
-            startIcon={<Iconify icon="mdi:compare-horizontal" width={16} />}
+            startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
             onClick={onCompare}
             sx={{ typography: "s2", whiteSpace: "nowrap" }}
           >
@@ -189,7 +189,7 @@ const PatternCallout = ({
               color: "text.secondary",
             }}
           >
-            <Iconify icon="mdi:creation-outline" width={14} />
+            <Iconify icon="solar:stars-minimalistic-linear" width={14} />
           </Box>
         </CustomTooltip>
       </Stack>

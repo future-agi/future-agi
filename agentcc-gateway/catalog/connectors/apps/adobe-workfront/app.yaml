@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "adobe-workfront"
-version: "1.0.0"
+version: "1.0.1"
 name: "Adobe Workfront"
 description: "Enterprise work management for marketing portfolios, tasks, proofs, and approvals."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://experienceleague.adobe.com/en/docs/workfront"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://experienceleague.adobe.com/en/docs/workfront"

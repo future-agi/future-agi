@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "airship"
-version: "1.0.0"
+version: "1.0.1"
 name: "Airship"
 description: "Enterprise mobile app messaging platform for high-scale push, in-app alerts, and wallet passes."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.airship.com/api/ua/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.airship.com/api/ua/"

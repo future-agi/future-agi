@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "wolfram-alpha"
-version: "1.0.0"
+version: "1.0.1"
 name: "Wolfram Alpha"
 description: "Computational knowledge engine solving symbolic math, physics, and structured queries."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://products.wolframalpha.com/api/documentation"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://products.wolframalpha.com/api/documentation"

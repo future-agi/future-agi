@@ -12,7 +12,8 @@ const docLinks = {
 
 const navigationLinks = {
   dataset: "/dashboard/develop",
-  experiment: "/dashboard/develop?tab=experiments",
+  // Experiments live inside a dataset; the dataset list ignores ?tab.
+  experiment: "/dashboard/develop",
   evaluate: "/dashboard/evaluations",
   gateway: "/dashboard/gateway",
   console: "/dashboard/console",
@@ -34,10 +35,11 @@ export const featureCardList = [
   {
     title: "Experiment",
     description:
-      "Experiment with Future AGI's comparison tool: evaluate multiple prompts or AI models side-by-side. Spot differences in reasoning, creativity, and accuracy in one interface. Make data-driven decisions to find the AI solution that truly meets your needs",
+      "Experiment with Future AGI's comparison tool: evaluate multiple prompts or AI models side-by-side. Spot differences in reasoning, creativity, and accuracy in one interface. Make data-driven decisions to find the AI solution that truly meets your needs. Experiments run on a dataset: choose one, then open its Experiments tab.",
     image: "/assets/get_started/Experiment.png",
     imageDark: "/assets/get_started/Experiment_dark.png",
-    buttonTitle: "Start experiment",
+    // Experiments live inside a dataset, so this opens the dataset list; the label says so.
+    buttonTitle: "Choose a dataset",
     learnMoreLink: docLinks.experimentOverview,
     actionLink: navigationLinks.experiment,
   },

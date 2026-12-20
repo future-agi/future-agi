@@ -1,5 +1,5 @@
 import random
-from typing import List, Dict, Any, Optional, Tuple, Callable
+from typing import List, Dict, Any, Optional, Callable  # noqa: UP035
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from evaluations.engine.refusals import (
@@ -21,6 +21,9 @@ from tfc.utils.evaluation_denials import (
 from tfc.utils.optimiser_errors import error_log_fields, neutral_provider_error_reason
 
 from .direct_evaluator import ExecutionModelCallFailed
+from .eval_scoring import ScoringTemplate as _ScoringTemplate
+from .eval_scoring import evaluator_reverses as _evaluator_reverses
+from .eval_scoring import reverse_score as _reverse_score
 
 # Type for the per-trial callback: (trial_data, trial_number, stepper_state, is_baseline) -> None
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]
@@ -223,14 +226,21 @@ class SimulationEvaluator(Evaluator):
 
     def _extract_score_from_eval_result(
         self, result: Any, eval_template: Any
-    ) -> Tuple[float, str]:
-        """Return ``(score, reason)`` for a raw evaluator result."""
+    ) -> tuple[float | None, str]:
+        """Return ``(score, reason)``.
+
+        ``score`` is ``None`` when the eval returned no result entry, and 0.5
+        when the returned output has no score reading.
+        """
         reason = "No explanation provided"
 
-        if hasattr(result, "eval_results") and result.eval_results:
-            first_res = result.eval_results[0]
-            if isinstance(first_res, list) and first_res:
-                first_res = first_res[0]
+        if hasattr(result, "eval_results"):
+            first_res = result.eval_results[0] if result.eval_results else None
+            if isinstance(first_res, list):
+                first_res = first_res[0] if first_res else None
+            if not first_res:
+                # No result entry is a failed eval call, not a verdict.
+                return None, "Eval returned no result"
             if isinstance(first_res, dict):
                 data = first_res.get("data")
                 if isinstance(data, dict):
@@ -248,7 +258,12 @@ class SimulationEvaluator(Evaluator):
                         or reason
                     )
 
-        return score_eval_output(result, eval_template, default_score=0.5), reason
+        return (
+            score_eval_output(
+                result, _ScoringTemplate(eval_template), default_score=0.5
+            ),
+            reason,
+        )
 
     def evaluate(self, inputs: List[Dict[str, Any]]) -> List[EvaluationResult]:
         """
@@ -343,6 +358,7 @@ class SimulationEvaluator(Evaluator):
                 # they are named in the reason but never scored.
                 not_measured = []
                 refusal = None
+                had_scoring_failure = False
 
                 # Run issue-based evaluation if enabled AND issues exist
                 if use_issues and self.issues:
@@ -351,17 +367,33 @@ class SimulationEvaluator(Evaluator):
                     )
                     issue_start = time.time()
 
-                    issue_score = self._evaluate_against_issues_batch(
-                        agent_prompt=agent_prompt,
-                        transcript=transcript,
-                    )
-
-                    issue_duration = time.time() - issue_start
-                    all_scores.append(issue_score)
-                    reason_parts.append(
-                        f"Issues: {issue_score:.2f} ({len(self.issues)} issues, {issue_duration:.2f}s)"
-                    )
-                    logger.info(f"[EVALUATE] Issue score: {issue_score:.4f}")
+                    try:
+                        issue_score = self._evaluate_against_issues_batch(
+                            agent_prompt=agent_prompt,
+                            transcript=transcript,
+                        )
+                    except EvaluationDenied:
+                        raise
+                    except Exception as e:  # noqa: BLE001 - leave issue component unscored
+                        # Leave the issue component out; the eval configs below
+                        # still score this input.
+                        had_scoring_failure = True
+                        logger.warning(
+                            "issue_component_unscored",
+                            input_index=i,
+                            **error_log_fields(e),
+                        )
+                        reason_parts.append(
+                            "Issues: not measured "
+                            f"({neutral_provider_error_reason(e, default='evaluation failed')})"
+                        )
+                    else:
+                        issue_duration = time.time() - issue_start
+                        all_scores.append(issue_score)
+                        reason_parts.append(
+                            f"Issues: {issue_score:.2f} ({len(self.issues)} issues, {issue_duration:.2f}s)"
+                        )
+                        logger.info(f"[EVALUATE] Issue score: {issue_score:.4f}")
 
                 # Run eval-config-based evaluation if enabled AND configs exist
                 if use_evals and self.user_eval_configs:
@@ -378,14 +410,19 @@ class SimulationEvaluator(Evaluator):
 
                     eval_batch_duration = time.time() - eval_batch_start
                     measured = [s for s in eval_scores if s is not None]
-                    for cfg, refused in zip(
-                        self.user_eval_configs, eval_refusals, strict=True
+                    for cfg, score, refused in zip(
+                        self.user_eval_configs,
+                        eval_scores,
+                        eval_refusals,
+                        strict=True,
                     ):
                         if refused is not None:
                             refusal = refusal or refused
                             not_measured.append(
                                 {"eval": cfg.name, "reason": str(refused)}
                             )
+                        elif score is None:
+                            had_scoring_failure = True
 
                     # Include individual eval details in reason
                     eval_details = []
@@ -406,22 +443,28 @@ class SimulationEvaluator(Evaluator):
                         )
                         logger.info(f"[EVALUATE] Eval score: {eval_avg_score:.4f}")
                     else:
-                        # Every eval was refused: the eval part is left out
-                        # of the score rather than counted as 0.0 or 0.5.
+                        # Every eval was refused or failed: the eval part is
+                        # left out of the score rather than counted as 0.0 or 0.5.
                         reason_parts.append(
                             f"Evals: not measured [{', '.join(eval_details)}] ({eval_batch_duration:.2f}s)"
                         )
-                        logger.info("[EVALUATE] Evals not measured: input refused")
+                        logger.info(
+                            "[EVALUATE] Evals not measured: no eval produced a score"
+                        )
 
                 # Compute final score
                 component_evals = {}
                 if use_evals and self.user_eval_configs and refusal is not None:
                     # A refused eval keeps its own entry, marked, with no
                     # score: it is stored as nothing, never as a 0.
-                    for cfg, score, reason_txt in zip(
-                        self.user_eval_configs, eval_scores, eval_reasons, strict=True
+                    for cfg, score, reason_txt, refused in zip(
+                        self.user_eval_configs,
+                        eval_scores,
+                        eval_reasons,
+                        eval_refusals,
+                        strict=True,
                     ):
-                        if score is None:
+                        if score is None and refused is not None:
                             component_evals[cfg.id] = _not_measured_eval(reason_txt)
                 if all_scores:
                     final_score = sum(all_scores) / len(all_scores)
@@ -439,20 +482,24 @@ class SimulationEvaluator(Evaluator):
                                 "reason": reason_txt,
                             }
 
-                elif refusal is not None:
+                elif refusal is not None or had_scoring_failure:
                     # Nothing was measured for this scenario: it says nothing
                     # about the prompt, so it is not scored, and the rest of
                     # the pass goes on.
+                    unmeasured_metadata: dict[str, Any] = {
+                        "component_evals": component_evals,
+                        "input": agent_prompt,
+                        "output": transcript,
+                    }
+                    if not_measured:
+                        unmeasured_metadata["not_measured"] = not_measured
+                    if had_scoring_failure:
+                        unmeasured_metadata["not_measured_code"] = MODEL_CALL_FAILED
                     results.append(
                         EvaluationResult(
                             score=0.0,
                             reason=" | ".join(reason_parts),
-                            metadata={
-                                "component_evals": component_evals,
-                                "input": agent_prompt,
-                                "output": transcript,
-                                "not_measured": not_measured,
-                            },
+                            metadata=unmeasured_metadata,
                             measured=False,
                         )
                     )
@@ -493,7 +540,19 @@ class SimulationEvaluator(Evaluator):
                     continue
                 logger.error("Scenario evaluation failed", **error_log_fields(e))
                 reason = neutral_provider_error_reason(e, default="evaluation failed")
-                results.append(EvaluationResult(score=0.0, reason=reason))
+                results.append(
+                    EvaluationResult(
+                        score=0.0,
+                        reason=reason,
+                        metadata={
+                            "component_evals": {},
+                            "input": input_data.get("agent_prompt", ""),
+                            "output": "",
+                            "not_measured_code": MODEL_CALL_FAILED,
+                        },
+                        measured=False,
+                    )
+                )
 
         return results
 
@@ -594,11 +653,17 @@ class SimulationEvaluator(Evaluator):
             }
             if tr.get("not_measured"):
                 metadata["not_measured"] = tr["not_measured"]
+            is_measured = tr.get("measured", True) is not False
+            if not is_measured:
+                metadata["not_measured_code"] = tr.get(
+                    "not_measured_code", MODEL_CALL_FAILED
+                )
             results.append(
                 EvaluationResult(
                     score=tr.get("score", 0.0),
                     reason=tr.get("reason", ""),
                     metadata=metadata,
+                    measured=is_measured,
                 )
             )
 
@@ -621,9 +686,7 @@ class SimulationEvaluator(Evaluator):
             "Not measured: ", and its refusal is kept so a caller with
             nothing measured can raise it. Other entries' refusal is ``None``.
         """
-        eval_scores: list[float | None] = [0.5] * len(
-            self.user_eval_configs
-        )  # Default scores
+        eval_scores: list[float | None] = [None] * len(self.user_eval_configs)
         eval_reasons = ["Not evaluated"] * len(
             self.user_eval_configs
         )  # Default reasons
@@ -638,9 +701,17 @@ class SimulationEvaluator(Evaluator):
                     agent_prompt=agent_prompt,
                     scenario=scenario,
                 )
-                logger.debug(
-                    f"[BATCH] Eval {idx + 1} ({eval_config.name}): {score:.4f} - {reason[:100]}"
-                )
+                if score is not None:
+                    logger.debug(
+                        f"[BATCH] Eval {idx + 1} ({eval_config.name}): {score:.4f} - {reason[:100]}"
+                    )
+                else:
+                    logger.debug(
+                        "batch_eval_not_measured",
+                        index=idx + 1,
+                        eval_name=eval_config.name,
+                        reason=reason[:100],
+                    )
                 return idx, score, reason, None
             except EvaluationDenied:
                 raise
@@ -652,7 +723,7 @@ class SimulationEvaluator(Evaluator):
                     "Batch evaluation failed", index=idx, **error_log_fields(e)
                 )
                 reason = neutral_provider_error_reason(e, default="evaluation failed")
-                return idx, 0.5, reason, None
+                return idx, None, reason, None
 
         with ThreadPoolExecutor(max_workers=self.max_parallel_evals) as executor:
             futures = {
@@ -670,7 +741,7 @@ class SimulationEvaluator(Evaluator):
 
     def _run_eval_with_config(
         self, eval_config, transcript: str, agent_prompt: str, scenario: Dict[str, Any]
-    ) -> Tuple[float, str]:
+    ) -> tuple[float | None, str]:
         """
         Run a single evaluation using direct evaluation class instantiation.
 
@@ -794,6 +865,7 @@ class SimulationEvaluator(Evaluator):
                     )
                     return (0.5, "skip_eval")  # Neutral score for skipped eval
 
+            runner_error: Exception | None = None
             if self._should_use_eval_runner(eval_template):
                 try:
                     from django.db import close_old_connections
@@ -828,10 +900,15 @@ class SimulationEvaluator(Evaluator):
                         model = getattr(eval_config, "model", None) or getattr(
                             eval_template_for_runner, "model", None
                         )
-                    kb_id = getattr(eval_config, "kb_id", None)
+                    from simulate.models.eval_config import resolve_eval_config_kb_id
+
+                    kb_id = resolve_eval_config_kb_id(eval_config)
                     error_localizer = bool(
                         getattr(eval_config, "error_localizer", False)
                     )
+
+                    # The evaluator the runner built, to read what it applied.
+                    evaluators_run: list[Any] = []
 
                     eval_result = run_eval_func(
                         config=config,
@@ -843,33 +920,43 @@ class SimulationEvaluator(Evaluator):
                         error_localizer=error_localizer,
                         workspace=self.workspace,
                         source=self.eval_source,
+                        on_evaluator=evaluators_run.append,
                         **run_kwargs,
                     )
 
                     if isinstance(eval_result, dict):
+                        scoring_template = _ScoringTemplate(eval_template)
                         score = score_eval_output(
                             eval_result.get("output"),
-                            eval_template,
+                            scoring_template,
                             default_score=0.5,
                         )
                         reason = eval_result.get("reason") or ""
 
-                        if eval_template.config.get("reverse_output", False):
-                            score = 1.0 - score
+                        score = _reverse_score(
+                            score,
+                            eval_template,
+                            scoring_template,
+                            evaluator_reverses=any(
+                                _evaluator_reverses(instance)
+                                for instance in evaluators_run
+                            ),
+                        )
 
                         return score, reason
 
                     # run_eval_func sometimes returns an error string
                     if isinstance(eval_result, str):
-                        return 0.0, "evaluation failed"
+                        return None, "evaluation failed"
 
-                    return 0.0, "Unknown eval result format"
+                    return None, "Unknown eval result format"
                 except EvaluationDenied:
                     raise
                 except Exception as e:
                     # The direct eval would only run the refused eval again.
                     if input_too_large_refusal(e):
                         raise
+                    runner_error = e
                     logger.warning(
                         "EvalRunner failed, falling back to direct evaluation",
                         **error_log_fields(e),
@@ -884,6 +971,11 @@ class SimulationEvaluator(Evaluator):
                 logger.warning(
                     f"[RUN_EVAL] Could not find evaluation class for {eval_type_id} (name: {eval_template.name})"
                 )
+                if runner_error is not None:
+                    # The eval call failed and has no direct fallback: unscored.
+                    return None, neutral_provider_error_reason(
+                        runner_error, default="evaluation failed"
+                    )
                 return (0.5, "no eval found")
 
             logger.debug(f"[RUN_EVAL] Using eval class: {eval_class.__name__}")
@@ -941,8 +1033,14 @@ class SimulationEvaluator(Evaluator):
             # Apply reverse_output if configured
             # For evals that detect "bad things" (e.g., answer_refusal, prompt_injection),
             # reverse_output=True means: 0.0 = didn't find bad thing = good = should be 1.0
-            if eval_template.config.get("reverse_output", False):
-                score = 1.0 - score
+            # An evaluator that applies reverse_output itself has already
+            # reversed its Pass/Fail verdict.
+            score = _reverse_score(
+                score,
+                eval_template,
+                _ScoringTemplate(eval_template),
+                evaluator_reverses=_evaluator_reverses(eval_instance),
+            )
 
             return score, reason
 
@@ -952,7 +1050,7 @@ class SimulationEvaluator(Evaluator):
             if input_too_large_refusal(e):
                 raise
             logger.error("Evaluation with config failed", **error_log_fields(e))
-            return 0.0, neutral_provider_error_reason(e, default="evaluation failed")
+            return None, neutral_provider_error_reason(e, default="evaluation failed")
 
     def _evaluate_against_issues_batch(
         self, agent_prompt: str, transcript: str
@@ -980,8 +1078,8 @@ class SimulationEvaluator(Evaluator):
             temperature=0.4,
         )
 
-        def evaluate_single_issue(issue: Dict[str, Any]) -> float:
-            """Evaluate a single issue."""
+        def evaluate_single_issue(issue: dict[str, Any]) -> float | None:
+            """Evaluate a single issue; ``None`` when the judge gave no score."""
             # Extract issue details
             heading = issue.get("heading", "")
             recommendation = issue.get("recommendation", "")
@@ -1027,11 +1125,11 @@ Return ONLY a number between 0.0 and 1.0."""
                 score_str = "".join(
                     c for c in response.strip() if c.isdigit() or c == "."
                 )
-                score = float(score_str) if score_str else 0.5
+                score = float(score_str)  # empty/garbled output raises
                 return max(0.0, min(1.0, score))
             except Exception as e:
-                logger.warning("Issue evaluation failed", **error_log_fields(e))
-                return 0.5
+                logger.warning("issue_evaluation_unscored", **error_log_fields(e))
+                return None
 
         # Build weighted issues (high priority = more weight)
         priority_weights = {"high": 1.5, "medium": 1.0, "low": 0.7}
@@ -1049,17 +1147,19 @@ Return ONLY a number between 0.0 and 1.0."""
                 issue = future_to_issue[future]
                 try:
                     score = future.result()
+                    if score is None:  # unscored: left out, not counted as 0.5
+                        continue
                     weight = priority_weights.get(issue.get("priority", "medium"), 1.0)
                     scores.append(score)
                     weights.append(weight)
                 except Exception as e:
                     logger.error("Issue evaluation failed", **error_log_fields(e))
-                    scores.append(0.5)
-                    weights.append(1.0)
 
         # Weighted average
         if not scores:
-            return 0.5
+            raise RuntimeError(
+                f"Issue judge failed for all {len(self.issues)} issues; no score"
+            )
 
         total_weight = sum(weights)
         weighted_sum = sum(s * w for s, w in zip(scores, weights))
@@ -1185,6 +1285,8 @@ class FixYourAgent:
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
         api_key_provider: str | None = None,
+        execution_api_key: str | dict | None = None,
+        execution_api_key_provider: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent definition prompt.
@@ -1293,6 +1395,23 @@ class FixYourAgent:
 
             template_vars = extract_template_variables(initial_agent_prompt)
 
+            resolved_exec_api_key = execution_api_key
+            resolved_exec_provider = execution_api_key_provider
+            if resolved_exec_api_key is None:
+                if organization is not None:
+                    from simulate.utils.llm import get_credentials_for_model
+
+                    resolved_exec_api_key, resolved_exec_provider = (
+                        get_credentials_for_model(
+                            model_name=execution_model,
+                            organization_id=organization.id,
+                            workspace_id=workspace.id if workspace else None,
+                        )
+                    )
+                elif execution_model == optimization_model:
+                    resolved_exec_api_key = api_key
+                    resolved_exec_provider = api_key_provider
+
             evaluator = DirectEvaluator(
                 user_eval_configs=eval_configs,
                 execution_model=execution_model,
@@ -1302,6 +1421,8 @@ class FixYourAgent:
                 eval_source=eval_source,
                 template_variables=template_vars if template_vars else None,
                 max_parallel_evals=sample_size,
+                api_key=resolved_exec_api_key,
+                api_key_provider=resolved_exec_provider,
             )
         else:
             # Use SimulationEvaluator for multi-turn conversation simulation
@@ -1639,6 +1760,8 @@ class FixYourAgent:
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
         api_key_provider: str | None = None,
+        execution_api_key: str | dict | None = None,
+        execution_api_key_provider: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent based on a previous test execution.
@@ -1809,4 +1932,6 @@ class FixYourAgent:
             use_direct_evaluation=use_direct_evaluation,
             execution_model=execution_model,
             api_key_provider=api_key_provider,
+            execution_api_key=execution_api_key,
+            execution_api_key_provider=execution_api_key_provider,
         )

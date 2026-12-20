@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -10,36 +10,119 @@ import Tabs from "@mui/material/Tabs";
 import Typography from "@mui/material/Typography";
 
 import { ClosableDialog } from "src/components/custom-dialog";
+import { KEY_ENV, KEY_MODE, toCurl } from "src/sections/omega/code/curl";
+import {
+  sandboxListRequests,
+  sandboxRequest,
+} from "src/sections/omega/code/sandboxRequests";
+import { currentScope, gatewayBaseUrl } from "src/sections/omega/code/target";
 
 const MONO = '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
 
-function buildSnippets(sandboxId) {
+const PLACEHOLDER_ID = "SANDBOX_ID";
+
+const newIdempotencyKey = () =>
+  globalThis.crypto?.randomUUID?.() ?? `quickstart-${Date.now().toString(36)}`;
+
+/**
+ * The HTTP tab: curl against this stack's gateway (absolute URL, personal API
+ * key headers, the page's workspace), built from the same request descriptors
+ * as the code panels, so the create body is the one the New sandbox drawer
+ * sends for this deployment's caps rather than a fixed image or template.
+ */
+// eslint-disable-next-line react-refresh/only-export-components -- shared snippet builder for this modal's tests.
+export function buildRestSnippet(
+  sandboxId,
+  caps,
+  { baseUrl, scope, canCreate = false } = {},
+) {
+  const options = {
+    baseUrl: baseUrl ?? gatewayBaseUrl(),
+    mode: KEY_MODE.ENV,
+    scope: scope ?? currentScope(),
+  };
+  const tab = {
+    label: "HTTP (curl)",
+    install: `# Export your API key pair first: ${KEY_ENV.API} and ${KEY_ENV.SECRET}`,
+  };
+  if (sandboxId) {
+    return { ...tab, code: toCurl(sandboxRequest.exec(sandboxId), options) };
+  }
+  // Only while the page's own New button would create (cap, off state,
+  // recovery and the form all allow it), so the snippet never offers a create
+  // the stack would refuse.
+  const create = canCreate
+    ? sandboxListRequests(caps).find(
+        (request) => request.id === "sandboxes.create",
+      )
+    : null;
+  const exec = toCurl(sandboxRequest.exec(PLACEHOLDER_ID), options);
+  if (!create) {
+    return {
+      ...tab,
+      code: `# Run a command in a sandbox you can open (replace ${PLACEHOLDER_ID})\n${exec}`,
+    };
+  }
+  return {
+    ...tab,
+    code: [
+      "# Create a sandbox with this deployment's defaults",
+      toCurl(create, { ...options, idempotencyKey: newIdempotencyKey() }),
+      "",
+      `# Run a command in it (replace ${PLACEHOLDER_ID} with sandbox.id from the reply)`,
+      exec,
+    ].join("\n"),
+  };
+}
+
+const shellSingleQuote = (value) => `'${String(value).replace(/'/g, "'\\''")}'`;
+
+// eslint-disable-next-line react-refresh/only-export-components -- shared snippet builder for this modal's tests.
+export function buildSnippets(
+  sandboxId,
+  caps,
+  canCreate,
+  { baseUrl, scope } = {},
+) {
+  const resolvedBaseUrl = baseUrl ?? gatewayBaseUrl();
+  const rest = buildRestSnippet(sandboxId, caps, {
+    baseUrl: resolvedBaseUrl,
+    scope,
+    canCreate,
+  });
+  const pythonBaseUrl = JSON.stringify(resolvedBaseUrl);
+  const pythonEnvSetup = [
+    `os.environ["FI_BASE_URL"] = ${pythonBaseUrl}`,
+    'os.environ.setdefault("FI_API_KEY", "<your-api-key>")',
+    'os.environ.setdefault("FI_SECRET_KEY", "<your-secret-key>")',
+  ].join("\n");
+  const cliEnvSetup = [
+    `export FI_BASE_URL=${shellSingleQuote(resolvedBaseUrl)}`,
+    'export FI_API_KEY="${FI_API_KEY:-<your-api-key>}"',
+    'export FI_SECRET_KEY="${FI_SECRET_KEY:-<your-secret-key>}"',
+  ].join("\n");
   if (sandboxId) {
     return {
       python: {
         label: "Python",
         install: "pip install futureagi",
-        code: `from omega_client import Sandbox
+        code: `import os
 
-sb = Sandbox.connect("${sandboxId}")
+${pythonEnvSetup}
+
+from fi.sandbox import Sandbox
+
+sb = Sandbox.connect(${JSON.stringify(sandboxId)})
 res = sb.exec("python3 -c 'print(6 * 7)'")
 print(res.stdout)  # 42`,
       },
-      rest: {
-        label: "HTTP / TypeScript",
-        install: "# Call the workspace Sandboxes REST API directly (or via your API key)",
-        code: `const res = await fetch("/omega/api/workspace/sandboxes/${sandboxId}/exec", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ command: "node -e 'console.log(6 * 7)'" }),
-});
-console.log(await res.json());`,
-      },
+      rest,
       cli: {
         label: "CLI",
-        install: "brew install future-agi/tap/omega  # or download from GitHub Releases",
-        code: `# Run a command inside this sandbox (requires sandbox ID)
-omega sandbox exec ${sandboxId} -- "python3 main.py"`,
+        install: "pip install futureagi",
+        code: `${cliEnvSetup}
+# Run a command inside this sandbox (requires sandbox ID)
+futureagi sandbox exec ${shellSingleQuote(sandboxId)} -- "python3 main.py"`,
       },
     };
   }
@@ -47,40 +130,41 @@ omega sandbox exec ${sandboxId} -- "python3 main.py"`,
     python: {
       label: "Python",
       install: "pip install futureagi",
-      code: `from omega_client import Sandbox
+      code: `import os
+
+${pythonEnvSetup}
+
+from fi.sandbox import Sandbox
 
 with Sandbox.create(
-    image="omega/python-3.12:latest", cpu=2, memory_mb=4096
+    template="base", cpu=2, memory_mb=4096
 ) as sb:
     res = sb.exec("python3 -c 'import sys; print(sys.version)'")
     print(res.stdout)`,
     },
-    rest: {
-      label: "HTTP / TypeScript",
-      install: "# Call the workspace Sandboxes REST API directly",
-      code: `const created = await fetch("/omega/api/workspace/sandboxes", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ template: "python", limits: { cpus: 2, memoryMb: 4096 } }),
-}).then((r) => r.json());
-console.log(created.sandbox.id);`,
-    },
+    rest,
     cli: {
       label: "CLI",
-      install: "brew install future-agi/tap/omega  # or download from GitHub Releases",
-      code: `# Create an isolated sandbox and capture its sandbox ID
-SBX_ID=$(omega sandbox create --image omega/python-3.12:latest --format id)
-omega sandbox exec "$SBX_ID" -- "python3 -c 'print(42)'"`,
+      install: "pip install futureagi",
+      code: `${cliEnvSetup}
+# Create an isolated sandbox and capture its sandbox ID
+SBX_ID=$(futureagi sandbox create --template base --format id)
+futureagi sandbox exec "$SBX_ID" -- "python3 -c 'print(42)'"`,
     },
   };
 }
 
 export function SandboxSdkSnippets({
   sandboxId = null,
+  caps = null,
+  canCreate = false,
   pythonSdkReleased = false,
   cliReleased = false,
 }) {
-  const allSnippets = buildSnippets(sandboxId);
+  const allSnippets = useMemo(
+    () => buildSnippets(sandboxId, caps, canCreate),
+    [sandboxId, caps, canCreate],
+  );
   const snippets = {
     ...(pythonSdkReleased ? { python: allSnippets.python } : {}),
     rest: allSnippets.rest,
@@ -126,7 +210,7 @@ export function SandboxSdkSnippets({
           }}
         >
           <Typography typography="s3" color="text.secondary" fontWeight={500}>
-            {lang === "rest" ? "1. REST API" : "1. Install SDK"}
+            {lang === "rest" ? "1. API key" : "1. Install SDK"}
           </Typography>
           <Button
             size="small"
@@ -146,7 +230,7 @@ export function SandboxSdkSnippets({
             bgcolor: "background.neutral",
             color: "text.primary",
             fontFamily: MONO,
-            fontSize: 12.5,
+            fontSize: 12,
             overflowX: "auto",
             border: "1px solid",
             borderColor: "divider",
@@ -166,7 +250,9 @@ export function SandboxSdkSnippets({
           }}
         >
           <Typography typography="s3" color="text.secondary" fontWeight={500}>
-            {sandboxId ? "2. Connect & run commands" : "2. Spin up & run code in 4 lines"}
+            {sandboxId
+              ? "2. Connect & run commands"
+              : "2. Spin up & run code in 4 lines"}
           </Typography>
           <Button
             size="small"
@@ -186,7 +272,7 @@ export function SandboxSdkSnippets({
             bgcolor: "background.neutral",
             color: "text.primary",
             fontFamily: MONO,
-            fontSize: 12.5,
+            fontSize: 12,
             lineHeight: 1.6,
             overflowX: "auto",
             border: "1px solid",
@@ -202,6 +288,8 @@ export function SandboxSdkSnippets({
 
 SandboxSdkSnippets.propTypes = {
   sandboxId: PropTypes.string,
+  caps: PropTypes.object,
+  canCreate: PropTypes.bool,
   pythonSdkReleased: PropTypes.bool,
   cliReleased: PropTypes.bool,
 };
@@ -210,6 +298,8 @@ export default function SandboxSdkModal({
   open,
   onClose,
   sandboxId = null,
+  caps = null,
+  canCreate = false,
   pythonSdkReleased = false,
   cliReleased = false,
 }) {
@@ -235,6 +325,8 @@ export default function SandboxSdkModal({
       <DialogContent sx={{ pt: 1 }}>
         <SandboxSdkSnippets
           sandboxId={sandboxId}
+          caps={caps}
+          canCreate={canCreate}
           pythonSdkReleased={pythonSdkReleased}
           cliReleased={cliReleased}
         />
@@ -252,6 +344,8 @@ SandboxSdkModal.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   sandboxId: PropTypes.string,
+  caps: PropTypes.object,
+  canCreate: PropTypes.bool,
   pythonSdkReleased: PropTypes.bool,
   cliReleased: PropTypes.bool,
 };

@@ -78,8 +78,8 @@ export function glyphEvals(row, runs, metrics = []) {
 }
 
 const GLYPH_COLOR = {
-  "✓": "success.main",
-  "✕": "error.main",
+  "✓": "status.success.fg",
+  "✕": "status.danger.fg",
   "–": "text.disabled",
 };
 

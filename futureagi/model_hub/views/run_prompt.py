@@ -1,3 +1,4 @@
+import ast
 import base64
 import json
 import re
@@ -17,7 +18,8 @@ from django.db.models import Q
 from django.http import Http404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import viewsets
+from rest_framework import serializers, viewsets
+from rest_framework.decorators import action
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -33,6 +35,7 @@ from agentic_eval.core.utils.jinja_utils import (
     render_variables,
     replace_placeholders_literally,
 )
+from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
@@ -40,10 +43,19 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
     provider_key_error_message,
 )
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
+from agentic_eval.core_evals.run_prompt.model_pricing import (
+    get_model_pricing,
+    scheduled_rates,
+)
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
 )
-from model_hub.models.api_key import ApiKey, mask_key
+from integrations.services.credentials import EncryptionKeyNotConfigured
+from model_hub.models.api_key import (
+    DISCOVERY_CONFIG_KEYS,
+    ApiKey,
+    mask_key,
+)
 from model_hub.models.choices import (
     CellStatus,
     LiteLlmModelProvider,
@@ -97,6 +109,8 @@ from model_hub.utils.bounded_template_render import (
     NonSerializableContextError,
     render_jinja_bounded,
 )
+from model_hub.utils.column_concurrency import bounded_concurrency
+from model_hub.utils.credential_encryption import log_credential_write_refused
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
     DISALLOWED_CREDENTIAL_FIELDS,
@@ -108,6 +122,11 @@ from model_hub.utils.custom_model_credentials import (
 from model_hub.utils.llm_providers import is_model_in_catalog
 from model_hub.utils.model_provider_update import (
     one_time_model_providers_update,
+)
+from model_hub.utils.prompt_config import (
+    canonical_template_format,
+    edit_run_prompt_config,
+    resolve_prompt_template_format,
 )
 from model_hub.utils.prompt_sandbox import (
     DEFAULT_MAX_JINJA_RENDER_CHARS,
@@ -203,6 +222,34 @@ def _request_run_prompter_queryset(request):
         organization=_request_organization(request),
         deleted=False,
     )
+
+
+_CATALOGUE_BY_NAME = {
+    model["model_name"]: model
+    for model in AVAILABLE_MODELS
+    if isinstance(model, dict) and isinstance(model.get("model_name"), str)
+}
+
+
+def _display_pricing(model: dict) -> Any:
+    """The price a model picker shows for ``model``.
+
+    A catalogue entry, carrying the catalogue's own pricing under its exact
+    name, shows get_model_pricing's price in force now. A custom or discovered
+    model keeps the pricing it carries, even under a catalogue name.
+    """
+    pricing = model.get("pricing")
+    name = model.get("model_name")
+    if not isinstance(name, str):
+        return pricing
+    entry = _CATALOGUE_BY_NAME.get(name)
+    if entry is None or not pricing or pricing != entry.get("pricing"):
+        return pricing
+    # Only a scheduled name's price changes with the date; for the rest the
+    # catalogue's pricing is already in force, so the list skips the lookup.
+    if scheduled_rates(name) is None:
+        return pricing
+    return get_model_pricing(name)
 
 
 def _extract_tool_ids(tools):
@@ -381,7 +428,10 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         if credential_error:
             raise _DisallowedProviderKeyFields(credential_error)
 
-        payload["config_json"] = config_json
+        # The model-discovery keys are written by the server only.
+        payload["config_json"] = {
+            k: v for k, v in config_json.items() if k not in DISCOVERY_CONFIG_KEYS
+        }
         payload["key"] = None
         return payload
 
@@ -532,10 +582,15 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     # Saves in one organization take turns on its row, so a
                     # second save for the same provider and scope finds the
                     # key the first one wrote and updates it.
-                    Organization.objects.select_for_update().get(
+                    Organization.objects.select_for_update(no_key=True).get(
                         pk=scope["organization"].pk
                     )
                     api_key = ApiKey.no_workspace_objects.filter(**lookup).first()
+                    previous = (
+                        api_key.discovered_models
+                        if api_key is not None
+                        else ([], False)
+                    )
                     if api_key is None:
                         api_key = ApiKey(**lookup)
                     else:
@@ -550,9 +605,14 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     if api_key.workspace_id is None:
                         api_key.disable_auto_workspace_assignment = True
                     api_key.save()
+            except EncryptionKeyNotConfigured as exc:
+                return self._gm.bad_request(
+                    log_credential_write_refused(exc, endpoint="api_keys_create")
+                )
             except Exception:
                 return self._gm.bad_request(get_error_message("UNABLE_TO_ADD_API_KEY"))
 
+            self._refresh_model_discovery(api_key, previous)
             return self._gm.success_response(
                 {
                     "id": str(api_key.id),
@@ -583,11 +643,67 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         # here nor by the save signals that fill an empty workspace.
         if serializer.instance.workspace_id is None:
             serializer.instance.disable_auto_workspace_assignment = True
+        previous = serializer.instance.discovered_models
+        new_provider = serializer.validated_data.get("provider")
+        if new_provider and new_provider != serializer.instance.provider:
+            # The old provider's catalog does not describe the new one.
+            previous = ([], False)
+            instance = serializer.instance
+            instance.config_json = instance.actual_json or None
         if replaces_saved_key(self.request.data):
             # A replaced key starts healthy; a metadata-only edit keeps state.
             serializer.save(**cleared_auth_state())
         else:
             serializer.save()
+        self._refresh_model_discovery(serializer.instance, previous)
+
+    @staticmethod
+    def _refresh_model_discovery(api_key, previous):
+        """List the provider's models with the saved key and store them on it.
+        A save rewrites config_json, so when the listing fails or
+        does not apply, the listing stored before the save is put back: a
+        failed discovery never clears a stored list."""
+        from model_hub.services.gateway_provider_keys import (
+            refresh_native_key_discovery,
+        )
+
+        if refresh_native_key_discovery(api_key):
+            return True
+        previous_models, previous_authoritative = previous
+        if previous_models and not api_key.discovered_models[0]:
+            try:
+                api_key.record_discovered_models(
+                    previous_models, authoritative=previous_authoritative
+                )
+            except Exception as exc:  # noqa: BLE001 - never fail the save
+                logger.warning(
+                    "native_key_model_discovery_not_restored",
+                    error_type=type(exc).__name__,
+                )
+        return False
+
+    @swagger_auto_schema(
+        responses={200: ApiKeySuccessResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
+    )
+    @action(detail=True, methods=["post"], url_path="refresh-models")
+    def refresh_models(self, request, *args, **kwargs):
+        """Refresh the models this saved native key can use from the
+        provider's model listing. Answers whether a listing was stored."""
+        instance = self.get_object()
+        refused = self._org_key_refusal(request, instance)
+        if refused is not None:
+            return refused
+        refreshed = self._refresh_model_discovery(instance, instance.discovered_models)
+        models, authoritative = instance.discovered_models
+        return self._gm.success_response(
+            {
+                "id": str(instance.id),
+                "provider": instance.provider,
+                "refreshed": refreshed,
+                "models_count": len(models),
+                "models_catalog_authoritative": authoritative,
+            }
+        )
 
     def _update_provider_key(self, request, *, partial):
         instance = self.get_object()
@@ -615,7 +731,13 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                 provider,
                 validated_data["key"],
             )
-        self.perform_update(serializer)
+        try:
+            with transaction.atomic():
+                self.perform_update(serializer)
+        except EncryptionKeyNotConfigured as exc:
+            return self._gm.bad_request(
+                log_credential_write_refused(exc, endpoint="api_keys_update")
+            )
         response_data = dict(serializer.data)
         response_data["verification_status"] = verification_status
         return Response(response_data)
@@ -807,17 +929,27 @@ def render_template(
     if template_format in (None, ""):
         template_format = DEFAULT_TEMPLATE_FORMAT
 
+    # The "jinja" spelling renders exactly like "jinja2" (#5948); unknown
+    # spellings pass through so the final branch keeps raising for them.
+    template_format = canonical_template_format(template_format)
+
     if template_format == TEMPLATE_FORMAT_FSTRING:
         from tfc.utils.named_field_template import render_named_fields
 
         # Named fields only: no attribute access, conversions or nested specs,
         # so a saved template reads only the row data in ``context``.
-        return render_named_fields(template_str, context)
+        rendered = render_named_fields(template_str, context)
+        if len(rendered) > _MAX_JINJA_RENDER_CHARS:
+            raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS)
+        return rendered
 
     elif template_format == TEMPLATE_FORMAT_MUSTACHE:
         # Keys are looked up as data only (_mustache_get_key). Partials are
         # not supported, so nothing is read from disk.
-        return str(chevron.render(template_str, context, partials_path=None))
+        rendered = str(chevron.render(template_str, context, partials_path=None))
+        if len(rendered) > _MAX_JINJA_RENDER_CHARS:
+            raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS)
+        return rendered
 
     elif template_format == TEMPLATE_FORMAT_JINJA2:
         # Names with spaces are not Jinja identifiers. Their values are bound
@@ -871,6 +1003,23 @@ def render_template(
         )
 
 
+def _is_list_literal(value: str) -> bool:
+    """True when ``value`` is written as a JSON or Python list.
+
+    Text that only the tolerant JSON repair turns into a list, such as
+    "{{ 7*7 }}", is not a list literal.
+    """
+    text = value.strip()
+    try:
+        return isinstance(json.loads(text), list)
+    except (TypeError, ValueError, RecursionError):
+        pass
+    try:
+        return isinstance(ast.literal_eval(text), list)
+    except (TypeError, ValueError, SyntaxError, MemoryError, RecursionError):
+        return False
+
+
 def populate_placeholders(
     messages: list[dict], dataset_id, row_id, col_id, model_name, template_format=None
 ):
@@ -919,10 +1068,14 @@ def populate_placeholders(
                         elif (
                             is_valid
                             and isinstance(parsed_json, list)
-                            and template_format in ("jinja", "jinja2")
+                            and canonical_template_format(template_format)
+                            == TEMPLATE_FORMAT_JINJA2
+                            and _is_list_literal(cell_value)
                         ):
                             # Only parse lists for Jinja mode ({% for %} iteration).
                             # Mustache/default mode keeps the raw JSON string.
+                            # Only text written as a list becomes one: repaired
+                            # text such as "{{ 7*7 }}" stays as the user wrote it.
                             cell_value = parsed_json
 
                     # Create nested objects
@@ -1412,8 +1565,9 @@ class LitellmAPIView(CreateAPIView):
 
             run_prompt = RunPrompt(
                 model=validated_data.get("model"),
-                organization_id=getattr(request, "organization", None)
-                or request.user.organization.id,
+                organization_id=(
+                    getattr(request, "organization", None) or request.user.organization
+                ).id,
                 messages=messages,
                 temperature=validated_data.get("temperature"),
                 frequency_penalty=validated_data.get("frequency_penalty"),
@@ -1426,6 +1580,8 @@ class LitellmAPIView(CreateAPIView):
                 output_format=validated_data.get("output_format"),
                 run_prompt_config=validated_data.get("run_prompt_config"),
                 workspace_id=dataset.workspace.id if dataset.workspace else None,
+                dataset_id=str(dataset.id) if dataset else None,
+                source="run_prompt",
             )
 
             response, value_info = run_prompt.litellm_response()
@@ -1510,7 +1666,7 @@ class LitellmAPIView(CreateAPIView):
                 output_format=validated_data.get("output_format"),
                 dataset=dataset,
                 workspace=dataset.workspace,
-                concurrency=validated_data.get("concurrency"),
+                concurrency=bounded_concurrency(validated_data.get("concurrency")),
                 run_prompt_config=validated_data.get("run_prompt_config"),
                 status=StatusType.NOT_STARTED.value,  # Start with NOT_STARTED
             )
@@ -1552,6 +1708,40 @@ class LitellmAPIView(CreateAPIView):
             )
 
         return self._gm.success_response("success")
+
+
+def _persist_run_prompt_api_call_status(api_call_log_row, status):
+    """Retry terminal status writes, then bypass model save hooks as a fallback."""
+    api_call_pk = getattr(api_call_log_row, "pk", None)
+    if api_call_pk is None:
+        api_call_pk = getattr(api_call_log_row, "id", None)
+    api_call_log_row.status = status
+    for attempt in range(2):
+        try:
+            api_call_log_row.save(update_fields=["status"])
+            return
+        except Exception:
+            logger.warning(
+                "RunPrompts_api_call_status_save_failed",
+                api_call_id=str(api_call_pk),
+                status=status,
+                attempt=attempt + 1,
+                exc_info=True,
+            )
+
+    try:
+        updated = (
+            type(api_call_log_row).objects.filter(pk=api_call_pk).update(status=status)
+        )
+        if updated != 1:
+            raise RuntimeError("API call row was not updated")
+    except Exception as error:
+        logger.exception(
+            "RunPrompts_api_call_terminal_status_failed",
+            api_call_id=str(api_call_pk),
+            status=status,
+        )
+        raise RuntimeError("Unable to persist run-prompt API call status") from error
 
 
 class RunPrompts:
@@ -1640,7 +1830,7 @@ class RunPrompts:
             wrapped_process_row = wrap_for_thread(self.process_row)
 
             with ThreadPoolExecutor(
-                max_workers=self.run_prompt_model.concurrency
+                max_workers=bounded_concurrency(self.run_prompt_model.concurrency)
             ) as executor:
                 futures = [
                     executor.submit(wrapped_process_row, row, column) for row in rows
@@ -1743,6 +1933,10 @@ class RunPrompts:
             raise
 
     def process_row(self, row, column, edit_mode=False):
+        api_call_log_row = None
+        api_call_started = False
+        api_call_succeeded = False
+        usage_declined = False
         row_id = str(row.id)
         logger.info(
             "RunPrompts_process_row_started",
@@ -1757,8 +1951,6 @@ class RunPrompts:
                 self.is_editing = True
             status = CellStatus.PASS.value
             is_llm_error = False
-            usage_declined = False
-            # api_call_log_row = None
             try:
                 logger.info(
                     "RunPrompts_process_row_validating_api_call",
@@ -1818,41 +2010,7 @@ class RunPrompts:
                             error_message=error_message,
                         )
                         raise ValueError(error_message)
-                    elif (
-                        api_call_log_row.status == APICallStatusChoices.PROCESSING.value
-                    ):
-                        api_call_log_row.status = APICallStatusChoices.SUCCESS.value
-                        api_call_log_row.save()
-                        logger.info(
-                            "RunPrompts_process_row_api_call_status_set_success",
-                            run_prompt_id=str(self.run_prompt_id),
-                            row_id=row_id,
-                        )
-
-                # Dual-write: emit usage event for new billing system
-                try:
-                    try:
-                        from ee.usage.schemas.events import UsageEvent
-                    except ImportError:
-                        UsageEvent = None
-                    try:
-                        from ee.usage.services.emitter import emit
-                    except ImportError:
-                        emit = None
-
-                    if emit is not None and UsageEvent is not None:
-                        emit(
-                            UsageEvent(
-                                org_id=str(self.run_prompt_model.organization.id),
-                                event_type=APICallTypeChoices.DATASET_RUN_PROMPT.value,
-                                properties={
-                                    "source": "dataset_run_prompt",
-                                    "source_id": str(self.run_prompt_id),
-                                },
-                            )
-                        )
-                except Exception:
-                    pass  # Metering failure must not break the action
+                    api_call_started = True
 
                 logger.info(
                     "RunPrompts_process_row_populating_placeholders",
@@ -1865,8 +2023,8 @@ class RunPrompts:
                     row_id=row.id,
                     col_id=column.id,
                     model_name=self.run_prompt_model.model,
-                    template_format=(self.run_prompt_model.run_prompt_config or {}).get(
-                        "template_format"
+                    template_format=resolve_prompt_template_format(
+                        self.run_prompt_model.run_prompt_config
                     ),
                 )
                 messages = remove_empty_text_from_messages(messages)
@@ -1904,6 +2062,13 @@ class RunPrompts:
                         and self.run_prompt_model.dataset.workspace
                         else None
                     ),
+                    dataset_id=(
+                        str(self.run_prompt_model.dataset.id)
+                        if self.run_prompt_model and self.run_prompt_model.dataset
+                        else None
+                    ),
+                    run_id=str(self.run_prompt_id) if self.run_prompt_id else None,
+                    source="run_prompt",
                 )
                 is_llm_error = True
                 logger.info(
@@ -1956,26 +2121,6 @@ class RunPrompts:
                 response = str(e)
                 value_info = {"reason": error_message}
                 status = CellStatus.ERROR.value
-
-            # if status == CellStatus.ERROR.value:
-            #     try:
-            #         if api_call_log_row:
-            #             api_call_log_row.status = APICallStatusChoices.ERROR.value
-            #             api_call_log_row.save()
-            #         refund_config = {"evaluation_id": str(self.user_eval_metric_id)}
-            #         refund_cost_for_api_call(api_call_log_row, config=refund_config)
-            #     except Exception as e:
-            #         print(f"Error refunding cost for api call: {str(e)}")
-            # else:
-            #     try:
-            #         if api_call_log_row:
-            #             api_call_log_row.status = APICallStatusChoices.SUCCESS.value
-            #             api_call_log_row.save()
-            #             print(
-            #                 f"Updated api call status to processed: {api_call_log_row.id}"
-            #             )
-            #     except Exception as e:
-            #         print(f"Error updating api call status to processed: {str(e)}")
 
             if self.is_editing:
                 logger.info(
@@ -2119,14 +2264,22 @@ class RunPrompts:
                     run_prompt_id=str(self.run_prompt_id),
                     status=status,
                 )
+            if (
+                api_call_started
+                and api_call_log_row is not None
+                and status == CellStatus.PASS.value
+            ):
+                _persist_run_prompt_api_call_status(
+                    api_call_log_row, APICallStatusChoices.SUCCESS.value
+                )
+                api_call_succeeded = True
+
             logger.info(
                 "RunPrompts_process_row_completed",
                 run_prompt_id=str(self.run_prompt_id),
                 row_id=row_id,
                 status=status,
             )
-            # True tells the caller the usage limiter declined this row.
-            return usage_declined
         except Exception as e:
             logger.exception(
                 "RunPrompts_process_row_fatal_error",
@@ -2136,12 +2289,63 @@ class RunPrompts:
             )
             raise
         finally:
-            logger.info(
-                "RunPrompts_process_row_cleanup",
-                run_prompt_id=str(self.run_prompt_id),
-                row_id=row_id,
+            try:
+                if (
+                    api_call_started
+                    and not api_call_succeeded
+                    and api_call_log_row is not None
+                ):
+                    _persist_run_prompt_api_call_status(
+                        api_call_log_row, APICallStatusChoices.ERROR.value
+                    )
+            finally:
+                logger.info(
+                    "RunPrompts_process_row_cleanup",
+                    run_prompt_id=str(self.run_prompt_id),
+                    row_id=row_id,
+                )
+                close_old_connections()
+
+        if api_call_succeeded and api_call_log_row is not None:
+            event_key = (
+                getattr(api_call_log_row, "log_id", None)
+                or getattr(api_call_log_row, "pk", None)
+                or getattr(api_call_log_row, "id", None)
             )
-            close_old_connections()
+            usage_event_id = str(event_key or uuid.uuid4())
+
+            def emit_usage():
+                try:
+                    try:
+                        from ee.usage.schemas.events import UsageEvent
+                        from ee.usage.services.emitter import emit
+                    except ImportError:
+                        return
+
+                    emit(
+                        UsageEvent(
+                            event_id=usage_event_id,
+                            org_id=str(self.run_prompt_model.organization.id),
+                            event_type=APICallTypeChoices.DATASET_RUN_PROMPT.value,
+                            properties={
+                                "source": "dataset_run_prompt",
+                                "source_id": str(self.run_prompt_id),
+                            },
+                        )
+                    )
+                except Exception:
+                    # A metering outage must not roll back or rerun a saved result.
+                    logger.exception(
+                        "RunPrompts_process_row_usage_event_failed",
+                        run_prompt_id=str(self.run_prompt_id),
+                        row_id=row_id,
+                    )
+
+            # Also honor any enclosing transaction: rolled-back cells are not usage.
+            transaction.on_commit(emit_usage)
+
+        # True tells the caller the usage limiter declined this row.
+        return usage_declined
 
     def empty_column(self, column):
         cells = Cell.objects.filter(
@@ -2155,6 +2359,17 @@ class RunPrompts:
             cell.save()
 
 
+class AddRunPromptColumnResultSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    column_id = serializers.UUIDField()
+    run_prompt_id = serializers.UUIDField()
+
+
+class AddRunPromptColumnResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AddRunPromptColumnResultSerializer()
+
+
 class AddRunPromptColumnView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -2162,10 +2377,11 @@ class AddRunPromptColumnView(APIView):
     @validated_request(
         request_serializer=AddRunPromptSerializer,
         responses={
-            200: DevelopDatasetMessageResponseSerializer,
+            200: AddRunPromptColumnResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
+        serializer_context=lambda request: {"request": request},
     )
     def post(self, request, *args, **kwargs):
         from django.db import transaction
@@ -2238,7 +2454,7 @@ class AddRunPromptColumnView(APIView):
                     ),  # Default to string if not specified
                     dataset=dataset,
                     run_prompt_config=run_prompt_config,
-                    concurrency=config.get("concurrency", 5),
+                    concurrency=bounded_concurrency(config.get("concurrency", 5)),
                     status=StatusType.NOT_STARTED.value,  # Start with NOT_STARTED
                 )
                 column_order = dataset.column_order
@@ -2259,6 +2475,7 @@ class AddRunPromptColumnView(APIView):
                     run_prompter.tools.set(tools)
 
                 run_prompter_id = str(run_prompter.id)
+                column_id = str(column.id)
 
             # After transaction commits, trigger workflow and update status
             from model_hub.tasks.run_prompt import process_prompts_single
@@ -2291,7 +2508,13 @@ class AddRunPromptColumnView(APIView):
                     "Failed to start run prompt workflow"
                 )
 
-            return self._gm.success_response("Run prompt column added successfully")
+            return self._gm.success_response(
+                {
+                    "message": "Run prompt column added successfully",
+                    "column_id": column_id,
+                    "run_prompt_id": run_prompter_id,
+                }
+            )
 
         except Exception as e:
             traceback.print_exc()
@@ -2311,6 +2534,7 @@ class PreviewRunPromptColumnView(APIView):
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
+        serializer_context=lambda request: {"request": request},
     )
     def post(self, request, *args, **kwargs):
         try:
@@ -2396,6 +2620,9 @@ class PreviewRunPromptColumnView(APIView):
                         row_id=row.id,
                         col_id=None,
                         model_name=config.get("model", ""),
+                        template_format=(config.get("run_prompt_config") or {}).get(
+                            "template_format"
+                        ),
                     )
                     if output_format != "audio":
                         messages = remove_empty_text_from_messages(messages)
@@ -2481,6 +2708,7 @@ class EditRunPromptColumnView(APIView):
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
+        serializer_context=lambda request: {"request": request},
     )
     def post(self, request, *args, **kwargs):
         from django.db import transaction
@@ -2584,15 +2812,22 @@ class EditRunPromptColumnView(APIView):
                 run_prompter.output_format = config.get(
                     "output_format", run_prompter.output_format
                 )
-                run_prompter.concurrency = config.get(
-                    "concurrency", run_prompter.concurrency
+                run_prompter.concurrency = bounded_concurrency(
+                    config.get("concurrency", run_prompter.concurrency)
                 )
                 run_prompter.status = (
                     StatusType.RUNNING.value
                 )  # Set to RUNNING immediately
 
-                run_prompter.run_prompt_config = config.get(
-                    "run_prompt_config", run_prompter.run_prompt_config
+                # The edit form always sends the whole run_prompt_config it
+                # renders and removes keys by leaving them out, so the patch
+                # stands alone: only a saved template_format (issue #5948)
+                # carries over when the patch omits it. A patch that includes
+                # "template_format": null clears it, and an empty dict is an
+                # explicit clear.
+                run_prompter.run_prompt_config = edit_run_prompt_config(
+                    run_prompter.run_prompt_config,
+                    config.get("run_prompt_config"),
                 )
 
                 run_prompter.tools.set(tools)
@@ -2768,17 +3003,22 @@ class RetrieveRunPromptOptionsView(APIView):
             available_models = []
             for model in model_manager.models:
                 assert isinstance(model, dict)
-                available_models.append(model.copy())
+                row = model.copy()
+                if "pricing" in row:
+                    row["pricing"] = _display_pricing(model)
+                available_models.append(row)
 
-            # Get provider status across native ApiKeys and AI Gateway BYOK credentials
+            # Get provider status using workspace-first, organization-second precedence
+            # across native ApiKeys and AI Gateway BYOK credentials
             from model_hub.services.gateway_provider_keys import (
                 get_gateway_provider_names,
             )
 
             providers = LiteLlmModelProvider.get_choices()
             existing_keys = set(
-                ApiKey.objects.filter(organization=organization).values_list(
-                    "provider", flat=True
+                LiteLLMModelManager.get_available_providers(
+                    organization_id,
+                    workspace_id=workspace_id,
                 )
             )
             existing_keys.update(
@@ -2973,15 +3213,12 @@ class LiteLLMModelListView(APIView):
         one_time_model_providers_update()
         exclude_providers = query.get("exclude_providers", [])
 
-        # Optimization: Fetch all ApiKeys for the org and build a set of providers with valid keys/configs
-        # Do this early to avoid unnecessary model processing if we need to filter by availability
-        valid_providers = set(
-            ApiKey.objects.filter(organization=organization)
-            .filter(
-                Q(key__regex=r"^(?!\s*$).+")
-                | Q(config_json__regex=r"^(?!(\s*|{}|null)$).+")
-            )
-            .values_list("provider", flat=True)
+        # Use the same workspace-first, organization-second precedence as preview
+        # execution to compute provider availability without reading key material.
+        workspace = getattr(request, "workspace", None)
+        valid_providers = LiteLLMModelManager.get_available_providers(
+            organization.id,
+            workspace_id=getattr(workspace, "id", None),
         )
 
         valid_providers.update(
@@ -3034,6 +3271,13 @@ class LiteLLMModelListView(APIView):
                         ),
                         None,
                     )
+                    if matched_model is None:
+                        matched_model = model_manager.find_hidden_model(canonical_name)
+            if matched_model is None:
+                # A saved prompt, experiment or eval naming an id hidden from
+                # new choices (retired, or no longer listed by the provider)
+                # still opens with its model shown.
+                matched_model = model_manager.find_hidden_model(model_name)
             available_models = [matched_model]
         else:
             # Search functionality - only fetch all models if needed
@@ -3123,7 +3367,7 @@ class LiteLLMModelListView(APIView):
                 "cutoff": model.get("cutoff"),
                 "rate_limits": model.get("rate_limits"),
                 "latency": model.get("latency"),
-                "pricing": model.get("pricing"),
+                "pricing": _display_pricing(model),
                 "type": key_type,
             }
             response_data.append(model_data)

@@ -11,6 +11,11 @@ import { setSession } from "src/auth/context/jwt/utils";
 import { usePostLoginPath } from "src/hooks/useDeploymentMode";
 
 import axiosInstance, { endpoints } from "src/utils/axios";
+import {
+  clearTwoFactorChallenge,
+  readTwoFactorChallenge,
+  storeTwoFactorChallenge,
+} from "src/utils/twoFactorChallenge";
 import { useSnackbar } from "src/components/snackbar";
 
 import { startAuthentication } from "@simplewebauthn/browser";
@@ -38,8 +43,6 @@ export default function TwoFactorVerifyView() {
   const location = useLocation();
   const { enqueueSnackbar } = useSnackbar();
 
-  const TWO_FA_SESSION_KEY = "2fa_challenge";
-
   // Retrieve challenge data from navigation state or sessionStorage
   const getInitialChallengeData = () => {
     if (location.state?.challengeToken) {
@@ -47,29 +50,12 @@ export default function TwoFactorVerifyView() {
       const data = {
         challengeToken: location.state.challengeToken,
         methods: location.state.methods,
-        email: location.state.email,
       };
-      sessionStorage.setItem(TWO_FA_SESSION_KEY, JSON.stringify(data));
+      storeTwoFactorChallenge(data);
       return data;
     }
-    // Page refresh — try sessionStorage
-    try {
-      const stored = sessionStorage.getItem(TWO_FA_SESSION_KEY);
-      if (stored) {
-        const data = JSON.parse(stored);
-        if (
-          typeof data.challengeToken !== "string" ||
-          data.challengeToken.length < 10
-        ) {
-          sessionStorage.removeItem(TWO_FA_SESSION_KEY);
-          return {};
-        }
-        return data;
-      }
-    } catch {
-      sessionStorage.removeItem(TWO_FA_SESSION_KEY);
-    }
-    return {};
+    // Page refresh or SSO arrival — read the stored challenge
+    return readTwoFactorChallenge();
   };
 
   const [challengeData] = useState(getInitialChallengeData);
@@ -106,7 +92,7 @@ export default function TwoFactorVerifyView() {
 
   const handleExpiredOrInvalidError = (error) => {
     if (isDeadTwoFactorSession(error)) {
-      sessionStorage.removeItem(TWO_FA_SESSION_KEY);
+      clearTwoFactorChallenge();
       // Shown on the log-in card, above the form.
       sessionStorage.setItem(
         "auth_error",
@@ -119,7 +105,7 @@ export default function TwoFactorVerifyView() {
   };
 
   const handleLoginSuccess = async (data) => {
-    sessionStorage.removeItem(TWO_FA_SESSION_KEY);
+    clearTwoFactorChallenge();
 
     setSession(data.access, null);
 
@@ -128,7 +114,7 @@ export default function TwoFactorVerifyView() {
     await login({ status: 200, data });
 
     localStorage.setItem("initial-render", "done");
-    router.push(postLoginPath);
+    router.push(data?.new_org ? paths.auth.jwt.setup_org : postLoginPath);
     localStorage.removeItem("redirectUrl");
   };
 
@@ -250,7 +236,7 @@ export default function TwoFactorVerifyView() {
   const backToLogin = (
     <BackLink
       to={paths.auth.jwt.login}
-      onClick={() => sessionStorage.removeItem("2fa_challenge")}
+      onClick={clearTwoFactorChallenge}
     >
       Back to log in
     </BackLink>

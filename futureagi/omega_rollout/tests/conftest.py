@@ -158,3 +158,34 @@ def admit(tenants, product, *, stage=p.S1, deny_a2=True):
             actor=actor,
             reason="test workspace deny",
         )
+
+
+def key_client(api_key, secret_key):
+    """A client that signs in with an org API key pair, as an SDK or a script does."""
+    from rest_framework.test import APIClient
+
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=api_key, HTTP_X_SECRET_KEY=secret_key)
+    return client
+
+
+def client_for(person, workspace=None):
+    """A client signed in like the app's browser session, optionally pinned to `workspace`."""
+    from omega_hub.tests.helpers import session_client
+
+    client = session_client(person)
+    if workspace is not None:
+        client.credentials(
+            **{
+                **getattr(client, "_credentials", {}),
+                "HTTP_X_WORKSPACE_ID": str(workspace.pk),
+            }
+        )
+    return client
+
+
+@pytest.fixture
+def admit_all(tenants):
+    for product in p.HOSTED_PRODUCTS:
+        admit(tenants, product)
+    return tenants

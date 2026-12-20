@@ -417,6 +417,7 @@ export default function RunTraceTable({
   evalActions = null,
   onRerunScenarios = null,
   onRerunInRun = null,
+  onRerunEvalsInRun = null,
   runTrials = 1,
   trialsInPlan = false,
   rerunDisabledReason = null,
@@ -1083,6 +1084,14 @@ export default function RunTraceTable({
                   onRerunInRun(callIds, { onSuccess: selection.clear })
               : null
           }
+          // Re-grading also stays on this run, so it clears the ticks once
+          // queued too; a refusal leaves them in place to try again.
+          onRerunEvalsInRun={
+            onRerunEvalsInRun
+              ? (callIds) =>
+                  onRerunEvalsInRun(callIds, { onSuccess: selection.clear })
+              : null
+          }
           onAsk={onAskCalls ? askCalls : null}
           askDisabledReason={askDisabledReason || askLimitReason}
           selectionKey={selectionKey}
@@ -1343,6 +1352,9 @@ RunTraceTable.propTypes = {
   // Given, ticked calls can also be re-run inside this run: called with the
   // call ids and `{ onSuccess }`.
   onRerunInRun: PropTypes.func,
+  // Given, ticked calls can be graded again inside this run, with no new
+  // calls: called with the call ids and `{ onSuccess }`.
+  onRerunEvalsInRun: PropTypes.func,
   runTrials: PropTypes.number,
   // A new simulation opens the run plan, which sets its trials.
   trialsInPlan: PropTypes.bool,

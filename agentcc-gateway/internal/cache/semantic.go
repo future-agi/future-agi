@@ -62,8 +62,9 @@ func (s *SemanticStore) Search(scope string, vector []float32, model string) *Se
 
 // SearchWithText finds the most similar cached response while requiring exact
 // agreement on any distinctive identifier or numeric tokens in promptText.
+// Entries stored without text-guard metadata fail closed (cache miss).
 func (s *SemanticStore) SearchWithText(scope, promptText string, vector []float32, model string) *SearchResult {
-	return s.search(scope, DistinctiveTokenSignature(promptText), true, vector, model)
+	return s.search(scope, EntityGuardToken(promptText), true, vector, model)
 }
 
 func (s *SemanticStore) search(scope, entitySig string, checkEntity bool, vector []float32, model string) *SearchResult {
@@ -83,7 +84,7 @@ func (s *SemanticStore) search(scope, entitySig string, checkEntity bool, vector
 		if e.scope != scope || e.model != model {
 			continue
 		}
-		if checkEntity && e.entitySig != entitySig {
+		if checkEntity && (e.entitySig == "" || e.entitySig != entitySig) {
 			continue
 		}
 
@@ -113,7 +114,7 @@ func (s *SemanticStore) Set(scope, key string, vector []float32, model string, r
 // SetWithText stores a vector entry together with the prompt's distinctive
 // identifier/numeric token signature for exact-entity verification on SearchWithText.
 func (s *SemanticStore) SetWithText(scope, key, promptText string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
-	s.set(scope, key, DistinctiveTokenSignature(promptText), vector, model, resp, ttl)
+	s.set(scope, key, EntityGuardToken(promptText), vector, model, resp, ttl)
 }
 
 func (s *SemanticStore) set(scope, key, entitySig string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {

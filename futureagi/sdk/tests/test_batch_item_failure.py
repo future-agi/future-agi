@@ -61,7 +61,9 @@ def billing(monkeypatch):
     monkeypatch.setattr(
         "ee.usage.services.config.BillingConfig.get",
         lambda *a, **kw: SimpleNamespace(
-            get_eval_per_run_fee=lambda: 0, calculate_ai_credits=lambda cost: 1.0
+            get_eval_per_run_fee=lambda: 0,
+            calculate_ai_credits=lambda cost: 1.0,
+            get_entitlement_default=lambda *a, **kw: None,
         ),
     )
     monkeypatch.setattr(

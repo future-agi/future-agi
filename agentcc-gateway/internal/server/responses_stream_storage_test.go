@@ -38,14 +38,20 @@ func newStoredStreamGateway(t *testing.T, event, response string, block bool) *p
 }
 
 func TestResponsesStream_StoredResponseLifecycle(t *testing.T) {
+	// Whether a streamed response is kept follows the client's request, never
+	// the upstream's store echo: some upstreams (OpenRouter) echo store false
+	// on every response, so a client that asked to store keeps it.
+	echoedStoreFalse := strings.Replace(storedStreamResponse, `"object":"response"`, `"object":"response","store":false`, 1)
 	for _, tc := range []struct {
-		name, store string
+		name, store, response string
 	}{
-		{"default storage", ""},
-		{"explicit storage", `,"store":true`},
+		{"default storage", "", storedStreamResponse},
+		{"explicit storage", `,"store":true`, storedStreamResponse},
+		{"explicit storage, upstream echoes store false", `,"store":true`, echoedStoreFalse},
+		{"default storage, upstream echoes store false", "", echoedStoreFalse},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			g := newStoredStreamGateway(t, "response.completed", storedStreamResponse, false)
+			g := newStoredStreamGateway(t, "response.completed", tc.response, false)
 			body := `{"model":"gpt-4o","input":"hi","stream":true` + tc.store + `}`
 			created := objCall(t, g.srv, http.MethodPost, "/v1/responses", postBlockKey, body,
 				map[string]string{"x-api-key": postBlockOpsKey})
@@ -60,7 +66,7 @@ func TestResponsesStream_StoredResponseLifecycle(t *testing.T) {
 				}
 			}
 			got := objCall(t, g.srv, http.MethodGet, path, postBlockKey, "", nil)
-			if got.Code != http.StatusOK || got.Body.String() != storedStreamResponse {
+			if got.Code != http.StatusOK || got.Body.String() != tc.response {
 				t.Fatalf("GET completed response: %d %s; want the complete native response object", got.Code, got.Body.String())
 			}
 			store := g.srv.handlers.responsesStore
@@ -92,7 +98,6 @@ func TestResponsesStream_DoesNotStoreUnretainedAnswers(t *testing.T) {
 		block                               bool
 	}{
 		{"request opts out even without echoed store", `,"store":false`, "response.completed", storedStreamResponse, false},
-		{"response opts out", `,"store":true`, "response.completed", strings.Replace(storedStreamResponse, `"object":"response"`, `"object":"response","store":false`, 1), false},
 		{"no terminal event", "", "", "", false},
 		{"failed response", "", "response.failed", strings.Replace(storedStreamResponse, `"status":"completed"`, `"status":"failed"`, 1), false},
 		{"incomplete response", "", "response.incomplete", strings.Replace(storedStreamResponse, `"status":"completed"`, `"status":"incomplete"`, 1), false},
@@ -148,5 +153,37 @@ func TestResponsesStream_DoesNotStoreAfterSkippedTerminalEvent(t *testing.T) {
 	}
 	if got := objCall(t, g.srv, http.MethodGet, "/v1/responses/resp_stream_stored", postBlockKey, "", nil); got.Code != http.StatusNotFound {
 		t.Errorf("GET after skipped terminal event: %d %s, want 404", got.Code, got.Body.String())
+	}
+}
+
+// The created/in-progress event records ownership of the response ID as the
+// client asked, even when the upstream echoes store false on it. With no
+// terminal event there is no readable body, but DELETE still finds the record.
+func TestResponsesStream_CreatedEventStoreFalseEchoKeepsOwnership(t *testing.T) {
+	for _, tc := range []struct{ name, store string }{
+		{"default storage", ""},
+		{"explicit storage", `,"store":true`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newPostBlockGateway(t, postBlockSetup{upstream: func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/responses" {
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_stream_stored\",\"status\":\"in_progress\",\"store\":false}}\n\n")
+				w.(http.Flusher).Flush()
+			}})
+			body := `{"model":"gpt-4o","input":"hi","stream":true` + tc.store + `}`
+			if created := objCall(t, g.srv, http.MethodPost, "/v1/responses", postBlockKey, body, nil); created.Code != http.StatusOK {
+				t.Fatalf("create stream: %d %s", created.Code, created.Body.String())
+			}
+			path := "/v1/responses/resp_stream_stored"
+			if got := objCall(t, g.srv, http.MethodGet, path, postBlockKey, "", nil); got.Code != http.StatusNotFound {
+				t.Errorf("GET without a terminal response: %d %s, want 404", got.Code, got.Body.String())
+			}
+			if got := objCall(t, g.srv, http.MethodDelete, path, postBlockKey, "", nil); got.Code != http.StatusOK {
+				t.Errorf("DELETE ownership record: %d %s, want 200; the upstream's store false echo dropped it", got.Code, got.Body.String())
+			}
+		})
 	}
 }

@@ -1,7 +1,7 @@
 """Builds held until the agent version they name passes its check. A held build is
 created and bound but not started: no sandbox runs and nothing is spent until the
-check settles. A pass starts it as any build starts; a failure ends it with the
-check's own reason."""
+check settles. A pass starts it as any build starts, or opens its design review
+where one applies; a failure ends it with the check's own reason."""
 
 from __future__ import annotations
 
@@ -176,6 +176,11 @@ def _fail(job: HostedHarnessJob, *, code: str, message: str) -> None:
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     project_terminal_job_onto_run(job, now)
     logger.info("held_build_failed", environment_id=str(job.id), code=code)
 
@@ -183,9 +188,11 @@ def _fail(job: HostedHarnessJob, *, code: str, message: str) -> None:
 def release_held_build(job_id: Any) -> str:
     """Start a held build whose version passed its check, or end it when the check
     failed or did not settle within ``HOLD_DEADLINE``. Decided once per build under
-    its row lock; a build no longer held is left as it is. The build is queued and
-    committed before its workflow starts, outside the lock; one whose start could not
-    be scheduled is held again for the next release."""
+    its row lock; a build no longer held is left as it is. A build whose design is
+    reviewed opens its review under the lock instead, and its approval starts it.
+    Otherwise the build is queued and committed before its workflow starts, outside
+    the lock; one whose start could not be scheduled is held again for the next
+    release."""
     with transaction.atomic():
         job = (
             HostedHarnessJob.no_workspace_objects.select_for_update()
@@ -202,6 +209,17 @@ def release_held_build(job_id: Any) -> str:
             Status.PASSED,
             Status.LEGACY,
         ):
+            from simulate.services.harness_design_review import (
+                begin_design_review,
+                review_applies,
+                review_contract_for,
+            )
+
+            if review_applies(runtime, job.payload):
+                job.payload = unheld_payload(job)
+                begin_design_review(job, runtime, review_contract_for(runtime))
+                logger.info("held_build_reviewing", environment_id=str(job.id))
+                return STARTED
             held = _queue(job)
         else:
             return _settle(job, runtime)

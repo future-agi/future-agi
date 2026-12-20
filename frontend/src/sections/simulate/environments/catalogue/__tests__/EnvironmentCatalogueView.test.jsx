@@ -604,14 +604,12 @@ describe("T29 Environment Catalogue", () => {
     );
     expect(within(retailCard).getByText("Ready to run")).toBeInTheDocument();
     // Drawer card style: agent type chip, support status leads the meta line,
-    // compact outlined actions.
+    // and the whole card is the one way in.
     expect(within(retailCard).getByText("Chat")).toBeInTheDocument();
     expect(retailCard).toHaveTextContent(
       "Ready to run · 220 tasks · Train / Validation / Test · RL ready",
     );
-    expect(
-      within(retailCard).getByRole("button", { name: "Use with my agent" }),
-    ).toHaveClass("MuiButton-outlined");
+    expect(within(retailCard).getAllByRole("button")).toHaveLength(1);
     // Valid HTML: no <p> tags inside card <button>.
     expect(retailCard.querySelector("button p")).toBeNull();
 
@@ -689,7 +687,7 @@ describe("T29 Environment Catalogue", () => {
     await findCardByKey("open_environments:flight_change_desk");
   });
 
-  it("shows runnable actions for Flight Change Desk and source/demand actions for Discovered · Unsupported", async () => {
+  it("keeps a runnable card to one target and shows source/demand actions for Discovered · Unsupported", async () => {
     renderWithQuery(
       <EnvironmentCatalogueView onBack={vi.fn()} />,
       "/dashboard/simulate/environments?view=worlds&source=open_environments",
@@ -698,12 +696,10 @@ describe("T29 Environment Catalogue", () => {
     const flightCard = await findCardByKey(
       "open_environments:flight_change_desk",
     );
+    expect(within(flightCard).getAllByRole("button")).toHaveLength(1);
     expect(
-      within(flightCard).getByRole("button", { name: "Use with my agent" }),
-    ).toBeEnabled();
-    expect(
-      within(flightCard).getByRole("button", { name: "Customize" }),
-    ).toBeEnabled();
+      within(flightCard).queryByRole("button", { name: "Use with my agent" }),
+    ).toBeNull();
 
     const warehouseCard = await findCardByKey(
       "ext:github/example-org/warehouse-returns",
@@ -849,10 +845,12 @@ describe("T29 Environment Catalogue", () => {
     const retailCard = await findCardByKey("release:rel-retail");
 
     fireEvent.click(
-      within(retailCard).getByRole("button", { name: "Customize" }),
+      within(retailCard).getByRole("button", {
+        name: "Open Retail Order Desk",
+      }),
     );
     expect(await screen.findByTestId("ready-panel-stub")).toHaveTextContent(
-      "Retail Order Desk on customize",
+      "Retail Order Desk on start",
     );
   });
 

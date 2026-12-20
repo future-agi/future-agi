@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sap-s4hana"
-version: "1.0.0"
+version: "1.0.1"
 name: "SAP S/4HANA Cloud"
 description: "Enterprise cloud ERP managing universal journal GL postings, procurement, and business partners."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://api.sap.com/products/SAPS4HANACloud/apis/all"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.sap.com/products/SAPS4HANACloud/apis/all"

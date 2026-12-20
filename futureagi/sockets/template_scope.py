@@ -34,12 +34,11 @@ def template_workspace_access(user_id, organization_id, target: UUID) -> bool | 
         pk=Coalesce(OuterRef("workspace_id"), Subquery(default_id)),
     )
     return (
-        PromptTemplate._base_manager.filter(pk=target)
+        PromptTemplate._base_manager.filter(pk=target, organization_id=organization_id)
         .annotate(
             allowed=Case(
                 When(
                     deleted=False,
-                    organization_id=organization_id,
                     then=Exists(allowed_workspace),
                 ),
                 default=Value(False),

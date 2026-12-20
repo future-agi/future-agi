@@ -1345,3 +1345,94 @@ export const resolveSavedSelection = (savedKeys, series) => {
   if (savedKeys.length === 0) return resolved; // intentional hide-all
   return undefined; // stale → caller applies its default
 };
+
+/**
+ * Build horizontal bar rows shared by WidgetChart and WidgetEditorView.
+ *
+ * - Bar (`stacked: false`): one row per series (metric × breakdown) with a
+ *   single full-row bar.
+ * - Stacked Bar (`stacked: true`): groups breakdown series by metric into one
+ *   segmented row per metric. When multiple series each belong to distinct
+ *   metrics with no breakdowns, stacks them into a single "Total" part-to-whole
+ *   row so Stacked Bar always renders distinctly from Bar.
+ */
+export function buildHorizontalBarRows(chartSeries = [], { stacked = false } = {}) {
+  const entries = (Array.isArray(chartSeries) ? chartSeries : []).map((s, index) => {
+    const value = getSeriesScalar(s?.data, s?.aggregation);
+    const numericValue = value == null ? 0 : value;
+    const name = s?.name || "";
+    const metricName = s?.metricName || name;
+    return {
+      index,
+      key: s?.key || name || `series-${index}`,
+      name,
+      metricName,
+      value,
+      numericValue,
+    };
+  });
+
+  if (!stacked) {
+    const rows = entries.map((entry) => ({
+      key: entry.key,
+      label: entry.name,
+      total: entry.value,
+      numericTotal: entry.numericValue,
+      segments: [
+        {
+          key: entry.key,
+          name: entry.name,
+          colorKey: entry.name,
+          value: entry.value,
+          numericValue: entry.numericValue,
+        },
+      ],
+    }));
+    const maxVal = Math.max(...rows.map((r) => Math.abs(r.numericTotal)), 1);
+    return { rows, maxVal };
+  }
+
+  const byMetric = new Map();
+  for (const entry of entries) {
+    const groupKey = entry.metricName || "Total";
+    if (!byMetric.has(groupKey)) byMetric.set(groupKey, []);
+    byMetric.get(groupKey).push(entry);
+  }
+
+  const groups =
+    byMetric.size === entries.length && entries.length > 1
+      ? [["Total", entries]]
+      : Array.from(byMetric.entries());
+
+  const rows = groups.map(([label, groupEntries]) => {
+    const hasValue = groupEntries.some((entry) => entry.value != null);
+    const numericTotal = groupEntries.reduce(
+      (sum, entry) => sum + entry.numericValue,
+      0,
+    );
+    const segmentAbsSum = groupEntries.reduce(
+      (sum, entry) => sum + Math.abs(entry.numericValue),
+      0,
+    );
+    return {
+      key: `stacked-${label}`,
+      label,
+      total: hasValue ? numericTotal : null,
+      numericTotal,
+      segmentAbsSum,
+      segments: groupEntries.map((entry) => ({
+        key: entry.key,
+        name: entry.name,
+        colorKey: entry.name,
+        value: entry.value,
+        numericValue: entry.numericValue,
+      })),
+    };
+  });
+
+  const maxVal = Math.max(
+    ...rows.map((r) => Math.max(Math.abs(r.numericTotal), r.segmentAbsSum || 0)),
+    1,
+  );
+  return { rows, maxVal };
+}

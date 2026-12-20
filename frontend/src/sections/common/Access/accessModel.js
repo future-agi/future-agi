@@ -75,6 +75,9 @@ export function meLine(view) {
 }
 
 export const requestLabel = (perm) => `Request ${perm} access`;
+/** Why an action is off while the dataset's permissions can't be read. */
+export const ACCESS_UNAVAILABLE_REASON =
+  "Dataset permissions couldn't be confirmed, so this action is off.";
 export const REQUESTED_LINE = "Requested · an admin sees it under Access";
 
 /**
@@ -164,6 +167,24 @@ export function viewDenialOf(error) {
   return ["view", "read_datasets"].includes(error?.missing_permission)
     ? error
     : null;
+}
+
+/**
+ * Whether someone whose role may edit can run on this dataset. A read
+ * answer from the server decides, and a refused read (403 or 404) means no.
+ * While the read is pending the answer is no. When the access read is
+ * unavailable for another reason (no access route in this build, or a
+ * failed read that is not a refusal), the role decides: the server still
+ * checks every run, and hiding Stop, Resume and Rerun with no message would
+ * lock every editor out of their own experiments. `access` is what
+ * useDatasetAccess() returns.
+ */
+export function runAllowed(access, roleEdit) {
+  if (!roleEdit) return false;
+  if (access?.status === "ready") return Boolean(access.can?.run);
+  if (access?.status === "loading") return false;
+  const status = Number(access?.error?.statusCode ?? access?.error?.status);
+  return status !== 403 && status !== 404;
 }
 
 /** The heading of the page a refused reader sees instead of the dataset. */

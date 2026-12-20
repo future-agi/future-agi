@@ -104,9 +104,24 @@ class DeactivateUserTool(BaseTool):
                 OrganizationMembership.no_workspace_objects.filter(
                     user=target_user, organization=org
                 ).update(is_active=False, updated_at=timezone.now())
+                deactivated_ws_ids = list(
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user=target_user,
+                        workspace__organization=org,
+                        is_active=True,
+                    ).values_list("workspace_id", flat=True)
+                )
                 WorkspaceMembership.no_workspace_objects.filter(
                     user=target_user, workspace__organization=org
                 ).update(is_active=False)
+                if deactivated_ws_ids:
+                    from accounts.signals.membership_signals import (
+                        schedule_virtual_bundle_group_resync,
+                    )
+
+                    schedule_virtual_bundle_group_resync(
+                        org.id, workspace_ids=deactivated_ws_ids
+                    )
                 has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
                     user=target_user, is_active=True
                 ).exists()

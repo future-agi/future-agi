@@ -13,7 +13,7 @@ import { LoadingButton } from "@mui/lab";
 import { useMutation } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
-import { setSession } from "src/auth/context/jwt/utils";
+import { adoptRefreshCookie, setSession } from "src/auth/context/jwt/utils";
 import Iconify from "src/components/iconify";
 
 function extractErrorMessage(error) {
@@ -50,6 +50,9 @@ const ChangePasswordSection = () => {
       const result = data?.result ?? data ?? {};
       if (result.access) {
         setSession(result.access, null);
+        if (!result.refresh) {
+          adoptRefreshCookie();
+        }
       }
       setCurrentPassword("");
       setNewPassword("");

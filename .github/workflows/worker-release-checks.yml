@@ -10,8 +10,15 @@ on:
       - "scripts/test_release_insights_agent.py"
       - "scripts/verify-platform-image-tags.py"
       - "scripts/test_verify_platform_image_tags.py"
+      - "scripts/release_manifest.py"
+      - "scripts/test_release_manifest.py"
 permissions:
   contents: read
+
+concurrency:
+  group: worker-release-checks-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -19,5 +26,5 @@ jobs:
       - uses: actions/checkout@v4
       # Only this workflow's own tests: the rest of scripts/ has its own
       # workflows (the mypy and Ruff gate self-tests need their pinned tools).
-      - run: python3 -m unittest -v test_release_error_feed_worker test_release_insights_agent test_verify_platform_image_tags
+      - run: python3 -m unittest -v test_release_error_feed_worker test_release_insights_agent test_verify_platform_image_tags test_release_manifest
         working-directory: scripts

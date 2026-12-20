@@ -1,24 +1,278 @@
-import { Box, IconButton, Tooltip, Typography } from "@mui/material";
+import {
+  Box,
+  CircularProgress,
+  IconButton,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useRef, useEffect } from "react";
+import React, { useRef, useEffect, useState } from "react";
+import { RUN_STATUS } from "src/utils/runStatus";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
+import { EvalColumnStatusIcon } from "./EvalColumnStatusIcon";
+import CustomTooltip from "src/components/tooltip";
+import ColumnStatsPopover from "./ColumnStatsPopover";
+import {
+  ROLE_TAG,
+  statsLine,
+} from "src/sections/develop-detail/DataTab/DataGrid/dataGridView";
+import {
+  addColumnFilter,
+  statsActionFilter,
+} from "src/sections/develop-detail/DataTab/DataGrid/gridFilterActions";
+import { useDataGridViewStore } from "src/sections/develop-detail/DataTab/DataGrid/useDataGridView";
+import { useStickyHeaderLabel } from "src/sections/develop-detail/DataTab/DataGrid/stickyHeaderLabel";
+import {
+  RefreshStatus,
+  StatusTypes,
+} from "src/sections/common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
+
+// RunPrompter reports the job outcome, independently of individual cell errors.
+const promptIcons = {
+  not_started: "solar:minus-circle-linear",
+  queued: "solar:hourglass-linear",
+  running: null,
+  completed: "solar:check-circle-linear",
+  failed: "solar:danger-circle-linear",
+  partialcompleted: "solar:danger-triangle-linear",
+  cancelled: "solar:stop-circle-linear",
+};
+
+function renderPromptStatus(status) {
+  let key = String(status).toLowerCase();
+  if (key === "notstarted") key = "not_started";
+  else if (key === "error") key = "failed";
+  else if (RefreshStatus.includes(status)) key = "running";
+  if (!Object.hasOwn(promptIcons, key)) return null;
+
+  const { label, role } = RUN_STATUS[key];
+  const title = `Run Prompt: ${label}`;
+  return (
+    <Tooltip title={title} arrow>
+      <Box
+        role="status"
+        aria-label={title}
+        sx={{ display: "flex", flexShrink: 0, color: `status.${role}.fg` }}
+      >
+        {key === "running" ? (
+          <CircularProgress size={14} color="inherit" />
+        ) : (
+          <Iconify icon={promptIcons[key]} width={16} />
+        )}
+      </Box>
+    </Tooltip>
+  );
+}
+
+const ROLE_TAG_COLOR = {
+  input: "text.secondary",
+  expected: "success.dark",
+  metadata: "info.dark",
+};
+
+/**
+ * Line 2 of a versioned Data grid header (area-datasets G3, G5): the role
+ * tag of a user column, then the stats line. A part with an action filters
+ * the grid; anywhere else opens the stats popover.
+ */
+const HeaderLine2 = ({ col, api, datasetId }) => {
+  const [anchor, setAnchor] = useState(null);
+  const isUser = col?.originType === "OTHERS";
+  // The generic stats line also calls queued and unstarted columns "Running".
+  const waiting =
+    col.originType === "run_prompt" &&
+    ["NotStarted", "Queued"].includes(col.status);
+  const line = statsLine(col?.stats, {
+    status: waiting ? undefined : col?.status,
+  });
+  const role = col?.role ?? null;
+
+  const runAction = (action) => {
+    if (action === "errors") {
+      useDataGridViewStore.getState().patch(datasetId, { cellErrorOnly: true });
+      return;
+    }
+    if (action === "sortWorst" || action === "sortBest") {
+      const higher = col?.stats?.higher_is_better !== false;
+      const asc = action === "sortWorst" ? higher : !higher;
+      api?.applyColumnState({
+        state: [{ colId: col.id, sort: asc ? "asc" : "desc" }],
+        defaultState: { sort: null },
+      });
+      return;
+    }
+    if (action === "hide") {
+      api?.setColumnsVisible([col.id], false);
+      return;
+    }
+    const filter = statsActionFilter(action, col);
+    if (filter) addColumnFilter(api, filter);
+  };
+
+  if (!isUser && !line) return null;
+  return (
+    <>
+      <Box
+        role="button"
+        tabIndex={-1}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (col?.stats) setAnchor(e.currentTarget);
+        }}
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: 0.75,
+          minWidth: 0,
+          minHeight: 18,
+          cursor: col?.stats ? "pointer" : "default",
+          borderRadius: 0.5,
+          "&:hover .stats-text": col?.stats ? { color: "text.primary" } : {},
+        }}
+      >
+        {isUser && (
+          <Typography
+            component="span"
+            sx={{
+              typography: "s3",
+              fontWeight: "fontWeightSemiBold",
+              letterSpacing: "0.04em",
+              px: 0.5,
+              borderRadius: 0.5,
+              flexShrink: 0,
+              border: "1px solid",
+              borderColor: "divider",
+              color: role
+                ? ROLE_TAG_COLOR[role] ?? "text.secondary"
+                : "text.disabled",
+            }}
+          >
+            {role ? ROLE_TAG[role] ?? role.toUpperCase() : "NO ROLE"}
+          </Typography>
+        )}
+        {line && (
+          <Box
+            className="stats-text"
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 0.5,
+              minWidth: 0,
+              overflow: "hidden",
+              color: "text.secondary",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {line.parts.map((part, i) => (
+              <React.Fragment key={part.text}>
+                {i > 0 && (
+                  <Typography
+                    component="span"
+                    typography="s3"
+                    color="text.disabled"
+                  >
+                    ·
+                  </Typography>
+                )}
+                <Typography
+                  component="span"
+                  typography="s3"
+                  onClick={
+                    part.action
+                      ? (e) => {
+                          e.stopPropagation();
+                          runAction(part.action);
+                        }
+                      : undefined
+                  }
+                  sx={{
+                    color: part.tone
+                      ? part.tone === "warning"
+                        ? "warning.dark"
+                        : `${part.tone}.main`
+                      : "inherit",
+                    fontWeight: part.action ? 500 : 400,
+                    fontVariantNumeric: "tabular-nums",
+                    ...(part.action && {
+                      cursor: "pointer",
+                      "&:hover": { textDecoration: "underline" },
+                    }),
+                  }}
+                >
+                  {part.text}
+                </Typography>
+              </React.Fragment>
+            ))}
+            {line.progress != null && (
+              <Box
+                sx={{
+                  width: 40,
+                  height: 2,
+                  borderRadius: 1,
+                  bgcolor: "action.hover",
+                  flexShrink: 0,
+                }}
+              >
+                <Box
+                  sx={{
+                    width: `${Math.round(line.progress * 100)}%`,
+                    height: "100%",
+                    bgcolor: "primary.main",
+                    borderRadius: 1,
+                  }}
+                />
+              </Box>
+            )}
+          </Box>
+        )}
+      </Box>
+      <ColumnStatsPopover
+        anchorEl={anchor}
+        onClose={() => setAnchor(null)}
+        column={col}
+        onAction={runAction}
+      />
+    </>
+  );
+};
+
+HeaderLine2.propTypes = {
+  col: PropTypes.object,
+  api: PropTypes.any,
+  datasetId: PropTypes.string,
+};
 
 export const CustomDevelopDetailColumn = (props) => {
-  const { displayName, showColumnMenu, col, hideMenu, eGridHeader, api } =
-    props;
+  const {
+    displayName,
+    showColumnMenu,
+    col,
+    hideMenu,
+    eGridHeader,
+    api,
+    versioned,
+    datasetId,
+    column,
+  } = props;
   const refButton = useRef(null);
+  const { shift, compact, style } = useStickyHeaderLabel(
+    versioned ? api : null,
+    column,
+  );
 
   useEffect(() => {
     eGridHeader.style.padding = "0px";
   }, [eGridHeader.style]);
 
+  // The versioned grid sizes columns by type (G4); only the legacy grid
+  // widens every column to fit its name.
   useEffect(() => {
-    if (api && col) {
+    if (!versioned && api && col) {
       const minWidth = Math.max(displayName.length * 8 + 50, 250);
       props.api.setColumnWidths([{ key: col.id, newWidth: minWidth }]);
     }
-  }, [api, col, displayName, props.api]);
+  }, [api, col, displayName, props.api, versioned]);
 
   const onMenuClicked = () => {
     showColumnMenu(refButton?.current);
@@ -27,6 +281,12 @@ export const CustomDevelopDetailColumn = (props) => {
   const iconStyle = {
     color: "text.secondary",
   };
+  const emptyCount = Number(col?.stats?.empty_count);
+  const totalCount = Number(col?.stats?.total);
+  const headerTitle =
+    totalCount > 0 && emptyCount / totalCount > 0.9
+      ? `Empty in ${emptyCount} of ${totalCount} rows`
+      : displayName;
 
   // Dataset column-type icons keep their original set (design-system exception,
   // agreed 2026-10-30); every other icon in this header is Solar.
@@ -39,37 +299,10 @@ export const CustomDevelopDetailColumn = (props) => {
         />
       );
     } else if (col.originType === "evaluation") {
-      const colStatus = (col?.status || "").toLowerCase();
-      if (colStatus === "failed" || colStatus === "error") {
-        return (
-          <Tooltip title="Failed" arrow>
-            <Box sx={{ display: "flex" }}>
-              <Iconify
-                icon="solar:danger-circle-linear"
-                aria-label="Failed"
-                sx={{ color: "error.main" }}
-              />
-            </Box>
-          </Tooltip>
-        );
-      }
-      if (colStatus === "partialcompleted" || colStatus === "partial_completed") {
-        return (
-          <Tooltip title="Partially completed" arrow>
-            <Box sx={{ display: "flex" }}>
-              <Iconify
-                icon="solar:danger-triangle-linear"
-                aria-label="Partially completed"
-                sx={{ color: "warning.main" }}
-              />
-            </Box>
-          </Tooltip>
-        );
-      }
       return (
-        <Iconify
-          icon="material-symbols:check-circle-outline"
-          sx={{ color: "info.success" }}
+        <EvalColumnStatusIcon
+          col={col}
+          defaultIcon="material-symbols:check-circle-outline"
         />
       );
     } else if (
@@ -145,6 +378,63 @@ export const CustomDevelopDetailColumn = (props) => {
     }
   };
 
+  const renderStatusIndicator = () => {
+    const status = col?.status;
+    if (!status) return null;
+
+    if (datasetId && (col.originType ?? col.origin_type) === "run_prompt") {
+      return renderPromptStatus(status);
+    }
+
+    const isQueued = status === "NotStarted";
+    const isRunning = RefreshStatus.includes(status) && !isQueued;
+    // Backend column failures are written as StatusType.FAILED ("Failed");
+    // keep accepting "error"/"Error" too.
+    const normalizedStatus = String(status).toLowerCase();
+    const isError =
+      normalizedStatus === StatusTypes.ERROR || normalizedStatus === "failed";
+
+    if (isQueued) {
+      return (
+        <Box
+          data-testid="column-status-queued"
+          sx={{ display: "flex", alignItems: "center", ml: 0.5 }}
+        >
+          <Iconify
+            icon="material-symbols:schedule"
+            sx={{ width: 16, height: 16, color: "text.disabled" }}
+          />
+        </Box>
+      );
+    }
+    if (isRunning) {
+      return (
+        <Box
+          data-testid="column-status-running"
+          sx={{ display: "flex", alignItems: "center", ml: 0.5 }}
+        >
+          <CircularProgress size={14} sx={{ color: "info.main" }} />
+        </Box>
+      );
+    }
+    if (isError) {
+      return (
+        <Tooltip title="This column failed to run. Open the column menu to retry.">
+          <Box
+            data-testid="column-status-error"
+            sx={{ display: "flex", alignItems: "center", ml: 0.5 }}
+          >
+            <Iconify
+              icon="material-symbols:error-outline"
+              sx={{ width: 16, height: 16, color: "error.main" }}
+            />
+          </Box>
+        </Tooltip>
+      );
+    }
+    return null;
+  };
+
   const getBackgroundColor = (originType) => {
     if (
       originType === "evaluation" ||
@@ -160,6 +450,90 @@ export const CustomDevelopDetailColumn = (props) => {
     }
     return "background.neutral";
   };
+
+  if (versioned) {
+    return (
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          gap: 0.25,
+          width: "100%",
+          minWidth: 0,
+          backgroundColor: getBackgroundColor(),
+          pl: 1,
+          pr: 0.25,
+          height: "100%",
+          boxSizing: "border-box",
+        }}
+        style={style}
+        data-label-shift={shift || undefined}
+      >
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            minWidth: 0,
+            height: 22,
+          }}
+        >
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 0.5,
+              minWidth: 0,
+            }}
+          >
+            {!compact && (
+              <Box
+                sx={{
+                  display: "flex",
+                  flexShrink: 0,
+                  "& svg, & span": { width: 16, height: 16 },
+                }}
+              >
+                {renderIcon()}
+              </Box>
+            )}
+            <CustomTooltip
+              show
+              title={headerTitle}
+              placement="top"
+              size="small"
+              arrow
+              enterDelay={600}
+            >
+              <Typography
+                noWrap
+                typography="s2"
+                fontWeight="fontWeightMedium"
+                color="text.primary"
+                sx={{ minWidth: 0 }}
+              >
+                {displayName}
+              </Typography>
+            </CustomTooltip>
+            {!compact && renderStatusIndicator()}
+          </Box>
+          {!hideMenu && !compact && (
+            <IconButton
+              size="small"
+              ref={refButton}
+              onClick={onMenuClicked}
+              sx={{ p: 0.25, flexShrink: 0 }}
+              aria-label={`${displayName} column menu`}
+            >
+              <Iconify icon="mdi:dots-vertical" width={16} />
+            </IconButton>
+          )}
+        </Box>
+        {!compact && <HeaderLine2 col={col} api={api} datasetId={datasetId} />}
+      </Box>
+    );
+  }
 
   return (
     <Box
@@ -178,6 +552,7 @@ export const CustomDevelopDetailColumn = (props) => {
         <Typography fontWeight={500} fontSize="12px" color={"text.secondary"}>
           {displayName}
         </Typography>
+        {renderStatusIndicator()}
       </Box>
       {!hideMenu && (
         <IconButton size="small" ref={refButton} onClick={onMenuClicked}>
@@ -211,6 +586,9 @@ CustomDevelopDetailColumn.propTypes = {
   hideMenu: PropTypes.bool,
   eGridHeader: PropTypes.any,
   api: PropTypes.any,
+  column: PropTypes.object,
+  versioned: PropTypes.bool,
+  datasetId: PropTypes.string,
 };
 
 export default CustomDevelopDetailColumn;

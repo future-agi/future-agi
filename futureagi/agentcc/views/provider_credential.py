@@ -1,24 +1,36 @@
+import json
+import re
+from collections.abc import Mapping
 from http import HTTPStatus
+from typing import Any
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 import requests as http_requests
 import structlog
 from django.db import DataError, transaction
 from django.http import Http404
 from django.utils import timezone
+from requests.exceptions import InvalidHeader
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
+from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.viewsets import ModelViewSet
 from urllib3.exceptions import ReadTimeoutError
 
-from agentcc.models.org_config import AgentccOrgConfig
+from accounts.permissions import RefusesSupportSession
 from agentcc.models.provider_credential import AgentccProviderCredential
-from agentcc.permissions import GatewaySettingsWritePermissionMixin
+from agentcc.permissions import (
+    GatewaySettingsWritePermissionMixin,
+    IsOrgGatewayAdmin,
+)
+from agentcc.serializers.contracts import AgentccEmptyRequestSerializer
 from agentcc.serializers.provider_credential import (
     REENTER_KEY_FOR_DESTINATION,
     AgentccProviderCredentialCreateSerializer,
     AgentccProviderCredentialSerializer,
     AgentccProviderCredentialUpdateSerializer,
+    ProviderConnectionTestResponseSerializer,
     applies_api_path_prefix,
     changes_destination,
     holds_saved_credentials,
@@ -32,6 +44,7 @@ from agentcc.services.config_push import (
     error_log_fields,
     extra_config_secret_fallback,
     kept_extra_config_secrets,
+    lock_org_payload,
     measure_org_payload,
     provider_write_error,
     push_org_config,
@@ -40,6 +53,12 @@ from agentcc.services.credential_manager import (
     SECRET_FIELD_SPELLINGS,
     secret_keys_in,
     without_secret_keys,
+)
+from agentcc.services.guardrail_sync import push_active_org_config
+from agentcc.services.org_config_service import get_or_create_org_config
+from agentcc.services.provider_model_safety import (
+    InvalidProviderCredentialContext,
+    credential_context_strings,
 )
 from agentcc.services.url_safety import (
     PROVIDER_PRIVATE_URL_ERROR,
@@ -51,6 +70,12 @@ from agentcc.services.url_safety import (
 )
 from agentcc.views.gateway import _providers_in_scope
 from integrations.services.credentials import CredentialManager
+from model_hub.services.gateway_provider_keys import (
+    DISCOVERY_EXTRA_CONFIG_KEYS,
+    clear_discovery_result,
+    record_discovery_result,
+)
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -66,20 +91,216 @@ _SYSTEM_ONE_API_FORMATS = ("systemone", "typesafe")
 
 _DEEPGRAM_API_FORMAT = "deepgram"
 _DEEPGRAM_BASE_URL = "https://api.deepgram.com"
+_OPENROUTER_HOST = "openrouter.ai"
+_OPENROUTER_BASE_URL = "https://openrouter.ai/api"
+_OPENROUTER_KEY_PATH = "/api/v1/key"
 
 _BLOCKED_CONNECTION_ERROR = "Connection to private address blocked"
 
 _RAW_KEY_NEEDS_BASE_URL = "base_url is required to fetch models with an api_key."
 
-# The listing errors whose text is shown: the URL checks' fixed messages,
-# which carry no part of the URL or key.
+_INVALID_CREDENTIAL_FORMAT_ERROR = "Invalid credential format."
+_HEADER_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+# The listing errors whose text is shown: fixed messages that carry no part of
+# the URL or credential value.
 _LISTING_URL_ERRORS = frozenset(
-    {PROVIDER_URL_ERROR, PROVIDER_PRIVATE_URL_ERROR, _BLOCKED_CONNECTION_ERROR}
+    {
+        PROVIDER_URL_ERROR,
+        PROVIDER_PRIVATE_URL_ERROR,
+        _BLOCKED_CONNECTION_ERROR,
+        _INVALID_CREDENTIAL_FORMAT_ERROR,
+    }
 )
+
+
+def _validate_header_api_key(api_key: object) -> None:
+    """Reject keys unsafe to send in an HTTP header before any network call."""
+    if (
+        not isinstance(api_key, str)
+        or not api_key
+        or api_key != api_key.strip()
+        or _HEADER_CONTROL_CHARS_RE.search(api_key) is not None
+    ):
+        raise ValueError(_INVALID_CREDENTIAL_FORMAT_ERROR)
+
 
 # Google answers an invalid key with 400 and the reason API_KEY_INVALID, not
 # with 401 or 403.
 _GOOGLE_KEY_REJECTED_REASONS = frozenset({"API_KEY_INVALID"})
+
+PROVIDER_REDIRECT_MESSAGE = (
+    "Models could not be loaded because the provider returned an HTTP 3xx response, "
+    "and redirects are not followed. Check the Base URL and API Path Prefix."
+)
+_MALFORMED_SAVED_KEY = (
+    "The saved provider credential is malformed (it has surrounding whitespace "
+    "or a line break); rotate it."
+)
+
+
+class _ProviderRedirectRefused(Exception):
+    """Value-free refusal: never attach the upstream response or Location."""
+
+
+def _refuse_provider_redirect(response):
+    code = getattr(response, "status_code", None)
+    if isinstance(code, int) and 300 <= code < 400:
+        raise _ProviderRedirectRefused
+
+
+def _malformed_key(api_key):
+    """Whether api_key would be refused as (part of) an HTTP header value."""
+    return api_key != api_key.strip() or not api_key.isprintable()
+
+
+def _provider_url_auth_values(base_url):
+    if not isinstance(base_url, str):
+        raise InvalidProviderCredentialContext
+    try:
+        parts = urlsplit(base_url)
+        _ = parts.port
+        if base_url and (
+            parts.scheme.lower() not in ("http", "https")
+            or not parts.hostname
+            or any(ch.isspace() or not ch.isprintable() for ch in base_url)
+        ):
+            raise InvalidProviderCredentialContext
+    except ValueError:
+        raise InvalidProviderCredentialContext from None
+    if "@" not in parts.netloc:
+        return ()
+    userinfo = parts.netloc.rsplit("@", 1)[0]
+    values = [userinfo, *userinfo.split(":", 1)]
+    try:
+        return tuple(values + [unquote(value, errors="strict") for value in values])
+    except UnicodeError:
+        raise InvalidProviderCredentialContext from None
+
+
+def _provider_test_error_outcome(exc):
+    """Classify a provider probe error into (outcome, message, code) without leaking URLs or secrets."""
+    if isinstance(exc, http_requests.exceptions.Timeout) or (
+        isinstance(exc, http_requests.exceptions.ConnectionError)
+        and isinstance(exc.__context__, ReadTimeoutError)
+    ):
+        logger.warning("provider_test_timeout")
+        return "timeout", "The provider did not answer in time.", "provider_timeout"
+
+    response = getattr(exc, "response", None)
+    status_code = getattr(response, "status_code", None)
+    logger.warning(
+        "provider_test_error",
+        error_type=type(exc).__name__,
+        status_code=status_code
+        if type(status_code) is int and 100 <= status_code <= 599
+        else None,
+    )
+
+    if (
+        isinstance(exc, (ValueError, ConnectionError))
+        and str(exc) in _LISTING_URL_ERRORS
+    ):
+        return "error", str(exc), "invalid"
+
+    if isinstance(exc, http_requests.exceptions.HTTPError):
+        if status_code in (401, 403) or (
+            status_code == 400
+            and response is not None
+            and _google_key_rejected(response)
+        ):
+            return (
+                "refused",
+                "Provider rejected the credential. Check its permissions or rotate it, then retry.",
+                "provider_authentication_failed",
+            )
+        if status_code == 404:
+            return (
+                "error",
+                "Provider model endpoint was not found. Check the base URL and API format.",
+                "provider_endpoint_not_found",
+            )
+        if status_code == 429:
+            return (
+                "error",
+                "Provider rate limit reached. Wait briefly, then retry.",
+                "provider_request_rejected",
+            )
+        if type(status_code) is int and 400 <= status_code < 500:
+            return (
+                "error",
+                "Provider rejected the request. Check the submitted settings and try again.",
+                "provider_request_rejected",
+            )
+        return (
+            "error",
+            "Provider is temporarily unavailable. Please retry shortly.",
+            "provider_unavailable",
+        )
+
+    if isinstance(
+        exc, (json.JSONDecodeError, http_requests.exceptions.JSONDecodeError)
+    ):
+        return (
+            "error",
+            "The service returned an invalid response. Check the endpoint and API format, then retry.",
+            "upstream_invalid_response",
+        )
+    if isinstance(
+        exc,
+        (
+            http_requests.exceptions.InvalidURL,
+            http_requests.exceptions.MissingSchema,
+            http_requests.exceptions.InvalidSchema,
+        ),
+    ):
+        return (
+            "error",
+            "Provider URL is invalid. Enter a complete http(s) base URL and check the API format.",
+            "invalid_provider_url",
+        )
+    if isinstance(exc, http_requests.exceptions.SSLError):
+        return (
+            "error",
+            "The secure connection could not be verified. Ask an administrator to check the service certificate and TLS configuration.",
+            "upstream_tls_error",
+        )
+    if isinstance(exc, (http_requests.exceptions.ConnectionError, ConnectionError)):
+        return (
+            "error",
+            "The service connection failed. Check availability and retry shortly.",
+            "upstream_connection_failed",
+        )
+    if isinstance(exc, http_requests.exceptions.TooManyRedirects):
+        return (
+            "error",
+            "The service redirected too many times. Check the configured endpoint URL.",
+            "upstream_redirects",
+        )
+    if isinstance(exc, http_requests.exceptions.RequestException):
+        return (
+            "error",
+            "The service request failed. Check the endpoint and credentials, then retry.",
+            "upstream_request_failed",
+        )
+    return (
+        "error",
+        "Something went wrong. Reference: agentcc_internal_error",
+        "agentcc_internal_error",
+    )
+
+
+class ProviderTestOrgThrottle(SimpleRateThrottle):
+    """10 connection tests a minute per org, whoever in the org sends them."""
+
+    scope = "agentcc_provider_test"
+    rate = "10/min"
+
+    def get_cache_key(self, request, view):
+        org = getattr(request, "organization", None)
+        if org is None:
+            return None
+        return self.cache_format % {"scope": self.scope, "ident": org.pk}
 
 
 def _google_key_rejected(response):
@@ -102,6 +323,25 @@ def _google_key_rejected(response):
         if isinstance(item, dict) and item.get("reason")
     }
     return bool(_GOOGLE_KEY_REJECTED_REASONS & reasons)
+
+
+def _is_openrouter_provider(provider_name: str | None, base_url: str) -> bool:
+    """Return True when the credential targets OpenRouter."""
+    if (provider_name or "").strip().lower() == "openrouter":
+        return True
+    host = (urlsplit(base_url).hostname or "").lower() if base_url else ""
+    return host == _OPENROUTER_HOST or host.endswith(f".{_OPENROUTER_HOST}")
+
+
+def _openrouter_key_url(base_url: str, api_path_prefix: str | None = None) -> str:
+    """Build OpenRouter's fixed authenticated /api/v1/key probe URL."""
+    _ = api_path_prefix
+    if not base_url:
+        return f"{_OPENROUTER_BASE_URL}/v1/key"
+    parsed = urlsplit(base_url)
+    if parsed.scheme and parsed.netloc:
+        return urlunsplit((parsed.scheme, parsed.netloc, _OPENROUTER_KEY_PATH, "", ""))
+    return f"{_OPENROUTER_BASE_URL}/v1/key"
 
 
 def _join_api_endpoint(base_url, api_path_prefix, path):
@@ -183,6 +423,90 @@ def _resolve_saved_secrets(instance, data, moves):
     return data, {**decrypted, **migrated}
 
 
+def _keep_server_discovery(instance, data, moves):
+    """``data`` with the server's model-discovery keys in ``extra_config``:
+    what the client sent under those names is dropped, the stored listing is
+    kept, and a credential moved to a new destination loses it, since its
+    old catalog no longer describes it."""
+    if "extra_config" not in data and not moves:
+        return data
+    stored = instance.extra_config if isinstance(instance.extra_config, dict) else {}
+    kept = (
+        {}
+        if moves
+        else {k: v for k, v in stored.items() if k in DISCOVERY_EXTRA_CONFIG_KEYS}
+    )
+    base = data["extra_config"] if "extra_config" in data else stored
+    data = dict(data)
+    data["extra_config"] = {**clear_discovery_result(base or {}), **kept}
+    return data
+
+
+# How many pages of one provider model listing are read. A listing with
+# more pages than this is shown, but is never stored as the catalog.
+_MAX_LISTING_PAGES = 20
+
+
+class ModelListing(list):
+    """Sorted model ids from a provider listing. ``complete`` is False when
+    the provider said there were more pages than could be read."""
+
+    complete = True
+
+
+def _read_listing(
+    http, url, headers, timeout, page_ids, next_page, *, refuse_redirects=False
+):
+    """Every page of a provider model listing. ``page_ids(body)`` gives one
+    page's ids; ``next_page(body)`` gives ``(more, query)``: whether the
+    provider has more, and the query that asks for the next page. With
+    ``refuse_redirects`` a 3xx on any page raises ``_ProviderRedirectRefused``."""
+    ids: list = []
+    query: dict = {}
+    for _ in range(_MAX_LISTING_PAGES):
+        kwargs: dict[str, Any] = {"headers": headers, "timeout": timeout}
+        if query:
+            kwargs["params"] = query
+        if refuse_redirects:
+            kwargs["allow_redirects"] = False
+        resp = http.get(url, **kwargs)
+        if refuse_redirects:
+            _refuse_provider_redirect(resp)
+        resp.raise_for_status()
+        body = resp.json()
+        ids.extend(page_ids(body))
+        more, next_query = next_page(body)
+        if not more:
+            return ModelListing(sorted(set(ids)))
+        if not next_query or next_query == query:
+            break
+        query = next_query
+    listing = ModelListing(sorted(set(ids)))
+    listing.complete = False
+    return listing
+
+
+def _cursor_page(body, cursor_field, param):
+    # Anthropic and OpenAI-style lists: has_more plus the last id as cursor.
+    if not isinstance(body, dict) or body.get("has_more") is not True:
+        return False, {}
+    cursor = body.get(cursor_field)
+    return True, ({param: cursor} if isinstance(cursor, str) and cursor else {})
+
+
+def _token_page(body, token_field, param):
+    # Gemini and Cohere lists: a next-page token, absent on the last page.
+    token = body.get(token_field) if isinstance(body, dict) else None
+    if isinstance(token, str) and token:
+        return True, {param: token}
+    return False, {}
+
+
+def models_complete(models):
+    """Whether a listing read every page the provider has."""
+    return getattr(models, "complete", True) is True
+
+
 class AgentccProviderCredentialViewSet(
     GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
 ):
@@ -190,6 +514,50 @@ class AgentccProviderCredentialViewSet(
     serializer_class = AgentccProviderCredentialSerializer
     queryset = AgentccProviderCredential.no_workspace_objects.all()
     _gm = GeneralMethods()
+
+    # Model discovery (fetch_models) stays with the role
+    # GatewaySettingsWritePermissionMixin asks for.
+    _ADMIN_WRITE_ACTIONS = frozenset(
+        {"create", "update", "partial_update", "destroy", "rotate", "test"}
+    )
+
+    def get_throttles(self):
+        throttles = super().get_throttles()
+        if self.action == "test":
+            throttles = [*throttles, ProviderTestOrgThrottle()]
+        return throttles
+
+    @staticmethod
+    def _request_saved_models_only(request) -> bool:
+        if request is None:
+            return False
+        try:
+            data = request.data
+        except Exception:  # noqa: BLE001 - malformed body is handled in the action
+            return False
+        return isinstance(data, Mapping) and data.get("saved_models_only") is True
+
+    def _is_saved_models_only_fetch(self) -> bool:
+        if self.action != "fetch_models":
+            return False
+        return self._request_saved_models_only(getattr(self, "request", None))
+
+    def get_permissions(self):
+        # Reading stored models (saved_models_only=True) makes no outbound call
+        # and writes nothing; it follows the same read scope as list/retrieve.
+        if self._is_saved_models_only_fetch():
+            return [IsAuthenticated()]
+        # Every change needs the organization role
+        # GatewaySettingsWritePermissionMixin asks for, checked first; these
+        # writes also need an organization Owner or Admin. Support sessions
+        # may not perform writes.
+        permissions = list(super().get_permissions())
+        if self.action in self._ADMIN_WRITE_ACTIONS:
+            permissions.append(IsOrgGatewayAdmin())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def get_queryset(self):
         """The organization's provider credentials this request's workspace reads.
@@ -280,6 +648,7 @@ class AgentccProviderCredentialViewSet(
             encrypted = CredentialManager.encrypt(data["credentials"])
 
             with transaction.atomic():
+                lock_org_payload(org.id)
                 before = measure_org_payload(org.id)
                 credential = AgentccProviderCredential.no_workspace_objects.create(
                     organization=org,
@@ -293,7 +662,8 @@ class AgentccProviderCredentialViewSet(
                     default_timeout_seconds=data.get("default_timeout_seconds", 60),
                     max_concurrent=data.get("max_concurrent", 100),
                     conn_pool_size=data.get("conn_pool_size", 100),
-                    extra_config=data.get("extra_config", {}),
+                    # The model-discovery keys are written by the server only.
+                    extra_config=clear_discovery_result(data.get("extra_config", {})),
                 )
                 # Measured as the gateway would receive it: a row it would
                 # leave out, or one that takes the organization over its
@@ -352,6 +722,7 @@ class AgentccProviderCredentialViewSet(
                 return self._gm.bad_request(str(e))
 
             with transaction.atomic():
+                lock_org_payload(scoped.organization_id)
                 instance = self._lock_scoped(scoped)
                 serializer = AgentccProviderCredentialUpdateSerializer(
                     instance, data=request.data
@@ -385,6 +756,7 @@ class AgentccProviderCredentialViewSet(
                 data, migrated_credentials = _resolve_saved_secrets(
                     instance, data, moves
                 )
+                data = _keep_server_discovery(instance, data, moves)
                 before = measure_org_payload(instance.organization_id)
 
                 safe_fields = {
@@ -445,10 +817,13 @@ class AgentccProviderCredentialViewSet(
 
     def destroy(self, request, *args, **kwargs):
         try:
-            instance = self.get_object()
-            instance.deleted = True
-            instance.deleted_at = timezone.now()
-            instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
+            scoped = self.get_object()
+            with transaction.atomic():
+                lock_org_payload(scoped.organization_id)
+                instance = self._lock_scoped(scoped)
+                instance.deleted = True
+                instance.deleted_at = timezone.now()
+                instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
             # Never refused: removing a provider only shrinks the config. The
             # push reports it not synced while the organization is still over
             # its size limit, or the last bulk sync left it out.
@@ -474,6 +849,7 @@ class AgentccProviderCredentialViewSet(
                 )
 
             with transaction.atomic():
+                lock_org_payload(scoped.organization_id)
                 # Checked on the row as it is now, not as first read, and on
                 # the values as sent: an older mask can end in a space or
                 # line break that trimming would take away.
@@ -543,6 +919,7 @@ class AgentccProviderCredentialViewSet(
         api_path_prefix = None
         cred = None
         saved_models = []
+        organization = None
 
         if provider_name:
             organization = getattr(request, "organization", None)
@@ -554,31 +931,9 @@ class AgentccProviderCredentialViewSet(
             # none were saved.
             cred = self.get_queryset().filter(provider_name=provider_name).first()
             if cred:
-                try:
-                    decrypted = CredentialManager.decrypt(cred.encrypted_credentials)
-                except (TypeError, ValueError) as e:
-                    # What decrypt raises for a missing or wrong key, a token
-                    # it cannot read, or text that is not JSON.
-                    logger.warning(
-                        "provider_credential_decrypt_failed",
-                        provider_name=provider_name,
-                        organization_id=str(organization.id),
-                        **error_log_fields(e),
-                    )
-                    return self._gm.bad_request(
-                        "Saved provider credential could not be decrypted. "
-                        "Rotate the credential or check the encryption configuration."
-                    )
-                # A row an older save left its key in extra_config for is
-                # listed with the key the config push sends for it.
-                fallback = extra_config_secret_fallback(cred.extra_config, decrypted)
-                api_key = decrypted.get("api_key") or fallback.get("api_key", "")
-                base_url = cred.base_url.rstrip("/") if cred.base_url else ""
-                api_format = cred.api_format
-                api_path_prefix = stated_api_path_prefix(cred.extra_config)
                 saved_models = list(cred.models_list or [])
 
-        if request.data.get("saved_models_only"):
+        if self._request_saved_models_only(request):
             if cred is None:
                 msg = (
                     f"No saved credential found for provider '{provider_name}'."
@@ -587,6 +942,32 @@ class AgentccProviderCredentialViewSet(
                 )
                 return self._gm.bad_request(msg)
             return self._gm.success_response({"models": saved_models})
+
+        if cred:
+            try:
+                decrypted = CredentialManager.decrypt(cred.encrypted_credentials)
+            except (TypeError, ValueError) as e:
+                # What decrypt raises for a missing or wrong key, a token
+                # it cannot read, or text that is not JSON.
+                logger.warning(
+                    "provider_credential_decrypt_failed",
+                    provider_name=provider_name,
+                    organization_id=str(organization.id)
+                    if organization is not None
+                    else "",
+                    **error_log_fields(e),
+                )
+                return self._gm.bad_request(
+                    "Saved provider credential could not be decrypted. "
+                    "Rotate the credential or check the encryption configuration."
+                )
+            # A row an older save left its key in extra_config for is
+            # listed with the key the config push sends for it.
+            fallback = extra_config_secret_fallback(cred.extra_config, decrypted)
+            api_key = decrypted.get("api_key") or fallback.get("api_key", "")
+            base_url = cred.base_url.rstrip("/") if cred.base_url else ""
+            api_format = cred.api_format
+            api_path_prefix = stated_api_path_prefix(cred.extra_config)
 
         requested_base_url = (request.data.get("base_url") or "").rstrip("/")
         requested_format = request.data.get("api_format")
@@ -644,7 +1025,20 @@ class AgentccProviderCredentialViewSet(
             models = self._fetch_models_from_provider(
                 provider_name, base_url, api_key, api_format, api_path_prefix
             )
-            return self._gm.success_response({"models": models})
+            # A listing made with the saved credential, at its saved
+            # destination, is that credential's catalog: store it.
+            # A key sent with the request lists for someone else's key or a
+            # create in progress, and stores nothing.
+            # A partial listing (more pages than were read) is shown but not
+            # stored, so the bundled ids it would hide stay choosable.
+            if uses_saved_key and cred is not None and models_complete(models):
+                try:
+                    record_discovery_result(cred, models)
+                except DataError as e:
+                    logger.warning(
+                        "provider_model_discovery_not_saved", **error_log_fields(e)
+                    )
+            return self._gm.success_response({"models": list(models)})
         except (ValueError, ConnectionError) as e:
             # Only the URL checks' own messages are shown. Any other error's
             # text can carry the key (an invalid header repeats its value, and
@@ -705,8 +1099,154 @@ class AgentccProviderCredentialViewSet(
             )
             return self._gm.custom_error_response(502, message)
 
+    @validated_request(
+        request_serializer=AgentccEmptyRequestSerializer,
+        responses={200: ProviderConnectionTestResponseSerializer},
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="test")
+    def test(self, request, pk=None):
+        """Report whether the saved credential reaches its provider.
+
+        Only the saved key goes to the saved base URL; nothing in the body is
+        read and no model id or secret is returned.
+        """
+        try:
+            cred = self.get_object()
+        except (Http404, NotFound):
+            return self._gm.not_found("Provider credential not found")
+
+        def outcome(name, message, code=None):
+            return self._gm.success_response(
+                {"outcome": name, "message": message, "code": code}
+            )
+
+        try:
+            decrypted = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
+        except (TypeError, ValueError):
+            return self._gm.custom_error_response(
+                400,
+                "Saved provider credential could not be decrypted. "
+                "Rotate the credential or check the encryption configuration.",
+                code=InvalidProviderCredentialContext.code,
+            )
+        try:
+            if not isinstance(decrypted, dict):
+                raise InvalidProviderCredentialContext
+            fallback = extra_config_secret_fallback(cred.extra_config, decrypted)
+            credential_context_strings(
+                [
+                    decrypted,
+                    fallback,
+                    _provider_url_auth_values(cred.base_url),
+                ]
+            )
+        except (InvalidProviderCredentialContext, TypeError, ValueError):
+            return self._gm.custom_error_response(
+                400,
+                str(InvalidProviderCredentialContext()),
+                code=InvalidProviderCredentialContext.code,
+            )
+        api_key = decrypted.get("api_key") or fallback.get("api_key", "")
+        base_url = cred.base_url.rstrip("/") if cred.base_url else ""
+        api_format = cred.api_format or "openai"
+        api_path_prefix = stated_api_path_prefix(cred.extra_config)
+        if api_format in _SYSTEM_ONE_API_FORMATS:
+            return outcome(
+                "not_tested",
+                "This provider type is not tested from here.",
+                "provider_test_unsupported",
+            )
+        if not api_key:
+            return self._gm.bad_request(_MALFORMED_SAVED_KEY)
+        if isinstance(api_key, str) and _malformed_key(api_key):
+            return self._gm.bad_request(_MALFORMED_SAVED_KEY)
+        try:
+            if _is_openrouter_provider(cred.provider_name, base_url):
+                self._probe_openrouter_key(
+                    base_url,
+                    api_key,
+                    api_path_prefix,
+                    refuse_redirects=True,
+                )
+            else:
+                self._fetch_models_from_provider(
+                    cred.provider_name,
+                    base_url,
+                    api_key,
+                    api_format,
+                    api_path_prefix,
+                    refuse_redirects=True,
+                )
+            return outcome("connected", "Connected.")
+        except InvalidProviderCredentialContext:
+            return self._gm.custom_error_response(
+                400,
+                str(InvalidProviderCredentialContext()),
+                code=InvalidProviderCredentialContext.code,
+            )
+        except _ProviderRedirectRefused:
+            return self._gm.custom_error_response(
+                400, PROVIDER_REDIRECT_MESSAGE, code="PROVIDER_REDIRECT_REFUSED"
+            )
+        except InvalidHeader:
+            return self._gm.bad_request(_MALFORMED_SAVED_KEY)
+        except (
+            http_requests.exceptions.RequestException,
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            RuntimeError,
+        ) as e:
+            return outcome(*_provider_test_error_outcome(e))
+
+    def _probe_openrouter_key(
+        self,
+        base_url: str,
+        api_key: str,
+        api_path_prefix: str | None = None,
+        *,
+        refuse_redirects: bool = True,
+    ) -> None:
+        """Verify an OpenRouter key against /api/v1/key instead of public /models."""
+        _validate_header_api_key(api_key)
+        timeout = (3.05, 15)
+        if base_url:
+            allow_private = private_provider_urls_allowed()
+            ensure_public_http_url(
+                base_url,
+                PROVIDER_URL_ERROR,
+                allow_private=allow_private,
+                private_message=PROVIDER_PRIVATE_URL_ERROR,
+            )
+            http_get = build_ssrf_safe_session(
+                _BLOCKED_CONNECTION_ERROR, allow_private=allow_private
+            ).get
+        else:
+            http_get = http_requests.get
+
+        url = _openrouter_key_url(base_url, api_path_prefix)
+        response = http_get(
+            url,
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=timeout,
+            allow_redirects=not refuse_redirects,
+        )
+        if refuse_redirects:
+            _refuse_provider_redirect(response)
+        response.raise_for_status()
+
     def _fetch_models_from_provider(
-        self, provider_name, base_url, api_key, api_format, api_path_prefix=None
+        self,
+        provider_name,
+        base_url,
+        api_key,
+        api_format,
+        api_path_prefix=None,
+        *,
+        refuse_redirects=False,
     ):
         """Call the provider's list-models endpoint and return a sorted list of model IDs.
 
@@ -722,6 +1262,8 @@ class AgentccProviderCredentialViewSet(
         # a different protocol or presenting unusable catalogue IDs.
         if api_format == "azure":
             return []
+
+        _validate_header_api_key(api_key)
 
         timeout = (3.05, 15)  # Connect, then read (seconds).
 
@@ -741,23 +1283,30 @@ class AgentccProviderCredentialViewSet(
         else:
             http = http_requests
 
+        def _http_get(url, *, headers):
+            kwargs = {"headers": headers, "timeout": timeout}
+            if refuse_redirects:
+                kwargs["allow_redirects"] = False
+            res = http.get(url, **kwargs)
+            if refuse_redirects:
+                _refuse_provider_redirect(res)
+            return res
+
         if api_format == _DEEPGRAM_API_FORMAT:
             # Deepgram's /v1/models is public, so /v1/projects validates the key.
             # 403 proves the key authenticated without project:read scope.
             # Empty prefix mirrors the gateway joining /v1/listen and /v1/speak.
             deepgram_base_url = base_url or _DEEPGRAM_BASE_URL
             headers = {"Authorization": f"Token {api_key}"}
-            projects_response = http.get(
+            projects_response = _http_get(
                 _join_api_endpoint(deepgram_base_url, "", "/v1/projects"),
                 headers=headers,
-                timeout=timeout,
             )
             if projects_response.status_code != HTTPStatus.FORBIDDEN:
                 projects_response.raise_for_status()
-            response = http.get(
+            response = _http_get(
                 _join_api_endpoint(deepgram_base_url, "", "/v1/models"),
                 headers=headers,
-                timeout=timeout,
             )
             response.raise_for_status()
             catalogue = response.json()
@@ -780,17 +1329,15 @@ class AgentccProviderCredentialViewSet(
                 _DEFAULT_API_PATH_PREFIX,
                 "/models",
             )
-            resp = http.get(
+            return _read_listing(
+                http,
                 url,
-                headers={
-                    "x-api-key": api_key,
-                    "anthropic-version": "2023-06-01",
-                },
-                timeout=timeout,
+                {"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+                timeout,
+                lambda data: [m["id"] for m in data.get("data", [])],
+                lambda data: _cursor_page(data, "last_id", "after_id"),
+                refuse_redirects=refuse_redirects,
             )
-            resp.raise_for_status()
-            data = resp.json()
-            return sorted(m["id"] for m in data.get("data", []))
 
         if name in ("google", "gemini", "google_gemini") or api_format in (
             "gemini",
@@ -809,22 +1356,27 @@ class AgentccProviderCredentialViewSet(
                 "",
                 "/v1beta/models",
             )
-            resp = http.get(
+
+            def gemini_ids(data):
+                models = []
+                for m in data.get("models", []):
+                    mname = m.get("name", "")
+                    # Strip "models/" prefix
+                    if mname.startswith("models/"):
+                        mname = mname[len("models/") :]
+                    if mname:
+                        models.append(mname)
+                return models
+
+            return _read_listing(
+                http,
                 url,
-                params={"key": api_key},
-                timeout=timeout,
+                {"x-goog-api-key": api_key},
+                timeout,
+                gemini_ids,
+                lambda data: _token_page(data, "nextPageToken", "pageToken"),
+                refuse_redirects=refuse_redirects,
             )
-            resp.raise_for_status()
-            data = resp.json()
-            models = []
-            for m in data.get("models", []):
-                mname = m.get("name", "")
-                # Strip "models/" prefix
-                if mname.startswith("models/"):
-                    mname = mname[len("models/") :]
-                if mname:
-                    models.append(mname)
-            return sorted(models)
 
         if name == "cohere":
             # Cohere native: /v1/models with Bearer auth. Stating "/v1" as the
@@ -836,17 +1388,20 @@ class AgentccProviderCredentialViewSet(
                 _DEFAULT_API_PATH_PREFIX,
                 "/models",
             )
-            resp = http.get(
-                url,
-                headers={"Authorization": f"Bearer {api_key}"},
-                timeout=timeout,
-            )
-            resp.raise_for_status()
-            data = resp.json()
             # Cohere returns {"models": [{"name": "..."}]}; compat returns OpenAI shape.
-            if "data" in data:
-                return sorted(m["id"] for m in data["data"])
-            return sorted(m["name"] for m in data.get("models", []) if m.get("name"))
+            return _read_listing(
+                http,
+                url,
+                {"Authorization": f"Bearer {api_key}"},
+                timeout,
+                lambda data: (
+                    [m["id"] for m in data["data"]]
+                    if "data" in data
+                    else [m["name"] for m in data.get("models", []) if m.get("name")]
+                ),
+                lambda data: _token_page(data, "next_page_token", "page_token"),
+                refuse_redirects=refuse_redirects,
+            )
 
         # Default: OpenAI-compatible (OpenAI, Groq, Together, Fireworks, Mistral,
         # custom/self-hosted). For the openai format the version segment is the
@@ -863,26 +1418,22 @@ class AgentccProviderCredentialViewSet(
         url = _join_api_endpoint(
             base_url or "https://api.openai.com/v1", prefix, "/models"
         )
-        resp = http.get(
+        return _read_listing(
+            http,
             url,
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=timeout,
+            {"Authorization": f"Bearer {api_key}"},
+            timeout,
+            lambda data: [m["id"] for m in data.get("data", [])],
+            lambda data: _cursor_page(data, "last_id", "after"),
+            refuse_redirects=refuse_redirects,
         )
-        resp.raise_for_status()
-        data = resp.json()
-        return sorted(m["id"] for m in data.get("data", []))
 
     def _push_config_to_gateway(self, org):
         """Returns True if gateway was updated, False if push failed."""
         try:
-            config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            if not config:
-                config = AgentccOrgConfig.no_workspace_objects.create(
-                    organization=org, version=1, is_active=True
-                )
-            return push_org_config(str(org.id), config)
+            get_or_create_org_config(org)
+            synced, _ = push_active_org_config(org, push_org_config)
+            return synced
         except Exception as e:
             logger.warning(
                 "config_push_failed", org_id=str(org.id), **error_log_fields(e)

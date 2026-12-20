@@ -23,6 +23,7 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
+from agentcc.permissions import GATEWAY_ADMIN_MESSAGE
 from agentcc.serializers.org_config import AgentccOrgConfigSerializer
 from agentcc.services.config_push import _build_payload
 from agentcc.services.org_config_secrets import (
@@ -847,9 +848,11 @@ class TestProviderLookupScope:
         row.refresh_from_db()
         assert row.deleted is True
 
-    def test_member_without_workspace_finds_no_provider(
+    def test_member_without_workspace_is_refused_a_provider_change(
         self, organization, provider_push
     ):
+        # Changing a provider is Owner or Admin only, so a Member is refused
+        # before any provider is looked up.
         row = _provider(organization, "scope-org")
         member = _org_user(organization, "member")
 
@@ -868,8 +871,10 @@ class TestProviderLookupScope:
             {"name": "scope-org"},
         )
 
-        assert updated.status_code == 404
-        assert removed.status_code == 404
+        assert updated.status_code == 403, updated.data
+        assert updated.data["detail"] == GATEWAY_ADMIN_MESSAGE
+        assert removed.status_code == 403, removed.data
+        assert removed.data["detail"] == GATEWAY_ADMIN_MESSAGE
         assert _unchanged(row)
         provider_push.assert_not_called()
 

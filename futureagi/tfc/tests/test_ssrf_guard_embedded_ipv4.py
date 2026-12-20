@@ -59,6 +59,9 @@ def test_embedded_ipv4_is_classified_as_the_ipv4_address(address, expected):
         ("fd20:ce::253", IPClass.PRIVATE),
         ("fd00:ec3::1", IPClass.PRIVATE),
         ("fd00:c1::a9fe:a9fd", IPClass.PRIVATE),
+        # OCI's legacy IPv4 metadata address; its neighbours stay private.
+        ("192.0.0.192", IPClass.NEVER),
+        ("192.0.0.191", IPClass.PRIVATE),
     ],
 )
 def test_ipv6_metadata_addresses_are_never_reachable(address, expected):
@@ -140,7 +143,7 @@ def test_pinned_httpx_client_refuses_embedded_forms_without_connecting(
 
 
 @pytest.mark.parametrize(
-    "address", ["fd00:ec2::254", "fd00:ec2::23", "fd00:c1::a9fe:a9fe"]
+    "address", ["fd00:ec2::254", "fd00:ec2::23", "fd00:c1::a9fe:a9fe", "192.0.0.192"]
 )
 def test_ipv6_metadata_addresses_stay_refused_when_private_is_allowed(address):
     from tfc.utils.ssrf_guard import SsrfBlocked, _reject_unsafe_ip

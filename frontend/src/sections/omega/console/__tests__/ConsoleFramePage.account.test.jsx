@@ -103,14 +103,28 @@ const post = (data, { origin = ORIGIN, source } = {}) =>
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
+const GATE_READY = { type: "embed.gate", state: "ready", doc: DOC };
 const connect = async () => {
   const posted = spyOnFrame();
   await post(HELLO);
-  await post({ type: "embed.gate", state: "ready", doc: DOC });
+  await post(GATE_READY);
   return posted;
 };
-const workspaceReplies = (posted) =>
-  posted.filter(({ message }) => message.type.startsWith("embed.workspace"));
+// Several messages in one turn, the way the Console sends its asks 1-2 ms
+// after its gate says ready: the page has not re-rendered in between, so it
+// has not yet marked the frame connected when the asks arrive.
+const postTogether = (...messages) =>
+  act(async () => {
+    for (const data of messages)
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data,
+          origin: ORIGIN,
+          source: frame().contentWindow,
+        }),
+      );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 
 const REQUEST = { type: "embed.account.request", version: 1 };
 const LOGOUT = { type: "embed.host-page", version: 1, target: "logout" };
@@ -175,13 +189,63 @@ describe("Console frame: account section", () => {
     expect(answer.email).toBe("");
   });
 
-  it("ignores account asks that are not exactly one from the keyed frame, and says nothing when nobody is signed in", async () => {
+  it("answers an ask sent right after the gate says ready, before the page marks the frame connected", async () => {
     renderPage();
-    // Before the handshake the frame gets no answer.
-    const early = spyOnFrame();
-    await post(REQUEST);
-    expect(accountReplies(early)).toEqual([]);
+    const posted = spyOnFrame();
+    await post(HELLO);
 
+    await postTogether(GATE_READY, REQUEST);
+
+    expect(accountReplies(posted)).toEqual([
+      {
+        message: {
+          type: "embed.account",
+          version: 1,
+          name: "Sam Rivera",
+          email: "sam@example.com",
+        },
+        targetOrigin: ORIGIN,
+      },
+    ]);
+  });
+
+  it("answers asks sent before the handshake only once the gate says ready, and once", async () => {
+    renderPage();
+    const posted = spyOnFrame();
+    await post(REQUEST);
+    await post(HELLO);
+    await post(REQUEST);
+    // Before the gate says ready the frame gets no answer.
+    expect(accountReplies(posted)).toEqual([]);
+
+    await post(GATE_READY);
+
+    expect(accountReplies(posted).map(({ message }) => message)).toEqual([
+      {
+        type: "embed.account",
+        version: 1,
+        name: "Sam Rivera",
+        email: "sam@example.com",
+      },
+    ]);
+  });
+
+  it("keeps no ask from another origin, another window or of another shape for after the gate", async () => {
+    renderPage();
+    const posted = spyOnFrame();
+    await post(HELLO);
+
+    await post(REQUEST, { origin: "http://127.0.0.1:4192" });
+    await post(REQUEST, { source: window });
+    await post({ ...REQUEST, version: 2 });
+    await post({ ...REQUEST, email: "a@b.c" });
+    await post(GATE_READY);
+
+    expect(accountReplies(posted)).toEqual([]);
+  });
+
+  it("ignores account asks that are not exactly one from the keyed frame", async () => {
+    renderPage();
     const posted = await connect();
     await post(REQUEST, { origin: "http://127.0.0.1:4192" });
     await post(REQUEST, { source: window });

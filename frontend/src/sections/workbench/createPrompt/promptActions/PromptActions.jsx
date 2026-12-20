@@ -89,6 +89,7 @@ const PromptActions = () => {
     results,
     reset,
     templateFormat,
+    ensurePromptDraft,
     // placeholders,
     // placeholderData,
   } = usePromptWorkbenchContext();
@@ -183,10 +184,10 @@ const PromptActions = () => {
   const { isMoreOpen, setMoreOpen } = usePromptStore();
 
   useEffect(() => {
-    if (baseVersion?.version) {
+    if (baseVersion?.version && id && id !== "new") {
       refetch();
     }
-  }, [baseVersion?.version, refetch]);
+  }, [baseVersion?.version, id, refetch]);
 
   const handleEdit = () => {
     setEdit(true);
@@ -233,8 +234,12 @@ const PromptActions = () => {
      * @param {Object} data
      * @returns
      */
-    mutationFn: (data) => {
-      return axios.post(endpoints.develop.runPrompt.getNameChange(id), data);
+    mutationFn: async (data) => {
+      const resolvedId = ensurePromptDraft ? await ensurePromptDraft() : id;
+      return axios.post(
+        endpoints.develop.runPrompt.getNameChange(resolvedId),
+        data,
+      );
     },
     onSuccess: () => {
       resetEdit();

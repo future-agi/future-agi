@@ -60,9 +60,10 @@ func startR7RotUpstream(t *testing.T) *r7RotUpstream {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {
-			// A loopback provider gets an unauthenticated connectivity
-			// check at registry start; only keyed list calls are recorded.
-			if authz != "" {
+			// A loopback provider gets a connectivity check at registry
+			// start, sent with the configured (old) key; only list calls
+			// with another key, the rotation's validations, are recorded.
+			if authz != "" && authz != "Bearer "+r7RotOld {
 				u.mu.Lock()
 				u.lists = append(u.lists, authz)
 				u.mu.Unlock()

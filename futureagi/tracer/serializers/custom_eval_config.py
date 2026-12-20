@@ -5,10 +5,15 @@ from rest_framework import serializers
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_mapping import non_path_mapping_keys
-from model_hub.utils.function_eval_params import normalize_eval_runtime_config
+from model_hub.utils.function_eval_params import (
+    normalize_eval_runtime_config,
+    valid_binding_config_shape,
+)
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
+from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.serializers.filters import StrictInputSerializer
+from tracer.services.insights_hub import gate as insights_hub_gate
 from tracer.utils.workspace_scope import project_workspace_scope_q
 
 
@@ -27,6 +32,9 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
     )
 
     eval_group = serializers.SerializerMethodField()
+    pinned_version: serializers.PrimaryKeyRelatedField = (
+        serializers.PrimaryKeyRelatedField(read_only=True, allow_null=True)
+    )
 
     class Meta:
         model = CustomEvalConfig
@@ -42,6 +50,7 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
             "kb_id",
             "model",
             "eval_group",
+            "pinned_version",
         ]
 
     def get_fields(self):
@@ -101,6 +110,34 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
             )
         return value
 
+    def validate_config(self, value):
+        # The re-score marker is written by the service only, whatever else
+        # the config holds.
+        if isinstance(value, dict) and RESCORE_CONFIG_KEY in value:
+            raise serializers.ValidationError("This setting is managed by the service.")
+        # Instant eval's saved question: an object whose question is text.
+        # A bare true or false only marks a config as Instant eval's.
+        if not isinstance(value, dict):
+            return value
+        meta = value.get("instant_eval")
+        if meta is None or isinstance(meta, bool):
+            return value
+        # An edit that sends the saved settings back unchanged is kept.
+        saved = getattr(self.instance, "config", None)
+        if isinstance(saved, dict) and saved.get("instant_eval") == meta:
+            return value
+        question = meta.get("question") if isinstance(meta, dict) else None
+        if isinstance(question, str) and question.strip():
+            return value
+        # Refused only while the Insights hub is on for the caller's
+        # organization; otherwise the settings are saved as they always were.
+        request = self.context.get("request")
+        if request is None or not insights_hub_gate.insights_hub_enabled(request):
+            return value
+        raise serializers.ValidationError(
+            "Instant eval settings need a question written as text."
+        )
+
     def validate(self, attrs):
         if self.instance is not None and "project" in attrs:
             current_project_id = getattr(self.instance, "project_id", None)
@@ -117,13 +154,13 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
             self.instance, "eval_template", None
         )
         if eval_template:
+            config = attrs.get("config", getattr(self.instance, "config", {}))
+            if not valid_binding_config_shape(config):
+                raise serializers.ValidationError(
+                    {"config": "The configuration and run_config must be objects."}
+                )
             attrs["config"] = normalize_eval_runtime_config(
-                eval_template.config,
-                (
-                    attrs.get("config")
-                    if "config" in attrs
-                    else getattr(self.instance, "config", {})
-                ),
+                eval_template.config, config
             )
         return attrs
 

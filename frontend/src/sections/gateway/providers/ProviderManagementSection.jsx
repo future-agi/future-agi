@@ -1,13 +1,25 @@
 import React, { useCallback, useMemo, useState } from "react";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
+import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
+import ListItemIcon from "@mui/material/ListItemIcon";
+import ListItemText from "@mui/material/ListItemText";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
 import Skeleton from "@mui/material/Skeleton";
 import Tab from "@mui/material/Tab";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
+import {
+  Navigate,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 
+import Iconify from "src/components/iconify";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
@@ -60,6 +72,7 @@ export default function ProviderManagementSection() {
   const [addOpen, setAddOpen] = useState(false);
   const [addPreset, setAddPreset] = useState("openai");
   const [quickEditProvider, setQuickEditProvider] = useState(null);
+  const [moreAnchorEl, setMoreAnchorEl] = useState(null);
 
   const searchTab = new URLSearchParams(location.search).get("tab");
   const redirectToAccounts =
@@ -228,20 +241,42 @@ export default function ProviderManagementSection() {
     return <Navigate to={paths.dashboard.gateway.accounts} replace />;
   }
 
+  // MUI's MenuList moves keyboard focus by cloning its direct child with
+  // autoFocus and tabIndex. GatewayAdminOnly does not pass those on, so the
+  // item is the menu's direct child whenever it can be used, and the tooltip
+  // wrapper is only added for a Member or Viewer, when it is disabled anyway.
+  const reloadItem = (
+    <MenuItem
+      component="button"
+      type="button"
+      onClick={() => {
+        setMoreAnchorEl(null);
+        handleReload();
+      }}
+      disabled={!canEdit || !gatewayId || reload.isPending}
+      sx={{ width: "100%" }}
+    >
+      <ListItemIcon>
+        <FaIcon name="reload" />
+      </ListItemIcon>
+      <ListItemText>
+        {reload.isPending ? "Reloading..." : "Reload config"}
+      </ListItemText>
+    </MenuItem>
+  );
+
   return (
     <GatewayPageFrame
       adminNotice
-      title="Providers · Bring Your Own Key (BYOK)"
+      title="Providers"
       description={
         <>
-          Add your own provider API keys (including Anthropic API keys) for AI
-          Gateway routing and usage tracking. Have a ChatGPT/Codex or Gemini
-          subscription? Sign in via OAuth in{" "}
+          Manage provider API keys for AI Gateway routing, or use OAuth in{" "}
           <Link
             component={RouterLink}
             href={paths.dashboard.gateway.accounts}
             underline="hover"
-            color="primary.main"
+            color="text.primary"
             fontWeight={600}
             data-testid="providers-to-accounts-link"
           >
@@ -253,23 +288,6 @@ export default function ProviderManagementSection() {
       actions={
         <>
           <CreditBalanceChip />
-          <Button
-            variant="outlined"
-            onClick={() => navigate(paths.dashboard.gateway.accounts)}
-            data-testid="providers-to-oauth-accounts-btn"
-          >
-            OAuth Subscriptions
-          </Button>
-          <GatewayAdminOnly allowed={canEdit}>
-            <Button
-              variant="outlined"
-              startIcon={<FaIcon name="reload" />}
-              onClick={handleReload}
-              disabled={!canEdit || !gatewayId || reload.isPending}
-            >
-              {reload.isPending ? "Reloading..." : "Reload config"}
-            </Button>
-          </GatewayAdminOnly>
           {!listEmpty && (
             <GatewayAdminOnly allowed={canEdit}>
               <Button
@@ -284,122 +302,152 @@ export default function ProviderManagementSection() {
               </Button>
             </GatewayAdminOnly>
           )}
+          <Tooltip title="More actions">
+            <IconButton
+              aria-label="More provider actions"
+              aria-haspopup="menu"
+              aria-expanded={Boolean(moreAnchorEl)}
+              onClick={(e) => setMoreAnchorEl(e.currentTarget)}
+              data-testid="providers-more-actions-btn"
+              size="small"
+            >
+              <Iconify icon="solar:menu-dots-bold" width={18} />
+            </IconButton>
+          </Tooltip>
+          <Menu
+            anchorEl={moreAnchorEl}
+            open={Boolean(moreAnchorEl)}
+            onClose={() => setMoreAnchorEl(null)}
+            anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+            transformOrigin={{ vertical: "top", horizontal: "right" }}
+          >
+            {canEdit ? (
+              reloadItem
+            ) : (
+              <GatewayAdminOnly allowed={false} display="block">
+                {reloadItem}
+              </GatewayAdminOnly>
+            )}
+          </Menu>
         </>
       }
     >
       <Stack spacing={2}>
-      <CustomTabs
-        value={tab}
-        onChange={handleTabChange}
-        variant="scrollable"
-        allowScrollButtonsMobile
-        sx={{ borderBottom: 1, borderColor: "divider" }}
-      >
-        {TABS.map((t) => (
-          <Tab
-            key={t.label}
-            label={t.label}
-          />
-        ))}
-      </CustomTabs>
+        <CustomTabs
+          value={tab}
+          onChange={handleTabChange}
+          variant="scrollable"
+          allowScrollButtonsMobile
+          sx={{ borderBottom: 1, borderColor: "divider" }}
+        >
+          {TABS.map((t) => (
+            <Tab key={t.label} label={t.label} />
+          ))}
+        </CustomTabs>
 
-      {cacheOff && tabSlugShown !== "cache" && (
-        <Typography typography="s2" color="text.secondary">
-          {CACHE_OFF_LINE}
-        </Typography>
-      )}
+        {cacheOff && tabSlugShown !== "cache" && (
+          <Typography typography="s2" color="text.secondary">
+            {CACHE_OFF_LINE}
+          </Typography>
+        )}
 
-      {/* One notice at a time: the list's Try again also rereads statistics. */}
-      {tab === 0 &&
-        !failed &&
-        !refreshFailed &&
-        (statsFailed ? (
+        {/* One notice at a time: the list's Try again also rereads statistics. */}
+        {tab === 0 &&
+          !failed &&
+          !refreshFailed &&
+          (statsFailed ? (
+            <Alert
+              severity="warning"
+              action={
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  disabled={healthQuery.isFetching}
+                  onClick={() => healthQuery.refetch()}
+                >
+                  Try again
+                </Button>
+              }
+            >
+              Provider statistics could not be loaded. Health and traffic are
+              unknown; saved provider settings remain available.
+            </Alert>
+          ) : statsPending ? (
+            <Typography typography="s2" color="text.secondary" role="status">
+              Loading provider statistics…
+            </Typography>
+          ) : null)}
+
+        {tab === 0 && refreshFailed && (
           <Alert
             severity="warning"
             action={
-              <Button
-                color="inherit"
-                disabled={healthQuery.isFetching}
-                onClick={() => healthQuery.refetch()}
-              >
+              <Button variant="outlined" color="inherit" onClick={retryList}>
                 Try again
               </Button>
             }
           >
-            Provider statistics could not be loaded. Health and traffic are
-            unknown; saved provider settings remain available.
+            {rowsFromGatewayOnly
+              ? "Saved provider settings could not be loaded. The list shows the providers on the gateway and may leave out saved ones not yet pushed."
+              : "The provider list could not be refreshed. It shows the providers from the last read and may be out of date."}
           </Alert>
-        ) : statsPending ? (
-          <Typography typography="s2" color="text.secondary" role="status">
-            Loading provider statistics…
-          </Typography>
-        ) : null)}
+        )}
 
-      {tab === 0 && refreshFailed && (
-        <Alert
-          severity="warning"
-          action={
-            <Button color="inherit" onClick={retryList}>
-              Try again
-            </Button>
-          }
-        >
-          {rowsFromGatewayOnly
-            ? "Saved provider settings could not be loaded. The list shows the providers on the gateway and may leave out saved ones not yet pushed."
-            : "The provider list could not be refreshed. It shows the providers from the last read and may be out of date."}
-        </Alert>
-      )}
+        {tab === 0 &&
+          (failed ? (
+            <GatewayEmptyState
+              icon="providers"
+              title="Providers could not be loaded"
+              description="The provider list did not load. Check that the gateway is reachable, then try again."
+              actionLabel="Try again"
+              onAction={retryList}
+            />
+          ) : (
+            <ProviderList
+              rows={rows}
+              loading={loading}
+              gatewayId={gatewayId}
+              canWrite={canEdit}
+              onAdd={() => openAddProvider("openai")}
+              managedOffered={managedOffered}
+              orgProviders={currentHealth?.providers}
+            />
+          ))}
 
-      {tab === 0 && !failed && (
-        <ByokOverviewStrip
-          rows={rows}
-          existingProviders={existingProviders}
-          canEdit={canEdit}
-          onQuickConnect={handleQuickConnect}
-        />
-      )}
-
-      {tab === 0 && !failed && (
-        <DuplicateModelNotice providers={duplicateSource} modelMap={modelMap} />
-      )}
-
-      {tab === 0 &&
-        (failed ? (
-          <GatewayEmptyState
-            icon="providers"
-            title="Providers could not be loaded"
-            description="The provider list did not load. Check that the gateway is reachable, then try again."
-            actionLabel="Try again"
-            onAction={retryList}
+        {tab === 0 && !failed && (
+          <DuplicateModelNotice
+            providers={duplicateSource}
+            modelMap={modelMap}
           />
-        ) : (
-          <ProviderList
+        )}
+
+        {tab === 0 && !failed && (
+          <ByokOverviewStrip
             rows={rows}
-            loading={loading}
-            gatewayId={gatewayId}
-            canWrite={canEdit}
-            onAdd={() => openAddProvider("openai")}
-            managedOffered={managedOffered}
-            orgProviders={currentHealth?.providers}
+            existingProviders={existingProviders}
+            canEdit={canEdit}
+            onQuickConnect={handleQuickConnect}
           />
-        ))}
-      {tabSlugShown === "routing" &&
-        configForm(<RoutingConfigView config={config} gatewayId={gatewayId} />)}
-      {tabSlugShown === "cache" &&
-        configForm(<CacheStatusView config={config} gatewayId={gatewayId} />)}
+        )}
+        {tabSlugShown === "routing" &&
+          configForm(
+            <RoutingConfigView config={config} gatewayId={gatewayId} />,
+          )}
+        {tabSlugShown === "cache" &&
+          configForm(<CacheStatusView config={config} gatewayId={gatewayId} />)}
 
-      <AddProviderDialog
-        open={addOpen}
-        onClose={() => {
-          setAddOpen(false);
-          setQuickEditProvider(null);
-        }}
-        gatewayId={gatewayId}
-        provider={quickEditProvider}
-        initialPreset={addPreset}
-        existingProviders={existingProviders}
-        existingNames={Object.keys(existingProviders)}
-      />
+        <AddProviderDialog
+          open={addOpen}
+          onClose={() => {
+            setAddOpen(false);
+            setQuickEditProvider(null);
+          }}
+          gatewayId={gatewayId}
+          provider={quickEditProvider}
+          initialPreset={addPreset}
+          existingProviders={existingProviders}
+          existingNames={Object.keys(existingProviders)}
+        />
       </Stack>
     </GatewayPageFrame>
   );

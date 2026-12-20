@@ -12,14 +12,50 @@ const CREDIT_ERROR_CODES = [
 ];
 
 /**
+ * Extract the billing/usage error code from an API error.
+ *
+ * The axios layer spreads the response body onto the rejected error, so the
+ * backend envelope's top-level `code` ("FREE_TIER_LIMIT", …) is what arrives
+ * here, with nested `result` shapes as fallbacks. There is deliberately no
+ * `error.errorCode` read: the axios layer never sets that field, so keying
+ * off it (the previous implementation) matched nothing for real responses.
+ */
+function extractCreditErrorCode(error) {
+  if (!error) return undefined;
+  return (
+    error.code ||
+    error.error_code ||
+    error.result?.error_code ||
+    error.result?.errorCode
+  );
+}
+
+/**
  * Check if an API error is a credit/usage exhaustion error.
  */
 export function isCreditExhaustionError(error) {
   if (!error) return false;
   return (
     error.statusCode === 402 ||
-    CREDIT_ERROR_CODES.includes(error.error_code)
+    CREDIT_ERROR_CODES.includes(extractCreditErrorCode(error))
   );
+}
+
+/**
+ * Normalize a credit exhaustion API error into the shape
+ * CreditExhaustionBanner reads (camelCase `errorCode`, `currentUsage`, …).
+ * `errorCode` comes from the same lookup as isCreditExhaustionError, so the
+ * banner's "Usage paused by budget" / "Payment required" titles see the code
+ * the backend actually sent.
+ */
+export function toCreditExhaustion(error) {
+  return {
+    ...error,
+    errorCode: extractCreditErrorCode(error),
+    currentUsage: error.current_usage,
+    upgradeCta: error.upgrade_cta,
+    result: error.result || error.reason,
+  };
 }
 
 /**
@@ -51,20 +87,14 @@ export function useCreditExhaustion({
   const handleError = useCallback(
     (error) => {
       if (isCreditExhaustionError(error)) {
-        const exhaustion = {
-          ...error,
-          errorCode: error.error_code,
-          currentUsage: error.current_usage,
-          upgradeCta: error.upgrade_cta,
-          result: error.result || error.reason,
-        };
+        const exhaustion = toCreditExhaustion(error);
         setExhaustionError(exhaustion);
         trackPostHogEvent("credits_nudge_shown", {
           feature,
-          error_code: exhaustion.errorCode,
-          dimension: exhaustion.dimension,
-          current_usage: exhaustion.currentUsage,
-          limit: exhaustion.limit,
+          error_code: extractCreditErrorCode(exhaustion),
+          dimension: exhaustion.dimension ?? error.dimension,
+          current_usage: exhaustion.currentUsage ?? error.currentUsage,
+          limit: exhaustion.limit ?? error.limit,
         });
         return true;
       }
@@ -79,7 +109,7 @@ export function useCreditExhaustion({
     // if an attacker-controlled string ever landed in the payload.
     trackPostHogEvent("credits_upgrade_clicked", {
       feature,
-      error_code: exhaustionError?.errorCode,
+      error_code: extractCreditErrorCode(exhaustionError),
       target_plan: exhaustionError?.upgradeCta?.plan,
     });
     if (openUpgradeInNewTab) {
@@ -97,7 +127,7 @@ export function useCreditExhaustion({
   const handleDismiss = useCallback(() => {
     trackPostHogEvent("credits_nudge_dismissed", {
       feature,
-      error_code: exhaustionError?.errorCode,
+      error_code: extractCreditErrorCode(exhaustionError),
     });
     setExhaustionError(null);
   }, [exhaustionError, feature]);

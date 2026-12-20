@@ -53,8 +53,14 @@ func TestHostedProfileProviderPresetShorthandLoads(t *testing.T) {
 			if p.BaseURL != preset.BaseURL || p.APIFormat != preset.APIFormat {
 				t.Errorf("resolved endpoint = (%q, %q), want (%q, %q)", p.BaseURL, p.APIFormat, preset.BaseURL, preset.APIFormat)
 			}
-			if p.APIPathPrefix == nil || *p.APIPathPrefix != preset.PathPrefix {
-				t.Error("hosted Load lost the preset path prefix")
+			// Only OpenAI-format presets carry a path prefix; a native
+			// adapter builds its own paths (ApplyProviderPreset).
+			if preset.APIFormat == "openai" {
+				if p.APIPathPrefix == nil || *p.APIPathPrefix != preset.PathPrefix {
+					t.Error("hosted Load lost the preset path prefix")
+				}
+			} else if p.APIPathPrefix != nil {
+				t.Errorf("hosted Load set path prefix %q on a native %s preset", *p.APIPathPrefix, preset.APIFormat)
 			}
 			if p.APIKey != hostedPresetCredential || p.Type != kind {
 				t.Error("preset changed the credential or type")

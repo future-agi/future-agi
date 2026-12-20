@@ -58,7 +58,7 @@ func TestAccountPoolRoutesAuthAndLifecycle(t *testing.T) {
 		"auth_type":"oauth2",
 		"scope":"personal",
 		"oauth_access_token":"`+rawToken+`",
-		"models":["grok-pooled-test"],
+		"models":["grok-4.5"],
 		"priority":1,
 		"weight":2,
 		"daily_token_cap":500000,
@@ -103,11 +103,11 @@ func TestAccountPoolRoutesAuthAndLifecycle(t *testing.T) {
 
 	// 5. GET /v1/account-pools/models and GET /v1/models both expose pooled model
 	w = doAuth(http.MethodGet, "/v1/account-pools/models", "")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "grok-pooled-test") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "grok-4.5") {
 		t.Fatalf("GET /v1/account-pools/models = %d; body=%s", w.Code, w.Body.String())
 	}
 	w = doAuth(http.MethodGet, "/v1/models", "")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "grok-pooled-test") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "grok-4.5") {
 		t.Fatalf("GET /v1/models did not include pooled model: %d; body=%s", w.Code, w.Body.String())
 	}
 
@@ -121,5 +121,25 @@ func TestAccountPoolRoutesAuthAndLifecycle(t *testing.T) {
 	w = doAuth(http.MethodDelete, "/v1/account-pools/"+created.ID, "")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"deleted":true`) {
 		t.Fatalf("DELETE /v1/account-pools/{id} = %d; body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestAccountPoolOAuthClientConfigRouteAcceptsPUTAndPOST(t *testing.T) {
+	srv := newKeyAuthRouteServer(t)
+	// Unauthenticated PUT must fail closed with 401 (GAP-05)
+	if w := serveRouteTest(srv, http.MethodPut, "/v1/account-pools/oauth/client-config", `{"provider":"google-oauth","client_id":"cid"}`); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth PUT /v1/account-pools/oauth/client-config = %d, want 401", w.Code)
+	}
+	// Authenticated admin-key PUT and POST must both be routed (never 405 Method Not Allowed)
+	for _, method := range []string{http.MethodPut, http.MethodPost} {
+		req := httptest.NewRequest(method, "/v1/account-pools/oauth/client-config", bytes.NewBufferString(`{"provider":"google-oauth","client_id":"cid-1"}`))
+		req.Header.Set("Authorization", "Bearer "+routeTestKey)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Account-Pool-User-Id", "alice")
+		w := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(w, req)
+		if w.Code == http.StatusMethodNotAllowed || w.Code == http.StatusNotFound {
+			t.Fatalf("%s /v1/account-pools/oauth/client-config returned %d (route missing); body=%s", method, w.Code, w.Body.String())
+		}
 	}
 }

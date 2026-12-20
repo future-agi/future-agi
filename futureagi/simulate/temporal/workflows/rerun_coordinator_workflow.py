@@ -32,6 +32,8 @@ from temporalio.workflow import ParentClosePolicy
 
 from simulate.temporal.constants import (
     CONTINUE_AS_NEW_THRESHOLD,
+    LAUNCH_SUB_BATCH_DELAY_SECONDS,
+    LAUNCH_SUB_BATCH_SIZE,
     QUEUE_L,
     RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX,
 )
@@ -58,6 +60,7 @@ LAUNCH_BATCH_SIZE = 50
 
 # Patch ids for replay compatibility with histories recorded before each change
 MERGE_FIRST_TASK_SIGNALS_PATCH = "rerun-coordinator-merge-first-task-signals"
+LAUNCH_STAGGER_PATCH = "rerun-coordinator-launch-stagger-v1"
 PER_CALL_EVAL_ONLY_PATCH = "rerun-coordinator-per-call-eval-only"
 
 
@@ -203,6 +206,7 @@ class RerunCoordinatorWorkflow:
             self._launched_calls = state.launched_calls
             if state.all_call_ids:
                 self._all_call_ids = state.all_call_ids.copy()
+            self._launch_counts = dict(state.launch_counts)
             workflow.logger.info(
                 "Restored from checkpoint: launched=%s, completed=%s, failed=%s",
                 self._launched_calls,
@@ -429,7 +433,14 @@ class RerunCoordinatorWorkflow:
                 non_retryable=True,
             ) from exc
 
-        for call_id, eval_only in calls:
+        stagger_launches = workflow.patched(LAUNCH_STAGGER_PATCH)
+
+        for i, (call_id, eval_only) in enumerate(calls):
+            # Stagger: pause between sub-batches to prevent thundering-herd 503s
+            # on voice providers when many rerun calls start simultaneously.
+            if stagger_launches and i > 0 and i % LAUNCH_SUB_BATCH_SIZE == 0:
+                await workflow.sleep(LAUNCH_SUB_BATCH_DELAY_SECONDS)
+
             # Unique workflow ID includes rerun_id (plus a suffix when a
             # finished call is relaunched inside the same coordinator).
             attempt = self._launch_counts.get(call_id, 0) + 1
@@ -458,6 +469,18 @@ class RerunCoordinatorWorkflow:
         """Check if all calls have completed."""
         return (self._completed_calls + self._failed_calls) >= self._total_calls
 
+    def _child_workflow_ids_to_cancel(self, input: RerunCoordinatorInput) -> list[str]:
+        workflow_ids: list[str] = []
+        for call_id in self._all_call_ids:
+            attempts = max(1, self._launch_counts.get(call_id, 0))
+            for attempt in range(1, attempts + 1):
+                suffix = f"-r{attempt}" if attempt > 1 else ""
+                workflow_ids.append(
+                    f"{RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX}-"
+                    f"{call_id}-{input.rerun_id}{suffix}"
+                )
+        return workflow_ids
+
     async def _fail(
         self, input: RerunCoordinatorInput, error: str
     ) -> RerunCoordinatorOutput:
@@ -476,6 +499,7 @@ class RerunCoordinatorWorkflow:
                         call_execution_ids=self._all_call_ids,
                         rerun_id=input.rerun_id,
                         reason=f"Rerun coordinator failed: {error}",
+                        child_workflow_ids=self._child_workflow_ids_to_cancel(input),
                     ),
                     start_to_close_timeout=timedelta(minutes=2),
                     retry_policy=DB_RETRY_POLICY,
@@ -536,6 +560,7 @@ class RerunCoordinatorWorkflow:
                     call_execution_ids=self._all_call_ids,
                     rerun_id=input.rerun_id,
                     reason="Rerun cancelled by user",
+                    child_workflow_ids=self._child_workflow_ids_to_cancel(input),
                 ),
                 start_to_close_timeout=timedelta(minutes=2),
                 retry_policy=DB_RETRY_POLICY,
@@ -581,6 +606,7 @@ class RerunCoordinatorWorkflow:
         # Restore all call IDs for cancellation across continue-as-new
         if state.all_call_ids:
             self._all_call_ids = state.all_call_ids.copy()
+        self._launch_counts = dict(state.launch_counts)
 
     async def _checkpoint(self, input: RerunCoordinatorInput) -> RerunCoordinatorOutput:
         """Checkpoint state and continue-as-new.
@@ -599,6 +625,7 @@ class RerunCoordinatorWorkflow:
             launched_calls=self._launched_calls,
             # Preserve all call IDs for cancellation across continue-as-new
             all_call_ids=self._all_call_ids.copy(),
+            launch_counts=dict(self._launch_counts),
         )
 
         # Extract call_ids from pending tuples for continue-as-new

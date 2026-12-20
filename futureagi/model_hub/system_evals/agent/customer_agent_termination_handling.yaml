@@ -1,5 +1,6 @@
 eval_id: 115
 name: customer_agent_termination_handling
+display_name: "Customer Agent Termination Handling"
 description: Tracks occurrences of bot freezing, hanging up abruptly, crashes, or early cut-offs.
 criteria: "You are evaluating whether the conversation terminates gracefully without abnormal endings.\n\n## Criteria\n\n\
   1. Proper closure: The conversation should end with a farewell, resolution confirmation, or next steps.\n   - Never: Every\

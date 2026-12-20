@@ -20,6 +20,7 @@ OTHER_HOST = "other.example"
 UNUSABLE = [
     ("", "public_base_url_missing"),
     ("http://platform.example", "public_base_url_invalid"),
+    ("https:///no-host", "public_base_url_invalid"),
 ]
 
 

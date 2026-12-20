@@ -2272,3 +2272,83 @@ describe("WidgetChart — eval score distribution", () => {
     expect(h.apex).not.toHaveBeenCalled();
   });
 });
+
+describe("WidgetChart — bar vs stacked_bar horizontal rendering", () => {
+  const multiBreakdownResult = {
+    data: {
+      result: {
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+        query_completed_at: "2026-08-03T02:00:00Z",
+        metrics: [
+          {
+            name: "Requests",
+            aggregation: "sum",
+            query_complete: true,
+            query_status: "complete",
+            query_sampled: false,
+            series: [
+              { name: "prod", data: [{ x: 1, y: 60 }] },
+              { name: "staging", data: [{ x: 1, y: 40 }] },
+            ],
+          },
+          {
+            name: "Errors",
+            aggregation: "sum",
+            query_complete: true,
+            query_status: "complete",
+            query_sampled: false,
+            series: [
+              { name: "prod", data: [{ x: 1, y: 10 }] },
+              { name: "staging", data: [{ x: 1, y: 5 }] },
+            ],
+          },
+        ],
+      },
+    },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.query.isPending = false;
+    h.query.isError = false;
+    h.query.data = multiBreakdownResult;
+  });
+
+  it("renders one row per series for bar and segmented per-metric rows for stacked_bar", () => {
+    const barWidget = {
+      id: "w-bar",
+      query_config: {
+        metrics: [
+          { name: "Requests", aggregation: "sum" },
+          { name: "Errors", aggregation: "sum" },
+        ],
+      },
+      chart_config: { chart_type: "bar" },
+    };
+    const { unmount } = render(
+      <WidgetChart widget={barWidget} globalDateRange={null} />,
+    );
+    expect(screen.getByTestId("horizontal-bar-chart")).toHaveAttribute(
+      "data-stacked",
+      "false",
+    );
+    expect(screen.getAllByTestId("horizontal-bar-row")).toHaveLength(4);
+    expect(screen.getAllByTestId("horizontal-bar-segment")).toHaveLength(4);
+    unmount();
+
+    const stackedWidget = {
+      ...barWidget,
+      id: "w-stacked-bar",
+      chart_config: { chart_type: "stacked_bar" },
+    };
+    render(<WidgetChart widget={stackedWidget} globalDateRange={null} />);
+    expect(screen.getByTestId("horizontal-bar-chart")).toHaveAttribute(
+      "data-stacked",
+      "true",
+    );
+    expect(screen.getAllByTestId("horizontal-bar-row")).toHaveLength(2);
+    expect(screen.getAllByTestId("horizontal-bar-segment")).toHaveLength(4);
+  });
+});

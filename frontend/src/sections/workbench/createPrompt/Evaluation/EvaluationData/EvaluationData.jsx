@@ -1,5 +1,5 @@
 import { Box, useTheme } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import React, {
   useMemo,
@@ -156,7 +156,8 @@ const EvaluationData = () => {
       }
       return result;
     },
-    enabled: true,
+    // A new prompt (/create/new) has no backend template to evaluate yet.
+    enabled: Boolean(id) && id !== "new",
   });
 
   const { mutate: runEval } = useRunEvalMutation(

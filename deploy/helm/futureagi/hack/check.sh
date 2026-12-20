@@ -43,6 +43,11 @@ fail() {
   exit 1
 }
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the chart
+# refuses to render a chart-managed one there ("API key pepper" in the README).
+# Offline renders without secrets.existingSecret pass this render-only value.
+pepper=(--set-string secrets.apiSecretPepper=ci-render-only-pepper-never-applied-0000)
+
 # name|values files (space-separated, relative to the chart)
 value_sets=(
   "bundled|examples/bundled.yaml"
@@ -79,6 +84,9 @@ value_sets=(
   "tls-https-only|examples/bundled.yaml ci/tls.yaml ci/tls-https-only.yaml"
   # No rendered fsGroup: the TLS keys keep the Secret default mode.
   "tls-openshift|examples/bundled.yaml ci/tls.yaml ci/openshift.yaml"
+  # The trajectory store as this release ships it: dormant (dedup is refused
+  # below), with readMode auto and the settings that exist with dedup off.
+  "trajectory|examples/external.yaml ci/trajectory.yaml"
 )
 
 echo "== chart defaults: refuse to render, with guidance"
@@ -137,6 +145,32 @@ refused=(
   "a zero gateway reload interval|agentccGateway.tls.reloadInterval must be above zero and at most 1m|--set agentccGateway.tls.enabled=true --set agentccGateway.tls.existingSecret=gw --set agentccGateway.tls.reloadInterval=0s"
   "a gateway reload interval with an unknown unit|re:reloadInterval.*oes not match pattern|--set agentccGateway.tls.reloadInterval=30sec"
   "a gateway reload interval that is not a duration|re:reloadInterval.*oes not match pattern|--set-string agentccGateway.tls.reloadInterval=30"
+  "two sources for the previous admin token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the Secret named by secrets.existingSecret|--set secrets.existingSecret=app --set-string secrets.extra.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "two sources for the admin token|put AGENTCC_ADMIN_TOKEN in the Secret named by secrets.existingSecret|--set secrets.existingSecret=app --set-string secrets.extra.AGENTCC_ADMIN_TOKEN=fixture"
+  "shared plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string config.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "backend plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string backend.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "gateway plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string agentccGateway.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "worker plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string worker.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "frontend plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string frontend.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "collector plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string fiCollector.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "serving plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string serving.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "executor plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string codeExecutor.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "queue plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set worker.queues[0].name=tasks_s --set-string worker.queues[0].extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "shared plain admin token|put AGENTCC_ADMIN_TOKEN in the app Secret|--set-string config.extraEnv.AGENTCC_ADMIN_TOKEN=fixture"
+  "backend plain admin token|put AGENTCC_ADMIN_TOKEN in the app Secret|--set-string backend.extraEnv.AGENTCC_ADMIN_TOKEN=fixture"
+  # A padded name renders as the plain one. The JSON escape for its space keeps
+  # the space out of the word list.
+  'backend plain admin token, padded name|put AGENTCC_ADMIN_TOKEN in the app Secret|--set-json backend.extraEnv={"AGENTCC_ADMIN_TOKEN\u0020":"fixture"}'
+  "gateway plain admin token|put AGENTCC_ADMIN_TOKEN in the app Secret|--set-string agentccGateway.extraEnv.AGENTCC_ADMIN_TOKEN=fixture"
+  "worker plain admin token|put AGENTCC_ADMIN_TOKEN in the app Secret|--set-string worker.extraEnv.AGENTCC_ADMIN_TOKEN=fixture"
+  "frontend plain admin token|put AGENTCC_ADMIN_TOKEN in the app Secret|--set-string frontend.extraEnv.AGENTCC_ADMIN_TOKEN=fixture"
+  "collector plain admin token|put AGENTCC_ADMIN_TOKEN in the app Secret|--set-string fiCollector.extraEnv.AGENTCC_ADMIN_TOKEN=fixture"
+  "serving plain admin token|put AGENTCC_ADMIN_TOKEN in the app Secret|--set-string serving.extraEnv.AGENTCC_ADMIN_TOKEN=fixture"
+  "executor plain admin token|put AGENTCC_ADMIN_TOKEN in the app Secret|--set-string codeExecutor.extraEnv.AGENTCC_ADMIN_TOKEN=fixture"
+  "queue plain admin token|put AGENTCC_ADMIN_TOKEN in the app Secret|--set worker.queues[0].name=tasks_s --set-string worker.queues[0].extraEnv.AGENTCC_ADMIN_TOKEN=fixture"
+  "gateway plain control-plane token|remove AGENTCC_CONTROL_PLANE_TOKEN from extraEnv|--set-string agentccGateway.extraEnv.AGENTCC_CONTROL_PLANE_TOKEN=fixture"
+  "gateway plain control-plane token without sync|remove AGENTCC_CONTROL_PLANE_TOKEN from extraEnv|--set agentccGateway.controlPlaneSync=false --set-string agentccGateway.extraEnv.AGENTCC_CONTROL_PLANE_TOKEN=fixture"
+  "shared plain control-plane token|remove AGENTCC_CONTROL_PLANE_TOKEN from extraEnv|--set-string config.extraEnv.AGENTCC_CONTROL_PLANE_TOKEN=fixture"
   "recaptcha without its key|config.recaptcha needs secrets.extra.RECAPTCHA_SECRET_KEY|--set config.recaptcha=true"
   "gateway replicas without Redis|agentccGateway runs more than one replica without Redis|--set agentccGateway.replicas=2 --set agentccGateway.redis.enabled=false"
   "gateway Redis over TLS|the gateway has no Redis TLS|--set redis.mode=external --set redis.external.host=r --set redis.external.tls=true --set agentccGateway.redis.enabled=true"
@@ -155,14 +189,26 @@ refused=(
   "an unknown ExternalSecret group|re:[Pp]roperty ?[Nn]ame.*vault|--set externalSecrets.secrets.vault.dataFrom[0].extract.key=a"
   "an LLM gateway host shared with the API|gatewayApi.llmGateway.host must differ from the app and API hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=api.example.com"
   "an LLM gateway host shared with the app|gatewayApi.llmGateway.host must differ from the app and API hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=app.example.com"
+  "trajectory dedup on, which this release's collector refuses|fiCollector.trajectory.dedupMode=on: this release's collector refuses any dedup mode other than off at startup|--set-string fiCollector.trajectory.dedupMode=on --set-string backend.trajectoryStore.readMode=auto"
+  "trajectory dedup as a YAML boolean, which this release's collector refuses|fiCollector.trajectory.dedupMode=on: this release's collector refuses any dedup mode other than off at startup|--set fiCollector.trajectory.dedupMode=true --set-string backend.trajectoryStore.readMode=auto"
+  "trajectory canary, which this release's collector refuses|fiCollector.trajectory.dedupMode=canary: this release's collector refuses any dedup mode other than off at startup|--set fiCollector.trajectory.dedupMode=canary --set fiCollector.trajectory.canaryProjects=11111111-1111-4111-8111-111111111111 --set-string backend.trajectoryStore.readMode=auto"
+  "trajectory dedup with readers false|fiCollector.trajectory.dedupMode=on needs backend.trajectoryStore.readMode auto or true|--set-string fiCollector.trajectory.dedupMode=on --set backend.trajectoryStore.readMode=false"
+  "trajectory canary without projects|fiCollector.trajectory.dedupMode=canary needs fiCollector.trajectory.canaryProjects|--set fiCollector.trajectory.dedupMode=canary --set-string backend.trajectoryStore.readMode=auto"
+  "trajectory dedup over a TLS Redis without accepting collector metering|set fiCollector.trajectory.acceptCollectorRedisMetering=true to accept that|--set fiCollector.trajectory.dedupMode=canary --set fiCollector.trajectory.canaryProjects=11111111-1111-4111-8111-111111111111 --set-string backend.trajectoryStore.readMode=auto --set redis.mode=external --set redis.external.host=redis.example.internal --set redis.external.tls=true"
+  "trajectory billing flag without dedup|fiCollector.trajectory.billDedupedBytes=true does nothing with dedupMode=off|--set fiCollector.trajectory.billDedupedBytes=true"
+  "an unknown trajectory dedup mode|re:dedupMode|--set fiCollector.trajectory.dedupMode=shadow"
+  "trajectory canary over a TLS Redis, which this release's collector refuses|fiCollector.trajectory.dedupMode=canary: this release's collector refuses any dedup mode other than off at startup|--set fiCollector.trajectory.dedupMode=canary --set fiCollector.trajectory.canaryProjects=11111111-1111-4111-8111-111111111111 --set fiCollector.trajectory.acceptCollectorRedisMetering=true --set-string backend.trajectoryStore.readMode=auto --set redis.mode=external --set redis.external.host=redis.example.internal --set redis.external.tls=true"
+  "trajectory canary report projects with dedup off|backend.trajectoryStore.canaryReportProjects needs fiCollector.trajectory.dedupMode canary or on|--set backend.trajectoryStore.canaryReportProjects=11111111-1111-4111-8111-111111111111"
   "an OTLP/gRPC host shared with the LLM gateway|gatewayApi.otlpGrpc.host is required and must differ from the HTTP route hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=llm.example.com --set gatewayApi.otlpGrpc.enabled=true --set gatewayApi.otlpGrpc.host=llm.example.com"
   "wildcard ALLOWED_HOSTS with public API URL|config.allowedHosts cannot be '*' when the API has a public URL|--set urls.api=https://api.example.com --set config.allowedHosts=*"
   "wildcard CORS_ALLOWED_ORIGINS with public UI URL|config.corsAllowedOrigins cannot be '*' when the UI has a public URL|--set urls.app=https://app.example.com --set config.corsAllowedOrigins=*"
+  "production on external postgres without a public API URL|production install with external postgres requires a public API URL|--set postgres.mode=external --set postgres.external.host=pg --set urls.app=https://app.example.com"
+  "production on external postgres without a public UI URL|production install with external postgres requires a public UI URL|--set postgres.mode=external --set postgres.external.host=pg --set urls.api=https://api.example.com"
 )
 for case in "${refused[@]}"; do
   IFS='|' read -r name expected args <<<"$case"
   # shellcheck disable=SC2086 # args is a word list
-  if "$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" $args >"$out/refused.txt" 2>&1; then
+  if "$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" "${pepper[@]}" $args >"$out/refused.txt" 2>&1; then
     fail "rendered despite: $name"
   fi
   if [[ $expected == re:* ]]; then
@@ -179,9 +225,37 @@ for case in "${refused[@]}"; do
 done
 rm -f "$out/refused.txt"
 
+echo "== opt-outs: wildcard hosts and origins, no NetworkPolicies, only when asked"
+# The defaults name the hosts and origins and render NetworkPolicies
+# (rendered_checks.py); an evaluation behind a port-forward may still ask for
+# the old allow-all behaviour explicitly.
+"$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set-string 'config.allowedHosts=*' \
+  --set-string 'config.corsAllowedOrigins=*' --set networkPolicy.enabled=false >"$out/opt-out.txt" 2>&1 || {
+  cat "$out/opt-out.txt" >&2
+  fail "explicit '*' hosts and origins with networkPolicy.enabled=false did not render"
+}
+grep -q 'kind: NetworkPolicy' "$out/opt-out.txt" && fail "networkPolicy.enabled=false still renders NetworkPolicies"
+grep -A1 -- '- name: ALLOWED_HOSTS$' "$out/opt-out.txt" | grep -qF 'value: "*"' || fail "config.allowedHosts=* is not ALLOWED_HOSTS=*"
+grep -q -- '- name: CORS_ALLOWED_ORIGINS$' "$out/opt-out.txt" && fail "config.corsAllowedOrigins=* still sets CORS_ALLOWED_ORIGINS"
+rm -f "$out/opt-out.txt"
+echo "ok   allowedHosts=* corsAllowedOrigins=* networkPolicy.enabled=false"
+
+echo "== an HTTPS-only frontend without urls.app: the API accepts its origin"
+# NOTES.txt forwards its https port to local port 3000: https://localhost:3000.
+"$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set frontend.tls.enabled=true \
+  --set frontend.tls.existingSecret=fe --set frontend.tls.httpEnabled=false >"$out/cors-tls.txt" 2>&1 || {
+  cat "$out/cors-tls.txt" >&2
+  fail "an HTTPS-only frontend without urls.app did not render"
+}
+cors_tls=$(grep -A1 -- '- name: CORS_ALLOWED_ORIGINS$' "$out/cors-tls.txt" | sed -n 's/^ *value: //p' | tr -d '"' | sort -u)
+[[ $cors_tls == 'http://localhost:3000,https://localhost:3000' ]] ||
+  fail "CORS_ALLOWED_ORIGINS of an HTTPS-only frontend without urls.app is $cors_tls, not http and https localhost:3000"
+rm -f "$out/cors-tls.txt"
+echo "ok   http://localhost:3000,https://localhost:3000"
+
 echo "== gateway reload intervals the gateway accepts render"
 for interval in 30s 1.5s 0.5s 500ms 500us 1m 1m0s 0.5m 59.999s 1m0ms; do
-  "$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" --set agentccGateway.tls.enabled=true \
+  "$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set agentccGateway.tls.enabled=true \
     --set agentccGateway.tls.existingSecret=gw --set "agentccGateway.tls.reloadInterval=$interval" >"$out/interval.txt" 2>&1 || {
     cat "$out/interval.txt" >&2
     fail "agentccGateway.tls.reloadInterval=$interval is a duration the gateway accepts, but did not render"
@@ -223,7 +297,7 @@ for case in "${live_cases[@]}"; do
   printf 'futureagi-postgres:\n  spec:\n    volumeClaimTemplates:\n      - metadata: {name: data}\n        spec:\n%s          resources: {requests: {storage: %s}}\n' \
     "$class_line" "$size" >"$live_chart/live.yaml"
   # shellcheck disable=SC2086 # args is a word list
-  if "$helm" template futureagi "$live_chart" -f "$chart/examples/bundled.yaml" $args >"$out/live.txt" 2>&1; then
+  if "$helm" template futureagi "$live_chart" -f "$chart/examples/bundled.yaml" "${pepper[@]}" $args >"$out/live.txt" 2>&1; then
     [ -z "$expected" ] || fail "rendered despite: $name"
   elif [ -z "$expected" ] || ! grep -qF -- "$expected" "$out/live.txt"; then
     cat "$out/live.txt" >&2
@@ -239,6 +313,12 @@ for set in "${value_sets[@]}"; do
   for file in ${set#*|}; do
     args+=(-f "$chart/$file")
   done
+  # The sets that read the application keys from secrets.existingSecret
+  # render as they are; the others take the render-only pepper.
+  case " ${set#*|} " in
+    *" ci/gitops.yaml "* | *" examples/external-secrets.yaml "*) ;;
+    *) args+=("${pepper[@]}") ;;
+  esac
   echo "== $name"
   "$helm" lint "$chart" --strict "${args[@]}" >"$out/$name.lint.txt" 2>&1 || {
     cat "$out/$name.lint.txt" >&2
@@ -255,6 +335,102 @@ for set in "${value_sets[@]}"; do
       fail "kubeconform ($name, Kubernetes $version)"
   done
 done
+
+for ownership in managed existing; do
+  args=(-f "$chart/examples/bundled.yaml")
+  if [[ $ownership == existing ]]; then
+    args+=(-f "$chart/ci/gitops.yaml")
+  else
+    args+=("${pepper[@]}")
+  fi
+  "$helm" template futureagi "$chart" "${args[@]}" \
+    --set 'config.extraEnvFrom[0].secretRef.name=other-env' \
+    --set 'agentccGateway.extraEnvFrom[0].secretRef.name=other-env' \
+    >"$out/$ownership-envfrom.yaml"
+done
+
+"$python" - "$out" <<'PY'
+import base64
+import sys
+from pathlib import Path
+
+import yaml
+
+key = "AGENTCC_ADMIN_TOKEN_PREVIOUS"
+empty = {"name": key, "value": ""}
+other = {"secretRef": {"name": "other-env"}}
+receivers = {
+    ("Deployment", f"futureagi-{name}", "containers", name)
+    for name in ("backend", "agentcc-gateway")
+}
+for render in ("bundled", "overrides", "gitops", "managed-envfrom", "existing-envfrom"):
+    existing = render in {"gitops", "existing-envfrom"}
+    secret = "futureagi-app" if existing else "futureagi-secrets"
+    with (Path(sys.argv[1]) / f"{render}.yaml").open() as manifest:
+        docs = {
+            (doc["kind"], doc["metadata"]["name"]): doc
+            for doc in yaml.safe_load_all(manifest) if doc
+        }
+    if not existing:
+        data = docs["Secret", secret]["data"]
+        if render == "overrides":
+            fixtures = {"AGENTCC_ADMIN_TOKEN": b"current-ci", key: b"rotation-ci"}
+            for name, value in fixtures.items():
+                expected = base64.b64encode(value).decode("ascii")
+                assert data.get(name) == expected, (render, name)
+        else:
+            assert key not in data, (render, key)
+    ref = {"name": secret, "key": key}
+    if existing:
+        ref["optional"] = True
+    secret_entry = {"name": key, "valueFrom": {"secretKeyRef": ref}}
+    seen = set()
+    for (kind, name), doc in docs.items():
+        spec = doc.get("spec") or {}
+        if kind == "CronJob":
+            spec = spec["jobTemplate"]["spec"]
+        pod = spec.get("template", {}).get("spec", spec)
+        for group in ("containers", "initContainers"):
+            for container in pod.get(group, []):
+                identity = (kind, name, group, container["name"])
+                entries = [e for e in container.get("env", []) if e["name"] == key]
+                sources = container.get("envFrom", [])
+                if identity not in receivers:
+                    assert entries == ([empty] if other in sources else []), (
+                        render, identity, key
+                    )
+                    continue
+                seen.add(identity)
+                if render == "overrides":
+                    current = "AGENTCC_ADMIN_TOKEN"
+                    refs = [e for e in container["env"] if e["name"] == current]
+                    assert refs == [{"name": current, "valueFrom": {
+                        "secretKeyRef": {"name": secret, "key": current}
+                    }}], (render, identity, current)
+                expected = secret_entry if existing or render == "overrides" else empty
+                assert entries == [expected], (render, identity, key)
+                if existing:
+                    defaults = sources[-1]["configMapRef"]["name"]
+                    assert sources[-1] == {"configMapRef": {"name": defaults}}, (
+                        render, identity, key
+                    )
+                    assert docs["ConfigMap", defaults]["data"] == {key: ""}, (
+                        render, identity, key
+                    )
+                if render.endswith("-envfrom"):
+                    assert sources[0] == other, (render, identity, key)
+                    # Model a restarted pod: other-env has the old token and the
+                    # app Secret has no key. Kubernetes imports sources in order.
+                    inherited = {key: "retired-ci"}
+                    for source in sources[1:]:
+                        source_name = source["configMapRef"]["name"]
+                        inherited.update(docs["ConfigMap", source_name]["data"])
+                    assert entries[0].get("value", inherited[key]) == "", (
+                        render, identity, key
+                    )
+    assert seen == receivers, (render, key)
+PY
+rm -f "$out/managed-envfrom.yaml" "$out/existing-envfrom.yaml"
 
 # A saved listener override moves the Pod port, not the client-facing port.
 # The GKE policy is checked against the probe in rendered_checks.py.
@@ -284,9 +460,60 @@ diff -u "$out/gitops.yaml" "$out/gitops.again.txt" || fail "a second render of g
 rm -f "$out/gitops.again.txt"
 echo "ok   identical"
 
+echo "== GitOps: no API key pepper is generated without cluster access"
+# Without lookup a generated FI_API_SECRET_PEPPER would be new on every render,
+# and every stored API key would stop authenticating: helm template and a
+# client-side dry run refuse it, with what to set instead.
+for source in "" "--set-string secrets.extra.FI_API_SECRET_PEPPER=ci-render-only-pepper-never-applied-0000"; do
+  # shellcheck disable=SC2086 # source is a word list
+  if "$helm" template futureagi "$chart" --namespace futureagi -f "$chart/examples/bundled.yaml" $source \
+    >"$out/pepper.txt" 2>&1; then
+    [ -n "$source" ] || fail "rendered a generated FI_API_SECRET_PEPPER without cluster access"
+  elif [ -n "$source" ]; then
+    cat "$out/pepper.txt" >&2
+    fail "secrets.extra.FI_API_SECRET_PEPPER did not render"
+  else
+    for expected in "secrets.apiSecretPepper or secrets.existingSecret is required" "--dry-run=server"; do
+      grep -qF -- "$expected" "$out/pepper.txt" || {
+        cat "$out/pepper.txt" >&2
+        fail "the refused pepper render does not mention: $expected"
+      }
+    done
+  fi
+done
+"$helm" template futureagi "$chart" --namespace futureagi -f "$chart/examples/bundled.yaml" "${pepper[@]}" \
+  >"$out/pepper.txt"
+"$helm" template futureagi "$chart" --namespace futureagi -f "$chart/examples/bundled.yaml" "${pepper[@]}" \
+  >"$out/pepper.again.txt"
+"$python" - "$out/pepper.txt" "$out/pepper.again.txt" <<'PY2' || fail "an inline secrets.apiSecretPepper renders differently twice"
+import sys
+import yaml
+
+values = set()
+for path in sys.argv[1:]:
+    for doc in yaml.safe_load_all(open(path)):
+        if doc and doc["kind"] == "Secret" and doc["metadata"]["name"] == "futureagi-secrets":
+            values.add(doc["data"]["FI_API_SECRET_PEPPER"])
+assert len(values) == 1, "FI_API_SECRET_PEPPER differs between renders"
+PY2
+rm -f "$out/pepper.txt" "$out/pepper.again.txt"
+echo "ok   refused without a source; an inline value renders the same every time"
+
 echo "== openshift-auto (the security.openshift.io/v1 API present)"
-"$helm" template futureagi "$chart" --namespace futureagi -f "$chart/examples/bundled.yaml" \
+"$helm" template futureagi "$chart" --namespace futureagi -f "$chart/examples/bundled.yaml" "${pepper[@]}" \
   --api-versions security.openshift.io/v1 >"$out/openshift-auto.yaml"
+echo "ok   rendered"
+
+
+echo "== executor-relaxed (codeExecutor.confinement=relaxed, the Unconfined opt-out)"
+"$helm" template futureagi "$chart" --namespace futureagi -f "$chart/examples/bundled.yaml" "${pepper[@]}" \
+  --set codeExecutor.enabled=true --set codeExecutor.confinement=relaxed >"$out/executor-relaxed.yaml"
+for version in $kube_versions; do
+  "$helm" template futureagi "$chart" --namespace futureagi --kube-version "$version" \
+    -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set codeExecutor.enabled=true --set codeExecutor.confinement=relaxed >"$out/kube/executor-relaxed-$version.yaml"
+  "$kubeconform" -strict -summary -kubernetes-version "$version" -schema-location default "$out/kube/executor-relaxed-$version.yaml" ||
+    fail "kubeconform (executor-relaxed, Kubernetes $version)"
+done
 echo "ok   rendered"
 
 echo "== the install notes print the proxy's host, never its login"
@@ -294,7 +521,7 @@ echo "== the install notes print the proxy's host, never its login"
 # never talks to the caller's cluster (no kubeconfig): Helm 3 wants one for a
 # dry run, so it is skipped there.
 if KUBECONFIG="$out/no-kubeconfig" "$helm" install futureagi "$chart" --dry-run=client --namespace futureagi \
-  -f "$chart/examples/bundled.yaml" --set global.proxy.httpsProxy=http://corp:notes-123@proxy.corp.example:3128 \
+  -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set global.proxy.httpsProxy=http://corp:notes-123@proxy.corp.example:3128 \
   --set objectStorage.bundled.service.downloadPort=9100 >"$out/notes.txt" 2>&1; then
   sed -n '/^NOTES:/,$p' "$out/notes.txt" >"$out/notes-only.txt"
   if grep -q 'notes-123' "$out/notes-only.txt" || ! grep -qF 'through the proxy proxy.corp.example:3128;' "$out/notes-only.txt"; then
@@ -308,7 +535,7 @@ if KUBECONFIG="$out/no-kubeconfig" "$helm" install futureagi "$chart" --dry-run=
   }
   # A login urlParse cannot parse ('#', a stray '%') still renders.
   KUBECONFIG="$out/no-kubeconfig" "$helm" install futureagi "$chart" --dry-run=client --namespace futureagi \
-    -f "$chart/examples/bundled.yaml" --set-string 'global.proxy.httpsProxy=http://corp:n#o%zz@proxy.corp.example:3128' \
+    -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set-string 'global.proxy.httpsProxy=http://corp:n#o%zz@proxy.corp.example:3128' \
     >"$out/notes-odd.txt" 2>&1 || { cat "$out/notes-odd.txt" >&2; fail "install notes with an odd proxy login"; }
   grep -qF 'through the proxy proxy.corp.example:3128;' "$out/notes-odd.txt" || {
     sed -n '/^NOTES:/,$p' "$out/notes-odd.txt" >&2
@@ -318,7 +545,7 @@ if KUBECONFIG="$out/no-kubeconfig" "$helm" install futureagi "$chart" --dry-run=
   # An HTTPS-only frontend Service has no http port: forward its https one, to
   # local port 3000, whose https origin the API trusts (APP_URL localhost:3000).
   KUBECONFIG="$out/no-kubeconfig" "$helm" install futureagi "$chart" --dry-run=client --namespace futureagi \
-    -f "$chart/examples/bundled.yaml" --set frontend.tls.enabled=true --set frontend.tls.existingSecret=fe \
+    -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set frontend.tls.enabled=true --set frontend.tls.existingSecret=fe \
     --set frontend.tls.httpEnabled=false >"$out/notes-tls.txt" 2>&1 || { cat "$out/notes-tls.txt" >&2; fail "install notes with an HTTPS-only frontend"; }
   sed -n '/^NOTES:/,$p' "$out/notes-tls.txt" >"$out/notes-tls-only.txt"
   if ! grep -qF 'port-forward svc/futureagi-frontend 3000:443' "$out/notes-tls-only.txt" ||
@@ -328,7 +555,7 @@ if KUBECONFIG="$out/no-kubeconfig" "$helm" install futureagi "$chart" --dry-run=
     fail "the install notes forward the HTTP port of an HTTPS-only frontend"
   fi
   KUBECONFIG="$out/no-kubeconfig" "$helm" install futureagi "$chart" --dry-run=client --namespace futureagi \
-    -f "$chart/examples/bundled.yaml" --set frontend.tls.enabled=true --set frontend.tls.existingSecret=fe \
+    -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set frontend.tls.enabled=true --set frontend.tls.existingSecret=fe \
     --set frontend.tls.httpEnabled=false --set frontend.service.type=LoadBalancer >"$out/notes-tls-lb.txt" 2>&1 || { cat "$out/notes-tls-lb.txt" >&2; fail "install notes with an HTTPS-only LoadBalancer frontend"; }
   grep -qF 'https://localhost (LoadBalancer' "$out/notes-tls-lb.txt" && grep -qF 'set urls.app' "$out/notes-tls-lb.txt" || {
     sed -n '/^NOTES:/,$p' "$out/notes-tls-lb.txt" >&2

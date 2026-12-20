@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
   buildDistributionQueryConfig,
+  buildHorizontalBarRows,
   describeUnscoredEvaluations,
   formatDistributionBucketLabel,
   fromAxisConfigPayload,
@@ -2336,5 +2337,86 @@ describe("getSeriesScalar — unbounded ranges (review D4)", () => {
       ),
     ).toBe(9);
     expect(getSeriesScalar([], "min")).toBeNull();
+  });
+});
+
+describe("buildHorizontalBarRows", () => {
+  const multiBreakdown = [
+    {
+      key: "m1-prod",
+      name: "Requests / prod",
+      metricName: "Requests",
+      aggregation: "sum",
+      data: [{ x: 1, y: 60 }],
+    },
+    {
+      key: "m1-staging",
+      name: "Requests / staging",
+      metricName: "Requests",
+      aggregation: "sum",
+      data: [{ x: 1, y: 40 }],
+    },
+    {
+      key: "m2-prod",
+      name: "Errors / prod",
+      metricName: "Errors",
+      aggregation: "sum",
+      data: [{ x: 1, y: 10 }],
+    },
+  ];
+
+  it("builds one single-segment row per series for unstacked bar charts", () => {
+    const { rows, maxVal } = buildHorizontalBarRows(multiBreakdown, {
+      stacked: false,
+    });
+    expect(rows).toHaveLength(3);
+    expect(rows.map((r) => r.label)).toEqual([
+      "Requests / prod",
+      "Requests / staging",
+      "Errors / prod",
+    ]);
+    expect(rows.every((r) => r.segments.length === 1)).toBe(true);
+    expect(maxVal).toBe(60);
+  });
+
+  it("groups breakdown series by metric into segmented rows for stacked_bar charts", () => {
+    const { rows, maxVal } = buildHorizontalBarRows(multiBreakdown, {
+      stacked: true,
+    });
+    expect(rows).toHaveLength(2);
+    expect(rows[0].label).toBe("Requests");
+    expect(rows[0].total).toBe(100);
+    expect(rows[0].segments).toHaveLength(2);
+    expect(rows[1].label).toBe("Errors");
+    expect(rows[1].total).toBe(10);
+    expect(rows[1].segments).toHaveLength(1);
+    expect(maxVal).toBe(100);
+  });
+
+  it("stacks multiple ungrouped metrics into a single part-to-whole Total row", () => {
+    const ungrouped = [
+      {
+        key: "p",
+        name: "Prompt Tokens",
+        metricName: "Prompt Tokens",
+        aggregation: "sum",
+        data: [{ x: 1, y: 600 }],
+      },
+      {
+        key: "c",
+        name: "Completion Tokens",
+        metricName: "Completion Tokens",
+        aggregation: "sum",
+        data: [{ x: 1, y: 400 }],
+      },
+    ];
+    const { rows, maxVal } = buildHorizontalBarRows(ungrouped, {
+      stacked: true,
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].label).toBe("Total");
+    expect(rows[0].total).toBe(1000);
+    expect(rows[0].segments).toHaveLength(2);
+    expect(maxVal).toBe(1000);
   });
 });

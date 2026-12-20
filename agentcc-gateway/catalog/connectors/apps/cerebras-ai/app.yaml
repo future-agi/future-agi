@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "cerebras-ai"
-version: "1.0.0"
+version: "1.0.1"
 name: "Cerebras Inference"
 description: "Wafer-scale ultra-low-latency LLM inference for Llama, Qwen, and reasoning APIs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://inference-docs.cerebras.ai"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://inference-docs.cerebras.ai"

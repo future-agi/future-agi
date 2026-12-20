@@ -10,13 +10,16 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from agent_playground.tests.prompt_locks import _finish_blocked_write
 from model_hub.models.choices import OwnerChoices, StatusType
+from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.prompt_base_template import PromptBaseTemplate
 from model_hub.models.prompt_folders import PromptFolder
 from model_hub.models.run_prompt import (
     PromptEvalConfig,
     PromptTemplate,
     PromptVersion,
 )
+from tfc.middleware.workspace_context import clear_workspace_context
 
 
 def _prompt_config(text="Hello {{name}}"):
@@ -674,6 +677,179 @@ def test_prompt_template_create_draft_rejects_other_workspace_folder(
     ).exists()
 
 
+def _base_template(name, organization, workspace, is_sample=False):
+    return PromptBaseTemplate.no_workspace_objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        is_sample=is_sample,
+        prompt_config_snapshot={"messages": [{"role": "user", "content": name}]},
+    )
+
+
+def _sibling_workspace(organization, user, name):
+    """A second, non-default workspace of the caller's organization."""
+    return Workspace.objects.create(
+        name=name,
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+
+
+@pytest.mark.django_db
+def test_prompt_template_create_draft_refuses_out_of_scope_base_template(
+    auth_client, organization, workspace, user
+):
+    sibling_workspace = _sibling_workspace(
+        organization, user, "Prompt base sibling workspace"
+    )
+    other_org = Organization.objects.create(name="Prompt base other org")
+    clear_workspace_context()
+    other_org_sample = _base_template(
+        "Other org flagged sample", other_org, None, is_sample=True
+    )
+    other_org_template = _base_template("Other org base template", other_org, None)
+    # Same organization, another workspace: refused like another org's template.
+    sibling_template = _base_template(
+        "Sibling workspace base template", organization, sibling_workspace
+    )
+    global_sample = _base_template("Global sample", None, None, is_sample=True)
+    own_template = _base_template("Own base template", organization, workspace)
+
+    for refused in (other_org_sample, other_org_template, sibling_template):
+        response = auth_client.post(
+            "/model-hub/prompt-templates/create-draft/",
+            {
+                "name": f"Draft from {refused.name}",
+                "prompt_config": [_prompt_config()],
+                "prompt_base_template": str(refused.id),
+            },
+            format="json",
+        )
+        assert response.status_code == 400
+        assert "Prompt base template not found" in response.json()["result"]
+        assert not PromptVersion.all_objects.filter(
+            prompt_base_template=refused
+        ).exists()
+
+    for accepted in (global_sample, own_template):
+        response = auth_client.post(
+            "/model-hub/prompt-templates/create-draft/",
+            {
+                "name": f"Draft from {accepted.name}",
+                "prompt_config": [_prompt_config()],
+                "prompt_base_template": str(accepted.id),
+            },
+            format="json",
+        )
+        assert response.status_code == 200
+        assert PromptVersion.all_objects.filter(prompt_base_template=accepted).exists()
+
+
+def _placeholder_prompt(organization, workspace, user):
+    """A prompt naming a column of the caller's workspace, one of a sibling
+    workspace in the same organization and one of another organization.
+
+    Returns the prompt and the prompt as it reads once only the caller's
+    column is resolved."""
+    own_dataset = Dataset.no_workspace_objects.create(
+        name="Own placeholder dataset",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+    )
+    own_column = Column.no_workspace_objects.create(
+        dataset=own_dataset, name="own_question", data_type="text", source="OTHERS"
+    )
+    sibling_dataset = Dataset.no_workspace_objects.create(
+        name="Sibling workspace placeholder dataset",
+        organization=organization,
+        workspace=_sibling_workspace(organization, user, "Placeholder sibling"),
+        user=user,
+    )
+    sibling_column = Column.no_workspace_objects.create(
+        dataset=sibling_dataset,
+        name="sibling_workspace_column",
+        data_type="text",
+        source="OTHERS",
+    )
+    other_org = Organization.objects.create(name="Placeholder other org")
+    clear_workspace_context()
+    other_dataset = Dataset.no_workspace_objects.create(
+        name="Other org placeholder dataset",
+        organization=other_org,
+        workspace=None,
+    )
+    other_column = Column.no_workspace_objects.create(
+        dataset=other_dataset,
+        name="other_org_secret_column",
+        data_type="text",
+        source="OTHERS",
+    )
+    own_placeholder = "{{" + str(own_column.id) + "}}"
+    sibling_placeholder = "{{" + str(sibling_column.id) + "}}"
+    other_placeholder = "{{" + str(other_column.id) + "}}"
+    rest = f" and {sibling_placeholder} and {other_placeholder}"
+    return f"Answer {own_placeholder}{rest}", "Answer {{own_question}}" + rest
+
+
+@pytest.mark.django_db
+def test_prompt_analyze_resolves_only_the_callers_column_placeholders(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    suggestions = []
+
+    class FakePromptSuggestionGenerator:
+        def _prompt_suggestion(self, payload):
+            suggestions.append(payload)
+            return "Synthetic suggestion."
+
+    monkeypatch.setattr(
+        "model_hub.views.prompt_template.PromptSuggestionGenerator",
+        FakePromptSuggestionGenerator,
+    )
+    monkeypatch.setattr(
+        "model_hub.utils.prompt_generate_llm.configure_prompt_generator_llm",
+        lambda *_, **__: None,
+    )
+    prompt, expected = _placeholder_prompt(organization, workspace, user)
+
+    response = auth_client.post(
+        "/model-hub/prompt-templates/analyze-prompt/",
+        {"prompt": prompt, "explanation": "Synthetic feedback."},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    (payload,) = suggestions
+    # The caller's column resolves to its name; the sibling workspace's and the
+    # other org's IDs stay as they are.
+    assert payload["prompt"] == expected
+    assert "sibling_workspace_column" not in payload["prompt"]
+    assert "other_org_secret_column" not in payload["prompt"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_async_column_placeholders_resolve_only_in_the_callers_workspace(
+    organization, workspace, user
+):
+    from asgiref.sync import async_to_sync
+
+    from model_hub.views.prompt_template import replace_ids_with_column_name_async
+
+    prompt, expected = _placeholder_prompt(organization, workspace, user)
+    replace = async_to_sync(replace_ids_with_column_name_async)
+
+    # Only the caller's workspace column resolves; the sibling workspace's
+    # and the other org's IDs stay as they are.
+    assert replace(prompt, workspace, organization.id) == expected
+
+    # Without an organization nothing resolves.
+    assert replace(prompt, workspace, None) == prompt
+
+
 @pytest.mark.django_db
 def test_prompt_template_stop_streaming_accepts_session_uuid_and_scopes_template(
     auth_client, organization, workspace, user, monkeypatch
@@ -942,6 +1118,49 @@ def test_prompt_assistant_helpers_validate_required_fields_before_agent(
     assert improve_response.status_code == 400
     assert analyze_response.status_code == 400
     assert variables_response.status_code == 400
+
+
+@pytest.mark.django_db
+def test_prompt_assistant_helpers_surface_entitlement_denial_without_ee(
+    auth_client, monkeypatch
+):
+    from tfc.ee_stub import _ee_stub
+
+    for symbol in (
+        "PromptGenerator",
+        "PromptSuggestionGenerator",
+        "SyntheticDataAgent",
+    ):
+        monkeypatch.setattr(
+            f"model_hub.views.prompt_template.{symbol}", _ee_stub(symbol)
+        )
+    monkeypatch.setattr(
+        "model_hub.views.prompt_template.log_and_deduct_cost_for_api_request", None
+    )
+
+    responses = [
+        auth_client.post(
+            "/model-hub/prompt-templates/generate-prompt/",
+            {"statement": "Draft a support reply."},
+            format="json",
+        ),
+        auth_client.post(
+            "/model-hub/prompt-templates/analyze-prompt/",
+            {"prompt": "Hello {{customer}}", "explanation": "Too vague."},
+            format="json",
+        ),
+        auth_client.post(
+            "/model-hub/prompt-templates/generate-variables/",
+            {"prompt_name": "Greeting", "variable_names": ["customer"]},
+            format="json",
+        ),
+    ]
+
+    for response in responses:
+        assert response.status_code == 402
+        assert response.data["status"] is False
+        assert response.data["error"]["code"] == "ENTITLEMENT_DENIED"
+        assert response.data["upgrade_required"] is True
 
 
 @pytest.mark.django_db
@@ -1511,6 +1730,94 @@ def test_prompt_default_version_is_exclusive_for_set_default_and_commit(
     version_v2.refresh_from_db()
     assert version_v1.is_default is True
     assert version_v2.is_default is False
+
+
+@pytest.mark.django_db
+def test_set_default_by_version_id_reaches_a_version_named_outside_v_number(
+    auth_client, organization, workspace, user
+):
+    template, version_v1 = _create_prompt_template(
+        organization, workspace, user, "Prompt default by id contract"
+    )
+    version_v1.is_default = True
+    version_v1.is_draft = False
+    version_v1.save(update_fields=["is_default", "is_draft"])
+    named = _create_prompt_version(template, "v2.3", is_draft=False)
+    path = f"/model-hub/prompt-templates/{template.id}/set_default/"
+
+    # The name check refuses "v2.3"; the version's id reaches it.
+    by_name = auth_client.post(path, {"version_name": "v2.3"}, format="json")
+    assert by_name.status_code == 400
+    by_id = auth_client.post(path, {"version_id": str(named.id)}, format="json")
+    assert by_id.status_code == 200, by_id.content
+
+    version_v1.refresh_from_db()
+    named.refresh_from_db()
+    assert version_v1.is_default is False
+    assert named.is_default is True
+    defaults = PromptVersion.no_workspace_objects.filter(
+        original_template=template, is_default=True
+    ).values_list("template_version", flat=True)
+    assert list(defaults) == ["v2.3"]
+
+
+@pytest.mark.django_db
+def test_set_default_by_version_id_refuses_another_templates_version(
+    auth_client, organization, workspace, user
+):
+    template, version_v1 = _create_prompt_template(
+        organization, workspace, user, "Prompt default by id owner"
+    )
+    _, foreign = _create_prompt_template(
+        organization, workspace, user, "Prompt default by id elsewhere"
+    )
+
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{template.id}/set_default/",
+        {"version_id": str(foreign.id)},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    foreign.refresh_from_db()
+    version_v1.refresh_from_db()
+    assert foreign.is_default is False
+    assert version_v1.is_default is False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"version_name": "v1", "version_id": "__version__"},
+        {"version_name": "2"},
+        {"version_name": "v2.3"},
+        {"version_id": "not-a-uuid"},
+    ],
+)
+def test_set_default_needs_exactly_one_valid_version_field(
+    auth_client, organization, workspace, user, body
+):
+    template, version_v1 = _create_prompt_template(
+        organization, workspace, user, "Prompt default fields contract"
+    )
+    version_v1.is_draft = False
+    version_v1.save(update_fields=["is_draft"])
+    sent = {
+        key: str(version_v1.id) if value == "__version__" else value
+        for key, value in body.items()
+    }
+
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{template.id}/set_default/",
+        sent,
+        format="json",
+    )
+
+    assert response.status_code == 400
+    version_v1.refresh_from_db()
+    assert version_v1.is_default is False
 
 
 @pytest.mark.django_db

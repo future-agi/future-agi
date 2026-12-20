@@ -220,9 +220,15 @@ describe("NG-34 provider, routing and reload callers on gateway_synced:false", (
   it("Providers page Reload Config: the warning, no 'Configuration reloaded' toast", async () => {
     const user = userEvent.setup();
     renderWithClient(<ProviderManagementSection />);
+    // Reload config lives in the "More provider actions" overflow menu.
     await user.click(
-      await screen.findByRole("button", { name: "Reload config" }),
+      await screen.findByRole("button", { name: "More provider actions" }),
     );
+    const reloadItem = await screen.findByRole("menuitem", {
+      name: "Reload config",
+    });
+    await waitFor(() => expect(reloadItem).not.toBeDisabled());
+    await user.click(reloadItem);
 
     await waitFor(() => expect(snackbars).toHaveLength(1));
     expectOnlyTheWarning();
