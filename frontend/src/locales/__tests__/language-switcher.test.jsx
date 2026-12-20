@@ -4,8 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { resolveSupportedLang } from "src/locales/config-lang";
-import { useTranslate } from "src/locales/use-locales";
-import i18n from "src/locales/i18n";
+import { setCurrentLangCode, useTranslate } from "src/locales/use-locales";
 import AuthClassicLayout from "src/layouts/auth/classic";
 
 const mockOnChangeDirectionByLang = vi.fn();
@@ -39,11 +38,11 @@ function AuthLabelProbe() {
   );
 }
 
-afterEach(async () => {
+afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  setCurrentLangCode("en");
   window.localStorage.removeItem("i18nextLng");
-  await i18n.changeLanguage("en");
 });
 
 describe("resolveSupportedLang", () => {
@@ -60,7 +59,7 @@ describe("resolveSupportedLang", () => {
 });
 
 describe("LanguagePopover on auth surfaces", () => {
-  it("switches language, updates auth translations, persists preference, and updates RTL", async () => {
+  it("switches language, updates auth translations, persists preference, and updates RTL", () => {
     render(
       <MemoryRouter initialEntries={["/auth/jwt/register"]}>
         <AuthClassicLayout>
