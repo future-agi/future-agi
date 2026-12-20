@@ -32,6 +32,9 @@ import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import LiveDashboard from "../LiveDashboard";
 import { createLiveCohorts } from "../liveCohort";
+import { landingReads } from "../earlyOverviewRead";
+import { liveReadKey } from "../liveApi";
+import { openingWindow } from "../liveModel";
 
 // The live Topics page on a project sorted with a model: its reads, what it
 // keeps on screen while a newer window loads or a refresh fails, and its
@@ -67,11 +70,41 @@ vi.mock("../../../why/whyEntry", async (importOriginal) => ({
   ...(await importOriginal()),
   useChangesSummary: () => ({ summary: pill.summary }),
 }));
-vi.mock("src/sections/projects/LLMTracing/TraceFilterPanel", () => ({
-  useTraceFilterProperties: () => ({ data: [] }),
-  PropertyPicker: () => null,
-  default: () => null,
-}));
+vi.mock("src/sections/projects/LLMTracing/TraceFilterPanel", async () => {
+  const { default: PropTypes } = await import("prop-types");
+  // Split by's picker: one button that picks its first property.
+  const PropertyPicker = ({ properties, onSelect }) => (
+    <button type="button" onClick={() => onSelect(properties[0])}>
+      Pick a split
+    </button>
+  );
+  PropertyPicker.propTypes = {
+    properties: PropTypes.array,
+    onSelect: PropTypes.func,
+  };
+  return {
+    useTraceFilterProperties: () => ({ data: [] }),
+    PropertyPicker,
+    default: () => null,
+  };
+});
+// New topics (Review): its add or merge toast's Open topic, for a topic of
+// What users want and for one of the grouping on screen.
+vi.mock("../customize/ReviewDrawer", async () => {
+  const { default: PropTypes } = await import("prop-types");
+  const ReviewDrawer = ({ onOpenTopic }) => (
+    <>
+      <button type="button" onClick={() => onOpenTopic("refunds", "want")}>
+        Open a want topic
+      </button>
+      <button type="button" onClick={() => onOpenTopic("spanish", "lang")}>
+        Open a lang topic
+      </button>
+    </>
+  );
+  ReviewDrawer.propTypes = { onOpenTopic: PropTypes.func };
+  return { default: ReviewDrawer };
+});
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
@@ -125,6 +158,41 @@ const DROP = {
   action: { id: "simulate_fix", label: "Simulate fix" },
   why: null,
   filtered_note: null,
+};
+// A grouping someone added, still on its first sort.
+const youngConfig = {
+  lenses: [
+    { id: "want", name: "What users want", builtin: true },
+    {
+      id: "lang",
+      name: "Language",
+      builtin: false,
+      sorting: { done: 10, total: 100 },
+    },
+  ],
+};
+// Split by's answer: Refunds by the picked property's values.
+const SPLIT = {
+  property: { key: "model", label: "Model", kind: "enum" },
+  note: null,
+  sessions_total: 508,
+  values: [
+    { v: "a", label: "a", sessions: 300 },
+    { v: "b", label: "b", sessions: 208 },
+  ],
+  rows: [
+    {
+      topic_id: "refunds",
+      sessions: 508,
+      value: 0.61,
+      gap_label: "↓39",
+      quiet: false,
+      cells: [
+        { v: "a", sessions: 300, value: 0.45, worse: true },
+        { v: "b", sessions: 208, value: 0.84 },
+      ],
+    },
+  ],
 };
 const overviewOf = (topics = [REFUNDS], totals = {}) => ({
   topics,
@@ -248,6 +316,33 @@ beforeEach(() => {
 });
 
 describe("Live Topics reads", () => {
+  // The hub starts the landing's reads as it opens (earlyOverviewRead), on
+  // the keys this page reads under: a page that finds them held reads
+  // none of them again. A key that drifted would read each twice.
+  it("reads nothing the hub's early reads already hold", async () => {
+    const client = newClient();
+    const early = landingReads({
+      projectId: "one",
+      config: configOf(),
+      lens: null,
+      withWhy: true,
+      now: openingWindow("one"),
+    });
+    const held = {
+      measures: { groups: [{ items: [MEASURE] }], default: "resolution_rate" },
+      overview: overviewOf(),
+      changes: { hero_id: "c1", cards: [DROP] },
+    };
+    for (const [kind, params] of early)
+      client.setQueryData(liveReadKey(kind, params), held[kind]);
+    setup({ client });
+    await table();
+    expect(await lead("Refunds dropped")).toBeVisible();
+    expect(readsOf("measures")).toBe(0);
+    expect(readsOf("overview")).toBe(0);
+    expect(readsOf("changes")).toBe(0);
+  });
+
   it("reads what changed beside the topics, not after them", async () => {
     serve({ overview: never });
     setup();
@@ -1169,6 +1264,19 @@ describe("the toolbar's menus", () => {
     expect(
       within(end).getByRole("button", { name: /^Sort: / }),
     ).toBeInTheDocument();
+    // The open box takes the room of the status's words and the changes
+    // pill, so the group keeps its row (at 1440 it wrapped to a new one).
+    expect(screen.getByTestId("topics-status")).toHaveAttribute(
+      "data-compact",
+      "true",
+    );
+    expect(within(end).queryByTestId("why-changes-pill")).toBeNull();
+    // As tall as the row's 28px controls: the row keeps its height (at 32
+    // it grew and moved the page down 4px).
+    expect(box.closest(".MuiInputBase-root")).toHaveStyle({
+      height: "28px",
+      minHeight: "28px",
+    });
     fireEvent.change(box, { target: { value: "ref" } });
     expect(await screen.findByTestId("topics-found")).toHaveTextContent(
       "508 sessions · “ref”",
@@ -1201,6 +1309,92 @@ describe("the toolbar's menus", () => {
         "Explore views appear when this grouping finishes sorting · 41%",
       ),
     ).toBeVisible();
+  });
+
+  // QA: the design's guard was not built: a topic of a grouping you added,
+  // still on its first sort, says when its page opens rather than opening
+  // a page with too little sorted (overview.js:1899-1903).
+  it("keeps a new grouping's topic pages shut until it has a week sorted", async () => {
+    enqueueSnackbar.mockClear();
+    setup({
+      entry: "/?lens=lang",
+      config: {
+        lenses: [
+          { id: "want", name: "What users want", builtin: true },
+          {
+            id: "lang",
+            name: "Language",
+            builtin: false,
+            sorting: { done: 10, total: 100 },
+          },
+        ],
+      },
+    });
+    const [row] = await table();
+    fireEvent.click(row);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Topic pages for Language open once this grouping has a full week of data.",
+      { variant: "info" },
+    );
+    expect(screen.queryByTestId("landed")).toBeNull();
+  });
+
+  // Review: only the new grouping's own topics wait; a topic of another
+  // grouping opens (overview.js:1899-1903 guards the derived lens only).
+  it("opens another grouping's topic from New topics while one is first sorted", async () => {
+    enqueueSnackbar.mockClear();
+    setup({ entry: "/?lens=lang", config: youngConfig });
+    await table();
+    const review = () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "More topic actions" }),
+      );
+      fireEvent.click(screen.getByRole("menuitem", { name: "New topics" }));
+    };
+    review();
+    fireEvent.click(screen.getByRole("button", { name: "Open a lang topic" }));
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Topic pages for Language open once this grouping has a full week of data.",
+      { variant: "info" },
+    );
+    expect(screen.queryByTestId("landed")).toBeNull();
+    enqueueSnackbar.mockClear();
+    review();
+    fireEvent.click(screen.getByRole("button", { name: "Open a want topic" }));
+    expect(await landed()).toMatch(/\/topics\/want\/refunds\?/);
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  // A split's tiles and dot rows link to topic pages too: they wait the
+  // same way.
+  it("keeps a new grouping's topic pages shut from the Split view", async () => {
+    enqueueSnackbar.mockClear();
+    state.post.mockImplementation((url) =>
+      url.endsWith("/topics/split/") ? ok(SPLIT) : fail(),
+    );
+    setup({ entry: "/?lens=lang", config: youngConfig });
+    await table();
+    fireEvent.click(
+      await screen.findByRole(
+        "button",
+        { name: /^Split by: / },
+        { timeout: 8000 },
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Pick a split" }));
+    const view = await screen.findByRole(
+      "region",
+      { name: "Split view" },
+      { timeout: 8000 },
+    );
+    const [link] = within(view).getAllByRole("link");
+    expect(link).toHaveAttribute("href", expect.stringMatching(/\/topics\//));
+    fireEvent.click(link);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Topic pages for Language open once this grouping has a full week of data.",
+      { variant: "info" },
+    );
+    expect(screen.queryByTestId("landed")).toBeNull();
   });
 
   it("keeps Split by on Who is hit hardest", async () => {
@@ -1281,12 +1475,20 @@ describe("the toolbar's menus", () => {
 // How users feel was drawn as an ordinary grouping (four feelings, by
 // resolution rate); the design draws the requests split by feeling.
 describe("How users feel, by request", () => {
+  // A feeling's topic: all its sessions end in that feeling.
   const feelTopic = (id, name, sessions) => ({
     ...REFUNDS,
     id,
     lens: "feel",
     name,
     sessions,
+    feelings: {
+      satisfied: 0,
+      neutral: 0,
+      confused: 0,
+      frustrated: 0,
+      [name.toLowerCase()]: sessions,
+    },
   });
   const wantTopic = (id, name, value, feelings) => ({
     ...REFUNDS,
@@ -1349,6 +1551,27 @@ describe("How users feel, by request", () => {
       { id: "feel", name: "How users feel" },
     ],
   };
+
+  // QA: the feel Table's key led with the outcome colours and Ended badly.
+  // Its bars are drawn by feeling, and its key says only what those mean.
+  it("fills the feel Table by feeling and defines only the feelings", async () => {
+    answerFeel();
+    setup({ entry: "/?lens=feel&view=table", config: feelConfig });
+    const frustrated = await screen.findByRole(
+      "img",
+      { name: "Frustrated 100%" },
+      { timeout: 8000 },
+    );
+    expect(frustrated).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "What the colours mean" }),
+    );
+    const meaning = await screen.findByTestId("feel-legend-meaning");
+    expect(meaning).toHaveTextContent(
+      "Satisfied: thanked the agent or left happy.",
+    );
+    expect(screen.queryByTestId("ended-badly-meaning")).toBeNull();
+  });
 
   it("draws every session by feeling, then each request split by feeling with its share", async () => {
     answerFeel();
@@ -1422,6 +1645,42 @@ describe("How users feel, by request", () => {
     await waitFor(() => expect(readsOf("changes")).toBeGreaterThan(2));
     await settle();
     expect(wantCards()).toBe(1);
+  });
+
+  // QA: the picture's Sort offered outcome sorts that did nothing, and its
+  // legend could not be clicked, so the feelings were never defined there.
+  it("sorts only by the share, size or name, and defines the feelings from its legend", async () => {
+    answerFeel();
+    setup({ entry: "/?lens=feel", config: feelConfig });
+    const picture = await screen.findByRole(
+      "region",
+      { name: "How users feel, by request" },
+      { timeout: 8000 },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sort: Highest frustrated share" }),
+    );
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual([
+      expect.stringMatching(/^Highest frustrated share/),
+      expect.stringMatching(/^Most sessions/),
+      "Name A–Z",
+    ]);
+    fireEvent.keyDown(screen.getAllByRole("menuitem")[0], { key: "Escape" });
+    fireEvent.click(
+      within(picture).getByRole("button", { name: "What the colours mean" }),
+    );
+    // In the design's words (overview.js:554-557).
+    const meaning = await screen.findByTestId("feel-legend-meaning");
+    expect(meaning).toHaveTextContent(
+      "Topics reads the whole conversation and its tool results and picks one ending.",
+    );
+    expect(meaning).toHaveTextContent(
+      "Frustrated: complained, swore, or gave up angry.",
+    );
+    expect(meaning).not.toHaveTextContent("Ended badly");
+    expect(meaning).not.toHaveTextContent("Resolved");
   });
 
   it("re-reads the requests by the share picked in Measure", async () => {

@@ -113,6 +113,11 @@ const reportsRead = vi.hoisted(() => vi.fn());
 vi.mock("src/sections/projects/Insights/insightsPrefetch", () => ({
   useEarlyReportsRead: (...args) => reportsRead(...args),
 }));
+// And the Topics landing (earlyOverviewRead.test covers what it starts).
+const overviewRead = vi.hoisted(() => vi.fn());
+vi.mock("src/sections/topics/explore/live/earlyOverviewRead", () => ({
+  useEarlyOverviewRead: (...args) => overviewRead(...args),
+}));
 // Records each tooltip's title, then renders the real tooltip: the header's
 // ⓘ is an icon jsdom does not draw, so hovering it is not a reliable check.
 const tooltipSpy = vi.hoisted(() => vi.fn());
@@ -472,6 +477,8 @@ describe("InsightsHubPage", () => {
     renderHub("/dashboard/insights/p1/reports?report=r1");
     expect(reportsRead).toHaveBeenCalledWith("p1", true, expect.anything());
     expect(reportsRead.mock.calls.at(-1)[2].get("report")).toBe("r1");
+    // The Topics landing's reads start only on the Topics tab.
+    expect(overviewRead.mock.calls.every(([, open]) => !open)).toBe(true);
   });
 
   // The early reads are Insights data: an organization without Insights

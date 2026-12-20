@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -1496,6 +1497,19 @@ def _hero_frame(card: dict, row: dict, fr: dict, m_unit: str, series_of) -> None
     card["goal_why"] = fr.get("why") if card["goal"] is not None else None
 
 
+def _whole_pct(value: float) -> int:
+    """A rate as the card prints it: whole percent, halves rounded up."""
+    return math.floor(float(value) * 100 + 0.5)
+
+
+def _shown_points(why: str, group_value: float, rest_value: float) -> str:
+    """``why`` ("Language = Go is 20 points lower on …") with its points
+    taken from the two rounded rates the card prints beside it (41% and
+    62% read 21 points, though 41.3 against 61.7 is 20.4)."""
+    points = abs(_whole_pct(group_value) - _whole_pct(rest_value))
+    return re.sub(r" is \d+ points? ", f" is {points} points ", why, count=1)
+
+
 def _concentration_cards(
     candidates, by_id, frame, used, project, lens, window, measure_id, unit_ids
 ):
@@ -1542,6 +1556,8 @@ def _concentration_cards(
         group_value = item.get("group_value")
         rest_value = item.get("rest_value")
         compared = group_value is not None and rest_value is not None
+        if compared and why and measures.unit_of(measure_id) == measures.PCT:
+            why = _shown_points(why, group_value, rest_value)
         candidates["concentration"].append(
             {
                 "kind": "concentration",

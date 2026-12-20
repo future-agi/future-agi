@@ -162,7 +162,13 @@ export function FindTopic({ open, query, onOpen, onQuery, onClear }) {
           </InputAdornment>
         ),
       }}
-      sx={{ width: 220 }}
+      // As tall as the toolbar's 28px controls, so the row keeps its height
+      // and the page does not move as the box opens.
+      sx={{
+        width: 220,
+        "& .MuiInputBase-root": { height: 28, minHeight: 28 },
+        "& .MuiInputBase-input": { py: 0 },
+      }}
     />
   );
 }

@@ -166,9 +166,10 @@ function Sketch({ id }) {
   const theme = useTheme();
   const quiet = theme.palette.text.disabled;
   const ink = theme.palette.text.tertiary;
-  // Each sketch marks its lead in red, as every other tile does: the users'
-  // line the eval missed, and the top row's struggle with no error.
-  const hot = theme.palette.status.danger.solid;
+  // A sketch is drawn from no data, so it marks nothing red: a red mark
+  // would claim a silent failure, or an eval that misses users, that this
+  // project may not have. Its lead is in darker ink instead.
+  const hot = ink;
   return (
     <Box
       component="svg"
@@ -176,6 +177,7 @@ function Sketch({ id }) {
       preserveAspectRatio="none"
       aria-hidden="true"
       data-testid={`tile-sketch-${id}`}
+      data-tone="neutral"
       sx={{ display: "block", height: H, width: "100%" }}
     >
       {id === "evals" ? (

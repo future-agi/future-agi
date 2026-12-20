@@ -5,13 +5,42 @@
 // (frustrated_share and its kin), with the average across every session as
 // the read's total.
 
-// The four feelings, in the bar's order.
+import { formatPercent } from "src/sections/projects/Insights/insightsFormat";
+
+// The four feelings, in the bar's order, each with what it means in "What
+// the colours mean" (overview.js:554) and its colour.
 export const FEELINGS = [
-  { id: "satisfied", label: "Satisfied" },
-  { id: "neutral", label: "Neutral" },
-  { id: "confused", label: "Confused" },
-  { id: "frustrated", label: "Frustrated" },
+  {
+    id: "satisfied",
+    label: "Satisfied",
+    meaning: "thanked the agent or left happy",
+  },
+  { id: "neutral", label: "Neutral", meaning: "no clear feeling either way" },
+  {
+    id: "confused",
+    label: "Confused",
+    meaning: "asked what the agent meant, or repeated themselves",
+  },
+  {
+    id: "frustrated",
+    label: "Frustrated",
+    meaning: "complained, swore, or gave up angry",
+  },
 ];
+const FEELING_COLOURS = {
+  satisfied: (status) => status.success.solid,
+  neutral: (status) => status.neutral.solid,
+  confused: (status) => status.warning.solid,
+  frustrated: (status) => status.danger.solid,
+};
+/** A feeling's colour, from the theme. */
+export const feelingColour = (theme, id) =>
+  FEELING_COLOURS[id](theme.palette.status);
+
+// Who decides how a session ended, the intro of "What the colours mean"
+// for outcomes and feelings alike (overview.js:557).
+export const colourIntro = (one = "session") =>
+  `When a ${one} ends, Topics reads the whole conversation and its tool results and picks one ending. Nobody labels them by hand. Open any conversation to see why it got its colour.`;
 
 // The feel picture's measures, in the design's order (overview.js:2087).
 export const FEEL_SHARES = [
@@ -53,6 +82,52 @@ export function feelShareOptions(catalog) {
     label: items.get(share.id)?.label || share.label,
     detail: items.get(share.id)?.hint || share.detail,
   }));
+}
+
+/**
+ * The sort the feel picture uses for the page's Sort: Most sessions and
+ * Name A–Z as asked, else the chosen share (overview.js:2091-2094).
+ */
+export function feelSortId(sortId) {
+  return sortId === "sessions" || sortId === "name" ? sortId : "measure";
+}
+
+/**
+ * The feel picture's Sort menu: only the sorts it can draw, the chosen
+ * share (highest first, lowest first for Satisfied), Most sessions and
+ * Name A–Z. The outcome sorts of the other pictures have no meaning here.
+ */
+export function feelSorts(share, many = "sessions") {
+  const lowest = share.feeling === "satisfied";
+  return [
+    {
+      id: "measure",
+      label: `${lowest ? "Lowest" : "Highest"} ${share.feeling} share`,
+      detail: `${lowest ? "Least" : "Most"} ${share.feeling} first`,
+    },
+    { id: "sessions", label: `Most ${many}`, detail: "Biggest request first" },
+    { id: "name", label: "Name A–Z" },
+  ];
+}
+
+/**
+ * The picture's heading tooltip, as the design words it (overview.js:2099),
+ * naming the sort in use, and the dashed line only where one is drawn
+ * (Frustrated and Satisfied; Confused sits inside the bar).
+ */
+export function feelHow(share, sortId, average, many = "sessions") {
+  const word = share.feeling;
+  const known = Number.isFinite(average);
+  const lowest = word === "satisfied";
+  let order = `${lowest ? "Lowest" : "Highest"} ${word} share first`;
+  if (sortId === "name") order = "A to Z";
+  if (sortId === "sessions") order = `Most ${many} first`;
+  let line = "";
+  if (averageAt(share, average) !== null)
+    line = ` The dashed line is the average across all ${many} (${formatPercent(average)} ${word}).`;
+  else if (known)
+    line = ` Across all ${many}, ${formatPercent(average)} ended ${word}.`;
+  return `Each bar is a kind of request; colour is how the user felt at the end. ${order}.${line} Feelings are read from wording and behaviour, never asked. Click a bar to open that request; click the top bar to open a feeling.`;
 }
 
 /** The share the address asks for, else Frustrated share. */

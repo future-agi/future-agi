@@ -16,6 +16,7 @@ import Iconify from "src/components/iconify";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { featureRequest } from "./live/liveModel";
+import { isUnsorted } from "./topic/topicChips";
 
 // A topic row's ⋯ menu on the Topics overview. It sits beside the row's
 // link, never inside it, so opening it never opens the topic. It shows on
@@ -59,6 +60,8 @@ export default function TopicRowMenu({
   // "Sorting into <topic>…" and fills in as sessions are sorted.
   const sorting =
     Boolean(topic.sorting) || (topic.chips ?? []).includes("sorting");
+  // An added topic that finished sorting with nothing in it.
+  const unsorted = isUnsorted(topic);
   // A topic users ask for that the agent has no tool for: its row copies a
   // feature request (overview.js:1290), as its card and Fix first row do.
   const noTool =
@@ -200,12 +203,23 @@ export default function TopicRowMenu({
             <ListItemText>Rename, merge or split…</ListItemText>
           </MenuItem>
         )}
+        {/* An added topic nothing could be sorted into is removed, as its
+            page's Remove topic does, not hidden. */}
         {onHide && (
           <MenuItem onClick={choose(onHide)}>
             <ListItemIcon>
-              <Iconify icon="solar:eye-closed-linear" width={16} />
+              <Iconify
+                icon={
+                  unsorted
+                    ? "solar:trash-bin-minimalistic-linear"
+                    : "solar:eye-closed-linear"
+                }
+                width={16}
+              />
             </ListItemIcon>
-            <ListItemText>Hide topic</ListItemText>
+            <ListItemText>
+              {unsorted ? "Remove topic" : "Hide topic"}
+            </ListItemText>
           </MenuItem>
         )}
       </Menu>

@@ -527,6 +527,56 @@ describe("Worth your attention on live Topics", () => {
     expect(within(card).getByText("vs 4% across all")).toBeVisible();
   });
 
+  // QA: a peak's big number had an empty tooltip, while every other card's
+  // number says what it counts.
+  it("says what a peak's number counts in its tooltip", async () => {
+    const peak = {
+      ...address,
+      id: "ignored",
+      name: "Ignored request for a human",
+      kind: "peaks",
+      chip: "concentrated",
+      action: { id: "open_topic", label: "Open topic" },
+      cardTitle: "Ignored request for a human peaks on talk to a human",
+      cardValue: { now: 0.42, before: 0.05, unit: "pct", delta: null },
+    };
+    renderCards({ ranked: [refund, peak] });
+    const card = screen.getByRole("button", {
+      name: "Open topic: Ignored request for a human",
+    });
+    fireEvent.mouseOver(within(card).getByTestId("card-number"));
+    await waitFor(() =>
+      expect(
+        screen.queryAllByRole("tooltip").map((tip) => tip.textContent),
+      ).toContain(
+        "42% of talk to a human sessions end ignored request for a human, against 5% across all sessions",
+      ),
+    );
+  });
+
+  // QA: "Neutral down 3 points" sat beside 74% and 70% (73.9 to 70.4): the
+  // title now counts the points between the two numbers it prints.
+  it("counts a drop's points between the rounded numbers it shows", () => {
+    const neutral = {
+      ...refund,
+      id: "neutral",
+      name: "Neutral",
+      lens: "feel",
+      hero: false,
+      chips: [],
+      action: { id: "open_topic", label: "Open topic" },
+      tooltip: "",
+      measure: { value: 0.704, previous: 0.739, delta: -0.035 },
+      cardValue: { now: 0.704, before: 0.739, unit: "pct", delta: -0.035 },
+      goal: null,
+      marker: null,
+    };
+    renderCards({ ranked: [neutral, cancel, address] });
+    const card = screen.getByRole("button", { name: "Open topic: Neutral" });
+    expect(within(card).getByText("Neutral down 4 points")).toBeVisible();
+    expect(within(card).getByTestId("card-number")).toHaveTextContent("70%");
+  });
+
   // A concentration card showed only the topic's own rate and its week's
   // change (a green rise on a card flagged Concentrated).
   it("shows a concentration's group against the rest of its topic", () => {

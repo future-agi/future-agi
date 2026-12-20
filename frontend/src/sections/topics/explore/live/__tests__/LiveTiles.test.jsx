@@ -55,6 +55,24 @@ describe("Explore tiles", () => {
     expect(screen.queryByTestId("tile-icon-silent")).toBeNull();
   });
 
+  // QA: where nothing fails quietly (coding, voice) the Silent tile fell
+  // back to a sketch with a red mark, and Evals drew the same red sketch in
+  // every project: a sketch is drawn from no data, so it marks nothing red.
+  it("draws its sketches with no red mark", () => {
+    setup();
+    const danger = theme.palette.status.danger.solid;
+    for (const id of ["evals", "silent"]) {
+      const sketch = screen.getByTestId(`tile-sketch-${id}`);
+      expect(sketch).toHaveAttribute("data-tone", "neutral");
+      const red = [...sketch.querySelectorAll("*")].filter(
+        (el) =>
+          el.getAttribute("fill") === danger ||
+          el.getAttribute("stroke") === danger,
+      );
+      expect(red).toHaveLength(0);
+    }
+  });
+
   // The Silent failures tile looked the same in every project: it now draws
   // the topics the overview flags as failing with no error.
   it("draws Silent failures from the topics failing with no error", () => {

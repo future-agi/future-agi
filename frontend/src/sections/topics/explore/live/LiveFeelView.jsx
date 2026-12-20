@@ -12,13 +12,22 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import CustomPopover, { usePopover } from "src/components/custom-popover";
 import {
   formatCount,
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
 import { panel, titleStyle } from "../TopicAttention";
 import { compactCount } from "./liveModel";
-import { FEELINGS, averageAt, feelRows, feelingTotals } from "./feelModel";
+import {
+  FEELINGS,
+  averageAt,
+  feelHow,
+  feelRows,
+  feelingColour,
+  feelingTotals,
+} from "./feelModel";
+import { FeelingsMeaning } from "../OutcomeBars";
 
 // How users feel, by request (overview.js:2085-2128): one bar of every
 // session by how the user felt at the end (a feeling opens its topic), then
@@ -26,13 +35,7 @@ import { FEELINGS, averageAt, feelRows, feelingTotals } from "./feelModel";
 // dashed line at the average, the chosen feeling's share and "↑N" where it
 // is 5 points or more past the average the wrong way.
 
-const COLOURS = {
-  satisfied: (status) => status.success.solid,
-  neutral: (status) => status.neutral.solid,
-  confused: (status) => status.warning.solid,
-  frustrated: (status) => status.danger.solid,
-};
-const fill = (id) => (theme) => COLOURS[id](theme.palette.status);
+const fill = (id) => (theme) => feelingColour(theme, id);
 
 const columns = {
   display: "grid",
@@ -112,11 +115,79 @@ FeelBar.propTypes = {
   onPart: PropTypes.func,
 };
 
+const LEGEND_LABEL = "What the colours mean";
+
+// The picture's key is a button, as the outcome bars' is: it opens what
+// each feeling means. The picture is coloured by feeling only, so the
+// popover has no outcome colours and no Ended badly line
+// (overview.js:553-566 with the lens filled by sentiment).
+function FeelLegend({ one = "session" }) {
+  const popover = usePopover();
+  return (
+    <>
+      <Tooltip title={LEGEND_LABEL} arrow>
+        <ButtonBase
+          aria-label={LEGEND_LABEL}
+          aria-haspopup="dialog"
+          aria-expanded={Boolean(popover.open)}
+          onClick={popover.onOpen}
+          data-testid="feel-legend"
+          sx={{
+            borderRadius: "4px",
+            px: 0.5,
+            py: 0.25,
+            "&.Mui-focusVisible": {
+              outline: "2px solid",
+              outlineColor: "border.focus",
+              outlineOffset: 2,
+            },
+          }}
+        >
+          <Stack component="span" direction="row" alignItems="center" gap={1.5}>
+            {FEELINGS.map(({ id, label }) => (
+              <Stack
+                key={id}
+                component="span"
+                direction="row"
+                alignItems="center"
+                gap={0.5}
+              >
+                <Box
+                  component="span"
+                  aria-hidden="true"
+                  sx={{
+                    width: 10,
+                    height: 10,
+                    borderRadius: "3px",
+                    bgcolor: fill(id),
+                  }}
+                />
+                <Typography variant="s3" color="text.secondary">
+                  {label}
+                </Typography>
+              </Stack>
+            ))}
+          </Stack>
+        </ButtonBase>
+      </Tooltip>
+      <CustomPopover
+        open={popover.open}
+        onClose={popover.onClose}
+        arrow="top-right"
+      >
+        <FeelingsMeaning one={one} />
+      </CustomPopover>
+    </>
+  );
+}
+FeelLegend.propTypes = { one: PropTypes.string };
+
 export default function LiveFeelView({
   feelings,
   feelTopics = [],
   read,
   share,
+  sort = "measure",
   units = { one: "session", many: "sessions" },
   topicPath,
 }) {
@@ -126,7 +197,7 @@ export default function LiveFeelView({
   const rows = feelRows(data?.topics, share, average);
   const line = averageAt(share, average);
   const word = share.feeling;
-  const how = `Each bar is a kind of request; colour is how the user felt at the end. Highest ${word} share first${share.feeling === "satisfied" ? " (lowest for Satisfied)" : ""}. The dashed line is the average across all ${units.many}${Number.isFinite(average) ? ` (${formatPercent(average)} ${word})` : ""}. Feelings are read from wording and behaviour, never asked. Click a bar to open that request; click the top bar to open a feeling.`;
+  const how = feelHow(share, sort, average, units.many);
   let body;
   if (read?.isError)
     body = (
@@ -280,24 +351,7 @@ export default function LiveFeelView({
             />
           </Stack>
         </Tooltip>
-        <Stack direction="row" alignItems="center" gap={1.5}>
-          {FEELINGS.map(({ id, label }) => (
-            <Stack key={id} direction="row" alignItems="center" gap={0.5}>
-              <Box
-                aria-hidden="true"
-                sx={{
-                  width: 10,
-                  height: 10,
-                  borderRadius: "3px",
-                  bgcolor: fill(id),
-                }}
-              />
-              <Typography variant="s3" color="text.secondary">
-                {label}
-              </Typography>
-            </Stack>
-          ))}
-        </Stack>
+        <FeelLegend one={units.one} />
       </Stack>
       {totals.total > 0 && (
         <Box
@@ -331,6 +385,8 @@ LiveFeelView.propTypes = {
   read: PropTypes.object,
   // The chosen share (feelModel's FEEL_SHARES).
   share: PropTypes.object.isRequired,
+  // The sort in use (feelSortId): "measure", "sessions" or "name".
+  sort: PropTypes.string,
   units: PropTypes.object,
   // (topic) => its live page.
   topicPath: PropTypes.func.isRequired,

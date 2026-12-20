@@ -32,6 +32,7 @@ import {
 import { useTopicsTabFlag } from "src/sections/topics/topicsTabFlag";
 import { useEarlyTopicRead } from "src/sections/topics/explore/topic/earlyTopicRead";
 import { useEarlyMapRead } from "src/sections/topics/explore/live/earlyMapRead";
+import { useEarlyOverviewRead } from "src/sections/topics/explore/live/earlyOverviewRead";
 import { prefetchWhyLink } from "src/sections/topics/why/whyPrefetch";
 import { useEarlyReportsRead } from "src/sections/projects/Insights/insightsPrefetch";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
@@ -115,6 +116,12 @@ export default function InsightsHubPage() {
   );
   // The full map (topics?view=map) starts its read now too.
   useEarlyMapRead(
+    observeId,
+    licensed && segment === HUB_TABS.TOPICS && below.length === 0,
+    searchParams,
+  );
+  // And the Topics landing: its settings, list and cards.
+  useEarlyOverviewRead(
     observeId,
     licensed && segment === HUB_TABS.TOPICS && below.length === 0,
     searchParams,

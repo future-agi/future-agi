@@ -69,6 +69,7 @@ import { endObserveListTimers } from "../LLMTracing/observeActionTimers";
 import {
   setTopicFilterMeta,
   topicParamOf,
+  useTopicFilterMeta,
 } from "src/sections/topics/explore/topicFilterStore";
 import {
   loadPageTopics,
@@ -101,22 +102,31 @@ const LoadingHeader = () => {
 // Shown instead of AG Grid's bare "No Rows To Show" when a read finds no
 // sessions. AG Grid's no-rows overlay ignores the pointer, so the docs link
 // turns pointer events back on to stay clickable.
-const SessionsNoRowsOverlay = () => (
-  <EmptyContent
-    title="No sessions in this time range"
-    description="Sessions group traces that share a session.id attribute. Add it to your spans to see sessions here, or try a wider time range."
-    action={
-      <Link
-        href={DOC_LINKS.sessions}
-        target="_blank"
-        rel="noopener noreferrer"
-        sx={{ pointerEvents: "auto" }}
-      >
-        How to add sessions
-      </Link>
-    }
-  />
-);
+// A topic filter still sorting its last 30 days shows "Sorting into
+// <topic>…" above the list instead; saying no sessions exist under it
+// would contradict that.
+const SessionsNoRowsOverlay = () => {
+  const topicSorting = useTopicFilterMeta((state) =>
+    Boolean(state.sessions?.sorting),
+  );
+  if (topicSorting) return null;
+  return (
+    <EmptyContent
+      title="No sessions in this time range"
+      description="Sessions group traces that share a session.id attribute. Add it to your spans to see sessions here, or try a wider time range."
+      action={
+        <Link
+          href={DOC_LINKS.sessions}
+          target="_blank"
+          rel="noopener noreferrer"
+          sx={{ pointerEvents: "auto" }}
+        >
+          How to add sessions
+        </Link>
+      }
+    />
+  );
+};
 
 const SessionGrid = React.forwardRef(
   (

@@ -173,6 +173,22 @@ def test_goal_rules():
     assert changes.count_goal(100, 98) == 70
 
 
+def test_a_concentration_counts_the_points_between_the_rates_it_shows():
+    # QA: "Go is 20 points lower" sat beside 41% vs 62% (41.3 vs 61.7); the
+    # reader subtracting the shown numbers gets 21.
+    why = "Language = Go is 20 points lower on Write a DB migration"
+    assert (
+        changes._shown_points(why, 0.413, 0.617)
+        == "Language = Go is 21 points lower on Write a DB migration"
+    )
+    # Halves round up, as the card prints them (0.125 is 13%).
+    assert changes._shown_points(why, 0.125, 0.33).startswith(
+        "Language = Go is 20 points"
+    )
+    # A reason with no points is kept as it is.
+    assert changes._shown_points("Plan = Free", 0.1, 0.3) == "Plan = Free"
+
+
 # ── Built-in lens stories ───────────────────────────────────────────────────
 def test_a_drop_after_an_attributed_release_is_the_hero(observe_project, monkeypatch):
     live(observe_project)

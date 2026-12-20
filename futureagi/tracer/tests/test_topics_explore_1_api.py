@@ -622,6 +622,83 @@ def test_the_reads_ahead_read_each_groupings_rows_and_cards(
     assert {lens for _, lens, _ in asked} >= {"want", "short"}
 
 
+def test_the_reads_ahead_read_the_feel_pictures_requests(observe_project, monkeypatch):
+    """How users feel draws the requests by frustrated share; its first open
+    read them on request (4 s on the demo), so the sweep reads them too,
+    even when that grouping's cards fail."""
+    from tracer.services.topics import analytics, changes
+    from tracer.services.topics.explore import ahead
+
+    config = live(observe_project)
+    for name in ("moved", "fixfirst", "silent", "evals", "spend", "hurt"):
+        fake_view(monkeypatch, name)
+    asked = []
+
+    def overview(project, lens, **kwargs):
+        asked.append((lens, kwargs["measure_id"], kwargs["sort"]))
+        return {}
+
+    def cards(project, lens, **kwargs):
+        raise analytics.CompareError("unknown_compare")
+
+    monkeypatch.setattr(analytics, "overview", overview)
+    monkeypatch.setattr(changes, "cards", cards)
+    monkeypatch.setattr(ahead, "lenses", lambda config: ["want", "feel"])
+    ahead.warm(observe_project, config, timezone.now(), deadline=time.monotonic() + 600)
+    assert ("want", "frustrated_share", "measure") in asked
+    # Only beside How users feel.
+    assert asked.count(("want", "frustrated_share", "measure")) == len(
+        [entry for entry in asked if entry[0] == "feel"]
+    )
+
+
+def test_the_reads_ahead_read_the_rows_by_the_slow_measures(
+    observe_project, monkeypatch
+):
+    """A first pick of Cost per session in a new hour read the rows for
+    12.6 s on the quiet demo stack: the sweep reads a grouping's rows by
+    each slow measure its Measure menu offers, after its own rows."""
+    from tracer.services.topics import analytics, changes, measures
+    from tracer.services.topics.explore import ahead
+
+    config = live(observe_project)
+    for name in ("moved", "fixfirst", "silent", "evals", "spend", "hurt"):
+        fake_view(monkeypatch, name)
+    asked = []
+
+    def overview(project, lens, **kwargs):
+        asked.append((lens, kwargs["measure_id"], kwargs["window"]))
+        return {}
+
+    monkeypatch.setattr(analytics, "overview", overview)
+    monkeypatch.setattr(changes, "cards", lambda project, lens, **kwargs: {})
+    monkeypatch.setattr(ahead, "lenses", lambda config: ["want", "feel"])
+    offered = {
+        "default": "resolution_rate",
+        "groups": [
+            {
+                "id": "builtin",
+                "items": [{"id": "resolution_rate"}, {"id": "cost_per_session"}],
+            }
+        ],
+    }
+    monkeypatch.setattr(measures, "catalog", lambda project, lens: offered)
+    ahead.warm(observe_project, config, timezone.now(), deadline=time.monotonic() + 600)
+    read = [(lens, measure) for lens, measure, _ in asked]
+    assert ("want", "cost_per_session") in read
+    assert read.index(("want", "resolution_rate")) < read.index(
+        ("want", "cost_per_session")
+    )
+    # Latency p95 is not on this menu, and the rows by the default measure
+    # are read once per window.
+    assert ("want", "latency_p95") not in read
+    assert read.count(("want", "resolution_rate")) == len(
+        {window for _, _, window in asked}
+    )
+    # How users feel's picture offers only the feelings' shares.
+    assert ("feel", "cost_per_session") not in read
+
+
 def test_the_reads_ahead_stop_short_of_the_deadline(observe_project, monkeypatch):
     from tracer.services.topics.explore import ahead
 
