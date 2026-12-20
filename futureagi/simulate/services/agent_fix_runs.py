@@ -1649,9 +1649,7 @@ def refuse_outside_the_epoch(
     if fingerprint:
         fp_match = Q(agent_version__harness_runtime__source_fingerprint=fingerprint)
         if target_agent_definition_id is not None:
-            fp_match &= Q(
-                agent_version__agent_definition_id=target_agent_definition_id
-            )
+            fp_match &= Q(agent_version__agent_definition_id=target_agent_definition_id)
         if agent_version_id is not None:
             fp_match &= ~Q(fix_run__base_agent_version_id=agent_version_id)
             if version_created_at is not None:
