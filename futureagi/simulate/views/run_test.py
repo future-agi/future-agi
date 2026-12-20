@@ -6358,7 +6358,6 @@ def _execution_summaries(request, run_test, status_filter: str) -> Response:
             "id",
             "status",
             "created_at",
-            "execution_metadata",
             "agent_version__version_name",
         )
         .order_by("-created_at")

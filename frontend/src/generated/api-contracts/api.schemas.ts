@@ -30387,6 +30387,7 @@ export interface SkillsHubConflictDetailApi {
   revision?: number;
   updated_at?: string | null;
   release_revision?: number;
+  protected_labels?: string[];
   retry_at?: string | null;
   /** @minLength 1 */
   reason?: string;
@@ -39027,6 +39028,52 @@ export interface SkillsHubFilesByHashResultApi {
 export interface SkillsFilesByHashResultResponseApi {
   status: boolean;
   result: SkillsHubFilesByHashResultApi;
+}
+
+export interface SkillsHubSetVersionLabelsRequestApi {
+  /**
+   * The complete list of labels this version should have.
+   * @maxItems 20
+   */
+  labels: string[];
+  /** @minimum 0 */
+  expected_release_revision: number;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[0-9a-f]{64}$
+   */
+  expected_digest?: string;
+  /** @maxLength 500 */
+  note?: string;
+}
+
+export type SkillsHubVersionLabelSetResultApiVersion = {
+  id: string;
+  number: number;
+  /** @minLength 1 */
+  digest: string;
+};
+
+export type SkillsHubVersionLabelSetResultApiMovedItem = {
+  /** @minLength 1 */
+  label: string;
+  from_version: number;
+};
+
+export interface SkillsHubVersionLabelSetResultApi {
+  version: SkillsHubVersionLabelSetResultApiVersion;
+  labels: string[];
+  added: string[];
+  moved: SkillsHubVersionLabelSetResultApiMovedItem[];
+  removed: string[];
+  unchanged: string[];
+  release_revision: number;
+  changed: boolean;
+}
+
+export interface SkillsVersionLabelSetResultResponseApi {
+  status: boolean;
+  result: SkillsHubVersionLabelSetResultApi;
 }
 
 export interface SkillsHubRestoreRequestApi {
@@ -52923,6 +52970,7 @@ export type DesignEditApiOp =
 export const DesignEditApiOp = {
   remove: "remove",
   edit: "edit",
+  add: "add",
 } as const;
 
 export type DesignEditApiKind =
@@ -53012,6 +53060,7 @@ export type DesignEditRequestApiOp =
 export const DesignEditRequestApiOp = {
   remove: "remove",
   edit: "edit",
+  add: "add",
 } as const;
 
 export type DesignEditRequestApiKind =
@@ -53027,11 +53076,8 @@ export const DesignEditRequestApiKind = {
 export interface DesignEditRequestApi {
   op: DesignEditRequestApiOp;
   kind: DesignEditRequestApiKind;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  id: string;
+  /** @maxLength 255 */
+  id?: string;
   /**
    * @minLength 1
    * @maxLength 2000

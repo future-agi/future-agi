@@ -10,9 +10,13 @@ from __future__ import annotations
 
 import base64
 import json
+from io import StringIO
 
 import pytest
+from cryptography.fernet import Fernet
 from django.conf import settings as django_settings
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import connection
 from django.test import override_settings
 from rest_framework import status as http_status
@@ -353,18 +357,16 @@ def test_missing_or_invalid_key_keeps_legacy_rows_and_writes_readable(
         with capture_logs() as logs:
             assert should_write_fernet_credentials() is False
             res = reconcile_model_hub_credentials()
-            # reconcile_all runs the monitor step first, which refuses a
-            # malformed key on its own; check the full pass with no key only.
-            summary = (
-                reconcile_all(phase="post-rollout")["model_hub_credentials"]
-                if not bad_key
-                else res
-            )
+            # The full pass reaches this step for a missing and a malformed key.
+            full = reconcile_all(phase="post-rollout")
+            summary = full["model_hub_credentials"]
             # A new key still saves (legacy encoding) instead of failing.
             fresh = _ak(ctx, "anthropic", key="sk-nokey-new")
         assert res["status"] == "skipped_no_encryption_key"
         assert res["pending_rows"] >= 1 and res["api_keys_encrypted"] == 0
         assert summary["status"] == "skipped_no_encryption_key"
+        assert full["status"] == "partial"
+        assert "model_hub_credentials" in full["skipped_steps"]
         assert _raw("model_hub_apikey", "key", ak.id) == legacy_key
         fresh_raw = _raw("model_hub_apikey", "key", fresh.id)
         assert not fresh_raw.startswith(ENCRYPTED_PREFIX)
@@ -384,6 +386,166 @@ def test_missing_or_invalid_key_keeps_legacy_rows_and_writes_readable(
         assert bad_key not in text
 
 
+def _plaintext_monitor(ctx, url: str):
+    from tracer.models.monitor import UserAlertMonitor
+
+    monitor = UserAlertMonitor.objects.create(
+        name="Reconcile Key Monitor",
+        metric_type="latency",
+        organization=ctx[0],
+        threshold_operator="greater_than",
+    )
+    table = UserAlertMonitor._meta.db_table
+    _set(table, monitor.pk, slack_webhook_url=url)
+    assert _raw(table, "slack_webhook_url", monitor.pk) == url
+    return table, monitor.pk
+
+
+@pytest.mark.parametrize("phase", ["post-rollout", "all"])
+def test_invalid_key_skips_monitor_step_and_later_steps_still_run(
+    ctx, monkeypatch, phase
+):
+    """A malformed key skips the monitor step instead of aborting the pass."""
+    plain_url = "https://hooks.slack.com/services/T900/B900/plain-monitor"
+    table, monitor_pk = _plaintext_monitor(ctx, plain_url)
+    ak = _ak(ctx, "openai")
+    legacy_key = _legacy("sk-badkey-legacy")
+    _set("model_hub_apikey", ak.id, key=legacy_key)
+
+    bad_key = "your-fernet-key"
+    monkeypatch.setenv("ENV_TYPE", "production")
+    monkeypatch.delenv("INTEGRATION_ENCRYPTION_KEY", raising=False)
+    monkeypatch.delenv("INTEGRATION_ENCRYPTION_KEYS", raising=False)
+    with _no_key_overrides("production", bad_key):
+        with capture_logs() as logs:
+            summary = reconcile_all(phase=phase)
+
+    # The monitor step reports the skip and leaves the row for a later run.
+    assert summary["monitors"] == {
+        "monitor_rows_encrypted": 0,
+        "pending_plaintext_rows": 1,
+        "status": "skipped_invalid_key",
+    }
+    assert _raw(table, "slack_webhook_url", monitor_pk) == plain_url
+
+    # The steps after it still ran.
+    mh = summary["model_hub_credentials"]
+    assert mh["status"] == "skipped_no_encryption_key"
+    assert mh["pending_rows"] >= 1
+    assert _raw("model_hub_apikey", "key", ak.id) == legacy_key
+    assert "org_api_keys" in summary
+    assert "mcp_usage" in summary
+    assert "guardrail_secret_blobs" in summary
+
+    # The pass ends with a partial status naming the skipped steps, in order.
+    assert summary["status"] == "partial"
+    assert summary["skipped_steps"][:2] == ["monitors", "model_hub_credentials"]
+
+    events = [e["event"] for e in logs]
+    assert "monitor_delivery_credentials_encrypt_skipped" in events
+    assert "oss_upgrade_reconcile_partial" in events
+    text = _logs_text(logs)
+    for value in (bad_key, plain_url, "sk-badkey-legacy", legacy_key):
+        assert value not in text
+
+    # With a valid key, the same pass encrypts the monitor row.
+    with _no_key_overrides("production", Fernet.generate_key().decode("ascii")):
+        fixed = reconcile_all(phase=phase)
+    assert fixed["monitors"] == {"monitor_rows_encrypted": 1, "status": "encrypted"}
+    assert fixed["model_hub_credentials"]["status"] == "encrypted"
+    assert "monitors" not in fixed["skipped_steps"]
+    assert "model_hub_credentials" not in fixed["skipped_steps"]
+    assert _raw(table, "slack_webhook_url", monitor_pk).startswith("enc:v1:")
+
+
+INVALID_KEY_ERROR = "INTEGRATION_ENCRYPTION_KEY is not a valid Fernet key"
+
+
+def _run_reconcile_command(phase: str):
+    out, err = StringIO(), StringIO()
+    call_command("reconcile_oss_upgrade_data", phase=phase, stdout=out, stderr=err)
+    return out, err
+
+
+@pytest.mark.parametrize("phase", ["post-rollout", "all"])
+@pytest.mark.parametrize("with_monitor_row", [True, False])
+def test_invalid_key_fails_command_after_every_step_ran(
+    ctx, monkeypatch, phase, with_monitor_row
+):
+    """A malformed key exits non-zero, but only after all steps ran and the
+    summary was written; no key, URL or credential value is printed or logged.
+    """
+    plain_url = "https://hooks.slack.com/services/T901/B901/plain-exit-code"
+    if with_monitor_row:
+        table, monitor_pk = _plaintext_monitor(ctx, plain_url)
+    ak = _ak(ctx, "openai")
+    legacy_key = _legacy("sk-exitcode-legacy")
+    _set("model_hub_apikey", ak.id, key=legacy_key)
+
+    bad_key = "your-fernet-key"
+    monkeypatch.setenv("ENV_TYPE", "production")
+    monkeypatch.delenv("INTEGRATION_ENCRYPTION_KEY", raising=False)
+    monkeypatch.delenv("INTEGRATION_ENCRYPTION_KEYS", raising=False)
+    out, err = StringIO(), StringIO()
+    with _no_key_overrides("production", bad_key):
+        with capture_logs() as logs:
+            with pytest.raises(CommandError, match=INVALID_KEY_ERROR) as exc:
+                call_command(
+                    "reconcile_oss_upgrade_data",
+                    phase=phase,
+                    stdout=out,
+                    stderr=err,
+                )
+
+    # Non-zero exit for the post-upgrade Job.
+    assert exc.value.returncode == 1
+    assert "monitors" in str(exc.value)
+
+    # The summary was written before the error, and the later steps ran.
+    summary = json.loads(out.getvalue())
+    assert summary["status"] == "partial"
+    assert summary["monitors"]["status"] == "skipped_invalid_key"
+    assert summary["monitors"]["pending_plaintext_rows"] == (
+        1 if with_monitor_row else 0
+    )
+    assert summary["model_hub_credentials"]["status"] == "skipped_no_encryption_key"
+    assert summary["model_hub_credentials"]["pending_rows"] >= 1
+    assert "org_api_keys" in summary
+    assert "mcp_usage" in summary
+    assert "org_api_keys_check" in summary
+    assert summary["skipped_steps"][:2] == ["monitors", "model_hub_credentials"]
+    assert _raw("model_hub_apikey", "key", ak.id) == legacy_key
+    if with_monitor_row:
+        assert _raw(table, "slack_webhook_url", monitor_pk) == plain_url
+
+    # No key, URL or credential value in stdout, stderr, the error or logs.
+    printed = "\n".join(
+        (out.getvalue(), err.getvalue(), str(exc.value), _logs_text(logs))
+    )
+    for value in (bad_key, plain_url, "sk-exitcode-legacy", legacy_key):
+        assert value not in printed
+
+
+def test_missing_key_still_exits_zero_with_partial_summary(ctx, monkeypatch):
+    """No key (a local or not-yet-configured install) is not an error."""
+    plain_url = "https://hooks.slack.com/services/T902/B902/plain-no-key"
+    _plaintext_monitor(ctx, plain_url)
+    ak = _ak(ctx, "openai")
+    _set("model_hub_apikey", ak.id, key=_legacy("sk-nokey-exit"))
+
+    monkeypatch.setenv("ENV_TYPE", "production")
+    monkeypatch.delenv("INTEGRATION_ENCRYPTION_KEY", raising=False)
+    monkeypatch.delenv("INTEGRATION_ENCRYPTION_KEYS", raising=False)
+    with _no_key_overrides("production", ""):
+        out, err = _run_reconcile_command("post-rollout")
+
+    summary = json.loads(out.getvalue())
+    assert summary["status"] == "partial"
+    assert summary["monitors"]["status"] == "skipped_no_key"
+    assert summary["model_hub_credentials"]["status"] == "skipped_no_encryption_key"
+    assert plain_url not in out.getvalue() + err.getvalue()
+
+
 def test_explicit_opt_out_skips_reconcile_and_keeps_legacy_writes(ctx, monkeypatch):
     monkeypatch.setenv(WRITE_FERNET_SETTING, "false")
     ak = _ak(ctx, "openai", key="sk-opt-out")
@@ -401,10 +563,6 @@ def test_explicit_opt_out_skips_reconcile_and_keeps_legacy_writes(ctx, monkeypat
 
 def test_rollback_reverse_restores_legacy_rows_after_default_fernet(ctx, monkeypatch):
     """Default enc:: rows convert back to the legacy encoding an older release reads."""
-    from io import StringIO
-
-    from django.core.management import call_command
-
     ak = _ak(ctx, "openai", key="sk-rollback-new")
     ak_cfg = _ak(ctx, "azure", config_json={"api_key": "sk-rollback-cfg"})
     sec = _sec(ctx, "RollbackSec", secret_type=SecretType.TOKEN, key="sec-rollback")

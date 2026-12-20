@@ -2084,7 +2084,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             job,
             op=body["op"],
             kind=body["kind"],
-            item_id=body["id"],
+            item_id=body.get("id") or "",
             text=body.get("text"),
             user=request.user,
         )
