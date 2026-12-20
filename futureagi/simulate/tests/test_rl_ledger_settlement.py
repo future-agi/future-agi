@@ -505,3 +505,111 @@ def test_rl_ledger_settlement_replay_across_month_boundary_uses_occurred_at(
     assert managed_credits.ledger_balance(org).balance_micros == balance_jan
     assert reconcile.check_i2(org=org).ok
     assert reconcile.check_i5(org=org).ok
+
+
+@pytest.mark.django_db
+def test_ac3_documented_fixture_ledger_path_passes_and_legacy_org_is_explained(
+    monkeypatch,
+):
+    """AC3 proof: documented ledger-path fixture reconciles via /balance/ + /entries/;
+    legacy orgs intentionally emit 0 ledger debits and fail fast on validate_ledger_path_org.
+    """
+    monkeypatch.setattr(rl_sessions, "is_oss", lambda: False)
+    monkeypatch.setattr(rl_ledger, "is_oss", lambda: False)
+    monkeypatch.setattr(harness_usage, "dimension_unit_usd", _mock_dimension_unit_usd)
+
+    now = timezone.now()
+    cutover_at = now - timedelta(minutes=5)
+
+    # 1. Legacy org (default billing_path="legacy", cutover_at=None) emits 0 ledger debits
+    #    by design and is caught up front by validate_ledger_path_org with the double-billing reason.
+    legacy_org = _make_funded_org(25_000_000, billing_path="legacy", cutover_at=None)
+    legacy_bal_payload = ledger_reads.balance_payload(legacy_org, now=now)
+    legacy_snap = staging_lane.read_ledger_balance_snapshot(
+        "https://staging.example.com",
+        api_key="k",
+        secret_key="s",
+        org_label="funded",
+        opener=lambda _req, _t: SimpleNamespace(
+            status=200, read=lambda: json.dumps(legacy_bal_payload).encode("utf-8")
+        ),
+    )
+    assert legacy_snap.billing_path == "legacy"
+    assert legacy_snap.cutover_at is None
+    with pytest.raises(staging_lane.StagingLaneError, match="never double-billed"):
+        staging_lane.validate_ledger_path_org(legacy_snap, at=now, org_label="funded")
+
+    # 2. Ledger-path fixture org (billing_path="ledger", past cutover_at) passes
+    #    validate_ledger_path_org, writes 3 usage_debit rows, and reconciles cleanly.
+    funded_org = _make_funded_org(
+        25_000_000, billing_path="ledger", cutover_at=cutover_at
+    )
+    before_payload = ledger_reads.balance_payload(funded_org, now=now)
+    before_snap = staging_lane.read_ledger_balance_snapshot(
+        "https://staging.example.com",
+        api_key="k",
+        secret_key="s",
+        org_label="funded",
+        opener=lambda _req, _t: SimpleNamespace(
+            status=200, read=lambda: json.dumps(before_payload).encode("utf-8")
+        ),
+    )
+    staging_lane.validate_ledger_path_org(before_snap, at=now, org_label="funded")
+    assert before_snap.billing_path == "ledger"
+    assert before_snap.cutover_at is not None and before_snap.cutover_at <= now
+
+    started_at = now - timedelta(seconds=60)
+    deleted_at = now
+    session = _make_session(funded_org, boot_ts=started_at, vcpu=2, ram_gib=4)
+    with patch("ee.usage.services.emitter.emit"):
+        rl_sessions._emit_rl_sandbox_runtime_events(session, deleted_at=deleted_at)
+        rl_sessions._emit_usage_event(
+            session=session,
+            record={"action": "text_call", "amount": 50_000, "funding": "platform"},
+        )
+
+    after_payload = ledger_reads.balance_payload(funded_org, now=now)
+    after_snap = staging_lane.read_ledger_balance_snapshot(
+        "https://staging.example.com",
+        api_key="k",
+        secret_key="s",
+        org_label="funded",
+        opener=lambda _req, _t: SimpleNamespace(
+            status=200, read=lambda: json.dumps(after_payload).encode("utf-8")
+        ),
+    )
+    entries_page = ledger_reads.entries_page(
+        funded_org,
+        {
+            "from": (started_at - timedelta(seconds=5))
+            .astimezone(UTC)
+            .strftime("%Y-%m-%dT%H:%M:%SZ")
+        },
+    )
+    assert isinstance(entries_page, dict)
+    charges = staging_lane.read_session_ledger_entries(
+        "https://staging.example.com",
+        api_key="k",
+        secret_key="s",
+        session_id=str(session.id),
+        since=started_at - timedelta(seconds=5),
+        opener=lambda _req, _t: SimpleNamespace(
+            status=200, read=lambda: json.dumps(entries_page).encode("utf-8")
+        ),
+    )
+    check = staging_lane.verify_ledger_delta(
+        before_snap.balance_credits,
+        after_snap.balance_credits,
+        active_sec=Decimal("60"),
+        sandbox_rate_per_sec=Decimal("0.00004333"),
+        session_id=str(session.id),
+        session_charges=charges,
+        require_ledger_entries=True,
+        billing_path=before_snap.billing_path,
+        cutover_at=before_payload["cutover_at"],
+    )
+    assert check.passed is True
+    assert check.billing_path == "ledger"
+    assert check.ledger_entry_count == 3
+    assert reconcile.check_i2(org=funded_org).ok
+    assert reconcile.check_i5(org=funded_org).ok
