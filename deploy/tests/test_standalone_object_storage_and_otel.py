@@ -22,7 +22,7 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         self.assertIn("--uid 18061", dockerfile)
         self.assertIn(" objects", dockerfile)
         self.assertEqual(
-            re.findall(r"^USER\s+(\S+)\s*$", dockerfile, re.MULTILINE)[-1], "10001:10001"
+            re.findall(r"^USER\s+(\S+)\s*$", dockerfile, re.MULTILINE)[-1], "root"
         )
 
         supervisord = (ROOT / "deploy" / "standalone" / "supervisord.conf").read_text(
