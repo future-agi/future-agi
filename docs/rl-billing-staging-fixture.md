@@ -15,14 +15,15 @@ RL environment billing settlement and low-balance admission refusals.
   episode (`create_session` -> `tasks` -> `create` -> `prompt` -> bounded
   `call` steps -> `delete` -> `delete_session` in `try/finally`) against a
   staging deployment, polls `GET /usage/ledger/v1/balance/` and
-  `GET /usage/ledger/v1/entries/` across the delayed model-usage settlement
-  window (`120s` / `240s` retry) plus sandbox delete billing, reconciles the
-  real balance drawdown against the session's settled ledger entries, and
-  verifies HTTP `402` with unchanged real ledger balance on the low-balance
-  organization. It **must only be run manually** by an operator with staging
-  credentials and explicit paid-API authorization. Never run `--mode live` in
-  CI or against production (`--mode live` enforces `CLOUD_DEPLOYMENT=DEV` and
-  refuses `US`/`EU`).
+  `GET /usage/ledger/v1/entries/` across the delayed settlement window
+  (`120s` / `240s` retry), reconciles observed balance drawdown against
+  `usage_debit` / gateway `spend` ledger entries when both are present (or
+  falls back to the balance-drop check unless `--require-ledger-entries` is
+  passed), and verifies HTTP `402` with unchanged real ledger balance on the
+  low-balance organization. It **must only be run manually** by an operator
+  with staging credentials and explicit paid-API authorization. Never run
+  `--mode live` in CI or against production (`--mode live` enforces
+  `CLOUD_DEPLOYMENT=DEV` and refuses `US`/`EU`).
 
 ## Staging Fixture Requirements
 
@@ -61,19 +62,29 @@ live smoke:
        `metering.check_usage` refuses with HTTP `402` (`usage_limit` /
        `out_of_credits`).
 
-> **Sandbox runtime & delayed model-usage settlement note:** Any positive active
-> runtime (`active_sec > 0`) is billable. `SANDBOX_FINAL_TICK_GRACE_SECONDS = 120`
-> in `simulate/services/harness_usage.py` is the final-tick grace cap added to
-> `last_alive_at` when computing `effective_end` for sandbox shutdowns; it is
-> **not** a minimum episode runtime. Sandbox runtime events
-> (`sandbox_vcpu_seconds`, `sandbox_ram_gib_seconds`) are emitted when the
-> sandbox is deleted (`simulate/services/rl_sessions.py`), while metered
+> **Sandbox runtime, ledger entries & delayed settlement note:** Any positive
+> active runtime (`active_sec > 0`) is billable.
+> `SANDBOX_FINAL_TICK_GRACE_SECONDS = 120` in `simulate/services/harness_usage.py`
+> is the final-tick grace cap added to `last_alive_at` when computing
+> `effective_end` for sandbox shutdowns; it is **not** a minimum episode
+> runtime. Sandbox runtime events (`sandbox_vcpu_seconds`,
+> `sandbox_ram_gib_seconds`) are emitted as `UsageEvent`s when the sandbox is
+> deleted (`simulate/services/rl_sessions.py`), while metered gateway
 > model-usage settlement runs on a `120s` delay with a `240s` retry
 > (`DEFAULT_SETTLE_DELAY_SECONDS = 120`, `delay * attempt` in
-> `simulate/services/rl_gateway_metering.py`). The live lane therefore defaults
-> `--settle-timeout-sec` to `300` seconds and waits for both sandbox and
-> model/episode debit entries to appear in `GET /usage/ledger/v1/entries/`
-> rather than stopping on the first balance drop.
+> `simulate/services/rl_gateway_metering.py`).
+>
+> On `dev`, `GET /usage/ledger/v1/entries/` emits `kind="spend"` rows for
+> gateway `managed_spend` (`product="gateway"`) and `kind="usage_debit"` rows
+> for rated usage debits, and identifies rows by `product`/`dimension` within
+> the `from=` time window (entries carry no session `source_ref`, so use a
+> dedicated staging organization). Because sandbox/episode `UsageEvent`s are
+> not yet turned into `/usage/ledger/v1/entries/` rows on `dev`, the live lane
+> defaults `--settle-timeout-sec` to `300` seconds, reconciles against ledger
+> entries when both sandbox (`dimension` in `sandbox_*`) and model/episode rows
+> are present (or when `--require-ledger-entries` is explicitly passed), and
+> otherwise falls back to verifying the observed ledger balance drop against
+> the sandbox compute floor (or explicit `--model-credits`).
 
 ## Step 1 — Preflight Check
 
@@ -180,9 +191,11 @@ flags required):
    (`POST /simulate/api/rl/v1/delete_session`) in `try/finally`, polls
    `GET /usage/ledger/v1/balance/` and `GET /usage/ledger/v1/entries/` up to
    `--settle-timeout-sec` (default `300s`, covering the `120s` / `240s`
-   model-usage settlement window plus sandbox delete billing), and verifies
-   that both sandbox runtime and model/episode debit entries settled and match
-   the observed ledger balance drawdown within tolerance.
+   model-usage settlement window), reconciles rated `usage_debit` / gateway
+   `spend` ledger entries against the observed balance drawdown when both
+   appear (or when `--require-ledger-entries` is passed), and otherwise
+   verifies the observed balance drop against the expected sandbox compute
+   floor (or explicit `--model-credits`).
 2. **Low-balance refusal (`402`):** Reads real low-balance org balance before
    from `GET /usage/ledger/v1/balance/`, attempts `create_session` with the
    low-balance organization credentials, reads real low-balance org balance

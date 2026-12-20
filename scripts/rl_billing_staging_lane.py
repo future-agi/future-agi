@@ -12,11 +12,13 @@ refusals against a staging deployment.
   `GET /usage/ledger/v1/balance/`, opens a funded RL session, runs one real
   train-split episode (`create_session` -> `tasks` -> `create` -> `prompt` ->
   bounded `call` steps -> `delete` -> `delete_session` in `try/finally`), polls
-  both `GET /usage/ledger/v1/balance/` and `GET /usage/ledger/v1/entries/` across
-  the delayed model-usage settlement window (120s / 240s retry) plus sandbox
-  delete billing, reconciles observed balance drawdown against session ledger
-  entries, and verifies HTTP `402` with unchanged real ledger balance on the
-  low-balance org.
+  `GET /usage/ledger/v1/balance/` and `GET /usage/ledger/v1/entries/` across
+  the delayed settlement window (120s / 240s retry), reconciles observed
+  balance drawdown against rated `usage_debit` / gateway `spend` ledger entries
+  when present (or falls back to the balance-drop check unless
+  `--require-ledger-entries` is passed, since sandbox/episode `UsageEvent`s on
+  `dev` do not yet write `/entries/` rows), and verifies HTTP `402` with
+  unchanged real ledger balance on the low-balance org.
 """
 
 from __future__ import annotations
@@ -65,7 +67,7 @@ SANDBOX_ENTRY_DIMENSIONS = frozenset(
         "sandbox_compute",
     }
 )
-DEBIT_ENTRY_KINDS = frozenset({"usage", "spend"})
+DEBIT_ENTRY_KINDS = frozenset({"usage_debit", "spend", "usage"})
 CLOUD_DEPLOYMENTS = frozenset({"DEV", "US", "EU"})
 ALLOWED_LOW_BALANCE_CODES = frozenset(
     {
@@ -344,6 +346,7 @@ def verify_ledger_delta(
     session_id: str | None = None,
     session_closed: bool = True,
     session_charges: SessionLedgerCharges | None = None,
+    require_ledger_entries: bool = False,
     call_steps_executed: int = 0,
     episode_finished: bool = False,
 ) -> BillingDeltaCheck:
@@ -355,13 +358,15 @@ def verify_ledger_delta(
 
     - Always requires `observed_delta = balance_before - balance_after > 0`.
     - When `session_charges` (derived from `GET /usage/ledger/v1/entries/`) is
-      provided, requires both sandbox runtime and model/episode usage entries
-      to have settled and verifies `observed_delta` matches their sum within
-      `tolerance_credits` (and matches explicit `model_credits` if also given).
-    - Otherwise, when `model_credits` is provided, checks exact formula
-      `abs(observed_delta - (active_sec * rate + model_credits)) <= tolerance`.
-    - When neither `session_charges` nor `model_credits` is provided, verifies
-      `observed_delta > 0` and `observed_delta + tolerance >= active_sec * rate`.
+      provided and either `require_ledger_entries=True` or both sandbox and
+      model/episode debit rows are present, verifies `observed_delta` matches
+      their sum within `tolerance_credits` (and matches explicit `model_credits`
+      if also given).
+    - When `require_ledger_entries=False` and `session_charges` has no full
+      sandbox+model entry pair (for example on `dev`, where sandbox/episode
+      `UsageEvent`s do not yet emit `/usage/ledger/v1/entries/` rows), falls
+      back to the balance-drop check (`model_credits` exact match if provided,
+      otherwise `observed_delta + tolerance >= active_sec * rate`).
     """
     if active_sec <= Decimal(0):
         raise StagingLaneError(
@@ -391,8 +396,21 @@ def verify_ledger_delta(
     model_entry_credits: str | None = None
     ledger_entry_count = 0
 
+    reconcile_entries = False
     if session_charges is not None:
         ledger_entry_count = session_charges.entry_count
+        if session_charges.entry_count > 0:
+            sandbox_entry_credits = str(session_charges.sandbox_credits)
+            model_entry_credits = str(session_charges.model_credits)
+        has_both_entry_types = (
+            session_charges.sandbox_entry_count > 0
+            and session_charges.sandbox_credits > Decimal(0)
+            and session_charges.model_entry_count > 0
+            and session_charges.model_credits > Decimal(0)
+        )
+        reconcile_entries = require_ledger_entries or has_both_entry_types
+
+    if session_charges is not None and reconcile_entries:
         sandbox_entry_credits = str(session_charges.sandbox_credits)
         model_entry_credits = str(session_charges.model_credits)
         if session_charges.entry_count <= 0:
@@ -802,26 +820,19 @@ def _run_episode_calls(
 
 
 def _is_sandbox_entry(entry: Mapping[str, object]) -> bool:
-    """Return True when a ledger entry represents sandbox runtime billing."""
+    """Return True when a ledger entry represents sandbox runtime billing.
+
+    `GET /usage/ledger/v1/entries/` (`ee/usage/services/ledger_reads.py::entry_json`)
+    exposes `dimension` and `product` (never a `source_ref`), so sandbox rows
+    are classified by dimension (and `product == "sandbox"`).
+    """
     dimension = str(entry.get("dimension") or "").strip().lower()
     product = str(entry.get("product") or "").strip().lower()
-    source_ref = str(entry.get("source_ref") or "").strip().lower()
     return (
         dimension in SANDBOX_ENTRY_DIMENSIONS
         or dimension.startswith("sandbox")
         or product == "sandbox"
-        or source_ref.startswith("rl-sandbox:")
     )
-
-
-def _belongs_to_other_session(entry: Mapping[str, object], session_id: str) -> bool:
-    """Return True if an entry explicitly tags a different RL session ID."""
-    source_ref = str(entry.get("source_ref") or "").strip()
-    if source_ref.startswith("rl-sandbox:"):
-        parts = source_ref.split(":")
-        if len(parts) >= 2 and parts[1] and parts[1] != session_id:
-            return True
-    return False
 
 
 def _format_utc_iso(instant: datetime) -> str:
@@ -894,8 +905,6 @@ def read_session_ledger_entries(
                 or not isinstance(amount_micros, int)
                 or amount_micros >= 0
             ):
-                continue
-            if _belongs_to_other_session(item, session_id):
                 continue
             entry_id = str(item.get("id") or "")
             if entry_id and entry_id in seen_ids:
@@ -1004,23 +1013,36 @@ def _is_settlement_complete(
     balance_before: Decimal,
     balance_after: Decimal,
     session_charges: SessionLedgerCharges,
+    expected_sandbox: Decimal,
     tolerance_credits: Decimal,
+    require_ledger_entries: bool = False,
 ) -> bool:
-    """Return True once both sandbox and model/episode debits have settled in the ledger."""
+    """Return True once settlement has landed in the ledger balance (and entries if present/required)."""
     observed = balance_before - balance_after
     if observed <= Decimal(0):
         return False
-    if (
-        session_charges.sandbox_entry_count <= 0
-        or session_charges.sandbox_credits <= Decimal(0)
-    ):
+    has_sandbox = (
+        session_charges.sandbox_entry_count > 0
+        and session_charges.sandbox_credits > Decimal(0)
+    )
+    has_model = (
+        session_charges.model_entry_count > 0
+        and session_charges.model_credits > Decimal(0)
+    )
+    if require_ledger_entries:
+        return (
+            has_sandbox
+            and has_model
+            and abs(observed - session_charges.total_credits) <= tolerance_credits
+        )
+    if has_sandbox and has_model:
+        return abs(observed - session_charges.total_credits) <= tolerance_credits
+    if has_sandbox and not has_model:
+        # Rated sandbox row landed; keep waiting for delayed model settlement.
         return False
-    if (
-        session_charges.model_entry_count <= 0
-        or session_charges.model_credits <= Decimal(0)
-    ):
-        return False
-    return abs(observed - session_charges.total_credits) <= tolerance_credits
+    # Balance dropped without sandbox entry rows (e.g., dev where sandbox/episode
+    # UsageEvents are not converted into /usage/ledger/v1/entries/ rows).
+    return observed + tolerance_credits >= expected_sandbox
 
 
 def run_live_staging_lane(
@@ -1035,6 +1057,7 @@ def run_live_staging_lane(
     low_balance_ledger_api_key: str = "",
     low_balance_ledger_secret_key: str = "",
     model_credits: Decimal | None = None,
+    require_ledger_entries: bool = False,
     call_steps: Sequence[Mapping[str, object]] | None = None,
     max_call_steps: int = DEFAULT_MAX_CALL_STEPS,
     timeout: float = DEFAULT_HTTP_TIMEOUT_SECONDS,
@@ -1241,8 +1264,10 @@ def run_live_staging_lane(
     )
     active_sec = Decimal(f"{elapsed_sec:.3f}")
 
-    # Poll funded org balance + /usage/ledger/v1/entries/ until both sandbox
-    # delete billing and delayed model-usage settlement (120s/240s) land.
+    expected_sandbox = active_sec * config.sandbox_rate_per_sec
+
+    # Poll funded org balance + /usage/ledger/v1/entries/ across the delayed
+    # settlement window (default 300s to cover 120s/240s model-usage retries).
     settle_deadline = clock_fn() + settle_timeout
     while True:
         balance_after = read_ledger_balance_credits(
@@ -1267,7 +1292,9 @@ def run_live_staging_lane(
             balance_before=balance_before,
             balance_after=balance_after,
             session_charges=session_charges,
+            expected_sandbox=expected_sandbox,
             tolerance_credits=config.tolerance_credits,
+            require_ledger_entries=require_ledger_entries,
         ):
             break
         if clock_fn() >= settle_deadline:
@@ -1284,6 +1311,7 @@ def run_live_staging_lane(
         session_id=session_id,
         session_closed=session_closed,
         session_charges=session_charges,
+        require_ledger_entries=require_ledger_entries,
         call_steps_executed=call_steps_executed,
         episode_finished=episode_finished,
     )
@@ -1441,6 +1469,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_POLL_INTERVAL_SECONDS,
         help="Polling interval in seconds for sandbox boot and ledger settlement in live mode.",
     )
+    parser.add_argument(
+        "--require-ledger-entries",
+        action="store_true",
+        help=(
+            "Require both rated sandbox (usage_debit) and model/episode debit "
+            "rows in /usage/ledger/v1/entries/ in live mode instead of falling "
+            "back to balance-drop verification when entries are absent."
+        ),
+    )
     return parser
 
 
@@ -1520,6 +1557,7 @@ def main(
                     "FI_LOW_BALANCE_LEDGER_SECRET_KEY", ""
                 ),
                 model_credits=live_model_credits,
+                require_ledger_entries=args.require_ledger_entries,
                 call_steps=parsed_call_steps,
                 max_call_steps=args.max_call_steps,
                 boot_timeout=args.boot_timeout_sec,

@@ -73,29 +73,39 @@ def _valid_config(**overrides):
 
 
 def _default_settled_entries(
-    session_id: str = "sess-live-1",
     *,
     sandbox_micros: int = 50_000,
     model_micros: int = 100_000,
 ) -> list[dict[str, object]]:
+    """Build ledger entries matching `ee/usage/services/ledger_reads.py::entry_json`."""
     return [
         {
             "id": "entry-sandbox-1",
-            "kind": "usage",
+            "kind": "usage_debit",
             "amount_micros": -sandbox_micros,
+            "occurred_at": "2026-12-19T12:00:10Z",
+            "created_at": "2026-12-19T12:00:10Z",
             "product": "simulate",
             "dimension": "sandbox_vcpu_seconds",
-            "source_ref": f"rl-sandbox:{session_id}:sandbox_vcpu_seconds",
+            "quantity": "10",
+            "unit": "vcpu_seconds",
+            "funding": "prepaid_only",
+            "period": "2026-12",
+            "late_of_period": None,
         },
         {
             "id": "entry-model-1",
             "kind": "spend",
             "amount_micros": -model_micros,
+            "occurred_at": "2026-12-19T12:02:05Z",
+            "created_at": "2026-12-19T12:02:05Z",
             "product": "gateway",
             "dimension": "managed_spend",
-            "source_kind": "model_call",
-            "source_ref": "req-gateway-1",
-            "model": "openai/gpt-4o-mini",
+            "quantity": str(model_micros),
+            "unit": "usd_micros",
+            "funding": "prepaid_only",
+            "period": "2026-12",
+            "late_of_period": None,
         },
     ]
 
@@ -115,7 +125,7 @@ def _make_live_stub_opener(
     """Build a deterministic HTTP opener simulating staging ledger + RL APIs."""
     funded_iter = iter(funded_balances_micros)
     low_iter = iter(low_balances_micros)
-    default_entries = _default_settled_entries(session_id)
+    default_entries = _default_settled_entries()
     entry_pages = (
         funded_entry_pages
         if funded_entry_pages is not None
@@ -388,21 +398,31 @@ def test_run_live_staging_lane_executes_call_steps_waits_past_first_drop_and_der
 
     sandbox_only_entry = {
         "id": "entry-sandbox-1",
-        "kind": "usage",
+        "kind": "usage_debit",
         "amount_micros": -50_000,
+        "occurred_at": "2026-12-19T12:00:10Z",
+        "created_at": "2026-12-19T12:00:10Z",
         "product": "simulate",
         "dimension": "sandbox_vcpu_seconds",
-        "source_ref": "rl-sandbox:sess-live-42:sandbox_vcpu_seconds",
+        "quantity": "10",
+        "unit": "vcpu_seconds",
+        "funding": "prepaid_only",
+        "period": "2026-12",
+        "late_of_period": None,
     }
     model_entry = {
         "id": "entry-model-1",
         "kind": "spend",
         "amount_micros": -100_000,
+        "occurred_at": "2026-12-19T12:02:05Z",
+        "created_at": "2026-12-19T12:02:05Z",
         "product": "gateway",
         "dimension": "managed_spend",
-        "source_kind": "model_call",
-        "source_ref": "req-gateway-42",
-        "model": "openai/gpt-4o-mini",
+        "quantity": "100000",
+        "unit": "usd_micros",
+        "funding": "prepaid_only",
+        "period": "2026-12",
+        "late_of_period": None,
     }
 
     # Poll 1 (t=102): neither settled ($25.00)
@@ -480,11 +500,17 @@ def test_run_live_staging_lane_handles_240s_retry_settlement_window():
     sandbox_only = [
         {
             "id": "entry-sb-240",
-            "kind": "usage",
+            "kind": "usage_debit",
             "amount_micros": -40_000,
+            "occurred_at": "2026-12-19T12:00:10Z",
+            "created_at": "2026-12-19T12:00:10Z",
             "product": "simulate",
             "dimension": "sandbox_ram_gib_seconds",
-            "source_ref": "rl-sandbox:sess-240:sandbox_ram_gib_seconds",
+            "quantity": "8",
+            "unit": "gib_seconds",
+            "funding": "prepaid_only",
+            "period": "2026-12",
+            "late_of_period": None,
         }
     ]
     both_entries = [
@@ -493,9 +519,15 @@ def test_run_live_staging_lane_handles_240s_retry_settlement_window():
             "id": "entry-model-240",
             "kind": "spend",
             "amount_micros": -210_000,
+            "occurred_at": "2026-12-19T12:04:00Z",
+            "created_at": "2026-12-19T12:04:00Z",
             "product": "gateway",
             "dimension": "managed_spend",
-            "source_ref": "req-240",
+            "quantity": "210000",
+            "unit": "usd_micros",
+            "funding": "prepaid_only",
+            "period": "2026-12",
+            "late_of_period": None,
         },
     ]
 
@@ -534,7 +566,7 @@ def test_run_live_staging_lane_handles_240s_retry_settlement_window():
     assert Decimal(report.funded_check.expected_delta) == Decimal("0.25")
 
 
-def test_run_live_staging_lane_fails_if_only_sandbox_settles_without_model_entry():
+def test_run_live_staging_lane_fails_if_only_sandbox_settles_when_entries_required():
     now = {"t": 0.0}
 
     def _monotonic() -> float:
@@ -546,11 +578,17 @@ def test_run_live_staging_lane_fails_if_only_sandbox_settles_without_model_entry
     sandbox_only = [
         {
             "id": "entry-sb-only",
-            "kind": "usage",
+            "kind": "usage_debit",
             "amount_micros": -50_000,
+            "occurred_at": "2026-12-19T12:00:10Z",
+            "created_at": "2026-12-19T12:00:10Z",
             "product": "simulate",
             "dimension": "sandbox_vcpu_seconds",
-            "source_ref": "rl-sandbox:sess-no-model:sandbox_vcpu_seconds",
+            "quantity": "10",
+            "unit": "vcpu_seconds",
+            "funding": "prepaid_only",
+            "period": "2026-12",
+            "late_of_period": None,
         }
     ]
     opener, _ = _make_live_stub_opener(
@@ -574,11 +612,85 @@ def test_run_live_staging_lane_fails_if_only_sandbox_settles_without_model_entry
             funded_secret_key="funded-secret",
             low_balance_api_key="low-key",
             low_balance_secret_key="low-secret",
+            require_ledger_entries=True,
             settle_timeout=10.0,
             poll_interval=10.0,
             opener=opener,
             monotonic=_monotonic,
             sleep=_sleep,
+        )
+
+
+def test_run_live_staging_lane_falls_back_to_balance_drop_when_entries_absent_on_dev():
+    # On dev, sandbox/episode UsageEvents are not converted into /entries/ rows
+    # (only gateway managed_spend emits kind="spend", or entries may be empty).
+    gateway_only_entries = [
+        {
+            "id": "entry-gw-only",
+            "kind": "spend",
+            "amount_micros": -120_000,
+            "occurred_at": "2026-12-19T12:02:05Z",
+            "created_at": "2026-12-19T12:02:05Z",
+            "product": "gateway",
+            "dimension": "managed_spend",
+            "quantity": "120000",
+            "unit": "usd_micros",
+            "funding": "prepaid_only",
+            "period": "2026-12",
+            "late_of_period": None,
+        }
+    ]
+    for pages, expected_count in (
+        ([{"entries": [], "next_cursor": None}], 0),
+        ([{"entries": gateway_only_entries, "next_cursor": None}], 1),
+    ):
+        opener, _ = _make_live_stub_opener(
+            funded_balances_micros=[25_000_000, 24_880_000],
+            funded_entry_pages=pages,
+            low_balances_micros=[0, 0],
+            session_id="sess-dev-fallback",
+            create_responses=[(200, {"sid": "sess-dev-fallback"})],
+        )
+        cfg = _valid_config(harness_public_base_url="https://staging-rl.example.test")
+        report = lane.run_live_staging_lane(
+            cfg,
+            funded_api_key="funded-key",
+            funded_secret_key="funded-secret",
+            low_balance_api_key="low-key",
+            low_balance_secret_key="low-secret",
+            opener=opener,
+            monotonic=lambda: 10.0,
+            sleep=lambda _: None,
+        )
+        assert report.passed is True
+        assert report.funded_check.ledger_entry_count == expected_count
+        assert Decimal(report.funded_check.observed_delta) == Decimal("0.12")
+        assert report.funded_check.expected_delta is None
+
+    # With require_ledger_entries=True, missing sandbox rows still fail closed.
+    strict_opener, _ = _make_live_stub_opener(
+        funded_balances_micros=[25_000_000, 24_880_000],
+        funded_entry_pages=[{"entries": gateway_only_entries, "next_cursor": None}],
+        low_balances_micros=[],
+        session_id="sess-dev-strict",
+        create_responses=[(200, {"sid": "sess-dev-strict"})],
+    )
+    cfg = _valid_config(harness_public_base_url="https://staging-rl.example.test")
+    with pytest.raises(
+        lane.StagingLaneError,
+        match="Sandbox delete billing entry did not settle",
+    ):
+        lane.run_live_staging_lane(
+            cfg,
+            funded_api_key="funded-key",
+            funded_secret_key="funded-secret",
+            low_balance_api_key="low-key",
+            low_balance_secret_key="low-secret",
+            require_ledger_entries=True,
+            settle_timeout=0.0,
+            opener=strict_opener,
+            monotonic=lambda: 10.0,
+            sleep=lambda _: None,
         )
 
 
@@ -636,7 +748,7 @@ def test_run_live_staging_lane_caps_call_steps_and_stops_when_finished():
     assert bad_calls == []
 
 
-def test_read_session_ledger_entries_paginates_and_filters_grants_and_other_sessions():
+def test_read_session_ledger_entries_paginates_and_classifies_usage_debit_and_spend():
     pages = [
         {
             "entries": [
@@ -644,20 +756,29 @@ def test_read_session_ledger_entries_paginates_and_filters_grants_and_other_sess
                     "id": "grant-1",
                     "kind": "grant",
                     "amount_micros": 25_000_000,
-                },
-                {
-                    "id": "other-session-sb",
-                    "kind": "usage",
-                    "amount_micros": -99_000,
-                    "dimension": "sandbox_vcpu_seconds",
-                    "source_ref": "rl-sandbox:other-sid:sandbox_vcpu_seconds",
+                    "occurred_at": "2026-12-19T12:00:00Z",
+                    "created_at": "2026-12-19T12:00:00Z",
+                    "product": None,
+                    "dimension": None,
+                    "quantity": None,
+                    "unit": None,
+                    "funding": "prepaid_only",
+                    "period": "2026-12",
+                    "late_of_period": None,
                 },
                 {
                     "id": "sb-vcpu",
-                    "kind": "usage",
+                    "kind": "usage_debit",
                     "amount_micros": -30_000,
+                    "occurred_at": "2026-12-19T12:00:10Z",
+                    "created_at": "2026-12-19T12:00:10Z",
+                    "product": "simulate",
                     "dimension": "sandbox_vcpu_seconds",
-                    "source_ref": "rl-sandbox:sid-target:sandbox_vcpu_seconds",
+                    "quantity": "6",
+                    "unit": "vcpu_seconds",
+                    "funding": "prepaid_only",
+                    "period": "2026-12",
+                    "late_of_period": None,
                 },
             ],
             "next_cursor": "cursor-page-2",
@@ -666,18 +787,31 @@ def test_read_session_ledger_entries_paginates_and_filters_grants_and_other_sess
             "entries": [
                 {
                     "id": "sb-ram",
-                    "kind": "usage",
+                    "kind": "usage_debit",
                     "amount_micros": -20_000,
+                    "occurred_at": "2026-12-19T12:00:11Z",
+                    "created_at": "2026-12-19T12:00:11Z",
+                    "product": "simulate",
                     "dimension": "sandbox_ram_gib_seconds",
-                    "source_ref": "rl-sandbox:sid-target:sandbox_ram_gib_seconds",
+                    "quantity": "4",
+                    "unit": "gib_seconds",
+                    "funding": "prepaid_only",
+                    "period": "2026-12",
+                    "late_of_period": None,
                 },
                 {
                     "id": "gw-spend",
                     "kind": "spend",
                     "amount_micros": -125_000,
+                    "occurred_at": "2026-12-19T12:02:05Z",
+                    "created_at": "2026-12-19T12:02:05Z",
                     "product": "gateway",
                     "dimension": "managed_spend",
-                    "source_ref": "req-999",
+                    "quantity": "125000",
+                    "unit": "usd_micros",
+                    "funding": "prepaid_only",
+                    "period": "2026-12",
+                    "late_of_period": None,
                 },
             ],
             "next_cursor": None,
@@ -712,7 +846,7 @@ def test_run_live_staging_lane_fails_on_balance_vs_ledger_entries_mismatch():
         # Balance dropped by $0.50, but ledger entries sum to $0.15 -> mismatch!
         funded_balances_micros=[25_000_000, 24_500_000],
         funded_entry_pages=[
-            {"entries": _default_settled_entries("sess-mismatch"), "next_cursor": None}
+            {"entries": _default_settled_entries(), "next_cursor": None}
         ],
         low_balances_micros=[],
         session_id="sess-mismatch",
@@ -863,7 +997,7 @@ def test_cli_step4_live_invocation_exits_zero_without_manual_balance_flags(
         funded_entry_pages=[
             {
                 "entries": _default_settled_entries(
-                    "sess-cli-step4", sandbox_micros=50_000, model_micros=200_000
+                    sandbox_micros=50_000, model_micros=200_000
                 ),
                 "next_cursor": None,
             }
