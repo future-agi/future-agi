@@ -38,6 +38,7 @@ import { RescoreDialog, RescoreFindings, RulersLegend } from "../Rescore";
 import { RESCORE_POLL_MS, pollInterval } from "../whyApi";
 import {
   RULERS_CAPTION,
+  exampleTurns,
   gridNote,
   quoteText,
   requestRescore,
@@ -218,6 +219,39 @@ describe("What the re-score found", () => {
     );
     expect(model.rulers).toHaveLength(2);
     expect(rescoreModel(measured())).toBeNull();
+  });
+
+  it("keeps the one run the new version failed as the example", () => {
+    const flipped = { trace_id: "t-9", side: "after" };
+    const model = rescoreModel({
+      ...measured(),
+      rescore: { ...RESCORE, example: flipped },
+    });
+    expect(model.example).toEqual({ traceId: "t-9", side: "after" });
+    for (const example of [null, {}, { trace_id: "" }]) {
+      const rescore = { ...RESCORE, example };
+      expect(rescoreModel({ ...measured(), rescore }).example).toBeNull();
+    }
+  });
+
+  it("reads the example's request and reply from its trace", () => {
+    const detail = (input, output) => ({
+      observation_spans: [{ observation_span: { input, output } }],
+    });
+    const messages = [{ role: "user", content: "Hi there" }];
+    const asked = JSON.stringify({ messages });
+    const replied = JSON.stringify({ content: "Sorry, no." });
+    expect(exampleTurns(detail(asked, replied))).toEqual([
+      { role: "user", text: "Hi there" },
+      { role: "assistant", text: "Sorry, no." },
+    ]);
+    // Plain text is the words; a long reply is cut.
+    const long = "x".repeat(700);
+    const [, reply] = exampleTurns(detail("Where is it?", long));
+    expect(reply.text).toHaveLength(600);
+    expect(reply.text.endsWith("…")).toBe(true);
+    expect(exampleTurns(detail(null, ""))).toEqual([]);
+    expect(exampleTurns({})).toEqual([]);
   });
 
   it("shows the progress while it runs, then the sentence and the grid", () => {

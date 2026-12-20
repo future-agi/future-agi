@@ -195,6 +195,10 @@ export function rescoreModel(explanation) {
   const days = Array.isArray(rescore.days) ? rescore.days : [];
   const rulers = days.filter(scoredDay).map(rulerDay);
   const split = isRow(rescore.split) ? rescore.split : null;
+  const example =
+    isRow(rescore.example) && isText(rescore.example.trace_id)
+      ? { traceId: rescore.example.trace_id, side: rescore.example.side ?? "" }
+      : null;
   return {
     id: rescore.id,
     status: rescore.status,
@@ -207,7 +211,64 @@ export function rescoreModel(explanation) {
     rulers,
     split,
     sentence: splitSentence(split, before, after, oldLabel, newLabel),
+    // One trace the old version passed and the new one failed.
+    example,
   };
+}
+
+// The most characters of a reply or a request the example shows.
+const EXAMPLE_CHARS = 600;
+
+// The words of a span's input or output: text as it is, the content of the
+// last message of a message list, or a text field of an object; JSON text is
+// read as what it holds. "" with none.
+function wordsOf(value, depth = 0) {
+  if (depth > 3 || value === null || value === undefined) return "";
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (/^[[{"]/.test(text)) {
+      try {
+        const words = wordsOf(JSON.parse(text), depth + 1);
+        if (words) return words;
+      } catch {
+        // Not JSON: the text is the words.
+      }
+    }
+    return text;
+  }
+  if (Array.isArray(value)) {
+    for (let i = value.length - 1; i >= 0; i -= 1) {
+      const words = wordsOf(value[i], depth + 1);
+      if (words) return words;
+    }
+    return "";
+  }
+  if (isRow(value)) {
+    for (const key of ["content", "text", "output", "message", "messages"]) {
+      const words = wordsOf(value[key], depth + 1);
+      if (words) return words;
+    }
+  }
+  return "";
+}
+
+const cut = (text) =>
+  text.length > EXAMPLE_CHARS ? `${text.slice(0, EXAMPLE_CHARS - 1)}…` : text;
+
+/**
+ * The example's conversation from its trace's detail: the root span's
+ * request and the reply, `[{ role: "user" | "assistant", text }]`, the
+ * reply last; empty when neither has words.
+ */
+export function exampleTurns(detail) {
+  const root = detail?.observation_spans?.[0]?.observation_span;
+  if (!isRow(root)) return [];
+  const asked = wordsOf(root.input);
+  const replied = wordsOf(root.output);
+  return [
+    asked && { role: "user", text: cut(asked) },
+    replied && { role: "assistant", text: cut(replied) },
+  ].filter(Boolean);
 }
 
 // The check the server saves as not run for an eval's own change.

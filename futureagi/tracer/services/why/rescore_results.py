@@ -26,6 +26,9 @@ one result a row from each version).
   by chance alone (two-sided, exact), its ``bucket`` in the page's words, and
   ``range``, the 95% range of the share of rows that got worse, in points.
   None without flips.
+- ``example``: for a pass/fail eval over traces, one trace the old version
+  passed and the new one failed (``{trace_id, side}``), the page's single
+  example scored both ways; None otherwise.
 """
 
 from __future__ import annotations
@@ -121,6 +124,22 @@ def _flips(both: list[dict], output, unit) -> dict | None:
     }
 
 
+def _example(both: list[dict], output, unit) -> dict | None:
+    """``{trace_id, side}``: one trace the old version passed and the new one
+    failed, the page's single example scored both ways. A trace after the
+    change first, since that is the drop the page explains, then one before
+    it; the lowest id of those, so the same scores give the same example.
+    None for a score, which has no verdict, for rows that are not traces (a
+    session has no one trace to open), or with no such trace."""
+    if output != PASS_FAIL or unit != "traces":
+        return None
+    flipped = [e for e in both if e[rescore.OLD] > e[rescore.NEW]]
+    if not flipped:
+        return None
+    pick = min(flipped, key=lambda e: (e["side"] != rescore.AFTER, e["row_id"]))
+    return {"trace_id": pick["row_id"], "side": pick["side"]}
+
+
 def sign_odds(flips: dict | None) -> dict | None:
     """The sign test on ``flips`` (see the module): ``{p, bucket, range}``, or
     None without rows. With no row flipped either way, nothing is uneven and
@@ -203,7 +222,9 @@ def read(rescore_row: WhyRescore, output) -> dict:
             side = side_of.get(row_id)
             if copy is None or side is None:
                 continue
-            entry = found.setdefault(row_id, {"side": side, "at": times.get(row_id)})
+            entry = found.setdefault(
+                row_id, {"side": side, "at": times.get(row_id), "row_id": row_id}
+            )
             entry[copy] = value
     both = [e for e in found.values() if rescore.OLD in e and rescore.NEW in e]
     expected = sum(rows.values())
@@ -262,6 +283,7 @@ def read(rescore_row: WhyRescore, output) -> dict:
         "split": split,
         "flips": flips,
         "odds": sign_odds(flips),
+        "example": _example(both, output, rescore_row.unit),
     }
 
 

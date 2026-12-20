@@ -26,7 +26,10 @@ const counts = (word) => word.length >= MIN_WORD && !COMMON.has(word);
 
 /** A text's words, cut to their stems, without the common ones. */
 export function stemsOf(text) {
-  const words = String(text ?? "").toLowerCase().match(/[a-z]+/g) ?? [];
+  const words =
+    String(text ?? "")
+      .toLowerCase()
+      .match(/[a-z]+/g) ?? [];
   return new Set(words.filter(counts).map((word) => word.slice(0, STEM)));
 }
 

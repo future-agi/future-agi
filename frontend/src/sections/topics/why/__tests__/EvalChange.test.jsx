@@ -1,7 +1,16 @@
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { describe, expect, it } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("src/utils/axios", async () => {
+  const actual = await vi.importActual("src/utils/axios");
+  return { ...actual, default: { ...actual.default, get: vi.fn() } };
+});
+
+import axios, { endpoints } from "src/utils/axios";
 import { palette } from "src/theme/palette";
 import EvalChange from "../EvalChange";
 import {
@@ -124,5 +133,108 @@ describe("An eval change's rubric diff", () => {
       </ThemeProvider>,
     );
     expect(screen.queryByTestId("why-eval-change")).toBeNull();
+  });
+});
+
+describe("An eval change's one example, scored both ways", () => {
+  const TRACE = "trace-flipped";
+  // The run's trace: the request and the reply Tone v4 fails.
+  const DETAIL = {
+    observation_spans: [
+      {
+        observation_span: {
+          id: "root",
+          input: JSON.stringify([
+            { role: "user", content: "My parcel never came." },
+          ]),
+          output: "Sorry about that. Apologies for the trouble.",
+        },
+        children: [],
+      },
+    ],
+  };
+  const rescore = (example) => ({
+    id: "r1",
+    status: "completed",
+    old: { label: "Tone v3", version: 3 },
+    new: { label: "Tone v4", version: 4 },
+    rows: { before: 200, after: 200 },
+    answered: 400,
+    scores: {},
+    days: [],
+    split: null,
+    example,
+  });
+  let scrolled;
+  const original = Element.prototype.scrollIntoView;
+
+  beforeEach(() => {
+    scrolled = [];
+    Element.prototype.scrollIntoView = vi.fn(function scroll() {
+      scrolled.push(this);
+    });
+    axios.get.mockReset();
+    axios.get.mockImplementation((url) =>
+      url === endpoints.project.getTrace(TRACE)
+        ? Promise.resolve({ data: { result: DETAIL } })
+        : Promise.reject(new Error("Not found")),
+    );
+  });
+
+  afterEach(() => {
+    Element.prototype.scrollIntoView = original;
+  });
+
+  const renderChange = (example) => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    return render(
+      <QueryClientProvider client={client}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter>
+            <EvalChange
+              explanation={{
+                project_id: "p1",
+                result: measured(),
+                rescore: rescore(example),
+              }}
+            />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+  };
+
+  it("shows one run with both verdicts and links its reply to the rubric line", async () => {
+    renderChange({ trace_id: TRACE, side: "after" });
+    const example = screen.getByTestId("why-rescore-example");
+    expect(within(example).getByText("One example")).toBeInTheDocument();
+    expect(within(example).getByText("Tone v3 · Pass")).toBeInTheDocument();
+    expect(within(example).getByText("Tone v4 · Fail")).toBeInTheDocument();
+    expect(
+      within(example).getByRole("link", { name: "Open the example run" }),
+    ).toHaveAttribute("href", `/dashboard/observe/p1/trace/${TRACE}`);
+    // The request and the reply, read from the run's trace; the reply fails.
+    const reply = await within(example).findByText(
+      "Sorry about that. Apologies for the trouble.",
+    );
+    expect(within(example).getByText("My parcel never came.")).toBeVisible();
+    expect(reply.closest("[data-fails]")).toHaveAttribute("data-fails", "true");
+    expect(axios.get).toHaveBeenCalledWith(endpoints.project.getTrace(TRACE), {
+      params: { project_id: "p1" },
+    });
+    // Rubric line opens the line of the rubric the reply follows.
+    fireEvent.click(
+      within(example).getByRole("button", { name: "Rubric line" }),
+    );
+    expect(scrolled).toHaveLength(1);
+    expect(scrolled[0]).toHaveTextContent("Penalise apologies without action.");
+  });
+
+  it("shows no example without a run the new version failed", () => {
+    renderChange(null);
+    expect(screen.getByTestId("why-rescore")).toBeInTheDocument();
+    expect(screen.queryByTestId("why-rescore-example")).toBeNull();
   });
 });

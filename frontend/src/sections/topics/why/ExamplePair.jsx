@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
 import {
@@ -10,14 +10,13 @@ import {
   ToggleButtonGroup,
   Tooltip,
   Typography,
-  useMediaQuery,
 } from "@mui/material";
-import { useTheme } from "@mui/material/styles";
 import { visuallyHidden } from "@mui/utils";
 import Iconify from "src/components/iconify";
 import { askLink } from "src/sections/projects/observeHandoff";
 import PairTraces from "./PairTraces";
 import { changedLine, hasLines } from "./changedLine";
+import useFlashLine from "./useFlashLine";
 import { seeAllSeed, seeAllText } from "./whyBehaviour";
 
 // One matched pair side by side: the run before the change and the run
@@ -36,7 +35,6 @@ import { seeAllSeed, seeAllText } from "./whyBehaviour";
 
 const DIFFERS = "This turn differs.";
 const FAILED = "This turn differs. This run failed.";
-const FLASH_MS = 1300;
 
 // The prompt diff the failing turn links to. The diff is drawn elsewhere on
 // the page, and only for a prompt change. Where the page marks the part that
@@ -81,57 +79,6 @@ function useDiffOnPage(enabled, eventId) {
     return () => observer.disconnect();
   }, [enabled, eventId]);
   return present;
-}
-
-// Scrolls to the diff line, moves focus to it and outlines it for a moment.
-// The line's own outline comes back afterwards, and on unmount; a tab stop
-// added for the focus goes once focus leaves the line, so focus is not
-// dropped to the page.
-function useFlashDiffLine(eventId, reply) {
-  const theme = useTheme();
-  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const flashed = useRef(null);
-  const restore = useCallback(() => {
-    const current = flashed.current;
-    if (!current) return;
-    flashed.current = null;
-    clearTimeout(current.timer);
-    const { line } = current;
-    line.style.outline = current.outline;
-    line.style.outlineOffset = current.offset;
-    delete line.dataset.flash;
-    if (!current.addedTabIndex) return;
-    if (line === document.activeElement) {
-      line.addEventListener("blur", () => line.removeAttribute("tabindex"), {
-        once: true,
-      });
-    } else {
-      line.removeAttribute("tabindex");
-    }
-  }, []);
-  useEffect(() => restore, [restore]);
-  return useCallback(() => {
-    const line = diffLine(eventId, reply);
-    if (!line) return;
-    restore();
-    const addedTabIndex = !line.hasAttribute("tabindex");
-    flashed.current = {
-      line,
-      outline: line.style.outline,
-      offset: line.style.outlineOffset,
-      addedTabIndex,
-      timer: setTimeout(restore, FLASH_MS),
-    };
-    if (addedTabIndex) line.setAttribute("tabindex", "-1");
-    line.dataset.flash = "true";
-    line.style.outline = `2px solid ${theme.palette.primary.main}`;
-    line.style.outlineOffset = "-2px";
-    line.scrollIntoView?.({
-      behavior: reduceMotion ? "auto" : "smooth",
-      block: "center",
-    });
-    line.focus?.({ preventScroll: true });
-  }, [eventId, reply, reduceMotion, restore, theme]);
 }
 
 const traceHref = (projectId, traceId) =>
@@ -288,7 +235,9 @@ export default function ExamplePair({
   const [view, setView] = useState(VIEW.TRANSCRIPT);
   const diffOnPage = useDiffOnPage(!measurement, eventId);
   const failing = pair.after.turns.find((turn) => turn.differs)?.text ?? "";
-  const flash = useFlashDiffLine(eventId, failing);
+  const flash = useFlashLine(
+    useCallback(() => diffLine(eventId, failing), [eventId, failing]),
+  );
   const hrefOf = (side) =>
     projectId && side.traceId ? traceHref(projectId, side.traceId) : null;
   const traces = Boolean(

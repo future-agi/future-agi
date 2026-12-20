@@ -3679,6 +3679,20 @@ export function versionSplit(result) {
  * `{ lens, topicId, name }`, or null for any other number and for a report
  * sample's topic, which lives in its report run rather than in Topics.
  */
+/**
+ * Whether the page's last row asks Ask about the change: for a project's
+ * number, a live topic's and a number over all topics of a grouping (Ask
+ * reads it as the whole project's). Not for a report sample's topic, which
+ * lives in its report run that Ask does not read, nor for a topic asked
+ * inside filters, which would reach Ask whole.
+ */
+export function asksAboutChange(explanation) {
+  const metric = explanation?.request?.metric;
+  if (metric?.type !== "topic_measure") return true;
+  if (Number(explanation.request?.scope?.filter_count) > 0) return false;
+  return Boolean(explainedTopic(explanation)) || isAllTopicsMetric(metric);
+}
+
 export function explainedTopic(explanation) {
   const metric = explanation?.request?.metric ?? explanation?.metric;
   if (metric?.type !== "topic_measure" || isText(metric.run_id)) return null;
@@ -3786,6 +3800,17 @@ export function askSeed(explanation, question, options = {}) {
 const onsetDay = (result) =>
   changeOf(result) ? dayOf(result.change.onset.t) : "";
 
+// Normal ups and downs have no onset: their one suggestion asks about the
+// day the page checked, the end of the last stretch it read, as the
+// design's generic chip does.
+function noiseDay(explanation) {
+  const result = explanation?.result;
+  if ((result?.family ?? explanation?.family) !== "noise") return "";
+  const segments = result?.change?.segments;
+  const end = Array.isArray(segments) ? segments.at(-1)?.end : null;
+  return isText(end) ? dayOf(end) : "";
+}
+
 // Suggestions at most.
 const ASK_CHIPS = 3;
 
@@ -3873,7 +3898,7 @@ function failuresQuestion(explanation) {
  * the first three that apply.
  */
 export function askQuestions(explanation) {
-  const day = onsetDay(explanation?.result);
+  const day = onsetDay(explanation?.result) || noiseDay(explanation);
   return [
     familyQuestion(explanation),
     failuresQuestion(explanation),
