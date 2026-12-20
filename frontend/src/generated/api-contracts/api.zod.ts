@@ -144728,6 +144728,14 @@ export const SimulateTestExecutionDebugAnalysisRetrieveResponse = zod.object({
       call_ids: zod.array(zod.guid()),
     }),
   ),
+  eval_disagreements: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      title: zod.string().min(1),
+      phrase: zod.string().min(1),
+      call_ids: zod.array(zod.guid()),
+    }),
+  ),
   scoring_warning: zod.object({
     kind: zod.enum(["tool_evaluation_disabled"]),
     affected_call_ids: zod.array(zod.guid()),
@@ -178332,6 +178340,7 @@ export const TracerInternalErrorFeedV2AttemptsSimulationEvidenceCreateResponse =
             value: zod.union([zod.string(), zod.null()]),
             passed: zod.union([zod.boolean(), zod.null()]),
             reason: zod.union([zod.string(), zod.null()]),
+            category: zod.enum(["sub_goal", "evaluation"]).optional(),
           }),
         ),
         agent_prompt: zod.union([zod.string().min(1), zod.null()]),

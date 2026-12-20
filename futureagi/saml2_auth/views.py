@@ -54,6 +54,7 @@ from accounts.services.handoff_exchange import (
 from accounts.services.token_service import record_last_login
 from accounts.utils import (
     WORK_EMAIL_REQUIRED_MESSAGE,
+    EmailDomainBlocked,
     WorkEmailRequired,
     first_signup,
     get_request_organization,
@@ -409,6 +410,25 @@ def _work_email_required_redirect(provider: str) -> HttpResponseRedirect:
 
 
 OAUTH_FAILED_MESSAGE = "Unable to process OAuth callback"
+
+
+def _email_domain_blocked_redirect(provider: str) -> HttpResponseRedirect:
+    """A sign-up from a domain blocked in admin gets the generic refusal.
+
+    No account is created. The login page shows its usual failed-callback
+    text; the email sign-up form is where the specific message is shown.
+    """
+    logger.warning(
+        "oauth_signup_rejected_blocked_domain",
+        provider=provider,
+        reason_code="email_domain_blocked",
+    )
+    encoded = urlsafe_base64_encode(OAUTH_FAILED_MESSAGE.encode())
+    return HttpResponseRedirect(
+        f"{default_error_next_url}&reason={encoded}&reason_code=oauth_callback_failed"
+    )
+
+
 OAUTH_CANCELLED_MESSAGE = "Sign-in was cancelled. Please try again."
 OAUTH_CODE_REJECTED_MESSAGE = (
     "This sign-in has expired or was already used. Please sign in again."
@@ -1585,6 +1605,8 @@ class Auth0CallbackView(APIView):
             )
         except WorkEmailRequired:
             return _work_email_required_redirect("auth0")
+        except EmailDomainBlocked:
+            return _email_domain_blocked_redirect("auth0")
         except OAuthDenied as exc:
             return _oauth_denied_redirect("auth0", exc, login)
         except OAuthStageFailed as exc:
@@ -1753,6 +1775,8 @@ class GithubCallbackView(APIView):
 
         except WorkEmailRequired:
             return _work_email_required_redirect("github")
+        except EmailDomainBlocked:
+            return _email_domain_blocked_redirect("github")
         except OAuthDenied as exc:
             # Raised by resolve_sso_user, which GitHub shares with Google.
             return _oauth_denied_redirect("github", exc, login)
@@ -2144,6 +2168,8 @@ class MicrosoftCallbackView(APIView):
 
         except WorkEmailRequired:
             return _work_email_required_redirect("microsoft")
+        except EmailDomainBlocked:
+            return _email_domain_blocked_redirect("microsoft")
         except OAuthDenied as exc:
             return _oauth_denied_redirect("microsoft", exc)
         except Exception as exc:

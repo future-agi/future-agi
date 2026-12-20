@@ -341382,6 +341382,7 @@
                 "summary",
                 "goals",
                 "one_offs",
+                "eval_disagreements",
                 "scoring_warning"
             ],
             "type": "object",
@@ -341441,6 +341442,12 @@
                     }
                 },
                 "one_offs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DebugAnalysisWay"
+                    }
+                },
+                "eval_disagreements": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/DebugAnalysisWay"
@@ -367997,6 +368004,14 @@
                     "title": "Reason",
                     "type": "string",
                     "x-nullable": true
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string",
+                    "enum": [
+                        "sub_goal",
+                        "evaluation"
+                    ]
                 }
             }
         },
