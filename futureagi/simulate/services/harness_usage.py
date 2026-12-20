@@ -711,9 +711,12 @@ def provisional_sim_usd_batch(
     return out
 
 
-def pending_eval_hold_usd(job: HostedHarnessJob) -> Decimal:
+def pending_eval_hold_usd(
+    job: HostedHarnessJob, *, include_asking_call: bool = True
+) -> Decimal:
     """Option A eval-lag projection: hold Epoch's worst-case eval cost for each call with
-    a billable receipt whose evals have not finished yet, plus one for the asking call."""
+    a billable receipt whose evals have not finished yet, plus one for the asking call
+    when ``include_asking_call`` is True."""
     if not job.run_test_id:
         return Decimal("0.0000")
     from simulate.services.harness_evals import runnable_eval_config_ids
@@ -753,7 +756,9 @@ def pending_eval_hold_usd(job: HostedHarnessJob) -> Decimal:
         .distinct()
         .count()
     )
-    pending = pending_count + 1
+    pending = pending_count + (1 if include_asking_call else 0)
+    if pending <= 0:
+        return Decimal("0.0000")
     per_eval_usd = Decimal(
         str(getattr(settings, "AGENT_FIX_WORST_CASE_USD_PER_EVAL", "0.02"))
     )
@@ -894,7 +899,9 @@ def native_sim_usd(
     return usd, usage
 
 
-def native_pending_eval_hold_usd(execution: TestExecution) -> Decimal:
+def native_pending_eval_hold_usd(
+    execution: TestExecution, *, include_asking_call: bool = True
+) -> Decimal:
     """Option A eval-lag projection for a native voice run."""
     if not execution.run_test_id:
         return Decimal("0.0000")
@@ -918,7 +925,9 @@ def native_pending_eval_hold_usd(execution: TestExecution) -> Decimal:
         .exclude(call_metadata__eval_completed=True)
         .count()
     )
-    pending = pending_calls + 1
+    pending = pending_calls + (1 if include_asking_call else 0)
+    if pending <= 0:
+        return Decimal("0.0000")
     per_eval_usd = Decimal(
         str(getattr(settings, "AGENT_FIX_WORST_CASE_USD_PER_EVAL", "0.02"))
     )
