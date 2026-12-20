@@ -40,7 +40,9 @@ class TestRunPromptAudioAttachmentValidation:
                 return_value=True,
             ),
         ):
-            _validate_audio_attachments_for_model("gpt-4o-audio-preview", AUDIO_MESSAGES)
+            _validate_audio_attachments_for_model(
+                "gpt-4o-audio-preview", AUDIO_MESSAGES
+            )
 
     def test_accepts_audio_attachment_for_stt_mode_model(self):
         with (

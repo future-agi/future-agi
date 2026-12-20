@@ -59,6 +59,7 @@ from model_hub.models.api_key import (
 )
 from model_hub.models.choices import (
     CellStatus,
+    DataTypeChoices,
     LiteLlmModelProvider,
     ProviderLogoUrls,
     SourceChoices,
@@ -2409,15 +2410,19 @@ def _message_has_audio_attachment(messages, *, audio_column_names: set[str]) -> 
             item_type = item.get("type")
             if item_type == "audio_url":
                 audio_url = item.get("audio_url")
-                if isinstance(audio_url, dict) and str(audio_url.get("url") or "").strip():
+                if (
+                    isinstance(audio_url, dict)
+                    and str(audio_url.get("url") or "").strip()
+                ):
                     return True
                 if isinstance(audio_url, str) and audio_url.strip():
                     return True
             elif item_type == "input_audio":
                 input_audio = item.get("input_audio")
-                if isinstance(input_audio, dict) and str(
-                    input_audio.get("data") or ""
-                ).strip():
+                if (
+                    isinstance(input_audio, dict)
+                    and str(input_audio.get("data") or "").strip()
+                ):
                     return True
             elif item_type == "text" and audio_column_names:
                 text = item.get("text")
